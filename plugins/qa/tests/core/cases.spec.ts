@@ -116,6 +116,67 @@ describe('QA case catalog diagnostics', () => {
 });
 
 describe('QA case claim scanning', () => {
+  // case: S-322.1, S-322.2, S-322.3, S-322.4
+  it('scans JavaScript Playwright tags and grouped comma-separated unit claims', () => {
+    const directory = fixture();
+    const testCase = parsedCase(directory, 'S-322', `---\nid: S-322\ntitle: QA claim scanning\npersona: platform-team\narea: qa\npriority: P1\nstatus: active\nrelease: false\nmodes: [local]\nsurfaces: [cli]\n---\n\n## Goal\nInventory source claims.\n\n## Steps\n| # | Action | Expected |\n|---|---|---|\n| S-322.1 | Run inventory | Tagged JavaScript spec is reported. |\n| S-322.2 | Run inventory with invalid claim | Unknown and malformed IDs are diagnosed without partial claims. |\n| S-322.3 | Run inventory with Go claim | The first Go comment ID is a unit claim. |\n| S-322.4 | Run inventory with adjacent Go comments | The second adjacent annotation is claimed. |\n`);
+    const source = join(directory, 'e2e/marketplace/cases');
+    mkdirSync(source, { recursive: true });
+    writeFileSync(join(source, 'adapter.spec.mjs'), [
+      "test('installed adapter is selected @S-322.1', async () => {})",
+      "test('unknown case is diagnosed @S-999.1', async () => {})",
+      "test('unknown step is diagnosed @S-322.9', async () => {})",
+      "test('untagged title S-322.1 is not a claim', async () => {})",
+    ].join('\n'));
+    const tests = join(directory, 'tests');
+    mkdirSync(tests, { recursive: true });
+    writeFileSync(join(tests, 'claims.go'), [
+      '// case: S-322.3, S-322.4',
+      'func TestCommaSeparatedCaseClaims(t *testing.T) {}',
+    ].join('\n'));
+    writeFileSync(join(tests, 'malformed.test.ts'), [
+      '// case: S-322.1, not-a-step, S-322.2',
+      "it('does not partially claim malformed list', () => {})",
+    ].join('\n'));
+
+    const scanned = scanQACaseClaims(directory, [testCase]);
+
+    expect(scanned.claims).toEqual([
+      expect.objectContaining({ id: 'S-322.1', kind: 'e2e', source: expect.stringContaining('adapter.spec.mjs'), line: 1 }),
+      expect.objectContaining({ id: 'S-999.1', kind: 'e2e', source: expect.stringContaining('adapter.spec.mjs'), line: 2 }),
+      expect.objectContaining({ id: 'S-322.9', kind: 'e2e', source: expect.stringContaining('adapter.spec.mjs'), line: 3 }),
+      expect.objectContaining({ id: 'S-322.3', kind: 'unit', source: expect.stringContaining('claims.go'), line: 2, testName: 'TestCommaSeparatedCaseClaims' }),
+      expect.objectContaining({ id: 'S-322.4', kind: 'unit', source: expect.stringContaining('claims.go'), line: 2, testName: 'TestCommaSeparatedCaseClaims' }),
+    ]);
+    expect(scanned.diagnostics).toEqual([
+      expect.objectContaining({ file: expect.stringContaining('adapter.spec.mjs'), line: 2, message: 'claim references unknown case S-999' }),
+      expect.objectContaining({ file: expect.stringContaining('adapter.spec.mjs'), line: 3, message: 'claim references unknown step S-322.9' }),
+      expect.objectContaining({ file: expect.stringContaining('malformed.test.ts'), line: 1, message: '// case: expected comma-separated case-step IDs' }),
+    ]);
+
+    writeFileSync(join(tests, 'claims.go'), [
+      '// case: S-322.3',
+      '// case: S-322.4',
+      'func TestAdjacentCaseCommentClaims(t *testing.T) {}',
+    ].join('\n'));
+    writeFileSync(join(tests, 'claims.ts'), [
+      '// case: S-322.3',
+      '// case: S-322.4',
+      "it('supports adjacent TypeScript case comments', () => {})",
+    ].join('\n'));
+    const adjacent = scanQACaseClaims(directory, [testCase]);
+    expect(adjacent.claims.filter(item => item.source.includes('claims.go'))).toEqual([
+      expect.objectContaining({ id: 'S-322.3', testName: 'TestAdjacentCaseCommentClaims', line: 3 }),
+      expect.objectContaining({ id: 'S-322.4', testName: 'TestAdjacentCaseCommentClaims', line: 3 }),
+    ]);
+    expect(adjacent.claims.filter(item => item.source.includes('claims.ts'))).toEqual([
+      expect.objectContaining({ id: 'S-322.3', testName: 'supports adjacent TypeScript case comments', line: 3 }),
+      expect.objectContaining({ id: 'S-322.4', testName: 'supports adjacent TypeScript case comments', line: 3 }),
+    ]);
+    expect(adjacent.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ file: expect.stringContaining('malformed.test.ts'), line: 1, message: '// case: expected comma-separated case-step IDs' }),
+    ]));
+  });
   // case: S-179.2
   it('scans multiline journey claims and exact-step helpers', () => {
     const directory = fixture();
