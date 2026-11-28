@@ -1,5 +1,17 @@
 # Product decisions log
 
+## 2026-11-29
+
+### Freeze kb-runner as a legacy internal tool
+
+`tools/kb-runner` is retained as frozen legacy tooling for possible future
+evaluation or removal. It is not a platform dependency or a source of new
+product requirements. Ordinary workspace builds and affected verification
+must not automatically build or test it; maintainers can still select its
+build and tests explicitly. Its former product scenarios are historical.
+This decision does not change the shipped clikit child-process contract or
+its coverage. Cases: S-237, S-261.6, S-310.
+
 ## 2026-11-23
 
 ### Higher config layers replace arrays consistently

@@ -56,3 +56,39 @@ func TestPackageNamesWithTaskPolicyReportsOnlyExactManualOverride(t *testing.T) 
 		t.Fatalf("skipped manual tasks = %+v, want %+v", skipped, wantSkipped)
 	}
 }
+
+// case: S-310.7
+func TestAffectedAutomaticBuildSelectionSkipsManualOnlyRunnerButKeepsOtherPackages(t *testing.T) {
+	ws := &workspace.Workspace{}
+	packages := []workspace.Package{
+		{Name: "github.com/kb-labs/kb-runner", Category: "internal-tool"},
+		{Name: "github.com/kb-labs/kb-devkit", Category: "internal-tool"},
+		{Name: "@fixture/core", Category: "library"},
+	}
+	cfg := &config.DevkitConfig{Tasks: map[string]config.TaskConfig{
+		"build": {
+			{Categories: []string{"internal-tool"}, Packages: []string{"github.com/kb-labs/kb-runner"}, Command: "make build", ManualOnly: true},
+			{Categories: []string{"internal-tool"}, Command: "make build"},
+			{Categories: []string{"library"}, Command: "pnpm build"},
+		},
+		"test": {
+			{Categories: []string{"internal-tool"}, Packages: []string{"github.com/kb-labs/kb-runner"}, Command: "make test", ManualOnly: true},
+			{Categories: []string{"internal-tool"}, Command: "make test"},
+			{Categories: []string{"library"}, Command: "pnpm test"},
+		},
+	}}
+	build, skippedBuild := packageNamesWithTaskPolicy(ws, cfg, packages, "build")
+	testPackages, skippedTest := packageNamesWithTaskPolicy(ws, cfg, packages, "test")
+	wantAutomatic := []string{"github.com/kb-labs/kb-devkit", "@fixture/core"}
+	if !reflect.DeepEqual(build, wantAutomatic) {
+		t.Fatalf("automatic build packages = %v, want %v", build, wantAutomatic)
+	}
+	if !reflect.DeepEqual(testPackages, wantAutomatic) {
+		t.Fatalf("automatic test packages = %v, want %v", testPackages, wantAutomatic)
+	}
+	wantBuildSkip := []skippedManualTask{{Package: "github.com/kb-labs/kb-runner", Task: "build", Reason: "manual-only; run explicitly with --packages"}}
+	wantTestSkip := []skippedManualTask{{Package: "github.com/kb-labs/kb-runner", Task: "test", Reason: "manual-only; run explicitly with --packages"}}
+	if !reflect.DeepEqual(skippedBuild, wantBuildSkip) || !reflect.DeepEqual(skippedTest, wantTestSkip) {
+		t.Fatalf("manual skips build=%+v test=%+v, want build=%+v test=%+v", skippedBuild, skippedTest, wantBuildSkip, wantTestSkip)
+	}
+}

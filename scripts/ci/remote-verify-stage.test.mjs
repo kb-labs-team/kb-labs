@@ -10,6 +10,48 @@ import { cacheRecord, runStage } from './remote-verify-stage.mjs';
 const profile = JSON.parse(readFileSync(new URL('./verification-profile.json', import.meta.url), 'utf8'));
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
+// case: S-310.7
+test('remote workspace build receives only the automatic build package selection', async () => {
+  let invocation;
+  const result = await runStage({
+    stage: profile.buildStage,
+    packages: ['@fixture/core', '@fixture/plugin'],
+    selectedPackageCount: 2,
+    runCommand: async (command, args) => {
+      invocation = [command, args];
+      return { status: 0, stdout: JSON.stringify({ ok: true, data: {
+        results: [
+          { Package: '@fixture/core', Task: 'build', OK: true },
+          { Package: '@fixture/plugin', Task: 'build', OK: true },
+        ],
+        summary: { scheduled: 2, cached: 0, passed: 2, failed: 0, blocked: 0, notAffected: 0, skippedManual: 0 },
+      } }), stderr: '' };
+    },
+  });
+
+  assert.deepEqual(invocation, ['./tools/kb-devkit/kb-devkit', ['run', 'build', '--packages', '@fixture/core,@fixture/plugin', '--json']]);
+  assert.equal(result.status, 'pass');
+  assert.deepEqual(result.devkitTaskCache, {
+    scheduled: 2, cached: 0, executed: 2, blocked: 0, notAffected: 0, skippedManual: 0, skippedBuildPackages: null,
+  });
+});
+
+// case: S-310.7
+test('remote workspace build treats an empty automatic selection as no work', async () => {
+  let invoked = false;
+  const result = await runStage({
+    stage: profile.buildStage,
+    packages: [],
+    selectedPackageCount: 0,
+    runCommand: async () => { invoked = true; throw new Error('empty build selection must not invoke kb-devkit'); },
+  });
+
+  assert.equal(invoked, false);
+  assert.equal(result.status, 'pass');
+  assert.equal(result.selectedPackageCount, 0);
+  assert.match(result.logTail, /selected no affected workspace packages/);
+});
+
 test('journey workspace build passes no concurrency of its own and streams affected builds', async () => {
   let invocation;
   const result = await runStage({

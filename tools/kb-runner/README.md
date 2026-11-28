@@ -1,5 +1,13 @@
 # kb-runner
 
+> **Frozen legacy tool.** `kb-runner` is retained for possible future
+> evaluation or removal and is not part of the shipped platform. Its previous
+> scenarios are historical. Ordinary workspace builds and affected checks do
+> not run its build or tests automatically. To inspect it explicitly, run
+> `kb-devkit run build --packages github.com/kb-labs/kb-runner` or
+> `kb-devkit run test --packages github.com/kb-labs/kb-runner` from the
+> workspace root. These commands can report existing failures.
+
 `kb-runner` coordinates agent jobs and tracks their provider usage. Codex is the default vendor. z.ai is an explicit reserve: it runs only when `agent start --vendor zai` is supplied, and it is never selected automatically or used as a fallback.
 
 ## Run an explicit z.ai job
