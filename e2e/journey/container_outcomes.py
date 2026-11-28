@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 import signal
-import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -14,6 +13,7 @@ from urllib.parse import quote
 import http.client
 import socket
 import jsonl
+from invocations import TimeoutExpired
 
 
 class DockerBackend(Protocol):
@@ -162,7 +162,7 @@ class DockerCLI:
                 return timeout
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise subprocess.TimeoutExpired(["docker", "metrics", container_id], timeout)
+                raise TimeoutExpired(["docker", "metrics", container_id], timeout)
             return remaining
 
         observed_at = datetime.now(timezone.utc).isoformat()
@@ -377,7 +377,7 @@ def monitor_container(backend: DockerBackend, container_id: str, report_dir: str
                         )
                     else:
                         confirmed = backend.inspect(identity)
-                except (OSError, RuntimeError, subprocess.TimeoutExpired, TypeError, ValueError) as inspect_error:
+                except (OSError, RuntimeError, TimeoutExpired, TypeError, ValueError) as inspect_error:
                     raise RuntimeError(
                         f"{error}; could not confirm container exit after metrics exec 137: {inspect_error}"
                     ) from error
@@ -446,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         backend = DockerCLI()
         results = collect_container_outcomes(backend, args.container, args.report_dir, since=args.since)
-    except (OSError, RuntimeError, ValueError, json.JSONDecodeError, subprocess.TimeoutExpired) as error:
+    except (OSError, RuntimeError, ValueError, json.JSONDecodeError, TimeoutExpired) as error:
         print(f"Could not capture journey container outcomes: {error}", file=sys.stderr)
         return 1
     for item in results:
