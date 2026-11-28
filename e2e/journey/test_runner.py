@@ -1430,6 +1430,27 @@ thread.join()
                 self.assertIn({"claimId": "PC-001.2", "kind": "journey", "status": "PASS"},
                               outer["case_run"]["claims"])
 
+    def test_studio_steward_install_uses_installed_cli_path(self):
+        runner = importlib.import_module("runner")
+        cli_path = "/tmp/kb-journey-home/.local/bin/kb"
+        project = Path("/tmp/project-a")
+        observed = {}
+
+        def run_cli(command, **kwargs):
+            observed["command"] = command
+            observed["kwargs"] = kwargs
+            return subprocess.CompletedProcess(command, 0, "", ""), 0.0
+
+        result, elapsed = runner.run_studio_steward_install(
+            {"KB_JOURNEY_CLI_PATH": cli_path}, project, run_cli)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(elapsed, 0.0)
+        self.assertEqual(observed["command"], [
+            cli_path, "marketplace", "install", "@kb-labs/steward", "--json",
+        ])
+        self.assertEqual(observed["kwargs"], {"env": {"KB_JOURNEY_CLI_PATH": cli_path},
+                                               "cwd": project, "timeout": 180})
+
     def test_main_project_b_selection_runs_its_state_handoff(self):
         with tempfile.TemporaryDirectory(prefix="journey-main-project-b-") as temporary:
             code, output, service, outer, _observed = self._run_selected_main(

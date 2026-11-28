@@ -230,6 +230,12 @@ def run_selected_project_mcp(graph: FlowGraph, check: Callable[[], object]):
     return run_selected_smoke(graph, "project MCP journey", "mcp", check, selected_capability="mcp")
 
 
+def run_studio_steward_install(service_env: dict[str, str], project_root: Path, run_cli):
+    command = kb_command(["marketplace", "install", "@kb-labs/steward", "--json"],
+                         executable=service_env["KB_JOURNEY_CLI_PATH"])
+    return run_cli(command, env=service_env, cwd=project_root, timeout=180)
+
+
 OUTER_GROUP_DEPENDENCIES = {
     "install": (),
     "host": ("platform-installed",),
@@ -2919,9 +2925,7 @@ def _main(*, update_variant_runner=None):
                     )
 
                 if studio_late_browser_required:
-                    steward_install, _ = run(
-                        kb_command(["marketplace", "install", "@kb-labs/steward", "--json"]),
-                        env=service_env, cwd=PROJECT, timeout=180)
+                    steward_install, _ = run_studio_steward_install(service_env, PROJECT, run)
                     try:
                         steward_payload = decode_ux_success_result(read_ux_cli_result(steward_install))
                     except ValueError as error:

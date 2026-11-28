@@ -48,7 +48,7 @@ class StudioFixtureStepTests(unittest.TestCase):
                 "KB_JOURNEY_INVOCATIONS": directory,
             }, clear=False):
                 fixture_env = prepare_studio_fixtures(
-                    {}, project_b_id="project-b",
+                    {"KB_JOURNEY_CLI_PATH": "/opt/kb/bin/kb"}, project_b_id="project-b",
                     project_a=project_a,
                     project_b=project_b,
                     runner=runner,
@@ -61,9 +61,11 @@ class StudioFixtureStepTests(unittest.TestCase):
             self.assertIn("type: string", manifest)
             installs = [command for command in commands if command[1:3] == ["marketplace", "install"]]
             self.assertEqual(len(installs), 1)
+            self.assertEqual(installs[0][0], "/opt/kb/bin/kb")
+            self.assertTrue(all(command[0] == "/opt/kb/bin/kb" for command in commands))
             self.assertFalse(any("@kb-labs/workflow-entry" in command for command in commands))
             self.assertTrue(any("@kb-labs/commit" in command for command in installs))
-            self.assertIn(["kb", "marketplace", "uninstall", "@kb-labs/qa", "--json"], commands)
+            self.assertIn(["/opt/kb/bin/kb", "marketplace", "uninstall", "@kb-labs/qa", "--json"], commands)
 
     def test_cli_fixture_failure_does_not_export_values(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -77,7 +79,7 @@ class StudioFixtureStepTests(unittest.TestCase):
                 "KB_JOURNEY_INVOCATIONS": directory,
             }, clear=False):
                 with self.assertRaisesRegex(RuntimeError, "marketplace install"):
-                    prepare_studio_fixtures({}, project_b_id="project-b",
+                    prepare_studio_fixtures({"KB_JOURNEY_CLI_PATH": "/opt/kb/bin/kb"}, project_b_id="project-b",
                                             project_a=project_a, project_b=project_b,
                                             runner=failed)
 
