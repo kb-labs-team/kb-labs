@@ -2638,7 +2638,8 @@ def _main(*, update_variant_runner=None):
                                 or "fixtures-installed" in outer_graph.needed_states)
         project_b_consumers_selected = (
             not outer_graph.selection_active
-            or bool(outer_graph.selected_groups & {"workflow", "studio"})
+            or outer_graph.group_selected("workflow")
+            or outer_graph.group_selected("studio")
             or outer_graph.group_selected("update-variants")
         )
         if fixture_state_needed or project_b_consumers_selected:
@@ -2687,7 +2688,7 @@ def _main(*, update_variant_runner=None):
         studio_browser_verdict = {"ran": False, "message": None, "case_results": {}}
         studio_late_browser_required = False
         if isinstance(project_b_handoff, ProjectBRootValid) and (
-                not outer_graph.selection_active or "studio" in outer_graph.selected_groups):
+                outer_graph.group_selected("studio")):
             project_state = outer_graph.states.get("project-registered")
             if project_state is not None and project_state.get("passed") is True:
                 project_result = project_registration_from_state(
@@ -2704,10 +2705,8 @@ def _main(*, update_variant_runner=None):
                 )
                 studio_env.pop("KB_STUDIO_HEALTHY_PROJECT_RUN_ID", None)
                 studio_late_browser_required = (
-                    not CASE_JOURNEY.selection_active
-                    or "Studio late browser verdict" in CASE_JOURNEY.prerequisite_steps
-                    or bool({"S-106.1", "S-106.2", "S-106.3", "S-106.4", "S-106.5", "S-106.6",
-                             "S-107.1", "S-107.2", "S-107.3"} & CASE_JOURNEY.selected_claims)
+                    not outer_graph.selection_active
+                    or outer_graph.selects_steps("Studio late browser verdict")
                 )
                 for key in ("KB_STUDIO_OAUTH_JOURNEY", "KB_STUDIO_OIDC_PROVIDER_ID",
                             "KB_STUDIO_OIDC_PROVIDER_NAME", "KB_STUDIO_OIDC_EMAIL"):
@@ -2895,11 +2894,8 @@ def _main(*, update_variant_runner=None):
                 # First prove the real empty-attachment and empty-history states.
                 # Only then restore Steward and add Project B's run/cron fixtures.
                 # The late suite excludes just the cases already measured in these phases.
-                if (not CASE_JOURNEY.selection_active
-                        or "Studio project attachment isolation with empty Project A"
-                        in CASE_JOURNEY.prerequisite_steps
-                        or bool({"S-046.1", "S-046.2", "S-046.3"}
-                                & CASE_JOURNEY.selected_claims)):
+                if outer_graph.selects_steps(
+                        "Studio project attachment isolation with empty Project A"):
                     attachment_phase = CASE_JOURNEY.step(
                         "Studio project attachment isolation with empty Project A",
                         "studio", run_empty_plugin_attachment_phase,
@@ -2908,9 +2904,7 @@ def _main(*, update_variant_runner=None):
                         selection_requires=("step:Studio shell", "step:install plugin cron fixture"),
                         runners=("service-local:explore", "service-secured:explore"),
                     )
-                if (not CASE_JOURNEY.selection_active
-                        or "Studio workflow history with empty Project B" in CASE_JOURNEY.prerequisite_steps
-                        or "S-021.5" in CASE_JOURNEY.selected_claims):
+                if outer_graph.selects_steps("Studio workflow history with empty Project B"):
                     CASE_JOURNEY.step(
                         "Studio workflow history with empty Project B",
                         "studio", run_empty_project_b_history_phase, cases=["S-021.5"],
@@ -3204,7 +3198,9 @@ def _main(*, update_variant_runner=None):
             timeout=options.get("timeout", 120),
         )[0],
     )
+    capture_case_failure()
     passed = _run_final_uninstall(outer_graph, env, launcher)
+    capture_case_failure()
     return finalize_run(passed)
 
 

@@ -521,6 +521,37 @@ class CaseJourneySelectionTests(unittest.TestCase):
         self.assertTrue((studio_browser_case_outcome({"ran": False}, "S-122.1") or "").startswith(
             "BLOCKED:"))
 
+    def test_flow_graph_owns_selection_queries_for_studio_phases(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/runner.py"
+        line = next(line for line, declaration in _case_declarations(source, root).items()
+                    if "S-046.1" in (declaration.get("cases") or ()))
+        case = {"id": "S-046", "status": "active", "steps": [{
+            "stepId": "S-046.1", "claims": [
+                {"kind": "journey", "source": source, "line": line},
+                {"kind": "e2e", "source": "e2e/studio/scenarios/default/cases/fresh-host.spec.ts"},
+            ],
+        }]}
+        selected = selection_from_coverage(
+            [{"mode": mode, "cases": [case]} for mode in ("local", "secured")],
+            "S-046.1", mode="local")
+        selection = JourneySelection(
+            requested=tuple(selected["selection"]),
+            claims=frozenset(selected["steps"]),
+            owning_steps={name: tuple(ids) for name, ids in selected["selectedOwningSteps"].items()},
+            prerequisite_steps=frozenset(selected["prerequisiteSteps"]),
+            prerequisite_flows=frozenset(selected["prerequisiteFlows"]),
+            capabilities=frozenset(selected["capabilities"]),
+            runner_selector=selected["runners"][0],
+            requested_runners="",
+            completion_owners={name: tuple(ids)
+                               for name, ids in selected["selectedClaimOwners"].items()},
+        )
+        graph = FlowGraph(Journey("local", "studio-selection-queries", selection=selection), {})
+        self.assertTrue(graph.selects_steps("Studio project attachment isolation with empty Project A"))
+        self.assertTrue(graph.selects_steps("Studio shell"))
+        self.assertFalse(graph.selects_steps("Studio late browser verdict"))
+
     # case: S-262.8
     def test_studio_browser_claims_select_shell_and_plugin_cron_in_both_modes(self):
         root = Path(__file__).resolve().parents[2]
