@@ -5,9 +5,7 @@
   "scripts": {
     "test": "playwright test",
     "test:services": "playwright test specs/services",
-    "test:plugins": "playwright test specs/plugins",
     "test:workflows": "playwright test specs/workflows",
-    "test:studio": "playwright test specs/studio",
     "test:adapters": "playwright test specs/adapters",
     "test:container": "vitest run src/container.integration.test.ts",
     "report": "playwright show-report report"
