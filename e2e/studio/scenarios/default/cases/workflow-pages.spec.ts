@@ -1,7 +1,7 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path';
 import { GATEWAY, WORKFLOW, WORKFLOW_API_PREFIX } from '@kb-labs/e2e-shared/urls.js';
-import { connectToInstalledStudio, openInstalledStudio } from '../../installed-studio';
+import { connectToInstalledStudio, installedProjectServiceUrl, openInstalledStudio } from '../../installed-studio';
 
 const journeyEnabled = process.env.KB_STUDIO_FIRST_TIER_JOURNEY === '1';
 const accessMode = process.env.KB_ACCESS_MODE ?? 'local';
@@ -77,7 +77,7 @@ test('SW-03: Studio SPA shell responds for /workflows/runs route', async ({ requ
 
 test('SW-04: Workflow daemon API — /api/v1/runs used by runs list page', async ({ request }) => {
   await connectToInstalledStudio(request);
-  const res = await request.get(`${WORKFLOW}${WORKFLOW_API_PREFIX}/runs`);
+  const res = await request.get(installedProjectServiceUrl('workflow', 'runs', `${WORKFLOW}${WORKFLOW_API_PREFIX}/runs`));
   expect(res.status()).toBe(200);
   const body = await res.json();
   const runs = body.data?.runs ?? body.data ?? body.runs;
@@ -86,7 +86,7 @@ test('SW-04: Workflow daemon API — /api/v1/runs used by runs list page', async
 
 test('SW-05: Workflow daemon API — /api/v1/workflows used by definitions page', async ({ request }) => {
   await connectToInstalledStudio(request);
-  const res = await request.get(`${WORKFLOW}${WORKFLOW_API_PREFIX}/workflows`);
+  const res = await request.get(installedProjectServiceUrl('workflow', 'workflows', `${WORKFLOW}${WORKFLOW_API_PREFIX}/workflows`));
   expect(res.status()).toBe(200);
   const body = await res.json();
   const workflows = body.data?.workflows ?? body.data ?? body.workflows;
@@ -95,7 +95,7 @@ test('SW-05: Workflow daemon API — /api/v1/workflows used by definitions page'
 
 test('SW-06: Workflow daemon API — /api/v1/cron used by cron jobs page', async ({ request }) => {
   await connectToInstalledStudio(request);
-  const res = await request.get(`${WORKFLOW}${WORKFLOW_API_PREFIX}/crons`);
+  const res = await request.get(installedProjectServiceUrl('workflow', 'crons', `${WORKFLOW}${WORKFLOW_API_PREFIX}/crons`));
   expect(res.status()).toBe(200);
   const body = await res.json();
   const crons = body.data?.crons ?? body.crons ?? body.data;

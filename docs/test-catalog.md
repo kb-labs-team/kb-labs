@@ -7471,7 +7471,7 @@
 
 - RT-01: WebSocket upgrade succeeds through gateway (/hosts/connect)
 - RT-02: SSE endpoint streams events (not buffered by proxy)
-- RT-03: gateway WS route is registered (not 404)
+- RT-03: gateway accepts the host WebSocket upgrade before enforcing machine auth
 - RT-04: workflow status updates delivered over WS in real-time
 - RT-05: SSE reconnects after gateway restart within 5s
 

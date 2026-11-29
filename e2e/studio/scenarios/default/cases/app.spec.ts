@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { GATEWAY, REST, REST_API_PREFIX } from '@kb-labs/e2e-shared/urls.js'
 import { unwrapGatewaySuccess } from '@kb-labs/e2e-shared/auth.js'
-import { connectToInstalledStudio, openInstalledStudio } from '../../installed-studio'
+import { connectToInstalledStudio, installedProjectServiceUrl, openInstalledStudio } from '../../installed-studio'
 
 /**
  * Studio app e2e tests.
@@ -47,7 +47,7 @@ test('SA-03: built-in workflow runs page loads', async ({ page }) => {
 
 test('SA-04: the project REST health endpoint responds', async ({ request }) => {
   await connectToInstalledStudio(request)
-  const res = await request.get(`${REST}${REST_API_PREFIX}/health`)
+  const res = await request.get(installedProjectServiceUrl('rest', 'health', `${REST}${REST_API_PREFIX}/health`))
   expect(res.status()).toBe(200)
   const body = unwrapGatewaySuccess<{ status: string }>(await res.json())
   expect(body.status).toEqual(expect.any(String))

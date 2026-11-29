@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { getAccessToken } from '@kb-labs/e2e-shared/auth.js'
 import { GATEWAY, REST, REST_API_PREFIX } from '@kb-labs/e2e-shared/urls.js'
+import { installedGatewayFetchHeaders, installedProjectServiceUrl } from '../../installed-studio'
 
 // SSE and WebSocket must be proxied correctly by gateway.
 // Common failure: proxy strips Upgrade/Connection headers or buffers SSE response.
@@ -32,11 +33,17 @@ test('RT-01: WebSocket upgrade succeeds through gateway (/hosts/connect)', async
 
 test('RT-02: SSE endpoint streams events (not buffered by proxy)', async ({ request }) => {
   const headers: Record<string, string> = { Accept: 'text/event-stream' }
-  if (process.env.KB_PROJECT_ID) headers.Authorization = `Bearer ${await getAccessToken(request)}`
+  const projectId = process.env.KB_STUDIO_PROJECT_ID
+  if (projectId) {
+    Object.assign(headers, await installedGatewayFetchHeaders(request))
+  } else if (process.env.KB_PROJECT_ID) {
+    headers.Authorization = `Bearer ${await getAccessToken(request)}`
+  }
   const abort = new AbortController()
   const timeout = setTimeout(() => abort.abort(), 5000)
   try {
-    const response = await fetch(`${REST}${REST_API_PREFIX}/events/registry`, { headers, signal: abort.signal })
+    const endpoint = installedProjectServiceUrl('rest', 'events/registry', `${REST}${REST_API_PREFIX}/events/registry`)
+    const response = await fetch(endpoint, { headers, signal: abort.signal })
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toContain('text/event-stream')
     expect(response.headers.has('content-length')).toBe(false)
@@ -57,14 +64,27 @@ test('RT-02: SSE endpoint streams events (not buffered by proxy)', async ({ requ
   }
 })
 
-test('RT-03: gateway WS route is registered (not 404)', async ({ request }) => {
-  // Plain GET (no Upgrade headers) to a WebSocket-only route in Fastify returns 426 (Upgrade Required).
-  // 401 = auth enforced before upgrade check (also means route exists).
-  // 404 would mean the WS route is not registered — that's the failure mode we're guarding.
-  // Note: sending actual WS Upgrade headers via HTTP client causes the connection to hang
-  // (Fastify holds it open for the WS handshake) — tested via browser in RT-01 instead.
-  const res = await request.get(`${GATEWAY}/hosts/connect`)
-  expect([401, 426]).toContain(res.status())
+test('RT-03: gateway accepts the host WebSocket upgrade before enforcing machine auth', async ({ page }) => {
+  await page.goto(GATEWAY)
+  const outcome = await page.evaluate(async (gatewayUrl) => new Promise<{ opened: boolean; code: number; reason: string }>((resolve) => {
+    const socket = new WebSocket(`${gatewayUrl.replace(/^http/, 'ws')}/hosts/connect`)
+    let opened = false
+    const timer = setTimeout(() => {
+      socket.close()
+      resolve({ opened, code: 0, reason: 'WebSocket close timed out' })
+    }, 5000)
+    socket.onopen = () => { opened = true }
+    socket.onclose = (event) => {
+      clearTimeout(timer)
+      resolve({ opened, code: event.code, reason: event.reason })
+    }
+    socket.onerror = () => {
+      // A route-level 404 rejects the handshake and closes without opening.
+    }
+  }), GATEWAY)
+  expect(outcome.opened, 'The Gateway must complete the host WebSocket upgrade').toBe(true)
+  expect(outcome.code, 'Unauthenticated host sockets must be rejected by the Gateway handler').toBe(1008)
+  expect(outcome.reason).toBe('Missing Authorization header')
 })
 
 test('RT-04: workflow status updates delivered over WS in real-time', async () => { test.skip(true, 'not yet implemented') })
