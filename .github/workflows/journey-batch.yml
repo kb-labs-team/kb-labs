@@ -141,6 +141,7 @@ jobs:
           node_base_image="$(node -e 'process.stdout.write(require("./tools/clikit/toolchain/node_policy_gen.json").nodeBaseImage)')"
           toolchain_tag="kb-journey-toolchain:${HARNESS_SHA}"
           docker build --target toolchain -f e2e/journey/Dockerfile.runner \
+            --build-arg "KB_JOURNEY_TOOLCHAIN_IMAGE=$node_base_image" \
             --build-arg "KB_JOURNEY_NODE_BASE_IMAGE=$node_base_image" \
             -t "$toolchain_tag" .
           image_tag="kb-studio-diagnostic:${HARNESS_SHA}"
