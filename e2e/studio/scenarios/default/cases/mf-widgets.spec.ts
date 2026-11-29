@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { GATEWAY } from '@kb-labs/e2e-shared/urls.js'
-import { openInstalledStudio, readRemoteChunks, readStudioRegistry } from '../../installed-studio'
+import { openInstalledStudio, readRemoteChunks, readStudioRegistry, requireCommitStudioPlugin } from '../../installed-studio'
 
 /**
  * Module Federation widget loading regression suite.
@@ -28,15 +28,16 @@ function resolveUrl(url: string, gatewayOrigin: string): string {
 
 // ── MW-01: studio registry endpoint exists and returns plugins ────────────────
 
-test('MW-01: the installed Studio registry returns plugins', async ({ request }) => {
+test('MW-01: the installed Studio registry returns plugins @studio-global-plugin-fixture', async ({ request }) => {
   const plugins = await readStudioRegistry(request)
-  expect(plugins.length).toBeGreaterThan(0)
+  requireCommitStudioPlugin(plugins)
 })
 
 // ── MW-02: every remoteEntryUrl in registry resolves via gateway to JS ────────
 
-test('MW-02: every remoteEntryUrl resolves to application/javascript (not HTML)', async ({ request }) => {
+test('MW-02: every remoteEntryUrl resolves to application/javascript (not HTML) @studio-global-plugin-fixture', async ({ request }) => {
   const plugins = await readStudioRegistry(request)
+  requireCommitStudioPlugin(plugins)
   expect(plugins.length === 0, 'no plugins registered in studio registry').toBe(false)
 
   const failures: string[] = []
@@ -85,12 +86,12 @@ test('MW-03: built-in workflow runs page loads', async ({ page }) => {
 
 // ── MW-05: remoteEntry.js has correct cache-control (short TTL for entry) ─────
 
-test('MW-05: remoteEntry.js has short Cache-Control (must-revalidate)', async ({ request }) => {
+test('MW-05: remoteEntry.js has short Cache-Control (must-revalidate) @studio-global-plugin-fixture', async ({ request }) => {
   const plugins = await readStudioRegistry(request)
-  const first = plugins.find(p => p.remoteEntryUrl)
-  expect(!first, 'no plugins with remoteEntryUrl in registry').toBe(false)
+  const commit = requireCommitStudioPlugin(plugins)
+  expect(commit.remoteEntryUrl, 'Commit must provide a remote entry').toBeTruthy()
 
-  const url = resolveUrl((first!.remoteEntryUrl ?? '').split('?')[0], GATEWAY)
+  const url = resolveUrl(commit.remoteEntryUrl.split('?')[0], GATEWAY)
   const res = await request.get(url)
   expect(res.status(), 'remoteEntry.js must be reachable before checking cache headers').toBe(200)
 
@@ -103,11 +104,11 @@ test('MW-05: remoteEntry.js has short Cache-Control (must-revalidate)', async ({
 
 // ── MW-06: hash-named JS chunks load via gateway (long-TTL assets) ────────────
 
-test('MW-06: the Gateway serves the remote’s JavaScript chunks with cache headers', async ({ request }) => {
+test('MW-06: the Gateway serves the remote’s JavaScript chunks with cache headers @studio-global-plugin-fixture', async ({ request }) => {
   const plugins = await readStudioRegistry(request)
-  const first = plugins.find(p => p.remoteEntryUrl)
-  expect(first, 'The fixture plugin must provide a remote').toBeDefined()
-  for (const chunkUrl of await readRemoteChunks(request, new URL(first!.remoteEntryUrl, GATEWAY))) {
+  const commit = requireCommitStudioPlugin(plugins)
+  expect(commit.remoteEntryUrl, 'Commit must provide a remote entry').toBeTruthy()
+  for (const chunkUrl of await readRemoteChunks(request, new URL(commit.remoteEntryUrl, GATEWAY))) {
     const chunk = await request.get(chunkUrl)
     expect(chunk.status()).toBe(200)
     expect(chunk.headers()['content-type']).toContain('javascript')
@@ -115,12 +116,12 @@ test('MW-06: the Gateway serves the remote’s JavaScript chunks with cache head
   }
 })
 
-test('MW-07: the same-origin remote entry does not grant cross-origin access', async ({ request }) => {
+test('MW-07: the same-origin remote entry does not grant cross-origin access @studio-global-plugin-fixture', async ({ request }) => {
   const plugins = await readStudioRegistry(request)
-  const first = plugins.find(p => p.remoteEntryUrl)
-  expect(!first, 'no plugins in studio registry').toBe(false)
+  const commit = requireCommitStudioPlugin(plugins)
+  expect(commit.remoteEntryUrl, 'Commit must provide a remote entry').toBeTruthy()
 
-  const url = resolveUrl((first!.remoteEntryUrl ?? '').split('?')[0], GATEWAY)
+  const url = resolveUrl(commit.remoteEntryUrl.split('?')[0], GATEWAY)
   const res = await request.get(url, {
     headers: { Origin: 'http://localhost:3000' },
   })

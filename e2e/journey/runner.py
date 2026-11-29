@@ -29,7 +29,8 @@ from typing import Callable, Union
 from urllib.parse import urlsplit, urlunsplit
 
 from studio_steps import (create_studio_access_tokens, create_studio_environment,
-                          create_studio_member, playwright_case_passed, run_studio_browser_step)
+                          create_studio_member, playwright_case_passed, playwright_specs_passed,
+                          run_studio_browser_step)
 from studio_fixture_steps import prepare_studio_fixtures
 from platform_update_steps import run_platform_update_steps
 from bootstrap_secret_steps import (register_install_password_absence_step,
@@ -230,10 +231,68 @@ def run_selected_project_mcp(graph: FlowGraph, check: Callable[[], object]):
     return run_selected_smoke(graph, "project MCP journey", "mcp", check, selected_capability="mcp")
 
 
-def run_studio_steward_install(service_env: dict[str, str], project_root: Path, run_cli):
-    command = kb_command(["marketplace", "install", "@kb-labs/steward", "--scope", "platform", "--json"],
+def run_studio_platform_plugin_install(package: str, service_env: dict[str, str], project_root: Path, run_cli):
+    command = kb_command(["marketplace", "install", package, "--scope", "platform", "--json"],
                          executable=service_env["KB_JOURNEY_CLI_PATH"])
     return run_cli(command, env=service_env, cwd=project_root, timeout=180)
+
+
+def run_studio_platform_plugin_uninstall(package: str, service_env: dict[str, str], project_root: Path, run_cli):
+    command = kb_command(["marketplace", "uninstall", package, "--scope", "platform", "--json"],
+                         executable=service_env["KB_JOURNEY_CLI_PATH"])
+    return run_cli(command, env=service_env, cwd=project_root, timeout=180)
+
+
+def run_temporary_platform_plugin_phase(package: str, *, list_plugins, install_plugin,
+                                        uninstall_plugin, restart_host, exercise_phase) -> str | None:
+    """Run a plugin-dependent phase without leaving platform scope changed."""
+    try:
+        initial_plugins = list_plugins()
+    except Exception as error:
+        return f"could not verify platform plugin scope before fixture: {error}"
+    if package in initial_plugins:
+        return f"{package} is already installed in platform scope; refusing to change pre-existing state"
+
+    phase_error: str | None = None
+    cleanup_error: str | None = None
+    install_attempted = False
+    try:
+        install_attempted = True
+        install_plugin()
+        restart_host("fixture install")
+        phase_error = exercise_phase()
+    except Exception as error:
+        phase_error = f"temporary platform plugin phase failed: {error}"
+    finally:
+        if install_attempted:
+            try:
+                uninstall_plugin()
+            except Exception:
+                # The authoritative cleanup check is the platform plugin list below.
+                pass
+            try:
+                remaining_plugins = list_plugins()
+                if package in remaining_plugins:
+                    cleanup_error = f"{package} remains in platform scope after fixture cleanup"
+            except Exception as error:
+                cleanup_error = f"could not verify platform plugin cleanup: {error}"
+            try:
+                restart_host("fixture cleanup")
+            except Exception as error:
+                restart_error = f"platform host restart after fixture cleanup failed: {error}"
+                cleanup_error = f"{cleanup_error}; {restart_error}" if cleanup_error else restart_error
+
+    if cleanup_error:
+        return f"{phase_error + '; ' if phase_error else ''}{cleanup_error}"
+    return phase_error
+
+
+def studio_fixture_phase_outcome(ran: bool, error: str | None) -> str | None:
+    if error:
+        return error
+    if not ran:
+        return "BLOCKED: Studio Module Federation fixture tests did not run"
+    return None
 
 
 OUTER_GROUP_DEPENDENCIES = {
@@ -2691,7 +2750,8 @@ def _main(*, update_variant_runner=None):
                         if mode == "secured" else [])
 
         run_studio_browser_group = reject_unprepared_studio_flow
-        studio_browser_verdict = {"ran": False, "message": None, "case_results": {}}
+        studio_browser_verdict = {"ran": False, "message": None, "case_results": {},
+                                  "registry_fixture_ran": False, "registry_fixture_error": None}
         studio_late_browser_required = False
         if isinstance(project_b_handoff, ProjectBRootValid) and (
                 outer_graph.group_selected("studio")):
@@ -2813,7 +2873,8 @@ def _main(*, update_variant_runner=None):
                         fail(f"Studio secured member setup: {error}")
 
                 def run_studio_phase(phase: str, grep: str, cases: list[str], *,
-                                     extra_env: dict[str, str] | None = None) -> tuple[bool, str]:
+                                     extra_env: dict[str, str] | None = None,
+                                     expected_specs: list[str] | None = None) -> tuple[bool, str]:
                     with tempfile.TemporaryDirectory(prefix=f"kb-studio-{phase}-", dir="/tmp") as private_dir:
                         phase_json = Path(private_dir) / "playwright.json"
                         phase_env = {
@@ -2830,9 +2891,74 @@ def _main(*, update_variant_runner=None):
                             cases=cases, timeout=240, step_name=f"Studio {phase} browser phase")
                         TIMES[f"Studio {phase} browser phase"] = elapsed
                         claims_passed = all(playwright_case_passed(phase_json, case_id) for case_id in cases)
+                        specs_passed = (playwright_specs_passed(phase_json, expected_specs)
+                                        if expected_specs is not None else True)
+                        if passed and not specs_passed:
+                            return False, f"Studio {phase} browser phase did not execute and pass every expected spec"
                         if passed and not claims_passed:
                             return False, f"Studio {phase} browser phase did not report every expected case as PASS"
                         return passed, message
+
+                def run_studio_registry_fixture_phase() -> str | None:
+                    """Exercise the exact MF suite with a temporary Commit platform fixture."""
+                    package = "@kb-labs/commit"
+
+                    def list_plugins() -> list[str]:
+                        lock_path = (active_platform_root(PLATFORM)
+                                     / layout_value("versionStatePaths.kb_marketplace_lock"))
+                        try:
+                            lock = json.loads(lock_path.read_text(encoding="utf-8"))
+                        except (OSError, json.JSONDecodeError) as error:
+                            raise RuntimeError(f"could not read the active platform marketplace lock: {error}") from error
+                        plugins = lock.get("plugins") if isinstance(lock, dict) else None
+                        if (not isinstance(lock, dict) or lock.get("schema") != "kb.marketplace/3"
+                                or not isinstance(plugins, dict)):
+                            raise RuntimeError("active platform marketplace lock is not a valid v3 lock")
+                        return [plugin_id for plugin_id in plugins if isinstance(plugin_id, str)]
+
+                    def install_plugin() -> None:
+                        result, _ = run_studio_platform_plugin_install(package, service_env, PROJECT, run)
+                        payload = decode_ux_success_result(read_ux_cli_result(result))
+                        installed = (result.returncode == 0 and isinstance(payload, dict)
+                                     and payload.get("scope") == "platform"
+                                     and any(isinstance(item, dict) and item.get("id") == package
+                                             for item in payload.get("installed", [])))
+                        if not installed:
+                            raise RuntimeError("platform install did not report the Commit package installed")
+
+                    def uninstall_plugin() -> None:
+                        result, _ = run_studio_platform_plugin_uninstall(package, service_env, PROJECT, run)
+                        payload = decode_ux_success_result(read_ux_cli_result(result))
+                        if (result.returncode != 0 or not isinstance(payload, dict)
+                                or payload.get("scope") != "platform"):
+                            raise RuntimeError("platform uninstall did not report successful scope cleanup")
+
+                    expected_specs = [
+                        "ST-03: all MF chunks load without 404 @studio-global-plugin-fixture",
+                        "MF-02: remoteEntry.js served as JavaScript (not HTML/text) @studio-global-plugin-fixture",
+                        "MF-06: all remote entry URLs in the Studio registry resolve to 200 @studio-global-plugin-fixture",
+                        "MW-01: the installed Studio registry returns plugins @studio-global-plugin-fixture",
+                        "MW-02: every remoteEntryUrl resolves to application/javascript (not HTML) @studio-global-plugin-fixture",
+                        "MW-05: remoteEntry.js has short Cache-Control (must-revalidate) @studio-global-plugin-fixture",
+                        "MW-06: the Gateway serves the remote’s JavaScript chunks with cache headers @studio-global-plugin-fixture",
+                        "MW-07: the same-origin remote entry does not grant cross-origin access @studio-global-plugin-fixture",
+                    ]
+
+                    def exercise_phase() -> str | None:
+                        studio_browser_verdict["registry_fixture_ran"] = True
+                        passed, message = run_studio_phase(
+                            "module-federation-registry", r"@studio-global-plugin-fixture", [],
+                            expected_specs=expected_specs)
+                        return None if passed else message
+
+                    def restart_host(_phase: str) -> None:
+                        restart_shared_host(outer_graph, launcher, env,
+                                            f"Studio Module Federation fixture {_phase}")
+
+                    return run_temporary_platform_plugin_phase(
+                        package, list_plugins=list_plugins, install_plugin=install_plugin,
+                        uninstall_plugin=uninstall_plugin, restart_host=restart_host,
+                        exercise_phase=exercise_phase)
 
                 def studio_fixture_state_error() -> str | None:
                     for state_name in ("workflow-ready", "fixtures-installed", "adapter-defaults"):
@@ -2922,7 +3048,8 @@ def _main(*, update_variant_runner=None):
                         "schedule: '0 0 * * *'\nworkflow: studio-b-workflow\nenabled: true\n",
                         encoding="utf-8")
 
-                    steward_install, _ = run_studio_steward_install(service_env, PROJECT, run)
+                    steward_install, _ = run_studio_platform_plugin_install(
+                        "@kb-labs/steward", service_env, PROJECT, run)
                     try:
                         steward_payload = decode_ux_success_result(read_ux_cli_result(steward_install))
                     except ValueError as error:
@@ -3050,7 +3177,8 @@ def _main(*, update_variant_runner=None):
                             studio_passed, studio_elapsed, studio_message = run_studio_browser_step([
                                 "/opt/kb-studio-playwright/node_modules/.bin/playwright", "test",
                                 "--config=/opt/kb-studio-playwright/playwright.config.mjs",
-                                "--grep-invert", r"@S-120\.1|@S-021\.5|@S-046\.(1|2|3)",
+                                "--grep-invert",
+                                r"@S-120\.1|@S-021\.5|@S-046\.(1|2|3)|@studio-global-plugin-fixture",
                             ], browser_env, service_report, mode, studio_shell_passed,
                                 cases=browser_claims, timeout=660)
                         TIMES["Studio browser journey"] = studio_elapsed
@@ -3066,6 +3194,7 @@ def _main(*, update_variant_runner=None):
                                 "Studio Playwright exited successfully without PASS for every selected "
                                 "case and the installed Project B analytics scope case")
                     outcome = record_studio_browser_outcome(studio_passed, studio_message)
+                    studio_browser_verdict["registry_fixture_error"] = run_studio_registry_fixture_phase()
                     studio_browser_verdict["message"] = outcome
                     return outcome
         else:
@@ -3117,6 +3246,20 @@ def _main(*, update_variant_runner=None):
             runners=("service-local:explore", "service-secured:explore"),
         )
         capture_case_failure()
+
+        if studio_late_browser_required:
+            def registry_fixture_outcome() -> str | None:
+                return studio_fixture_phase_outcome(
+                    studio_browser_verdict["registry_fixture_ran"] is True,
+                    studio_browser_verdict["registry_fixture_error"],
+                )
+
+            CASE_JOURNEY.step(
+                "Studio Module Federation platform fixture phase", "studio",
+                registry_fixture_outcome,
+                role="lifecycle", runners=("service-local:explore", "service-secured:explore"),
+            )
+            capture_case_failure()
 
         CASE_JOURNEY.step(
             "Studio workflow run list shows project scope and completion time",

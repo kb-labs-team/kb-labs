@@ -66,6 +66,14 @@ export async function readStudioRegistry(request: APIRequestContext) {
   return registry.plugins
 }
 
+export function requireCommitStudioPlugin(
+  plugins: { pluginId: string; remoteEntryUrl: string }[],
+): { pluginId: string; remoteEntryUrl: string } {
+  const commit = plugins.find(plugin => plugin.pluginId === '@kb-labs/commit')
+  expect(commit, 'The Studio registry must contain pluginId @kb-labs/commit').toBeDefined()
+  return commit!
+}
+
 export async function readRemoteChunks(request: APIRequestContext, remote: URL) {
   const manifest = await request.get(new URL('mf-manifest.json', remote).href)
   expect(manifest.status()).toBe(200)

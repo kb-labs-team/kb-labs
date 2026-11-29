@@ -1441,7 +1441,7 @@ thread.join()
                 self.assertIn({"claimId": "PC-001.2", "kind": "journey", "status": "PASS"},
                               outer["case_run"]["claims"])
 
-    def test_studio_steward_install_uses_installed_cli_path(self):
+    def test_studio_platform_plugin_install_uses_installed_cli_path_and_platform_scope(self):
         runner = importlib.import_module("runner")
         cli_path = "/tmp/kb-journey-home/.local/bin/kb"
         project = Path("/tmp/project-a")
@@ -1452,12 +1452,34 @@ thread.join()
             observed["kwargs"] = kwargs
             return subprocess.CompletedProcess(command, 0, "", ""), 0.0
 
-        result, elapsed = runner.run_studio_steward_install(
+        result, elapsed = runner.run_studio_platform_plugin_install(
+            "@kb-labs/commit",
             {"KB_JOURNEY_CLI_PATH": cli_path}, project, run_cli)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(elapsed, 0.0)
         self.assertEqual(observed["command"], [
-            cli_path, "marketplace", "install", "@kb-labs/steward", "--scope", "platform", "--json",
+            cli_path, "marketplace", "install", "@kb-labs/commit", "--scope", "platform", "--json",
+        ])
+        self.assertEqual(observed["kwargs"], {"env": {"KB_JOURNEY_CLI_PATH": cli_path},
+                                               "cwd": project, "timeout": 180})
+
+    def test_studio_platform_plugin_uninstall_uses_installed_cli_path_and_platform_scope(self):
+        runner = importlib.import_module("runner")
+        cli_path = "/tmp/kb-journey-home/.local/bin/kb"
+        project = Path("/tmp/project-a")
+        observed = {}
+
+        def run_cli(command, **kwargs):
+            observed["command"] = command
+            observed["kwargs"] = kwargs
+            return subprocess.CompletedProcess(command, 0, "", ""), 0.0
+
+        result, elapsed = runner.run_studio_platform_plugin_uninstall(
+            "@kb-labs/commit", {"KB_JOURNEY_CLI_PATH": cli_path}, project, run_cli)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(elapsed, 0.0)
+        self.assertEqual(observed["command"], [
+            cli_path, "marketplace", "uninstall", "@kb-labs/commit", "--scope", "platform", "--json",
         ])
         self.assertEqual(observed["kwargs"], {"env": {"KB_JOURNEY_CLI_PATH": cli_path},
                                                "cwd": project, "timeout": 180})

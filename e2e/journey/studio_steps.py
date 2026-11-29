@@ -300,6 +300,55 @@ def playwright_case_passed(json_report: str | Path, case_id: str) -> bool:
     return bool(matched) and all(matched)
 
 
+def playwright_specs_passed(json_report: str | Path, expected_titles: list[str]) -> bool:
+    """Require every named Playwright spec to have executed and passed every attempt."""
+    try:
+        payload = json.loads(Path(json_report).read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or not isinstance(payload.get("suites"), list):
+            return False
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return False
+
+    outcomes: dict[str, bool] = {}
+
+    def visit(suites: list[dict]) -> bool:
+        for suite in suites:
+            if not isinstance(suite, dict):
+                return False
+            specs = suite.get("specs", [])
+            children = suite.get("suites", [])
+            if not isinstance(specs, list) or not isinstance(children, list):
+                return False
+            for spec in specs:
+                if not isinstance(spec, dict):
+                    return False
+                title = str(spec.get("title", ""))
+                if title not in expected_titles:
+                    continue
+                if title in outcomes:
+                    return False
+                tests = spec.get("tests")
+                passed = isinstance(tests, list) and bool(tests)
+                if passed:
+                    for test in tests:
+                        results = test.get("results") if isinstance(test, dict) else None
+                        if not isinstance(results, list) or not results:
+                            passed = False
+                            break
+                        if any(not isinstance(result, dict) or result.get("status") != "passed"
+                               for result in results):
+                            passed = False
+                            break
+                outcomes[title] = passed
+            if not visit(children):
+                return False
+        return True
+
+    if not visit(payload["suites"]):
+        return False
+    return bool(expected_titles) and all(outcomes.get(title) is True for title in expected_titles)
+
+
 def _output_excerpt(lines: deque[str]) -> str:
     if not lines:
         return ""

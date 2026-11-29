@@ -16,6 +16,7 @@ from studio_steps import (
     create_studio_environment,
     create_studio_member,
     playwright_case_passed,
+    playwright_specs_passed,
     record_studio_browser_step,
     run_studio_browser_step,
     _record_playwright_case_claims,
@@ -47,6 +48,25 @@ def fake_playwright_executable(browsers_path: Path) -> Path:
 
 
 class StudioJourneyTests(unittest.TestCase):
+    def test_playwright_expected_specs_require_nonempty_executed_passes(self):
+        with tempfile.TemporaryDirectory(prefix="studio-spec-verdict-") as temporary:
+            report = Path(temporary) / "playwright.json"
+            expected = ["MF-01 fixture test", "MF-02 fixture test"]
+            report.write_text(json.dumps({"suites": [{"specs": [
+                {"title": expected[0], "tests": [{"results": [{"status": "passed"}]}]},
+                {"title": expected[1], "tests": [{"results": [{"status": "passed"}]}]},
+            ]}]}), encoding="utf-8")
+            self.assertTrue(playwright_specs_passed(report, expected))
+
+            report.write_text(json.dumps({"suites": []}), encoding="utf-8")
+            self.assertFalse(playwright_specs_passed(report, expected))
+
+            report.write_text(json.dumps({"suites": [{"specs": [
+                {"title": expected[0], "tests": [{"results": [{"status": "passed"}]}]},
+                {"title": expected[1], "tests": [{"results": [{"status": "skipped"}]}]},
+            ]}]}), encoding="utf-8")
+            self.assertFalse(playwright_specs_passed(report, expected))
+
     def test_playwright_case_pass_requires_an_executed_matching_passing_spec(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "playwright.json"

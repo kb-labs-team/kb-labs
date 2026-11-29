@@ -116,8 +116,10 @@ test('selected project workflow history shows its successful and failed runs @S-
   await expect(page.getByText('journey-fails@1.0.0', { exact: true })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Status', exact: true })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Started At', exact: true })).toBeVisible();
-  await expect(page.getByText('SUCCESS', { exact: true })).toBeVisible();
-  await expect(page.getByText('FAILED', { exact: true })).toBeVisible();
+  const successfulRunRow = page.getByRole('row').filter({ hasText: healthyRunId!.slice(0, 16) });
+  const failedRunRow = page.getByRole('row').filter({ hasText: failedRunId!.slice(0, 16) });
+  await expect(successfulRunRow.getByText(/^success$/i)).toBeVisible();
+  await expect(failedRunRow.getByText(/^failed$/i)).toBeVisible();
 });
 
 test('workflow run details expose terminal status and captured step logs @S-021.2 @S-021.3 @S-021.4', async ({ page }) => {
@@ -130,14 +132,14 @@ test('workflow run details expose terminal status and captured step logs @S-021.
   await page.goto(`${GATEWAY}/p/workflows/runs/${encodeURIComponent(healthyRunId!)}`);
   await expect(page.getByRole('heading', { name: 'journey-hello', exact: true })).toBeVisible();
   await expect(page.getByText(`Run ${healthyRunId!.slice(0, 12)}...`, { exact: true })).toBeVisible();
-  await expect(page.getByText('Success', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^success$/i)).toBeVisible();
   await page.getByRole('button', { name: 'Engineering', exact: true }).click();
   await expect(page.getByText('hello', { exact: false }).last()).toBeVisible();
 
   await page.goto(`${GATEWAY}/p/workflows/runs/${encodeURIComponent(failedRunId!)}`);
   await expect(page.getByRole('heading', { name: 'journey-fails', exact: true })).toBeVisible();
   await expect(page.getByText(`Run ${failedRunId!.slice(0, 12)}...`, { exact: true })).toBeVisible();
-  await expect(page.getByText('Failed', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^failed$/i)).toBeVisible();
   await page.getByRole('button', { name: 'Engineering', exact: true }).click();
   await expect(page.getByText('Deliberate failure', { exact: false }).last()).toBeVisible();
   await expect(page.getByText('Shell command failed with exit code 23', { exact: false }).last()).toBeVisible();
