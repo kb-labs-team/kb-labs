@@ -262,11 +262,11 @@ def validate_diagnostic_product_workspace() -> dict[str, str] | None:
     if (not isinstance(archive_sha, str) or len(archive_sha) != 64
             or _file_sha256(archive_path) != archive_sha):
         raise ValueError("diagnostic product archive digest mismatch")
-    from diagnostic_product_manifest import archive_files, validate_tracked_archive_overlays
+    from diagnostic_product_manifest import archive_files, reconcile_tracked_archive_overlays
     actual_archive_files = archive_files(archive_path)
     if actual_archive_files != manifest.get("archiveFiles"):
         raise ValueError("diagnostic product archive contents do not match its manifest")
-    validate_tracked_archive_overlays(root, actual_archive_files)
+    reconcile_tracked_archive_overlays(root, actual_archive_files)
     files = manifest.get("files")
     if not isinstance(files, dict) or not files:
         raise ValueError("diagnostic product kit manifest has no file digest map")

@@ -46,6 +46,10 @@ REQUIRED_FILES = (
     ".journey/kb-create-release-index",
 )
 
+# The Studio build refreshes this source catalog, but it is not part of the
+# runtime candidate archive. Keep the product kit's source at the pinned SHA.
+RESTORABLE_GENERATED_SOURCES = frozenset({"studio/ui-kit/src/catalog.generated.ts"})
+
 
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
@@ -82,8 +86,8 @@ def archive_files(archive: Path) -> dict[str, str]:
     return result
 
 
-def validate_tracked_archive_overlays(root: Path, archive_digests: dict[str, str]) -> None:
-    """Allow generated tracked files only when the passing archive binds their exact bytes."""
+def reconcile_tracked_archive_overlays(root: Path, archive_digests: dict[str, str]) -> None:
+    """Keep archive-bound outputs and restore generated source files to the pinned commit."""
     changed = subprocess.run(
         ["git", "-C", str(root), "diff", "--name-only", "-z", "HEAD", "--"],
         check=True, capture_output=True, timeout=15,
@@ -94,7 +98,29 @@ def validate_tracked_archive_overlays(root: Path, archive_digests: dict[str, str
         relative = encoded.decode("utf-8", errors="strict")
         archived_digest = archive_digests.get(relative)
         path = root / relative
-        if archived_digest is None or not path.is_file() or sha256(path) != archived_digest:
+        if archived_digest is None:
+            if relative not in RESTORABLE_GENERATED_SOURCES:
+                raise ValueError(
+                    f"product checkout has tracked changes not bound to the candidate archive: {relative}"
+                )
+            staged = subprocess.run(
+                ["git", "-C", str(root), "diff", "--cached", "--quiet", "HEAD", "--", relative],
+                check=False, capture_output=True, timeout=15,
+            )
+            summary = subprocess.run(
+                ["git", "-C", str(root), "diff", "--summary", "HEAD", "--", relative],
+                check=True, capture_output=True, text=True, timeout=15,
+            ).stdout
+            if staged.returncode != 0 or summary or path.is_symlink() or not path.is_file():
+                raise ValueError(
+                    f"known generated source has a staged, deleted, or mode/type change: {relative}"
+                )
+            subprocess.run(
+                ["git", "-C", str(root), "checkout", "HEAD", "--", relative],
+                check=True, capture_output=True, timeout=15,
+            )
+            continue
+        if not path.is_file() or sha256(path) != archived_digest:
             raise ValueError(
                 f"product checkout has tracked changes not bound to the candidate archive: {relative}"
             )
@@ -121,7 +147,7 @@ def create(root: Path, product_sha: str, container_root: str, output: Path,
             or metadata.get("candidateArchiveSha256") != archive_digest):
         raise ValueError("product candidate archive is not bound to a passing exact-SHA producer record")
     archive_digests = archive_files(candidate_archive)
-    validate_tracked_archive_overlays(root, archive_digests)
+    reconcile_tracked_archive_overlays(root, archive_digests)
     files: dict[str, str] = {}
     for relative in REQUIRED_FILES:
         path = root / relative
