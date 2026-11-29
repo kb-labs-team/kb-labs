@@ -344,6 +344,11 @@ def collect_tests(report: dict) -> dict[str, dict]:
     return results
 
 
+def normalize_phase_message(value: object) -> str:
+    text = normalize_error(value)
+    return re.sub(r"\(\d+(?:\.\d+)?m\)(?=; invocation evidence:)", "(<duration>)", text)
+
+
 def same_playwright_exit_summary(base_message: object, candidate_message: object) -> bool:
     base_match = re.match(r"^Playwright exited (\d+)\b", str(base_message or ""))
     candidate_match = re.match(r"^Playwright exited (\d+)\b", str(candidate_message or ""))
@@ -399,8 +404,8 @@ def compare(base: dict[str, dict], candidate: dict[str, dict]) -> dict:
                     base[phase]["meta"].get("message"), candidate[phase]["meta"].get("message")
                 )
             ) and hashlib.sha256(
-                normalize_error(base[phase]["meta"].get("message", "")).encode()).hexdigest() != hashlib.sha256(
-                normalize_error(candidate[phase]["meta"].get("message", "")).encode()).hexdigest():
+                normalize_phase_message(base[phase]["meta"].get("message", "")).encode()).hexdigest() != hashlib.sha256(
+                normalize_phase_message(candidate[phase]["meta"].get("message", "")).encode()).hexdigest():
             deltas.append({"phase": phase, "change": "phase-failure-reason-change",
                            "base": {"status": base_verdict}, "candidate": {"status": candidate_verdict}})
         elif base_verdict == "FAIL":

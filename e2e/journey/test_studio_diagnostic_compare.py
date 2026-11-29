@@ -99,6 +99,12 @@ class StudioDiagnosticCompareTest(unittest.TestCase):
         candidate = "(node:9837) invocation evidence: invocations/calls.jsonl:96"
         self.assertEqual(normalize_error(base), normalize_error(candidate))
 
+    def test_phase_message_ignores_playwright_reporter_duration(self) -> None:
+        from studio_diagnostic_compare import normalize_phase_message
+        base = "43 passed (3.1m); invocation evidence: invocations/calls.jsonl:98"
+        candidate = "43 passed (2.9m); invocation evidence: invocations/calls.jsonl:96"
+        self.assertEqual(normalize_phase_message(base), normalize_phase_message(candidate))
+
     def test_phase_summary_change_is_explained_by_observed_test_delta(self) -> None:
         base = side("unexpected")
         candidate = side("unexpected")
