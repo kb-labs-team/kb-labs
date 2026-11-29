@@ -31,6 +31,7 @@ ALLOWED_FILES = {
     "studio-selection-plan.json",
 }
 CASE_ID = re.compile(r"S-\d+\.\d+")
+STUDIO_OMISSION_REASON = "no executable Journey registration; external E2E source"
 UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b", re.I)
 TIMESTAMP = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b")
 
@@ -105,14 +106,42 @@ def verify_side(root: Path, product_sha: str, harness_sha: str, image_id: str) -
             or not isinstance(selection_plan.get("steps"), list) or not selection_plan["steps"]
             or not isinstance(selection_owners, dict) or not selection_owners):
         raise EvidenceError("pinned Studio claim selection plan is malformed")
+    requested_claims = selection_plan.get("requestedClaims")
+    selected_claims = selection_plan.get("selectedClaims")
+    excluded_claims = selection_plan.get("excludedClaims")
+    if (selection_plan.get("area") != "studio" or selection_plan.get("mode") != "local"
+            or not isinstance(requested_claims, list)
+            or not all(isinstance(item, str) and item for item in requested_claims)
+            or requested_claims != sorted(set(requested_claims))
+            or selected_claims != selection_plan["selection"]
+            or not isinstance(excluded_claims, list)):
+        raise EvidenceError("pinned Studio requested/selected claim metadata is malformed")
+    excluded_ids = []
+    for item in excluded_claims:
+        if (not isinstance(item, dict) or item.get("reason") != STUDIO_OMISSION_REASON
+                or not isinstance(item.get("stepId"), str) or not item["stepId"]
+                or not isinstance(item.get("sources"), list) or not item["sources"]):
+            raise EvidenceError("pinned Studio omission metadata is malformed")
+        for source in item["sources"]:
+            path = PurePosixPath(source) if isinstance(source, str) else PurePosixPath("/")
+            if (not isinstance(source, str) or path.as_posix() != source or path.is_absolute()
+                    or ".." in path.parts or "\\" in source or len(path.parts) < 3
+                    or path.parts[0] != "e2e" or path.parts[1] in {"journey", "studio"}):
+                raise EvidenceError("pinned Studio plan omits an internal or invalid source")
+        excluded_ids.append(item["stepId"])
+    if (excluded_ids != sorted(set(excluded_ids))
+            or set(requested_claims) != set(selection_plan["selection"]) | set(excluded_ids)
+            or set(selection_plan["selection"]).intersection(excluded_ids)):
+        raise EvidenceError("pinned Studio claim partition is incomplete or overlaps")
     owner_claims = set()
     for name, claims in selection_owners.items():
         if (not isinstance(name, str) or not name or not isinstance(claims, list)
                 or any(not isinstance(item, str) or not item for item in claims)):
             raise EvidenceError("pinned Studio claim owner map is malformed")
         owner_claims.update(claims)
-    if not owner_claims.issubset(set(selection_plan["selection"])):
-        raise EvidenceError("pinned Studio claim owners exceed the requested selection")
+    if (selection_plan["steps"] != selection_plan["selection"]
+            or owner_claims != set(selection_plan["selection"])):
+        raise EvidenceError("pinned Studio executable steps and owner claims differ from selected IDs")
     if provenance["studioSelectionSha256"] != hashlib.sha256(
             (root / "studio-selection-plan.json").read_bytes()).hexdigest():
         raise EvidenceError("pinned Studio selection plan digest mismatch")

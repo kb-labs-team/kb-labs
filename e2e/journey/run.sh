@@ -65,9 +65,40 @@ if [[ -n "${KB_JOURNEY_SELECTION_PLAN_FILE:-}" ]]; then
   selection_json="$(python3 - "$KB_JOURNEY_SELECTION_PLAN_FILE" "${KB_JOURNEY_CASES:-}" <<'PY'
 import json, sys
 from pathlib import Path
+from pathlib import PurePosixPath
 
 plan = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 requested = sorted({item.strip() for item in sys.argv[2].split(",") if item.strip()})
+if not isinstance(plan, dict):
+    raise SystemExit("pinned Studio selection plan is not an object")
+requested_claims = plan.get("requestedClaims")
+selected_claims = plan.get("selectedClaims")
+excluded_claims = plan.get("excludedClaims")
+if (not isinstance(requested_claims, list)
+        or not all(isinstance(item, str) and item for item in requested_claims)
+        or requested_claims != sorted(set(requested_claims))
+        or selected_claims != requested or plan.get("area") != "studio" or plan.get("mode") != "local"
+        or not isinstance(excluded_claims, list)):
+    raise SystemExit("pinned Studio plan omits its exact requested/selected claim partition")
+excluded_ids = []
+for item in excluded_claims:
+    if not isinstance(item, dict) or item.get("reason") != "no executable Journey registration; external E2E source":
+        raise SystemExit("pinned Studio plan has an unapproved omitted-claim reason")
+    step_id, sources = item.get("stepId"), item.get("sources")
+    if not isinstance(step_id, str) or not step_id or not isinstance(sources, list) or not sources:
+        raise SystemExit("pinned Studio plan has malformed omitted-claim provenance")
+    for source in sources:
+        path = PurePosixPath(source) if isinstance(source, str) else PurePosixPath("/")
+        if (not isinstance(source, str) or path.as_posix() != source or path.is_absolute()
+                or ".." in path.parts or "\\" in source or len(path.parts) < 3
+                or path.parts[0] != "e2e" or path.parts[1] in {"journey", "studio"}):
+            raise SystemExit("pinned Studio plan omitted a claim with an internal or invalid source")
+    excluded_ids.append(step_id)
+if (excluded_ids != sorted(set(excluded_ids))
+        or set(requested_claims) != set(requested) | set(excluded_ids)
+        or set(requested).intersection(excluded_ids)
+        or plan.get("selection") != requested or plan.get("steps") != requested):
+    raise SystemExit("pinned Studio plan claim partition is incomplete or inconsistent")
 if (not isinstance(plan, dict) or plan.get("selection") != requested
         or not isinstance(plan.get("runners"), list) or not plan["runners"]
         or "service-local:explore" not in plan["runners"]
@@ -88,8 +119,8 @@ for name, claims in owners.items():
     if any(not isinstance(claim, str) or not claim for claim in claims):
         raise SystemExit("pinned Studio selection plan has malformed claim IDs")
     claimed.update(claims)
-if not claimed or not claimed.issubset(set(requested)):
-    raise SystemExit("pinned Studio selection plan has no valid owner claims")
+if claimed != set(requested):
+    raise SystemExit("pinned Studio selection plan owner claims do not match selected IDs")
 print(json.dumps(plan, separators=(",", ":")))
 PY
 )"

@@ -132,8 +132,13 @@ class StudioDiagnosticCompareTest(unittest.TestCase):
             selected_cases = sorted(set().union(*REQUIRED_CASES.values()))
             selection = {
                 "selection": selected_cases,
+                "requestedClaims": selected_cases,
+                "selectedClaims": selected_cases,
+                "excludedClaims": [],
+                "area": "studio",
+                "mode": "local",
                 "runners": ["service-local:explore"],
-                "steps": ["Studio"],
+                "steps": selected_cases,
                 "selectedClaimOwners": {"Studio": selected_cases},
             }
             selection_bytes = json.dumps(selection).encode()

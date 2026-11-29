@@ -126,11 +126,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 e2e/journey/hermetic_cli.py -- node ./cli/bin/dist/bin.js qa cases validate
-          claims="$(python3 e2e/journey/select_from_cases.py --claim-step-ids-for-area studio local)"
-          [[ -n "$claims" ]] || { echo "Studio diagnostic selection is empty." >&2; exit 1; }
-          printf '%s\n' "$claims" > "$BATCH_PRODUCER_OUTPUT/shared/studio-claims.txt"
-          selection_plan="$(KB_JOURNEY_CASES="$claims" KB_JOURNEY_SELECTION_MODE=local python3 e2e/journey/select_from_cases.py)"
-          printf '%s\n' "$selection_plan" > "$BATCH_PRODUCER_OUTPUT/shared/studio-selection-plan.json"
+          python3 e2e/studio_diagnostic_plan.py --area studio --mode local \
+            --plan "$BATCH_PRODUCER_OUTPUT/shared/studio-selection-plan.json" \
+            --claims "$BATCH_PRODUCER_OUTPUT/shared/studio-claims.txt"
       - id: diagnostic-image
         name: Build immutable Studio diagnostic harness image
         if: steps.diagnostic-mode.outputs.enabled == 'true'
