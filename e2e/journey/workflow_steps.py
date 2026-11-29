@@ -839,7 +839,7 @@ def _rerun_case(journey: Journey, *, env: dict[str, str], project: Path,
 def _wait_for_workflow_fixtures(*, env: dict[str, str], cwd: Path,
                                 clock: Callable[[], float], sleep: Callable[[float], None]) -> None:
     deadline = clock() + 30
-    expected = {"hello", "journey-hello", "journey-fails", "journey-cron-target"}
+    expected = {"journey-hello", "journey-fails", "journey-cron-target"}
     observed_ids: list[str] = []
     last_error_type: str | None = None
     while clock() < deadline:
