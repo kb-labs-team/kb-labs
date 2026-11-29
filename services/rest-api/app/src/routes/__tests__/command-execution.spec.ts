@@ -80,10 +80,12 @@ describe('project runtime command execution', () => {
     }), expect.objectContaining({ signal: expect.any(AbortSignal), onLog: expect.any(Function) }));
   });
 
+  // case: S-312.1
   it('rejects direct listener access without proof from the runtime guard', async () => {
     await setup();
     const response = await app.inject({ method: 'POST', url: '/api/v1/commands/execute', headers: { 'x-kb-project-id': 'prj_fixture' }, payload: { requestId: 'request-direct', pluginId: '@kb-labs/fixture', commandPath: 'commit preview', input: { argv: [], flags: {} } } });
     expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
     expect(execute).not.toHaveBeenCalled();
   });
 
