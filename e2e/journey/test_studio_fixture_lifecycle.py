@@ -46,20 +46,43 @@ class TemporaryPlatformPluginPhaseTests(unittest.TestCase):
 
     def test_preexisting_plugin_is_preserved_without_mutations(self):
         events = []
+        initial_plugins = ["@kb-labs/commit", "@kb-labs/steward"]
 
         def list_plugins():
             events.append("list")
-            return ["@kb-labs/commit"]
+            return list(initial_plugins)
+
+        def exercise():
+            events.append("exercise")
+            return None
 
         message = run_temporary_platform_plugin_phase(
             "@kb-labs/commit", list_plugins=list_plugins,
             install_plugin=lambda: events.append("install"),
             uninstall_plugin=lambda: events.append("uninstall"),
             restart_host=lambda phase: events.append(f"restart:{phase}"),
-            exercise_phase=lambda: None)
+            exercise_phase=exercise)
 
-        self.assertIn("refusing to change pre-existing state", message)
-        self.assertEqual(events, ["list"])
+        self.assertIsNone(message)
+        self.assertEqual(events, ["list", "exercise", "list"])
+
+    def test_preexisting_plugin_phase_reports_scope_changes_without_cleanup(self):
+        events = []
+        listed = [["@kb-labs/commit"], ["@kb-labs/commit", "@kb-labs/other"]]
+
+        def list_plugins():
+            events.append("list")
+            return listed.pop(0)
+
+        message = run_temporary_platform_plugin_phase(
+            "@kb-labs/commit", list_plugins=list_plugins,
+            install_plugin=lambda: events.append("install"),
+            uninstall_plugin=lambda: events.append("uninstall"),
+            restart_host=lambda phase: events.append(f"restart:{phase}"),
+            exercise_phase=lambda: events.append("exercise"))
+
+        self.assertIn("platform plugin scope changed", message)
+        self.assertEqual(events, ["list", "exercise", "list"])
 
     def test_cleanup_verification_failure_is_reported_after_restart(self):
         events = []

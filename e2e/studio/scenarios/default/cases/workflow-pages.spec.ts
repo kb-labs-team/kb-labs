@@ -139,7 +139,10 @@ test('workflow run details expose terminal status and captured step logs @S-021.
   await page.goto(`${GATEWAY}/p/workflows/runs/${encodeURIComponent(failedRunId!)}`);
   await expect(page.getByRole('heading', { name: 'journey-fails', exact: true })).toBeVisible();
   await expect(page.getByText(`Run ${failedRunId!.slice(0, 12)}...`, { exact: true })).toBeVisible();
-  await expect(page.getByText(/^failed$/i)).toBeVisible();
+  // The status badge is visually uppercase; the detail also exposes the exact
+  // lowercase terminal value. Assert both without a case-insensitive match.
+  await expect(page.getByText('FAILED', { exact: true })).toBeVisible();
+  await expect(page.getByText('failed', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Engineering', exact: true }).click();
   await expect(page.getByText('Deliberate failure', { exact: false }).last()).toBeVisible();
   await expect(page.getByText('Shell command failed with exit code 23', { exact: false }).last()).toBeVisible();

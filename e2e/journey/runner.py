@@ -245,13 +245,30 @@ def run_studio_platform_plugin_uninstall(package: str, service_env: dict[str, st
 
 def run_temporary_platform_plugin_phase(package: str, *, list_plugins, install_plugin,
                                         uninstall_plugin, restart_host, exercise_phase) -> str | None:
-    """Run a plugin-dependent phase without leaving platform scope changed."""
+    """Run a plugin-dependent phase without leaving platform scope changed.
+
+    Reuse an already installed package read-only; only install and clean up when
+    the initial platform scope is missing the package.
+    """
     try:
         initial_plugins = list_plugins()
     except Exception as error:
         return f"could not verify platform plugin scope before fixture: {error}"
     if package in initial_plugins:
-        return f"{package} is already installed in platform scope; refusing to change pre-existing state"
+        phase_error: str | None = None
+        try:
+            phase_error = exercise_phase()
+        except Exception as error:
+            phase_error = f"platform plugin phase failed with pre-existing {package}: {error}"
+        try:
+            remaining_plugins = list_plugins()
+            if remaining_plugins != initial_plugins:
+                state_error = f"platform plugin scope changed while exercising pre-existing {package}"
+                phase_error = f"{phase_error}; {state_error}" if phase_error else state_error
+        except Exception as error:
+            state_error = f"could not verify pre-existing platform plugin scope after fixture: {error}"
+            phase_error = f"{phase_error}; {state_error}" if phase_error else state_error
+        return phase_error
 
     phase_error: str | None = None
     cleanup_error: str | None = None
