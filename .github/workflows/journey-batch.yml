@@ -9,6 +9,18 @@ on:
         description: Optional baseline label recorded in batch metadata; the build compares against the default branch
         required: false
         type: string
+      studio_base_product_sha:
+        description: Diagnostic only; full product commit SHA for Studio baseline
+        required: false
+        type: string
+      studio_candidate_product_sha:
+        description: Diagnostic only; full product commit SHA for Studio candidate
+        required: false
+        type: string
+      studio_harness_sha:
+        description: Diagnostic only; full harness commit SHA, required to equal this workflow ref
+        required: false
+        type: string
 
 # Keep independent manual and batch runs from replacing one another.
 concurrency:
@@ -24,6 +36,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       selection: ${{ steps.selection.outputs.selection }}
+      diagnostic: ${{ steps.diagnostic-mode.outputs.enabled }}
+      diagnostic_image_id: ${{ steps.diagnostic-image.outputs.image_id }}
+      diagnostic_image_sha256: ${{ steps.diagnostic-image.outputs.tar_sha256 }}
+      diagnostic_harness_sha: ${{ steps.diagnostic-mode.outputs.harness_sha }}
     timeout-minutes: 60
     env:
       GOTOOLCHAIN: local
@@ -36,6 +52,31 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+      - id: diagnostic-mode
+        name: Validate explicit Studio diagnostic provenance
+        env:
+          BASE_PRODUCT_SHA: ${{ inputs.studio_base_product_sha }}
+          CANDIDATE_PRODUCT_SHA: ${{ inputs.studio_candidate_product_sha }}
+          HARNESS_SHA: ${{ inputs.studio_harness_sha }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          values=("$BASE_PRODUCT_SHA" "$CANDIDATE_PRODUCT_SHA" "$HARNESS_SHA")
+          supplied=0
+          for value in "${values[@]}"; do [[ -z "$value" ]] || supplied=$((supplied + 1)); done
+          if [[ "$supplied" == 0 ]]; then
+            printf 'enabled=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$supplied" != 3 || "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/verify/* ]]; then
+            echo "Studio diagnostics require all three inputs on a verify/* workflow_dispatch ref." >&2
+            exit 1
+          fi
+          for value in "${values[@]}"; do
+            [[ "$value" =~ ^[0-9a-f]{40}$ ]] || { echo "Diagnostic SHAs must be full lowercase commit SHAs." >&2; exit 1; }
+          done
+          [[ "$BASE_PRODUCT_SHA" != "$CANDIDATE_PRODUCT_SHA" ]] || { echo "Base and candidate product SHAs must differ." >&2; exit 1; }
+          [[ "$HARNESS_SHA" == "$WORKFLOW_SHA" ]] || { echo "Harness SHA must equal the checked-out workflow SHA." >&2; exit 1; }
+          printf 'enabled=true\nharness_sha=%s\n' "$HARNESS_SHA" >> "$GITHUB_OUTPUT"
       - id: selection
         name: Resolve the case selection for this trigger
         run: node scripts/ci/journey-batch-selection.mjs resolve "$GITHUB_EVENT_NAME" "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
@@ -74,12 +115,57 @@ jobs:
       - id: batch
         name: Produce shared build and candidate
         env:
-          BATCH_SELECTION: ${{ steps.selection.outputs.selection }}
+          BATCH_SELECTION: ${{ steps.diagnostic-mode.outputs.enabled == 'true' && 'area:studio' || steps.selection.outputs.selection }}
           KB_JOURNEY_PACKAGES_READY: ${{ steps.tgz-cache.outputs.cache-hit == 'true' && '1' || '0' }}
           DEVKIT_CACHE_HIT: ${{ steps.devkit-cas.outputs.cache-hit }}
           DEVKIT_CACHE_MODE: ${{ steps.devkit-cas.outputs.cache-mode }}
           DEVKIT_CACHE_STORE_PATH: ${{ steps.devkit-cas.outputs.store-path }}
         run: node scripts/ci/run-remote-stage.mjs --journey-batch-prepare "$BATCH_PRODUCER_OUTPUT" "$BATCH_BASELINE"
+      - name: Pin the Studio claim selection into the producer artifact
+        if: steps.diagnostic-mode.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          python3 e2e/journey/hermetic_cli.py -- node ./cli/bin/dist/bin.js qa cases validate
+          claims="$(python3 e2e/journey/select_from_cases.py --claim-step-ids-for-area studio local)"
+          [[ -n "$claims" ]] || { echo "Studio diagnostic selection is empty." >&2; exit 1; }
+          printf '%s\n' "$claims" > "$BATCH_PRODUCER_OUTPUT/shared/studio-claims.txt"
+          selection_plan="$(KB_JOURNEY_CASES="$claims" KB_JOURNEY_SELECTION_MODE=local python3 e2e/journey/select_from_cases.py)"
+          printf '%s\n' "$selection_plan" > "$BATCH_PRODUCER_OUTPUT/shared/studio-selection-plan.json"
+      - id: diagnostic-image
+        name: Build immutable Studio diagnostic harness image
+        if: steps.diagnostic-mode.outputs.enabled == 'true'
+        env:
+          HARNESS_SHA: ${{ steps.diagnostic-mode.outputs.harness_sha }}
+          IMAGE_OUTPUT: ${{ runner.temp }}/studio-diagnostic-harness
+        run: |
+          set -euo pipefail
+          bash e2e/journey/stage-runner-inputs.sh
+          node_base_image="$(node -e 'process.stdout.write(require("./tools/clikit/toolchain/node_policy_gen.json").nodeBaseImage)')"
+          toolchain_tag="kb-journey-toolchain:${HARNESS_SHA}"
+          docker build --target toolchain -f e2e/journey/Dockerfile.runner \
+            --build-arg "KB_JOURNEY_NODE_BASE_IMAGE=$node_base_image" \
+            -t "$toolchain_tag" .
+          image_tag="kb-studio-diagnostic:${HARNESS_SHA}"
+          docker build -f e2e/journey/Dockerfile.studio-diagnostic \
+            --build-arg "KB_JOURNEY_TOOLCHAIN_IMAGE=$toolchain_tag" \
+            --build-arg "KB_JOURNEY_HARNESS_SHA=$HARNESS_SHA" \
+            -t "$image_tag" .
+          image_id="$(docker image inspect --format '{{.Id}}' "$image_tag")"
+          image_harness_sha="$(docker image inspect --format '{{ index .Config.Labels "org.kb-labs.journey.harness-sha" }}' "$image_id")"
+          [[ "$image_harness_sha" == "$HARNESS_SHA" ]] || { echo "Built image harness label mismatch." >&2; exit 1; }
+          mkdir -p "$IMAGE_OUTPUT"
+          docker save -o "$IMAGE_OUTPUT/image.tar" "$image_id"
+          tar_sha256="$(sha256sum "$IMAGE_OUTPUT/image.tar" | awk '{print $1}')"
+          node -e 'const fs=require("fs"); const [out,harnessSha,imageId,tarSha256]=process.argv.slice(1); fs.writeFileSync(out, JSON.stringify({schema:"kb.journey-studio-image/v1", harnessSha, imageId, tarSha256})+"\n")' \
+            "$IMAGE_OUTPUT/image.json" "$HARNESS_SHA" "$image_id" "$tar_sha256"
+          printf 'image_id=%s\ntar_sha256=%s\n' "$image_id" "$tar_sha256" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && steps.diagnostic-mode.outputs.enabled == 'true'
+        with:
+          name: studio-diagnostic-harness-image
+          path: ${{ runner.temp }}/studio-diagnostic-harness
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -89,7 +175,7 @@ jobs:
           retention-days: 90
 
   local:
-    name: Installed local journey
+    name: ${{ needs.producer.outputs.diagnostic == 'true' && 'Studio diagnostic baseline (local mode)' || 'Installed local journey' }}
     runs-on: ubuntu-latest
     needs: producer
     timeout-minutes: 180
@@ -117,22 +203,80 @@ jobs:
           cache-dependency-path: tools/kb-devkit/go.sum
       - name: Install workspace dependencies
         run: corepack pnpm install --frozen-lockfile
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: needs.producer.outputs.diagnostic == 'true'
+        with:
+          ref: ${{ inputs.studio_base_product_sha }}
+          path: product-base
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/install-goreleaser
+        if: needs.producer.outputs.diagnostic == 'true'
+      - name: Install baseline product dependencies
+        if: needs.producer.outputs.diagnostic == 'true'
+        working-directory: product-base
+        run: corepack pnpm install --frozen-lockfile
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
         with:
           name: journey-build-candidate
           path: ${{ env.BATCH_PRODUCER_INPUT }}
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
+        if: needs.producer.outputs.diagnostic == 'true'
+        with:
+          name: studio-diagnostic-harness-image
+          path: ${{ runner.temp }}/studio-diagnostic-harness
+      - id: load-diagnostic-image
+        name: Load and verify the immutable diagnostic image
+        if: needs.producer.outputs.diagnostic == 'true'
+        env:
+          HARNESS_SHA: ${{ needs.producer.outputs.diagnostic_harness_sha }}
+          EXPECTED_IMAGE_ID: ${{ needs.producer.outputs.diagnostic_image_id }}
+          EXPECTED_TAR_SHA256: ${{ needs.producer.outputs.diagnostic_image_sha256 }}
+          IMAGE_DIR: ${{ runner.temp }}/studio-diagnostic-harness
+        run: |
+          set -euo pipefail
+          actual_tar_sha256="$(sha256sum "$IMAGE_DIR/image.tar" | awk '{print $1}')"
+          [[ "$actual_tar_sha256" == "$EXPECTED_TAR_SHA256" ]] || { echo "Harness image artifact digest mismatch." >&2; exit 1; }
+          metadata="$(node -e 'process.stdout.write(JSON.stringify(require(process.argv[1])))' "$IMAGE_DIR/image.json")"
+          node -e 'const m=JSON.parse(process.argv[1]); if(m.schema!=="kb.journey-studio-image/v1"||m.harnessSha!==process.argv[2]||m.imageId!==process.argv[3]||m.tarSha256!==process.argv[4])process.exit(1)' \
+            "$metadata" "$HARNESS_SHA" "$EXPECTED_IMAGE_ID" "$EXPECTED_TAR_SHA256"
+          docker load -i "$IMAGE_DIR/image.tar"
+          image_harness_sha="$(docker image inspect --format '{{ index .Config.Labels "org.kb-labs.journey.harness-sha" }}' "$EXPECTED_IMAGE_ID")"
+          [[ "$image_harness_sha" == "$HARNESS_SHA" ]] || { echo "Loaded diagnostic image harness label mismatch." >&2; exit 1; }
+          printf 'image_id=%s\n' "$EXPECTED_IMAGE_ID" >> "$GITHUB_OUTPUT"
+      - name: Prepare baseline product kit
+        if: needs.producer.outputs.diagnostic == 'true'
+        env:
+          PRODUCT_SHA: ${{ inputs.studio_base_product_sha }}
+          HARNESS_SHA: ${{ needs.producer.outputs.diagnostic_harness_sha }}
+        run: bash e2e/journey/studio-diagnostic.sh prepare-product "$GITHUB_WORKSPACE/product-base" "$PRODUCT_SHA" "$GITHUB_WORKSPACE" "$HARNESS_SHA"
       - name: Run local journey stage
+        if: needs.producer.outputs.diagnostic != 'true'
         run: node scripts/ci/journey-batch-selection.mjs run "$BATCH_SELECTION" -- e2e/journey/batch.sh mode local "$BATCH_PRODUCER_INPUT" "$BATCH_OUTPUT"
+      - name: Run full Studio baseline with pinned harness
+        if: needs.producer.outputs.diagnostic == 'true'
+        env:
+          PRODUCT_SHA: ${{ inputs.studio_base_product_sha }}
+          HARNESS_SHA: ${{ needs.producer.outputs.diagnostic_harness_sha }}
+          RUNNER_IMAGE_ID: ${{ steps.load-diagnostic-image.outputs.image_id }}
+        run: bash e2e/journey/studio-diagnostic.sh run-side "$GITHUB_WORKSPACE/product-base" "$PRODUCT_SHA" "$GITHUB_WORKSPACE" "$HARNESS_SHA" "$RUNNER_IMAGE_ID" "$BATCH_PRODUCER_INPUT" "$BATCH_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
+        if: always() && needs.producer.outputs.diagnostic != 'true'
         with:
           name: journey-local
           path: ${{ env.BATCH_OUTPUT }}
           if-no-files-found: warn
           retention-days: 90
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && needs.producer.outputs.diagnostic == 'true'
+        with:
+          name: studio-diagnostic-base
+          path: ${{ env.BATCH_OUTPUT }}
+          if-no-files-found: warn
+          retention-days: 14
 
   secured:
-    name: Installed secured journey
+    name: ${{ needs.producer.outputs.diagnostic == 'true' && 'Studio diagnostic candidate (local mode)' || 'Installed secured journey' }}
     runs-on: ubuntu-latest
     needs: producer
     timeout-minutes: 120
@@ -160,19 +304,77 @@ jobs:
           cache-dependency-path: tools/kb-devkit/go.sum
       - name: Install workspace dependencies
         run: corepack pnpm install --frozen-lockfile
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: needs.producer.outputs.diagnostic == 'true'
+        with:
+          ref: ${{ inputs.studio_candidate_product_sha }}
+          path: product-candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/install-goreleaser
+        if: needs.producer.outputs.diagnostic == 'true'
+      - name: Install candidate product dependencies
+        if: needs.producer.outputs.diagnostic == 'true'
+        working-directory: product-candidate
+        run: corepack pnpm install --frozen-lockfile
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
         with:
           name: journey-build-candidate
           path: ${{ env.BATCH_PRODUCER_INPUT }}
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
+        if: needs.producer.outputs.diagnostic == 'true'
+        with:
+          name: studio-diagnostic-harness-image
+          path: ${{ runner.temp }}/studio-diagnostic-harness
+      - id: load-diagnostic-image
+        name: Load and verify the immutable diagnostic image
+        if: needs.producer.outputs.diagnostic == 'true'
+        env:
+          HARNESS_SHA: ${{ needs.producer.outputs.diagnostic_harness_sha }}
+          EXPECTED_IMAGE_ID: ${{ needs.producer.outputs.diagnostic_image_id }}
+          EXPECTED_TAR_SHA256: ${{ needs.producer.outputs.diagnostic_image_sha256 }}
+          IMAGE_DIR: ${{ runner.temp }}/studio-diagnostic-harness
+        run: |
+          set -euo pipefail
+          actual_tar_sha256="$(sha256sum "$IMAGE_DIR/image.tar" | awk '{print $1}')"
+          [[ "$actual_tar_sha256" == "$EXPECTED_TAR_SHA256" ]] || { echo "Harness image artifact digest mismatch." >&2; exit 1; }
+          metadata="$(node -e 'process.stdout.write(JSON.stringify(require(process.argv[1])))' "$IMAGE_DIR/image.json")"
+          node -e 'const m=JSON.parse(process.argv[1]); if(m.schema!=="kb.journey-studio-image/v1"||m.harnessSha!==process.argv[2]||m.imageId!==process.argv[3]||m.tarSha256!==process.argv[4])process.exit(1)' \
+            "$metadata" "$HARNESS_SHA" "$EXPECTED_IMAGE_ID" "$EXPECTED_TAR_SHA256"
+          docker load -i "$IMAGE_DIR/image.tar"
+          image_harness_sha="$(docker image inspect --format '{{ index .Config.Labels "org.kb-labs.journey.harness-sha" }}' "$EXPECTED_IMAGE_ID")"
+          [[ "$image_harness_sha" == "$HARNESS_SHA" ]] || { echo "Loaded diagnostic image harness label mismatch." >&2; exit 1; }
+          printf 'image_id=%s\n' "$EXPECTED_IMAGE_ID" >> "$GITHUB_OUTPUT"
+      - name: Prepare candidate product kit
+        if: needs.producer.outputs.diagnostic == 'true'
+        env:
+          PRODUCT_SHA: ${{ inputs.studio_candidate_product_sha }}
+          HARNESS_SHA: ${{ needs.producer.outputs.diagnostic_harness_sha }}
+        run: bash e2e/journey/studio-diagnostic.sh prepare-product "$GITHUB_WORKSPACE/product-candidate" "$PRODUCT_SHA" "$GITHUB_WORKSPACE" "$HARNESS_SHA"
       - name: Run secured journey stage
+        if: needs.producer.outputs.diagnostic != 'true'
         run: node scripts/ci/journey-batch-selection.mjs run "$BATCH_SELECTION" -- e2e/journey/batch.sh mode secured "$BATCH_PRODUCER_INPUT" "$BATCH_OUTPUT"
+      - name: Run full Studio candidate with pinned harness
+        if: needs.producer.outputs.diagnostic == 'true'
+        env:
+          PRODUCT_SHA: ${{ inputs.studio_candidate_product_sha }}
+          HARNESS_SHA: ${{ needs.producer.outputs.diagnostic_harness_sha }}
+          RUNNER_IMAGE_ID: ${{ steps.load-diagnostic-image.outputs.image_id }}
+        run: bash e2e/journey/studio-diagnostic.sh run-side "$GITHUB_WORKSPACE/product-candidate" "$PRODUCT_SHA" "$GITHUB_WORKSPACE" "$HARNESS_SHA" "$RUNNER_IMAGE_ID" "$BATCH_PRODUCER_INPUT" "$BATCH_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
+        if: always() && needs.producer.outputs.diagnostic != 'true'
         with:
           name: journey-secured
           path: ${{ env.BATCH_OUTPUT }}
           if-no-files-found: warn
           retention-days: 90
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && needs.producer.outputs.diagnostic == 'true'
+        with:
+          name: studio-diagnostic-candidate
+          path: ${{ env.BATCH_OUTPUT }}
+          if-no-files-found: warn
+          retention-days: 14
 
   summary:
     name: Assemble journey artifacts and summary
@@ -190,29 +392,61 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
         id: producer-artifact
+        if: needs.producer.outputs.diagnostic != 'true'
         continue-on-error: true
         with:
           name: journey-build-candidate
           path: ${{ env.BATCH_PRODUCER_INPUT }}
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
         id: local-artifact
+        if: needs.producer.outputs.diagnostic != 'true'
         continue-on-error: true
         with:
           name: journey-local
           path: ${{ env.BATCH_LOCAL_INPUT }}
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
         id: secured-artifact
+        if: needs.producer.outputs.diagnostic != 'true'
         continue-on-error: true
         with:
           name: journey-secured
           path: ${{ env.BATCH_SECURED_INPUT }}
       - name: Assemble shared artifact and stage durations
         id: summarize
+        if: needs.producer.outputs.diagnostic != 'true'
         run: |
           selection_ids="$(node scripts/ci/journey-batch-selection.mjs ids "$BATCH_SELECTION")"
           e2e/journey/batch.sh summarize "$BATCH_OUTPUT" "$BATCH_PRODUCER_INPUT" "$BATCH_LOCAL_INPUT" "$BATCH_SECURED_INPUT" --selection "$selection_ids"
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
+        if: always() && needs.producer.outputs.diagnostic == 'true'
+        continue-on-error: true
+        with:
+          name: studio-diagnostic-base
+          path: .journey/studio-diagnostic/base
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
+        if: always() && needs.producer.outputs.diagnostic == 'true'
+        continue-on-error: true
+        with:
+          name: studio-diagnostic-candidate
+          path: .journey/studio-diagnostic/candidate
+      - name: Compare full Studio results with pinned provenance
+        if: always() && needs.producer.outputs.diagnostic == 'true'
+        env:
+          BASE_PRODUCT_SHA: ${{ inputs.studio_base_product_sha }}
+          CANDIDATE_PRODUCT_SHA: ${{ inputs.studio_candidate_product_sha }}
+          HARNESS_SHA: ${{ needs.producer.outputs.diagnostic_harness_sha }}
+          RUNNER_IMAGE_ID: ${{ needs.producer.outputs.diagnostic_image_id }}
+        run: |
+          python3 e2e/journey/studio_diagnostic_compare.py \
+            --base .journey/studio-diagnostic/base \
+            --candidate .journey/studio-diagnostic/candidate \
+            --base-product-sha "$BASE_PRODUCT_SHA" \
+            --candidate-product-sha "$CANDIDATE_PRODUCT_SHA" \
+            --harness-sha "$HARNESS_SHA" \
+            --runner-image-id "$RUNNER_IMAGE_ID" \
+            --output "$BATCH_OUTPUT/studio-delta"
       - name: Add batch summary
-        if: always()
+        if: always() && needs.producer.outputs.diagnostic != 'true'
         run: |
           summary_file="$BATCH_OUTPUT/shared/summary.md"
           if [ -f "$summary_file" ]; then
@@ -221,9 +455,16 @@ jobs:
             printf 'batch summary could not be assembled from downloaded artifacts\n' >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
+        if: always() && needs.producer.outputs.diagnostic != 'true'
         with:
           name: journey-shared
           path: ${{ env.BATCH_OUTPUT }}
           if-no-files-found: warn
           retention-days: 90
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && needs.producer.outputs.diagnostic == 'true'
+        with:
+          name: studio-diagnostic-delta
+          path: ${{ env.BATCH_OUTPUT }}/studio-delta
+          if-no-files-found: warn
+          retention-days: 14

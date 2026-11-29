@@ -30,7 +30,7 @@ from urllib.error import HTTPError, URLError
 
 import redaction
 import jsonl
-from journey_resources import workspace_resource, workspace_tool_entrypoints
+from journey_resources import product_resource, workspace_resource, workspace_tool_entrypoints
 
 class PtyReadinessUnsupported(RuntimeError):
     """The operating system cannot report whether a PTY child is reading its terminal."""
@@ -255,7 +255,7 @@ def _cli_process_result(result: Any) -> tuple[str, int]:
 
 @lru_cache(maxsize=1)
 def _error_catalog_entries() -> dict[str, dict[str, Any]]:
-    catalog_path = workspace_resource("core", "platform", "src", "error-envelope", "errors.catalog.json")
+    catalog_path = product_resource("core", "platform", "src", "error-envelope", "errors.catalog.json")
     try:
         catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:

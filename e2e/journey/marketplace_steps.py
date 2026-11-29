@@ -20,7 +20,7 @@ from pathlib import Path
 from pathlib import PurePosixPath
 from typing import Callable
 
-from journey_resources import active_platform_root, workspace_resource
+from journey_resources import active_platform_root, product_resource, workspace_resource
 from installed_fixture import layout_value
 from platform_snapshot import _platform_snapshot
 from journey_selection import read_journey_selection
@@ -655,10 +655,10 @@ def publish_commit_update_fixture(registry: str, source_version: str, env: dict[
             "PUBLISH_PACKAGES_DIR": str(output),
             "PUBLISH_PARALLELISM": "1",
             "VERDACCIO_URL": registry,
-            "KB_ERROR_CATALOG_PATH": str(workspace_resource(
+            "KB_ERROR_CATALOG_PATH": str(product_resource(
                 "core", "platform", "src", "error-envelope", "errors.catalog.json")),
         })
-        publish = ["sh", str(workspace_resource("e2e", "publisher", "publish.sh"))]
+        publish = ["sh", str(product_resource("e2e", "publisher", "publish.sh"))]
         _output(run_with_runner(runner, publish, cwd=root, env=publish_env, timeout=300), publish)
     return update_version
 

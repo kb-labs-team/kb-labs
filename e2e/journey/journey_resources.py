@@ -5,6 +5,7 @@ import hashlib
 import json
 import shlex
 import shutil
+import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable, NamedTuple
@@ -13,6 +14,19 @@ from journey_values import journey_value
 
 
 PRESERVED_FIXTURE_ROOTS: set[Path] = set()
+DIAGNOSTIC_PRODUCT_FILES: dict[str, str] | None = None
+DIAGNOSTIC_REQUIRED_PATHS = (
+    "tools/kb-create/install.sh",
+    ".journey/kb-create-release-index",
+)
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def register_preserved_fixture_root(path: Path) -> None:
@@ -181,6 +195,112 @@ def workspace_resource(*parts: str) -> Path:
     return resource_root().joinpath(*parts)
 
 
+def product_resource(*parts: str) -> Path:
+    """Resolve a product-side resource, refusing harness fallback in diagnostics."""
+    global DIAGNOSTIC_PRODUCT_FILES
+    configured_root = journey_value("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT", "")
+    if not configured_root:
+        return workspace_resource(*parts)
+    if DIAGNOSTIC_PRODUCT_FILES is None:
+        DIAGNOSTIC_PRODUCT_FILES = validate_diagnostic_product_workspace()
+    root = Path(configured_root).resolve(strict=True)
+    if Path(journey_value("KB_JOURNEY_WORKSPACE_ROOT", "")).resolve(strict=True) != root:
+        raise ValueError("diagnostic installed CLI workspace does not match the pinned product checkout")
+    candidate = root.joinpath(*parts)
+    resolved = candidate.resolve(strict=True)
+    try:
+        resolved.relative_to(root)
+    except ValueError as error:
+        raise ValueError(f"diagnostic product resource escapes its pinned workspace: {parts!r}") from error
+    if not resolved.is_file():
+        raise FileNotFoundError(f"diagnostic product resource is not a file: {parts!r}")
+    relative = resolved.relative_to(root).as_posix()
+    expected_digest = (DIAGNOSTIC_PRODUCT_FILES or {}).get(relative)
+    if not expected_digest:
+        raise ValueError(f"diagnostic product kit does not declare resource {relative!r}")
+    actual_digest = _file_sha256(resolved)
+    if actual_digest != expected_digest:
+        raise ValueError(f"diagnostic product resource digest mismatch for {relative!r}")
+    return resolved
+
+
+def validate_diagnostic_product_workspace() -> dict[str, str] | None:
+    """Prove the read-only side checkout before the diagnostic runner uses it."""
+    global DIAGNOSTIC_PRODUCT_FILES
+    configured_root = journey_value("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT", "")
+    if not configured_root:
+        return None
+    root = Path(configured_root).resolve(strict=True)
+    if Path(journey_value("KB_JOURNEY_WORKSPACE_ROOT", "")).resolve(strict=True) != root:
+        raise ValueError("diagnostic installed CLI workspace does not match the pinned product checkout")
+    expected_sha = journey_value("KB_JOURNEY_EXPECTED_PRODUCT_SHA", "")
+    if len(expected_sha) != 40 or any(char not in "0123456789abcdef" for char in expected_sha):
+        raise ValueError("diagnostic product SHA must be a full lowercase commit SHA")
+    actual = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", "HEAD^{commit}"],
+        check=True, capture_output=True, text=True, timeout=15,
+    ).stdout.strip()
+    if actual != expected_sha:
+        raise ValueError("diagnostic product checkout does not match its declared SHA")
+    diff = subprocess.run(
+        ["git", "-C", str(root), "diff", "--quiet", "HEAD", "--"],
+        check=False, capture_output=True, timeout=15,
+    )
+    if diff.returncode != 0:
+        raise ValueError("diagnostic product checkout has modified tracked files")
+    manifest_path = Path(journey_value("KB_JOURNEY_DIAGNOSTIC_PRODUCT_MANIFEST", ""))
+    if not manifest_path.is_file():
+        raise FileNotFoundError("diagnostic product kit manifest is missing")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if (not isinstance(manifest, dict) or manifest.get("schema") != "kb.journey-product-kit/v1"
+            or manifest.get("productSha") != expected_sha):
+        raise ValueError("diagnostic product kit manifest provenance mismatch")
+    kit_root = Path(manifest.get("productRoot", "")).resolve(strict=True)
+    if kit_root != root:
+        raise ValueError("diagnostic product kit root does not match the mounted workspace")
+    archive_relative = manifest.get("candidateArchive")
+    archive_path = Path(journey_value("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ARCHIVE", "")).resolve(strict=True)
+    archive_name = PurePosixPath(archive_relative) if isinstance(archive_relative, str) else None
+    if (archive_name is None or archive_name.is_absolute() or ".." in archive_name.parts
+            or archive_path != (root.joinpath(*archive_name.parts)).resolve(strict=True)):
+        raise ValueError("diagnostic product archive path does not match its manifest")
+    archive_sha = manifest.get("candidateArchiveSha256")
+    if (not isinstance(archive_sha, str) or len(archive_sha) != 64
+            or _file_sha256(archive_path) != archive_sha):
+        raise ValueError("diagnostic product archive digest mismatch")
+    from diagnostic_product_manifest import archive_files
+    actual_archive_files = archive_files(archive_path)
+    if actual_archive_files != manifest.get("archiveFiles"):
+        raise ValueError("diagnostic product archive contents do not match its manifest")
+    files = manifest.get("files")
+    if not isinstance(files, dict) or not files:
+        raise ValueError("diagnostic product kit manifest has no file digest map")
+    normalized: dict[str, str] = {}
+    for name, digest in files.items():
+        if (not isinstance(name, str) or not isinstance(digest, str)
+                or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest)):
+            raise ValueError("diagnostic product kit manifest contains an invalid file digest")
+        source = (root / name).resolve(strict=True)
+        source.relative_to(root)
+        if not source.is_file() or _file_sha256(source) != digest:
+            raise ValueError(f"diagnostic product kit file digest mismatch for {name!r}")
+        normalized[name] = digest
+    for relative in DIAGNOSTIC_REQUIRED_PATHS:
+        expected_digest = normalized.get(relative)
+        source = root / relative
+        if not expected_digest or not source.is_file():
+            raise ValueError(f"diagnostic product manifest omits required input {relative!r}")
+        if _file_sha256(source) != expected_digest:
+            raise ValueError(f"diagnostic product input digest mismatch for {relative!r}")
+    for relative, digest in actual_archive_files.items():
+        source = (root / relative).resolve(strict=True)
+        source.relative_to(root)
+        if not source.is_file() or _file_sha256(source) != digest:
+            raise ValueError(f"diagnostic product checkout differs from its archive at {relative!r}")
+    DIAGNOSTIC_PRODUCT_FILES = normalized
+    return normalized
+
+
 def config_parser_source_path() -> Path:
     """Resolve the parser from the explicitly selected workspace or image layout."""
     layout_name = journey_value("KB_JOURNEY_RESOURCE_LAYOUT", "workspace")
@@ -192,7 +312,9 @@ def config_parser_source_path() -> Path:
             f"{', '.join(sorted(JOURNEY_RESOURCE_LAYOUTS))}"
         ) from error
 
-    parser_path = workspace_resource(*PurePosixPath(layout.config_parser).parts)
+    parser_path = (product_resource("core", "config", "dist", "index.js")
+                   if journey_value("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT", "")
+                   else workspace_resource(*PurePosixPath(layout.config_parser).parts))
     if not parser_path.is_file():
         raise FileNotFoundError(
             f"journey resource layout {layout_name!r} ({layout.root}) requires "
@@ -466,7 +588,7 @@ def main() -> int:
 def workspace_tool_entrypoints() -> tuple[Path, ...]:
     """Resolve declared Go tool entrypoints from the workspace resource set."""
     return tuple(
-        workspace_resource(*resource.source.split("/"))
+        product_resource(*resource.source.split("/"))
         for resource in RUNNER_IMAGE_RESOURCES
         if resource.source.startswith("tools/") and resource.source.endswith("/main.go")
     )
@@ -513,11 +635,17 @@ def case_catalog_root() -> Path:
 
 def installed_platform_resource(*parts: str) -> Path:
     """Return a contract shipped separately with the installed platform."""
+    if journey_value("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT", ""):
+        if parts == ("ux-result", "machine-result.schema.json"):
+            return product_resource("core", "platform", "contracts", *parts)
+        if parts == ("error-envelope.schema.json",):
+            return product_resource("core", "platform", "src", "error-envelope", *parts)
+        raise ValueError(f"diagnostic product kit does not define installed contract {parts!r}")
     return Path("/opt/kb-contracts").joinpath(*parts)
 
 
 def _platform_layout() -> dict:
-    value = json.loads(workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json").read_text())
+    value = json.loads(product_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json").read_text())
     if not isinstance(value, dict):
         raise ValueError("platform layout contract is not an object")
     return value
@@ -651,9 +779,9 @@ def installer_scenario_resources(host_os: str, host_arch: str) -> list[Path]:
     return [
         catalog,
         *sorted(catalog.glob("*.md")),
-        workspace_resource("core", "platform", "contracts", "ux-result", "machine-result.schema.json"),
-        workspace_resource("core", "platform", "src", "error-envelope", "error-envelope.schema.json"),
-        workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json"),
+        product_resource("core", "platform", "contracts", "ux-result", "machine-result.schema.json"),
+        product_resource("core", "platform", "src", "error-envelope", "error-envelope.schema.json"),
+        product_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json"),
         fixture_root / f"compatibility-matrix-{host_os}-{host_arch}.json",
         fixture_root / f"missing-host-binary-{host_os}-{host_arch}.json",
         installed_platform_resource("ux-result", "machine-result.schema.json"),

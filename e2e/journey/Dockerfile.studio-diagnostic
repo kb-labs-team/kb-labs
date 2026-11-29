@@ -1,0 +1,24 @@
+ARG KB_JOURNEY_TOOLCHAIN_IMAGE
+FROM ${KB_JOURNEY_TOOLCHAIN_IMAGE}
+
+ARG KB_JOURNEY_HARNESS_SHA
+LABEL org.kb-labs.journey.harness-sha=${KB_JOURNEY_HARNESS_SHA}
+ENV KB_JOURNEY_HARNESS_SHA=${KB_JOURNEY_HARNESS_SHA}
+ENV KB_JOURNEY_RESOURCE_LAYOUT=workspace
+ENV PYTHONPATH=/opt/kb-journey/e2e/journey
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+ENV NODE_PATH=/opt/kb-studio-playwright/node_modules
+
+WORKDIR /opt/kb-journey
+COPY e2e/journey /opt/kb-journey/e2e/journey
+COPY e2e/compose-owner.sh /opt/kb-journey/e2e/compose-owner.sh
+COPY docs/qa/scenarios /opt/kb-journey/docs/qa/scenarios
+COPY e2e/platform/fixtures/installer-cases /opt/kb-journey/e2e/platform/fixtures/installer-cases
+COPY .journey/runner-inputs/marketplace-sync-server.mjs /opt/kb-journey/e2e/platform/fixtures/marketplace-sync-server.mjs
+COPY .journey/runner-inputs/static/logo.svg /opt/kb-journey/e2e/platform/fixtures/static/logo.svg
+COPY e2e/platform/journey-update-packages.mjs /opt/kb-journey/e2e/platform/journey-update-packages.mjs
+COPY e2e/publisher/publish.sh /opt/kb-journey/e2e/publisher/publish.sh
+COPY .journey/runner-inputs/studio-specs /opt/kb-studio-playwright/specs
+COPY e2e/journey/studio-playwright.config.mjs /opt/kb-studio-playwright/playwright.config.mjs
+
+ENTRYPOINT ["python3", "/opt/kb-journey/e2e/journey/entrypoint.py"]

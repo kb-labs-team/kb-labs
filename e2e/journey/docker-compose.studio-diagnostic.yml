@@ -1,0 +1,35 @@
+services:
+  platform:
+    volumes:
+      - ${KB_JOURNEY_HARNESS_SOURCE:?harness workspace is required}/e2e:/workspace/e2e-host:ro
+  idp-stub:
+    build:
+      context: ${KB_JOURNEY_HARNESS_SOURCE:?harness workspace is required}/e2e/oidc-idp
+      dockerfile: Dockerfile
+    volumes:
+      - ${KB_JOURNEY_HARNESS_SOURCE:?harness workspace is required}/e2e/oidc-idp/certs:/certs:ro
+  mock-llm:
+    volumes:
+      - ${KB_JOURNEY_HARNESS_SOURCE:?harness workspace is required}/e2e/journey/mock_llm_server.py:/fixture/mock_llm_server.py:ro
+  runner:
+    image: ${KB_JOURNEY_DIAGNOSTIC_RUNNER_IMAGE:?diagnostic producer image is required}
+    build: !reset null
+    pull_policy: never
+    entrypoint: ["python3", "/opt/kb-journey/e2e/journey/entrypoint.py"]
+    working_dir: /opt/kb-journey
+    environment:
+      PYTHONPATH: /opt/kb-journey/e2e/journey
+      KB_JOURNEY_RESOURCE_LAYOUT: workspace
+      KB_JOURNEY_SELECTION_MODE: local
+      KB_JOURNEY_GIT_REVISION: ${KB_JOURNEY_EXPECTED_PRODUCT_SHA:?product SHA is required}
+      KB_JOURNEY_WORKSPACE_ROOT: /opt/kb-product
+      KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT: /opt/kb-product
+      KB_JOURNEY_DIAGNOSTIC_PRODUCT_MANIFEST: /opt/kb-product/.journey/diagnostic-product-manifest.json
+      KB_JOURNEY_DIAGNOSTIC_PRODUCT_ARCHIVE: /opt/kb-product/.journey/diagnostic-batch/shared/build-candidate.tar
+      KB_JOURNEY_EXPECTED_PRODUCT_SHA: ${KB_JOURNEY_EXPECTED_PRODUCT_SHA:?product SHA is required}
+      KB_JOURNEY_EXPECTED_HARNESS_SHA: ${KB_JOURNEY_EXPECTED_HARNESS_SHA:?harness SHA is required}
+      KB_JOURNEY_DIAGNOSTIC_EVIDENCE_DIR: /summary/diagnostic-raw
+    volumes:
+      - ${KB_JOURNEY_REPORT_SOURCE:?harness report directory is required}:/summary
+      - ${KB_JOURNEY_PRODUCT_SOURCE:?product workspace is required}:/opt/kb-product:ro
+      - ${KB_JOURNEY_HARNESS_SOURCE:?harness workspace is required}/e2e/oidc-idp/certs:/e2e-oidc-certs:ro

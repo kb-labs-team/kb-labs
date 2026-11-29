@@ -34,7 +34,7 @@ JOURNEY_COMPOSE_INITIALIZED=0
 REGISTRY_COMPOSITION_ROOT=""
 
 journey_compose_init() {
-  local root="${1:-}" lane="${2:-container}" canonical_root owner_directory owner_root rendered overlay_path owner_source
+  local root="${1:-}" lane="${2:-container}" canonical_root owner_directory owner_root rendered overlay_path owner_source product_root
 
   case "$lane" in
     container) JOURNEY_LANE_CONTAINER_RUNTIME="required" ;;
@@ -63,13 +63,27 @@ journey_compose_init() {
     printf 'workspace root must resolve to the checkout containing e2e/compose-owner.sh; use: journey_compose_init %q\n' "$owner_root" >&2
     return 2
   fi
-  export KB_JOURNEY_WORKSPACE_SOURCE="$canonical_root"
+  product_root="${KB_JOURNEY_DIAGNOSTIC_PRODUCT_SOURCE:-$canonical_root}"
+  if [[ ! -d "$product_root" ]]; then
+    printf 'diagnostic product source is not a directory: %q\n' "$product_root" >&2
+    return 2
+  fi
+  product_root="$(cd "$product_root" && pwd -P)" || return 2
+  export KB_JOURNEY_HARNESS_SOURCE="$canonical_root"
+  export KB_JOURNEY_PRODUCT_SOURCE="$product_root"
+  export KB_JOURNEY_WORKSPACE_SOURCE="$product_root"
   JOURNEY_COMPOSE_INITIALIZED=1
 
   if [[ "$JOURNEY_LANE_CONTAINER_RUNTIME" == "none" ]]; then
     return 0
   fi
-  JOURNEY_COMPOSE_FILES=(-f e2e/docker-compose.yml -f e2e/journey/docker-compose.yml)
+  if [[ -n "${KB_JOURNEY_DIAGNOSTIC_PRODUCT_SOURCE:-}" ]]; then
+    JOURNEY_COMPOSE_FILES=(-f "$product_root/e2e/docker-compose.yml"
+      -f "$canonical_root/e2e/journey/docker-compose.yml"
+      -f "$canonical_root/e2e/journey/docker-compose.studio-diagnostic.yml")
+  else
+    JOURNEY_COMPOSE_FILES=(-f e2e/docker-compose.yml -f e2e/journey/docker-compose.yml)
+  fi
   if ! compose_owner_init; then
     COMPOSE_AVAILABLE=0
     return 0
@@ -78,7 +92,7 @@ journey_compose_init() {
 
   if [[ ",${COMPOSE_PROFILES:-}," == *",marketplace-registry,"* ]]; then
     REGISTRY_COMPOSITION_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/kb-journey-registry-composition.XXXXXX")"
-    rendered="$(node "$root/services/marketplace-registry/app/scripts/render-journey-composition.mjs" \
+    rendered="$(node "$product_root/services/marketplace-registry/app/scripts/render-journey-composition.mjs" \
       --output "$REGISTRY_COMPOSITION_ROOT" --registry-url http://marketplace-registry:5071)"
     overlay_path="$(node -e 'const value=JSON.parse(process.argv[1]); process.stdout.write(value.composeOverlayPath)' "$rendered")"
     JOURNEY_COMPOSE_FILES+=(-f "$overlay_path")

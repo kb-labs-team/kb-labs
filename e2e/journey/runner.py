@@ -9,6 +9,7 @@ from installed_fixture import active_platform_root, layout_relative, layout_valu
 from journey_values import journey_value
 
 import json
+import hashlib
 import base64
 import os
 import platform
@@ -47,13 +48,14 @@ from installer_case_steps import (run_doctor_root_isolation_step,
 from installer_case_steps import parse_install_refusal
 from journey_resources import (case_catalog_root, host_structured_log_problem, journey_module,
                                parse_shell_commands, preserved_fixture_roots, remove_tree_preserving,
-                               resource_root, workspace_resource)
+                               product_resource, resource_root, workspace_resource)
+from installed_host_proof import inspect_installed_kb
 from project_service_path import project_service_path
 from release_index import channel_platform_version, stable_platform_version
 from service_steps import (FlowGraph, Journey, JourneyContractError, record_candidate_provenance, record_runner_failure,
                            run_selected_smoke,
                            record_runner_exception, replay_steps)
-from redaction import redact_text
+from redaction import redact_report_value, redact_text
 from journey_dependencies import FLOW_GRAPH_STATE_PRODUCERS
 from journey_selection import (JourneySelectionError, active_journey_selection,
                                read_journey_selection, use_journey_selection)
@@ -89,7 +91,9 @@ from invocations import (
 from journey_evidence import (apply_clean_install_case_evidence, clean_install_evidence_profile,
                              capture_clean_install_artifacts)
 
-INSTALLER = "/usr/local/share/kb-create/install.sh"
+INSTALLER = (str(product_resource("tools", "kb-create", "install.sh"))
+             if journey_value("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT", "")
+             else "/usr/local/share/kb-create/install.sh")
 FRONT_DOOR = journey_value("KB_JOURNEY_FRONT_DOOR", "agent")
 SCENARIO = journey_value("KB_JOURNEY_SCENARIO", "commit")
 VARIANT = journey_value("KB_JOURNEY_VARIANT", "default")
@@ -709,6 +713,169 @@ def run(args: list[str], *, env=None, cwd=None, timeout=900, input_text=None):
                                        stderr=result.stderr or ""), duration
 
 
+def persist_diagnostic_installed_product_proof(phase: str, checkpoint: str) -> None:
+    evidence_root = os.environ.get("KB_JOURNEY_DIAGNOSTIC_EVIDENCE_DIR", "")
+    if not evidence_root:
+        return
+    product_root = Path(journey_value("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT", required=True)).resolve(strict=True)
+    product_sha = journey_value("KB_JOURNEY_EXPECTED_PRODUCT_SHA", required=True)
+    product_manifest_path = product_root / ".journey/diagnostic-product-manifest.json"
+    product_manifest = json.loads(product_manifest_path.read_text(encoding="utf-8"))
+    active_index_path = HOME / ".local/share/kb-create/release-index.json"
+    receipt_path = PLATFORM_CURRENT / ".kb/v2/receipt.json"
+    launcher_path = BIN / "kb-create"
+    kb_shim_path = BIN / "kb"
+    if any(not path.is_file() for path in (active_index_path, receipt_path, launcher_path, kb_shim_path)):
+        raise RuntimeError("diagnostic installed product proof is missing its active release, receipt, or CLI")
+
+    def file_digest(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
+
+    installed_index = json.loads(active_index_path.read_text(encoding="utf-8"))
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    plan = receipt.get("plan", {}) if isinstance(receipt, dict) else {}
+    artifacts = plan.get("artifacts", []) if isinstance(plan, dict) else []
+    cli_artifacts = [item for item in artifacts if isinstance(item, dict)
+                     and item.get("package") == "@kb-labs/cli-bin"] if isinstance(artifacts, list) else []
+    active_root = PLATFORM_CURRENT.resolve(strict=True)
+    if len(cli_artifacts) != 1:
+        raise RuntimeError("active installed host CLI is missing from the receipt-selected platform")
+    try:
+        default_kb_home = PLATFORM / layout_value("sharedStateDirectory") / layout_value("kbHomeDirectory")
+        version_roots = PLATFORM / layout_value("versionRoots.path")
+        installed_kb = inspect_installed_kb(BIN, PLATFORM, PLATFORM_CURRENT, active_root,
+                                            version_roots, default_kb_home)
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        raise RuntimeError("installed kb command does not match the active product-created platform") from error
+    service_graph = plan.get("serviceGraph", {}) if isinstance(plan, dict) else {}
+    release_digest = plan.get("releaseDigest") if isinstance(plan, dict) else None
+    installed_digest = installed_index.get("digest") if isinstance(installed_index, dict) else None
+    release_root = product_root / ".journey/release/journey-candidate"
+    matching_indexes = []
+    for candidate_index_path in sorted(release_root.glob("release-index*.json")):
+        candidate_index = json.loads(candidate_index_path.read_text(encoding="utf-8"))
+        candidate_digest = candidate_index.get("digest") if isinstance(candidate_index, dict) else None
+        if candidate_digest == release_digest:
+            relative = candidate_index_path.relative_to(product_root).as_posix()
+            candidate_file_digest = file_digest(candidate_index_path)
+            if product_manifest.get("files", {}).get(relative) != candidate_file_digest:
+                raise RuntimeError("sealed product release index does not match its manifest digest")
+            matching_indexes.append((candidate_index_path, candidate_file_digest))
+    cli_identity, _ = run([str(launcher_path), "version", "--json"], env=os.environ.copy(), timeout=30)
+    if cli_identity.returncode != 0:
+        raise RuntimeError("diagnostic installed CLI did not return its version identity")
+    identity_envelope = read_kb_create_cli_result("version", cli_identity)
+    identity_data = decode_ux_success_result(identity_envelope)
+    cli_version = identity_data.get("version") if isinstance(identity_data, dict) else None
+    cli_commit = identity_data.get("commit") if isinstance(identity_data, dict) else None
+    platform_version = service_graph.get("platformVersion") if isinstance(service_graph, dict) else None
+    producer_proof = product_manifest.get("producerProof", {}) if isinstance(product_manifest, dict) else {}
+    if (product_manifest.get("productSha") != product_sha
+            or not re.fullmatch(r"[0-9a-f]{40}", product_sha)
+            or not isinstance(producer_proof, dict) or producer_proof.get("productSha") != product_sha
+            or not isinstance(release_digest, str)
+            or release_digest != installed_digest or len(matching_indexes) != 1
+            or not isinstance(receipt.get("id"), str) or not receipt["id"]
+            or not isinstance(cli_version, str) or not cli_version
+            or cli_commit != product_sha
+            or installed_kb["installedKbPackageVersion"] != cli_artifacts[0].get("version")
+            or not isinstance(platform_version, str) or not platform_version):
+        raise RuntimeError("active install receipt and CLI do not match the exact product release index")
+    sealed_index_path, sealed_index_sha = matching_indexes[0]
+    proof = {
+        "schema": "kb.journey-studio-installed-product/v1",
+        "phase": phase,
+        "checkpoint": checkpoint,
+        "productSha": product_sha,
+        "productArchiveSha256": product_manifest["candidateArchiveSha256"],
+        "releaseDigest": release_digest,
+        "sealedReleaseIndexPath": sealed_index_path.relative_to(product_root).as_posix(),
+        "releaseIndexSha256": sealed_index_sha,
+        "sealedReleaseIndexSha256": sealed_index_sha,
+        "installedReleaseIndexSha256": file_digest(active_index_path),
+        "receiptSha256": file_digest(receipt_path),
+        "receiptId": receipt["id"],
+        "platformVersion": platform_version,
+        "launcherSha256": file_digest(launcher_path),
+        **installed_kb,
+        "cliVersion": cli_version,
+        "cliCommit": cli_commit,
+    }
+    proof_path = Path(evidence_root) / f"{phase}.{checkpoint}-proof.json"
+    proof_path.parent.mkdir(parents=True, exist_ok=True)
+    proof_path.write_text(json.dumps(proof, sort_keys=True, separators=(",", ":")) + "\n",
+                          encoding="utf-8")
+    proof_path.chmod(0o600)
+
+
+def persist_diagnostic_playwright_report(source: Path, phase: str, *, env: Mapping[str, str],
+                                         passed: bool, duration: float, message: str) -> None:
+    """Persist complete reporter JSON with secret values redacted for side comparison."""
+    evidence_root = os.environ.get("KB_JOURNEY_DIAGNOSTIC_EVIDENCE_DIR", "")
+    if not evidence_root:
+        return
+    if not source.is_file():
+        raise RuntimeError(f"diagnostic Studio phase {phase} did not produce its Playwright JSON")
+    report = json.loads(source.read_text(encoding="utf-8"))
+    if not isinstance(report, dict):
+        raise RuntimeError(f"diagnostic Studio phase {phase} produced malformed Playwright JSON")
+    def sanitize(value: object, key: str = "") -> object:
+        normalized_key = key.casefold().replace("_", "-")
+        if any(fragment in normalized_key for fragment in
+               ("authorization", "cookie", "header", "password", "token", "secret", "api-key", "body")):
+            return "[REDACTED]"
+        if normalized_key == "attachments":
+            if not isinstance(value, list):
+                return []
+            safe_attachments = []
+            for item in value:
+                if not isinstance(item, dict):
+                    continue
+                safe_attachments.append({
+                    key_name: redact_text(str(item[key_name]), env=env)
+                    for key_name in ("name", "contentType") if isinstance(item.get(key_name), str)
+                })
+            return safe_attachments
+        if isinstance(value, dict):
+            return {str(item_key): sanitize(item_value, str(item_key))
+                    for item_key, item_value in value.items()}
+        if isinstance(value, list):
+            return [sanitize(item, key) for item in value]
+        if isinstance(value, str):
+            return redact_report_value(value, env=env)
+        return value
+
+    safe_report = sanitize(report)
+    evidence_path = Path(evidence_root)
+    evidence_path.mkdir(parents=True, exist_ok=True)
+    target = evidence_path / f"{phase}.playwright.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    temporary.write_text(json.dumps(safe_report, sort_keys=True, separators=(",", ":")) + "\n",
+                         encoding="utf-8")
+    temporary.chmod(0o600)
+    temporary.replace(target)
+    metadata = {
+        "schema": "kb.journey-studio-phase/v1",
+        "phase": phase,
+        "status": "PASS" if passed else "FAIL",
+        "durationSeconds": round(duration, 3),
+        "message": redact_text(message, env=env),
+        "reportFile": target.name,
+    }
+    metadata_path = target.with_name(f"{phase}.meta.json")
+    metadata_tmp = metadata_path.with_suffix(metadata_path.suffix + ".tmp")
+    metadata_tmp.write_text(json.dumps(metadata, sort_keys=True, separators=(",", ":")) + "\n",
+                            encoding="utf-8")
+    metadata_tmp.chmod(0o600)
+    metadata_tmp.replace(metadata_path)
+    persist_diagnostic_installed_product_proof(phase, "post")
+
+
 def installer_command(args: list[str], *, env: Mapping[str, str], secret: str,
                       input: str | None = None, timeout: int = 1200) -> CompletedProcess[str]:
     installer_env = dict(env)
@@ -1211,7 +1378,7 @@ def verify_listener_ownership():
 def uninstall_removed_platform_root():
     receipt = PLATFORM_CURRENT / ".kb" / "v2" / "receipt.json"
     snapshots = PLATFORM / layout_value('sharedStateDirectory') / "snapshots"
-    layout = json.loads(workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json").read_text())
+    layout = json.loads(product_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json").read_text())
     roots = layout.get("versionRoots", {})
     versions = PLATFORM / roots.get("path", layout_value('versionRoots.path'))
     return not PLATFORM.exists() and not versions.exists() and not receipt.exists() and not snapshots.exists()
@@ -1482,8 +1649,8 @@ def _main(*, update_variant_runner=None):
         # The prerequisite is evaluated by kb-create install; install.sh itself only downloads.
         (BIN / "kb-create").exists() and None
         launcher, _ = run([str(BIN / "kb-create"), "install"], env=env, timeout=90) if (BIN / "kb-create").exists() else (result, 0)
-        node_engine_helper = workspace_resource("core", "plugin-runtime", "src", "platform-resolve", "node-engine.mjs")
-        root_manifest = workspace_resource("package.json")
+        node_engine_helper = product_resource("core", "plugin-runtime", "src", "platform-resolve", "node-engine.mjs")
+        root_manifest = product_resource("package.json")
         policy_result = run_command(
             ["node", str(node_engine_helper), "--required-major", str(root_manifest)], env=BASE_ENV,
         )
@@ -1927,6 +2094,7 @@ def _main(*, update_variant_runner=None):
                     "KB_STUDIO_PLAYWRIGHT_JSON": str(phase_json),
                     "KB_STUDIO_PLAYWRIGHT_OUTPUT_DIR": str(Path(private_dir) / "results"),
                 }
+                persist_diagnostic_installed_product_proof("studio-empty-project", "pre")
                 with invocation_context(step_id="S-120.1"):
                     passed, elapsed, message = run_studio_browser_step([
                         "/opt/kb-studio-playwright/node_modules/.bin/playwright", "test",
@@ -1934,6 +2102,9 @@ def _main(*, update_variant_runner=None):
                     ], phase_env, service_report, "local", True, cases=["S-120.1"], timeout=180,
                         project_claims_to_report=False,
                         step_name="Studio empty project registry phase")
+                persist_diagnostic_playwright_report(
+                    phase_json, "studio-empty-project", env=phase_env,
+                    passed=passed, duration=elapsed, message=message)
                 TIMES["Studio empty project browser journey"] = elapsed
                 if not passed:
                     return message
@@ -2822,12 +2993,16 @@ def _main(*, update_variant_runner=None):
                             "KB_STUDIO_PLAYWRIGHT_OUTPUT_DIR": str(Path(private_dir) / "results"),
                             **(extra_env or {}),
                         }
+                        persist_diagnostic_installed_product_proof(f"studio-{phase}", "pre")
                         passed, elapsed, message = run_studio_browser_step([
                             "/opt/kb-studio-playwright/node_modules/.bin/playwright", "test",
                             "--config=/opt/kb-studio-playwright/playwright.config.mjs",
                             "--grep", grep,
                         ], phase_env, service_report, mode, studio_shell_passed,
                             cases=cases, timeout=240, step_name=f"Studio {phase} browser phase")
+                        persist_diagnostic_playwright_report(
+                            phase_json, f"studio-{phase}", env=phase_env,
+                            passed=passed, duration=elapsed, message=message)
                         TIMES[f"Studio {phase} browser phase"] = elapsed
                         claims_passed = all(playwright_case_passed(phase_json, case_id) for case_id in cases)
                         if passed and not claims_passed:
@@ -3046,6 +3221,7 @@ def _main(*, update_variant_runner=None):
                             "KB_STUDIO_PLAYWRIGHT_JSON": str(suite_json),
                             "KB_STUDIO_PLAYWRIGHT_OUTPUT_DIR": str(Path(private_dir) / "results"),
                         }
+                        persist_diagnostic_installed_product_proof("studio-late-suite", "pre")
                         with invocation_context(step_id=studio_claims):
                             studio_passed, studio_elapsed, studio_message = run_studio_browser_step([
                                 "/opt/kb-studio-playwright/node_modules/.bin/playwright", "test",
@@ -3053,6 +3229,9 @@ def _main(*, update_variant_runner=None):
                                 "--grep-invert", r"@S-120\.1|@S-021\.5|@S-046\.(1|2|3)",
                             ], browser_env, service_report, mode, studio_shell_passed,
                                 cases=browser_claims, timeout=660)
+                        persist_diagnostic_playwright_report(
+                            suite_json, "studio-late-suite", env=browser_env,
+                            passed=studio_passed, duration=studio_elapsed, message=studio_message)
                         TIMES["Studio browser journey"] = studio_elapsed
                         browser_case_results = {
                             case_id: playwright_case_passed(suite_json, case_id)

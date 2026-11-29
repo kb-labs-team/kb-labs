@@ -54,7 +54,7 @@ from invocations import (
 )
 from journey_resources import (installer_case_fixture_root, installer_scenario_resources,
                                active_platform_root,
-                               register_preserved_fixture_root,
+                               product_resource, register_preserved_fixture_root,
                                snapshot_tree, workspace_resource)
 from service_port_assertions import (assert_managed_root_offset, assert_root_offset, service_ports,
                                      service_transport_ports, service_transport_urls)
@@ -320,7 +320,7 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
         shutil.copyfile(served_tarball if key == identity else source_tarball, changed_copy)
         _repack_candidate_with_changed_mtimes(source_tarball, repacked_set / filename)
 
-    producer = workspace_resource("e2e", "platform", "journey-update-packages.mjs")
+    producer = product_resource("e2e", "platform", "journey-update-packages.mjs")
     def candidate_version(package_set: Path) -> str:
         result = evidence_run_command(["node", str(producer), "--base-version", "1.0.0",
                                        "--packages-dir", str(package_set),
@@ -398,7 +398,9 @@ def assert_immutable_publish_conflict(result: CompletedProcess[str], *, package:
 def run_candidate_provenance_mismatch_step(*, launcher: str, candidate_index: Path,
                                            installed_root: Path, registry: str,
                                            run_command: CommandRunner) -> None:
-    sealer = shutil.which("kb-create-release-index")
+    sealer = (str(product_resource(".journey", "kb-create-release-index"))
+              if os.environ.get("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT")
+              else shutil.which("kb-create-release-index"))
     if not sealer:
         raise RuntimeError("journey runner is missing kb-create-release-index; run `KB_JOURNEY_CASES=PC-001.19 e2e/journey/run.sh` to rebuild and rerun the case")
     receipt = json.loads((installed_root / ".kb/v2/receipt.json").read_text(encoding="utf-8"))
@@ -424,10 +426,10 @@ def run_candidate_provenance_mismatch_step(*, launcher: str, candidate_index: Pa
                 "PUBLISH_PACKAGES_DIR": str(publisher_dir),
                 "PUBLISH_PARALLELISM": "1",
                 "VERDACCIO_URL": registry,
-                "KB_ERROR_CATALOG_PATH": str(workspace_resource(
+                "KB_ERROR_CATALOG_PATH": str(product_resource(
                     "core", "platform", "src", "error-envelope", "errors.catalog.json")),
             })
-            conflict = evidence_run_command(["sh", str(workspace_resource(
+            conflict = evidence_run_command(["sh", str(product_resource(
                 "e2e", "publisher", "publish.sh"))], env=publisher_environment, timeout=180)
             assert_immutable_publish_conflict(conflict, package=package, version=version,
                                               changed_tarball=publisher_tarball)
@@ -1620,7 +1622,7 @@ def run_stable_layout_contract_refusal_step(*, mode: str, platform_root: Path,
         stable_parent_existed = stable_contract.parent.exists()
         stable_kb_parent_existed = stable_contract.parent.parent.exists()
         root_before = snapshot_tree(platform_root)
-        contract_bytes = workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json").read_bytes()
+        contract_bytes = product_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json").read_bytes()
         failure: BaseException | None = None
         try:
             stable_contract.parent.mkdir(parents=True, exist_ok=True)
@@ -2111,13 +2113,13 @@ def run_repeat_plan_readonly_step(*, mode: str, launcher: str, stable_index: Pat
 
 
 def _runtime_state_paths() -> tuple[str, ...]:
-    layout_path = workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json")
+    layout_path = product_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json")
     layout = json.loads(layout_path.read_text(encoding="utf-8"))
     return tuple(layout["runtimeStatePaths"]) + (layout["platformDataRoot"]["statePath"],)
 
 
 def _snapshot_installation_owned_tree(root: Path) -> dict[str, tuple[str, bytes | str | None]]:
-    layout_path = workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json")
+    layout_path = product_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json")
     layout = json.loads(layout_path.read_text(encoding="utf-8"))
     runtime_paths = tuple(Path(path).parts for path in _runtime_state_paths())
     runtime_paths += tuple(Path(item["statePath"]).parts for item in layout.get("sharedRuntimePaths", []))
@@ -2511,7 +2513,7 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                 or graph.get("profile") != "default"
                 or not _service_ids_match(selected_plan["serviceGraph"], graph)):
             raise RuntimeError("receipt service declarations do not equal the selected profile plan")
-        layout = json.loads(workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json").read_text())
+        layout = json.loads(product_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json").read_text())
         roots_contract = layout.get("versionRoots", {})
         version_dir = apply_root / roots_contract.get("path", layout_value('versionRoots.path'))
         if not apply_root.is_dir() or not (apply_root / layout_value('currentLink')).is_symlink() or not (version_dir / (apply_root / layout_value('currentLink')).resolve().name).is_dir():

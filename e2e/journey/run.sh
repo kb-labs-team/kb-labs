@@ -54,10 +54,48 @@ selection_json=""
 selected_selectors=""
 compose_profiles_json='[]'
 unset COMPOSE_PROFILES
-if [[ -z "$compose_action" && -z "${KB_JOURNEY_ONLY:-}" ]]; then
+if [[ -z "$compose_action" && -z "${KB_JOURNEY_ONLY:-}" && -z "${KB_JOURNEY_SELECTION_PLAN_FILE:-}" ]]; then
   python3 e2e/journey/hermetic_cli.py -- node ./cli/bin/dist/bin.js qa cases validate
 fi
-if [[ -n "${KB_JOURNEY_CASES:-}" ]]; then
+if [[ -n "${KB_JOURNEY_SELECTION_PLAN_FILE:-}" ]]; then
+  if [[ -z "${KB_JOURNEY_DIAGNOSTIC_RUNNER_IMAGE:-}" || ! -s "$KB_JOURNEY_SELECTION_PLAN_FILE" ]]; then
+    echo "A pinned Journey selection plan is only valid with an immutable diagnostic runner image." >&2
+    exit 2
+  fi
+  selection_json="$(python3 - "$KB_JOURNEY_SELECTION_PLAN_FILE" "${KB_JOURNEY_CASES:-}" <<'PY'
+import json, sys
+from pathlib import Path
+
+plan = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+requested = sorted({item.strip() for item in sys.argv[2].split(",") if item.strip()})
+if (not isinstance(plan, dict) or plan.get("selection") != requested
+        or not isinstance(plan.get("runners"), list) or not plan["runners"]
+        or "service-local:explore" not in plan["runners"]
+        or not all(isinstance(item, str) and item for item in plan["runners"])
+        or len(set(plan["runners"])) != len(plan["runners"])
+        or not isinstance(plan.get("steps"), list) or not plan["steps"]
+        or not all(isinstance(item, str) and item for item in plan["steps"])
+        or not isinstance(plan.get("composeProfiles"), list)
+        or not all(isinstance(item, str) and item for item in plan["composeProfiles"])):
+    raise SystemExit("pinned Studio selection plan is malformed or does not match its claim selection")
+owners = plan.get("selectedClaimOwners")
+if not isinstance(owners, dict):
+    raise SystemExit("pinned Studio selection plan omits claim ownership")
+claimed = set()
+for name, claims in owners.items():
+    if not isinstance(name, str) or not name or not isinstance(claims, list):
+        raise SystemExit("pinned Studio selection plan has malformed claim ownership")
+    if any(not isinstance(claim, str) or not claim for claim in claims):
+        raise SystemExit("pinned Studio selection plan has malformed claim IDs")
+    claimed.update(claims)
+if not claimed or not claimed.issubset(set(requested)):
+    raise SystemExit("pinned Studio selection plan has no valid owner claims")
+print(json.dumps(plan, separators=(",", ":")))
+PY
+)"
+selected_selectors="$(python3 -c 'import json,sys; print(",".join(json.load(sys.stdin)["runners"]))' <<< "$selection_json")"
+  compose_profiles_json="$(python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["composeProfiles"]))' <<< "$selection_json")"
+elif [[ -n "${KB_JOURNEY_CASES:-}" ]]; then
   selection_json="$(python3 e2e/journey/select_from_cases.py)"
   selected_selectors="$(python3 -c 'import json,sys; print(",".join(json.load(sys.stdin)["runners"]))' <<< "$selection_json")"
   compose_profiles_json="$(python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["composeProfiles"]))' <<< "$selection_json")"
@@ -171,8 +209,11 @@ run_selector() {
     while IFS=$'\t' read -r runner_selector front scenario variant profile; do
       unset KB_JOURNEY_SERVICE_PROFILE
       if [[ -n "$profile" ]]; then export KB_JOURNEY_SERVICE_PROFILE="$profile"; fi
-      run_journey "$runner_selector" "$front" "$scenario" "$variant"
+      if ! run_journey "$runner_selector" "$front" "$scenario" "$variant"; then
+        (( DIAGNOSTIC_IMAGE_MISMATCH == 0 )) || break
+      fi
     done < <(python3 -c 'import json,sys; print("\n".join("\t".join((d["selector"],d["front_door"],d["scenario"],d["variant"],d["service_profile"])) for d in json.load(sys.stdin)))' <<< "$runner_json")
+    (( DIAGNOSTIC_IMAGE_MISMATCH == 0 )) || break
   done <<< "$(printf '%s' "$selectors" | tr ',' '\n')"
   if (( had_profile )); then export KB_JOURNEY_SERVICE_PROFILE="$saved_profile"; else unset KB_JOURNEY_SERVICE_PROFILE; fi
 }
@@ -208,8 +249,30 @@ start_project_container_monitors() {
 mkdir -p .journey/reports
 rm -f .journey/reports/journey-summary.md
 find .journey/reports -maxdepth 1 -type d -name 'platform-state-*' -exec rm -rf {} +
-journey_toolchain_ensure "$ROOT"
-journey_compose build publisher runner idp-stub
+if [[ -n "${KB_JOURNEY_DIAGNOSTIC_RUNNER_IMAGE:-}" ]]; then
+  if [[ ! "$KB_JOURNEY_DIAGNOSTIC_RUNNER_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "Diagnostic Journey runner image must be an immutable sha256 image ID." >&2
+    exit 2
+  fi
+  if [[ ! "${KB_JOURNEY_EXPECTED_HARNESS_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Diagnostic Journey requires a full expected harness SHA." >&2
+    exit 2
+  fi
+  if ! docker image inspect "$KB_JOURNEY_DIAGNOSTIC_RUNNER_IMAGE" >/dev/null 2>&1; then
+    echo "Diagnostic Journey runner image is not loaded in the local Docker store." >&2
+    exit 2
+  fi
+  image_harness_sha=$(docker image inspect --format '{{ index .Config.Labels "org.kb-labs.journey.harness-sha" }}' \
+    "$KB_JOURNEY_DIAGNOSTIC_RUNNER_IMAGE") || exit 2
+  if [[ "$image_harness_sha" != "$KB_JOURNEY_EXPECTED_HARNESS_SHA" ]]; then
+    echo "Diagnostic Journey image label does not match the declared harness SHA." >&2
+    exit 2
+  fi
+  journey_compose build publisher idp-stub
+else
+  journey_toolchain_ensure "$ROOT"
+  journey_compose build publisher runner idp-stub
+fi
 if [[ ",${COMPOSE_PROFILES:-}," == *",marketplace-registry,"* ]]; then
   journey_build_marketplace_registry_images
 fi
@@ -238,6 +301,24 @@ run_journey() {
     status=1
     return
   fi
+  if [[ -n "${KB_JOURNEY_DIAGNOSTIC_RUNNER_IMAGE:-}" ]]; then
+    local actual_image
+    actual_image=$(docker inspect --format '{{.Image}}' "$container_id") || {
+      echo "Could not inspect the diagnostic runner container image." >&2
+      status=1
+      DIAGNOSTIC_IMAGE_MISMATCH=1
+      docker rm -sf "$container_id" >/dev/null 2>&1 || true
+      return
+    }
+    printf '%s\t%s\n' "$runner_selector" "$actual_image" >> .journey/reports/diagnostic-runner-images.tsv
+    if [[ "$actual_image" != "$KB_JOURNEY_DIAGNOSTIC_RUNNER_IMAGE" ]]; then
+      echo "Diagnostic runner container used an image other than the verified producer image." >&2
+      status=1
+      DIAGNOSTIC_IMAGE_MISMATCH=1
+      docker rm -sf "$container_id" >/dev/null 2>&1 || true
+      return 1
+    fi
+  fi
   start_container_monitor "$container_id"
   start_project_container_monitors
   if ! container_exit=$(docker wait "$container_id"); then
@@ -251,6 +332,7 @@ run_journey() {
 
 RUN_INDEX=0
 status=0
+DIAGNOSTIC_IMAGE_MISMATCH=0
 if [[ -n "${KB_JOURNEY_CASES:-}" ]]; then
   run_selector "$selected_selectors"
 elif [[ -n "${KB_JOURNEY_ONLY:-}" ]]; then

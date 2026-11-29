@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from platform_state_dump import dump_platform_state, failure_dump_environment
 from dispatch_registry import RUNNERS
 from scoreboard import write_scoreboards
-from journey_resources import case_catalog_root, journey_module
+from journey_resources import case_catalog_root, journey_module, validate_diagnostic_product_workspace
 from invocations import print_report_text, write_report_json, write_report_text
 from journey_selection import JourneySelection, JourneySelectionError, read_journey_selection, use_journey_selection
 import redaction
@@ -233,6 +233,14 @@ def run_runner(runner_path: str | Path, summary_path: str | Path, mode: str,
     exit_code = 0
     try:
         with _runner_signal_handlers():
+            expected_harness = os.environ.get("KB_JOURNEY_EXPECTED_HARNESS_SHA", "")
+            embedded_harness = os.environ.get("KB_JOURNEY_HARNESS_SHA", "")
+            diagnostic = bool(os.environ.get("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT"))
+            if diagnostic and (len(expected_harness) != 40 or len(embedded_harness) != 40):
+                raise RuntimeError("diagnostic run requires full harness SHA values")
+            if expected_harness and expected_harness != embedded_harness:
+                raise RuntimeError("diagnostic harness SHA does not match the declared harness SHA")
+            validate_diagnostic_product_workspace()
             namespace = runpy.run_path(str(runner_path), run_name="journey_runner_module")
             runner_main = namespace.get("main")
             if not callable(runner_main):

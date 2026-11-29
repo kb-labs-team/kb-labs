@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterator, Mapping, Optional
 
-from journey_resources import config_parser_source_path, workspace_resource
+from journey_resources import config_parser_source_path, product_resource, workspace_resource
 
 if TYPE_CHECKING:
     from invocations import CompletedProcess
@@ -20,7 +20,7 @@ PathTransform = Callable[[bytes], Optional[bytes]]
 
 
 def _layout() -> dict:
-    source = workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json")
+    source = product_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json")
     value = json.loads(source.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError("platform layout contract is not an object")

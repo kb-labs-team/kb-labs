@@ -1,15 +1,18 @@
 """Project service URL paths built by the shared TypeScript contracts package."""
 
 from functools import lru_cache
+import os
 from pathlib import Path
 from invocations import run_command
-from journey_resources import resource_root, workspace_resource
+from journey_resources import product_resource, resource_root, workspace_resource
 from journey_values import MissingJourneyState
 
 
 def require_project_service_path_builder() -> Path:
-    repo_root = resource_root()
-    builder = workspace_resource("core", "plugin-contracts", "dist", "project-service-path.js")
+    diagnostic_root = os.environ.get("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT", "")
+    repo_root = Path(diagnostic_root).resolve(strict=True) if diagnostic_root else resource_root()
+    builder = (product_resource("core", "plugin-contracts", "dist", "project-service-path.js")
+               if diagnostic_root else workspace_resource("core", "plugin-contracts", "dist", "project-service-path.js"))
     if not builder.is_file():
         raise RuntimeError(
             "The shared project service URL builder is not built. Run "
