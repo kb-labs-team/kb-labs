@@ -38,8 +38,20 @@ class HostBashTests(unittest.TestCase):
             self.assertEqual(generated_policy.returncode, 0, generated_policy.stderr)
             shutil.copy2(ROOT / "e2e/verdaccio/clear-candidates.sh", repo / "e2e/verdaccio/clear-candidates.sh")
             for name in ("run.sh", "../compose-owner.sh", "candidate-services.sh", "runner-toolchain.sh", "teardown-compose.sh",
-                         "container_outcomes.py", "jsonl.py"):
+                         "container_outcomes.py", "invocations.py", "journey_resources.py", "journey_values.py",
+                         "redaction.py", "jsonl.py"):
                 shutil.copy2(JOURNEY / name, journey / name)
+            boundary = subprocess.run(
+                [sys.executable, "-c",
+                 "import subprocess; from invocations import TimeoutExpired; "
+                 "assert TimeoutExpired is subprocess.TimeoutExpired"],
+                cwd=repo,
+                env={**os.environ, "PYTHONPATH": str(journey)},
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(boundary.returncode, 0, boundary.stderr)
 
             bin_dir = sandbox / "bin"
             bin_dir.mkdir()
