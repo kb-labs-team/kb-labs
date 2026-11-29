@@ -437,7 +437,7 @@ jobs:
           HARNESS_SHA: ${{ needs.producer.outputs.diagnostic_harness_sha }}
           RUNNER_IMAGE_ID: ${{ needs.producer.outputs.diagnostic_image_id }}
         run: |
-          python3 e2e/journey/studio_diagnostic_compare.py \
+          python3 e2e/studio_diagnostic_compare.py \
             --base .journey/studio-diagnostic/base \
             --candidate .journey/studio-diagnostic/candidate \
             --base-product-sha "$BASE_PRODUCT_SHA" \

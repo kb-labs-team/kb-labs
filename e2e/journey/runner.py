@@ -714,7 +714,7 @@ def run(args: list[str], *, env=None, cwd=None, timeout=900, input_text=None):
 
 
 def persist_diagnostic_installed_product_proof(phase: str, checkpoint: str) -> None:
-    evidence_root = os.environ.get("KB_JOURNEY_DIAGNOSTIC_EVIDENCE_DIR", "")
+    evidence_root = journey_value("KB_JOURNEY_DIAGNOSTIC_EVIDENCE_DIR", "")
     if not evidence_root:
         return
     product_root = Path(journey_value("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT", required=True)).resolve(strict=True)
@@ -815,7 +815,7 @@ def persist_diagnostic_installed_product_proof(phase: str, checkpoint: str) -> N
 def persist_diagnostic_playwright_report(source: Path, phase: str, *, env: Mapping[str, str],
                                          passed: bool, duration: float, message: str) -> None:
     """Persist complete reporter JSON with secret values redacted for side comparison."""
-    evidence_root = os.environ.get("KB_JOURNEY_DIAGNOSTIC_EVIDENCE_DIR", "")
+    evidence_root = journey_value("KB_JOURNEY_DIAGNOSTIC_EVIDENCE_DIR", "")
     if not evidence_root:
         return
     if not source.is_file():

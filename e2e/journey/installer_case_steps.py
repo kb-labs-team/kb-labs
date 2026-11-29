@@ -399,7 +399,7 @@ def run_candidate_provenance_mismatch_step(*, launcher: str, candidate_index: Pa
                                            installed_root: Path, registry: str,
                                            run_command: CommandRunner) -> None:
     sealer = (str(product_resource(".journey", "kb-create-release-index"))
-              if os.environ.get("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT")
+              if journey_value("KB_JOURNEY_DIAGNOSTIC_PRODUCT_ROOT", "")
               else shutil.which("kb-create-release-index"))
     if not sealer:
         raise RuntimeError("journey runner is missing kb-create-release-index; run `KB_JOURNEY_CASES=PC-001.19 e2e/journey/run.sh` to rebuild and rerun the case")
