@@ -20,6 +20,8 @@ from container_outcomes import (
 )
 import jsonl
 
+FULL_CONTAINER_ID = "a" * 64
+
 
 class DockerModel:
     """Independent model of inspect, logs, events and stats at container teardown."""
@@ -44,6 +46,101 @@ class DockerModel:
 
 
 class ContainerOutcomeTests(unittest.TestCase):
+    def test_exec_teardown_race_requires_exact_signature_and_full_container_identity(self):
+        detail = (
+            "OCI runtime exec failed: exec failed: unable to start container process: "
+            "error executing setns process: exit status 1; runc init error(s): "
+            "nsexec-1[733150]: failed to open /proc/86865/ns/ipc: No such file or directory; "
+            "nsexec-0[733149]: failed to sync with stage-1: next state (got 0 of 4 bytes)"
+        )
+        exact = DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 1, detail)
+        self.assertTrue(exact.is_exec_teardown_race_for(FULL_CONTAINER_ID))
+        self.assertFalse(exact.is_exec_teardown_race_for("container-name"))
+
+        for changed in (
+            detail.replace("/ns/ipc", "/ns/mnt"),
+            detail.replace("No such file or directory", "Permission denied"),
+            detail.replace("exit status 1", "exit status 2"),
+            detail.replace("got 0 of 4 bytes", "got 1 of 4 bytes"),
+        ):
+            with self.subTest(detail=changed):
+                error = DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 1, changed)
+                self.assertFalse(error.is_exec_teardown_race_for(FULL_CONTAINER_ID))
+
+    def test_monitor_confirms_exact_setns_teardown_race_on_same_full_id(self):
+        detail = (
+            "OCI runtime exec failed: exec failed: unable to start container process: "
+            "error executing setns process: exit status 1; runc init error(s): "
+            "nsexec-1[733150]: failed to open /proc/86865/ns/ipc: No such file or directory; "
+            "nsexec-0[733149]: failed to sync with stage-1: next state (got 0 of 4 bytes)"
+        )
+
+        class Publisher:
+            def __init__(self, running):
+                self.states = iter(running)
+                self.last_state = running[-1]
+                self.metrics_id = None
+
+            def inspect_for_monitor(self, container_id, *, timeout):
+                return {"Id": FULL_CONTAINER_ID, "State": {"Running": next(self.states, self.last_state)}}
+
+            def metrics_for_monitor(self, container_id):
+                self.metrics_id = container_id
+                raise DockerCommandError(("exec", container_id, "sh"), 1, detail)
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+            publisher = Publisher((True, False))
+            monitor_container(publisher, "container-name", directory)
+            self.assertEqual(publisher.metrics_id, FULL_CONTAINER_ID)
+
+        for running in ((True, *([True] * 20)), (True, *([None] * 20))):
+            with self.subTest(running=running):
+                with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+                    publisher = Publisher(running)
+                    with patch("container_outcomes.time.sleep"):
+                        clock = [0.0]
+
+                        def advance_clock():
+                            clock[0] += 0.1
+                            return clock[0]
+
+                        with patch("container_outcomes.time.monotonic", side_effect=advance_clock):
+                            with self.assertRaisesRegex(RuntimeError, "OCI runtime exec failed"):
+                                monitor_container(publisher, "container-name", directory)
+
+    def test_monitor_teardown_reconciliation_requires_stable_full_inspect_identity(self):
+        class MissingInitialId:
+            def inspect(self, _container_id):
+                return {"State": {"Running": True}}
+
+            def metrics(self, _container_id):
+                raise DockerCommandError(("exec", "container-name", "sh"), 137, "exit 137")
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+            with self.assertRaisesRegex(RuntimeError, "initial inspect did not return a full ID"):
+                monitor_container(MissingInitialId(), "container-name", directory)
+
+        class ChangedConfirmationId:
+            def __init__(self, confirmation_id):
+                self.ids = iter((FULL_CONTAINER_ID, confirmation_id))
+                self.states = iter((True, False))
+
+            def inspect(self, _container_id):
+                identity = next(self.ids)
+                result = {"State": {"Running": next(self.states)}}
+                if identity is not None:
+                    result["Id"] = identity
+                return result
+
+            def metrics(self, _container_id):
+                raise DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 137, "exit 137")
+
+        for confirmation_id in ("b" * 64, None):
+            with self.subTest(confirmation_id=confirmation_id):
+                with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+                    with self.assertRaisesRegex(RuntimeError, "identity changed"):
+                        monitor_container(ChangedConfirmationId(confirmation_id), "container-name", directory)
+
     def test_final_metrics_exec_race_is_unavailable_only_after_container_exits(self):
         class ExitingContainer:
             def __init__(self):
@@ -215,7 +312,7 @@ class ContainerOutcomeTests(unittest.TestCase):
 
             def inspect_for_monitor(self, container_id, *, timeout):
                 self.inspect_calls.append((container_id, timeout))
-                return {"Id": "publisher-full-id",
+                return {"Id": FULL_CONTAINER_ID,
                         "State": {"Running": next(self.inspections)}}
 
             def inspect(self, _container_id):
@@ -223,14 +320,14 @@ class ContainerOutcomeTests(unittest.TestCase):
 
             def metrics_for_monitor(self, container_id):
                 self.metrics_container_id = container_id
-                raise DockerCommandError(("exec", "publisher-full-id", "sh"), 137, "exit 137")
+                raise DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 137, "exit 137")
 
         with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
             publisher = ExitingPublisher()
             monitor_container(publisher, "publisher-id", directory)
-            self.assertEqual(publisher.metrics_container_id, "publisher-full-id")
+            self.assertEqual(publisher.metrics_container_id, FULL_CONTAINER_ID)
             self.assertEqual([call[0] for call in publisher.inspect_calls],
-                             ["publisher-id", "publisher-full-id"])
+                             ["publisher-id", FULL_CONTAINER_ID])
             self.assertEqual(publisher.inspect_calls[0][1], 2.0)
             self.assertLessEqual(publisher.inspect_calls[1][1], 0.2)
             self.assertFalse((Path(directory) / "container-metrics.jsonl").exists())
@@ -241,14 +338,14 @@ class ContainerOutcomeTests(unittest.TestCase):
                 self.metric_calls = 0
 
             def inspect(self, _container_id):
-                return {"State": {"Running": next(self.inspections)}}
+                return {"Id": FULL_CONTAINER_ID, "State": {"Running": next(self.inspections)}}
 
             def metrics(self, _container_id):
                 self.metric_calls += 1
                 if self.metric_calls == 1:
                     return {"memoryCurrentBytes": 12, "memoryPeakBytes": 34,
                             "freeDiskBytes": 56, "observedAt": "sample-before-exit"}
-                raise DockerCommandError(("exec", "publisher-id", "sh"), 137, "exit 137")
+                raise DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 137, "exit 137")
 
         with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
             with patch("container_outcomes.time.sleep") as sleep:
@@ -291,10 +388,10 @@ class ContainerOutcomeTests(unittest.TestCase):
 
             def inspect_for_monitor(self, _container_id, *, timeout):
                 self.inspect_timeouts.append(timeout)
-                return {"Id": "publisher-full-id", "State": {"Running": True}}
+                return {"Id": FULL_CONTAINER_ID, "State": {"Running": True}}
 
             def metrics(self, _container_id):
-                raise DockerCommandError(("exec", "publisher-id", "sh"), 137, "exit 137")
+                raise DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 137, "exit 137")
 
         with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
             publisher = StillRunningPublisher()
@@ -355,13 +452,13 @@ class ContainerOutcomeTests(unittest.TestCase):
             def inspect(self, _container_id):
                 self.calls += 1
                 if self.calls == 1:
-                    return {"Id": "publisher-full-id", "State": {"Running": True}}
+                    return {"Id": FULL_CONTAINER_ID, "State": {"Running": True}}
                 if self.timeout:
                     raise subprocess.TimeoutExpired(["docker", "inspect"], .2)
-                return {"Id": "publisher-full-id", "State": {"Running": self.state}}
+                return {"Id": FULL_CONTAINER_ID, "State": {"Running": self.state}}
 
             def metrics(self, _container_id):
-                raise DockerCommandError(("exec", "publisher-full-id", "sh"), 137, "exit 137")
+                raise DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 137, "exit 137")
 
         for publisher in (Publisher(state=None), Publisher(timeout=True)):
             with self.subTest(state=publisher.state, timeout=publisher.timeout):
@@ -374,11 +471,11 @@ class ContainerOutcomeTests(unittest.TestCase):
     def test_sigterm_during_exec_137_cannot_hide_unconfirmed_probe_failure(self):
         class Publisher:
             def inspect(self, _container_id):
-                return {"Id": "publisher-full-id", "State": {"Running": True}}
+                return {"Id": FULL_CONTAINER_ID, "State": {"Running": True}}
 
             def metrics(self, _container_id):
                 _record_stop_request(signal.SIGTERM, None)
-                raise DockerCommandError(("exec", "publisher-full-id", "sh"), 137, "exit 137")
+                raise DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 137, "exit 137")
 
         with patch("container_outcomes._STOP_REQUESTED", False):
             with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
@@ -399,11 +496,11 @@ class ContainerOutcomeTests(unittest.TestCase):
                 self.inspections = iter((True, False))
 
             def inspect(self, _container_id):
-                return {"Id": "publisher-full-id", "State": {"Running": next(self.inspections)}}
+                return {"Id": FULL_CONTAINER_ID, "State": {"Running": next(self.inspections)}}
 
             def metrics(self, _container_id):
                 _record_stop_request(signal.SIGTERM, None)
-                raise DockerCommandError(("exec", "publisher-full-id", "sh"), 137, "exit 137")
+                raise DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 137, "exit 137")
 
         with patch("container_outcomes._STOP_REQUESTED", False):
             with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:

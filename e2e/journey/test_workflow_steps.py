@@ -516,6 +516,8 @@ class WorkflowJourneyTests(unittest.TestCase):
                     clock=lambda: clock[0],
                     sleep=fake_sleep,
                 )
+                self.assertTrue((project / ".kb" / "crons").is_dir())
+                self.assertFalse((project / ".kb" / "crons" / "journey-cron.yml").exists())
             finally:
                 workflow_steps.run_cli = old_run_cli
                 workflow_steps.run_pty_command = old_run_pty_command
@@ -553,6 +555,21 @@ class WorkflowJourneyTests(unittest.TestCase):
             merged = workflow_steps.merge_workflow_result(report, result.__dict__)
             merged_ids = {claim["claimId"] for claim in merged["case_run"]["claims"]}
             self.assertEqual(merged_ids, claims | {"S-001.1"})
+
+    def test_workflow_cron_fixture_cleanup_preserves_the_watched_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            crons = Path(directory) / ".kb" / "crons"
+            crons.mkdir(parents=True)
+            owned = crons / "journey-cron.yml"
+            other = crons / "studio-a.yml"
+            owned.write_text("schedule: disabled\n")
+            other.write_text("schedule: enabled\n")
+
+            workflow_steps.cleanup_workflow_cron_fixture(Path(directory))
+
+            self.assertFalse(owned.exists())
+            self.assertTrue(other.is_file())
+            self.assertTrue(crons.is_dir())
 
 
 if __name__ == "__main__":

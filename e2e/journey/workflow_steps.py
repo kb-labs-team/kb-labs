@@ -630,6 +630,12 @@ def prepare_workflow_fixtures(project: Path) -> None:
     (crons / "journey-cron.yml").write_text(_schedule_yaml(False), encoding="utf-8")
 
 
+def cleanup_workflow_cron_fixture(project: Path) -> None:
+    """Remove only the owned cron file and preserve the watched directory inode."""
+    crons = project / ".kb" / "crons"
+    (crons / "journey-cron.yml").unlink(missing_ok=True)
+
+
 def _live_progress_case(journey: Journey, *, env: dict[str, str], project: Path) -> None:
     gates = [project / ".kb" / "workflow-progress-first", project / ".kb" / "workflow-progress-second"]
     for gate in gates:
@@ -1198,12 +1204,7 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
     try:
         _cron_case(journey, env=env, cwd=project, clock=clock, sleep=sleep)
     finally:
-        jobs_dir = project / ".kb" / "crons"
-        (jobs_dir / "journey-cron.yml").unlink(missing_ok=True)
-        try:
-            jobs_dir.rmdir()
-        except OSError:
-            pass
+        cleanup_workflow_cron_fixture(project)
 
 
 def merge_workflow_result(service_report: Path, workflow_result: dict) -> dict:

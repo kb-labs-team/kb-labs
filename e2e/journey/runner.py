@@ -231,7 +231,7 @@ def run_selected_project_mcp(graph: FlowGraph, check: Callable[[], object]):
 
 
 def run_studio_steward_install(service_env: dict[str, str], project_root: Path, run_cli):
-    command = kb_command(["marketplace", "install", "@kb-labs/steward", "--json"],
+    command = kb_command(["marketplace", "install", "@kb-labs/steward", "--scope", "platform", "--json"],
                          executable=service_env["KB_JOURNEY_CLI_PATH"])
     return run_cli(command, env=service_env, cwd=project_root, timeout=180)
 
@@ -2724,40 +2724,12 @@ def _main(*, update_variant_runner=None):
                         studio_env["KB_STUDIO_OIDC_PROVIDER_NAME"] = "corp"
                         studio_env["KB_STUDIO_OIDC_EMAIL"] = service_env["KB_JOURNEY_ADMIN_EMAIL"]
                 cron_id = "studio-a"
-                (PROJECT / ".kb" / "crons").mkdir(parents=True, exist_ok=True)
-                (PROJECT / ".kb" / "crons" / f"{cron_id}.yml").write_text(
-                    "schedule: '0 0 * * *'\nworkflow: journey-hello\ninput:\n  message: studio-a\nenabled: true\n",
-                    encoding="utf-8")
                 project_a_plugin_cron_ids = []
                 project_a_user_cron_ids = []
-                project_a_cron_error = "project A cron list did not contain the fixture user and plugin crons"
-                cron_list_deadline = time.monotonic() + 30
-                while time.monotonic() < cron_list_deadline:
-                    project_a_cron_list, _ = run(
-                        kb_login_shell(["workflow", "crons", "list", "--json"]),
-                        env=studio_env, cwd=PROJECT, timeout=120)
-                    try:
-                        cron_payload = decode_ux_success_result(
-                            read_ux_cli_result(project_a_cron_list))
-                        project_a_crons = cron_payload["crons"]
-                        project_a_plugin_cron_ids = [str(cron["id"]) for cron in project_a_crons
-                                                     if isinstance(cron, dict) and cron.get("source") == "plugin"]
-                        project_a_user_cron_ids = [str(cron["id"]) for cron in project_a_crons
-                                                   if isinstance(cron, dict) and cron.get("source") == "user"]
-                        if (project_a_cron_list.returncode == 0 and project_a_plugin_cron_ids
-                                and cron_id in project_a_user_cron_ids):
-                            break
-                    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-                        project_a_cron_error = str(error)
-                    time.sleep(1)
-                else:
-                    fail(f"Studio schedule journey could not list project A crons: {project_a_cron_error}")
                 project_b_root = project_b_handoff.root
                 studio_env.update({
                     "KB_STUDIO_CRON_PROJECT_ROOT": str(PROJECT),
                     "KB_STUDIO_CRON_ID": cron_id,
-                    "KB_STUDIO_PROJECT_A_PLUGIN_CRON_IDS": ",".join(project_a_plugin_cron_ids),
-                    "KB_STUDIO_PROJECT_A_USER_CRON_IDS": ",".join(project_a_user_cron_ids),
                     "KB_STUDIO_PROJECT_B_ID": project_b_handoff.project_id,
                     "KB_STUDIO_PROJECT_A_NAME": project_name,
                     "KB_STUDIO_PROJECT_B_NAME": project_b_root.name,
@@ -2898,7 +2870,7 @@ def _main(*, update_variant_runner=None):
                     return None
 
                 # First prove the real empty-attachment and empty-history states.
-                # Only then restore Steward and add Project B's run/cron fixtures.
+                # Only then create the shared late Studio schedule fixtures.
                 # The late suite excludes just the cases already measured in these phases.
                 if outer_graph.selects_steps(
                         "Studio project attachment isolation with empty Project A"):
@@ -2925,6 +2897,31 @@ def _main(*, update_variant_runner=None):
                     )
 
                 if studio_late_browser_required:
+                    # Keep the watched .kb/crons directories and install both
+                    # user schedules before the single host restart. The early
+                    # empty-history phase above must see Project B before this
+                    # scheduled run can exist.
+                    project_a_crons_dir = PROJECT / ".kb" / "crons"
+                    project_a_crons_dir.mkdir(parents=True, exist_ok=True)
+                    (project_a_crons_dir / f"{cron_id}.yml").write_text(
+                        "schedule: '0 0 * * *'\nworkflow: journey-hello\ninput:\n  message: studio-a\nenabled: true\n",
+                        encoding="utf-8")
+
+                    (project_b_root / ".kb" / "workflows").mkdir(parents=True, exist_ok=True)
+                    project_b_crons_dir = project_b_root / ".kb" / "crons"
+                    project_b_crons_dir.mkdir(parents=True, exist_ok=True)
+                    (project_b_root / ".kb" / "workflows" / "studio-b-workflow.yml").write_text(
+                        "name: studio-b-workflow\nversion: 1.0.0\non:\n  manual: true\njobs:\n  smoke:\n    runsOn: local\n    steps:\n"
+                        "      - name: Log B\n        id: log-b\n        uses: builtin:shell\n        with:\n          command: 'echo studio-b'\n",
+                        encoding="utf-8")
+                    prepare_workflow_fixtures(project_b_root)
+                    # The Studio case owns studio-b.yml; remove the generic
+                    # workflow fixture's disabled cron so the scope check is exact.
+                    (project_b_crons_dir / "journey-cron.yml").unlink(missing_ok=True)
+                    (project_b_crons_dir / "studio-b.yml").write_text(
+                        "schedule: '0 0 * * *'\nworkflow: studio-b-workflow\nenabled: true\n",
+                        encoding="utf-8")
+
                     steward_install, _ = run_studio_steward_install(service_env, PROJECT, run)
                     try:
                         steward_payload = decode_ux_success_result(read_ux_cli_result(steward_install))
@@ -2934,34 +2931,59 @@ def _main(*, update_variant_runner=None):
                     else:
                         steward_error = ""
                     if (steward_install.returncode != 0 or not isinstance(steward_payload, dict)
+                            or steward_payload.get("scope") != "platform"
                             or not any(isinstance(item, dict) and item.get("id") == "@kb-labs/steward"
                                        for item in steward_payload.get("installed", []))):
                         fail(f"Studio schedule fixture could not restore @kb-labs/steward: "
-                             f"{steward_error or 'plugin was not installed'}")
+                             f"{steward_error or 'plugin was not installed in platform scope'}")
                     else:
                         restart_shared_host(outer_graph, launcher, env, "Studio schedule fixture restoration")
-                        crons_result, _ = run(kb_login_shell(["workflow", "crons", "list", "--json"]),
-                                              env=studio_env, cwd=PROJECT, timeout=90)
-                        try:
-                            crons = decode_ux_success_result(read_ux_cli_result(crons_result))["crons"]
-                            project_a_plugin_cron_ids = [str(cron["id"]) for cron in crons
-                                                         if isinstance(cron, dict) and cron.get("source") == "plugin"]
-                        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-                            project_a_plugin_cron_ids = []
-                            fail(f"Studio schedule fixture could not verify plugin cron after restore: {error}")
-                        if not project_a_plugin_cron_ids:
-                            fail("Studio schedule fixture restored @kb-labs/steward without a plugin cron")
-                        studio_env["KB_STUDIO_PROJECT_A_PLUGIN_CRON_IDS"] = ",".join(project_a_plugin_cron_ids)
+                        def list_project_crons(project_root: Path) -> list[dict]:
+                            result, _ = run(kb_login_shell(["workflow", "crons", "list", "--json"]),
+                                            env=studio_env, cwd=project_root, timeout=90)
+                            if result.returncode != 0:
+                                raise RuntimeError(f"workflow crons list failed in {project_root.name}")
+                            payload = decode_ux_success_result(read_ux_cli_result(result))
+                            crons = payload.get("crons") if isinstance(payload, dict) else None
+                            if not isinstance(crons, list) or any(not isinstance(cron, dict) for cron in crons):
+                                raise RuntimeError(f"workflow crons list returned malformed data in {project_root.name}")
+                            return crons
 
-                    (project_b_root / ".kb" / "workflows").mkdir(parents=True, exist_ok=True)
-                    (project_b_root / ".kb" / "crons").mkdir(parents=True, exist_ok=True)
-                    (project_b_root / ".kb" / "workflows" / "studio-b-workflow.yml").write_text(
-                        "name: studio-b-workflow\nversion: 1.0.0\non:\n  manual: true\njobs:\n  smoke:\n    runsOn: local\n    steps:\n"
-                        "      - name: Log B\n        id: log-b\n        uses: builtin:shell\n        with:\n          command: 'echo studio-b'\n",
-                        encoding="utf-8")
-                    (project_b_root / ".kb" / "crons" / "studio-b.yml").write_text(
-                        "schedule: '0 0 * * *'\nworkflow: studio-b-workflow\nenabled: true\n", encoding="utf-8")
-                    prepare_workflow_fixtures(project_b_root)
+                        try:
+                            project_a_crons = list_project_crons(PROJECT)
+                            project_b_crons = list_project_crons(project_b_root)
+                            project_a_plugin_cron_ids = sorted(
+                                str(cron["id"]) for cron in project_a_crons
+                                if cron.get("source") == "plugin" and isinstance(cron.get("id"), str))
+                            project_b_plugin_cron_ids = sorted(
+                                str(cron["id"]) for cron in project_b_crons
+                                if cron.get("source") == "plugin" and isinstance(cron.get("id"), str))
+                            project_a_user_cron_ids = sorted(
+                                str(cron["id"]) for cron in project_a_crons
+                                if cron.get("source") == "user" and isinstance(cron.get("id"), str))
+                            project_b_user_cron_ids = sorted(
+                                str(cron["id"]) for cron in project_b_crons
+                                if cron.get("source") == "user" and isinstance(cron.get("id"), str))
+                            if (not project_a_plugin_cron_ids
+                                    or any(not cron_id.startswith("plugin:@kb-labs/steward:")
+                                           for cron_id in project_a_plugin_cron_ids)
+                                    or project_b_plugin_cron_ids != project_a_plugin_cron_ids
+                                    or project_a_user_cron_ids != [cron_id]
+                                    or project_b_user_cron_ids != ["studio-b"]):
+                                raise RuntimeError(
+                                    "Project A/B cron lists must contain exact user fixtures and the same "
+                                    "platform-scoped Steward plugin crons")
+                            studio_env.update({
+                                "KB_STUDIO_PROJECT_A_PLUGIN_CRON_IDS": ",".join(project_a_plugin_cron_ids),
+                                "KB_STUDIO_PROJECT_A_USER_CRON_IDS": ",".join(project_a_user_cron_ids),
+                                "KB_STUDIO_PROJECT_B_PLUGIN_CRON_IDS": ",".join(project_b_plugin_cron_ids),
+                                "KB_STUDIO_PROJECT_B_USER_CRON_IDS": ",".join(project_b_user_cron_ids),
+                            })
+                        except (KeyError, TypeError, ValueError, RuntimeError, json.JSONDecodeError) as error:
+                            project_a_plugin_cron_ids = []
+                            project_a_user_cron_ids = []
+                            fail(f"Studio schedule fixture verification failed: {error}")
+
                     definitions_deadline = time.monotonic() + 30
                     healthy_workflow_ready = False
                     while time.monotonic() < definitions_deadline:

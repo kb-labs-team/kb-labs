@@ -1122,6 +1122,7 @@ thread.join()
         fixture_calls = []
         host_cycle = []
         events = []
+        studio_crons_restored = [False]
         host_running = False
         host_stopped = False
         project_registry = [{
@@ -1227,10 +1228,16 @@ thread.join()
             elif "workflow defs list" in " ".join(argv):
                 output = json.dumps({"ok": True, "data": [{"id": "journey-hello"}]})
             elif "workflow crons list" in " ".join(argv):
-                output = json.dumps({"ok": True, "data": {"crons": [
-                    {"id": "fixture-plugin-cron", "source": "plugin"},
-                    {"id": "studio-a", "source": "user"},
-                ]}})
+                project_root_name = Path(cwd).name if cwd else ""
+                if project_root_name == "project-b" and not studio_crons_restored[0]:
+                    crons = []
+                else:
+                    user_id = "studio-b" if project_root_name == "project-b" else "studio-a"
+                    crons = [
+                        {"id": "plugin:@kb-labs/steward:hourly", "source": "plugin"},
+                        {"id": user_id, "source": "user"},
+                    ]
+                output = json.dumps({"ok": True, "data": {"crons": crons}})
             elif ("workflow runs list" in " ".join(argv)
                   and cwd is not None and Path(cwd).resolve() == (root / "project-b").resolve()):
                 output = json.dumps({"ok": True, "data": []})
@@ -1276,7 +1283,11 @@ thread.join()
                 output_path.write_text(json.dumps(payload), encoding="utf-8")
                 output = "service runner passed"
             elif "marketplace install" in " ".join(argv) and "@kb-labs/steward" in " ".join(argv):
-                output = json.dumps({"ok": True, "data": {"installed": [{"id": "@kb-labs/steward"}]}})
+                if "--scope" in argv and argv[argv.index("--scope") + 1] == "platform":
+                    studio_crons_restored[0] = True
+                output = json.dumps({"ok": True, "data": {
+                    "scope": "platform", "installed": [{"id": "@kb-labs/steward"}],
+                }})
             elif "install" in argv and "--json" in argv:
                 host_running = True
                 result_record = {"ok": True, "data": {"receipt": install_receipt,
@@ -1446,7 +1457,7 @@ thread.join()
         self.assertEqual(result.returncode, 0)
         self.assertEqual(elapsed, 0.0)
         self.assertEqual(observed["command"], [
-            cli_path, "marketplace", "install", "@kb-labs/steward", "--json",
+            cli_path, "marketplace", "install", "@kb-labs/steward", "--scope", "platform", "--json",
         ])
         self.assertEqual(observed["kwargs"], {"env": {"KB_JOURNEY_CLI_PATH": cli_path},
                                                "cwd": project, "timeout": 180})
