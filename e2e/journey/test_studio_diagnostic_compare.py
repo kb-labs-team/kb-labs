@@ -139,7 +139,8 @@ class StudioDiagnosticCompareTest(unittest.TestCase):
                 "mode": "local",
                 "runners": ["service-local:explore"],
                 "steps": selected_cases,
-                "selectedClaimOwners": {"Studio": selected_cases},
+                "owners": {"service-local:explore": selected_cases},
+                "selectedClaimOwners": {},
             }
             selection_bytes = json.dumps(selection).encode()
             (root / "studio-selection-plan.json").write_bytes(selection_bytes)

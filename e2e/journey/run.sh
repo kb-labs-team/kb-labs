@@ -109,18 +109,29 @@ if (not isinstance(plan, dict) or plan.get("selection") != requested
         or not isinstance(plan.get("composeProfiles"), list)
         or not all(isinstance(item, str) and item for item in plan["composeProfiles"])):
     raise SystemExit("pinned Studio selection plan is malformed or does not match its claim selection")
-owners = plan.get("selectedClaimOwners")
-if not isinstance(owners, dict):
-    raise SystemExit("pinned Studio selection plan omits claim ownership")
-claimed = set()
-for name, claims in owners.items():
-    if not isinstance(name, str) or not name or not isinstance(claims, list):
-        raise SystemExit("pinned Studio selection plan has malformed claim ownership")
+named_owners = plan.get("selectedClaimOwners")
+runner_owners = plan.get("owners")
+if not isinstance(named_owners, dict) or not isinstance(runner_owners, dict):
+    raise SystemExit("pinned Studio selection plan omits ownership metadata")
+if set(runner_owners) != set(plan["runners"]):
+    raise SystemExit("pinned Studio runner ownership keys do not match selected runners")
+runner_claims = set()
+for runner in plan["runners"]:
+    claims = runner_owners.get(runner)
+    if not isinstance(claims, list) or not claims:
+        raise SystemExit("pinned Studio runner has no executable claim ownership")
     if any(not isinstance(claim, str) or not claim for claim in claims):
-        raise SystemExit("pinned Studio selection plan has malformed claim IDs")
-    claimed.update(claims)
-if claimed != set(requested):
-    raise SystemExit("pinned Studio selection plan owner claims do not match selected IDs")
+        raise SystemExit("pinned Studio runner ownership has malformed claim IDs")
+    runner_claims.update(claims)
+named_claims = set()
+for name, claims in named_owners.items():
+    if not isinstance(name, str) or not name or not isinstance(claims, list) or not claims:
+        raise SystemExit("pinned Studio selection plan has malformed named-owner projection")
+    if any(not isinstance(claim, str) or not claim for claim in claims):
+        raise SystemExit("pinned Studio selection plan has malformed named-owner claim IDs")
+    named_claims.update(claims)
+if runner_claims != set(requested) or not named_claims.issubset(set(requested)):
+    raise SystemExit("pinned Studio runner owners do not match selected IDs")
 print(json.dumps(plan, separators=(",", ":")))
 PY
 )"

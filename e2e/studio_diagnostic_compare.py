@@ -93,6 +93,7 @@ def verify_side(root: Path, product_sha: str, harness_sha: str, image_id: str) -
         raise EvidenceError("product file manifest does not match the declared side provenance")
     selection_plan = read_json(root / "studio-selection-plan.json")
     selection_owners = selection_plan.get("selectedClaimOwners") if isinstance(selection_plan, dict) else None
+    runner_owners = selection_plan.get("owners") if isinstance(selection_plan, dict) else None
     if (not isinstance(selection_plan, dict)
             or not isinstance(selection_plan.get("selection"), list)
             or not selection_plan["selection"]
@@ -104,7 +105,9 @@ def verify_side(root: Path, product_sha: str, harness_sha: str, image_id: str) -
             or not all(isinstance(item, str) and item for item in selection_plan["runners"])
             or len(set(selection_plan["runners"])) != len(selection_plan["runners"])
             or not isinstance(selection_plan.get("steps"), list) or not selection_plan["steps"]
-            or not isinstance(selection_owners, dict) or not selection_owners):
+            or not isinstance(selection_owners, dict)
+            or not isinstance(runner_owners, dict)
+            or set(runner_owners) != set(selection_plan.get("runners", []))):
         raise EvidenceError("pinned Studio claim selection plan is malformed")
     requested_claims = selection_plan.get("requestedClaims")
     selected_claims = selection_plan.get("selectedClaims")
@@ -133,15 +136,23 @@ def verify_side(root: Path, product_sha: str, harness_sha: str, image_id: str) -
             or set(requested_claims) != set(selection_plan["selection"]) | set(excluded_ids)
             or set(selection_plan["selection"]).intersection(excluded_ids)):
         raise EvidenceError("pinned Studio claim partition is incomplete or overlaps")
-    owner_claims = set()
+    named_owner_claims = set()
     for name, claims in selection_owners.items():
-        if (not isinstance(name, str) or not name or not isinstance(claims, list)
+        if (not isinstance(name, str) or not name or not isinstance(claims, list) or not claims
                 or any(not isinstance(item, str) or not item for item in claims)):
             raise EvidenceError("pinned Studio claim owner map is malformed")
-        owner_claims.update(claims)
+        named_owner_claims.update(claims)
+    runner_owner_claims = set()
+    for runner in selection_plan["runners"]:
+        claims = runner_owners.get(runner)
+        if (not isinstance(claims, list) or not claims
+                or any(not isinstance(item, str) or not item for item in claims)):
+            raise EvidenceError("pinned Studio runner ownership map is malformed")
+        runner_owner_claims.update(claims)
     if (selection_plan["steps"] != selection_plan["selection"]
-            or owner_claims != set(selection_plan["selection"])):
-        raise EvidenceError("pinned Studio executable steps and owner claims differ from selected IDs")
+            or runner_owner_claims != set(selection_plan["selection"])
+            or not named_owner_claims.issubset(set(selection_plan["selection"]))):
+        raise EvidenceError("pinned Studio executable steps and runner owners differ from selected IDs")
     if provenance["studioSelectionSha256"] != hashlib.sha256(
             (root / "studio-selection-plan.json").read_bytes()).hexdigest():
         raise EvidenceError("pinned Studio selection plan digest mismatch")

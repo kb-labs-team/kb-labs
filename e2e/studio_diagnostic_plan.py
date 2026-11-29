@@ -79,11 +79,29 @@ def create_plan(results: list[dict], *, area: str, mode: str) -> dict:
     if not selected:
         raise ValueError("Studio area has no executable Journey claims for the requested mode")
     plan = selection_from_coverage(results, ",".join(selected), mode=mode, requested_runners="")
-    owner_map = plan.get("selectedClaimOwners", {})
-    owner_claims = set().union(*(set(items) for items in owner_map.values())) if owner_map else set()
+    owner_map = plan.get("owners")
+    if not isinstance(owner_map, dict) or set(owner_map) != set(plan.get("runners", [])):
+        raise ValueError("aggregate Studio plan has no runner ownership map")
+    runner_claims = set()
+    for runner in plan.get("runners", []):
+        claims = owner_map.get(runner)
+        if (not isinstance(claims, list) or not claims
+                or any(not isinstance(item, str) or not item for item in claims)):
+            raise ValueError(f"aggregate Studio runner {runner!r} has an invalid ownership map")
+        runner_claims.update(claims)
+    named_owner_map = plan.get("selectedClaimOwners", {})
+    if not isinstance(named_owner_map, dict):
+        raise ValueError("aggregate Studio plan has an invalid named-owner projection")
+    named_claims = set()
+    for name, claims in named_owner_map.items():
+        if (not isinstance(name, str) or not name or not isinstance(claims, list) or not claims
+                or any(not isinstance(item, str) or not item for item in claims)):
+            raise ValueError("aggregate Studio plan has an invalid named-owner projection")
+        named_claims.update(claims)
     if (plan.get("selection") != sorted(selected) or plan.get("steps") != sorted(selected)
-            or owner_claims != set(selected) or not plan.get("runners")):
-        raise ValueError("aggregate Studio plan differs from its individually resolved claims")
+            or runner_claims != set(selected) or not plan.get("runners")
+            or not named_claims.issubset(set(selected))):
+        raise ValueError("aggregate Studio plan selection, steps, and runner ownership differ")
     plan["requestedClaims"] = sorted(requested)
     plan["selectedClaims"] = sorted(selected)
     plan["excludedClaims"] = sorted(excluded, key=lambda item: item["stepId"])

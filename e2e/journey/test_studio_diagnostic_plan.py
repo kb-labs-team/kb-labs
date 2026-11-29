@@ -27,6 +27,23 @@ def no_owner(step_id):
 
 
 class StudioDiagnosticPlanTests(unittest.TestCase):
+    def test_keeps_executable_browser_claim_with_runner_owner(self):
+        source = "e2e/studio/scenarios/default/cases/fresh-host.spec.ts"
+        results = [{"mode": "local", "cases": [{
+            "id": "S-055", "area": "studio", "status": "active", "steps": [{
+                "stepId": "S-055.1", "claims": [{
+                    "kind": "e2e", "source": source, "line": 399,
+                }],
+            }],
+        }]}]
+        with patch.object(diagnostic_plan, "claim_step_ids_for_area", return_value=["S-055.1"]):
+            plan = diagnostic_plan.create_plan(results, area="studio", mode="local")
+
+        self.assertEqual(plan["steps"], ["S-055.1"])
+        self.assertIn("service-local:explore", plan["runners"])
+        self.assertEqual(plan["owners"]["service-local:explore"], ["S-055.1"])
+        self.assertEqual(plan["selectedClaimOwners"], {})
+
     def test_omits_only_external_e2e_step_with_explicit_no_owner_result(self):
         results = coverage_for(
             ("S-022.5", ["e2e/gateway/scenarios/default/cases/project-routing-errors.spec.ts"]),
@@ -39,6 +56,7 @@ class StudioDiagnosticPlanTests(unittest.TestCase):
                 raise no_owner(requested)
             selected = requested.split(",")
             return {"selection": selected, "runners": ["studio"], "steps": selected,
+                    "owners": {"studio": selected},
                     "selectedClaimOwners": {"Studio": selected}}
 
         with patch.object(diagnostic_plan, "claim_step_ids_for_area", return_value=["S-022.5", "S-120.1"]), \
@@ -77,6 +95,7 @@ class StudioDiagnosticPlanTests(unittest.TestCase):
         with patch.object(diagnostic_plan, "claim_step_ids_for_area", return_value=["S-022.5"]), \
                 patch.object(diagnostic_plan, "selection_from_coverage", return_value={
                     "selection": ["S-022.5"], "runners": ["gateway"], "steps": ["S-022.5"],
+                    "owners": {"gateway": ["S-022.5"]},
                     "selectedClaimOwners": {"Gateway": ["S-022.5"]},
                 }):
             plan = diagnostic_plan.create_plan(results, area="studio", mode="local")
