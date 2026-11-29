@@ -432,12 +432,20 @@ test('install Commit, inspect real changes, generate a plan, and uninstall it @S
   const projectId = process.env.KB_STUDIO_PROJECT_ID
   const projectRoot = process.env.KB_STUDIO_PROJECT_ROOT
   const kb = process.env.KB_STUDIO_KB_BIN
+  const workspaceRoot = process.env.KB_JOURNEY_WORKSPACE_ROOT
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
   expect(projectRoot, 'KB_STUDIO_PROJECT_ROOT must identify the isolated journey project').toBeTruthy()
   expect(kb, 'KB_STUDIO_KB_BIN must identify the isolated platform CLI').toBeTruthy()
+  expect(workspaceRoot, 'KB_JOURNEY_WORKSPACE_ROOT must identify the candidate workspace').toBeTruthy()
   const processOptions = { cwd: projectRoot!, env: process.env }
   const marker = join(projectRoot!, 'studio-commit-journey.txt')
   const lockFile = join(projectRoot!, '.kb', 'marketplace.lock')
+  const commitPackage = JSON.parse(readFileSync(join(workspaceRoot!, 'plugins/commit/package.json'), 'utf8')) as {
+    name?: string
+    version?: string
+  }
+  expect(commitPackage.name).toBe('@kb-labs/commit')
+  expect(commitPackage.version).toBeTruthy()
 
   runProcessSync('git', ['init'], processOptions)
   runProcessSync('git', ['config', 'user.email', 'journey@example.test'], processOptions)
@@ -448,13 +456,23 @@ test('install Commit, inspect real changes, generate a plan, and uninstall it @S
   const baselineCommit = runProcessSync('git', ['rev-parse', 'HEAD'], processOptions).trim()
   writeFileSync(marker, 'baseline\nchanged for the deterministic plan\n')
 
-  runKbCommand(['marketplace', 'install', '@kb-labs/commit', '--json'], processOptions, kb!)
+  const installResult = JSON.parse(runKbCommand(
+    ['marketplace', 'install', `@kb-labs/commit@${commitPackage.version}`, '--scope', 'project', '--json'],
+    processOptions,
+    kb!,
+  )) as {
+    ok?: boolean
+    data?: { installed?: Array<{ id?: string; version?: string }> }
+  }
+  expect(installResult.ok).toBe(true)
+  const installedCommit = installResult.data?.installed?.find(plugin => plugin.id === '@kb-labs/commit')
+  expect(installedCommit?.version, 'install response must report the selected Commit version').toBe(commitPackage.version)
   const lock = JSON.parse(readFileSync(lockFile, 'utf8')) as {
     plugins?: Record<string, { version?: string }>
   }
   const commitPin = lock.plugins?.['@kb-labs/commit']
   const commitVersion = commitPin?.version
-  expect(commitVersion, 'marketplace lock must contain the installed Commit version').toBeTruthy()
+  expect(commitVersion, 'marketplace lock must contain the installed Commit version').toBe(installedCommit?.version)
   const extensionEntry = join(
     process.env.KB_HOME ?? join(process.env.HOME ?? '', '.kb'),
     'store', 'entries', `@kb-labs+commit@${commitVersion!}`,

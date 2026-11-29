@@ -226,23 +226,16 @@ test('dashboard explains degraded and not-ready gateway states @S-120.5', async 
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      ok: true,
-      data: {
-        serviceId: 'gateway',
-        status: 'degraded',
-        state: 'partial_observability',
-        observedAt: new Date().toISOString(),
-        checks: [{ id: 'fixture-store', status: 'error', message: 'fixture storage unavailable' }],
-      },
+      status: 'degraded',
+      state: 'partial_observability',
+      observedAt: new Date().toISOString(),
+      checks: [{ id: 'fixture-store', status: 'error', message: 'fixture storage unavailable' }],
     }),
   }))
   await page.route('**/api/ready', route => route.fulfill({
-    status: 200,
+    status: ready ? 200 : 503,
     contentType: 'application/json',
-    body: JSON.stringify({
-      ok: true,
-      data: ready ? { ready: true } : { ready: false, reason: 'fixture maintenance' },
-    }),
+    body: JSON.stringify(ready ? { ready: true } : { ready: false, reason: 'fixture maintenance' }),
   }))
   await openAdminStudio(page)
   await expect(page.getByText('Gateway degraded', { exact: true })).toBeVisible()
