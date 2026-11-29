@@ -16,6 +16,36 @@ import jsonl
 
 
 class WorkflowJourneyTests(unittest.TestCase):
+    def test_workflow_fixture_timeout_reports_ids_and_redacts_command_output(self):
+        clock = [0.0]
+        calls = [0]
+
+        def fake_sleep(seconds):
+            clock[0] += seconds
+
+        def fake_run(args, *, env, cwd, timeout=120, input_text=None):
+            calls[0] += 1
+            if calls[0] == 1:
+                return CompletedProcess(args, 0, json.dumps({"ok": True, "data": [
+                    {"id": "hello", "name": "hello", "source": "standalone"},
+                ]}))
+            return CompletedProcess(args, 1, "", stderr="secret-token-must-not-appear")
+
+        original = workflow_steps.run_cli
+        workflow_steps.run_cli = fake_run
+        try:
+            with self.assertRaises(AssertionError) as caught:
+                workflow_steps._wait_for_workflow_fixtures(
+                    env={}, cwd=Path("/tmp/fixture"), clock=lambda: clock[0], sleep=fake_sleep)
+        finally:
+            workflow_steps.run_cli = original
+
+        message = str(caught.exception)
+        self.assertIn("expected IDs: ['hello', 'journey-cron-target', 'journey-fails', 'journey-hello']", message)
+        self.assertIn("observed IDs: ['hello']", message)
+        self.assertIn("last command error type: AssertionError", message)
+        self.assertNotIn("secret-token-must-not-appear", message)
+
     # case: S-007.5
     def test_workflow_health_claim_uses_the_registered_project_and_raw_payload(self):
         with tempfile.TemporaryDirectory() as directory:
