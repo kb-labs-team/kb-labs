@@ -124,7 +124,7 @@ test('Studio navigation opens first-tier pages @S-020.6 @S-125.2', async ({ page
     ['/p/workflows/definitions', 'Workflow Definitions'],
     ['/marketplace', 'Marketplace'],
     ['/analytics/overview', 'Analytics Overview'],
-    ['/observability/logs', 'Logs'],
+    ['/observability/logs', 'Live Logs'],
   ]) {
     await page.goto(`${GATEWAY}${route}`)
     await expect(page.getByRole('heading', { name: heading, exact: true }).first()).toBeVisible()
@@ -226,16 +226,23 @@ test('dashboard explains degraded and not-ready gateway states @S-120.5', async 
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      status: 'degraded',
-      state: 'partial_observability',
-      observedAt: new Date().toISOString(),
-      checks: [{ id: 'fixture-store', status: 'error', message: 'fixture storage unavailable' }],
+      ok: true,
+      data: {
+        serviceId: 'gateway',
+        status: 'degraded',
+        state: 'partial_observability',
+        observedAt: new Date().toISOString(),
+        checks: [{ id: 'fixture-store', status: 'error', message: 'fixture storage unavailable' }],
+      },
     }),
   }))
   await page.route('**/api/ready', route => route.fulfill({
-    status: ready ? 200 : 503,
+    status: 200,
     contentType: 'application/json',
-    body: JSON.stringify(ready ? { ready: true } : { ready: false, reason: 'fixture maintenance' }),
+    body: JSON.stringify({
+      ok: true,
+      data: ready ? { ready: true } : { ready: false, reason: 'fixture maintenance' },
+    }),
   }))
   await openAdminStudio(page)
   await expect(page.getByText('Gateway degraded', { exact: true })).toBeVisible()

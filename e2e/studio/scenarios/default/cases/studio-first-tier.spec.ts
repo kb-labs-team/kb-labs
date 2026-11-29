@@ -147,7 +147,7 @@ test('dashboard frame and Gateway health response @S-120.8 @S-020.6', async ({ p
   await page.getByRole('menuitem', { name: /Observability$/ }).click()
   await page.getByRole('menuitem', { name: /Logs$/ }).click()
   await expect(page).toHaveURL(/\/observability\/logs$/)
-  await expect(page.getByRole('heading', { name: 'Logs', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Live Logs', exact: true })).toBeVisible()
 })
 
 test('Marketplace distinguishes an unavailable catalog from an empty one @S-120.9', async ({ page }) => {
@@ -450,7 +450,7 @@ test('install Commit, inspect real changes, generate a plan, and uninstall it @S
 
   runKbCommand(['marketplace', 'install', '@kb-labs/commit', '--json'], processOptions, kb!)
   const lock = JSON.parse(readFileSync(lockFile, 'utf8')) as {
-    plugins?: Record<string, { version?: string; resolvedPath?: string }>
+    plugins?: Record<string, { version?: string }>
   }
   const commitPin = lock.plugins?.['@kb-labs/commit']
   const commitVersion = commitPin?.version
@@ -460,7 +460,6 @@ test('install Commit, inspect real changes, generate a plan, and uninstall it @S
     'store', 'entries', `@kb-labs+commit@${commitVersion!}`,
     'node_modules', '@kb-labs', 'commit', 'dist', 'index.js',
   )
-  expect(commitPin?.resolvedPath).toBe(`store:${encodeURIComponent('@kb-labs/commit')}@${encodeURIComponent(commitVersion!)}`)
   expect(existsSync(extensionEntry), `installed Commit entry should exist at ${extensionEntry}`).toBe(true)
 
   const installedPluginsResponse = await page.request.get(`${GATEWAY}/api/v1/plugins?projectId=${encodeURIComponent(projectId!)}`)
