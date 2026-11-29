@@ -73,6 +73,12 @@ def side(status: str = "expected") -> dict[str, dict]:
 
 
 class StudioDiagnosticCompareTest(unittest.TestCase):
+    def test_error_fingerprint_ignores_generated_ant_menu_ids(self) -> None:
+        from studio_diagnostic_compare import normalize_error
+        base = "strict mode violation: rc-menu-uuid-20304-1-analytics-popup"
+        candidate = "strict mode violation: rc-menu-uuid-07152-1-analytics-popup"
+        self.assertEqual(normalize_error(base), normalize_error(candidate))
+
     def test_real_reporter_schema_includes_untagged_tests(self) -> None:
         tests = collect_tests(reporter())
         self.assertEqual(len(tests), 2)
@@ -86,6 +92,44 @@ class StudioDiagnosticCompareTest(unittest.TestCase):
     def test_candidate_failure_after_base_pass_is_regression(self) -> None:
         result = compare(side(), side("unexpected"))
         self.assertEqual(result["status"], "REGRESSION")
+
+    def test_error_fingerprint_ignores_runtime_diagnostics(self) -> None:
+        from studio_diagnostic_compare import normalize_error
+        base = "(node:8443) invocation evidence: invocations/calls.jsonl:98"
+        candidate = "(node:9837) invocation evidence: invocations/calls.jsonl:96"
+        self.assertEqual(normalize_error(base), normalize_error(candidate))
+
+    def test_phase_summary_change_is_explained_by_observed_test_delta(self) -> None:
+        base = side("unexpected")
+        candidate = side("unexpected")
+        phase = PHASES[0]
+        identity = next(key for key, item in base[phase]["tests"].items()
+                        if item["caseIds"])
+        candidate[phase]["tests"][identity]["status"] = "expected"
+        candidate[phase]["tests"][identity]["attempts"] = [{
+            "retry": 0, "status": "passed", "errorFingerprints": [],
+        }]
+        base[phase]["meta"]["message"] = "Playwright exited 1\\nold test failure summary"
+        candidate[phase]["meta"]["message"] = "Playwright exited 1\\nupdated test failure summary"
+        result = compare(base, candidate)
+        self.assertEqual(result["status"], "COMPARABLE_WITH_PERSISTENT_FAILURES")
+        self.assertEqual([delta["change"] for delta in result["deltas"]], ["improvement"])
+
+    def test_test_delta_does_not_hide_a_new_phase_timeout(self) -> None:
+        base = side("unexpected")
+        candidate = side("unexpected")
+        phase = PHASES[0]
+        identity = next(key for key, item in base[phase]["tests"].items()
+                        if item["caseIds"])
+        candidate[phase]["tests"][identity]["status"] = "expected"
+        candidate[phase]["tests"][identity]["attempts"] = [{
+            "retry": 0, "status": "passed", "errorFingerprints": [],
+        }]
+        base[phase]["meta"]["message"] = "Playwright exited 1"
+        candidate[phase]["meta"]["message"] = "Playwright timed out after 240s"
+        result = compare(base, candidate)
+        self.assertEqual(result["status"], "REGRESSION")
+        self.assertIn("phase-failure-reason-change", [d["change"] for d in result["deltas"]])
 
     def test_mismatched_test_inventory_fails_closed(self) -> None:
         base = side()

@@ -34,6 +34,9 @@ CASE_ID = re.compile(r"S-\d+\.\d+")
 STUDIO_OMISSION_REASON = "no executable Journey registration; external E2E source"
 UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b", re.I)
 TIMESTAMP = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b")
+ANT_MENU_ID = re.compile(r"\brc-menu-uuid-(\d+)-(\d+)\b")
+NODE_PID = re.compile(r"\(node:\d+\)")
+INVOCATION_LINE = re.compile(r"(invocations/calls\.jsonl:)\d+")
 
 
 class EvidenceError(ValueError):
@@ -251,6 +254,9 @@ def normalize_error(value: object) -> str:
         return ""
     text = UUID.sub("<uuid>", value)
     text = TIMESTAMP.sub("<timestamp>", text)
+    text = ANT_MENU_ID.sub(r"rc-menu-uuid-<id>-\2", text)
+    text = NODE_PID.sub("(node:<pid>)", text)
+    text = INVOCATION_LINE.sub(r"\1<line>", text)
     text = re.sub(r"/tmp/[^\s:]+", "<temporary-path>", text)
     return " ".join(text.split())
 
@@ -338,12 +344,19 @@ def collect_tests(report: dict) -> dict[str, dict]:
     return results
 
 
+def same_playwright_exit_summary(base_message: object, candidate_message: object) -> bool:
+    base_match = re.match(r"^Playwright exited (\d+)\b", str(base_message or ""))
+    candidate_match = re.match(r"^Playwright exited (\d+)\b", str(candidate_message or ""))
+    return bool(base_match and candidate_match and base_match.group(1) == candidate_match.group(1))
+
+
 def compare(base: dict[str, dict], candidate: dict[str, dict]) -> dict:
     if base.get("selectionSha256") != candidate.get("selectionSha256"):
         raise EvidenceError("base and candidate Studio claim selections differ")
     deltas = []
     persistent_failures = []
     persistent_phase_failures = []
+    changed_test_phases = set()
     for phase in PHASES:
         base_tests = base[phase]["tests"]
         candidate_tests = candidate[phase]["tests"]
@@ -369,6 +382,7 @@ def compare(base: dict[str, dict], candidate: dict[str, dict]) -> dict:
             if category != "unchanged":
                 deltas.append({"phase": phase, "identity": json.loads(identity), "change": category,
                                "base": old, "candidate": new})
+                changed_test_phases.add(phase)
         base_verdict = base[phase]["meta"]["status"]
         candidate_verdict = candidate[phase]["meta"]["status"]
         if base_verdict != candidate_verdict:
@@ -380,7 +394,11 @@ def compare(base: dict[str, dict], candidate: dict[str, dict]) -> dict:
             deltas.append({"phase": phase, "change": "phase-verdict-change",
                            "base": {"status": base_verdict}, "candidate": {"status": candidate_verdict}})
             deltas[-1]["change"] = change
-        elif base_verdict == "FAIL" and hashlib.sha256(
+        elif base_verdict == "FAIL" and not (
+                phase in changed_test_phases and same_playwright_exit_summary(
+                    base[phase]["meta"].get("message"), candidate[phase]["meta"].get("message")
+                )
+            ) and hashlib.sha256(
                 normalize_error(base[phase]["meta"].get("message", "")).encode()).hexdigest() != hashlib.sha256(
                 normalize_error(candidate[phase]["meta"].get("message", "")).encode()).hexdigest():
             deltas.append({"phase": phase, "change": "phase-failure-reason-change",
