@@ -242,12 +242,6 @@ def validate_diagnostic_product_workspace() -> dict[str, str] | None:
     ).stdout.strip()
     if actual != expected_sha:
         raise ValueError("diagnostic product checkout does not match its declared SHA")
-    diff = subprocess.run(
-        ["git", "-C", str(root), "diff", "--quiet", "HEAD", "--"],
-        check=False, capture_output=True, timeout=15,
-    )
-    if diff.returncode != 0:
-        raise ValueError("diagnostic product checkout has modified tracked files")
     manifest_path = Path(journey_value("KB_JOURNEY_DIAGNOSTIC_PRODUCT_MANIFEST", ""))
     if not manifest_path.is_file():
         raise FileNotFoundError("diagnostic product kit manifest is missing")
@@ -268,10 +262,11 @@ def validate_diagnostic_product_workspace() -> dict[str, str] | None:
     if (not isinstance(archive_sha, str) or len(archive_sha) != 64
             or _file_sha256(archive_path) != archive_sha):
         raise ValueError("diagnostic product archive digest mismatch")
-    from diagnostic_product_manifest import archive_files
+    from diagnostic_product_manifest import archive_files, validate_tracked_archive_overlays
     actual_archive_files = archive_files(archive_path)
     if actual_archive_files != manifest.get("archiveFiles"):
         raise ValueError("diagnostic product archive contents do not match its manifest")
+    validate_tracked_archive_overlays(root, actual_archive_files)
     files = manifest.get("files")
     if not isinstance(files, dict) or not files:
         raise ValueError("diagnostic product kit manifest has no file digest map")

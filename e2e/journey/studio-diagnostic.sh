@@ -11,7 +11,9 @@ verify_commit() {
   [[ "$expected" =~ ^[0-9a-f]{40}$ ]] || { echo "expected full lowercase SHA" >&2; return 2; }
   actual="$(git -C "$root" rev-parse --verify 'HEAD^{commit}')"
   [[ "$actual" == "$expected" ]] || { echo "checkout SHA mismatch" >&2; return 1; }
-  git -C "$root" diff --quiet HEAD -- || { echo "checkout has modified tracked files" >&2; return 1; }
+  if [[ "${3:-strict}" == strict ]]; then
+    git -C "$root" diff --quiet HEAD -- || { echo "checkout has modified tracked files" >&2; return 1; }
+  fi
 }
 
 prepare_product() {
@@ -43,7 +45,9 @@ run_side() {
   local product_root="$1" product_sha="$2" harness_root="$3" harness_sha="$4"
   local runner_image="$5" producer_root="$6" output="$7"
   local shared="$producer_root/shared" archive cases run_status actual_image
-  verify_commit "$product_root" "$product_sha"
+  # prepare_product already emitted a manifest that binds every accepted
+  # generated tracked file to the exact-SHA candidate archive.
+  verify_commit "$product_root" "$product_sha" allow-archive-bound-files
   verify_commit "$harness_root" "$harness_sha"
   [[ "$runner_image" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "runner image must be a sha256 image ID" >&2; return 2; }
   [[ -s "$shared/run.json" && -s "$shared/batch-metadata.json" && -s "$shared/build-candidate.tar" ]] || {
