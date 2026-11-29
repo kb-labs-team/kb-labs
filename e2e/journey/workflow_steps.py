@@ -839,14 +839,27 @@ def _rerun_case(journey: Journey, *, env: dict[str, str], project: Path,
 def _wait_for_workflow_fixtures(*, env: dict[str, str], cwd: Path,
                                 clock: Callable[[], float], sleep: Callable[[float], None]) -> None:
     deadline = clock() + 30
+    expected = {"hello", "journey-hello", "journey-fails", "journey-cron-target"}
+    observed_ids: list[str] = []
+    last_error_type: str | None = None
     while clock() < deadline:
-        workflows = _workflow_definition_list_data(
-            _json_cli(["workflow", "defs", "list", "--json"], env=env, cwd=cwd))
-        names = {item["id"] for item in workflows}
-        if {"hello", "journey-hello", "journey-fails", "journey-cron-target"}.issubset(names):
-            return
+        try:
+            workflows = _workflow_definition_list_data(
+                _json_cli(["workflow", "defs", "list", "--json"], env=env, cwd=cwd))
+            observed_ids = sorted({item["id"] for item in workflows})
+            last_error_type = None
+            if expected.issubset(observed_ids):
+                return
+        except Exception as error:
+            # Keep diagnostics useful without including command output, which may
+            # contain credentials or user supplied workflow values.
+            last_error_type = type(error).__name__
         sleep(1)
-    raise AssertionError("project workflow catalog did not discover the journey fixtures within 30s")
+    error_detail = f"; last command error type: {last_error_type}" if last_error_type else ""
+    raise AssertionError(
+        "project workflow catalog did not discover the journey fixtures within 30s; "
+        f"expected IDs: {sorted(expected)}; observed IDs: {observed_ids}{error_detail}"
+    )
 
 
 def _case_runs(*, env: dict[str, str], cwd: Path, workflow: str) -> list[dict]:
