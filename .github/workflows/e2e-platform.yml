@@ -160,6 +160,7 @@ jobs:
       - name: Ingest flaky-report shards into history
         run: pnpm kb qa e2e flaky list --ingest /tmp/flaky-reports --agent
       - name: Commit flaky history to ci-data branch
+        if: false
         run: |
           git config user.name "kb-qa[bot]"
           git config user.email "kb-qa[bot]@users.noreply.github.com"
