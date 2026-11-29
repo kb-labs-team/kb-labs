@@ -27,7 +27,7 @@ class WorkflowJourneyTests(unittest.TestCase):
             calls[0] += 1
             if calls[0] == 1:
                 return CompletedProcess(args, 0, json.dumps({"ok": True, "data": [
-                    {"id": "hello", "name": "hello", "source": "standalone"},
+                    {"id": "journey-hello", "name": "journey-hello", "source": "standalone"},
                 ]}))
             return CompletedProcess(args, 1, "", stderr="secret-token-must-not-appear")
 
@@ -41,8 +41,8 @@ class WorkflowJourneyTests(unittest.TestCase):
             workflow_steps.run_cli = original
 
         message = str(caught.exception)
-        self.assertIn("expected IDs: ['hello', 'journey-cron-target', 'journey-fails', 'journey-hello']", message)
-        self.assertIn("observed IDs: ['hello']", message)
+        self.assertIn("expected IDs: ['journey-cron-target', 'journey-fails', 'journey-hello']", message)
+        self.assertIn("observed IDs: ['journey-hello']", message)
         self.assertIn("last command error type: AssertionError", message)
         self.assertNotIn("secret-token-must-not-appear", message)
 
