@@ -99,6 +99,7 @@ def selected_owners_have_evidence(directory: Path, mode: str) -> bool:
         return False
     report_runners: dict[str, str] = {}
     runner_reports: dict[str, str] = {}
+    service_selectors = []
     for selector in selectors:
         runner = RUNNERS.get(selector)
         if runner is None or runner.mode != mode:
@@ -108,6 +109,12 @@ def selected_owners_have_evidence(directory: Path, mode: str) -> bool:
             return False
         report_runners[report_name] = selector
         runner_reports[selector] = report_name
+        if runner.service_profile == "nightly":
+            service_selectors.append(selector)
+    if len(service_selectors) > 1:
+        return False
+    if service_selectors:
+        report_runners[f"service-{mode}.json"] = service_selectors[0]
 
     owner_obligations = [(name, claim) for name, claims in owners.items()
                          if isinstance(name, str) and isinstance(claims, list)
@@ -207,6 +214,7 @@ def selected_owners_have_evidence(directory: Path, mode: str) -> bool:
         for runner in owner_assignments.get((name, claim), set())
     )
     return (all(step_statuses.get(name) == {"PASS"} for name in required_prerequisites)
+            and all(step_statuses.get(name) == {"PASS"} for name, _claim in owner_obligations)
             and owner_evidence_passes)
 
 

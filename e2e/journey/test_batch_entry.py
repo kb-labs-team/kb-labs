@@ -736,7 +736,7 @@ exec "$REAL_TAR" "$@"
         report = {"case_run": {"mode": "secured", "claims": [
             {"claimId": "S-268.1", "status": "PASS"}]}, "steps": [
                 {"name": "publish package", "mode": "secured", "status": "PASS", "cases": ["S-268.1"]}]}
-        owner_report_path = mode_dir / "installer-case-secured-human-explore-secured.json"
+        owner_report_path = mode_dir / "service-secured.json"
         owner_report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertTrue(selected_owners_have_evidence(mode_dir, "secured"))
         report["steps"] = []
@@ -776,9 +776,16 @@ exec "$REAL_TAR" "$@"
                 "message": f"registered for runner(s) {assigned}; this execution used {unassigned}",
             }],
         }
-        owner_path = mode_dir / "installer-case-local-agent-explore-default.json"
+        owner_path = mode_dir / "service-local.json"
         other_path = mode_dir / "installer-case-local-agent-commit-default.json"
         owner_path.write_text(json.dumps(owner_report), encoding="utf-8")
+        other_path.write_text(json.dumps(placeholder), encoding="utf-8")
+        self.assertTrue(selected_owners_have_evidence(mode_dir, "local"))
+
+        nonowner_failure = {"case_run": {"mode": "local", "claims": []}, "steps": [{
+            "name": owner, "mode": "local", "status": "FAIL", "cases": [claim]}]}
+        other_path.write_text(json.dumps(nonowner_failure), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
         other_path.write_text(json.dumps(placeholder), encoding="utf-8")
         self.assertTrue(selected_owners_have_evidence(mode_dir, "local"))
 
@@ -790,8 +797,7 @@ exec "$REAL_TAR" "$@"
         placeholder["steps"][0]["message"] = (
             "registered for runner(s) unrelated:runner; this execution used agent:commit")
         other_path.write_text(json.dumps(placeholder), encoding="utf-8")
-        # Malformed placeholder text does not become trusted placeholder evidence.
-        self.assertTrue(selected_owners_have_evidence(mode_dir, "local"))
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
 
         # A PASS moved into a non-owner report cannot stand in for owner evidence.
         wrong_source = dict(owner_report)
@@ -845,7 +851,8 @@ exec "$REAL_TAR" "$@"
         owner_selector = next(selector for selector, steps in plan["selectedOwningStepsByRunner"].items()
                               if "verify Commit Registry signature and provenance" in steps)
         runner = RUNNERS[owner_selector]
-        owner_report = mode_dir / (f"installer-case-local-{runner.front_door}-{runner.scenario}-"
+        owner_report = mode_dir / ("service-local.json" if runner.service_profile == "nightly" else
+                                   f"installer-case-local-{runner.front_door}-{runner.scenario}-"
                                    f"{runner.variant}.json")
         owner_report.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertTrue(selected_owners_have_evidence(mode_dir, "local"))
@@ -884,7 +891,8 @@ exec "$REAL_TAR" "$@"
         owner_selector = next(selector for selector, steps in plan["selectedOwningStepsByRunner"].items()
                               if "create project agent session" in steps)
         runner = RUNNERS[owner_selector]
-        report_path = mode_dir / (f"installer-case-secured-{runner.front_door}-{runner.scenario}-"
+        report_path = mode_dir / ("service-secured.json" if runner.service_profile == "nightly" else
+                                  f"installer-case-secured-{runner.front_door}-{runner.scenario}-"
                                   f"{runner.variant}.json")
         report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertFalse(selected_owners_have_evidence(mode_dir, "secured"))
