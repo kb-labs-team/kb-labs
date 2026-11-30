@@ -114,6 +114,25 @@ class PullRequestDeltaTests(unittest.TestCase):
             self.assertFalse(container_lifecycle_is_complete(path))
 
     # case: S-262.21
+    def test_selected_raw_projection_sorts_rows_with_missing_optional_fields(self):
+        plan = {"steps": ["S-010.1"], "selectedClaimOwners": {"install": ["S-010.1"]},
+                "prerequisiteSteps": []}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            rows = [
+                {"name": "install", "status": "SKIPPED", "cases": ["S-010.1"],
+                 "message": "owner did not run"},
+                {"name": "install", "status": "SKIPPED", "cases": ["S-010.1"],
+                 "message": "owner did not run", "stepId": "case:S-010.1", "capability": "journey"},
+            ]
+            report_path = path / "service-local.json"
+            report_path.write_text(json.dumps({"case_run": {"mode": "local"}, "steps": rows}))
+            projection = selected_raw_projection(path, "local", plan)
+            self.assertIsNotNone(projection)
+            report_path.write_text(json.dumps({"case_run": {"mode": "local"}, "steps": list(reversed(rows))}))
+            self.assertEqual(projection, selected_raw_projection(path, "local", plan))
+
+    # case: S-262.21
     def test_scoreboards_validate_against_their_own_case_catalogs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
