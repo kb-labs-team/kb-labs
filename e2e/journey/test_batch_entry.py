@@ -158,6 +158,14 @@ report = {"case_run": {"mode": sys.argv[2], "claims": [
     for name, owner_claims in plan["selectedOwningSteps"].items()]}
 with open(os.path.join(os.environ["REPORTS"], "service-" + sys.argv[2] + ".json"), "w", encoding="utf-8") as output:
     json.dump(report, output)
+sys.path.insert(0, os.path.join(os.environ["ROOT"], "e2e/journey"))
+from dispatch_registry import RUNNERS
+for selector in plan["runners"]:
+    runner = RUNNERS[selector]
+    filename = (f"installer-case-{sys.argv[2]}-{runner.front_door}-"
+                f"{runner.scenario}-{runner.variant}.json")
+    with open(os.path.join(os.environ["REPORTS"], filename), "w", encoding="utf-8") as output:
+        json.dump(report, output)
 PY
   fi
 fi
@@ -250,7 +258,7 @@ case "$1" in
     fi
     mode="$KB_JOURNEY_SELECTION_MODE"
     case "$mode" in local) runners="${{SELECTED_RUNNERS_LOCAL:-[]}}" ;; secured) runners="${{SELECTED_RUNNERS_SECURED:-[]}}" ;; *) exit 2 ;; esac
-    SELECTED_RUNNERS="$runners" "{sys.executable}" -c 'import json,os; tokens=[x.strip() for x in os.environ["KB_JOURNEY_CASES"].split(",") if x.strip()]; claims=[x if "." in x else x+".1" for x in tokens]; print(json.dumps({{"selection":tokens,"steps":claims,"prerequisiteSteps":[],"selectedOwningSteps":{{"selected owner":claims}},"selectedClaimOwners":{{"selected owner":claims}},"runners":json.loads(os.environ["SELECTED_RUNNERS"])}}))'
+    SELECTED_RUNNERS="$runners" "{sys.executable}" -c 'import json,os; tokens=[x.strip() for x in os.environ["KB_JOURNEY_CASES"].split(",") if x.strip()]; claims=[x if "." in x else x+".1" for x in tokens]; mode=os.environ["KB_JOURNEY_SELECTION_MODE"]; runners=json.loads(os.environ["SELECTED_RUNNERS"]); runners=["service-marketplace-registry:"+mode if r=="marketplace-registry" else r for r in runners]; owners={{"selected owner":claims}}; print(json.dumps({{"selection":tokens,"steps":claims,"prerequisiteSteps":[],"selectedOwningSteps":owners,"selectedClaimOwners":owners,"selectedOwningStepsByRunner":{{r:owners for r in runners}},"runners":runners}}))'
     ;;
   *) exec "{sys.executable}" "$@" ;;
 esac
