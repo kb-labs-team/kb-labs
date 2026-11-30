@@ -449,6 +449,23 @@ def selected_raw_projection(directory: Path, mode: str, plan: dict) -> tuple | N
             case_run = report.get("case_run", {})
             if case_run.get("mode") != mode:
                 continue
+            claim_results = case_run.get("claims", [])
+            if not isinstance(claim_results, list):
+                return None
+            for result in claim_results:
+                if not isinstance(result, dict):
+                    return None
+                claim_id = result.get("claimId")
+                status = result.get("status")
+                if claim_id in claims:
+                    if not isinstance(claim_id, str) or not isinstance(status, str):
+                        return None
+                    rows.append(json.dumps({
+                        "report": path.name,
+                        "claimId": claim_id,
+                        "status": status,
+                        "evidence": "case_run.claims",
+                    }, sort_keys=True, separators=(",", ":")))
             steps = report.get("steps", [])
             if not isinstance(steps, list):
                 return None
