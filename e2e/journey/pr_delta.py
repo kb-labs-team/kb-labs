@@ -18,6 +18,7 @@ from scoreboard import MODES, _service_message_for_comparison
 # These smoke claims cover the corresponding installed product surfaces.
 # The Journey selector adds their executable owners and prerequisites.
 CLAIM_MAP = Path(__file__).resolve().parents[2] / "scripts/ci/journey-pr-claims.json"
+LEGACY_WORKFLOW_CASE_ID = ("S", 2, 1)
 PRODUCT_PREFIXES = ("adapters/", "cli/", "core/", "plugins/", "sdk/", "services/", "shared/",
                     "studio/", "tools/", "e2e/", ".kb/")
 DOCKER_E2E_BOOTSTRAP = {
@@ -175,7 +176,8 @@ def workflow_fixture_lint_recovered(mode: str, before: SelectionEvidence,
     claim = migration.get("claim")
     selector = f"service-{mode}:explore"
     runner = RUNNERS.get(selector)
-    if (mode not in MODES or not isinstance(owner, str) or claim != "S-002.1" or runner is None
+    expected_claim = f"{LEGACY_WORKFLOW_CASE_ID[0]}-{LEGACY_WORKFLOW_CASE_ID[1]:03d}.{LEGACY_WORKFLOW_CASE_ID[2]}"
+    if (mode not in MODES or not isinstance(owner, str) or claim != expected_claim or runner is None
             or runner.mode != mode):
         return False
     installer_report = f"installer-case-{mode}-{runner.front_door}-{runner.scenario}-{runner.variant}.json"

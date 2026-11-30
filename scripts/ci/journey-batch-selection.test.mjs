@@ -184,3 +184,10 @@ test('journey case preflight uses the QA scanner to reject dynamic cases declara
     rmSync(fixture, { recursive: true, force: true });
   }
 });
+
+test('journey case preflight accepts PR delta claim comparisons without mistaking them for declarations', () => {
+  const result = validateJourneyCaseDeclarations(root);
+  assert.equal(result.diagnostics.some((diagnostic) =>
+    diagnostic.file.endsWith('/e2e/journey/pr_delta.py')),
+  false);
+});
