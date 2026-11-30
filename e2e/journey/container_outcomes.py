@@ -45,11 +45,6 @@ class DockerCommandError(RuntimeError):
             self.detail,
         ):
             return True
-        if self.returncode == 128 and re.fullmatch(
-            r"OCI runtime exec failed: exec failed: cannot exec in a stopped container",
-            self.detail,
-        ):
-            return True
         return self.returncode in {1, 127} and re.fullmatch(
             r"OCI runtime exec failed: exec failed: unable to start container process: "
             r"error executing setns process: exit status 1; runc init error\(s\): "
