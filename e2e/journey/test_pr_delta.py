@@ -1,12 +1,69 @@
 import json
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from pr_delta import check_pr, plan_claims, without_devkit_coverage_tasks
+from pr_delta import (Evidence, SelectionEvidence, check_pr, freeze_mode_pair_is_unchanged_pass,
+                      plan_claims, protected_kb_runner_freeze_policy_matches,
+                      without_devkit_coverage_tasks)
 
 
 class PullRequestDeltaTests(unittest.TestCase):
+    # case: S-262.21
+    def test_policy_only_change_selects_no_product_claims(self):
+        self.assertEqual(plan_claims([
+            "docs/qa/scenarios/S-262-journey-batch-on-github.md",
+            "e2e/journey/pr_delta.py", "e2e/journey/test_pr_delta.py",
+            "scripts/ci/journey-kb-runner-freeze.json", ".github/workflows/journey-pr.yml",
+        ]), [])
+
+    # case: S-262.21
+    def test_protected_freeze_fingerprint_binds_exact_paths_and_raw_content(self):
+        raw = b":100644 100644 " + b"a" * 40 + b" " + b"b" * 40 + b" M\0tools/kb-runner/README.md\0"
+        policy = json.dumps({
+            "schema": "kb.journey-kb-runner-freeze/v1",
+            "rawDiffSha256": hashlib.sha256(raw).hexdigest(),
+            "paths": ["tools/kb-runner/README.md"],
+        })
+        self.assertTrue(protected_kb_runner_freeze_policy_matches(
+            policy, ["tools/kb-runner/README.md"], raw))
+        self.assertFalse(protected_kb_runner_freeze_policy_matches(
+            policy, ["tools/kb-runner/README.md", "other"], raw))
+        self.assertFalse(protected_kb_runner_freeze_policy_matches(
+            policy, ["tools/kb-runner/README.md"], raw + b"extra"))
+        for invalid in (
+            json.dumps({**json.loads(policy), "extra": True}),
+            json.dumps({**json.loads(policy), "paths": ["other"]}),
+            "not-json",
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(protected_kb_runner_freeze_policy_matches(
+                    invalid, ["tools/kb-runner/README.md"], raw))
+
+    # case: S-262.21
+    def test_neutral_freeze_requires_identical_all_pass_evidence_and_scoreboards(self):
+        evidence = Evidence("service-local.json", "install", "PASS", "")
+        plan = {"steps": ["S-010.1"]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "batch-metadata.json").write_text(json.dumps({"result": "PASS"}))
+            before = SelectionEvidence({("install", "S-010.1"): {evidence}}, {}, plan, path)
+            after = SelectionEvidence({("install", "S-010.1"): {evidence}}, {}, plan, path)
+            with patch("pr_delta.freeze_scoreboards", return_value={"complete": {"selection": ["S-010.1"]}}), \
+                    patch("pr_delta.selected_owners_have_evidence", return_value=True):
+                self.assertTrue(freeze_mode_pair_is_unchanged_pass(
+                    "local", before, after, ["S-010.1"]))
+                failed = SelectionEvidence({("install", "S-010.1"): {
+                    Evidence("service-local.json", "install", "FAIL", "failure")}}, {}, plan, path)
+                self.assertFalse(freeze_mode_pair_is_unchanged_pass(
+                    "local", before, failed, ["S-010.1"]))
+            with patch("pr_delta.freeze_scoreboards", return_value=None), \
+                    patch("pr_delta.selected_owners_have_evidence", return_value=True):
+                self.assertFalse(freeze_mode_pair_is_unchanged_pass(
+                    "local", before, after, ["S-010.1"]))
+
     # case: S-262.21
     def test_selects_bounded_product_scope_from_paths(self):
         self.assertEqual(plan_claims(["docs/plans/changes.md", "e2e/journey/test_pr_delta.py"]), [])
