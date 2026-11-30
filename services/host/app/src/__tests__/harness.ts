@@ -6,13 +6,13 @@
 
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
-import { createServer, connect } from "node:net";
+import { createServer, connect, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi } from "vitest";
 import { platform, resetPlatformRuntime } from "@kb-labs/core-runtime";
 import type { IServiceTransport } from "@kb-labs/core-platform";
-import { reserveLoopbackPorts, runHost } from "@kb-labs/shared-daemon";
+import { runHost } from "@kb-labs/shared-daemon";
 import { createHostConfig, type HostOptions } from "../host.js";
 
 export interface HostFixtureConfig {
@@ -72,9 +72,59 @@ export async function isPortListening(port: number): Promise<boolean> {
   });
 }
 
-export async function reservePort(): Promise<number> {
-  const [port] = await reserveLoopbackPorts(1);
-  return port!;
+export interface HeldLoopbackPort {
+  port: number;
+  release(): Promise<void>;
+}
+
+/** Reserve a gateway port until the caller hands it to the host listener. */
+export async function reserveGatewayPort(): Promise<HeldLoopbackPort> {
+  const reservation = createServer((socket) => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: Error): void => reject(error);
+    reservation.once("error", onError);
+    reservation.listen(0, "127.0.0.1", () => {
+      reservation.removeListener("error", onError);
+      resolve();
+    });
+  }).catch(async (error: unknown) => {
+    await closeServer(reservation);
+    throw error;
+  });
+  const address = reservation.address();
+  if (!address || typeof address === "string") {
+    await closeServer(reservation);
+    throw new Error("Could not reserve a loopback gateway port");
+  }
+
+  let releasePromise: Promise<void> | undefined;
+  return {
+    port: address.port,
+    release() {
+      releasePromise ??= closeServer(reservation);
+      return releasePromise;
+    },
+  };
+}
+
+function closeServer(server: Server): Promise<void> {
+  if (!server.listening) {return Promise.resolve();}
+  return new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  });
+}
+
+async function rethrowAfterCleanup(
+  error: unknown,
+  cleanup: () => Promise<void>,
+  context: string,
+): Promise<never> {
+  try {
+    await cleanup();
+  } catch (cleanupError) {
+    throw new AggregateError([error, cleanupError], `${context}; cleanup also failed`);
+  }
+  throw error;
 }
 
 /** True when a bind on the loopback port succeeds, i.e. nothing holds it. */
@@ -91,39 +141,47 @@ async function writeProject(
   gatewayPort: number,
 ): Promise<string> {
   const projectRoot = await mkdtemp(join(tmpdir(), "kb-host-test-"));
-  await mkdir(join(projectRoot, ".kb"), { recursive: true });
-  await mkdir(join(projectRoot, ".kb", "v2"), { recursive: true });
-  await mkdir(join(projectRoot, ".kb", "data"), { recursive: true });
-  const layoutPath = join(projectRoot, ".kb", "v2", "platform-layout.json");
-  const layoutSource = join(process.cwd(), "../../../tools/kb-create/v2/contracts/platform-layout.json");
-  await writeFile(layoutPath, await readFile(layoutSource, "utf8"));
-  const releaseDefaultsPath = join(projectRoot, "release-defaults.json");
-  execFileSync(process.execPath, [
-    join(process.cwd(), "../../../tools/release/generate-platform-image-default.mjs"),
-    releaseDefaultsPath,
-  ], { cwd: process.cwd() });
-  const releaseDefaults = JSON.parse(await readFile(releaseDefaultsPath, "utf8")) as {
-    marketplace: { sources: unknown[] };
-  };
-  await rm(releaseDefaultsPath);
-  await writeFile(
-    join(projectRoot, ".kb", "kb.config.json"),
-    JSON.stringify({
-      platform: {
-        ...config.platform,
-        deployment: config.platform?.deployment ?? { topology: "local" },
-      },
-      gateway: {
-        studio: { enabled: false },
-        ...(!config.defaultGatewayPort ? { port: gatewayPort } : {}),
-        host: "127.0.0.1",
-        ...config.gateway,
-      },
-      marketplace: { sources: releaseDefaults.marketplace.sources },
-      ...(config.host ? { host: config.host } : {}),
-    }),
-  );
-  return projectRoot;
+  try {
+    await mkdir(join(projectRoot, ".kb"), { recursive: true });
+    await mkdir(join(projectRoot, ".kb", "v2"), { recursive: true });
+    await mkdir(join(projectRoot, ".kb", "data"), { recursive: true });
+    const layoutPath = join(projectRoot, ".kb", "v2", "platform-layout.json");
+    const layoutSource = join(process.cwd(), "../../../tools/kb-create/v2/contracts/platform-layout.json");
+    await writeFile(layoutPath, await readFile(layoutSource, "utf8"));
+    const releaseDefaultsPath = join(projectRoot, "release-defaults.json");
+    execFileSync(process.execPath, [
+      join(process.cwd(), "../../../tools/release/generate-platform-image-default.mjs"),
+      releaseDefaultsPath,
+    ], { cwd: process.cwd() });
+    const releaseDefaults = JSON.parse(await readFile(releaseDefaultsPath, "utf8")) as {
+      marketplace: { sources: unknown[] };
+    };
+    await rm(releaseDefaultsPath);
+    await writeFile(
+      join(projectRoot, ".kb", "kb.config.json"),
+      JSON.stringify({
+        platform: {
+          ...config.platform,
+          deployment: config.platform?.deployment ?? { topology: "local" },
+        },
+        gateway: {
+          studio: { enabled: false },
+          ...(!config.defaultGatewayPort ? { port: gatewayPort } : {}),
+          host: "127.0.0.1",
+          ...config.gateway,
+        },
+        marketplace: { sources: releaseDefaults.marketplace.sources },
+        ...(config.host ? { host: config.host } : {}),
+      }),
+    );
+    return projectRoot;
+  } catch (error) {
+    return rethrowAfterCleanup(
+      error,
+      () => rm(projectRoot, { recursive: true, force: true }),
+      "Could not prepare host fixture project",
+    );
+  }
 }
 
 /**
@@ -167,81 +225,95 @@ export async function startTestHost(
   config: HostFixtureConfig = {},
   hostOptions: HostOptions = {},
 ): Promise<RunningHost> {
-  const gatewayPort = await reservePort();
-  const projectRoot = await writeProject(config, gatewayPort);
-  const restoreEnv = isolateEnvironment(projectRoot);
-  if (config.defaultGatewayPort) {
-    process.env.KB_NET_OFFSET = String(gatewayPort - 4000);
-  } else {
-    process.env.GATEWAY_PORT = String(gatewayPort);
-  }
-  // Treat the isolated fixture as the platform root. Host startup is a
-  // platform operation and must not resolve a registered project from cwd.
-  process.env.KB_PLATFORM_ROOT = projectRoot;
-
-  let resolveProcessExit!: (code: number) => void;
-  const processExited = new Promise<number>((resolve) => {
-    resolveProcessExit = resolve;
-  });
-  const exitSpy = vi.spyOn(process, "exit").mockImplementation((code) => {
-    resolveProcessExit(typeof code === "number" ? code : 0);
-    return undefined as never;
-  });
-  const termBefore = new Set(process.listeners("SIGTERM"));
-  const intBefore = new Set(process.listeners("SIGINT"));
-
-  // launchPlatform is idempotent per process and shutdown does not clear it, so
-  // every host starts from a clean process-wide platform.
-  resetPlatformRuntime();
-
+  const gatewayReservation = await reserveGatewayPort();
+  const gatewayPort = gatewayReservation.port;
+  let projectRoot: string | undefined;
+  let restoreEnv: (() => void) | undefined;
+  let restoreExitSpy: (() => void) | undefined;
+  let cleaned = false;
   const cleanup = async (): Promise<void> => {
-    resetPlatformRuntime();
-    exitSpy.mockRestore();
-    restoreEnv();
-    await rm(projectRoot, { recursive: true, force: true });
+    if (cleaned) {return;}
+    cleaned = true;
+    let firstError: unknown;
+    try {resetPlatformRuntime();} catch (error) {firstError ??= error;}
+    try {restoreExitSpy?.();} catch (error) {firstError ??= error;}
+    try {restoreEnv?.();} catch (error) {firstError ??= error;}
+    try {
+      if (projectRoot) {await rm(projectRoot, { recursive: true, force: true });}
+    } catch (error) {firstError ??= error;}
+    try {await gatewayReservation.release();} catch (error) {firstError ??= error;}
+    if (firstError) {throw firstError;}
   };
 
   try {
-    await runHost(
-      await createHostConfig({ ...hostOptions, startDir: projectRoot }),
-    );
+    projectRoot = await writeProject(config, gatewayPort);
+    restoreEnv = isolateEnvironment(projectRoot);
+    if (config.defaultGatewayPort) {
+      process.env.KB_NET_OFFSET = String(gatewayPort - 4000);
+    } else {
+      process.env.GATEWAY_PORT = String(gatewayPort);
+    }
+    // Treat the isolated fixture as the platform root. Host startup is a
+    // platform operation and must not resolve a registered project from cwd.
+    process.env.KB_PLATFORM_ROOT = projectRoot;
+
+    let resolveProcessExit!: (code: number) => void;
+    const processExited = new Promise<number>((resolve) => {
+      resolveProcessExit = resolve;
+    });
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((code) => {
+      resolveProcessExit(typeof code === "number" ? code : 0);
+      return undefined as never;
+    });
+    restoreExitSpy = () => exitSpy.mockRestore();
+    const termBefore = new Set(process.listeners("SIGTERM"));
+    const intBefore = new Set(process.listeners("SIGINT"));
+
+    // launchPlatform is idempotent per process and shutdown does not clear it,
+    // so every host starts from a clean process-wide platform.
+    resetPlatformRuntime();
+
+    const hostConfig = await createHostConfig({ ...hostOptions, startDir: projectRoot });
+    // Keep the Gateway port unavailable while project/config preparation runs.
+    // Release it only at the handoff to runHost, which starts the real listener.
+    await gatewayReservation.release();
+    await runHost(hostConfig);
+
+    const handlers = process
+      .listeners("SIGTERM")
+      .filter((listener) => !termBefore.has(listener));
+    let stopped: Promise<number> | undefined;
+
+    return {
+      gatewayPort,
+      projectRoot,
+      internalUrl(serviceId) {
+        return platform
+          .getAdapter<IServiceTransport>("serviceTransport")
+          ?.connectionInfo(serviceId)?.baseUrl;
+      },
+      fetchGateway(path, init) {
+        return fetch(`http://127.0.0.1:${gatewayPort}${path}`, init);
+      },
+      stop() {
+        stopped ??= finishHostStop(
+          () => handlers.map((handler) => {
+            process.removeListener("SIGTERM", handler);
+            return Promise.resolve(Reflect.apply(handler, process, []));
+          }),
+          processExited,
+          async () => {
+            // runHost also registered a SIGINT handler; drop it with the run.
+            for (const listener of process.listeners("SIGINT")) {
+              if (!intBefore.has(listener)) {process.removeListener("SIGINT", listener);}
+            }
+            await cleanup();
+          },
+        );
+        return stopped;
+      },
+    };
   } catch (error) {
-    await cleanup();
-    throw error;
+    return rethrowAfterCleanup(error, cleanup, "Could not start host fixture");
   }
-
-  const handlers = process
-    .listeners("SIGTERM")
-    .filter((listener) => !termBefore.has(listener));
-  let stopped: Promise<number> | undefined;
-
-  return {
-    gatewayPort,
-    projectRoot,
-    internalUrl(serviceId) {
-      return platform
-        .getAdapter<IServiceTransport>("serviceTransport")
-        ?.connectionInfo(serviceId)?.baseUrl;
-    },
-    fetchGateway(path, init) {
-      return fetch(`http://127.0.0.1:${gatewayPort}${path}`, init);
-    },
-    stop() {
-      stopped ??= finishHostStop(
-        () => handlers.map((handler) => {
-          process.removeListener("SIGTERM", handler);
-          return Promise.resolve(Reflect.apply(handler, process, []));
-        }),
-        processExited,
-        async () => {
-          // runHost also registered a SIGINT handler; drop it with the run.
-          for (const listener of process.listeners("SIGINT")) {
-            if (!intBefore.has(listener)) {process.removeListener("SIGINT", listener);}
-          }
-          await cleanup();
-        },
-      );
-      return stopped;
-    },
-  };
 }

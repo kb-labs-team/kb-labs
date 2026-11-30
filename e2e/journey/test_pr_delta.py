@@ -215,6 +215,65 @@ class PullRequestDeltaTests(unittest.TestCase):
                 self.assertEqual(passed, expected, summary)
 
     # case: S-262.21
+    def test_workflow_lint_sibling_recovery_is_checked_when_owner_already_passes(self):
+        claim = "S-002.1"
+        owner = "initialize solo project workflow"
+
+        def write_run(root, sha, mode, *, lint_status, include_lint=True, ambiguous=False, phantom=False):
+            directory = root / mode
+            directory.mkdir(parents=True, exist_ok=True)
+            selector = f"service-{mode}:explore"
+            installer = (f"installer-case-{mode}-agent-explore-default.json" if mode == "local"
+                         else f"installer-case-{mode}-human-explore-secured.json")
+            plan = {
+                "selection": [claim], "steps": [claim], "prerequisiteSteps": [],
+                "runners": [selector], "owners": {selector: [claim]},
+                "selectedClaimOwners": {owner: [claim]},
+                "selectedOwningStepsByRunner": {selector: {owner: [claim]}},
+            }
+            if ambiguous:
+                other = f"service-marketplace-registry:{mode}"
+                plan["runners"].append(other)
+                plan["selectedOwningStepsByRunner"][other] = {owner: [claim]}
+            if phantom:
+                plan["runners"].remove(selector)
+            (directory / "run.json").write_text(json.dumps({"commit": sha}))
+            (directory / "batch-metadata.json").write_text(json.dumps({
+                "mode": mode, "commit": sha, "requestedSelection": [claim], "result": "PASS",
+            }))
+            (directory / "selection-plan.json").write_text(json.dumps(plan))
+            (directory / f"service-{mode}.json").write_text(json.dumps({
+                "case_run": {"mode": mode},
+                "steps": [{"name": owner, "status": "PASS", "message": "passed",
+                           "cases": [claim], "mode": mode}],
+            }))
+            steps = []
+            if include_lint:
+                message = ("blocked by state fixtures-installed: state probe has not run "
+                           "(last mutated by journey/state probe has not run (no case claim))"
+                           if lint_status == "BLOCKED" else "passed")
+                steps = [{"name": "workflow fixture lint", "status": lint_status,
+                          "message": message, "cases": [claim], "mode": mode}]
+            (directory / installer).write_text(json.dumps({"case_run": {"mode": mode}, "steps": steps}))
+
+        for lint_status, include_lint, ambiguous, phantom, expected in (
+            ("PASS", True, False, False, True), ("BLOCKED", True, False, False, False),
+            ("PASS", False, False, False, False), ("PASS", True, True, False, False),
+            ("PASS", True, False, True, False),
+        ):
+            with self.subTest(lint_status=lint_status, include_lint=include_lint,
+                              ambiguous=ambiguous, phantom=phantom), tempfile.TemporaryDirectory() as temp:
+                base, candidate = Path(temp) / "base", Path(temp) / "candidate"
+                for mode in ("local", "secured"):
+                    write_run(base, "a" * 40, mode, lint_status="BLOCKED")
+                    write_run(candidate, "b" * 40, mode, lint_status=lint_status,
+                              include_lint=include_lint, ambiguous=ambiguous, phantom=phantom)
+                summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, [claim])
+                self.assertEqual(passed, expected, summary)
+                if expected:
+                    self.assertIn("workflow fixture lint", summary)
+
+    # case: S-262.21
     def test_s120_owner_migration_requires_exact_non_owner_skip_and_owner_pass(self):
         claim = "S-120.1"
         step = "Studio dashboard with empty project registry"
