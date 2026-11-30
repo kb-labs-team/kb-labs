@@ -131,6 +131,13 @@ class PullRequestDeltaTests(unittest.TestCase):
             self.assertIsNotNone(projection)
             report_path.write_text(json.dumps({"case_run": {"mode": "local"}, "steps": list(reversed(rows))}))
             self.assertEqual(projection, selected_raw_projection(path, "local", plan))
+            (path / "service-auth-local.json").write_text(json.dumps({
+                "case_run": {"mode": "local", "claims": [
+                    {"claimId": "S-010.1", "status": "FAIL"},
+                ]},
+                "steps": [],
+            }))
+            self.assertNotEqual(projection, selected_raw_projection(path, "local", plan))
 
     # case: S-262.21
     def test_scoreboards_validate_against_their_own_case_catalogs(self):
