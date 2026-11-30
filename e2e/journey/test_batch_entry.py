@@ -740,6 +740,58 @@ exec "$REAL_TAR" "$@"
         self.assertFalse(selected_owners_have_evidence(mode_dir, "secured"))
 
     # case: S-262.17
+    def test_selected_owner_placeholder_is_ignored_only_for_the_unassigned_runner(self):
+        from batch_summary import selected_owners_have_evidence
+        import json
+
+        mode_dir = self.root / "selected-owner-runner-placeholder"
+        mode_dir.mkdir()
+        owner = "Studio dashboard with empty project registry"
+        claim = "S-120.1"
+        assigned = "service-local:explore"
+        unassigned = "agent:commit"
+        plan = {
+            "steps": [claim],
+            "prerequisiteSteps": [],
+            "selectedClaimOwners": {owner: [claim]},
+            "selectedOwningStepsByRunner": {
+                assigned: {owner: [claim]},
+                unassigned: {},
+            },
+        }
+        (mode_dir / "selection-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        owner_report = {
+            "case_run": {"mode": "local", "claims": [{"claimId": claim, "status": "PASS"}]},
+            "steps": [{"name": owner, "mode": "local", "status": "PASS", "cases": [claim]}],
+        }
+        placeholder = {
+            "case_run": {"mode": "local", "claims": []},
+            "steps": [{
+                "name": owner, "mode": "local", "status": "SKIPPED", "cases": [claim],
+                "message": f"registered for runner(s) {assigned}; this execution used {unassigned}",
+            }],
+        }
+        owner_path = mode_dir / "installer-case-local-agent-explore-default.json"
+        other_path = mode_dir / "installer-case-local-agent-commit-default.json"
+        owner_path.write_text(json.dumps(owner_report), encoding="utf-8")
+        other_path.write_text(json.dumps(placeholder), encoding="utf-8")
+        self.assertTrue(selected_owners_have_evidence(mode_dir, "local"))
+
+        # A dispatch placeholder cannot replace the assigned owner's direct PASS.
+        owner_path.unlink()
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
+
+        owner_path.write_text(json.dumps(owner_report), encoding="utf-8")
+        placeholder["steps"][0]["message"] = (
+            "registered for runner(s) unrelated:runner; this execution used agent:commit")
+        other_path.write_text(json.dumps(placeholder), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
+
+        placeholder["steps"][0]["status"] = "FAIL"
+        other_path.write_text(json.dumps(placeholder), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
+
+    # case: S-262.17
     def test_real_s268_selection_plan_checks_prerequisite_by_name_and_owner_by_claim(self):
         from batch_summary import selected_owners_have_evidence
         from select_from_cases import selection_from_coverage

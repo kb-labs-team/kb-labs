@@ -96,6 +96,38 @@ def selected_owners_have_evidence(directory: Path, mode: str) -> bool:
     owner_obligations = [(name, claim) for name, claims in owners.items()
                          if isinstance(name, str) and isinstance(claims, list)
                          for claim in claims if isinstance(claim, str)]
+    owner_assignments: dict[tuple[str, str], set[str]] = {}
+    assignments_by_runner = plan.get("selectedOwningStepsByRunner")
+    if isinstance(assignments_by_runner, dict):
+        for runner, steps in assignments_by_runner.items():
+            if not isinstance(runner, str) or not isinstance(steps, dict):
+                continue
+            for name, claims in steps.items():
+                if isinstance(name, str) and isinstance(claims, list):
+                    for claim in claims:
+                        if isinstance(claim, str):
+                            owner_assignments.setdefault((name, claim), set()).add(runner)
+
+    def is_unassigned_runner_placeholder(step: dict) -> bool:
+        message = step.get("message")
+        cases = step.get("cases")
+        name = step.get("name")
+        marker = "; this execution used "
+        if (step.get("status") != "SKIPPED" or not isinstance(message, str)
+                or not message.startswith("registered for runner(s) ") or marker not in message
+                or not isinstance(name, str) or not isinstance(cases, list)):
+            return False
+        registered_text, current_runner = message.removeprefix("registered for runner(s) ").split(marker, 1)
+        registered = [runner.strip() for runner in registered_text.split(",")]
+        if any(not runner for runner in registered) or registered != sorted(set(registered)):
+            return False
+        assigned = sorted(set().union(*(
+            owner_assignments.get((name, claim), set())
+            for claim in cases if isinstance(claim, str)
+        )))
+        return (bool(assigned) and registered == assigned and bool(current_runner.strip())
+                and current_runner not in assigned)
+
     required_prerequisites = {name for name in prerequisites if isinstance(name, str)}
     if not owner_obligations or any(claim not in selected_claims for _name, claim in owner_obligations):
         return False
@@ -118,6 +150,11 @@ def selected_owners_have_evidence(directory: Path, mode: str) -> bool:
                     claim_statuses.setdefault(claim["claimId"], set()).add(str(claim.get("status", "")))
         for step in report.get("steps", []):
             if not isinstance(step, dict) or not isinstance(step.get("name"), str):
+                continue
+            if is_unassigned_runner_placeholder(step):
+                # Selection dispatch writes a placeholder into non-owning runner
+                # reports. It is not evidence either way; the assigned runner
+                # must still provide a PASS record and claim evidence below.
                 continue
             step_mode = step.get("mode")
             if step_mode is None and isinstance(case_run, dict):

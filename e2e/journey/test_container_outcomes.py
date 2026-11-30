@@ -56,6 +56,15 @@ class ContainerOutcomeTests(unittest.TestCase):
         exact = DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 1, detail)
         self.assertTrue(exact.is_exec_teardown_race_for(FULL_CONTAINER_ID))
         self.assertFalse(exact.is_exec_teardown_race_for("container-name"))
+        self.assertTrue(DockerCommandError(
+            ("exec", FULL_CONTAINER_ID, "sh"), 127, detail,
+        ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
+        self.assertFalse(DockerCommandError(
+            ("exec", FULL_CONTAINER_ID, "sh"), 126, detail,
+        ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
+        self.assertIn("exit code 127", str(DockerCommandError(
+            ("exec", FULL_CONTAINER_ID, "sh"), 127, detail,
+        )))
 
         for changed in (
             detail.replace("/ns/ipc", "/ns/mnt"),
@@ -135,8 +144,11 @@ class ContainerOutcomeTests(unittest.TestCase):
 
             def metrics(self, container_id):
                 raise DockerCommandError(
-                    ("exec", container_id, "sh"), 1,
-                    f"Error response from daemon: container {FULL_CONTAINER_ID} is not running",
+                    ("exec", container_id, "sh"), 127,
+                    "OCI runtime exec failed: exec failed: unable to start container process: "
+                    "error executing setns process: exit status 1; runc init error(s): "
+                    "nsexec-1[733150]: failed to open /proc/86865/ns/ipc: No such file or directory; "
+                    "nsexec-0[733149]: failed to sync with stage-1: next state (got 0 of 4 bytes)",
                 )
 
         container = ExitingContainer()
@@ -216,37 +228,40 @@ class ContainerOutcomeTests(unittest.TestCase):
         )
 
         class Publisher:
-            def __init__(self, running):
+            def __init__(self, running, returncode):
                 self.states = iter(running)
                 self.last_state = running[-1]
                 self.metrics_id = None
+                self.returncode = returncode
 
             def inspect_for_monitor(self, container_id, *, timeout):
                 return {"Id": FULL_CONTAINER_ID, "State": {"Running": next(self.states, self.last_state)}}
 
             def metrics_for_monitor(self, container_id):
                 self.metrics_id = container_id
-                raise DockerCommandError(("exec", container_id, "sh"), 1, detail)
+                raise DockerCommandError(("exec", container_id, "sh"), self.returncode, detail)
 
-        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
-            publisher = Publisher((True, False))
-            monitor_container(publisher, "container-name", directory)
-            self.assertEqual(publisher.metrics_id, FULL_CONTAINER_ID)
+        for returncode in (1, 127):
+            with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+                publisher = Publisher((True, False), returncode)
+                monitor_container(publisher, "container-name", directory)
+                self.assertEqual(publisher.metrics_id, FULL_CONTAINER_ID)
 
-        for running in ((True, *([True] * 20)), (True, *([None] * 20))):
-            with self.subTest(running=running):
-                with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
-                    publisher = Publisher(running)
-                    with patch("container_outcomes.time.sleep"):
-                        clock = [0.0]
+        for returncode in (1, 127):
+            for running in ((True, *([True] * 20)), (True, *([None] * 20))):
+                with self.subTest(running=running, returncode=returncode):
+                    with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+                        publisher = Publisher(running, returncode)
+                        with patch("container_outcomes.time.sleep"):
+                            clock = [0.0]
 
-                        def advance_clock():
-                            clock[0] += 0.1
-                            return clock[0]
+                            def advance_clock():
+                                clock[0] += 0.1
+                                return clock[0]
 
-                        with patch("container_outcomes.time.monotonic", side_effect=advance_clock):
-                            with self.assertRaisesRegex(RuntimeError, "OCI runtime exec failed"):
-                                monitor_container(publisher, "container-name", directory)
+                            with patch("container_outcomes.time.monotonic", side_effect=advance_clock):
+                                with self.assertRaisesRegex(RuntimeError, "OCI runtime exec failed"):
+                                    monitor_container(publisher, "container-name", directory)
 
     def test_monitor_teardown_reconciliation_requires_stable_full_inspect_identity(self):
         class MissingInitialId:
