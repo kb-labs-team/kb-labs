@@ -457,7 +457,13 @@ def selected_raw_projection(directory: Path, mode: str, plan: dict) -> tuple | N
                     return None
                 name = row.get("name")
                 row_claims = row.get("cases", [])
-                if not isinstance(row_claims, list):
+                step_id = row.get("stepId")
+                capability = row.get("capability")
+                row_mode = row.get("mode", mode)
+                if (not isinstance(row_claims, list) or any(not isinstance(claim, str) for claim in row_claims)
+                        or step_id is not None and not isinstance(step_id, str)
+                        or capability is not None and not isinstance(capability, str)
+                        or not isinstance(row_mode, str)):
                     return None
                 selected = bool(set(row_claims) & claims) or name in owners | prerequisites
                 if not selected:
@@ -468,9 +474,16 @@ def selected_raw_projection(directory: Path, mode: str, plan: dict) -> tuple | N
                 message = row.get("message", "")
                 if not isinstance(message, str):
                     return None
-                rows.append((path.name, row.get("stepId"), name, status, row.get("mode", mode),
-                             row.get("capability"), tuple(sorted(row_claims)),
-                             "" if status == "PASS" else _service_message_for_comparison(message)))
+                rows.append(json.dumps({
+                    "report": path.name,
+                    "stepId": step_id,
+                    "name": name,
+                    "status": status,
+                    "mode": row_mode,
+                    "capability": capability,
+                    "cases": sorted(row_claims),
+                    "message": "" if status == "PASS" else _service_message_for_comparison(message),
+                }, sort_keys=True, separators=(",", ":")))
     except (OSError, ValueError, TypeError):
         return None
     return tuple(sorted(rows))
