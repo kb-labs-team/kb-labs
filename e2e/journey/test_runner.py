@@ -18,15 +18,46 @@ from unittest.mock import patch
 import jsonl
 from service_steps import FlowGraph, Journey
 from journey_selection import JourneySelection, read_journey_selection
-from invocations import catalogued_error_hint, catalogued_error_message
+from invocations import (catalogued_error_hint, catalogued_error_message,
+                         read_kb_create_cli_result)
 from test_catalog_exit_status import catalogued_exit
 from installer_case_steps import (commit_marketplace_install_record,
                                   first_admin_credential_disclosed_once,
                                   requested_commit_marketplace_install_satisfied)
 import runner
 from runner import (REGISTRY, _healthy_workflow_run_detail, marketplace_install_flags,
-                    registry_gateway_url_from_plan, registry_install_request)
+                    read_apply_result, registry_gateway_url_from_plan, registry_install_config)
 import journey_resources
+
+
+class KbCreateApplyEnvelopeTests(unittest.TestCase):
+    # case: PC-001.2
+    def test_apply_reads_single_result_envelope_and_keeps_first_admin(self):
+        payload = {"operation": "apply", "firstAdmin": {
+            "state": "disclosed", "email": "admin@example.test", "password": "one-time"}}
+        result = subprocess.CompletedProcess(
+            ["kb-create", "apply", "--json"], 0,
+            json.dumps({"ok": True, "data": payload}), "")
+
+        envelope, data = read_apply_result(result)
+
+        self.assertEqual(envelope["data"], payload)
+        self.assertEqual(data["firstAdmin"]["password"], "one-time")
+        self.assertEqual(data["firstAdmin"]["state"], "disclosed")
+
+    def test_install_stream_reader_still_accepts_jsonl_result(self):
+        output = "\n".join([
+            json.dumps({"ok": True, "data": {"message": "installing"}}),
+            json.dumps({"ok": True, "data": {"operation": "install"},
+                        "meta": {"stream": {"result": True}}}),
+            json.dumps({"ok": True, "data": None,
+                        "meta": {"stream": {"terminal": True, "exitCode": 0}}}),
+        ])
+        result = subprocess.CompletedProcess(["kb-create", "install", "--json"], 0, output, "")
+
+        envelope = read_kb_create_cli_result("install", result)
+
+        self.assertEqual(envelope["data"]["operation"], "install")
 
 
 class HealthyWorkflowRunLookupTests(unittest.TestCase):
@@ -243,25 +274,25 @@ class MarketplaceInstallFlagTests(unittest.TestCase):
         ])
 
     # case: S-268.1
-    def test_install_request_configures_route_and_transport_before_apply(self):
-        prepared = registry_install_request({
+    def test_install_config_configures_route_and_transport_without_mutating_plan(self):
+        plan_data = {
             "plan": {
                 "request": {"schema": "kb.create/v2", "marketplaceSources": {"registryUrl": "http://old"}},
-                "configPatches": [{"path": "/platform/adapterOptions", "json": json.dumps({
-                    "serviceTransport": {"services": {"marketplace": {"url": "http://127.0.0.1:5070"}}},
-                })}],
             },
-        }, gateway_url="http://127.0.0.1:4317", registry_upstream="http://marketplace-tamper:8081")
+        }
+        prepared = registry_install_config({
+            **plan_data,
+            "plan": {**plan_data["plan"], "host": {"healthUrl": "http://127.0.0.1:4317/health"}},
+        }, registry_upstream="http://marketplace-tamper:8081")
         self.assertEqual(prepared["marketplaceSources"]["registryUrl"],
                          "http://127.0.0.1:4317/api/v1/marketplace-registry")
         self.assertIn("gateway.internalSecret", prepared["secretInputs"])
-        self.assertEqual(json.loads(prepared["values"]["gateway.marketplaceRegistryRoute"]), {
+        self.assertEqual(prepared["serviceTransportURLs"], {"marketplace-registry": "http://marketplace-tamper:8081"})
+        self.assertEqual(prepared["values"]["gateway.marketplaceRegistryRoute"], {
             "serviceId": "marketplace-registry", "prefix": "/api/v1/marketplace-registry", "rewritePrefix": "",
         })
-        self.assertEqual(json.loads(prepared["values"]["platform.adapterOptions"])["serviceTransport"]["services"], {
-            "marketplace": {"url": "http://127.0.0.1:5070"},
-            "marketplace-registry": {"url": "http://marketplace-tamper:8081"},
-        })
+        self.assertNotIn("platform.adapterOptions", prepared["values"])
+        self.assertEqual(plan_data["plan"]["request"]["marketplaceSources"]["registryUrl"], "http://old")
 
     def test_clean_install_requires_the_marketplace_commit_receipt(self):
         self.assertIsNotNone(commit_marketplace_install_record({"marketplaceInstalls": [
@@ -1040,7 +1071,8 @@ thread.join()
                            scenario: str = "explore", selected_owners: dict | None = None,
                            extra_update_group: dict | None = None,
                            update_runner=None, service_profile: str = "nightly",
-                           failed_project_probe: bool = False) -> tuple[int, str, dict, dict, dict]:
+                           failed_project_probe: bool = False,
+                           failed_stop_probe: bool = False) -> tuple[int, str, dict, dict, dict]:
         runner = importlib.import_module("runner")
         summary = root / "reports" / "journey-summary.md"
         summary.parent.mkdir(parents=True)
@@ -1088,8 +1120,12 @@ thread.join()
         mode_variant = "default" if mode == "local" else "human-secured"
         front = "agent" if mode == "local" else "human"
         fixture_calls = []
+        workflow_lint_commands = []
         host_cycle = []
         events = []
+        studio_crons_restored = [False]
+        host_running = False
+        host_stopped = False
         project_registry = [{
             "id": "prj_main",
             "path": str(project.resolve()),
@@ -1099,10 +1135,15 @@ thread.join()
         project_registry_events = []
 
         def fake_run(command, *, env=None, cwd=None, **_kwargs):
+            nonlocal host_running, host_stopped
             argv = [str(item) for item in command]
             if len(argv) > 1 and argv[1] in {"stop", "start"} and "--foreground" not in argv:
                 host_cycle.append(argv[1])
                 events.append(f"host:{argv[1]}")
+                host_running = argv[1] == "start"
+                host_stopped = argv[1] == "stop"
+            elif len(argv) > 1 and argv[1] == "restart":
+                host_running = True
             output = ""
             returncode = 0
             if len(argv) > 1 and argv[1] == "start" and "--foreground" not in argv:
@@ -1115,6 +1156,12 @@ thread.join()
                 output = "installer ready"
             elif argv[:2] == ["node", "--version"]:
                 output = "v24.18.1"
+            elif len(argv) > 1 and argv[1] == "restart" and "--json" in argv:
+                output = json.dumps({"ok": True, "data": {
+                    "operation": "restart", "host": {"pid": 4242},
+                }})
+            elif len(argv) > 1 and argv[1] == "stop" and "--json" in argv:
+                output = json.dumps({"ok": True, "data": {"operation": "stop"}})
             elif Path(argv[0]).name == "kb-create" and len(argv) > 1 and argv[1] == "start" and "--foreground" in argv and "--json" in argv:
                 workspace_root = Path(__file__).resolve().parents[2]
                 engine_helper = workspace_root / "core/plugin-runtime/src/platform-resolve/node-engine.mjs"
@@ -1146,8 +1193,10 @@ thread.join()
             elif "auth" in argv and "status" in argv:
                 output = json.dumps({"ok": True, "data": {"session": {"authenticated": False}}})
             elif "status" in argv:
-                output = json.dumps({"ok": True, "data": {"installed": True, "running": True,
-                                    "reachable": True, "host": {"state": "running"},
+                reported_running = True if failed_stop_probe and host_stopped else host_running
+                output = json.dumps({"ok": True, "data": {"installed": True, "running": reported_running,
+                                    "reachable": reported_running,
+                                    "host": {"state": "running" if reported_running else "stopped"},
                                     "bootstrapCompleted": True,
                                     "installation": {"receiptId": "receipt-main"}}})
             elif "project show" in " ".join(argv):
@@ -1179,11 +1228,31 @@ thread.join()
                 output = json.dumps({"ok": True, "data": {"project": restored}})
             elif "workflow defs list" in " ".join(argv):
                 output = json.dumps({"ok": True, "data": [{"id": "journey-hello"}]})
+            elif "workflow lint" in " ".join(argv):
+                workflow_lint_commands.append(argv)
+                output = json.dumps({"ok": True, "data": {"files": [{
+                    "relativePath": ".kb/workflows/e2e-hello.yml", "ok": True,
+                    "errors": [], "warnings": [],
+                }]}})
             elif "workflow crons list" in " ".join(argv):
-                output = json.dumps({"ok": True, "data": {"crons": [
-                    {"id": "fixture-plugin-cron", "source": "plugin"},
-                    {"id": "studio-a", "source": "user"},
-                ]}})
+                project_root_name = Path(cwd).name if cwd else ""
+                if project_root_name == "project-b" and not studio_crons_restored[0]:
+                    crons = []
+                else:
+                    user_id = "studio-b" if project_root_name == "project-b" else "studio-a"
+                    crons = [
+                        {"id": "plugin:@kb-labs/steward:hourly", "source": "plugin"},
+                        {"id": user_id, "source": "user"},
+                    ]
+                output = json.dumps({"ok": True, "data": {"crons": crons}})
+            elif ("workflow runs list" in " ".join(argv)
+                  and cwd is not None and Path(cwd).resolve() == (root / "project-b").resolve()):
+                output = json.dumps({"ok": True, "data": []})
+            elif "workflow run" in " ".join(argv) and "--workflow-id=journey-hello" in " ".join(argv):
+                output = json.dumps({"ok": True, "data": {"runId": "run-studio-b-healthy"}})
+            elif "workflow runs view" in " ".join(argv):
+                output = json.dumps({"ok": True, "data": {"runId": "run-studio-b-healthy",
+                                    "status": "success"}})
             elif any(item.endswith("service_runner.py") for item in argv):
                 output_path = Path(argv[argv.index("--output") + 1])
                 if failed_project_probe:
@@ -1212,10 +1281,22 @@ thread.join()
                 project_b.mkdir(exist_ok=True)
                 states["fixtures-installed"] = {"passed": True, "evidence": "fixture project registered",
                     "value": {"projectBId": "prj_b", "projectBRoot": str(project_b)}}
+                states["adapter-defaults"] = {"passed": True, "value": {"verified": True}}
+                if selection == "":
+                    service_steps.append({"name": "Studio shell", "capability": "studio",
+                                          "status": "PASS", "cases": []})
+                    states["workflow-ready"] = {"passed": True, "value": {"workflowId": "journey-hello"}}
                 payload = {"status": "PASS", "steps": service_steps, "states": states}
                 output_path.write_text(json.dumps(payload), encoding="utf-8")
                 output = "service runner passed"
+            elif "marketplace install" in " ".join(argv) and "@kb-labs/steward" in " ".join(argv):
+                if "--scope" in argv and argv[argv.index("--scope") + 1] == "platform":
+                    studio_crons_restored[0] = True
+                output = json.dumps({"ok": True, "data": {
+                    "scope": "platform", "installed": [{"id": "@kb-labs/steward"}],
+                }})
             elif "install" in argv and "--json" in argv:
+                host_running = True
                 result_record = {"ok": True, "data": {"receipt": install_receipt,
                     "firstAdmin": {"email": "journey-admin@example.test",
                     "password": "JourneyPassw0rd!", "state": "disclosed"}},
@@ -1286,6 +1367,16 @@ thread.join()
                                  lambda: None, cases=[claim])
                 return journey
 
+            def fake_studio_browser(command, env, _report, _mode, _strict, *, cases=(), **_kwargs):
+                # Keep the runner's fresh, strict evidence check active in this test.
+                report_path = Path(env["KB_STUDIO_PLAYWRIGHT_JSON"])
+                report_path.parent.mkdir(parents=True, exist_ok=True)
+                report_path.write_text(json.dumps({"suites": [{"specs": [
+                    {"title": f"mock @{case}", "tests": [{"results": [{"status": "passed"}]}]}
+                    for case in cases
+                ]}]}), encoding="utf-8")
+                return True, 0.0, ""
+
             for target, kwargs in (
                 ("service_runner.restore_secured_cli_login", {"return_value": None}),
                 ("runner.login_and_configure_secured_admin", {"return_value": None}),
@@ -1313,10 +1404,12 @@ thread.join()
                 ("runner.verify_project_mcp", {}),
                 ("runner.prepare_workflow_fixtures", {}),
                 ("runner.run_workflow_journey", {"side_effect": lambda journey, **_kwargs:
-                    journey.step("selected workflow claim", "workflow", lambda: None, cases=["S-002.1"])}),
-                ("runner.run_uninstall_group", {"return_value": True}),
+                    journey.step("initialize solo project workflow", "workflow", lambda: None,
+                                 cases=["S-002.1"])}),
+                ("runner.run_uninstall_group", {"side_effect": lambda *_args, **_kwargs:
+                    events.append("uninstall") or True}),
                 ("runner.prepare_studio_fixtures", {"return_value": {}}),
-                ("runner.run_studio_browser_step", {"return_value": (True, 0.0, "")}),
+                ("runner.run_studio_browser_step", {"side_effect": fake_studio_browser}),
             ):
                 stack.enter_context(patch(target, **kwargs))
             stack.enter_context(redirect_stdout(console))
@@ -1325,9 +1418,11 @@ thread.join()
         payload = json.loads(service_report.read_text()) if service_report.is_file() else {}
         return code, console.getvalue(), payload, runner.CASE_JOURNEY.result().__dict__, {
             "fixture_calls": fixture_calls,
+            "workflow_lint_commands": workflow_lint_commands,
             "host_cycle": host_cycle,
             "events": events,
             "project_registry_events": project_registry_events,
+            "first_failure": runner.FIRST_FAILURE,
         }
 
     # case: S-262.8
@@ -1355,9 +1450,30 @@ thread.join()
                 self.assertIn({"claimId": "PC-001.2", "kind": "journey", "status": "PASS"},
                               outer["case_run"]["claims"])
 
+    def test_studio_steward_install_uses_installed_cli_path(self):
+        runner = importlib.import_module("runner")
+        cli_path = "/tmp/kb-journey-home/.local/bin/kb"
+        project = Path("/tmp/project-a")
+        observed = {}
+
+        def run_cli(command, **kwargs):
+            observed["command"] = command
+            observed["kwargs"] = kwargs
+            return subprocess.CompletedProcess(command, 0, "", ""), 0.0
+
+        result, elapsed = runner.run_studio_steward_install(
+            {"KB_JOURNEY_CLI_PATH": cli_path}, project, run_cli)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(elapsed, 0.0)
+        self.assertEqual(observed["command"], [
+            cli_path, "marketplace", "install", "@kb-labs/steward", "--scope", "platform", "--json",
+        ])
+        self.assertEqual(observed["kwargs"], {"env": {"KB_JOURNEY_CLI_PATH": cli_path},
+                                               "cwd": project, "timeout": 180})
+
     def test_main_project_b_selection_runs_its_state_handoff(self):
         with tempfile.TemporaryDirectory(prefix="journey-main-project-b-") as temporary:
-            code, output, service, outer, _observed = self._run_selected_main(
+            code, output, service, outer, observed = self._run_selected_main(
                 Path(temporary), "local", selection="S-140.5")
         self.assertEqual(code, 0)
         self.assertNotIn("runner crash", output)
@@ -1365,6 +1481,37 @@ thread.join()
         service_claims = {claim for step in service["steps"] for claim in step.get("cases", [])}
         self.assertIn("S-140.5", service_claims)
         self.assertTrue(service["states"]["fixtures-installed"]["value"]["projectBRoot"])
+
+    def test_selected_solo_workflow_lint_runs_after_fixture_state_handoff(self):
+        owner_name = "initialize solo project workflow"
+        with tempfile.TemporaryDirectory(prefix="journey-workflow-lint-handoff-") as temporary:
+            code, output, service, outer, observed = self._run_selected_main(
+                Path(temporary), "local", selection="S-002.1",
+                selected_owners={owner_name: ["S-002.1"]})
+
+        self.assertEqual(code, 0, output)
+        self.assertTrue(service["states"]["fixtures-installed"]["passed"])
+        lint_steps = [step for step in outer["steps"] if step.get("name") == "workflow fixture lint"]
+        self.assertEqual(len(lint_steps), 1, json.dumps(outer, sort_keys=True))
+        self.assertEqual(lint_steps[0]["status"], "PASS", json.dumps(outer, sort_keys=True))
+        self.assertTrue(observed["workflow_lint_commands"])
+        self.assertTrue(all(".kb/workflows/e2e-hello.yml" in " ".join(command)
+                            for command in observed["workflow_lint_commands"]))
+        claim = next(row for row in outer["case_run"]["claims"] if row["claimId"] == "S-002.1")
+        self.assertEqual(claim["status"], "PASS", output)
+
+    def test_workflow_fixture_lint_requires_one_valid_result_for_the_target_file(self):
+        success = lambda files: subprocess.CompletedProcess(
+            ["kb", "workflow", "lint", "--json"], 0,
+            json.dumps({"ok": True, "data": {"files": files}}), "")
+        valid = {"relativePath": ".kb/workflows/e2e-hello.yml", "ok": True, "errors": [], "warnings": []}
+        invalid = {"relativePath": ".kb/workflows/e2e-hello.yml", "ok": False,
+                   "errors": ["invalid workflow"], "warnings": []}
+
+        self.assertIsNone(runner.workflow_fixture_lint_failure(success([valid])))
+        self.assertIn("exactly one result", runner.workflow_fixture_lint_failure(success([])))
+        self.assertIn("did not validate", runner.workflow_fixture_lint_failure(success([invalid])))
+        self.assertIn("exactly one result", runner.workflow_fixture_lint_failure(success([valid, valid])))
 
     def test_main_runs_selected_update_journey_owner_and_fails_when_it_registers_no_row(self):
         runner = importlib.import_module("runner")
@@ -1416,6 +1563,21 @@ thread.join()
             code, output, service, outer, observed = self._run_selected_main(
                 Path(temporary), "local", selection="", update_variant_runner=fake_update_variants)
         self.assertEqual(code, 0, output)
+        self.assertEqual(outer["status"], "PASS", json.dumps(outer, sort_keys=True))
+        required_studio_rows = {
+            "Studio dashboard with empty project registry",
+            "Studio project attachment isolation with empty Project A",
+            "Studio workflow history with empty Project B",
+            "Studio late browser verdict",
+            "Studio workflow run list shows project scope and completion time",
+        }
+        studio_rows = {step["name"]: step["status"] for step in outer["steps"]
+                       if step.get("name") in required_studio_rows}
+        self.assertEqual(studio_rows, {name: "PASS" for name in required_studio_rows},
+                         json.dumps(outer, sort_keys=True))
+        stop_claim = next(claim for claim in outer["case_run"]["claims"]
+                          if claim["claimId"] == "PC-002.4")
+        self.assertEqual(stop_claim["status"], "PASS", output)
         self.assertNotIn("SKIPPED", output)
         self.assertIn({"claimId": "PC-001.2", "kind": "journey", "status": "PASS"},
                       outer["case_run"]["claims"])
@@ -1427,10 +1589,23 @@ thread.join()
         self.assertEqual(observed["host_cycle"], ["stop", "start", "stop", "start", "stop"])
         self.assertEqual(observed["events"], [
             "host:stop", "host:start", "host:stop", *isolated_groups, "host:start", "host:stop",
+            "uninstall",
         ])
         self.assertEqual(observed["project_registry_events"][:5], [
             "list:1", "remove:prj_main", "list:0", "add:prj_main", "list:1",
         ])
+
+    def test_stop_failure_is_captured_and_final_uninstall_still_runs(self):
+        with tempfile.TemporaryDirectory(prefix="journey-main-stop-failure-") as temporary:
+            code, _output, _service, outer, observed = self._run_selected_main(
+                Path(temporary), "local", selection="", failed_stop_probe=True,
+                update_variant_runner=lambda **_kwargs: Journey("local", "update-variants"))
+        self.assertEqual(code, 1)
+        stop_claim = next(claim for claim in outer["case_run"]["claims"]
+                          if claim["claimId"] == "PC-002.4")
+        self.assertEqual(stop_claim["status"], "FAIL")
+        self.assertIn("status did not report host.state stopped", observed["first_failure"])
+        self.assertIn("uninstall", observed["events"])
 
     def test_failed_update_keeps_candidate_version_known_and_runs_independent_cleanup(self):
         update_calls = []

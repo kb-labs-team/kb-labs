@@ -630,6 +630,12 @@ def prepare_workflow_fixtures(project: Path) -> None:
     (crons / "journey-cron.yml").write_text(_schedule_yaml(False), encoding="utf-8")
 
 
+def cleanup_workflow_cron_fixture(project: Path) -> None:
+    """Remove only the owned cron file and preserve the watched directory inode."""
+    crons = project / ".kb" / "crons"
+    (crons / "journey-cron.yml").unlink(missing_ok=True)
+
+
 def _live_progress_case(journey: Journey, *, env: dict[str, str], project: Path) -> None:
     gates = [project / ".kb" / "workflow-progress-first", project / ".kb" / "workflow-progress-second"]
     for gate in gates:
@@ -833,14 +839,27 @@ def _rerun_case(journey: Journey, *, env: dict[str, str], project: Path,
 def _wait_for_workflow_fixtures(*, env: dict[str, str], cwd: Path,
                                 clock: Callable[[], float], sleep: Callable[[float], None]) -> None:
     deadline = clock() + 30
+    expected = {"journey-hello", "journey-fails", "journey-cron-target"}
+    observed_ids: list[str] = []
+    last_error_type: str | None = None
     while clock() < deadline:
-        workflows = _workflow_definition_list_data(
-            _json_cli(["workflow", "defs", "list", "--json"], env=env, cwd=cwd))
-        names = {item["id"] for item in workflows}
-        if {"hello", "journey-hello", "journey-fails", "journey-cron-target"}.issubset(names):
-            return
+        try:
+            workflows = _workflow_definition_list_data(
+                _json_cli(["workflow", "defs", "list", "--json"], env=env, cwd=cwd))
+            observed_ids = sorted({item["id"] for item in workflows})
+            last_error_type = None
+            if expected.issubset(observed_ids):
+                return
+        except Exception as error:
+            # Keep diagnostics useful without including command output, which may
+            # contain credentials or user supplied workflow values.
+            last_error_type = type(error).__name__
         sleep(1)
-    raise AssertionError("project workflow catalog did not discover the journey fixtures within 30s")
+    error_detail = f"; last command error type: {last_error_type}" if last_error_type else ""
+    raise AssertionError(
+        "project workflow catalog did not discover the journey fixtures within 30s; "
+        f"expected IDs: {sorted(expected)}; observed IDs: {observed_ids}{error_detail}"
+    )
 
 
 def _case_runs(*, env: dict[str, str], cwd: Path, workflow: str) -> list[dict]:
@@ -1076,6 +1095,7 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
                 or success_detail.get("status") != "success"
                 or (success_detail.get("inputs") or {}).get("message") != "hello"):
             raise AssertionError(f"run did not complete with the submitted input: {success_detail!r}")
+        env["KB_STUDIO_PROJECT_A_HEALTHY_RUN_ID"] = successful_id
 
     journey.step("verify terminal status and submitted input", "workflow", inspect_success,
                  cases=["S-007.2", "S-056.1", "PC-002.5"],
@@ -1094,7 +1114,8 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
                               env=env, cwd=project)
         failed_id = _run_id(data)
 
-    journey.step("start failing workflow", "workflow", start_failure, cases=["S-029.1"])
+    journey.step("start failing workflow", "workflow", start_failure, cases=["S-029.1"],
+                 requires=("step:discover installed project workflow definitions",))
 
     failed_detail: dict = {}
 
@@ -1117,7 +1138,7 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
         env["KB_STUDIO_DIAGNOSTIC_RUN_ID"] = failed_id
 
     journey.step("inspect failed step and error", "workflow", inspect_failure,
-                 cases=["S-029.2"])
+                 cases=["S-029.2"], requires=("step:start failing workflow",))
 
     def inspect_failure_history() -> None:
         with invocation_context(step_id="S-009.4"):
@@ -1196,12 +1217,7 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
     try:
         _cron_case(journey, env=env, cwd=project, clock=clock, sleep=sleep)
     finally:
-        jobs_dir = project / ".kb" / "crons"
-        (jobs_dir / "journey-cron.yml").unlink(missing_ok=True)
-        try:
-            jobs_dir.rmdir()
-        except OSError:
-            pass
+        cleanup_workflow_cron_fixture(project)
 
 
 def merge_workflow_result(service_report: Path, workflow_result: dict) -> dict:

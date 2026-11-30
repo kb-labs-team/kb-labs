@@ -167,6 +167,53 @@ def workflow_child_recovered(mode: str, key: tuple[str, str], before: SelectionE
             and after.measured.get((step, claim)) == {Evidence(f"service-{mode}.json", step, "PASS", "")})
 
 
+def workflow_fixture_lint_recovered(mode: str, owner: str, claim: str, before: SelectionEvidence,
+                                   after: SelectionEvidence) -> bool:
+    """Require the selected workflow fixture lint to recover without changing its owner."""
+    selector = f"service-{mode}:explore"
+    runner = RUNNERS.get(selector)
+    if (mode not in MODES or not isinstance(owner, str) or not isinstance(claim, str) or runner is None
+            or runner.mode != mode):
+        return False
+    installer_report = f"installer-case-{mode}-{runner.front_door}-{runner.scenario}-{runner.variant}.json"
+
+    def owns_selected_claim(plan: dict) -> bool:
+        selectors = plan.get("runners")
+        if (not isinstance(selectors, list) or selector not in selectors
+                or any(not isinstance(item, str) for item in selectors)):
+            return False
+        report_names = []
+        for item in selectors:
+            spec = RUNNERS.get(item)
+            if spec is None or spec.mode != mode:
+                return False
+            report_names.append(f"installer-case-{mode}-{spec.front_door}-{spec.scenario}-{spec.variant}.json")
+        assignments = plan.get("selectedOwningStepsByRunner", {})
+        assigned = {item for item, steps in assignments.items()
+                    if isinstance(steps, dict) and claim in steps.get(owner, [])}
+        return (len(report_names) == len(set(report_names))
+                and assigned == {selector}
+                and plan.get("selectedClaimOwners", {}).get(owner) == [claim]
+                and claim in plan.get("owners", {}).get(selector, [])
+                and assignments.get(selector, {}).get(owner) == [claim])
+
+    before_lint = before.indirect.get(claim, set())
+    after_lint = after.indirect.get(claim, set())
+    expected_owner = {Evidence(f"service-{mode}.json", owner, "PASS", "")}
+    return (
+        owns_selected_claim(before.plan)
+        and owns_selected_claim(after.plan)
+        and before_lint == {Evidence(
+            installer_report, "workflow fixture lint", "BLOCKED",
+            "blocked by state fixtures-installed: state probe has not run "
+            "(last mutated by journey/state probe has not run (no case claim))",
+        )}
+        and after_lint == {Evidence(installer_report, "workflow fixture lint", "PASS", "")}
+        and before.measured.get((owner, claim)) == expected_owner
+        and after.measured.get((owner, claim)) == expected_owner
+    )
+
+
 def legacy_s120_non_owner_recovered(mode: str, key: tuple[str, str], before: SelectionEvidence,
                                     after: SelectionEvidence) -> bool:
     """Recognize the configured ownership migration without dropping owner evidence."""
@@ -282,7 +329,8 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
              f"- Selected claims: {', '.join(claims)}", ""]
     improved, regressed, measured_claims = [], [], set()
     workflow_child = read_json(CLAIM_MAP)["legacyWorkflowChild"]
-    workflow_child_key = workflow_child["owner"], workflow_child["claim"]
+    workflow_owner, workflow_claim = workflow_child["owner"], workflow_child["claim"]
+    workflow_child_key = workflow_owner, workflow_claim
     for mode in MODES:
         try:
             baseline = selected_outcomes(base / mode, base_sha, mode, claims)
@@ -315,6 +363,19 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
                 old_text = ", ".join(sorted(old_statuses)) or "MISSING"
                 new_text = ", ".join(sorted(new_statuses)) or "MISSING"
                 regressed.append(f"{label}: {old_text} → {new_text}")
+        if (workflow_claim in baseline.indirect or workflow_claim in proposed.indirect):
+            before_indirect = baseline.indirect.get(workflow_claim, set())
+            after_indirect = proposed.indirect.get(workflow_claim, set())
+            if before_indirect != after_indirect:
+                key = (workflow_owner, workflow_claim)
+                if workflow_fixture_lint_recovered(
+                        mode, workflow_owner, workflow_claim, baseline, proposed):
+                    improved.append(f"{mode} / {workflow_claim} / workflow fixture lint")
+                elif not workflow_child_recovered(mode, key, baseline, proposed):
+                    old_statuses = ", ".join(sorted({row.status for row in before_indirect})) or "MISSING"
+                    new_statuses = ", ".join(sorted({row.status for row in after_indirect})) or "MISSING"
+                    regressed.append(f"{mode} / {workflow_claim} / indirect selected-step evidence: "
+                                     f"{old_statuses} → {new_statuses}")
     unknown = set(claims) - measured_claims
     if unknown:
         regressed.append(f"Unverified claims: {', '.join(sorted(unknown))}")
