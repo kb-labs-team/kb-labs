@@ -89,6 +89,56 @@ class ContainerOutcomeTests(unittest.TestCase):
             ("exec", FULL_CONTAINER_ID, "sh"), 126, detail,
         ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
 
+    def test_exec_stopped_container_oci_race_requires_exact_code_message_and_target(self):
+        detail = "OCI runtime exec failed: exec failed: cannot exec in a stopped container"
+        exact = DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 128, detail)
+        self.assertTrue(exact.is_exec_teardown_race_for(FULL_CONTAINER_ID))
+        self.assertFalse(exact.is_exec_teardown_race_for("another-container"))
+        self.assertFalse(DockerCommandError(
+            ("exec", FULL_CONTAINER_ID, "sh"), 128,
+            "OCI runtime exec failed: exec failed: cannot exec in a paused container",
+        ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
+        self.assertFalse(DockerCommandError(
+            ("exec", FULL_CONTAINER_ID, "sh"), 128,
+            "unexpected docker exec failure",
+        ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
+        self.assertFalse(DockerCommandError(
+            ("exec", FULL_CONTAINER_ID, "sh"), 127, detail,
+        ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
+
+    def test_monitor_confirms_stopped_container_oci_race_but_rejects_live_container(self):
+        detail = "OCI runtime exec failed: exec failed: cannot exec in a stopped container"
+
+        class Publisher:
+            def __init__(self, states):
+                self.states = iter(states)
+                self.metrics_ids = []
+
+            def inspect_for_monitor(self, _container_id, *, timeout):
+                return {"Id": FULL_CONTAINER_ID, "State": {"Running": next(self.states, True)}}
+
+            def metrics_for_monitor(self, container_id):
+                self.metrics_ids.append(container_id)
+                raise DockerCommandError(("exec", container_id, "sh"), 128, detail)
+
+        stopped = Publisher((True, False))
+        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+            monitor_container(stopped, "container-name", directory)
+        self.assertEqual(stopped.metrics_ids, [FULL_CONTAINER_ID])
+
+        live = Publisher((True, *([True] * 20)))
+        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+            with patch("container_outcomes.time.sleep"):
+                clock = [0.0]
+
+                def advance_clock():
+                    clock[0] += 0.1
+                    return clock[0]
+
+                with patch("container_outcomes.time.monotonic", side_effect=advance_clock):
+                    with self.assertRaisesRegex(RuntimeError, "container remained running"):
+                        monitor_container(live, "container-name", directory)
+
     def test_monitor_reconciles_daemon_not_running_race_but_stays_fail_closed(self):
         detail = f"Error response from daemon: container {FULL_CONTAINER_ID} is not running"
 
