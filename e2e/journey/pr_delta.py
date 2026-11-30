@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import json
 import re
-import subprocess
 import tarfile
 import tempfile
 from io import BytesIO
@@ -17,7 +16,7 @@ from typing import NamedTuple
 
 from batch_summary import requested_selection, selected_owners_have_evidence, verify_run_commit
 from dispatch_registry import RUNNERS
-from invocations import print_report_text, run_harness_command
+from invocations import print_report_text, run_harness_bytes_command, run_harness_command
 from scoreboard import (MODES, _service_message_for_comparison, build_scoreboard,
                         render_journey_summary, render_markdown)
 
@@ -107,9 +106,8 @@ def is_kb_runner_freeze_diff(base_sha: str, candidate_sha: str,
     """Match only the raw diff fingerprint stored on the protected base."""
     root = repo_root or Path(__file__).resolve().parents[2]
 
-    def git(*args: str) -> subprocess.CompletedProcess[bytes]:
-        return subprocess.run(["git", *args], cwd=root, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, check=False)
+    def git(*args: str):
+        return run_harness_bytes_command(["git", *args], cwd=root, timeout=300)
 
     if (git("cat-file", "-e", f"{base_sha}^{{commit}}").returncode != 0
             or git("cat-file", "-e", f"{candidate_sha}^{{commit}}").returncode != 0):
@@ -404,8 +402,8 @@ def freeze_scoreboards(directory: Path, claims: list[str], catalog: Path) -> dic
 
 def materialize_case_catalog(sha: str, destination: Path, repo_root: Path | None = None) -> Path | None:
     root = repo_root or Path(__file__).resolve().parents[2]
-    archived = subprocess.run(["git", "archive", "--format=tar", sha, "docs/qa/scenarios"],
-                              cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    archived = run_harness_bytes_command(
+        ["git", "archive", "--format=tar", sha, "docs/qa/scenarios"], cwd=root, timeout=300)
     if archived.returncode != 0:
         return None
     catalog = destination / "docs/qa/scenarios"
