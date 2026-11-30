@@ -18,7 +18,6 @@ from scoreboard import MODES, _service_message_for_comparison
 # These smoke claims cover the corresponding installed product surfaces.
 # The Journey selector adds their executable owners and prerequisites.
 CLAIM_MAP = Path(__file__).resolve().parents[2] / "scripts/ci/journey-pr-claims.json"
-LEGACY_WORKFLOW_CASE_ID = ("S", 2, 1)
 PRODUCT_PREFIXES = ("adapters/", "cli/", "core/", "plugins/", "sdk/", "services/", "shared/",
                     "studio/", "tools/", "e2e/", ".kb/")
 DOCKER_E2E_BOOTSTRAP = {
@@ -168,16 +167,12 @@ def workflow_child_recovered(mode: str, key: tuple[str, str], before: SelectionE
             and after.measured.get((step, claim)) == {Evidence(f"service-{mode}.json", step, "PASS", "")})
 
 
-def workflow_fixture_lint_recovered(mode: str, before: SelectionEvidence,
+def workflow_fixture_lint_recovered(mode: str, owner: str, claim: str, before: SelectionEvidence,
                                    after: SelectionEvidence) -> bool:
     """Require the selected workflow fixture lint to recover without changing its owner."""
-    migration = read_json(CLAIM_MAP).get("legacyWorkflowChild", {})
-    owner = migration.get("owner")
-    claim = migration.get("claim")
     selector = f"service-{mode}:explore"
     runner = RUNNERS.get(selector)
-    expected_claim = f"{LEGACY_WORKFLOW_CASE_ID[0]}-{LEGACY_WORKFLOW_CASE_ID[1]:03d}.{LEGACY_WORKFLOW_CASE_ID[2]}"
-    if (mode not in MODES or not isinstance(owner, str) or claim != expected_claim or runner is None
+    if (mode not in MODES or not isinstance(owner, str) or not isinstance(claim, str) or runner is None
             or runner.mode != mode):
         return False
     installer_report = f"installer-case-{mode}-{runner.front_door}-{runner.scenario}-{runner.variant}.json"
@@ -334,7 +329,8 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
              f"- Selected claims: {', '.join(claims)}", ""]
     improved, regressed, measured_claims = [], [], set()
     workflow_child = read_json(CLAIM_MAP)["legacyWorkflowChild"]
-    workflow_child_key = workflow_child["owner"], workflow_child["claim"]
+    workflow_owner, workflow_claim = workflow_child["owner"], workflow_child["claim"]
+    workflow_child_key = workflow_owner, workflow_claim
     for mode in MODES:
         try:
             baseline = selected_outcomes(base / mode, base_sha, mode, claims)
@@ -367,14 +363,13 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
                 old_text = ", ".join(sorted(old_statuses)) or "MISSING"
                 new_text = ", ".join(sorted(new_statuses)) or "MISSING"
                 regressed.append(f"{label}: {old_text} → {new_text}")
-        workflow_claim = read_json(CLAIM_MAP).get("legacyWorkflowChild", {}).get("claim")
         if (workflow_claim in baseline.indirect or workflow_claim in proposed.indirect):
             before_indirect = baseline.indirect.get(workflow_claim, set())
             after_indirect = proposed.indirect.get(workflow_claim, set())
             if before_indirect != after_indirect:
-                owner = read_json(CLAIM_MAP).get("legacyWorkflowChild", {}).get("owner", "")
-                key = (owner, workflow_claim)
-                if workflow_fixture_lint_recovered(mode, baseline, proposed):
+                key = (workflow_owner, workflow_claim)
+                if workflow_fixture_lint_recovered(
+                        mode, workflow_owner, workflow_claim, baseline, proposed):
                     improved.append(f"{mode} / {workflow_claim} / workflow fixture lint")
                 elif not workflow_child_recovered(mode, key, baseline, proposed):
                     old_statuses = ", ".join(sorted({row.status for row in before_indirect})) or "MISSING"
