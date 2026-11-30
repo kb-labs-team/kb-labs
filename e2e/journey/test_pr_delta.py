@@ -1,12 +1,15 @@
 import json
 import hashlib
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from scoreboard import write_scoreboards
 
 from pr_delta import (Evidence, SelectionEvidence, check_pr, freeze_mode_pair_is_unchanged_pass,
-                      plan_claims, protected_kb_runner_freeze_policy_matches,
+                      container_lifecycle_is_complete, freeze_scoreboards, plan_claims,
+                      protected_kb_runner_freeze_policy_matches, selected_raw_projection,
                       without_devkit_coverage_tasks)
 
 
@@ -49,20 +52,96 @@ class PullRequestDeltaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             (path / "batch-metadata.json").write_text(json.dumps({"result": "PASS"}))
+            (path / "service-local.json").write_text(json.dumps({
+                "case_run": {"mode": "local"},
+                "steps": [{"name": "install", "status": "PASS", "cases": ["S-010.1"],
+                           "mode": "local", "message": "passed"}],
+            }))
+            (path / "container-outcomes.json").write_text(json.dumps({
+                "containers": [{"verdict": "runner exited 0"}],
+            }))
+            (path / "container-verdicts.txt").write_text("runner exited 0\n")
+            candidate_path = path / "candidate"
+            shutil.copytree(path, candidate_path)
             before = SelectionEvidence({("install", "S-010.1"): {evidence}}, {}, plan, path)
-            after = SelectionEvidence({("install", "S-010.1"): {evidence}}, {}, plan, path)
+            after = SelectionEvidence({("install", "S-010.1"): {evidence}}, {}, plan, candidate_path)
             with patch("pr_delta.freeze_scoreboards", return_value={"complete": {"selection": ["S-010.1"]}}), \
                     patch("pr_delta.selected_owners_have_evidence", return_value=True):
                 self.assertTrue(freeze_mode_pair_is_unchanged_pass(
-                    "local", before, after, ["S-010.1"]))
+                    "local", before, after, ["S-010.1"], path, path))
+                candidate_report = json.loads((candidate_path / "service-local.json").read_text())
+                candidate_report["steps"].append({"name": "unreported owner row", "status": "SKIPPED",
+                                                  "cases": ["S-010.1"], "mode": "local",
+                                                  "message": "owner did not run"})
+                (candidate_path / "service-local.json").write_text(json.dumps(candidate_report))
+                self.assertFalse(freeze_mode_pair_is_unchanged_pass(
+                    "local", before, after, ["S-010.1"], path, path))
+                shutil.copy2(path / "service-local.json", candidate_path / "service-local.json")
+                (candidate_path / "container-verdicts.txt").unlink()
+                self.assertFalse(freeze_mode_pair_is_unchanged_pass(
+                    "local", before, after, ["S-010.1"], path, path))
                 failed = SelectionEvidence({("install", "S-010.1"): {
                     Evidence("service-local.json", "install", "FAIL", "failure")}}, {}, plan, path)
                 self.assertFalse(freeze_mode_pair_is_unchanged_pass(
-                    "local", before, failed, ["S-010.1"]))
+                    "local", before, failed, ["S-010.1"], path, path))
             with patch("pr_delta.freeze_scoreboards", return_value=None), \
                     patch("pr_delta.selected_owners_have_evidence", return_value=True):
                 self.assertFalse(freeze_mode_pair_is_unchanged_pass(
-                    "local", before, after, ["S-010.1"]))
+                    "local", before, after, ["S-010.1"], path, path))
+
+    # case: S-262.21
+    def test_selected_raw_projection_includes_skipped_rows_and_container_lifecycle(self):
+        plan = {"steps": ["S-010.1"], "selectedClaimOwners": {"install": ["S-010.1"]},
+                "prerequisiteSteps": []}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "service-local.json").write_text(json.dumps({
+                "case_run": {"mode": "local"}, "steps": [],
+            }))
+            empty_projection = selected_raw_projection(path, "local", plan)
+            report = json.loads((path / "service-local.json").read_text())
+            report["steps"].append({"name": "install", "status": "SKIPPED", "cases": ["S-010.1"],
+                                    "mode": "local", "message": "owner did not run"})
+            (path / "service-local.json").write_text(json.dumps(report))
+            skipped_projection = selected_raw_projection(path, "local", plan)
+            self.assertNotEqual(empty_projection, skipped_projection)
+
+            outcomes = {"containers": [{"verdict": "runner exited 0"}]}
+            (path / "container-outcomes.json").write_text(json.dumps(outcomes))
+            (path / "container-verdicts.txt").write_text("runner exited 0\n")
+            self.assertTrue(container_lifecycle_is_complete(path))
+            (path / "container-verdicts.txt").write_text("\n")
+            self.assertFalse(container_lifecycle_is_complete(path))
+
+    # case: S-262.21
+    def test_scoreboards_validate_against_their_own_case_catalogs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base_catalog, candidate_catalog = root / "base-catalog", root / "candidate-catalog"
+            reports = root / "reports"
+            base_catalog.mkdir()
+            candidate_catalog.mkdir()
+            reports.mkdir()
+            active = "---\nid: S-010\ntitle: Install\nstatus: active\nrelease: false\nmodes: [local, secured]\n---\n| S-010.1 | Install | result |\n"
+            retired_active = "---\nid: S-237\ntitle: Runner\nstatus: active\nrelease: false\nmodes: [local, secured]\n---\n| S-237.1 | Runner | result |\n"
+            retired_historical = retired_active.replace("status: active", "status: historical")
+            (base_catalog / "S-010.md").write_text(active)
+            (base_catalog / "S-237.md").write_text(retired_active)
+            (candidate_catalog / "S-010.md").write_text(active)
+            (candidate_catalog / "S-237.md").write_text(retired_historical)
+            for mode in ("local", "secured"):
+                (reports / f"service-{mode}.json").write_text(json.dumps({
+                    "case_run": {"mode": mode},
+                    "steps": [{"name": "install", "status": "PASS", "cases": ["S-010.1"],
+                               "mode": mode, "message": "passed"}],
+                }))
+            write_scoreboards(reports, base_catalog, ["S-010.1"])
+            base_boards = freeze_scoreboards(reports, ["S-010.1"], base_catalog)
+            write_scoreboards(reports, candidate_catalog, ["S-010.1"])
+            candidate_boards = freeze_scoreboards(reports, ["S-010.1"], candidate_catalog)
+            self.assertIsNotNone(base_boards)
+            self.assertIsNotNone(candidate_boards)
+            self.assertNotEqual(base_boards, candidate_boards)
 
     # case: S-262.21
     def test_selects_bounded_product_scope_from_paths(self):
