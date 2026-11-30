@@ -1120,6 +1120,7 @@ thread.join()
         mode_variant = "default" if mode == "local" else "human-secured"
         front = "agent" if mode == "local" else "human"
         fixture_calls = []
+        workflow_lint_commands = []
         host_cycle = []
         events = []
         studio_crons_restored = [False]
@@ -1227,6 +1228,12 @@ thread.join()
                 output = json.dumps({"ok": True, "data": {"project": restored}})
             elif "workflow defs list" in " ".join(argv):
                 output = json.dumps({"ok": True, "data": [{"id": "journey-hello"}]})
+            elif "workflow lint" in " ".join(argv):
+                workflow_lint_commands.append(argv)
+                output = json.dumps({"ok": True, "data": {"files": [{
+                    "relativePath": ".kb/workflows/e2e-hello.yml", "ok": True,
+                    "errors": [], "warnings": [],
+                }]}})
             elif "workflow crons list" in " ".join(argv):
                 project_root_name = Path(cwd).name if cwd else ""
                 if project_root_name == "project-b" and not studio_crons_restored[0]:
@@ -1274,11 +1281,11 @@ thread.join()
                 project_b.mkdir(exist_ok=True)
                 states["fixtures-installed"] = {"passed": True, "evidence": "fixture project registered",
                     "value": {"projectBId": "prj_b", "projectBRoot": str(project_b)}}
+                states["adapter-defaults"] = {"passed": True, "value": {"verified": True}}
                 if selection == "":
                     service_steps.append({"name": "Studio shell", "capability": "studio",
                                           "status": "PASS", "cases": []})
                     states["workflow-ready"] = {"passed": True, "value": {"workflowId": "journey-hello"}}
-                    states["adapter-defaults"] = {"passed": True, "value": {"verified": True}}
                 payload = {"status": "PASS", "steps": service_steps, "states": states}
                 output_path.write_text(json.dumps(payload), encoding="utf-8")
                 output = "service runner passed"
@@ -1397,7 +1404,8 @@ thread.join()
                 ("runner.verify_project_mcp", {}),
                 ("runner.prepare_workflow_fixtures", {}),
                 ("runner.run_workflow_journey", {"side_effect": lambda journey, **_kwargs:
-                    journey.step("selected workflow claim", "workflow", lambda: None, cases=["S-002.1"])}),
+                    journey.step("initialize solo project workflow", "workflow", lambda: None,
+                                 cases=["S-002.1"])}),
                 ("runner.run_uninstall_group", {"side_effect": lambda *_args, **_kwargs:
                     events.append("uninstall") or True}),
                 ("runner.prepare_studio_fixtures", {"return_value": {}}),
@@ -1410,6 +1418,7 @@ thread.join()
         payload = json.loads(service_report.read_text()) if service_report.is_file() else {}
         return code, console.getvalue(), payload, runner.CASE_JOURNEY.result().__dict__, {
             "fixture_calls": fixture_calls,
+            "workflow_lint_commands": workflow_lint_commands,
             "host_cycle": host_cycle,
             "events": events,
             "project_registry_events": project_registry_events,
@@ -1464,7 +1473,7 @@ thread.join()
 
     def test_main_project_b_selection_runs_its_state_handoff(self):
         with tempfile.TemporaryDirectory(prefix="journey-main-project-b-") as temporary:
-            code, output, service, outer, _observed = self._run_selected_main(
+            code, output, service, outer, observed = self._run_selected_main(
                 Path(temporary), "local", selection="S-140.5")
         self.assertEqual(code, 0)
         self.assertNotIn("runner crash", output)
@@ -1472,6 +1481,37 @@ thread.join()
         service_claims = {claim for step in service["steps"] for claim in step.get("cases", [])}
         self.assertIn("S-140.5", service_claims)
         self.assertTrue(service["states"]["fixtures-installed"]["value"]["projectBRoot"])
+
+    def test_selected_solo_workflow_lint_runs_after_fixture_state_handoff(self):
+        owner_name = "initialize solo project workflow"
+        with tempfile.TemporaryDirectory(prefix="journey-workflow-lint-handoff-") as temporary:
+            code, output, service, outer, observed = self._run_selected_main(
+                Path(temporary), "local", selection="S-002.1",
+                selected_owners={owner_name: ["S-002.1"]})
+
+        self.assertEqual(code, 0, output)
+        self.assertTrue(service["states"]["fixtures-installed"]["passed"])
+        lint_steps = [step for step in outer["steps"] if step.get("name") == "workflow fixture lint"]
+        self.assertEqual(len(lint_steps), 1, json.dumps(outer, sort_keys=True))
+        self.assertEqual(lint_steps[0]["status"], "PASS", json.dumps(outer, sort_keys=True))
+        self.assertTrue(observed["workflow_lint_commands"])
+        self.assertTrue(all(".kb/workflows/e2e-hello.yml" in " ".join(command)
+                            for command in observed["workflow_lint_commands"]))
+        claim = next(row for row in outer["case_run"]["claims"] if row["claimId"] == "S-002.1")
+        self.assertEqual(claim["status"], "PASS", output)
+
+    def test_workflow_fixture_lint_requires_one_valid_result_for_the_target_file(self):
+        success = lambda files: subprocess.CompletedProcess(
+            ["kb", "workflow", "lint", "--json"], 0,
+            json.dumps({"ok": True, "data": {"files": files}}), "")
+        valid = {"relativePath": ".kb/workflows/e2e-hello.yml", "ok": True, "errors": [], "warnings": []}
+        invalid = {"relativePath": ".kb/workflows/e2e-hello.yml", "ok": False,
+                   "errors": ["invalid workflow"], "warnings": []}
+
+        self.assertIsNone(runner.workflow_fixture_lint_failure(success([valid])))
+        self.assertIn("exactly one result", runner.workflow_fixture_lint_failure(success([])))
+        self.assertIn("did not validate", runner.workflow_fixture_lint_failure(success([invalid])))
+        self.assertIn("exactly one result", runner.workflow_fixture_lint_failure(success([valid, valid])))
 
     def test_main_runs_selected_update_journey_owner_and_fails_when_it_registers_no_row(self):
         runner = importlib.import_module("runner")
@@ -1523,10 +1563,7 @@ thread.join()
             code, output, service, outer, observed = self._run_selected_main(
                 Path(temporary), "local", selection="", update_variant_runner=fake_update_variants)
         self.assertEqual(code, 0, output)
-        self.assertIn(outer["status"], {"PASS", "BLOCKED"}, json.dumps(outer, sort_keys=True))
-        if outer["status"] == "BLOCKED":
-            blocked_names = {step.get("name") for step in outer["steps"] if step.get("status") == "BLOCKED"}
-            self.assertEqual(blocked_names, {"workflow fixture lint"}, json.dumps(outer, sort_keys=True))
+        self.assertEqual(outer["status"], "PASS", json.dumps(outer, sort_keys=True))
         required_studio_rows = {
             "Studio dashboard with empty project registry",
             "Studio project attachment isolation with empty Project A",

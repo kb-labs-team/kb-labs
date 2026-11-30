@@ -236,6 +236,27 @@ def run_studio_steward_install(service_env: dict[str, str], project_root: Path, 
     return run_cli(command, env=service_env, cwd=project_root, timeout=180)
 
 
+WORKFLOW_FIXTURE_LINT_PATH = ".kb/workflows/e2e-hello.yml"
+
+
+def workflow_fixture_lint_failure(result: CompletedProcess[str]) -> str | None:
+    if result.returncode != 0:
+        return (f"`kb workflow lint --json` exited {result.returncode}; "
+                f"{' '.join(result.stdout.split())[-500:]}")
+    try:
+        payload = decode_ux_success_result(read_ux_cli_result(result))
+    except (json.JSONDecodeError, ValueError, TypeError) as error:
+        return f"`kb workflow lint --json` returned no valid success result: {error}"
+    files = payload.get("files") if isinstance(payload, dict) else None
+    if not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict):
+        return f"`kb workflow lint --json` did not return exactly one result for {WORKFLOW_FIXTURE_LINT_PATH}"
+    entry = files[0]
+    if (entry.get("relativePath") != WORKFLOW_FIXTURE_LINT_PATH or entry.get("ok") is not True
+            or entry.get("errors") != []):
+        return f"`kb workflow lint --json` did not validate {WORKFLOW_FIXTURE_LINT_PATH}"
+    return None
+
+
 OUTER_GROUP_DEPENDENCIES = {
     "install": (),
     "host": ("platform-installed",),
@@ -2387,15 +2408,6 @@ def _main(*, update_variant_runner=None):
         if outer_graph.states.get("project-registered") is None:
             establish_project_registration(outer_graph, PROJECT, env)
         capture_case_failure()
-        def lint_workflow_fixture() -> str | None:
-            lint, _ = run(kb_login_shell(["workflow", "lint", "--json"]),
-                          env=service_env, cwd=PROJECT, timeout=120)
-            return None if lint.returncode == 0 else (
-                f"`kb workflow lint --json` exited {lint.returncode}; {' '.join(lint.stdout.split())[-500:]}")
-        outer_graph.flow("workflow fixture lint", "workflow", "workflow", lint_workflow_fixture,
-                         cases=["S-002.1"],
-                         runners=("service-local:explore", "service-secured:explore"))
-        capture_case_failure()
         outer_graph.probe_state(
             "workflow-ready", "project", "workflow fixture preparation",
             lambda: None if (workflow_dir / "e2e-hello.yml").is_file()
@@ -2654,6 +2666,16 @@ def _main(*, update_variant_runner=None):
                 fail(handoff_diagnostic)
                 invalidate_project_b_handoff(outer_graph, project_b_handoff)
                 export_graph_state_to_child_environment(outer_graph, service_env)
+        def lint_workflow_fixture() -> str | None:
+            lint, _ = run(kb_login_shell([
+                "workflow", "lint", "--json", "--path", WORKFLOW_FIXTURE_LINT_PATH,
+            ]),
+                          env=service_env, cwd=PROJECT, timeout=120)
+            return workflow_fixture_lint_failure(lint)
+        outer_graph.flow("workflow fixture lint", "workflow", "workflow", lint_workflow_fixture,
+                         cases=["S-002.1"],
+                         runners=("service-local:explore", "service-secured:explore"))
+        capture_case_failure()
         workflow_journey = Journey(mode, f"workflow-{mode}")
         def restart_for_workflow_history() -> None:
             restart_shared_host(outer_graph, launcher, env, "workflow history checkpoint")
