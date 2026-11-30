@@ -1958,7 +1958,6 @@ def _main(*, update_variant_runner=None):
                 "step:verify terminal status and submitted input",
                 "step:Studio project attachment isolation with empty Project A",
                 "step:Studio workflow history with empty Project B",
-                "step:Studio late browser verdict",
             ),
             runners=("service-local:explore",),
         )

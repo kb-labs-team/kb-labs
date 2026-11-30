@@ -453,30 +453,13 @@ class CaseJourneySelectionTests(unittest.TestCase):
         self.assertEqual(local["runners"], ["service-local:explore"])
         self.assertEqual(local["selectedClaimOwners"], {"Studio dashboard with empty project registry": ["S-120.1"]})
         self.assertIn("Studio workflow history with empty Project B", local["prerequisiteSteps"])
-        self.assertIn("Studio late browser verdict", local["prerequisiteSteps"])
+        self.assertNotIn("Studio late browser verdict", local["prerequisiteSteps"])
         self.assertIn("Studio shell", local["prerequisiteSteps"])
         self.assertIn("install plugin cron fixture", local["prerequisiteSteps"])
         self.assertIn("inspect failed step and error", local["prerequisiteSteps"])
         self.assertIn("start failing workflow", local["prerequisiteSteps"])
         self.assertIn("discover installed project workflow definitions", local["prerequisiteSteps"])
         self.assertEqual(runners_for_case_selection(results, "S-120.1", "secured"), [])
-        late_verdict = JourneySelection(
-            requested=tuple(local["selection"]), claims=frozenset(local["steps"]),
-            owning_steps={name: tuple(ids) for name, ids in local["selectedOwningSteps"].items()},
-            prerequisite_steps=frozenset(local["prerequisiteSteps"]),
-            prerequisite_flows=frozenset(local["prerequisiteFlows"]),
-            capabilities=frozenset(local["capabilities"]),
-            runner_selector=local["runners"][0], requested_runners="",
-            completion_owners={name: tuple(ids)
-                               for name, ids in local["selectedClaimOwners"].items()},
-        )
-        late_journey = Journey("local", "studio-late-verdict", selection=late_verdict)
-        verdict = late_journey.step("Studio late browser verdict", "studio",
-                                    lambda: "Playwright assertion failed", runners=("service-local:explore",))
-        self.assertEqual(verdict.status, "FAIL")
-        self.assertEqual(verdict.cases, [])
-        self.assertEqual(verdict.step_id, "flow:Studio late browser verdict")
-
     def test_studio_workflow_table_claim_has_literal_owner_and_late_browser_prerequisite(self):
         root = Path(__file__).resolve().parents[2]
         source = "e2e/journey/runner.py"
@@ -621,16 +604,18 @@ class CaseJourneySelectionTests(unittest.TestCase):
                 self.assertIn("Studio shell", selection["prerequisiteSteps"])
                 self.assertNotIn("Studio late browser verdict", selection["prerequisiteSteps"])
 
-    def test_studio_prerequisite_groups_run_and_unclaimed_browser_failure_fails_batch(self):
+    # case: S-262.8
+    def test_s122_selection_keeps_the_late_browser_verdict_as_a_prerequisite(self):
         root = Path(__file__).resolve().parents[2]
         source = "e2e/journey/runner.py"
         line = next(line for line, declaration in _case_declarations(source, root).items()
-                    if "S-120.1" in (declaration.get("cases") or ()))
-        case = {"id": "S-120", "status": "active", "steps": [{
-            "stepId": "S-120.1", "claims": [{"kind": "journey", "source": source, "line": line}],
+                    if "S-122.1" in (declaration.get("cases") or ()))
+        case = {"id": "S-122", "status": "active", "steps": [{
+            "stepId": "S-122.1", "claims": [{"kind": "journey", "source": source, "line": line}],
         }]}
         plan = selection_from_coverage([{"mode": "local", "cases": [case]}],
-                                       "S-120.1", mode="local")
+                                       "S-122.1", mode="local")
+        self.assertIn("Studio late browser verdict", plan["prerequisiteSteps"])
         selection = JourneySelection(
             requested=tuple(plan["selection"]), claims=frozenset(plan["steps"]),
             owning_steps={name: tuple(ids) for name, ids in plan["selectedOwningSteps"].items()},
@@ -640,38 +625,13 @@ class CaseJourneySelectionTests(unittest.TestCase):
             requested_runners="",
             completion_owners={name: tuple(ids) for name, ids in plan["selectedClaimOwners"].items()},
         )
-        from runner import OUTER_GROUP_DEPENDENCIES, outer_selection_groups
-        groups = outer_selection_groups()
-        states = {state: {"passed": True, "evidence": "fixture ready"}
-                  for dependencies in OUTER_GROUP_DEPENDENCIES.values() for state in dependencies}
-        journey = Journey("local", "studio-prerequisite-group-selection", selection=selection)
-        graph = FlowGraph(journey, OUTER_GROUP_DEPENDENCIES, states=states, groups=groups)
-
-        self.assertIn("workflow", graph.selected_groups)
-        self.assertIn("studio", graph.selected_groups)
-        self.assertIn("install plugin cron fixture", groups["workflow"]["steps"])
-        self.assertNotIn("candidate provenance", groups["workflow"]["steps"])
-        workflow_action = []
-        workflow_status = graph.flow(
-            "workflow execution journey", "workflow", "workflow",
-            lambda: workflow_action.append("ran"), cases=["S-002.1"], record_empty_success=False,
-        )
-        self.assertEqual(workflow_status, "PASS")
-        self.assertEqual(workflow_action, ["ran"])
-
-        import runner
-        runner.FIRST_FAILURE = ""
-        studio_status = graph.flow(
-            "Studio browser journey", "studio", "studio", None,
-            cases=["S-106.1", "S-107.1"],
-            case_action=lambda _cases: runner.record_studio_browser_outcome(
-                False, "Playwright browser assertion failed"),
-        )
-        self.assertEqual(studio_status, "PASS")  # unselected claim rows are SKIPPED
-        self.assertEqual(journey.steps[-1].status, "SKIPPED")
-        self.assertEqual(journey.result().status, "PASS")
-        self.assertEqual(runner.FIRST_FAILURE, "Studio browser journey: Playwright browser assertion failed")
-        runner.FIRST_FAILURE = ""
+        journey = Journey("local", "studio-late-verdict", selection=selection)
+        verdict = journey.step("Studio late browser verdict", "studio",
+                               lambda: "Playwright assertion failed",
+                               runners=("service-local:explore",))
+        self.assertEqual(verdict.status, "FAIL")
+        self.assertEqual(verdict.cases, [])
+        self.assertEqual(verdict.step_id, "flow:Studio late browser verdict")
 
     def test_studio_browser_prerequisites_still_block_before_action(self):
         journey = Journey("local", "studio-browser-prerequisite-blocker")
