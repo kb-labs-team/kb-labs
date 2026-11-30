@@ -66,24 +66,18 @@ def _confirm_container_stopped_after_exec_race(
     container_id: str,
     expected_id: str,
     error: DockerCommandError,
-    *,
-    monitor: bool = False,
 ) -> dict:
     """Boundedly confirm a terminal state after a narrowly recognized exec race."""
     deadline = time.monotonic() + _MONITOR_RECONCILE_TIMEOUT_SECONDS
-    inspect_for_monitor = getattr(backend, "inspect_for_monitor", None)
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
         try:
-            if monitor and callable(inspect_for_monitor):
-                confirmed = inspect_for_monitor(
-                    container_id,
-                    timeout=min(_MONITOR_RECONCILE_INSPECT_TIMEOUT_SECONDS, remaining),
-                )
-            else:
-                confirmed = backend.inspect(container_id)
+            confirmed = _inspect_with_timeout(
+                backend, container_id,
+                timeout=min(_MONITOR_RECONCILE_INSPECT_TIMEOUT_SECONDS, remaining),
+            )
         except (OSError, RuntimeError, TimeoutExpired, TypeError, ValueError) as inspect_error:
             raise RuntimeError(
                 f"{error}; could not confirm container exit after metrics exec failure: {inspect_error}"
@@ -104,6 +98,13 @@ def _confirm_container_stopped_after_exec_race(
     raise RuntimeError(
         f"{error}; container remained running during the bounded confirmation after metrics exec failure"
     ) from error
+
+
+def _inspect_with_timeout(backend: DockerBackend, container_id: str, *, timeout: float) -> dict:
+    inspect_for_monitor = getattr(backend, "inspect_for_monitor", None)
+    if callable(inspect_for_monitor):
+        return inspect_for_monitor(container_id, timeout=timeout)
+    return backend.inspect(container_id)
 
 
 def decode_engine_log_stream(data: bytes, container_id: str) -> dict[str, str]:
@@ -302,7 +303,10 @@ def collect_container_outcomes(backend: DockerBackend, container_ids: list[str],
                                *, since: str) -> list[dict]:
     report = Path(report_dir)
     report.mkdir(parents=True, exist_ok=True)
-    inspected_containers = [backend.inspect(container_id) for container_id in container_ids]
+    inspected_containers = [
+        _inspect_with_timeout(backend, container_id, timeout=_MONITOR_INSPECT_TIMEOUT_SECONDS)
+        for container_id in container_ids
+    ]
     containers = []
     for container_id, inspected in zip(container_ids, inspected_containers):
         inspected_id = inspected.get("Id")
@@ -316,14 +320,13 @@ def collect_container_outcomes(backend: DockerBackend, container_ids: list[str],
             # caller's JSONL (when available), but don't turn that teardown
             # race into a failed capture. A probe failure for a live container
             # remains an error so genuine Docker/metrics failures stay visible.
-            if isinstance(error, DockerCommandError) and error.is_exec_teardown_race_for(identity):
-                final_inspect = _confirm_container_stopped_after_exec_race(
-                    backend, identity, identity, error
-                )
-            else:
-                final_inspect = backend.inspect(identity)
-                if final_inspect.get("State", {}).get("Running") is not False:
-                    raise RuntimeError("metrics exec failed while container is running") from error
+            if not isinstance(error, DockerCommandError) or not error.is_exec_teardown_race_for(identity):
+                raise
+            final_inspect = _confirm_container_stopped_after_exec_race(
+                backend, identity,
+                inspected_id if isinstance(inspected_id, str) and inspected_id else identity,
+                error,
+            )
             inspected = final_inspect
             # The initial logs may predate the exit output. Read again after
             # the final inspect so failure diagnostics and verdicts describe
@@ -334,7 +337,9 @@ def collect_container_outcomes(backend: DockerBackend, container_ids: list[str],
                        "observedAt": datetime.now(timezone.utc).isoformat(),
                        "unavailable": "container exited before final metrics sampling"}
         else:
-            final_inspect = backend.inspect(identity)
+            final_inspect = _inspect_with_timeout(
+                backend, identity, timeout=_MONITOR_INSPECT_TIMEOUT_SECONDS
+            )
             if final_inspect.get("State", {}).get("Running") is False:
                 inspected = final_inspect
                 logs = backend.logs(identity)
@@ -374,7 +379,9 @@ def collect_container_outcomes(backend: DockerBackend, container_ids: list[str],
                 event.get("Action") in {"oom", "die"} for event in matching_events):
             # A terminal event can arrive just after the last inspect. Refresh
             # both state and logs before computing the verdict or failure log.
-            final_inspect = backend.inspect(identity)
+            final_inspect = _inspect_with_timeout(
+                backend, identity, timeout=_MONITOR_INSPECT_TIMEOUT_SECONDS
+            )
             final_state = final_inspect.get("State")
             if isinstance(final_state, dict):
                 item["state"] = {key: final_state.get(key) for key in
@@ -441,7 +448,7 @@ def monitor_container(backend: DockerBackend, container_id: str, report_dir: str
                     f"{error}; cannot confirm container exit because initial inspect did not return a full ID"
                 ) from error
             _confirm_container_stopped_after_exec_race(
-                backend, identity, inspected_id, error, monitor=True
+                backend, identity, inspected_id, error
             )
             return
         if metrics.get("unavailable") == "container had exited before final metrics sampling":

@@ -113,8 +113,15 @@ class ContainerOutcomeTests(unittest.TestCase):
         class ExitingContainer:
             def __init__(self):
                 self.states = iter((True, True, False))
+                self.confirmation_timeouts = []
 
             def inspect(self, _container_id):
+                return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
+                        "State": {"Running": next(self.states), "ExitCode": 0,
+                                  "OOMKilled": False, "Error": "", "FinishedAt": "now"}}
+
+            def inspect_for_monitor(self, _container_id, *, timeout):
+                self.confirmation_timeouts.append(timeout)
                 return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
                         "State": {"Running": next(self.states), "ExitCode": 0,
                                   "OOMKilled": False, "Error": "", "FinishedAt": "now"}}
@@ -132,15 +139,73 @@ class ContainerOutcomeTests(unittest.TestCase):
                     f"Error response from daemon: container {FULL_CONTAINER_ID} is not running",
                 )
 
+        container = ExitingContainer()
         with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
             outcomes = collect_container_outcomes(
-                ExitingContainer(), [FULL_CONTAINER_ID], directory, since="now"
+                container, [FULL_CONTAINER_ID], directory, since="now"
             )
         self.assertFalse(outcomes[0]["state"]["Running"])
         self.assertEqual(outcomes[0]["state"]["ExitCode"], 0)
         self.assertEqual(outcomes[0]["metrics"]["unavailable"],
                          "container exited before final metrics sampling")
         self.assertEqual(outcomes[0]["verdict"], "runner exited 0 after terminal event")
+        self.assertTrue(container.confirmation_timeouts)
+        self.assertTrue(all(timeout <= 2.0 for timeout in container.confirmation_timeouts))
+        self.assertTrue(any(timeout <= 0.2 for timeout in container.confirmation_timeouts))
+
+    def test_outcome_capture_rejects_identity_change_during_exec_race_confirmation(self):
+        class ReplacedContainer:
+            def __init__(self):
+                self.inspect_calls = 0
+
+            def inspect(self, _container_id):
+                return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
+                        "State": {"Running": True, "ExitCode": 0}}
+
+            def inspect_for_monitor(self, _container_id, *, timeout):
+                self.inspect_calls += 1
+                if self.inspect_calls == 1:
+                    return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
+                            "State": {"Running": True, "ExitCode": 0}}
+                return {"Id": "b" * 64, "Name": "/replacement",
+                        "State": {"Running": False, "ExitCode": 0}}
+
+            def logs(self, _container_id):
+                return {"stdout": "", "stderr": ""}
+
+            def events(self, _since):
+                return []
+
+            def metrics(self, container_id):
+                raise DockerCommandError(
+                    ("exec", container_id, "sh"), 1,
+                    f"Error response from daemon: container {FULL_CONTAINER_ID} is not running",
+                )
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
+            with self.assertRaisesRegex(RuntimeError, "identity changed"):
+                collect_container_outcomes(ReplacedContainer(), [FULL_CONTAINER_ID],
+                                           directory, since="now")
+
+    def test_unknown_metrics_runtime_error_is_not_suppressed_after_container_exit(self):
+        class UnknownFailure:
+            def inspect(self, _container_id):
+                return {"Id": "container-id", "Name": "/runner",
+                        "State": {"Running": False, "ExitCode": 0}}
+
+            def logs(self, _container_id):
+                return {"stdout": "", "stderr": ""}
+
+            def events(self, _since):
+                return []
+
+            def metrics(self, _container_id):
+                raise RuntimeError("unexpected metrics decoding failure")
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
+            with self.assertRaisesRegex(RuntimeError, "unexpected metrics decoding failure"):
+                collect_container_outcomes(UnknownFailure(), ["container-id"],
+                                           directory, since="now")
 
     def test_monitor_confirms_exact_setns_teardown_race_on_same_full_id(self):
         detail = (
