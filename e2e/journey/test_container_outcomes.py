@@ -67,6 +67,81 @@ class ContainerOutcomeTests(unittest.TestCase):
                 error = DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 1, changed)
                 self.assertFalse(error.is_exec_teardown_race_for(FULL_CONTAINER_ID))
 
+    def test_exec_container_not_running_error_is_a_race_only_for_the_exact_exec_target(self):
+        detail = f"Error response from daemon: container {FULL_CONTAINER_ID} is not running"
+        exact = DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 1, detail)
+        self.assertTrue(exact.is_exec_teardown_race_for(FULL_CONTAINER_ID))
+        self.assertFalse(exact.is_exec_teardown_race_for("another-container"))
+        self.assertFalse(DockerCommandError(
+            ("exec", FULL_CONTAINER_ID, "sh"), 1,
+            f"Error response from daemon: container {FULL_CONTAINER_ID} is paused",
+        ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
+        self.assertFalse(DockerCommandError(
+            ("exec", FULL_CONTAINER_ID, "sh"), 126, detail,
+        ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
+
+    def test_monitor_reconciles_daemon_not_running_race_but_stays_fail_closed(self):
+        detail = f"Error response from daemon: container {FULL_CONTAINER_ID} is not running"
+
+        class Publisher:
+            def __init__(self, states):
+                self.states = iter(states)
+
+            def inspect_for_monitor(self, _container_id, *, timeout):
+                return {"Id": FULL_CONTAINER_ID, "State": {"Running": next(self.states, True)}}
+
+            def metrics_for_monitor(self, container_id):
+                raise DockerCommandError(("exec", container_id, "sh"), 1, detail)
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+            monitor_container(Publisher((True, True, False)), "container-name", directory)
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+            publisher = Publisher((True, *([True] * 20)))
+            with patch("container_outcomes.time.sleep"):
+                clock = [0.0]
+
+                def advance_clock():
+                    clock[0] += 0.1
+                    return clock[0]
+
+                with patch("container_outcomes.time.monotonic", side_effect=advance_clock):
+                    with self.assertRaisesRegex(RuntimeError, "container remained running"):
+                        monitor_container(publisher, "container-name", directory)
+
+    def test_outcome_capture_reconciles_stale_running_inspect_after_exec_teardown(self):
+        class ExitingContainer:
+            def __init__(self):
+                self.states = iter((True, True, False))
+
+            def inspect(self, _container_id):
+                return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
+                        "State": {"Running": next(self.states), "ExitCode": 0,
+                                  "OOMKilled": False, "Error": "", "FinishedAt": "now"}}
+
+            def logs(self, _container_id):
+                return {"stdout": "runner output\n", "stderr": ""}
+
+            def events(self, _since):
+                return [{"Action": "die", "Actor": {"ID": FULL_CONTAINER_ID,
+                        "Attributes": {"exitCode": "0"}}}]
+
+            def metrics(self, container_id):
+                raise DockerCommandError(
+                    ("exec", container_id, "sh"), 1,
+                    f"Error response from daemon: container {FULL_CONTAINER_ID} is not running",
+                )
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
+            outcomes = collect_container_outcomes(
+                ExitingContainer(), [FULL_CONTAINER_ID], directory, since="now"
+            )
+        self.assertFalse(outcomes[0]["state"]["Running"])
+        self.assertEqual(outcomes[0]["state"]["ExitCode"], 0)
+        self.assertEqual(outcomes[0]["metrics"]["unavailable"],
+                         "container exited before final metrics sampling")
+        self.assertEqual(outcomes[0]["verdict"], "runner exited 0 after terminal event")
+
     def test_monitor_confirms_exact_setns_teardown_race_on_same_full_id(self):
         detail = (
             "OCI runtime exec failed: exec failed: unable to start container process: "
