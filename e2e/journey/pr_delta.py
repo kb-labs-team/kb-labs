@@ -7,6 +7,9 @@ import hashlib
 import json
 import re
 import subprocess
+import tarfile
+import tempfile
+from io import BytesIO
 from collections import defaultdict
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -375,8 +378,7 @@ def legacy_s120_non_owner_recovered(mode: str, key: tuple[str, str], before: Sel
             and after.measured.get((step, claim)) == {Evidence(owner_report, step, "PASS", "")})
 
 
-def freeze_scoreboards(directory: Path, claims: list[str]) -> dict[str, dict] | None:
-    catalog = Path(__file__).resolve().parents[2] / "docs/qa/scenarios"
+def freeze_scoreboards(directory: Path, claims: list[str], catalog: Path) -> dict[str, dict] | None:
     expected: dict[str, dict] = {}
     for mode in MODES:
         expected[f"case-scoreboard-{mode}"] = build_scoreboard(directory, catalog, [mode], claims)
@@ -400,16 +402,115 @@ def freeze_scoreboards(directory: Path, claims: list[str]) -> dict[str, dict] | 
     return expected
 
 
+def materialize_case_catalog(sha: str, destination: Path, repo_root: Path | None = None) -> Path | None:
+    root = repo_root or Path(__file__).resolve().parents[2]
+    archived = subprocess.run(["git", "archive", "--format=tar", sha, "docs/qa/scenarios"],
+                              cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    if archived.returncode != 0:
+        return None
+    catalog = destination / "docs/qa/scenarios"
+    try:
+        with tarfile.open(fileobj=BytesIO(archived.stdout), mode="r:") as archive:
+            for member in archive.getmembers():
+                path = Path(member.name)
+                allowed_prefix = ("docs", "qa", "scenarios")
+                if (path.is_absolute() or ".." in path.parts
+                        or path.parts != allowed_prefix[:len(path.parts)]
+                        and path.parts[:3] != allowed_prefix
+                        or not (member.isfile() or member.isdir())
+                        or (len(path.parts) < 3 and not member.isdir())):
+                    return None
+                if len(path.parts) > 3 and path.parts[:3] != allowed_prefix:
+                    return None
+                output = destination / path
+                if member.isdir():
+                    output.mkdir(parents=True, exist_ok=True)
+                    continue
+                source = archive.extractfile(member)
+                if source is None:
+                    return None
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_bytes(source.read())
+    except (OSError, tarfile.TarError):
+        return None
+    return catalog if catalog.is_dir() else None
+
+
+def selected_raw_projection(directory: Path, mode: str, plan: dict) -> tuple | None:
+    claims = set(plan.get("steps", []))
+    owners = set(plan.get("selectedClaimOwners", {}))
+    prerequisites = set(plan.get("prerequisiteSteps", []))
+    rows = []
+    try:
+        for path in sorted(directory.glob("*.json")):
+            if not path.name.startswith(REPORT_PREFIXES) or path.name.startswith("case-scoreboard"):
+                continue
+            report = read_json(path)
+            case_run = report.get("case_run", {})
+            if case_run.get("mode") != mode:
+                continue
+            steps = report.get("steps", [])
+            if not isinstance(steps, list):
+                return None
+            for row in steps:
+                if not isinstance(row, dict):
+                    return None
+                name = row.get("name")
+                row_claims = row.get("cases", [])
+                if not isinstance(row_claims, list):
+                    return None
+                selected = bool(set(row_claims) & claims) or name in owners | prerequisites
+                if not selected:
+                    continue
+                status = row.get("status")
+                if not isinstance(name, str) or not isinstance(status, str):
+                    return None
+                message = row.get("message", "")
+                if not isinstance(message, str):
+                    return None
+                rows.append((path.name, row.get("stepId"), name, status, row.get("mode", mode),
+                             row.get("capability"), tuple(sorted(row_claims)),
+                             "" if status == "PASS" else _service_message_for_comparison(message)))
+    except (OSError, ValueError, TypeError):
+        return None
+    return tuple(sorted(rows))
+
+
+def container_lifecycle_is_complete(directory: Path) -> bool:
+    try:
+        verdict_text = (directory / "container-verdicts.txt").read_text(encoding="utf-8")
+        outcomes = read_json(directory / "container-outcomes.json")
+    except (OSError, UnicodeError, ValueError, TypeError):
+        return False
+    containers = outcomes.get("containers")
+    if not isinstance(containers, list) or not containers or not verdict_text.strip():
+        return False
+    verdicts = [container.get("verdict") for container in containers
+                if isinstance(container, dict) and isinstance(container.get("verdict"), str)
+                and container.get("verdict")]
+    if len(verdicts) != len(containers):
+        return False
+    return verdict_text == "\n".join(verdicts) + "\n"
+
+
 def freeze_mode_pair_is_unchanged_pass(mode: str, base: SelectionEvidence,
-                                       candidate: SelectionEvidence, claims: list[str]) -> bool:
+                                       candidate: SelectionEvidence, claims: list[str],
+                                       base_catalog: Path, candidate_catalog: Path) -> bool:
+    before_raw = selected_raw_projection(base.directory, mode, base.plan)
+    after_raw = selected_raw_projection(candidate.directory, mode, candidate.plan)
     if (base.plan != candidate.plan or base.measured != candidate.measured
             or base.indirect != candidate.indirect):
         return False
+    if (base.plan.get("steps") != claims or candidate.plan.get("steps") != claims
+            or before_raw is None or after_raw is None or before_raw != after_raw):
+        return False
     if any(row.status != "PASS" for rows in base.measured.values() for row in rows):
         return False
-    before_scoreboards = freeze_scoreboards(base.directory, claims)
-    after_scoreboards = freeze_scoreboards(candidate.directory, claims)
-    if before_scoreboards is None or before_scoreboards != after_scoreboards:
+    before_scoreboards = freeze_scoreboards(base.directory, claims, base_catalog)
+    after_scoreboards = freeze_scoreboards(candidate.directory, claims, candidate_catalog)
+    if before_scoreboards is None or after_scoreboards is None:
+        return False
+    if not container_lifecycle_is_complete(base.directory) or not container_lifecycle_is_complete(candidate.directory):
         return False
     try:
         before_metadata = read_json(base.directory / "batch-metadata.json")
@@ -480,11 +581,17 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
         regressed.append(f"Unverified claims: {', '.join(sorted(unknown))}")
     verified_neutral_freeze = False
     if not improved and not regressed and len(compared_modes) == len(MODES):
-        verified_neutral_freeze = (
-            is_kb_runner_freeze_diff(base_sha, candidate_sha)
-            and all(freeze_mode_pair_is_unchanged_pass(mode, before, after, claims)
-                    for mode, before, after in compared_modes)
-        )
+        if is_kb_runner_freeze_diff(base_sha, candidate_sha):
+            with tempfile.TemporaryDirectory(prefix="kb-journey-freeze-catalog-") as temp_dir:
+                root = Path(temp_dir)
+                base_catalog = materialize_case_catalog(base_sha, root / "base")
+                candidate_catalog = materialize_case_catalog(candidate_sha, root / "candidate")
+                verified_neutral_freeze = (
+                    base_catalog is not None and candidate_catalog is not None
+                    and all(freeze_mode_pair_is_unchanged_pass(
+                        mode, before, after, claims, base_catalog, candidate_catalog)
+                        for mode, before, after in compared_modes)
+                )
     for title, items in (("Recovered", improved), ("Regressed or unverified", regressed)):
         lines.extend([f"### {title}", *[f"- {item}" for item in (items or ["None"])], ""])
     if not improved:
