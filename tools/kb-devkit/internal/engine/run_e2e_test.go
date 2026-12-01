@@ -297,6 +297,43 @@ func TestManualOnlyTaskIsSkippedForAutomaticRuns(t *testing.T) {
 	}
 }
 
+// case: S-179.42
+func TestManualOnlyTaskUsedAsPrerequisiteIsCountedAsExecuted(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceRoot(t, root, []string{"tools/*", "packages/*"})
+	runnerDir := filepath.Join(root, "tools", "runner")
+	appDir := filepath.Join(root, "packages", "app")
+	writePkg(t, runnerDir, `{"name":"@fixture/runner"}`)
+	writePkg(t, appDir, `{"name":"@fixture/app","devDependencies":{"@fixture/runner":"workspace:*"}}`)
+	writeEngineFile(t, filepath.Join(appDir, "src", "index.ts"), "export const app = true\n")
+	cfg := testConfig([]config.NamedCategory{
+		{Name: "internal-tool", Category: config.CategoryConfig{Match: []string{"tools/*"}, Preset: "go-binary"}},
+		{Name: "ts-lib", Category: config.CategoryConfig{Match: []string{"packages/*"}, Preset: "node-lib"}},
+	})
+	cfg.Tasks = map[string]config.TaskConfig{
+		"build": {
+			{Categories: []string{"internal-tool"}, Packages: []string{"@fixture/runner"}, Command: "true", ManualOnly: true},
+			{Categories: []string{"ts-lib"}, Command: "true"},
+		},
+		"type-check": {{Categories: []string{"ts-lib"}, Command: "true", Deps: []string{"^build"}}},
+	}
+	ws := mustWorkspace(t, root, cfg)
+	result, err := Run(ws, cfg, RunOptions{
+		Tasks: []string{"type-check"}, Packages: ws.Packages, DefaultSelection: true,
+		WSRoot: root, CacheRoot: filepath.Join(root, ".kb", "devkit"), Concurrency: 1,
+	})
+	if err != nil {
+		t.Fatalf("automatic type-check: %v", err)
+	}
+	summary, err := result.Summary()
+	if err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if summary.Scheduled != 2 || summary.Passed != 2 || summary.SkippedManual != 0 {
+		t.Fatalf("summary = %+v, want the type-check and its executed prerequisite", summary)
+	}
+}
+
 // case: S-310.4, S-310.5, S-310.6
 func TestFrozenToolBuildIsSkippedAutomaticallyAndRunsWhenSelected(t *testing.T) {
 	root := t.TempDir()

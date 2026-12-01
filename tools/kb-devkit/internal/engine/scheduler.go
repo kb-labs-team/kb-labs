@@ -263,7 +263,8 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 					delete(allNodes, key) // Default build skips are reported separately, outside scheduled totals.
 					continue
 				}
-				if def != nil && def.ManualOnly {
+				_, executesAsDependency := nodes[key]
+				if def != nil && def.ManualOnly && !executesAsDependency {
 					skippedManualTasks = append(skippedManualTasks, TaskIdentity{Package: key.pkg, Task: key.task, Reason: "manual-only; run explicitly with --packages"})
 				}
 			}
