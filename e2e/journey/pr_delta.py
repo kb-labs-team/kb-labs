@@ -38,6 +38,8 @@ REPORT_PREFIXES = ("service-", "installer-case-", "platform-")
 DEVKIT_TASKS = re.compile(r"^tasks:\n(?:^[ #][^\n]*\n|^\n)*", re.MULTILINE)
 DEVKIT_COVERAGE_TASK = re.compile(r"^  test:coverage(?::go)?:\n(?:^ {4}[^\n]*\n|^\n)*", re.MULTILINE)
 KB_RUNNER_FREEZE_POLICY = "scripts/ci/journey-kb-runner-freeze.json"
+REACT_ROUTER_SECURITY_POLICY = "scripts/ci/journey-react-router-security.json"
+AUDIT_SEVERITY_ORDER = {"info": 0, "low": 1, "moderate": 2, "high": 3, "critical": 4}
 
 
 class Evidence(NamedTuple):
@@ -135,6 +137,217 @@ def is_kb_runner_freeze_diff(base_sha: str, candidate_sha: str,
     except (OSError, UnicodeDecodeError):
         return False
     return protected_kb_runner_freeze_policy_matches(policy_text, changed_paths, raw_diff_bytes)
+
+
+def protected_react_router_security_policy_matches(policy_text: str, changed_paths: list[str],
+                                                   raw_diff: bytes) -> dict | None:
+    try:
+        policy = json.loads(policy_text)
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if (not isinstance(policy, dict)
+            or set(policy) != {"schema", "rawDiffSha256", "paths", "journeyClaims", "auditSnapshots",
+                               "persistentAdvisories", "requiredAdvisories"}
+            or policy.get("schema") != "kb.journey-router-security/v1"):
+        return None
+    digest, paths = policy.get("rawDiffSha256"), policy.get("paths")
+    claims, advisories = policy.get("journeyClaims"), policy.get("requiredAdvisories")
+    audit_snapshots = policy.get("auditSnapshots")
+    persistent_advisories = policy.get("persistentAdvisories")
+    if (not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+            or not isinstance(paths, list) or not paths
+            or any(not isinstance(path, str) or not path for path in paths)
+            or paths != sorted(set(paths)) or changed_paths != paths
+            or not isinstance(claims, list) or not claims
+            or any(not isinstance(claim, str) or not claim for claim in claims)
+            or claims != sorted(set(claims))
+            or not isinstance(audit_snapshots, dict) or set(audit_snapshots) != {"base", "candidate"}
+            or not isinstance(persistent_advisories, list) or not persistent_advisories
+            or not isinstance(advisories, list) or not advisories):
+        return None
+    for snapshot in audit_snapshots.values():
+        if (not isinstance(snapshot, dict) or set(snapshot) != {"totalDependencies"}
+                or type(snapshot.get("totalDependencies")) is not int or snapshot["totalDependencies"] <= 0
+                ):
+            return None
+    seen = set()
+    for advisory in [*advisories, *persistent_advisories]:
+        if (not isinstance(advisory, dict) or set(advisory) != {"ghsa", "module", "severity"}
+                or not isinstance(advisory.get("ghsa"), str)
+                or re.fullmatch(r"GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}", advisory["ghsa"]) is None
+                or not isinstance(advisory.get("module"), str) or not advisory["module"]
+                or not isinstance(advisory.get("severity"), str)
+                or advisory["severity"] not in AUDIT_SEVERITY_ORDER):
+            return None
+        key = (advisory["ghsa"], advisory["module"])
+        if key in seen:
+            return None
+        seen.add(key)
+    if hashlib.sha256(raw_diff).hexdigest() != digest:
+        return None
+    return policy
+
+
+def react_router_security_policy_for_diff(base_sha: str, candidate_sha: str,
+                                         repo_root: Path | None = None) -> dict | None:
+    """Load the exact React Router exception only from the protected base SHA."""
+    root = repo_root or Path(__file__).resolve().parents[2]
+
+    def git(*args: str):
+        return run_harness_command(["git", "-C", str(root), *args], timeout=300)
+
+    if (git("cat-file", "-e", f"{base_sha}^{{commit}}").returncode != 0
+            or git("cat-file", "-e", f"{candidate_sha}^{{commit}}").returncode != 0):
+        return None
+    first_parent = git("rev-parse", f"{candidate_sha}^1")
+    if first_parent.returncode != 0 or first_parent.stdout.strip() != base_sha:
+        return None
+    protected_policy = git("show", f"{base_sha}:{REACT_ROUTER_SECURITY_POLICY}")
+    if protected_policy.returncode != 0:
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="kb-journey-router-diff-") as temporary:
+            names_path = Path(temporary) / "names.bin"
+            raw_diff_path = Path(temporary) / "raw-diff.bin"
+            names = git("diff", "--name-only", "--no-renames", "-z",
+                        f"--output={names_path}", base_sha, candidate_sha, "--")
+            raw_diff = git("diff", "--raw", "--no-abbrev", "--no-renames", "-z",
+                           f"--output={raw_diff_path}", base_sha, candidate_sha, "--")
+            if names.returncode != 0 or raw_diff.returncode != 0:
+                return None
+            changed_paths = [path.decode("utf-8") for path in names_path.read_bytes().split(b"\0") if path]
+            raw_diff_bytes = raw_diff_path.read_bytes()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return protected_react_router_security_policy_matches(
+        protected_policy.stdout, changed_paths, raw_diff_bytes)
+
+
+def normalized_pnpm_audit(report_text: str, exit_code: int) -> tuple[dict, dict] | None:
+    try:
+        report = json.loads(report_text)
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(report, dict) or set(report) != {"advisories", "metadata"}:
+        return None
+    advisories, metadata = report.get("advisories"), report.get("metadata")
+    if not isinstance(advisories, dict) or not isinstance(metadata, dict):
+        return None
+    counts = metadata.get("vulnerabilities")
+    if (not isinstance(counts, dict) or set(counts) != set(AUDIT_SEVERITY_ORDER)
+            or any(type(counts[level]) is not int or counts[level] < 0 for level in AUDIT_SEVERITY_ORDER)):
+        return None
+    for key in ("dependencies", "devDependencies", "optionalDependencies", "totalDependencies"):
+        if type(metadata.get(key)) is not int or metadata[key] < 0:
+            return None
+    parsed: dict[tuple[str, str], dict] = {}
+    actual_counts = {level: 0 for level in AUDIT_SEVERITY_ORDER}
+    for numeric_id, advisory in advisories.items():
+        if not isinstance(numeric_id, str) or not numeric_id or not isinstance(advisory, dict):
+            return None
+        ghsa, module, severity = (advisory.get("github_advisory_id"), advisory.get("module_name"),
+                                  advisory.get("severity"))
+        if (not isinstance(ghsa, str)
+                or re.fullmatch(r"GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}", ghsa) is None
+                or not isinstance(module, str) or not module
+                or not isinstance(severity, str) or severity not in AUDIT_SEVERITY_ORDER
+                or not isinstance(advisory.get("title"), str) or not advisory["title"]
+                or not isinstance(advisory.get("vulnerable_versions"), str)
+                or not isinstance(advisory.get("patched_versions"), str)
+                or not isinstance(advisory.get("url"), str) or not advisory["url"]):
+            return None
+        findings = advisory.get("findings")
+        if not isinstance(findings, list) or not findings:
+            return None
+        exposures = set()
+        for finding in findings:
+            if not isinstance(finding, dict):
+                return None
+            version, paths = finding.get("version"), finding.get("paths")
+            if (not isinstance(version, str) or not version
+                    or not isinstance(paths, list) or not paths
+                    or any(not isinstance(path, str) or not path for path in paths)):
+                return None
+            exposures.update((version, path) for path in paths)
+        identity = ghsa, module
+        previous = parsed.get(identity)
+        if previous is not None and previous["severity"] != severity:
+            return None
+        if previous is None:
+            parsed[identity] = {"severity": severity, "exposures": exposures}
+            actual_counts[severity] += 1
+        else:
+            previous["exposures"].update(exposures)
+    if counts != actual_counts:
+        return None
+    vulnerability_count = sum(counts.values())
+    if exit_code not in (0, 1) or exit_code != (1 if vulnerability_count else 0):
+        return None
+    return parsed, {"vulnerabilities": counts, "totalDependencies": metadata["totalDependencies"]}
+
+
+def compare_pnpm_audit_reports(base_text: str, candidate_text: str, base_exit: int,
+                               candidate_exit: int, policy: dict) -> tuple[str, bool]:
+    before = normalized_pnpm_audit(base_text, base_exit)
+    after = normalized_pnpm_audit(candidate_text, candidate_exit)
+    if before is None or after is None:
+        return "Paired pnpm audit evidence is missing, incomplete, or inconsistent.", False
+    before_advisories, before_counts = before
+    after_advisories, after_counts = after
+    issues = []
+    if before_counts["totalDependencies"] != policy["auditSnapshots"]["base"]["totalDependencies"]:
+        issues.append("base audit dependency total does not match the protected snapshot")
+    if after_counts["totalDependencies"] != policy["auditSnapshots"]["candidate"]["totalDependencies"]:
+        issues.append("candidate audit dependency total does not match the protected snapshot")
+    for required in policy["requiredAdvisories"]:
+        key = required["ghsa"], required["module"]
+        existing = before_advisories.get(key)
+        if existing is None or existing["severity"] != required["severity"]:
+            issues.append(f"baseline lacks expected {required['ghsa']} ({required['module']}, {required['severity']})")
+        if any(ghsa == required["ghsa"] for ghsa, _ in after_advisories):
+            issues.append(f"candidate still reports {required['ghsa']}")
+    for persistent in policy["persistentAdvisories"]:
+        key = persistent["ghsa"], persistent["module"]
+        before_finding, after_finding = before_advisories.get(key), after_advisories.get(key)
+        if (before_finding is None or after_finding is None
+                or before_finding["severity"] != persistent["severity"]
+                or after_finding["severity"] != persistent["severity"]
+                or before_finding["exposures"] != after_finding["exposures"]):
+            issues.append(f"persistent audit anchor {persistent['ghsa']} changed or is missing")
+    for key, finding in after_advisories.items():
+        old = before_advisories.get(key)
+        if old is None:
+            issues.append(f"new advisory {key[0]} for {key[1]}")
+            continue
+        if AUDIT_SEVERITY_ORDER[finding["severity"]] > AUDIT_SEVERITY_ORDER[old["severity"]]:
+            issues.append(f"severity worsened for {key[0]} ({key[1]})")
+        new_exposures = finding["exposures"] - old["exposures"]
+        if new_exposures:
+            issues.append(f"new affected package paths for {key[0]} ({key[1]})")
+    if issues:
+        return "Paired pnpm audit comparison failed:\n" + "\n".join(f"- {issue}" for issue in issues), False
+    removed = ", ".join(advisory["ghsa"] for advisory in policy["requiredAdvisories"])
+    return (f"Verified paired pnpm audit: removed {removed}; no new or worsened advisories "
+            f"(metadata counts {sum(before_counts['vulnerabilities'].values())} → "
+            f"{sum(after_counts['vulnerabilities'].values())})."), True
+
+
+def compare_protected_router_security_audits(directory: Path, base_sha: str,
+                                             candidate_sha: str, policy: dict) -> tuple[str, bool]:
+    reports, statuses = [], []
+    for side, expected_sha in (("base", base_sha), ("candidate", candidate_sha)):
+        try:
+            report = (directory / f"{side}.json").read_text(encoding="utf-8")
+            status_text = (directory / f"{side}.exit").read_text(encoding="ascii").strip()
+            receipt = (directory / f"{side}.sha").read_text(encoding="ascii").strip()
+            status = int(status_text)
+        except (OSError, UnicodeError, ValueError):
+            return "Paired pnpm audit evidence is missing or malformed.", False
+        if receipt != expected_sha:
+            return f"{side} pnpm audit receipt does not match the protected SHA.", False
+        reports.append(report)
+        statuses.append(status)
+    return compare_pnpm_audit_reports(reports[0], reports[1], statuses[0], statuses[1], policy)
 
 
 def read_json(path: Path) -> dict:
@@ -566,7 +779,8 @@ def freeze_mode_pair_is_unchanged_pass(mode: str, base: SelectionEvidence,
             and selected_owners_have_evidence(candidate.directory, mode))
 
 
-def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, claims: list[str]) -> tuple[str, bool]:
+def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, claims: list[str],
+             security_audit_dir: Path | None = None) -> tuple[str, bool]:
     lines = ["## Journey baseline delta", "", f"- Base: `{base_sha}`", f"- Tested merge: `{candidate_sha}`",
              f"- Selected claims: {', '.join(claims)}", ""]
     improved, regressed, measured_claims = [], [], set()
@@ -623,27 +837,49 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
     unknown = set(claims) - measured_claims
     if unknown:
         regressed.append(f"Unverified claims: {', '.join(sorted(unknown))}")
+    verified_router_security = False
+    router_policy = react_router_security_policy_for_diff(base_sha, candidate_sha)
+    if router_policy is not None:
+        if sorted(claims) != router_policy["journeyClaims"]:
+            regressed.append("Protected React Router security diff selected an unexpected Journey claim set.")
+        elif security_audit_dir is None:
+            regressed.append("Protected React Router security diff is missing paired pnpm audit evidence.")
+        else:
+            security_report, verified_router_security = compare_protected_router_security_audits(
+                security_audit_dir, base_sha, candidate_sha, router_policy)
+            lines.append(security_report)
+            if not verified_router_security:
+                regressed.append("Protected React Router security audit did not verify.")
     verified_neutral_freeze = False
+    verified_neutral_security = False
     if not improved and not regressed and len(compared_modes) == len(MODES):
-        if is_kb_runner_freeze_diff(base_sha, candidate_sha):
+        if is_kb_runner_freeze_diff(base_sha, candidate_sha) or verified_router_security:
             with tempfile.TemporaryDirectory(prefix="kb-journey-freeze-catalog-") as temp_dir:
                 root = Path(temp_dir)
                 base_catalog = materialize_case_catalog(base_sha, root / "base")
                 candidate_catalog = materialize_case_catalog(candidate_sha, root / "candidate")
-                verified_neutral_freeze = (
+                unchanged_passing_journey = (
                     base_catalog is not None and candidate_catalog is not None
                     and all(freeze_mode_pair_is_unchanged_pass(
                         mode, before, after, claims, base_catalog, candidate_catalog)
                         for mode, before, after in compared_modes)
                 )
+                if is_kb_runner_freeze_diff(base_sha, candidate_sha):
+                    verified_neutral_freeze = unchanged_passing_journey
+                if verified_router_security:
+                    verified_neutral_security = unchanged_passing_journey
+                    if not unchanged_passing_journey:
+                        regressed.append("Protected React Router exception requires complete, unchanged, passing Journey evidence in all four profiles.")
     for title, items in (("Recovered", improved), ("Regressed or unverified", regressed)):
         lines.extend([f"### {title}", *[f"- {item}" for item in (items or ["None"])], ""])
     if not improved:
         if verified_neutral_freeze:
             lines.append("Verified kb-runner freeze: complete Journey evidence is unchanged and passing.")
+        elif verified_neutral_security:
+            lines.append("Verified protected React Router security improvement with complete Journey evidence and no regression.")
         else:
             lines.append("No demonstrated improvement.")
-    return "\n".join(lines), (bool(improved) or verified_neutral_freeze) and not regressed
+    return "\n".join(lines), (bool(improved) or verified_neutral_freeze or verified_neutral_security) and not regressed
 
 
 def main() -> int:
@@ -658,6 +894,10 @@ def main() -> int:
     check.add_argument("base_sha")
     check.add_argument("candidate_sha")
     check.add_argument("claims")
+    check.add_argument("--security-audit-dir", type=Path)
+    security_match = commands.add_parser("react-router-security-match")
+    security_match.add_argument("base_sha")
+    security_match.add_argument("candidate_sha")
     args = parser.parse_args()
     if args.command == "plan":
         result = run_harness_command(
@@ -676,8 +916,11 @@ def main() -> int:
                 paths.remove("devkit.yaml")
         print(",".join(plan_claims(paths)))
         return 0
+    if args.command == "react-router-security-match":
+        print("true" if react_router_security_policy_for_diff(args.base_sha, args.candidate_sha) else "false")
+        return 0
     summary, passed = check_pr(args.base, args.candidate, args.base_sha, args.candidate_sha,
-                               requested_selection(args.claims))
+                               requested_selection(args.claims), args.security_audit_dir)
     print_report_text(summary, flush=True)
     return 0 if passed else 1
 

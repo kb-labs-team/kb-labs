@@ -9,7 +9,8 @@ from scoreboard import write_scoreboards
 
 from pr_delta import (Evidence, SelectionEvidence, check_pr, freeze_mode_pair_is_unchanged_pass,
                       container_lifecycle_is_complete, freeze_scoreboards, plan_claims,
-                      protected_kb_runner_freeze_policy_matches, selected_raw_projection,
+                      compare_pnpm_audit_reports, protected_kb_runner_freeze_policy_matches,
+                      protected_react_router_security_policy_matches, selected_raw_projection,
                       without_devkit_coverage_tasks)
 
 
@@ -19,7 +20,8 @@ class PullRequestDeltaTests(unittest.TestCase):
         self.assertEqual(plan_claims([
             "docs/qa/scenarios/S-262-journey-batch-on-github.md",
             "e2e/journey/pr_delta.py", "e2e/journey/test_pr_delta.py",
-            "scripts/ci/journey-kb-runner-freeze.json", ".github/workflows/journey-pr.yml",
+            "scripts/ci/journey-kb-runner-freeze.json",
+            "scripts/ci/journey-react-router-security.json", ".github/workflows/journey-pr.yml",
         ]), [])
 
     # case: S-262.21
@@ -44,6 +46,130 @@ class PullRequestDeltaTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 self.assertFalse(protected_kb_runner_freeze_policy_matches(
                     invalid, ["tools/kb-runner/README.md"], raw))
+
+    # case: S-262.21
+    def test_protected_react_router_policy_binds_only_the_exact_lockfile_diff(self):
+        raw = b":100644 100644 " + b"a" * 40 + b" " + b"b" * 40 + b" M\0pnpm-lock.yaml\0"
+        policy = json.dumps({
+            "schema": "kb.journey-router-security/v1",
+            "rawDiffSha256": hashlib.sha256(raw).hexdigest(),
+            "paths": ["pnpm-lock.yaml"],
+            "journeyClaims": ["S-010.1"],
+            "auditSnapshots": {"base": {"totalDependencies": 1}, "candidate": {"totalDependencies": 1}},
+            "persistentAdvisories": [{"ghsa": "GHSA-ghv9-86vm-4v8m", "module": "cross-spawn",
+                                      "severity": "critical"}],
+            "requiredAdvisories": [{"ghsa": "GHSA-2rq8-3rm6-2w8f", "module": "react-router", "severity": "high"}],
+        })
+        self.assertIsNotNone(protected_react_router_security_policy_matches(policy, ["pnpm-lock.yaml"], raw))
+        self.assertIsNone(protected_react_router_security_policy_matches(
+            policy, ["pnpm-lock.yaml", "pnpm-workspace.yaml"], raw))
+        self.assertIsNone(protected_react_router_security_policy_matches(policy, ["pnpm-lock.yaml"], raw + b"x"))
+        for invalid in ("not-json", json.dumps({**json.loads(policy), "extra": True}),
+                        json.dumps({**json.loads(policy), "paths": ["other"]})):
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(protected_react_router_security_policy_matches(
+                    invalid, ["pnpm-lock.yaml"], raw))
+
+    # case: S-262.21
+    def test_paired_audit_requires_exact_removals_and_rejects_new_or_worsened_findings(self):
+        required = [
+            {"ghsa": "GHSA-2rq8-3rm6-2w8f", "module": "react-router", "severity": "high"},
+            {"ghsa": "GHSA-qhgm-jj2j-75wj", "module": "react-router", "severity": "high"},
+            {"ghsa": "GHSA-mjj8-rxh9-q8f5", "module": "react-router", "severity": "moderate"},
+        ]
+        policy = {
+            "requiredAdvisories": required,
+            "persistentAdvisories": [
+                {"ghsa": "GHSA-ghv9-86vm-4v8m", "module": "cross-spawn", "severity": "critical"},
+            ],
+            "auditSnapshots": {
+                "base": {"totalDependencies": 5},
+                "candidate": {"totalDependencies": 6},
+            },
+        }
+
+        def advisory(ghsa, module, severity, version, paths):
+            return {"github_advisory_id": ghsa, "module_name": module, "severity": severity,
+                    "title": "fixture advisory", "vulnerable_versions": "<1", "patched_versions": ">=1",
+                    "url": "https://example.test/advisory", "findings": [
+                        {"version": version, "paths": paths, "dev": True, "optional": False, "bundled": False},
+                    ]}
+
+        before_advisories = {
+            "1": advisory("GHSA-ghv9-86vm-4v8m", "cross-spawn", "critical", "0.9", [".>eslint>cross-spawn"]),
+            "2": advisory(required[0]["ghsa"], "react-router", "high", "0.8", [".>react-router"]),
+            "3": advisory(required[1]["ghsa"], "react-router", "high", "0.8", [".>react-router-dom>react-router"]),
+            "4": advisory(required[2]["ghsa"], "react-router", "moderate", "0.8", [".>react-router-dom>react-router"]),
+        }
+        after_advisories = {
+            "1": advisory("GHSA-ghv9-86vm-4v8m", "cross-spawn", "critical", "0.9", [".>eslint>cross-spawn"]),
+        }
+
+        def report(advisories, *, total_dependencies=None, bad_counts=False):
+            counts = {"info": 0, "low": 0, "moderate": 0, "high": 0, "critical": 0}
+            for entry in advisories.values():
+                counts[entry["severity"]] += 1
+            if bad_counts:
+                counts["low"] += 1
+            return json.dumps({"advisories": advisories, "metadata": {
+                "vulnerabilities": counts, "dependencies": 4, "devDependencies": 1,
+                "optionalDependencies": 1,
+                "totalDependencies": total_dependencies if total_dependencies is not None
+                else (5 if len(advisories) > 1 else 6),
+            }})
+
+        summary, passed = compare_pnpm_audit_reports(report(before_advisories), report(after_advisories), 1, 1, policy)
+        self.assertTrue(passed, summary)
+        self.assertIn("no new or worsened", summary)
+
+        cases = []
+        cases.append((before_advisories, {**after_advisories, "2": before_advisories["2"]}, 1, 1))
+        new_advisories = {**after_advisories, "5": advisory("GHSA-aaa1-bbb2-ccc3", "new-package", "low", "0.9", [".>new-package"])}
+        cases.append((before_advisories, new_advisories, 1, 1))
+        worsened = {**after_advisories, "1": advisory("GHSA-ghv9-86vm-4v8m", "cross-spawn", "critical", "0.9", [".>new>cross-spawn"])}
+        cases.append((before_advisories, worsened, 1, 1))
+        for old, new, old_code, new_code in cases:
+            with self.subTest(candidate=list(new)):
+                summary, passed = compare_pnpm_audit_reports(
+                    report(old), report(new, total_dependencies=6), old_code, new_code, policy)
+                self.assertFalse(passed, summary)
+
+        self.assertFalse(compare_pnpm_audit_reports("{}", report(after_advisories), 1, 1, policy)[1])
+        self.assertFalse(compare_pnpm_audit_reports(report(before_advisories, bad_counts=True),
+                                                   report(after_advisories), 1, 1, policy)[1])
+        self.assertFalse(compare_pnpm_audit_reports(report(before_advisories), report(after_advisories),
+                                                   2, 1, policy)[1])
+
+    # case: S-262.21
+    def test_security_exception_still_requires_all_four_passing_journey_reports(self):
+        policy = {"journeyClaims": ["S-010.1"]}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, candidate, audits = root / "base", root / "candidate", root / "audits"
+            audits.mkdir()
+            self.write_mode(base, "a" * 40, "PASS", "PASS")
+            self.write_mode(candidate, "b" * 40, "PASS", "PASS")
+            with patch("pr_delta.react_router_security_policy_for_diff", return_value=policy), \
+                    patch("pr_delta.compare_protected_router_security_audits",
+                          return_value=("Verified paired pnpm audit.", True)), \
+                    patch("pr_delta.materialize_case_catalog", return_value=root), \
+                    patch("pr_delta.freeze_mode_pair_is_unchanged_pass", return_value=True):
+                summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"], audits)
+                self.assertTrue(passed, summary)
+                self.assertIn("Verified protected React Router security improvement", summary)
+            with patch("pr_delta.react_router_security_policy_for_diff", return_value=policy), \
+                    patch("pr_delta.compare_protected_router_security_audits",
+                          return_value=("Verified paired pnpm audit.", True)), \
+                    patch("pr_delta.materialize_case_catalog", return_value=root), \
+                    patch("pr_delta.freeze_mode_pair_is_unchanged_pass", return_value=False):
+                summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"], audits)
+                self.assertFalse(passed, summary)
+                self.assertIn("all four profiles", summary)
+                candidate_secured_run = candidate / "secured" / "run.json"
+                candidate_secured_run.unlink()
+                summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"], audits)
+                self.assertFalse(passed, summary)
+                self.assertIn("secured", summary)
 
     # case: S-262.21
     def test_neutral_freeze_requires_identical_all_pass_evidence_and_scoreboards(self):
