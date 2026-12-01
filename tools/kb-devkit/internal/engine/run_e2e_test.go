@@ -306,8 +306,9 @@ func TestManualOnlyTaskUsedAsPrerequisiteIsCountedAsExecuted(t *testing.T) {
 	writePkg(t, runnerDir, `{"name":"@fixture/runner"}`)
 	writePkg(t, appDir, `{"name":"@fixture/app","devDependencies":{"@fixture/runner":"workspace:*"}}`)
 	writeEngineFile(t, filepath.Join(appDir, "src", "index.ts"), "export const app = true\n")
+	notDefault := false
 	cfg := testConfig([]config.NamedCategory{
-		{Name: "internal-tool", Category: config.CategoryConfig{Match: []string{"tools/*"}, Preset: "go-binary"}},
+		{Name: "internal-tool", Category: config.CategoryConfig{Match: []string{"tools/*"}, Preset: "go-binary", DefaultBuild: &notDefault}},
 		{Name: "ts-lib", Category: config.CategoryConfig{Match: []string{"packages/*"}, Preset: "node-lib"}},
 	})
 	cfg.Tasks = map[string]config.TaskConfig{
@@ -331,6 +332,67 @@ func TestManualOnlyTaskUsedAsPrerequisiteIsCountedAsExecuted(t *testing.T) {
 	}
 	if summary.Scheduled != 2 || summary.Passed != 2 || summary.SkippedManual != 0 {
 		t.Fatalf("summary = %+v, want the type-check and its executed prerequisite", summary)
+	}
+}
+
+// case: S-310.10
+func TestDefaultBuildSkipIsOmittedWhenBuildRunsAsPrerequisite(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceRoot(t, root, []string{"tools/*"})
+	runner := filepath.Join(root, "tools", "runner")
+	app := filepath.Join(root, "tools", "app")
+	writePkg(t, runner, `{"name":"@fixture/runner"}`)
+	writePkg(t, app, `{"name":"@fixture/app","devDependencies":{"@fixture/runner":"workspace:*"}}`)
+	notDefault := false
+	cfg := testConfig([]config.NamedCategory{
+		{Name: "legacy", Category: config.CategoryConfig{Match: []string{"tools/runner"}, Preset: "go-binary", DefaultBuild: &notDefault}},
+		{Name: "active", Category: config.CategoryConfig{Match: []string{"tools/app"}, Preset: "go-binary"}},
+	})
+	cfg.Tasks = map[string]config.TaskConfig{"build": {
+		{Categories: []string{"legacy"}, Command: "true", ManualOnly: true},
+		{Categories: []string{"active"}, Command: "true", Deps: []string{"^build"}},
+	}}
+	ws := mustWorkspace(t, root, cfg)
+	result, err := Run(ws, cfg, RunOptions{
+		Tasks: []string{"build"}, Packages: ws.Packages, DefaultSelection: true,
+		WSRoot: root, CacheRoot: filepath.Join(root, ".kb", "devkit"), Concurrency: 1,
+	})
+	if err != nil {
+		t.Fatalf("default build: %v", err)
+	}
+	summary, err := result.Summary()
+	if err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if summary.Scheduled != 2 || summary.Passed != 2 || len(result.SkippedBuilds) != 0 {
+		t.Fatalf("run = %+v, summary = %+v; want both builds executed and no skipped build", result, summary)
+	}
+}
+
+// case: S-310.11
+func TestManualOnlyTaskDoesNotScheduleItsUnusedPrerequisite(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceRoot(t, root, []string{"packages/*"})
+	writePkg(t, filepath.Join(root, "packages", "app"), `{"name":"@fixture/app"}`)
+	cfg := testConfig([]config.NamedCategory{{Name: "app", Category: config.CategoryConfig{Match: []string{"packages/*"}, Preset: "node-lib"}}})
+	cfg.Tasks = map[string]config.TaskConfig{
+		"lint": {{Categories: []string{"app"}, Command: "true"}},
+		"type-check": {{Categories: []string{"app"}, Command: "true", ManualOnly: true, Deps: []string{"lint"}}},
+	}
+	ws := mustWorkspace(t, root, cfg)
+	result, err := Run(ws, cfg, RunOptions{
+		Tasks: []string{"type-check"}, Packages: ws.Packages, DefaultSelection: true,
+		WSRoot: root, CacheRoot: filepath.Join(root, ".kb", "devkit"), Concurrency: 1,
+	})
+	if err != nil {
+		t.Fatalf("automatic type-check: %v", err)
+	}
+	summary, err := result.Summary()
+	if err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if len(result.Results) != 0 || len(result.SkippedManualTasks) != 1 || result.SkippedManualTasks[0].Task != "type-check" || summary.Scheduled != 1 || summary.SkippedManual != 1 {
+		t.Fatalf("run = %+v, summary = %+v; want only the manual root task classified as skipped", result, summary)
 	}
 }
 
