@@ -306,8 +306,9 @@ func TestManualOnlyTaskUsedAsPrerequisiteIsCountedAsExecuted(t *testing.T) {
 	writePkg(t, runnerDir, `{"name":"@fixture/runner"}`)
 	writePkg(t, appDir, `{"name":"@fixture/app","devDependencies":{"@fixture/runner":"workspace:*"}}`)
 	writeEngineFile(t, filepath.Join(appDir, "src", "index.ts"), "export const app = true\n")
+	notDefault := false
 	cfg := testConfig([]config.NamedCategory{
-		{Name: "internal-tool", Category: config.CategoryConfig{Match: []string{"tools/*"}, Preset: "go-binary"}},
+		{Name: "internal-tool", Category: config.CategoryConfig{Match: []string{"tools/*"}, Preset: "go-binary", DefaultBuild: &notDefault}},
 		{Name: "ts-lib", Category: config.CategoryConfig{Match: []string{"packages/*"}, Preset: "node-lib"}},
 	})
 	cfg.Tasks = map[string]config.TaskConfig{
