@@ -424,8 +424,10 @@ class InstallerCaseStepsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="journey-active-platform-path-") as temporary:
             root = Path(temporary)
             platform = root / "platform"
+            calls = []
 
             def install(args):
+                calls.append(args)
                 fake_product_install(args)
                 return subprocess.CompletedProcess(args, 0, "", "")
 
@@ -433,6 +435,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             index.write_text("{}\n")
             _seed_installed_fixture(platform, launcher="kb-create", index=index,
                                     run_command=install, label="active path fixture")
+            self.assertNotIn("--marketplace-npm-url", calls[0])
             config = active_path(platform, "sharedRuntimePaths.kb_kb_config_jsonc.platformPath")
             self.assertTrue(config.is_file())
             self.assertEqual(config.resolve(), (platform / "versions/1.0.0/.kb/kb.config.jsonc").resolve())
@@ -2500,8 +2503,10 @@ class InstallerCaseStepsTest(unittest.TestCase):
 
             stable_index = root / "stable-index.json"
             stable_index.write_text("{}")
+            registry = "http://journey-verdaccio.test:4873"
             journey = run_doctor_root_isolation_step(mode="local", launcher="kb-create", stable_index=stable_index,
-                                                     platform_root=source, run_command=run_command)
+                                                     platform_root=source, run_command=run_command,
+                                                     marketplace_npm_url=registry)
 
         self.assertEqual(journey.steps[0].cases, ["S-025.7"])
         self.assertEqual(journey.steps[0].status, "PASS")
@@ -2512,6 +2517,9 @@ class InstallerCaseStepsTest(unittest.TestCase):
                              and "s025-root-isolation" in call[call.index("--platform-root") + 1]]
         self.assertEqual(len(isolated_installs), 2,
                          "S-025.8 must create its own installed fixture when selected independently")
+        for fixture_install in isolated_installs:
+            self.assertIn("--marketplace-npm-url", fixture_install)
+            self.assertEqual(fixture_install[fixture_install.index("--marketplace-npm-url") + 1], registry)
         self.assertTrue(installed_at_cross_root_start)
         fixture_install = isolated_installs[1]
         self.assertIn("--gateway-url", fixture_install)
@@ -2536,10 +2544,13 @@ class InstallerCaseStepsTest(unittest.TestCase):
             index = root / "index.json"
             index.write_text("{}")
             receipt_path = _seed_installed_fixture(target, launcher="kb-create", index=index,
-                                                   run_command=run_command, label="doctor fixture")
+                                                   run_command=run_command, label="doctor fixture",
+                                                   marketplace_npm_url="http://journey-verdaccio.test:4873")
             self.assertEqual(calls[0][1], "install")
             self.assertEqual(calls[0][calls[0].index("--index") + 1], str(index))
             self.assertEqual(calls[0][calls[0].index("--platform-root") + 1], str(target))
+            self.assertEqual(calls[0][calls[0].index("--marketplace-npm-url") + 1],
+                             "http://journey-verdaccio.test:4873")
             _add_installed_manifest_requirement(target, requirement)
             target_active = active_platform_root(target)
             receipt = json.loads(receipt_path.read_text())

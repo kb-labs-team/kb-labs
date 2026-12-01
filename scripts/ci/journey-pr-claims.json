@@ -32,6 +32,15 @@
     },
     {
       "paths": [
+        "e2e/journey/installer_case_steps.py"
+      ],
+      "claims": [
+        "S-025.7",
+        "S-025.8"
+      ]
+    },
+    {
+      "paths": [
         "**/marketplace/**",
         "services/marketplace*/**",
         "e2e/marketplace*/**",
