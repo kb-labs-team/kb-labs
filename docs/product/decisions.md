@@ -5,9 +5,11 @@
 ### Local dependency audit deferrals expire with the patch's release-age window
 
 The batch gate can defer a moderate or high advisory already present on the
-Git base. A review of the policy change must confirm that the selected patch
-is compatible, release age is the only blocker, and the remediation deadline
-allows waiting. Record the GHSA, package, exact fix, and reason in
+Git base. It reads the deferral policy and `minimumReleaseAge` from that base,
+so a candidate change cannot approve its own deferral or extend the wait. A
+review of the policy change must confirm that the selected patch is compatible,
+release age is the only blocker, and the remediation deadline allows waiting.
+Record the GHSA, package, exact fix, and reason in
 `scripts/ci/dependency-cooldown.json`. For example, an entry in `deferrals`
 for an advisory on `example` would have this shape:
 
@@ -21,10 +23,11 @@ for an advisory on `example` would have this shape:
 ```
 
 The local audit prints the eligibility time computed from npm publication
-metadata and the workspace `minimumReleaseAge`. It blocks new vulnerable
+metadata and the base workspace `minimumReleaseAge`. It blocks new vulnerable
 versions or paths, increased severity, critical advisories, unavailable audit
-evidence and unresolved advisories once their patch is eligible. Remove the
-deferral when the advisory is fixed. The GitHub dependency audit keeps its
+evidence and unresolved advisories once the configured patch is eligible. Remove
+the deferral when the advisory is fixed.
+The GitHub dependency audit keeps its
 `moderate` threshold and runs alongside the daily check for expired exact
 `minimumReleaseAgeExclude` entries and tracked temporary overrides.
 

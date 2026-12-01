@@ -188,27 +188,51 @@ function auditAt(cwd, run) {
   return auditFindings(result.stdout, result.status);
 }
 
-export async function runAudit({ cwd, base, policy, workspace, run = spawnSync, publication = npmPublication(), now }) {
+function gitShow(cwd, base, file, run) {
+  const result = run('git', ['show', `${base}:${file}`], {
+    cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+  });
+  if (result.error || result.status !== 0 || typeof result.stdout !== 'string') {
+    throw new Error(`Could not read ${file} from resolved base ${base}`);
+  }
+  return result.stdout;
+}
+
+async function baseAuditContext(cwd, base, run) {
+  if (!/^[a-f0-9]{40,64}$/.test(base)) throw new Error('dependency audit requires a resolved base commit SHA');
+  const commit = run('git', ['rev-parse', '--verify', `${base}^{commit}`], { cwd, encoding: 'utf8' });
+  if (commit.error || commit.status !== 0 || commit.stdout.trim() !== base) {
+    throw new Error('dependency audit requires a valid resolved base commit SHA');
+  }
+  const hasPolicy = run('git', ['cat-file', '-e', `${base}:${policyFile}`], { cwd });
+  if (hasPolicy.error) throw new Error(`Could not inspect ${policyFile} at base ${base}`);
+  const policy = hasPolicy.status === 0
+    ? loadPolicy(gitShow(cwd, base, policyFile, run))
+    : { deferrals: [], temporaryOverrides: [] };
+  const files = Object.fromEntries(['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']
+    .map((file) => [file, gitShow(cwd, base, file, run)]));
+  const yaml = await import('js-yaml');
+  const workspace = yaml.load(files['pnpm-workspace.yaml']);
+  if (!record(workspace)) throw new Error(`pnpm-workspace.yaml at base ${base} must contain a mapping`);
+  return { policy, workspace, files };
+}
+
+export async function runAudit({ cwd, base, run = spawnSync, publication = npmPublication(), now }) {
   const findings = auditAt(cwd, run);
   if (!findings.some((entry) => levels.indexOf(entry.severity) >= levels.indexOf('moderate'))) {
     return { errors: [], warnings: [] };
   }
+  const { policy, workspace, files } = await baseAuditContext(cwd, base, run);
   const baseFindings = () => {
-    if (!/^[a-f0-9]{40,64}$/.test(base)) throw new Error('dependency audit requires a resolved base commit SHA');
     const temporary = mkdtempSync(join(tmpdir(), 'kb-pnpm-audit-'));
     try {
-      for (const file of ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']) {
-        const result = run('git', ['show', `${base}:${file}`], { cwd, maxBuffer: 32 * 1024 * 1024 });
-        if (result.status !== 0 || result.error) throw new Error(`Could not read ${file} at audit base ${base}`);
-        writeFileSync(join(temporary, file), result.stdout);
-      }
+      for (const [file, contents] of Object.entries(files)) writeFileSync(join(temporary, file), contents);
       return auditAt(temporary, run);
     } finally {
       rmSync(temporary, { recursive: true, force: true });
     }
   };
-  const config = workspace ?? (policy.deferrals.length ? await readWorkspace(cwd) : {});
-  return auditIssues({ findings, baseFindings, policy, workspace: config, publication, now });
+  return auditIssues({ findings, baseFindings, policy, workspace, publication, now });
 }
 
 async function readWorkspace(cwd) {
@@ -222,10 +246,13 @@ async function main() {
     throw new Error('Usage: dependency-cooldown.mjs audit <base-sha> | expiry');
   }
   const cwd = process.cwd();
-  const policy = loadPolicy(readFileSync(join(cwd, policyFile), 'utf8'));
   const { errors, warnings } = action === 'audit'
-    ? await runAudit({ cwd, base, policy })
-    : { errors: await expiryIssues({ workspace: await readWorkspace(cwd), policy, publication: npmPublication() }), warnings: [] };
+    ? await runAudit({ cwd, base })
+    : { errors: await expiryIssues({
+      workspace: await readWorkspace(cwd),
+      policy: loadPolicy(readFileSync(join(cwd, policyFile), 'utf8')),
+      publication: npmPublication(),
+    }), warnings: [] };
   for (const warning of warnings) console.warn(`Warning: ${warning}`);
   for (const error of errors) console.error(error);
   if (errors.length) process.exitCode = 1;

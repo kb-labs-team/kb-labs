@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import {
   auditFindings, auditIssues, expiryIssues, loadPolicy, runAudit,
@@ -56,28 +58,121 @@ test('new or more severe exposures, invalid fixes and missing publication eviden
 });
 
 // case: S-324.1
-test('the local audit compares a separate snapshot from the resolved Git base and cleans it up', async () => {
+test('the local audit reads baseline manifests and policy from the resolved Git base', async () => {
   const base = 'a'.repeat(40);
   const inputs = ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml'];
   const reads = [];
   let baselineDirectory;
+  const basePolicy = JSON.stringify(policy);
+  const candidatePolicy = JSON.stringify({ deferrals: [], temporaryOverrides: [] });
   const run = (command, args, { cwd }) => {
     if (command === 'git') {
+      if (args[0] === 'cat-file') return { status: 0 };
+      if (args[0] === 'rev-parse') return { status: 0, stdout: base };
       reads.push(args[1]);
-      return { status: 0, stdout: args[1] };
+      const file = args[1].slice(base.length + 1);
+      if (file === 'scripts/ci/dependency-cooldown.json') return { status: 0, stdout: basePolicy };
+      if (file === 'pnpm-workspace.yaml') return { status: 0, stdout: 'minimumReleaseAge: 10080\n' };
+      return { status: 0, stdout: `${base}:${file}` };
     }
     assert.deepEqual(args, ['audit', '--audit-level', 'info', '--json']);
-    if (cwd !== '.') {
+    if (cwd !== candidate) {
       baselineDirectory = cwd;
-      for (const file of inputs) assert.equal(readFileSync(`${cwd}/${file}`, 'utf8'), `${base}:${file}`);
+      for (const file of inputs) {
+        const expected = file === 'pnpm-workspace.yaml' ? 'minimumReleaseAge: 10080\n' : `${base}:${file}`;
+        assert.equal(readFileSync(`${cwd}/${file}`, 'utf8'), expected);
+      }
     }
     return { status: 1, stdout: report() };
   };
-  const result = await runAudit({ cwd: '.', base, policy, workspace, run, publication, now: eligible - 1 });
-  assert.deepEqual(result.errors, []);
-  assert.equal(result.warnings.length, 1);
-  assert.deepEqual(reads, inputs.map((file) => `${base}:${file}`));
-  assert.equal(existsSync(baselineDirectory), false);
+  const candidate = mkdtempSync(join(tmpdir(), 'kb-cooldown-candidate-'));
+  try {
+    mkdirSync(join(candidate, 'scripts/ci'), { recursive: true });
+    writeFileSync(join(candidate, 'scripts/ci/dependency-cooldown.json'), candidatePolicy);
+    writeFileSync(join(candidate, 'pnpm-workspace.yaml'), 'minimumReleaseAge: 0\n');
+    const result = await runAudit({ cwd: candidate, base, run, publication, now: eligible - 1 });
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0], /example@1\.0\.2.*2026-12-01T12:00:00\.000Z/);
+    assert.deepEqual(reads, [
+      `${base}:scripts/ci/dependency-cooldown.json`,
+      ...inputs.map((file) => `${base}:${file}`),
+    ]);
+    assert.equal(existsSync(baselineDirectory), false);
+  } finally {
+    rmSync(candidate, { recursive: true, force: true });
+  }
+});
+
+// case: S-324.2
+test('a candidate-only deferral cannot approve its own audit finding', async () => {
+  const base = 'b'.repeat(40);
+  const baseFiles = {
+    'package.json': '{}',
+    'pnpm-workspace.yaml': 'minimumReleaseAge: 10080\n',
+    'pnpm-lock.yaml': 'lockfileVersion: "9.0"\n',
+  };
+  const seen = [];
+  const run = (command, args, options) => {
+    if (command === 'git' && args[0] === 'cat-file') {
+      return { status: 1, stderr: 'base has no dependency cooldown policy' };
+    }
+    if (command === 'git' && args[0] === 'rev-parse') return { status: 0, stdout: base };
+    if (command === 'git' && args[0] === 'show') {
+      const file = args[1].slice(base.length + 1);
+      seen.push(file);
+      return { status: 0, stdout: baseFiles[file] };
+    }
+    if (command === 'pnpm') return { status: 1, stdout: report() };
+    assert.fail(`unexpected command ${command} ${args.join(' ')}`);
+  };
+  const candidate = mkdtempSync(join(tmpdir(), 'kb-cooldown-candidate-'));
+  try {
+    mkdirSync(join(candidate, 'scripts/ci'), { recursive: true });
+    writeFileSync(join(candidate, 'scripts/ci/dependency-cooldown.json'), JSON.stringify(policy));
+    writeFileSync(join(candidate, 'pnpm-workspace.yaml'), 'minimumReleaseAge: 0\n');
+    const result = await runAudit({ cwd: candidate, base, run, publication, now: eligible - 1 });
+    assert.match(result.errors[0], /update or mitigate/);
+    assert.deepEqual(result.warnings, []);
+    assert.ok(seen.includes('pnpm-workspace.yaml'));
+    assert.ok(seen.includes('package.json'));
+    assert.equal(seen.includes('scripts/ci/dependency-cooldown.json'), false);
+  } finally {
+    rmSync(candidate, { recursive: true, force: true });
+  }
+});
+
+// case: S-324.2
+test('a candidate age increase cannot keep an expired base deferral active', async () => {
+  const base = 'c'.repeat(40);
+  const basePolicy = JSON.stringify(policy);
+  const baseFiles = {
+    'package.json': '{}',
+    'pnpm-workspace.yaml': 'minimumReleaseAge: 10080\n',
+    'pnpm-lock.yaml': 'lockfileVersion: "9.0"\n',
+  };
+  const run = (command, args) => {
+    if (command === 'git' && args[0] === 'cat-file') return { status: 0 };
+    if (command === 'git' && args[0] === 'rev-parse') return { status: 0, stdout: base };
+    if (command === 'git' && args[0] === 'show') {
+      const file = args[1].slice(base.length + 1);
+      if (file === 'scripts/ci/dependency-cooldown.json') return { status: 0, stdout: basePolicy };
+      return { status: 0, stdout: baseFiles[file] };
+    }
+    if (command === 'pnpm') return { status: 1, stdout: report() };
+    assert.fail(`unexpected command ${command} ${args.join(' ')}`);
+  };
+  const candidate = mkdtempSync(join(tmpdir(), 'kb-cooldown-candidate-'));
+  try {
+    mkdirSync(join(candidate, 'scripts/ci'), { recursive: true });
+    writeFileSync(join(candidate, 'scripts/ci/dependency-cooldown.json'), basePolicy);
+    writeFileSync(join(candidate, 'pnpm-workspace.yaml'), 'minimumReleaseAge: 20160\n');
+    const result = await runAudit({ cwd: candidate, base, run, publication, now: eligible });
+    assert.match(result.errors[0], /example@1\.0\.2 has been eligible since 2026-12-01T12:00:00\.000Z/);
+    assert.deepEqual(result.warnings, []);
+  } finally {
+    rmSync(candidate, { recursive: true, force: true });
+  }
 });
 
 // case: S-324.2
