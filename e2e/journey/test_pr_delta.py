@@ -11,6 +11,7 @@ from pr_delta import (Evidence, SelectionEvidence, check_pr, freeze_mode_pair_is
                       container_lifecycle_is_complete, freeze_scoreboards, plan_claims,
                       compare_pnpm_audit_reports, protected_kb_runner_freeze_policy_matches,
                       protected_exact_security_policy_matches, protected_react_router_security_policy_matches,
+                      dependency_cooldown_evidence_matches, security_policy_kind,
                       selected_raw_projection,
                       without_devkit_coverage_tasks)
 
@@ -24,6 +25,8 @@ class PullRequestDeltaTests(unittest.TestCase):
             "scripts/ci/journey-kb-runner-freeze.json",
             "scripts/ci/journey-react-router-security.json",
             "scripts/ci/journey-cross-spawn-security.json", ".github/workflows/journey-pr.yml",
+            "scripts/ci/journey-dependency-cooldown-tests.json",
+            "scripts/ci/journey-cross-spawn-after-cooldown-security.json",
         ]), [])
 
     # case: S-262.21
@@ -96,6 +99,39 @@ class PullRequestDeltaTests(unittest.TestCase):
             policy, ["pnpm-lock.yaml", "pnpm-workspace.yaml"], raw))
         self.assertIsNone(protected_react_router_security_policy_matches(
             policy, ["pnpm-lock.yaml"], raw + b"x"))
+
+    # case: S-262.21
+    def test_dependency_cooldown_policy_and_receipt_are_exact_and_not_audit_evidence(self):
+        raw = b":100644 100644 " + b"a" * 40 + b" " + b"b" * 40 + b" M\0scripts/ci/dependency-cooldown.test.mjs\0"
+        policy = json.dumps({
+            "schema": "kb.journey-dependency-cooldown-tests/v1",
+            "rawDiffSha256": hashlib.sha256(raw).hexdigest(),
+            "paths": ["scripts/ci/dependency-cooldown.test.mjs"],
+            "journeyClaims": ["S-010.1"],
+        })
+        self.assertIsNotNone(protected_exact_security_policy_matches(
+            policy, ["scripts/ci/dependency-cooldown.test.mjs"], raw,
+            "kb.journey-dependency-cooldown-tests/v1"))
+        self.assertIsNone(protected_exact_security_policy_matches(
+            policy, ["scripts/ci/dependency-cooldown.test.mjs"], raw + b"x",
+            "kb.journey-dependency-cooldown-tests/v1"))
+        self.assertIsNone(protected_exact_security_policy_matches(
+            json.dumps({**json.loads(policy), "auditSnapshots": {}}),
+            ["scripts/ci/dependency-cooldown.test.mjs"], raw,
+            "kb.journey-dependency-cooldown-tests/v1"))
+        self.assertEqual(security_policy_kind(json.loads(policy)), "dependency-cooldown-tests")
+        with tempfile.TemporaryDirectory() as directory:
+            evidence_path = Path(directory) / "evidence.json"
+            valid = {"schema": "kb.journey-dependency-cooldown-evidence/v1",
+                     "candidateSha": "b" * 40, "nodeTests": "PASS", "pythonTests": "PASS"}
+            evidence_path.write_text(json.dumps(valid))
+            self.assertTrue(dependency_cooldown_evidence_matches(evidence_path, "b" * 40))
+            for field, value in (("candidateSha", "c" * 40), ("nodeTests", "FAIL"),
+                                 ("pythonTests", "MISSING")):
+                evidence_path.write_text(json.dumps({**valid, field: value}))
+                self.assertFalse(dependency_cooldown_evidence_matches(evidence_path, "b" * 40))
+            evidence_path.write_text("{}")
+            self.assertFalse(dependency_cooldown_evidence_matches(evidence_path, "b" * 40))
 
     # case: S-262.21
     def test_paired_audit_requires_exact_removals_and_rejects_new_or_worsened_findings(self):
@@ -197,6 +233,43 @@ class PullRequestDeltaTests(unittest.TestCase):
                 summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"], audits)
                 self.assertFalse(passed, summary)
                 self.assertIn("secured", summary)
+
+    # case: S-262.21
+    def test_dependency_cooldown_neutral_exception_requires_bound_test_receipt_and_four_pass_modes(self):
+        policy = {"schema": "kb.journey-dependency-cooldown-tests/v1", "journeyClaims": ["S-010.1"]}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, candidate = root / "base", root / "candidate"
+            self.write_mode(base, "a" * 40, "PASS", "PASS")
+            self.write_mode(candidate, "b" * 40, "PASS", "PASS")
+            evidence = root / "receipt.json"
+            evidence.write_text(json.dumps({"schema": "kb.journey-dependency-cooldown-evidence/v1",
+                                            "candidateSha": "b" * 40,
+                                            "nodeTests": "PASS", "pythonTests": "PASS"}))
+            with patch("pr_delta.security_policy_for_diff", return_value=policy), \
+                    patch("pr_delta.materialize_case_catalog", return_value=root), \
+                    patch("pr_delta.freeze_mode_pair_is_unchanged_pass", return_value=True):
+                summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40,
+                                           ["S-010.1"], dependency_cooldown_evidence=evidence)
+                self.assertTrue(passed, summary)
+                self.assertIn("Verified protected dependency cooldown tests", summary)
+                summary, passed = check_pr(base, candidate, "a" * 40, "c" * 40,
+                                           ["S-010.1"], dependency_cooldown_evidence=evidence)
+                self.assertFalse(passed, summary)
+                self.assertIn("missing fixed candidate test evidence", summary)
+                evidence.unlink()
+                summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40,
+                                           ["S-010.1"], dependency_cooldown_evidence=evidence)
+                self.assertFalse(passed, summary)
+                self.assertIn("missing fixed candidate test evidence", summary)
+                evidence.write_text(json.dumps({"schema": "kb.journey-dependency-cooldown-evidence/v1",
+                                                "candidateSha": "b" * 40,
+                                                "nodeTests": "PASS", "pythonTests": "PASS"}))
+                with patch("pr_delta.freeze_mode_pair_is_unchanged_pass", return_value=False):
+                    summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40,
+                                               ["S-010.1"], dependency_cooldown_evidence=evidence)
+                self.assertFalse(passed, summary)
+                self.assertIn("all four profiles", summary)
 
     # case: S-262.21
     def test_neutral_freeze_requires_identical_all_pass_evidence_and_scoreboards(self):

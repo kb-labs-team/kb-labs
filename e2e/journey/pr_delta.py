@@ -40,9 +40,13 @@ DEVKIT_COVERAGE_TASK = re.compile(r"^  test:coverage(?::go)?:\n(?:^ {4}[^\n]*\n|
 KB_RUNNER_FREEZE_POLICY = "scripts/ci/journey-kb-runner-freeze.json"
 REACT_ROUTER_SECURITY_POLICY = "scripts/ci/journey-react-router-security.json"
 CROSS_SPAWN_SECURITY_POLICY = "scripts/ci/journey-cross-spawn-security.json"
+DEPENDENCY_COOLDOWN_TESTS_POLICY = "scripts/ci/journey-dependency-cooldown-tests.json"
+POST_COOLDOWN_CROSS_SPAWN_SECURITY_POLICY = "scripts/ci/journey-cross-spawn-after-cooldown-security.json"
 EXACT_SECURITY_POLICIES = {
     REACT_ROUTER_SECURITY_POLICY: "kb.journey-router-security/v1",
     CROSS_SPAWN_SECURITY_POLICY: "kb.journey-cross-spawn-security/v1",
+    DEPENDENCY_COOLDOWN_TESTS_POLICY: "kb.journey-dependency-cooldown-tests/v1",
+    POST_COOLDOWN_CROSS_SPAWN_SECURITY_POLICY: "kb.journey-cross-spawn-security/v1",
 }
 AUDIT_SEVERITY_ORDER = {"info": 0, "low": 1, "moderate": 2, "high": 3, "critical": 4}
 
@@ -150,6 +154,21 @@ def protected_exact_security_policy_matches(policy_text: str, changed_paths: lis
         policy = json.loads(policy_text)
     except (TypeError, json.JSONDecodeError):
         return None
+    if isinstance(policy, dict) and policy.get("schema") == "kb.journey-dependency-cooldown-tests/v1":
+        if (set(policy) != {"schema", "rawDiffSha256", "paths", "journeyClaims"}
+                or (expected_schema is not None and policy.get("schema") != expected_schema)):
+            return None
+        digest, paths, claims = policy.get("rawDiffSha256"), policy.get("paths"), policy.get("journeyClaims")
+        if (not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+                or not isinstance(paths, list) or not paths
+                or any(not isinstance(path, str) or not path for path in paths)
+                or paths != sorted(set(paths)) or changed_paths != paths
+                or not isinstance(claims, list) or not claims
+                or any(not isinstance(claim, str) or not claim for claim in claims)
+                or claims != sorted(set(claims))
+                or hashlib.sha256(raw_diff).hexdigest() != digest):
+            return None
+        return policy
     if (not isinstance(policy, dict)
             or set(policy) != {"schema", "rawDiffSha256", "paths", "journeyClaims", "auditSnapshots",
                                "persistentAdvisories", "requiredAdvisories"}
@@ -234,6 +253,29 @@ def security_policy_for_diff(base_sha: str, candidate_sha: str,
         if policy is not None:
             return policy
     return None
+
+
+def security_policy_kind(policy: dict | None) -> str:
+    if policy is None:
+        return "none"
+    if policy.get("schema") == "kb.journey-dependency-cooldown-tests/v1":
+        return "dependency-cooldown-tests"
+    return "paired-audit"
+
+
+def dependency_cooldown_evidence_matches(path: Path | None, candidate_sha: str) -> bool:
+    if path is None:
+        return False
+    try:
+        evidence = read_json(path)
+    except (OSError, ValueError, TypeError):
+        return False
+    return (isinstance(evidence, dict)
+            and set(evidence) == {"schema", "candidateSha", "nodeTests", "pythonTests"}
+            and evidence.get("schema") == "kb.journey-dependency-cooldown-evidence/v1"
+            and evidence.get("candidateSha") == candidate_sha
+            and evidence.get("nodeTests") == "PASS"
+            and evidence.get("pythonTests") == "PASS")
 
 
 # Keep the old helper name for downstream test utilities while the policy set is broadened.
@@ -801,7 +843,8 @@ def freeze_mode_pair_is_unchanged_pass(mode: str, base: SelectionEvidence,
 
 
 def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, claims: list[str],
-             security_audit_dir: Path | None = None) -> tuple[str, bool]:
+             security_audit_dir: Path | None = None,
+             dependency_cooldown_evidence: Path | None = None) -> tuple[str, bool]:
     lines = ["## Journey baseline delta", "", f"- Base: `{base_sha}`", f"- Tested merge: `{candidate_sha}`",
              f"- Selected claims: {', '.join(claims)}", ""]
     improved, regressed, measured_claims = [], [], set()
@@ -863,6 +906,14 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
     if security_policy is not None:
         if sorted(claims) != security_policy["journeyClaims"]:
             regressed.append("Protected security diff selected an unexpected Journey claim set.")
+        elif security_policy_kind(security_policy) == "dependency-cooldown-tests":
+            if security_audit_dir is not None:
+                regressed.append("Dependency cooldown evidence cannot be substituted with audit output.")
+            elif not dependency_cooldown_evidence_matches(dependency_cooldown_evidence, candidate_sha):
+                regressed.append("Protected dependency cooldown diff is missing fixed candidate test evidence.")
+            else:
+                verified_protected_security = True
+                lines.append("Verified fixed dependency cooldown tests on the exact candidate SHA.")
         elif security_audit_dir is None:
             regressed.append("Protected security diff is missing paired pnpm audit evidence.")
         else:
@@ -873,6 +924,7 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
                 regressed.append("Protected security audit did not verify.")
     verified_neutral_freeze = False
     verified_neutral_security = False
+    verified_neutral_cooldown = False
     if not improved and not regressed and len(compared_modes) == len(MODES):
         if is_kb_runner_freeze_diff(base_sha, candidate_sha) or verified_protected_security:
             with tempfile.TemporaryDirectory(prefix="kb-journey-freeze-catalog-") as temp_dir:
@@ -888,19 +940,25 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
                 if is_kb_runner_freeze_diff(base_sha, candidate_sha):
                     verified_neutral_freeze = unchanged_passing_journey
                 if verified_protected_security:
-                    verified_neutral_security = unchanged_passing_journey
+                    if security_policy_kind(security_policy) == "dependency-cooldown-tests":
+                        verified_neutral_cooldown = unchanged_passing_journey
+                    else:
+                        verified_neutral_security = unchanged_passing_journey
                     if not unchanged_passing_journey:
-                        regressed.append("Protected security exception requires complete, unchanged, passing Journey evidence in all four profiles.")
+                        regressed.append("Protected exception requires complete, unchanged, passing Journey evidence in all four profiles.")
     for title, items in (("Recovered", improved), ("Regressed or unverified", regressed)):
         lines.extend([f"### {title}", *[f"- {item}" for item in (items or ["None"])], ""])
     if not improved:
         if verified_neutral_freeze:
             lines.append("Verified kb-runner freeze: complete Journey evidence is unchanged and passing.")
+        elif verified_neutral_cooldown:
+            lines.append("Verified protected dependency cooldown tests with complete, unchanged, passing Journey evidence.")
         elif verified_neutral_security:
             lines.append("Verified protected security improvement with complete Journey evidence and no regression.")
         else:
             lines.append("No demonstrated improvement.")
-    return "\n".join(lines), (bool(improved) or verified_neutral_freeze or verified_neutral_security) and not regressed
+    return "\n".join(lines), (bool(improved) or verified_neutral_freeze or verified_neutral_security
+                               or verified_neutral_cooldown) and not regressed
 
 
 def main() -> int:
@@ -916,9 +974,13 @@ def main() -> int:
     check.add_argument("candidate_sha")
     check.add_argument("claims")
     check.add_argument("--security-audit-dir", type=Path)
+    check.add_argument("--dependency-cooldown-evidence", type=Path)
     security_match = commands.add_parser("security-policy-match", aliases=["react-router-security-match"])
     security_match.add_argument("base_sha")
     security_match.add_argument("candidate_sha")
+    security_kind = commands.add_parser("security-policy-kind")
+    security_kind.add_argument("base_sha")
+    security_kind.add_argument("candidate_sha")
     args = parser.parse_args()
     if args.command == "plan":
         result = run_harness_command(
@@ -940,8 +1002,12 @@ def main() -> int:
     if args.command in {"security-policy-match", "react-router-security-match"}:
         print("true" if security_policy_for_diff(args.base_sha, args.candidate_sha) else "false")
         return 0
+    if args.command == "security-policy-kind":
+        print(security_policy_kind(security_policy_for_diff(args.base_sha, args.candidate_sha)))
+        return 0
     summary, passed = check_pr(args.base, args.candidate, args.base_sha, args.candidate_sha,
-                               requested_selection(args.claims), args.security_audit_dir)
+                               requested_selection(args.claims), args.security_audit_dir,
+                               args.dependency_cooldown_evidence)
     print_report_text(summary, flush=True)
     return 0 if passed else 1
 

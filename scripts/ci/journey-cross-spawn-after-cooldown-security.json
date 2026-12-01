@@ -1,0 +1,16 @@
+{
+  "schema": "kb.journey-cross-spawn-security/v1",
+  "rawDiffSha256": "1364a4bd5d52d963183d96a664fe6c9f0fe5c2835c5a6bab3a11a47485925f16",
+  "paths": ["pnpm-lock.yaml", "pnpm-workspace.yaml"],
+  "journeyClaims": ["PC-001.2", "S-002.1", "S-010.1"],
+  "auditSnapshots": {
+    "base": {"totalDependencies": 1952},
+    "candidate": {"totalDependencies": 1952}
+  },
+  "persistentAdvisories": [
+    {"ghsa": "GHSA-p98j-92pf-mc4p", "module": "dompurify", "severity": "low"}
+  ],
+  "requiredAdvisories": [
+    {"ghsa": "GHSA-ghv9-86vm-4v8m", "module": "cross-spawn", "severity": "critical"}
+  ]
+}
