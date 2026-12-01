@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
+import tarfile
+import tempfile
+from io import BytesIO
 from collections import defaultdict
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import NamedTuple
 
-from batch_summary import requested_selection, verify_run_commit
+from batch_summary import requested_selection, selected_owners_have_evidence, verify_run_commit
 from dispatch_registry import RUNNERS
 from invocations import print_report_text, run_harness_command
-from scoreboard import MODES, _service_message_for_comparison
+from scoreboard import (MODES, _service_message_for_comparison, build_scoreboard,
+                        render_journey_summary, render_markdown)
 
 # These smoke claims cover the corresponding installed product surfaces.
 # The Journey selector adds their executable owners and prerequisites.
@@ -32,6 +37,7 @@ NATIVE_INSTALLER_REPORT_FILES = {
 REPORT_PREFIXES = ("service-", "installer-case-", "platform-")
 DEVKIT_TASKS = re.compile(r"^tasks:\n(?:^[ #][^\n]*\n|^\n)*", re.MULTILINE)
 DEVKIT_COVERAGE_TASK = re.compile(r"^  test:coverage(?::go)?:\n(?:^ {4}[^\n]*\n|^\n)*", re.MULTILINE)
+KB_RUNNER_FREEZE_POLICY = "scripts/ci/journey-kb-runner-freeze.json"
 
 
 class Evidence(NamedTuple):
@@ -74,6 +80,61 @@ def plan_claims(paths: list[str]) -> list[str]:
 def without_devkit_coverage_tasks(config: str) -> str:
     # Strip only top-level task declarations. Build rules and coverage thresholds stay in scope.
     return DEVKIT_TASKS.sub(lambda section: DEVKIT_COVERAGE_TASK.sub("", section.group()), config)
+
+
+def protected_kb_runner_freeze_policy_matches(policy_text: str, changed_paths: list[str],
+                                             raw_diff: bytes) -> bool:
+    try:
+        policy = json.loads(policy_text)
+    except (TypeError, json.JSONDecodeError):
+        return False
+    paths = policy.get("paths") if isinstance(policy, dict) else None
+    digest = policy.get("rawDiffSha256") if isinstance(policy, dict) else None
+    if (not isinstance(policy, dict) or set(policy) != {"schema", "rawDiffSha256", "paths"}
+            or policy.get("schema") != "kb.journey-kb-runner-freeze/v1"
+            or not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+            or not isinstance(paths, list) or not paths
+            or any(not isinstance(path, str) or not path for path in paths)
+            or paths != sorted(set(paths))
+            or changed_paths != paths):
+        return False
+    return hashlib.sha256(raw_diff).hexdigest() == digest
+
+
+def is_kb_runner_freeze_diff(base_sha: str, candidate_sha: str,
+                             repo_root: Path | None = None) -> bool:
+    """Match only the raw diff fingerprint stored on the protected base."""
+    root = repo_root or Path(__file__).resolve().parents[2]
+
+    def git(*args: str):
+        return run_harness_command(["git", "-C", str(root), *args], timeout=300)
+
+    if (git("cat-file", "-e", f"{base_sha}^{{commit}}").returncode != 0
+            or git("cat-file", "-e", f"{candidate_sha}^{{commit}}").returncode != 0):
+        return False
+    first_parent = git("rev-parse", f"{candidate_sha}^1")
+    if first_parent.returncode != 0 or first_parent.stdout.strip() != base_sha:
+        return False
+    policy = git("show", f"{base_sha}:{KB_RUNNER_FREEZE_POLICY}")
+    if policy.returncode != 0:
+        return False
+    try:
+        with tempfile.TemporaryDirectory(prefix="kb-journey-freeze-diff-") as temporary:
+            names_path = Path(temporary) / "names.bin"
+            raw_diff_path = Path(temporary) / "raw-diff.bin"
+            names = git("diff", "--name-only", "--no-renames", "-z",
+                        f"--output={names_path}", base_sha, candidate_sha, "--")
+            raw_diff = git("diff", "--raw", "--no-abbrev", "--no-renames", "-z",
+                           f"--output={raw_diff_path}", base_sha, candidate_sha, "--")
+            if names.returncode != 0 or raw_diff.returncode != 0:
+                return False
+            names_bytes = names_path.read_bytes()
+            raw_diff_bytes = raw_diff_path.read_bytes()
+        changed_paths = [path.decode("utf-8") for path in names_bytes.split(b"\0") if path]
+        policy_text = policy.stdout
+    except (OSError, UnicodeDecodeError):
+        return False
+    return protected_kb_runner_freeze_policy_matches(policy_text, changed_paths, raw_diff_bytes)
 
 
 def read_json(path: Path) -> dict:
@@ -324,10 +385,192 @@ def legacy_s120_non_owner_recovered(mode: str, key: tuple[str, str], before: Sel
             and after.measured.get((step, claim)) == {Evidence(owner_report, step, "PASS", "")})
 
 
+def freeze_scoreboards(directory: Path, claims: list[str], catalog: Path) -> dict[str, dict] | None:
+    expected: dict[str, dict] = {}
+    for mode in MODES:
+        expected[f"case-scoreboard-{mode}"] = build_scoreboard(directory, catalog, [mode], claims)
+    expected["case-scoreboard"] = build_scoreboard(directory, catalog, MODES, claims)
+    try:
+        for stem, scoreboard in expected.items():
+            if read_json(directory / f"{stem}.json") != scoreboard:
+                return None
+            if (directory / f"{stem}.md").read_text(encoding="utf-8") != render_markdown(scoreboard):
+                return None
+        summary = (directory / "journey-summary.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeError, ValueError, TypeError):
+        return None
+    start = "<!-- kb-journey-scoreboard:start -->\n"
+    end = "<!-- kb-journey-scoreboard:end -->"
+    section = f"{start}{render_journey_summary(expected['case-scoreboard'])}{end}"
+    if summary.count(start) != 1 or summary.count(end) != 1 or section not in summary:
+        return None
+    if any(scoreboard.get("selection") != claims for scoreboard in expected.values()):
+        return None
+    return expected
+
+
+def materialize_case_catalog(sha: str, destination: Path, repo_root: Path | None = None) -> Path | None:
+    root = repo_root or Path(__file__).resolve().parents[2]
+    with tempfile.TemporaryDirectory(prefix="kb-journey-freeze-catalog-") as temporary:
+        archive_path = Path(temporary) / "scenarios.tar"
+        archived = run_harness_command(
+            ["git", "-C", str(root), "archive", "--format=tar",
+             f"--output={archive_path}", sha, "docs/qa/scenarios"], timeout=300)
+        if archived.returncode != 0:
+            return None
+        try:
+            archive_bytes = archive_path.read_bytes()
+        except OSError:
+            return None
+    catalog = destination / "docs/qa/scenarios"
+    try:
+        with tarfile.open(fileobj=BytesIO(archive_bytes), mode="r:") as archive:
+            for member in archive.getmembers():
+                path = Path(member.name)
+                allowed_prefix = ("docs", "qa", "scenarios")
+                if (path.is_absolute() or ".." in path.parts
+                        or path.parts != allowed_prefix[:len(path.parts)]
+                        and path.parts[:3] != allowed_prefix
+                        or not (member.isfile() or member.isdir())
+                        or (len(path.parts) < 3 and not member.isdir())):
+                    return None
+                if len(path.parts) > 3 and path.parts[:3] != allowed_prefix:
+                    return None
+                output = destination / path
+                if member.isdir():
+                    output.mkdir(parents=True, exist_ok=True)
+                    continue
+                source = archive.extractfile(member)
+                if source is None:
+                    return None
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_bytes(source.read())
+    except (OSError, tarfile.TarError):
+        return None
+    return catalog if catalog.is_dir() else None
+
+
+def selected_raw_projection(directory: Path, mode: str, plan: dict) -> tuple | None:
+    claims = set(plan.get("steps", []))
+    owners = set(plan.get("selectedClaimOwners", {}))
+    prerequisites = set(plan.get("prerequisiteSteps", []))
+    rows = []
+    try:
+        for path in sorted(directory.glob("*.json")):
+            if not path.name.startswith(REPORT_PREFIXES) or path.name.startswith("case-scoreboard"):
+                continue
+            report = read_json(path)
+            case_run = report.get("case_run", {})
+            if case_run.get("mode") != mode:
+                continue
+            claim_results = case_run.get("claims", [])
+            if not isinstance(claim_results, list):
+                return None
+            for result in claim_results:
+                if not isinstance(result, dict):
+                    return None
+                claim_id = result.get("claimId")
+                status = result.get("status")
+                if claim_id in claims:
+                    if not isinstance(claim_id, str) or not isinstance(status, str):
+                        return None
+                    rows.append(json.dumps({
+                        "report": path.name,
+                        "claimId": claim_id,
+                        "status": status,
+                        "evidence": "case_run.claims",
+                    }, sort_keys=True, separators=(",", ":")))
+            steps = report.get("steps", [])
+            if not isinstance(steps, list):
+                return None
+            for row in steps:
+                if not isinstance(row, dict):
+                    return None
+                name = row.get("name")
+                row_claims = row.get("cases", [])
+                step_id = row.get("stepId")
+                capability = row.get("capability")
+                row_mode = row.get("mode", mode)
+                if (not isinstance(row_claims, list) or any(not isinstance(claim, str) for claim in row_claims)
+                        or step_id is not None and not isinstance(step_id, str)
+                        or capability is not None and not isinstance(capability, str)
+                        or not isinstance(row_mode, str)):
+                    return None
+                selected = bool(set(row_claims) & claims) or name in owners | prerequisites
+                if not selected:
+                    continue
+                status = row.get("status")
+                if not isinstance(name, str) or not isinstance(status, str):
+                    return None
+                message = row.get("message", "")
+                if not isinstance(message, str):
+                    return None
+                rows.append(json.dumps({
+                    "report": path.name,
+                    "stepId": step_id,
+                    "name": name,
+                    "status": status,
+                    "mode": row_mode,
+                    "capability": capability,
+                    "cases": sorted(row_claims),
+                    "message": "" if status == "PASS" else _service_message_for_comparison(message),
+                }, sort_keys=True, separators=(",", ":")))
+    except (OSError, ValueError, TypeError):
+        return None
+    return tuple(sorted(rows))
+
+
+def container_lifecycle_is_complete(directory: Path) -> bool:
+    try:
+        verdict_text = (directory / "container-verdicts.txt").read_text(encoding="utf-8")
+        outcomes = read_json(directory / "container-outcomes.json")
+    except (OSError, UnicodeError, ValueError, TypeError):
+        return False
+    containers = outcomes.get("containers")
+    if not isinstance(containers, list) or not containers or not verdict_text.strip():
+        return False
+    verdicts = [container.get("verdict") for container in containers
+                if isinstance(container, dict) and isinstance(container.get("verdict"), str)
+                and container.get("verdict")]
+    if len(verdicts) != len(containers):
+        return False
+    return verdict_text == "\n".join(verdicts) + "\n"
+
+
+def freeze_mode_pair_is_unchanged_pass(mode: str, base: SelectionEvidence,
+                                       candidate: SelectionEvidence, claims: list[str],
+                                       base_catalog: Path, candidate_catalog: Path) -> bool:
+    before_raw = selected_raw_projection(base.directory, mode, base.plan)
+    after_raw = selected_raw_projection(candidate.directory, mode, candidate.plan)
+    if (base.plan != candidate.plan or base.measured != candidate.measured
+            or base.indirect != candidate.indirect):
+        return False
+    if (base.plan.get("steps") != claims or candidate.plan.get("steps") != claims
+            or before_raw is None or after_raw is None or before_raw != after_raw):
+        return False
+    if any(row.status != "PASS" for rows in base.measured.values() for row in rows):
+        return False
+    before_scoreboards = freeze_scoreboards(base.directory, claims, base_catalog)
+    after_scoreboards = freeze_scoreboards(candidate.directory, claims, candidate_catalog)
+    if before_scoreboards is None or after_scoreboards is None:
+        return False
+    if not container_lifecycle_is_complete(base.directory) or not container_lifecycle_is_complete(candidate.directory):
+        return False
+    try:
+        before_metadata = read_json(base.directory / "batch-metadata.json")
+        after_metadata = read_json(candidate.directory / "batch-metadata.json")
+    except (OSError, ValueError, TypeError):
+        return False
+    return (base.plan.get("steps") and before_metadata.get("result") == after_metadata.get("result") == "PASS"
+            and selected_owners_have_evidence(base.directory, mode)
+            and selected_owners_have_evidence(candidate.directory, mode))
+
+
 def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, claims: list[str]) -> tuple[str, bool]:
     lines = ["## Journey baseline delta", "", f"- Base: `{base_sha}`", f"- Tested merge: `{candidate_sha}`",
              f"- Selected claims: {', '.join(claims)}", ""]
     improved, regressed, measured_claims = [], [], set()
+    compared_modes: list[tuple[str, SelectionEvidence, SelectionEvidence]] = []
     workflow_child = read_json(CLAIM_MAP)["legacyWorkflowChild"]
     workflow_owner, workflow_claim = workflow_child["owner"], workflow_child["claim"]
     workflow_child_key = workflow_owner, workflow_claim
@@ -339,6 +582,7 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
         except (OSError, ValueError, KeyError, TypeError) as error:
             regressed.append(f"{mode}: {error}")
             continue
+        compared_modes.append((mode, baseline, proposed))
         measured_claims.update(claim for _, claim in before.keys() & after.keys() if claim)
         for key in sorted(before.keys() | after.keys()):
             name, claim = key
@@ -379,11 +623,27 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
     unknown = set(claims) - measured_claims
     if unknown:
         regressed.append(f"Unverified claims: {', '.join(sorted(unknown))}")
+    verified_neutral_freeze = False
+    if not improved and not regressed and len(compared_modes) == len(MODES):
+        if is_kb_runner_freeze_diff(base_sha, candidate_sha):
+            with tempfile.TemporaryDirectory(prefix="kb-journey-freeze-catalog-") as temp_dir:
+                root = Path(temp_dir)
+                base_catalog = materialize_case_catalog(base_sha, root / "base")
+                candidate_catalog = materialize_case_catalog(candidate_sha, root / "candidate")
+                verified_neutral_freeze = (
+                    base_catalog is not None and candidate_catalog is not None
+                    and all(freeze_mode_pair_is_unchanged_pass(
+                        mode, before, after, claims, base_catalog, candidate_catalog)
+                        for mode, before, after in compared_modes)
+                )
     for title, items in (("Recovered", improved), ("Regressed or unverified", regressed)):
         lines.extend([f"### {title}", *[f"- {item}" for item in (items or ["None"])], ""])
     if not improved:
-        lines.append("No demonstrated improvement.")
-    return "\n".join(lines), bool(improved) and not regressed
+        if verified_neutral_freeze:
+            lines.append("Verified kb-runner freeze: complete Journey evidence is unchanged and passing.")
+        else:
+            lines.append("No demonstrated improvement.")
+    return "\n".join(lines), (bool(improved) or verified_neutral_freeze) and not regressed
 
 
 def main() -> int:
