@@ -236,6 +236,15 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 	if err := validateTaskGraph(nodes); err != nil {
 		return RunResult{}, err
 	}
+	if len(skippedBuilds) > 0 {
+		filtered := make([]string, 0, len(skippedBuilds))
+		for _, name := range skippedBuilds {
+			if _, executed := nodes[nodeKey{pkg: name, task: "build"}]; !executed {
+				filtered = append(filtered, name)
+			}
+		}
+		skippedBuilds = filtered
+	}
 	var notAffectedTasks []TaskIdentity
 	var skippedManualTasks []TaskIdentity
 	allNodes := nodes
@@ -258,14 +267,19 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 				pkg := allPackagesByName[key.pkg]
 				def := ResolvePackageTaskDef(ws, cfg, key.task, pkg)
 				_, executesAsDependency := nodes[key]
+				requested := containsTask(opts.Tasks, key.task)
 				category, found := cfg.Workspace.FindCategory(pkg.Category)
-				alreadySkippedBuild := opts.DefaultSelection && key.task == "build" && found && !category.BuiltByDefault() && !executesAsDependency
+				alreadySkippedBuild := opts.DefaultSelection && requested && key.task == "build" && found && !category.BuiltByDefault() && !executesAsDependency
 				if alreadySkippedBuild {
 					delete(allNodes, key) // Default build skips are reported separately, outside scheduled totals.
 					continue
 				}
-				if def != nil && def.ManualOnly && !executesAsDependency {
+				if def != nil && def.ManualOnly && requested && !executesAsDependency {
 					skippedManualTasks = append(skippedManualTasks, TaskIdentity{Package: key.pkg, Task: key.task, Reason: "manual-only; run explicitly with --packages"})
+					continue
+				}
+				if !executesAsDependency {
+					delete(allNodes, key) // Prerequisites of omitted manual-only roots are not scheduled on their own.
 				}
 			}
 		}

@@ -335,6 +335,67 @@ func TestManualOnlyTaskUsedAsPrerequisiteIsCountedAsExecuted(t *testing.T) {
 	}
 }
 
+// case: S-310.10
+func TestDefaultBuildSkipIsOmittedWhenBuildRunsAsPrerequisite(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceRoot(t, root, []string{"tools/*"})
+	runner := filepath.Join(root, "tools", "runner")
+	app := filepath.Join(root, "tools", "app")
+	writePkg(t, runner, `{"name":"@fixture/runner"}`)
+	writePkg(t, app, `{"name":"@fixture/app","devDependencies":{"@fixture/runner":"workspace:*"}}`)
+	notDefault := false
+	cfg := testConfig([]config.NamedCategory{
+		{Name: "legacy", Category: config.CategoryConfig{Match: []string{"tools/runner"}, Preset: "go-binary", DefaultBuild: &notDefault}},
+		{Name: "active", Category: config.CategoryConfig{Match: []string{"tools/app"}, Preset: "go-binary"}},
+	})
+	cfg.Tasks = map[string]config.TaskConfig{"build": {
+		{Categories: []string{"legacy"}, Command: "true", ManualOnly: true},
+		{Categories: []string{"active"}, Command: "true", Deps: []string{"^build"}},
+	}}
+	ws := mustWorkspace(t, root, cfg)
+	result, err := Run(ws, cfg, RunOptions{
+		Tasks: []string{"build"}, Packages: ws.Packages, DefaultSelection: true,
+		WSRoot: root, CacheRoot: filepath.Join(root, ".kb", "devkit"), Concurrency: 1,
+	})
+	if err != nil {
+		t.Fatalf("default build: %v", err)
+	}
+	summary, err := result.Summary()
+	if err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if summary.Scheduled != 2 || summary.Passed != 2 || len(result.SkippedBuilds) != 0 {
+		t.Fatalf("run = %+v, summary = %+v; want both builds executed and no skipped build", result, summary)
+	}
+}
+
+// case: S-310.11
+func TestManualOnlyTaskDoesNotScheduleItsUnusedPrerequisite(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceRoot(t, root, []string{"packages/*"})
+	writePkg(t, filepath.Join(root, "packages", "app"), `{"name":"@fixture/app"}`)
+	cfg := testConfig([]config.NamedCategory{{Name: "app", Category: config.CategoryConfig{Match: []string{"packages/*"}, Preset: "node-lib"}}})
+	cfg.Tasks = map[string]config.TaskConfig{
+		"lint": {{Categories: []string{"app"}, Command: "true"}},
+		"type-check": {{Categories: []string{"app"}, Command: "true", ManualOnly: true, Deps: []string{"lint"}}},
+	}
+	ws := mustWorkspace(t, root, cfg)
+	result, err := Run(ws, cfg, RunOptions{
+		Tasks: []string{"type-check"}, Packages: ws.Packages, DefaultSelection: true,
+		WSRoot: root, CacheRoot: filepath.Join(root, ".kb", "devkit"), Concurrency: 1,
+	})
+	if err != nil {
+		t.Fatalf("automatic type-check: %v", err)
+	}
+	summary, err := result.Summary()
+	if err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if len(result.Results) != 0 || len(result.SkippedManualTasks) != 1 || result.SkippedManualTasks[0].Task != "type-check" || summary.Scheduled != 1 || summary.SkippedManual != 1 {
+		t.Fatalf("run = %+v, summary = %+v; want only the manual root task classified as skipped", result, summary)
+	}
+}
+
 // case: S-310.4, S-310.5, S-310.6
 func TestFrozenToolBuildIsSkippedAutomaticallyAndRunsWhenSelected(t *testing.T) {
 	root := t.TempDir()
