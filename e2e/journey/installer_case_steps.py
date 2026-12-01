@@ -3178,7 +3178,8 @@ def run_installer_fixture_steps(*, mode: str, launcher: str, platform_root: Path
 
 
 def run_doctor_root_isolation_step(*, mode: str, launcher: str, stable_index: Path,
-                                   platform_root: Path, run_command: CommandRunner) -> Journey:
+                                   platform_root: Path, run_command: CommandRunner,
+                                   marketplace_npm_url: str) -> Journey:
     """Prove the per-user launcher never controls a different platform root."""
     journey = Journey(mode, f"doctor-root-isolation-{mode}")
     root = platform_root.parent / "installer-case-fixtures" / "s025-root-isolation"
@@ -3197,7 +3198,8 @@ def run_doctor_root_isolation_step(*, mode: str, launcher: str, stable_index: Pa
                 isolated_gateway = unused_loopback_gateway_url()
                 _seed_installed_fixture(root, launcher=launcher, index=stable_index,
                                          run_command=run_command, label="isolated-root doctor fixture",
-                                         gateway_url=isolated_gateway)
+                                         gateway_url=isolated_gateway,
+                                         marketplace_npm_url=marketplace_npm_url)
                 _add_installed_manifest_requirement(root, requirement)
                 stop_installer_fixture_host(root, launcher, run_command)
                 result = run_command([launcher, "doctor", "--fix", "--platform-root", str(root), "--json"])
@@ -3242,7 +3244,8 @@ def run_doctor_root_isolation_step(*, mode: str, launcher: str, stable_index: Pa
             main_gateway_url = f"{gateway.scheme}://{gateway.netloc}"
             _seed_installed_fixture(root, launcher=launcher, index=stable_index,
                                     run_command=run_command, label="cross-root start fixture",
-                                    gateway_url=main_gateway_url)
+                                    gateway_url=main_gateway_url,
+                                    marketplace_npm_url=marketplace_npm_url)
             stop_installer_fixture_host(root, launcher, run_command)
             lifecycle = InstallerHostLifecycle(launcher, run_command)
             with lifecycle.preserve([platform_root]) as initial:

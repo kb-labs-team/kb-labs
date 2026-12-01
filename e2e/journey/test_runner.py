@@ -1120,6 +1120,7 @@ thread.join()
         mode_variant = "default" if mode == "local" else "human-secured"
         front = "agent" if mode == "local" else "human"
         fixture_calls = []
+        fixture_arguments = {}
         workflow_lint_commands = []
         host_cycle = []
         events = []
@@ -1367,6 +1368,10 @@ thread.join()
                                  lambda: None, cases=[claim])
                 return journey
 
+            def fake_doctor_root_isolation_step(**kwargs):
+                fixture_arguments["run_doctor_root_isolation_step"] = kwargs
+                return fixture_result("run_doctor_root_isolation_step")
+
             def fake_studio_browser(command, env, _report, _mode, _strict, *, cases=(), **_kwargs):
                 # Keep the runner's fresh, strict evidence check active in this test.
                 report_path = Path(env["KB_STUDIO_PLAYWRIGHT_JSON"])
@@ -1393,8 +1398,7 @@ thread.join()
                     fixture_result("run_apply_scenario_step")}),
                 ("runner.run_invalid_request_step", {"side_effect": lambda **_kwargs:
                     fixture_result("run_invalid_request_step")}),
-                ("runner.run_doctor_root_isolation_step", {"side_effect": lambda **_kwargs:
-                    fixture_result("run_doctor_root_isolation_step")}),
+                ("runner.run_doctor_root_isolation_step", {"side_effect": fake_doctor_root_isolation_step}),
                 ("runner.run_missing_project_request_steps", {"side_effect": lambda **_kwargs:
                     fixture_result("run_missing_project_request_steps")}),
                 ("runner.run_cli_auth_status", {"return_value": None}),
@@ -1418,6 +1422,7 @@ thread.join()
         payload = json.loads(service_report.read_text()) if service_report.is_file() else {}
         return code, console.getvalue(), payload, runner.CASE_JOURNEY.result().__dict__, {
             "fixture_calls": fixture_calls,
+            "fixture_arguments": fixture_arguments,
             "workflow_lint_commands": workflow_lint_commands,
             "host_cycle": host_cycle,
             "events": events,
@@ -1586,6 +1591,8 @@ thread.join()
         self.assertEqual(variant_args[0]["project_b"].resolve(),
                          Path(service["states"]["fixtures-installed"]["value"]["projectBRoot"]).resolve())
         self.assertEqual(observed["fixture_calls"], isolated_groups)
+        self.assertEqual(observed["fixture_arguments"]["run_doctor_root_isolation_step"]["marketplace_npm_url"],
+                         runner.REGISTRY)
         self.assertEqual(observed["host_cycle"], ["stop", "start", "stop", "start", "stop"])
         self.assertEqual(observed["events"], [
             "host:stop", "host:start", "host:stop", *isolated_groups, "host:start", "host:stop",

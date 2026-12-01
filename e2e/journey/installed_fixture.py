@@ -424,7 +424,8 @@ def configure_hermetic_cli_fixture(
 
 def install_fixture_root(root: Path, *, launcher: str, index: Path, run_command: Callable[..., CompletedProcess],
                          label: str, selection: tuple[str, str] | None = None,
-                         gateway_url: str | None = None) -> Path:
+                         gateway_url: str | None = None,
+                         marketplace_npm_url: str | None = None) -> Path:
     """Obtain a complete installation only through the product installer."""
     args = [launcher, "install", "--json", "--index", str(index), "--platform-root", str(root),
             "--service-profile", "default", "--scenario", "explore",
@@ -433,6 +434,8 @@ def install_fixture_root(root: Path, *, launcher: str, index: Path, run_command:
         args.extend(selection)
     if gateway_url:
         args.extend(("--gateway-url", gateway_url))
+    if marketplace_npm_url:
+        args.extend(("--marketplace-npm-url", marketplace_npm_url))
     result = run_command(args)
     if result.returncode != 0:
         raise RuntimeError(f"{label}: product install exited {result.returncode}")
