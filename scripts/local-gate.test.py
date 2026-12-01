@@ -21,7 +21,9 @@ class LocalGateExecutionTests(unittest.TestCase):
         self.bin = Path(self.temp.name) / "bin"
         self.root.mkdir()
         self.bin.mkdir()
-        (self.root / "scripts").mkdir()
+        (self.root / "scripts/ci").mkdir(parents=True)
+        for name in ("dependency-cooldown.mjs", "dependency-cooldown.json"):
+            shutil.copyfile(SOURCE_ROOT / "scripts/ci" / name, self.root / "scripts/ci" / name)
         (self.root / "scripts/local-gate.sh").write_text(GATE_SOURCE.read_text())
         package_dir = self.root / "packages/fake"
         package_dir.mkdir(parents=True)
@@ -51,6 +53,10 @@ class LocalGateExecutionTests(unittest.TestCase):
             stub = self.bin / name
             failure_check = (
                 'if [[ "$1" == install && "${FAIL_PNPM_INSTALL:-}" == "1" ]]; then exit 1; fi\n'
+                'if [[ "$1" == audit ]]; then\n'
+                '  if [[ "${FAIL_PNPM_AUDIT:-}" == "1" ]]; then echo \'{"error":"registry unavailable"}\'; exit 1; fi\n'
+                '  echo \'{"advisories":{},"metadata":{"vulnerabilities":{"info":0,"low":0,"moderate":0,"high":0,"critical":0}}}\'\n'
+                'fi\n'
                 if name == "pnpm" else
                 'if [[ "${FAIL_' + name.upper().replace('-', '_') + ':-}" == "1" ]]; then exit 1; fi\n'
             )
@@ -130,6 +136,13 @@ class LocalGateExecutionTests(unittest.TestCase):
         self.assertEqual(stages["secret scan"]["status"], "PASS")
         self.assertTrue(any(line.startswith("pnpm|install --frozen-lockfile|true") for line in calls))
         self.assertFalse(any(line.startswith("colima|") for line in calls))
+
+    # case: S-324.2
+    def test_dependency_audit_registry_error_fails_the_batch_gate(self):
+        result, report, calls = self.run_gate(FAIL_PNPM_AUDIT=1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.stages(report)["dependency audit"]["status"], "FAIL")
+        self.assertTrue(any(line.startswith("pnpm|audit --audit-level info --json|") for line in calls))
 
     def test_candidate_failure_blocks_journeys_and_skips_colima(self):
         result, report, calls = self.run_gate("--keep-going", FAIL_CANDIDATE=1)

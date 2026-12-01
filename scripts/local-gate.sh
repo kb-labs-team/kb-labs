@@ -254,7 +254,7 @@ TEMP_HOME="$(mktemp -d "${TMPDIR:-/tmp}/kb-create-local-gate.XXXXXX")"
 go_index=0
 while IFS= read -r package; do stage "${STAGE_NAMES[$((GO_STAGE_START + go_index))]}" bash -c 'cd tools/kb-create && env -u KB_PLATFORM_ROOT -u KB_HOME -u KB_NET_OFFSET HOME="$1" go test "$2"' _ "$TEMP_HOME" "$package" || exit 1; go_index=$((go_index + 1)); done <<< "$go_packages"
 fi
-stage "${STAGE_NAMES[$AUDIT_STAGE]}" pnpm audit --audit-level moderate || exit 1
+stage "${STAGE_NAMES[$AUDIT_STAGE]}" node scripts/ci/dependency-cooldown.mjs audit "$BASE_COMMIT" || exit 1
 stage "${STAGE_NAMES[$SECRET_STAGE]}" gitleaks detect --source . --config .gitleaks.toml --redact --no-banner || exit 1
 if [[ "${INSTALL_FAILED:-0}" == 1 ]]; then
   JOURNEY_CANDIDATE_READY=0
