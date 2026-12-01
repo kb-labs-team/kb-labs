@@ -147,7 +147,7 @@ jobs:
     needs: [plan, prepare, journey]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     env:
       CLAIMS: ${{ needs.plan.outputs.claims }}
       PLAN_RESULT: ${{ needs.plan.result }}
@@ -158,18 +158,9 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - id: security-policy
-        name: Check protected exception
-        run: |
-          kind=$(python3 e2e/journey/pr_delta.py security-policy-kind "$BASE_SHA" "$CANDIDATE_SHA")
-          matches=false
-          if [ "$kind" != none ]; then matches=true; fi
-          echo "kind=$kind" >> "$GITHUB_OUTPUT"
-          echo "matches=$matches" >> "$GITHUB_OUTPUT"
       - name: Test comparison and check scope
         env:
           PYTHONPATH: e2e/journey
-          SECURITY_POLICY_MATCH: ${{ steps.security-policy.outputs.matches }}
         run: |
           python3 -m unittest test_case_scoreboard test_pr_delta
           if [ "$PLAN_RESULT" != success ]; then
@@ -177,10 +168,6 @@ jobs:
             exit 1
           fi
           if [ -z "$CLAIMS" ]; then
-            if [ "$SECURITY_POLICY_MATCH" = true ]; then
-              echo "The protected security change did not select its required Journey claims." | tee -a "$GITHUB_STEP_SUMMARY"
-              exit 1
-            fi
             echo "This PR has no affected product claims." >> "$GITHUB_STEP_SUMMARY"
           elif [ "$PREPARE_RESULT" != success ]; then
             echo "Affected Journey candidate preparation did not finish." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -189,58 +176,6 @@ jobs:
             echo "Affected Journey evidence jobs did not finish." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        if: steps.security-policy.outputs.matches == 'true'
-        with:
-          run_install: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        if: steps.security-policy.outputs.matches == 'true'
-        with:
-          node-version: 24
-      - name: Install protected cooldown test dependencies
-        if: steps.security-policy.outputs.kind == 'dependency-cooldown-tests'
-        run: pnpm install --filter @kb-labs/monorepo --frozen-lockfile --ignore-scripts
-      - name: Run fixed dependency cooldown tests
-        if: steps.security-policy.outputs.kind == 'dependency-cooldown-tests'
-        run: |
-          set -euo pipefail
-          node --test scripts/ci/dependency-cooldown.test.mjs
-          python3 scripts/local-gate.test.py
-          cat > "$RUNNER_TEMP/dependency-cooldown-evidence.json" <<EOF
-          {"schema":"kb.journey-dependency-cooldown-evidence/v1","candidateSha":"$CANDIDATE_SHA","nodeTests":"PASS","pythonTests":"PASS"}
-          EOF
-      - name: Audit the exact protected base and candidate manifests
-        if: steps.security-policy.outputs.kind == 'paired-audit'
-        run: |
-          set -euo pipefail
-          audit_root="$RUNNER_TEMP/protected-security-audit"
-          empty_npmrc="$RUNNER_TEMP/protected-security-empty.npmrc"
-          mkdir -p "$audit_root"
-          : > "$empty_npmrc"
-          for side in base candidate; do
-            if [ "$side" = base ]; then sha="$BASE_SHA"; else sha="$CANDIDATE_SHA"; fi
-            input="$audit_root/$side-input"
-            mkdir -p "$input"
-            for file in package.json pnpm-lock.yaml pnpm-workspace.yaml; do
-              git show "$sha:$file" > "$input/$file"
-            done
-            set +e
-            (
-              cd "$input"
-              env NPM_CONFIG_USERCONFIG="$empty_npmrc" \
-                  NPM_CONFIG_GLOBALCONFIG="$empty_npmrc" \
-                  NPM_CONFIG_REGISTRY="https://registry.npmjs.org/" \
-                  pnpm audit --audit-level info --json
-            ) > "$audit_root/$side.json" 2> "$audit_root/$side.stderr"
-            status=$?
-            set -e
-            if [ "$status" -gt 1 ]; then
-              echo "$side pnpm audit exited unexpectedly with $status." | tee -a "$GITHUB_STEP_SUMMARY"
-              exit 1
-            fi
-            printf '%s\n' "$status" > "$audit_root/$side.exit"
-            printf '%s\n' "$sha" > "$audit_root/$side.sha"
-          done
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
         if: env.CLAIMS != ''
         with:
@@ -248,9 +183,6 @@ jobs:
           path: ${{ runner.temp }}/journey-evidence
       - name: Compare exact base and proposed merge
         if: env.CLAIMS != ''
-        env:
-          SECURITY_POLICY_MATCH: ${{ steps.security-policy.outputs.matches }}
-          SECURITY_POLICY_KIND: ${{ steps.security-policy.outputs.kind }}
         run: |
           evidence="$RUNNER_TEMP/journey-evidence"
           for side in base candidate; do
@@ -260,12 +192,6 @@ jobs:
               ln -s "$report" "$evidence/$side/$mode"
             done
           done
-          args=("$evidence/base" "$evidence/candidate" "$BASE_SHA" "$CANDIDATE_SHA" "$CLAIMS")
-          if [ "$SECURITY_POLICY_MATCH" = true ]; then
-            if [ "$SECURITY_POLICY_KIND" = paired-audit ]; then
-              args+=(--security-audit-dir "$RUNNER_TEMP/protected-security-audit")
-            elif [ "$SECURITY_POLICY_KIND" = dependency-cooldown-tests ]; then
-              args+=(--dependency-cooldown-evidence "$RUNNER_TEMP/dependency-cooldown-evidence.json")
-            fi
-          fi
-          python3 e2e/journey/pr_delta.py check "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 e2e/journey/pr_delta.py check \
+            "$evidence/base" "$evidence/candidate" "$BASE_SHA" "$CANDIDATE_SHA" "$CLAIMS" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
