@@ -298,6 +298,11 @@ class PullRequestDeltaTests(unittest.TestCase):
     # case: S-262.21
     def test_selects_bounded_product_scope_from_paths(self):
         self.assertEqual(plan_claims(["docs/plans/changes.md", "e2e/journey/test_pr_delta.py"]), [])
+        self.assertEqual(
+            plan_claims(["e2e/journey/installer_case_steps.py"]),
+            ["PC-001.10", "PC-001.2", "S-025.7", "S-025.8"],
+        )
+        self.assertEqual(plan_claims(["tools/kb-create/main.go"]), ["PC-001.10", "PC-001.2"])
         self.assertEqual(plan_claims(["e2e/journey/marketplace_steps.py", "docs/guide.md"]),
                          ["S-010.1", "S-010.8", "S-012.1"])
         self.assertIn("S-160.5", plan_claims(["e2e/journey/plugin_author_steps.py"]))
