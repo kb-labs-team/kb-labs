@@ -158,15 +158,15 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - id: router-security-policy
-        name: Check protected React Router exception
+      - id: security-policy
+        name: Check protected security exception
         run: |
-          matches=$(python3 e2e/journey/pr_delta.py react-router-security-match "$BASE_SHA" "$CANDIDATE_SHA")
+          matches=$(python3 e2e/journey/pr_delta.py security-policy-match "$BASE_SHA" "$CANDIDATE_SHA")
           echo "matches=$matches" >> "$GITHUB_OUTPUT"
       - name: Test comparison and check scope
         env:
           PYTHONPATH: e2e/journey
-          SECURITY_POLICY_MATCH: ${{ steps.router-security-policy.outputs.matches }}
+          SECURITY_POLICY_MATCH: ${{ steps.security-policy.outputs.matches }}
         run: |
           python3 -m unittest test_case_scoreboard test_pr_delta
           if [ "$PLAN_RESULT" != success ]; then
@@ -175,7 +175,7 @@ jobs:
           fi
           if [ -z "$CLAIMS" ]; then
             if [ "$SECURITY_POLICY_MATCH" = true ]; then
-              echo "The protected React Router security change did not select its required Journey claims." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "The protected security change did not select its required Journey claims." | tee -a "$GITHUB_STEP_SUMMARY"
               exit 1
             fi
             echo "This PR has no affected product claims." >> "$GITHUB_STEP_SUMMARY"
@@ -187,19 +187,19 @@ jobs:
             exit 1
           fi
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        if: steps.router-security-policy.outputs.matches == 'true'
+        if: steps.security-policy.outputs.matches == 'true'
         with:
           run_install: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        if: steps.router-security-policy.outputs.matches == 'true'
+        if: steps.security-policy.outputs.matches == 'true'
         with:
           node-version: 24
       - name: Audit the exact protected base and candidate manifests
-        if: steps.router-security-policy.outputs.matches == 'true'
+        if: steps.security-policy.outputs.matches == 'true'
         run: |
           set -euo pipefail
-          audit_root="$RUNNER_TEMP/react-router-audit"
-          empty_npmrc="$RUNNER_TEMP/react-router-empty.npmrc"
+          audit_root="$RUNNER_TEMP/protected-security-audit"
+          empty_npmrc="$RUNNER_TEMP/protected-security-empty.npmrc"
           mkdir -p "$audit_root"
           : > "$empty_npmrc"
           for side in base candidate; do
@@ -234,7 +234,7 @@ jobs:
       - name: Compare exact base and proposed merge
         if: env.CLAIMS != ''
         env:
-          SECURITY_POLICY_MATCH: ${{ steps.router-security-policy.outputs.matches }}
+          SECURITY_POLICY_MATCH: ${{ steps.security-policy.outputs.matches }}
         run: |
           evidence="$RUNNER_TEMP/journey-evidence"
           for side in base candidate; do
@@ -246,6 +246,6 @@ jobs:
           done
           args=("$evidence/base" "$evidence/candidate" "$BASE_SHA" "$CANDIDATE_SHA" "$CLAIMS")
           if [ "$SECURITY_POLICY_MATCH" = true ]; then
-            args+=(--security-audit-dir "$RUNNER_TEMP/react-router-audit")
+            args+=(--security-audit-dir "$RUNNER_TEMP/protected-security-audit")
           fi
           python3 e2e/journey/pr_delta.py check "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

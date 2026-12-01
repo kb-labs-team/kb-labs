@@ -10,7 +10,8 @@ from scoreboard import write_scoreboards
 from pr_delta import (Evidence, SelectionEvidence, check_pr, freeze_mode_pair_is_unchanged_pass,
                       container_lifecycle_is_complete, freeze_scoreboards, plan_claims,
                       compare_pnpm_audit_reports, protected_kb_runner_freeze_policy_matches,
-                      protected_react_router_security_policy_matches, selected_raw_projection,
+                      protected_exact_security_policy_matches, protected_react_router_security_policy_matches,
+                      selected_raw_projection,
                       without_devkit_coverage_tasks)
 
 
@@ -21,7 +22,8 @@ class PullRequestDeltaTests(unittest.TestCase):
             "docs/qa/scenarios/S-262-journey-batch-on-github.md",
             "e2e/journey/pr_delta.py", "e2e/journey/test_pr_delta.py",
             "scripts/ci/journey-kb-runner-freeze.json",
-            "scripts/ci/journey-react-router-security.json", ".github/workflows/journey-pr.yml",
+            "scripts/ci/journey-react-router-security.json",
+            "scripts/ci/journey-cross-spawn-security.json", ".github/workflows/journey-pr.yml",
         ]), [])
 
     # case: S-262.21
@@ -69,6 +71,31 @@ class PullRequestDeltaTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 self.assertIsNone(protected_react_router_security_policy_matches(
                     invalid, ["pnpm-lock.yaml"], raw))
+
+    # case: S-262.21
+    def test_protected_cross_spawn_policy_binds_exact_diff_and_security_claims(self):
+        raw = b":100644 100644 " + b"a" * 40 + b" " + b"b" * 40 + b" M\0pnpm-lock.yaml\0"
+        policy = json.dumps({
+            "schema": "kb.journey-cross-spawn-security/v1",
+            "rawDiffSha256": hashlib.sha256(raw).hexdigest(),
+            "paths": ["pnpm-lock.yaml"],
+            "journeyClaims": ["PC-001.2", "S-002.1", "S-010.1"],
+            "auditSnapshots": {"base": {"totalDependencies": 1}, "candidate": {"totalDependencies": 1}},
+            "persistentAdvisories": [{"ghsa": "GHSA-p98j-92pf-mc4p", "module": "dompurify",
+                                      "severity": "low"}],
+            "requiredAdvisories": [{"ghsa": "GHSA-ghv9-86vm-4v8m", "module": "cross-spawn",
+                                    "severity": "critical"}],
+        })
+        self.assertIsNotNone(protected_react_router_security_policy_matches(
+            policy, ["pnpm-lock.yaml"], raw))
+        self.assertIsNotNone(protected_exact_security_policy_matches(
+            policy, ["pnpm-lock.yaml"], raw, "kb.journey-cross-spawn-security/v1"))
+        self.assertIsNone(protected_exact_security_policy_matches(
+            policy, ["pnpm-lock.yaml"], raw, "kb.journey-router-security/v1"))
+        self.assertIsNone(protected_react_router_security_policy_matches(
+            policy, ["pnpm-lock.yaml", "pnpm-workspace.yaml"], raw))
+        self.assertIsNone(protected_react_router_security_policy_matches(
+            policy, ["pnpm-lock.yaml"], raw + b"x"))
 
     # case: S-262.21
     def test_paired_audit_requires_exact_removals_and_rejects_new_or_worsened_findings(self):
@@ -149,16 +176,16 @@ class PullRequestDeltaTests(unittest.TestCase):
             audits.mkdir()
             self.write_mode(base, "a" * 40, "PASS", "PASS")
             self.write_mode(candidate, "b" * 40, "PASS", "PASS")
-            with patch("pr_delta.react_router_security_policy_for_diff", return_value=policy), \
-                    patch("pr_delta.compare_protected_router_security_audits",
+            with patch("pr_delta.security_policy_for_diff", return_value=policy), \
+                    patch("pr_delta.compare_protected_security_audits",
                           return_value=("Verified paired pnpm audit.", True)), \
                     patch("pr_delta.materialize_case_catalog", return_value=root), \
                     patch("pr_delta.freeze_mode_pair_is_unchanged_pass", return_value=True):
                 summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"], audits)
                 self.assertTrue(passed, summary)
-                self.assertIn("Verified protected React Router security improvement", summary)
-            with patch("pr_delta.react_router_security_policy_for_diff", return_value=policy), \
-                    patch("pr_delta.compare_protected_router_security_audits",
+                self.assertIn("Verified protected security improvement", summary)
+            with patch("pr_delta.security_policy_for_diff", return_value=policy), \
+                    patch("pr_delta.compare_protected_security_audits",
                           return_value=("Verified paired pnpm audit.", True)), \
                     patch("pr_delta.materialize_case_catalog", return_value=root), \
                     patch("pr_delta.freeze_mode_pair_is_unchanged_pass", return_value=False):

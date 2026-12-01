@@ -39,6 +39,11 @@ DEVKIT_TASKS = re.compile(r"^tasks:\n(?:^[ #][^\n]*\n|^\n)*", re.MULTILINE)
 DEVKIT_COVERAGE_TASK = re.compile(r"^  test:coverage(?::go)?:\n(?:^ {4}[^\n]*\n|^\n)*", re.MULTILINE)
 KB_RUNNER_FREEZE_POLICY = "scripts/ci/journey-kb-runner-freeze.json"
 REACT_ROUTER_SECURITY_POLICY = "scripts/ci/journey-react-router-security.json"
+CROSS_SPAWN_SECURITY_POLICY = "scripts/ci/journey-cross-spawn-security.json"
+EXACT_SECURITY_POLICIES = {
+    REACT_ROUTER_SECURITY_POLICY: "kb.journey-router-security/v1",
+    CROSS_SPAWN_SECURITY_POLICY: "kb.journey-cross-spawn-security/v1",
+}
 AUDIT_SEVERITY_ORDER = {"info": 0, "low": 1, "moderate": 2, "high": 3, "critical": 4}
 
 
@@ -139,8 +144,8 @@ def is_kb_runner_freeze_diff(base_sha: str, candidate_sha: str,
     return protected_kb_runner_freeze_policy_matches(policy_text, changed_paths, raw_diff_bytes)
 
 
-def protected_react_router_security_policy_matches(policy_text: str, changed_paths: list[str],
-                                                   raw_diff: bytes) -> dict | None:
+def protected_exact_security_policy_matches(policy_text: str, changed_paths: list[str],
+                                            raw_diff: bytes, expected_schema: str | None = None) -> dict | None:
     try:
         policy = json.loads(policy_text)
     except (TypeError, json.JSONDecodeError):
@@ -148,7 +153,11 @@ def protected_react_router_security_policy_matches(policy_text: str, changed_pat
     if (not isinstance(policy, dict)
             or set(policy) != {"schema", "rawDiffSha256", "paths", "journeyClaims", "auditSnapshots",
                                "persistentAdvisories", "requiredAdvisories"}
-            or policy.get("schema") != "kb.journey-router-security/v1"):
+            or policy.get("schema") not in {
+                "kb.journey-router-security/v1",
+                "kb.journey-cross-spawn-security/v1",
+            }
+            or (expected_schema is not None and policy.get("schema") != expected_schema)):
         return None
     digest, paths = policy.get("rawDiffSha256"), policy.get("paths")
     claims, advisories = policy.get("journeyClaims"), policy.get("requiredAdvisories")
@@ -188,9 +197,9 @@ def protected_react_router_security_policy_matches(policy_text: str, changed_pat
     return policy
 
 
-def react_router_security_policy_for_diff(base_sha: str, candidate_sha: str,
-                                         repo_root: Path | None = None) -> dict | None:
-    """Load the exact React Router exception only from the protected base SHA."""
+def security_policy_for_diff(base_sha: str, candidate_sha: str,
+                             repo_root: Path | None = None) -> dict | None:
+    """Load a narrowly enumerated exact security exception only from the protected base SHA."""
     root = repo_root or Path(__file__).resolve().parents[2]
 
     def git(*args: str):
@@ -201,9 +210,6 @@ def react_router_security_policy_for_diff(base_sha: str, candidate_sha: str,
         return None
     first_parent = git("rev-parse", f"{candidate_sha}^1")
     if first_parent.returncode != 0 or first_parent.stdout.strip() != base_sha:
-        return None
-    protected_policy = git("show", f"{base_sha}:{REACT_ROUTER_SECURITY_POLICY}")
-    if protected_policy.returncode != 0:
         return None
     try:
         with tempfile.TemporaryDirectory(prefix="kb-journey-router-diff-") as temporary:
@@ -219,8 +225,20 @@ def react_router_security_policy_for_diff(base_sha: str, candidate_sha: str,
             raw_diff_bytes = raw_diff_path.read_bytes()
     except (OSError, UnicodeDecodeError):
         return None
-    return protected_react_router_security_policy_matches(
-        protected_policy.stdout, changed_paths, raw_diff_bytes)
+    for policy_path, expected_schema in EXACT_SECURITY_POLICIES.items():
+        protected_policy = git("show", f"{base_sha}:{policy_path}")
+        if protected_policy.returncode != 0:
+            continue
+        policy = protected_exact_security_policy_matches(
+            protected_policy.stdout, changed_paths, raw_diff_bytes, expected_schema)
+        if policy is not None:
+            return policy
+    return None
+
+
+# Keep the old helper name for downstream test utilities while the policy set is broadened.
+react_router_security_policy_for_diff = security_policy_for_diff
+protected_react_router_security_policy_matches = protected_exact_security_policy_matches
 
 
 def normalized_pnpm_audit(report_text: str, exit_code: int) -> tuple[dict, dict] | None:
@@ -332,8 +350,8 @@ def compare_pnpm_audit_reports(base_text: str, candidate_text: str, base_exit: i
             f"{sum(after_counts['vulnerabilities'].values())})."), True
 
 
-def compare_protected_router_security_audits(directory: Path, base_sha: str,
-                                             candidate_sha: str, policy: dict) -> tuple[str, bool]:
+def compare_protected_security_audits(directory: Path, base_sha: str,
+                                      candidate_sha: str, policy: dict) -> tuple[str, bool]:
     reports, statuses = [], []
     for side, expected_sha in (("base", base_sha), ("candidate", candidate_sha)):
         try:
@@ -348,6 +366,9 @@ def compare_protected_router_security_audits(directory: Path, base_sha: str,
         reports.append(report)
         statuses.append(status)
     return compare_pnpm_audit_reports(reports[0], reports[1], statuses[0], statuses[1], policy)
+
+
+compare_protected_router_security_audits = compare_protected_security_audits
 
 
 def read_json(path: Path) -> dict:
@@ -837,23 +858,23 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
     unknown = set(claims) - measured_claims
     if unknown:
         regressed.append(f"Unverified claims: {', '.join(sorted(unknown))}")
-    verified_router_security = False
-    router_policy = react_router_security_policy_for_diff(base_sha, candidate_sha)
-    if router_policy is not None:
-        if sorted(claims) != router_policy["journeyClaims"]:
-            regressed.append("Protected React Router security diff selected an unexpected Journey claim set.")
+    verified_protected_security = False
+    security_policy = security_policy_for_diff(base_sha, candidate_sha)
+    if security_policy is not None:
+        if sorted(claims) != security_policy["journeyClaims"]:
+            regressed.append("Protected security diff selected an unexpected Journey claim set.")
         elif security_audit_dir is None:
-            regressed.append("Protected React Router security diff is missing paired pnpm audit evidence.")
+            regressed.append("Protected security diff is missing paired pnpm audit evidence.")
         else:
-            security_report, verified_router_security = compare_protected_router_security_audits(
-                security_audit_dir, base_sha, candidate_sha, router_policy)
+            security_report, verified_protected_security = compare_protected_security_audits(
+                security_audit_dir, base_sha, candidate_sha, security_policy)
             lines.append(security_report)
-            if not verified_router_security:
-                regressed.append("Protected React Router security audit did not verify.")
+            if not verified_protected_security:
+                regressed.append("Protected security audit did not verify.")
     verified_neutral_freeze = False
     verified_neutral_security = False
     if not improved and not regressed and len(compared_modes) == len(MODES):
-        if is_kb_runner_freeze_diff(base_sha, candidate_sha) or verified_router_security:
+        if is_kb_runner_freeze_diff(base_sha, candidate_sha) or verified_protected_security:
             with tempfile.TemporaryDirectory(prefix="kb-journey-freeze-catalog-") as temp_dir:
                 root = Path(temp_dir)
                 base_catalog = materialize_case_catalog(base_sha, root / "base")
@@ -866,17 +887,17 @@ def check_pr(base: Path, candidate: Path, base_sha: str, candidate_sha: str, cla
                 )
                 if is_kb_runner_freeze_diff(base_sha, candidate_sha):
                     verified_neutral_freeze = unchanged_passing_journey
-                if verified_router_security:
+                if verified_protected_security:
                     verified_neutral_security = unchanged_passing_journey
                     if not unchanged_passing_journey:
-                        regressed.append("Protected React Router exception requires complete, unchanged, passing Journey evidence in all four profiles.")
+                        regressed.append("Protected security exception requires complete, unchanged, passing Journey evidence in all four profiles.")
     for title, items in (("Recovered", improved), ("Regressed or unverified", regressed)):
         lines.extend([f"### {title}", *[f"- {item}" for item in (items or ["None"])], ""])
     if not improved:
         if verified_neutral_freeze:
             lines.append("Verified kb-runner freeze: complete Journey evidence is unchanged and passing.")
         elif verified_neutral_security:
-            lines.append("Verified protected React Router security improvement with complete Journey evidence and no regression.")
+            lines.append("Verified protected security improvement with complete Journey evidence and no regression.")
         else:
             lines.append("No demonstrated improvement.")
     return "\n".join(lines), (bool(improved) or verified_neutral_freeze or verified_neutral_security) and not regressed
@@ -895,7 +916,7 @@ def main() -> int:
     check.add_argument("candidate_sha")
     check.add_argument("claims")
     check.add_argument("--security-audit-dir", type=Path)
-    security_match = commands.add_parser("react-router-security-match")
+    security_match = commands.add_parser("security-policy-match", aliases=["react-router-security-match"])
     security_match.add_argument("base_sha")
     security_match.add_argument("candidate_sha")
     args = parser.parse_args()
@@ -916,8 +937,8 @@ def main() -> int:
                 paths.remove("devkit.yaml")
         print(",".join(plan_claims(paths)))
         return 0
-    if args.command == "react-router-security-match":
-        print("true" if react_router_security_policy_for_diff(args.base_sha, args.candidate_sha) else "false")
+    if args.command in {"security-policy-match", "react-router-security-match"}:
+        print("true" if security_policy_for_diff(args.base_sha, args.candidate_sha) else "false")
         return 0
     summary, passed = check_pr(args.base, args.candidate, args.base_sha, args.candidate_sha,
                                requested_selection(args.claims), args.security_audit_dir)
