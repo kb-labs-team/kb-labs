@@ -56,7 +56,6 @@ test('new or more severe exposures, invalid fixes and missing publication eviden
 });
 
 // case: S-324.1
-// case: S-324.2
 test('the local audit compares a separate snapshot from the resolved Git base and cleans it up', async () => {
   const base = 'a'.repeat(40);
   const inputs = ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml'];
