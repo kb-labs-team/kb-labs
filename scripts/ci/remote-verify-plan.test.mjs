@@ -48,6 +48,11 @@ test('candidate preserves its build package set and shards only packages with te
         'kb-labs-web',
         'github.com/kb-labs/kb-runner',
       ],
+      buildPackages: [
+        '@kb-labs/core-platform', '@kb-labs/commit', '@kb-labs/e2e-plugins',
+        '@kb-labs/e2e-shared', '@kb-labs/e2e-platform', '@kb-labs/e2e-llm-deterministic',
+        'kb-create', 'kb-labs-web',
+      ],
       unitTestPackages: [
         '@kb-labs/core-platform', '@kb-labs/commit', '@kb-labs/e2e-shared',
         '@kb-labs/e2e-platform', '@kb-labs/e2e-llm-deterministic', 'kb-create',
@@ -60,6 +65,7 @@ test('candidate preserves its build package set and shards only packages with te
   }), 'candidate');
 
   assert.deepEqual(selection.packages, ['@kb-labs/core-platform', '@kb-labs/commit', '@kb-labs/e2e-plugins', '@kb-labs/e2e-shared', '@kb-labs/e2e-platform', '@kb-labs/e2e-llm-deterministic', 'kb-create', 'kb-labs-web', 'github.com/kb-labs/kb-runner']);
+  assert.deepEqual(selection.buildPackages, ['@kb-labs/core-platform', '@kb-labs/commit', '@kb-labs/e2e-plugins', '@kb-labs/e2e-shared', '@kb-labs/e2e-platform', '@kb-labs/e2e-llm-deterministic', 'kb-create', 'kb-labs-web']);
   assert.deepEqual(selection.unitTestPackages, ['@kb-labs/core-platform', '@kb-labs/commit', '@kb-labs/e2e-shared', '@kb-labs/e2e-platform', '@kb-labs/e2e-llm-deterministic', 'kb-create']);
   assert.deepEqual(selection.internalToolPackages, []);
   assert.deepEqual(selection.skippedManualTasks, [{ package: 'github.com/kb-labs/kb-runner', task: 'test', reason: 'manual-only; run explicitly with --packages' }]);
@@ -76,6 +82,7 @@ test('candidate preserves its build package set and shards only packages with te
 test('unit-test shards include only affected packages with a registered test task', () => {
   const selection = {
     packages: ['@kb-labs/core-state-daemon', '@kb-labs/e2e-services'],
+    buildPackages: ['@kb-labs/core-state-daemon', '@kb-labs/e2e-services'],
     unitTestPackages: ['@kb-labs/core-state-daemon'],
     internalToolPackages: [],
   };
@@ -92,6 +99,7 @@ test('affected selection requires a valid subset of packages that own test tasks
     ok: true,
     data: {
       packages: ['@kb-labs/core-state-daemon', '@kb-labs/e2e-services'],
+      buildPackages: ['@kb-labs/core-state-daemon', '@kb-labs/e2e-services'],
       unitTestPackages: ['@kb-labs/core-state-daemon'],
       internalToolPackages: [],
       changedPathCount: 1,
@@ -115,6 +123,7 @@ test('stream plan gates an internal-tool change in its ordinary package test sha
     ok: true,
     data: {
       packages: ['github.com/kb-labs/kb-runner'],
+      buildPackages: [],
       unitTestPackages: ['github.com/kb-labs/kb-runner'],
       internalToolPackages: ['github.com/kb-labs/kb-runner'],
       changedPathCount: 1,
@@ -124,6 +133,7 @@ test('stream plan gates an internal-tool change in its ordinary package test sha
   const matrix = createTestMatrix(selection, profile.independentTestStages.stream, profile.buildDependentTestStages.stream, profile.packageTestStage, profile.maxParallel);
 
   assert.deepEqual(selection.packages, ['github.com/kb-labs/kb-runner']);
+  assert.deepEqual(selection.buildPackages, []);
   assert.deepEqual(matrix.dependent.include, [{ stage: profile.packageTestStage, shard: 1, packages: ['github.com/kb-labs/kb-runner'] }]);
   assert.deepEqual(matrix.internalTool.include, []);
 });
@@ -166,10 +176,10 @@ test('rejects unsuccessful or malformed affected-package output instead of widen
 
 // case: S-262.7
 test('rejects zero packages for a non-empty stream diff and for every candidate selection', () => {
-  const emptyChangedStream = JSON.stringify({ ok: true, data: { packages: [], unitTestPackages: [], internalToolPackages: [], changedPathCount: 0 } });
-  assert.deepEqual(parseAffectedSelection(emptyChangedStream, 'stream'), { packages: [], unitTestPackages: [], internalToolPackages: [], skippedManualTasks: [], changedPathCount: 0, selectionReason: '' });
+  const emptyChangedStream = JSON.stringify({ ok: true, data: { packages: [], buildPackages: [], unitTestPackages: [], internalToolPackages: [], changedPathCount: 0 } });
+  assert.deepEqual(parseAffectedSelection(emptyChangedStream, 'stream'), { packages: [], buildPackages: [], unitTestPackages: [], internalToolPackages: [], skippedManualTasks: [], changedPathCount: 0, selectionReason: '' });
   assert.throws(
-    () => parseAffectedSelection(JSON.stringify({ ok: true, data: { packages: [], unitTestPackages: [], internalToolPackages: [], changedPathCount: 3 } }), 'stream'),
+    () => parseAffectedSelection(JSON.stringify({ ok: true, data: { packages: [], buildPackages: [], unitTestPackages: [], internalToolPackages: [], changedPathCount: 3 } }), 'stream'),
     /KB_REMOTE_EMPTY_SELECTION/,
   );
   assert.throws(
@@ -184,6 +194,7 @@ test('carries the kb-devkit full-selection reason into prepare plan evidence', (
     ok: true,
     data: {
       packages: ['@kb-labs/core', '@kb-labs/cli'],
+      buildPackages: ['@kb-labs/core', '@kb-labs/cli'],
       unitTestPackages: ['@kb-labs/core', '@kb-labs/cli'],
       internalToolPackages: [],
       changedPathCount: 2,
@@ -192,10 +203,39 @@ test('carries the kb-devkit full-selection reason into prepare plan evidence', (
   });
   assert.deepEqual(parseAffectedSelection(selection, 'stream'), {
     packages: ['@kb-labs/core', '@kb-labs/cli'],
+    buildPackages: ['@kb-labs/core', '@kb-labs/cli'],
     unitTestPackages: ['@kb-labs/core', '@kb-labs/cli'],
     internalToolPackages: [],
     skippedManualTasks: [],
     changedPathCount: 2,
     selectionReason: 'full: unowned path tsconfig.base.json',
   });
+});
+
+// case: S-310.7
+test('stream and candidate remote plans keep manual-only runner builds out while retaining other eligible packages', () => {
+  const output = JSON.stringify({ ok: true, data: {
+    packages: ['github.com/kb-labs/kb-runner', '@fixture/core', '@fixture/internal-tool'],
+    buildPackages: ['@fixture/core', '@fixture/internal-tool'],
+    unitTestPackages: ['@fixture/core', '@fixture/internal-tool'],
+    internalToolPackages: ['@fixture/internal-tool'],
+    skippedManualTasks: [
+      { package: 'github.com/kb-labs/kb-runner', task: 'build', reason: 'manual-only; run explicitly with --packages' },
+      { package: 'github.com/kb-labs/kb-runner', task: 'test', reason: 'manual-only; run explicitly with --packages' },
+    ],
+    changedPathCount: 1,
+    selectionReason: 'affected runner source',
+  } });
+
+  const stream = parseAffectedSelection(output, 'stream');
+  assert.deepEqual(stream.buildPackages, ['@fixture/core', '@fixture/internal-tool']);
+  const streamMatrix = createTestMatrix(stream, [], [], profile.packageTestStage, profile.maxParallel);
+  assert.deepEqual(streamMatrix.internalTool.include, []);
+
+  const candidate = parseAffectedSelection(output, 'candidate');
+  assert.deepEqual(candidate.buildPackages, ['@fixture/core']);
+  assert.deepEqual(candidate.unitTestPackages, ['@fixture/core']);
+  assert.deepEqual(candidate.internalToolPackages, ['@fixture/internal-tool']);
+  const candidateMatrix = createTestMatrix(candidate, [], [], profile.packageTestStage, profile.maxParallel);
+  assert.deepEqual(candidateMatrix.internalTool.include, [{ stage: 'internal-tool-tests', shard: 1, packages: ['@fixture/internal-tool'] }]);
 });

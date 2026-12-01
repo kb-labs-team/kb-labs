@@ -220,7 +220,7 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 		seed = func(pkg workspace.Package, task string) bool { return task == "build" && skipped[pkg.Name] }
 	}
 	baseSeed := seed
-	if opts.Affected {
+	if opts.Affected || opts.DefaultSelection {
 		seed = func(pkg workspace.Package, task string) bool {
 			if baseSeed != nil && baseSeed(pkg, task) {
 				return true
@@ -239,8 +239,12 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 	var notAffectedTasks []TaskIdentity
 	var skippedManualTasks []TaskIdentity
 	allNodes := nodes
-	if opts.Affected {
-		allNodes, err = buildDAG(ws.Packages, opts.Tasks, cfg, ws)
+	if opts.Affected || opts.DefaultSelection {
+		accountedPackages := pkgs
+		if opts.Affected {
+			accountedPackages = ws.Packages
+		}
+		allNodes, err = buildDAG(accountedPackages, opts.Tasks, cfg, ws)
 		if err != nil {
 			return RunResult{}, err
 		}
@@ -253,6 +257,12 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 			} else {
 				pkg := allPackagesByName[key.pkg]
 				def := ResolvePackageTaskDef(ws, cfg, key.task, pkg)
+				category, found := cfg.Workspace.FindCategory(pkg.Category)
+				alreadySkippedBuild := opts.DefaultSelection && key.task == "build" && found && !category.BuiltByDefault()
+				if alreadySkippedBuild {
+					delete(allNodes, key) // Default build skips are reported separately, outside scheduled totals.
+					continue
+				}
 				if def != nil && def.ManualOnly {
 					skippedManualTasks = append(skippedManualTasks, TaskIdentity{Package: key.pkg, Task: key.task, Reason: "manual-only; run explicitly with --packages"})
 				}

@@ -178,6 +178,7 @@ workspace:
       language: go
       preset: go-binary
       releaseLane: internal-tool
+      defaultBuild: false
 
     go-binary:
       match:
@@ -630,6 +631,22 @@ tasks:
       deps:
         - "^build"
 
+    # Frozen legacy runner remains available only by explicit package selection.
+    - categories: [internal-tool]
+      packages: [github.com/kb-labs/kb-runner]
+      command: make build
+      manualOnly: true
+      inputs:
+        - "**/*.go"
+        - "go.mod"
+        - "go.sum"
+        - "Makefile"
+      outputs:
+        - "kb-runner"
+      deps:
+        - "^build"
+      cache: false
+
     - categories: [go-binary, internal-tool]
       command: make build
       inputs:
@@ -683,6 +700,15 @@ tasks:
         - "tsconfig*.json"
         - "eslint.config.*"
         - ".eslintrc*"
+      outputs: []
+
+    - categories: [internal-tool]
+      packages: [github.com/kb-labs/kb-runner]
+      command: go vet ./...
+      manualOnly: true
+      inputs:
+        - "**/*.go"
+        - "go.mod"
       outputs: []
 
     - categories: [go-binary, internal-tool]
@@ -822,6 +848,16 @@ tasks:
         - "build"
 
   test:coverage:go:
+    - categories: [internal-tool]
+      packages: [github.com/kb-labs/kb-runner]
+      command: go test -short -coverprofile=coverage.out -covermode=atomic ./...
+      manualOnly: true
+      inputs:
+        - "**/*.go"
+        - "go.mod"
+      outputs:
+        - "coverage.out"
+
     - categories: [go-binary, internal-tool]
       command: go test -short -coverprofile=coverage.out -covermode=atomic ./...
       inputs:
@@ -1145,7 +1181,7 @@ custom_checks:
   - name: tool-binaries-fresh
     run: node scripts/checks/check-tool-binaries.mjs
     on: [check]
-    categories: [go-binary, internal-tool]
+    categories: [go-binary]
 
   # .kb/marketplace.lock hygiene — catches drift (a package dir was deleted
   # or moved but its lock entry wasn't) and corruption (malformed id/path

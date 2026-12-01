@@ -21,6 +21,7 @@ export function parseAffectedPackages(output) {
 export function parseAffectedSelection(output, profileName) {
   const packages = parseAffectedPackages(output);
   const envelope = JSON.parse(output);
+  const buildPackages = envelope?.data?.buildPackages;
   const unitTestPackages = envelope?.data?.unitTestPackages;
   const internalToolPackages = envelope?.data?.internalToolPackages;
   const skippedManualTasks = envelope?.data?.skippedManualTasks ?? [];
@@ -31,6 +32,9 @@ export function parseAffectedSelection(output, profileName) {
   }
   if (!Array.isArray(unitTestPackages) || unitTestPackages.some((name) => typeof name !== 'string' || !name) || new Set(unitTestPackages).size !== unitTestPackages.length || unitTestPackages.some((name) => !packages.includes(name))) {
     throw new Error(`kb-devkit affected selection returned an invalid test task package list. Rerun the prepare selector: ${selectionCommand}.`);
+  }
+  if (!Array.isArray(buildPackages) || buildPackages.some((name) => typeof name !== 'string' || !name) || new Set(buildPackages).size !== buildPackages.length || buildPackages.some((name) => !packages.includes(name))) {
+    throw new Error(`kb-devkit affected selection returned an invalid build task package list. Rerun the prepare selector: ${selectionCommand}.`);
   }
   if (!Array.isArray(skippedManualTasks) || skippedManualTasks.some((task) => !task || typeof task.package !== 'string' || !task.package || typeof task.task !== 'string' || !task.task || typeof task.reason !== 'string' || !task.reason || !packages.includes(task.package))) {
     throw new Error(`kb-devkit affected selection returned an invalid skipped-manual task report. Rerun the prepare selector: ${selectionCommand}.`);
@@ -46,6 +50,7 @@ export function parseAffectedSelection(output, profileName) {
   const internalSet = new Set(internalToolPackages);
   return {
     packages: profileName === 'candidate' ? packages.filter((name) => !internalSet.has(name)) : packages,
+    buildPackages: profileName === 'candidate' ? buildPackages.filter((name) => !internalSet.has(name)) : buildPackages,
     unitTestPackages: profileName === 'candidate' ? unitTestPackages.filter((name) => !internalSet.has(name)) : unitTestPackages,
     internalToolPackages: profileName === 'candidate' ? internalToolPackages : [],
     skippedManualTasks,
@@ -92,7 +97,7 @@ export function createTestMatrix(packagesOrSelection, independentStages, buildDe
 function main() {
   const [profileName, affectedPath, planPath, outputPath] = process.argv.slice(2);
   if (!profileName || !affectedPath || !planPath || !outputPath) throw new Error('Usage: node scripts/ci/remote-verify-plan.mjs <stream|candidate> <affected-json> <plan-json> <github-output>');
-  const { packages, unitTestPackages, internalToolPackages, skippedManualTasks, changedPathCount, selectionReason } = parseAffectedSelection(readFileSync(affectedPath, 'utf8'), profileName);
+  const { packages, buildPackages, unitTestPackages, internalToolPackages, skippedManualTasks, changedPathCount, selectionReason } = parseAffectedSelection(readFileSync(affectedPath, 'utf8'), profileName);
   const profile = JSON.parse(readFileSync(new URL('./verification-profile.json', import.meta.url), 'utf8'));
   const independentStages = profile.independentTestStages[profileName];
   const buildDependentStages = profile.buildDependentTestStages[profileName];
@@ -100,7 +105,7 @@ function main() {
   const matrix = createTestMatrix({ packages, unitTestPackages, internalToolPackages }, independentStages, buildDependentStages, profile.packageTestStage, profile.maxParallel);
   writeFileSync(planPath, `${JSON.stringify(matrix)}\n`);
   const selection = JSON.parse(readFileSync(affectedPath, 'utf8')).data;
-  appendFileSync(outputPath, `test_matrix=${JSON.stringify({ include: matrix.include })}\nindependent_matrix=${JSON.stringify(matrix.independent)}\nbuild_dependent_matrix=${JSON.stringify(matrix.dependent)}\ninternal_tool_matrix=${JSON.stringify(matrix.internalTool)}\ninternal_tool_packages=${internalToolPackages.join(',')}\nskipped_manual_tasks=${JSON.stringify(skippedManualTasks)}\nbuild_stage=${profile.buildStage}\npackages=${packages.join(',')}\nselected_packages=${JSON.stringify(packages)}\nselected_package_count=${packages.length}\nunit_test_packages=${unitTestPackages.join(',')}\nunit_test_package_count=${unitTestPackages.length}\nselection_mode=${selection.mode ?? 'full'}\nselection_base_sha=${selection.baseSha ?? ''}\nselection_reason=${selectionReason}\nmax_parallel=${profile.maxParallel}\nshard_timeout_minutes=${profile.shardTimeoutMinutes}\n`);
+  appendFileSync(outputPath, `test_matrix=${JSON.stringify({ include: matrix.include })}\nindependent_matrix=${JSON.stringify(matrix.independent)}\nbuild_dependent_matrix=${JSON.stringify(matrix.dependent)}\ninternal_tool_matrix=${JSON.stringify(matrix.internalTool)}\ninternal_tool_packages=${internalToolPackages.join(',')}\nskipped_manual_tasks=${JSON.stringify(skippedManualTasks)}\nbuild_stage=${profile.buildStage}\npackages=${packages.join(',')}\nselected_packages=${JSON.stringify(packages)}\nselected_package_count=${packages.length}\nbuild_packages=${buildPackages.join(',')}\nbuild_package_count=${buildPackages.length}\nunit_test_packages=${unitTestPackages.join(',')}\nunit_test_package_count=${unitTestPackages.length}\nselection_mode=${selection.mode ?? 'full'}\nselection_base_sha=${selection.baseSha ?? ''}\nselection_reason=${selectionReason}\nmax_parallel=${profile.maxParallel}\nshard_timeout_minutes=${profile.shardTimeoutMinutes}\n`);
   process.stdout.write(`Planned ${matrix.include.length} test shard(s) from ${unitTestPackages.length} packages with a registered test task; ${skippedManualTasks.length} manual-only task(s) reported skipped.\n`);
 }
 

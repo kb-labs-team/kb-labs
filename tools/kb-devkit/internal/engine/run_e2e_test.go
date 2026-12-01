@@ -233,8 +233,8 @@ func TestAffectedSelectionAndTaskKeysShareTrackedFileOwnership(t *testing.T) {
 	}
 }
 
-// case: S-310.2, S-310.3
-func TestManualOnlyTaskIsSkippedOnlyForAffectedRuns(t *testing.T) {
+// case: S-310.2, S-310.3, S-310.9
+func TestManualOnlyTaskIsSkippedForAutomaticRuns(t *testing.T) {
 	root := t.TempDir()
 	writeWorkspaceRoot(t, root, []string{"tools/*"})
 	writePkg(t, filepath.Join(root, "tools", "runner"), `{"name":"github.com/kb-labs/kb-runner"}`)
@@ -276,6 +276,15 @@ func TestManualOnlyTaskIsSkippedOnlyForAffectedRuns(t *testing.T) {
 	if affectedSummary.SkippedManual != 1 || affectedSummary.Passed != 1 || affectedSummary.Failed != 0 {
 		t.Fatalf("affected summary = %+v, want one active pass and one manual skip", affectedSummary)
 	}
+	ordinary := common
+	ordinary.DefaultSelection = true
+	ordinaryResult, err := Run(ws, cfg, ordinary)
+	if err != nil {
+		t.Fatalf("ordinary run: %v", err)
+	}
+	if len(ordinaryResult.Results) != 1 || ordinaryResult.Results[0].Package != "github.com/kb-labs/kb-active-tool" || len(ordinaryResult.SkippedManualTasks) != 1 || ordinaryResult.SkippedManualTasks[0].Package != runner.Name {
+		t.Fatalf("ordinary results = %+v, want active tool and visible manual-only skip", ordinaryResult)
+	}
 
 	explicit := common
 	explicit.Packages = []workspace.Package{runner}
@@ -285,6 +294,48 @@ func TestManualOnlyTaskIsSkippedOnlyForAffectedRuns(t *testing.T) {
 	}
 	if len(explicitResult.Results) != 1 || !explicitResult.Results[0].OK {
 		t.Fatalf("explicit results = %+v, want executed passing task", explicitResult.Results)
+	}
+}
+
+// case: S-310.4, S-310.5, S-310.6
+func TestFrozenToolBuildIsSkippedAutomaticallyAndRunsWhenSelected(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceRoot(t, root, []string{"tools/*"})
+	writePkg(t, filepath.Join(root, "tools", "runner"), `{"name":"github.com/kb-labs/kb-runner"}`)
+	writeEngineFile(t, filepath.Join(root, "tools", "runner", "go.mod"), "module github.com/kb-labs/kb-runner\n\ngo 1.22\n")
+	writePkg(t, filepath.Join(root, "tools", "active"), `{"name":"github.com/kb-labs/kb-active-tool"}`)
+	writeEngineFile(t, filepath.Join(root, "tools", "active", "go.mod"), "module github.com/kb-labs/kb-active-tool\n\ngo 1.22\n")
+	notDefault := false
+	cfg := testConfig([]config.NamedCategory{
+		{Name: "legacy", Category: config.CategoryConfig{Match: []string{"tools/runner"}, Preset: "go-binary", DefaultBuild: &notDefault}},
+		{Name: "active", Category: config.CategoryConfig{Match: []string{"tools/active"}, Preset: "go-binary"}},
+	})
+	cfg.Tasks = map[string]config.TaskConfig{"build": {
+		{Categories: []string{"legacy"}, Packages: []string{"github.com/kb-labs/kb-runner"}, Command: "true", ManualOnly: true},
+		{Categories: []string{"active"}, Command: "true"},
+	}}
+	ws := mustWorkspace(t, root, cfg)
+	run := func(opts RunOptions) RunResult {
+		t.Helper()
+		opts.Tasks, opts.WSRoot, opts.CacheRoot, opts.Concurrency = []string{"build"}, root, filepath.Join(root, ".kb", "devkit"), 1
+		result, err := Run(ws, cfg, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	const runner = "github.com/kb-labs/kb-runner"
+	ordinary := run(RunOptions{DefaultSelection: true})
+	if len(ordinary.Results) != 1 || ordinary.Results[0].Package != "github.com/kb-labs/kb-active-tool" || len(ordinary.SkippedBuilds) != 1 || ordinary.SkippedBuilds[0] != runner {
+		t.Fatalf("ordinary build = %+v; expected active build and visible runner skip", ordinary)
+	}
+	affected := run(RunOptions{Affected: true})
+	if len(affected.Results) != 1 || affected.Results[0].Package != "github.com/kb-labs/kb-active-tool" || len(affected.SkippedManualTasks) != 1 || affected.SkippedManualTasks[0].Package != runner || affected.SkippedManualTasks[0].Task != "build" {
+		t.Fatalf("affected build = %+v; expected active build and manual runner skip", affected)
+	}
+	explicit := run(RunOptions{Packages: ws.FilterByName([]string{runner})})
+	if len(explicit.Results) != 1 || explicit.Results[0].Package != runner || !explicit.Results[0].OK {
+		t.Fatalf("explicit build = %+v; expected runner to execute", explicit)
 	}
 }
 
