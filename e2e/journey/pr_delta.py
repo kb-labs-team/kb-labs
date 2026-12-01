@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 from batch_summary import requested_selection, selected_owners_have_evidence, verify_run_commit
 from dispatch_registry import RUNNERS
-from invocations import print_report_text, run_harness_bytes_command, run_harness_command
+from invocations import print_report_text, run_harness_command
 from scoreboard import (MODES, _service_message_for_comparison, build_scoreboard,
                         render_journey_summary, render_markdown)
 
@@ -107,25 +107,34 @@ def is_kb_runner_freeze_diff(base_sha: str, candidate_sha: str,
     root = repo_root or Path(__file__).resolve().parents[2]
 
     def git(*args: str):
-        return run_harness_bytes_command(["git", *args], cwd=root, timeout=300)
+        return run_harness_command(["git", "-C", str(root), *args], timeout=300)
 
     if (git("cat-file", "-e", f"{base_sha}^{{commit}}").returncode != 0
             or git("cat-file", "-e", f"{candidate_sha}^{{commit}}").returncode != 0):
         return False
     first_parent = git("rev-parse", f"{candidate_sha}^1")
-    if first_parent.returncode != 0 or first_parent.stdout.decode("ascii", errors="ignore").strip() != base_sha:
+    if first_parent.returncode != 0 or first_parent.stdout.strip() != base_sha:
         return False
     policy = git("show", f"{base_sha}:{KB_RUNNER_FREEZE_POLICY}")
-    names = git("diff", "--name-only", "--no-renames", "-z", base_sha, candidate_sha, "--")
-    raw_diff = git("diff", "--raw", "--no-abbrev", "--no-renames", "-z", base_sha, candidate_sha, "--")
-    if any(result.returncode != 0 for result in (policy, names, raw_diff)):
+    if policy.returncode != 0:
         return False
     try:
-        changed_paths = [path.decode("utf-8") for path in names.stdout.split(b"\0") if path]
-        policy_text = policy.stdout.decode("utf-8")
-    except UnicodeDecodeError:
+        with tempfile.TemporaryDirectory(prefix="kb-journey-freeze-diff-") as temporary:
+            names_path = Path(temporary) / "names.bin"
+            raw_diff_path = Path(temporary) / "raw-diff.bin"
+            names = git("diff", "--name-only", "--no-renames", "-z",
+                        f"--output={names_path}", base_sha, candidate_sha, "--")
+            raw_diff = git("diff", "--raw", "--no-abbrev", "--no-renames", "-z",
+                           f"--output={raw_diff_path}", base_sha, candidate_sha, "--")
+            if names.returncode != 0 or raw_diff.returncode != 0:
+                return False
+            names_bytes = names_path.read_bytes()
+            raw_diff_bytes = raw_diff_path.read_bytes()
+        changed_paths = [path.decode("utf-8") for path in names_bytes.split(b"\0") if path]
+        policy_text = policy.stdout
+    except (OSError, UnicodeDecodeError):
         return False
-    return protected_kb_runner_freeze_policy_matches(policy_text, changed_paths, raw_diff.stdout)
+    return protected_kb_runner_freeze_policy_matches(policy_text, changed_paths, raw_diff_bytes)
 
 
 def read_json(path: Path) -> dict:
@@ -402,13 +411,20 @@ def freeze_scoreboards(directory: Path, claims: list[str], catalog: Path) -> dic
 
 def materialize_case_catalog(sha: str, destination: Path, repo_root: Path | None = None) -> Path | None:
     root = repo_root or Path(__file__).resolve().parents[2]
-    archived = run_harness_bytes_command(
-        ["git", "archive", "--format=tar", sha, "docs/qa/scenarios"], cwd=root, timeout=300)
-    if archived.returncode != 0:
-        return None
+    with tempfile.TemporaryDirectory(prefix="kb-journey-freeze-catalog-") as temporary:
+        archive_path = Path(temporary) / "scenarios.tar"
+        archived = run_harness_command(
+            ["git", "-C", str(root), "archive", "--format=tar",
+             f"--output={archive_path}", sha, "docs/qa/scenarios"], timeout=300)
+        if archived.returncode != 0:
+            return None
+        try:
+            archive_bytes = archive_path.read_bytes()
+        except OSError:
+            return None
     catalog = destination / "docs/qa/scenarios"
     try:
-        with tarfile.open(fileobj=BytesIO(archived.stdout), mode="r:") as archive:
+        with tarfile.open(fileobj=BytesIO(archive_bytes), mode="r:") as archive:
             for member in archive.getmembers():
                 path = Path(member.name)
                 allowed_prefix = ("docs", "qa", "scenarios")
