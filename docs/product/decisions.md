@@ -1,5 +1,40 @@
 # Product decisions log
 
+## 2026-12-01
+
+### Local dependency audit deferrals expire with the patch's release-age window
+
+The batch gate can defer a moderate or high advisory already present on the
+Git base. A review of the policy change must confirm that the selected patch
+is compatible, release age is the only blocker, and the remediation deadline
+allows waiting. Record the GHSA, package, exact fix, and reason in
+`scripts/ci/dependency-cooldown.json`. For example, an entry in `deferrals`
+for an advisory on `example` would have this shape:
+
+```json
+{
+  "advisory": "GHSA-abcd-efgh-2345",
+  "package": "example",
+  "fixedVersion": "1.0.2",
+  "reason": "Existing exposure, waiting for the compatible patch to clear the release-age window."
+}
+```
+
+The local audit prints the eligibility time computed from npm publication
+metadata and the workspace `minimumReleaseAge`. It blocks new vulnerable
+versions or paths, increased severity, critical advisories, unavailable audit
+evidence and unresolved advisories once their patch is eligible. Remove the
+deferral when the advisory is fixed. The GitHub dependency audit keeps its
+`moderate` threshold and runs alongside the daily check for expired exact
+`minimumReleaseAgeExclude` entries and tracked temporary overrides.
+
+When adding a temporary override, add an entry to `temporaryOverrides` with
+its `selector`, current `value`, replacement `package` and `version`, and
+`reason`. When the check flags an expired override, test the replacement and
+remove the override and its tracking entry together. Run
+`node scripts/ci/dependency-cooldown.mjs expiry` to check the workspace locally.
+Cases S-324.1–S-324.3.
+
 ## 2026-11-29
 
 ### Freeze kb-runner as a legacy internal tool

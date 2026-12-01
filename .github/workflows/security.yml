@@ -25,8 +25,12 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - id: install-npm
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm audit --audit-level moderate
+      - name: Check dependency cooldown exception expiry
+        if: ${{ !cancelled() && steps.install-npm.outcome == 'success' }}
+        run: node scripts/ci/dependency-cooldown.mjs expiry
 
   # ── 2. Go dependency CVEs ─────────────────────────────────────────────────
   audit-go:

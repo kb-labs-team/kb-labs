@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   auditFindings, auditIssues, expiryIssues, loadPolicy, runAudit,
@@ -53,6 +53,32 @@ test('new or more severe exposures, invalid fixes and missing publication eviden
   assert.equal(missingBase.errors.length, 1);
   assert.throws(() => auditFindings('{"error":"registry unavailable"}', 1), /audit/);
   assert.throws(() => auditFindings(report(), 0), /audit/);
+});
+
+// case: S-324.1
+// case: S-324.2
+test('the local audit compares a separate snapshot from the resolved Git base and cleans it up', async () => {
+  const base = 'a'.repeat(40);
+  const inputs = ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml'];
+  const reads = [];
+  let baselineDirectory;
+  const run = (command, args, { cwd }) => {
+    if (command === 'git') {
+      reads.push(args[1]);
+      return { status: 0, stdout: args[1] };
+    }
+    assert.deepEqual(args, ['audit', '--audit-level', 'info', '--json']);
+    if (cwd !== '.') {
+      baselineDirectory = cwd;
+      for (const file of inputs) assert.equal(readFileSync(`${cwd}/${file}`, 'utf8'), `${base}:${file}`);
+    }
+    return { status: 1, stdout: report() };
+  };
+  const result = await runAudit({ cwd: '.', base, policy, workspace, run, publication, now: eligible - 1 });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.warnings.length, 1);
+  assert.deepEqual(reads, inputs.map((file) => `${base}:${file}`));
+  assert.equal(existsSync(baselineDirectory), false);
 });
 
 // case: S-324.2
