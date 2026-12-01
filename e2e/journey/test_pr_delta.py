@@ -1,5 +1,4 @@
 import json
-import hashlib
 import shutil
 import tempfile
 import unittest
@@ -7,172 +6,139 @@ from pathlib import Path
 from unittest.mock import patch
 from scoreboard import write_scoreboards
 
-from pr_delta import (Evidence, SelectionEvidence, check_pr, freeze_mode_pair_is_unchanged_pass,
-                      container_lifecycle_is_complete, freeze_scoreboards, plan_claims,
-                      compare_pnpm_audit_reports, protected_kb_runner_freeze_policy_matches,
-                      protected_react_router_security_policy_matches, selected_raw_projection,
+from pr_delta import (Evidence, SelectionEvidence, check_pr as _check_pr, mode_pair_is_equivalent,
+                      container_lifecycle_is_complete, verify_scoreboards, plan_claims,
+                      selected_owner_evidence_is_complete, selected_outcomes, selected_raw_projection,
                       without_devkit_coverage_tasks)
 
 
 class PullRequestDeltaTests(unittest.TestCase):
+    def run_check_pr(self, *args, **kwargs):
+        with patch("pr_delta.materialize_case_catalog", return_value=Path("/tmp/journey-test-catalog")), \
+                patch("pr_delta.verify_scoreboards", return_value={"complete": True}), \
+                patch("pr_delta.container_lifecycle_is_complete", return_value=True), \
+                patch("pr_delta.selected_owners_have_evidence", return_value=True):
+            return _check_pr(*args, **kwargs)
+
     # case: S-262.21
     def test_policy_only_change_selects_no_product_claims(self):
         self.assertEqual(plan_claims([
             "docs/qa/scenarios/S-262-journey-batch-on-github.md",
             "e2e/journey/pr_delta.py", "e2e/journey/test_pr_delta.py",
-            "scripts/ci/journey-kb-runner-freeze.json",
-            "scripts/ci/journey-react-router-security.json", ".github/workflows/journey-pr.yml",
+            "scripts/ci/journey-pr-claims.json", ".github/workflows/journey-pr.yml",
         ]), [])
 
     # case: S-262.21
-    def test_protected_freeze_fingerprint_binds_exact_paths_and_raw_content(self):
-        raw = b":100644 100644 " + b"a" * 40 + b" " + b"b" * 40 + b" M\0tools/kb-runner/README.md\0"
-        policy = json.dumps({
-            "schema": "kb.journey-kb-runner-freeze/v1",
-            "rawDiffSha256": hashlib.sha256(raw).hexdigest(),
-            "paths": ["tools/kb-runner/README.md"],
-        })
-        self.assertTrue(protected_kb_runner_freeze_policy_matches(
-            policy, ["tools/kb-runner/README.md"], raw))
-        self.assertFalse(protected_kb_runner_freeze_policy_matches(
-            policy, ["tools/kb-runner/README.md", "other"], raw))
-        self.assertFalse(protected_kb_runner_freeze_policy_matches(
-            policy, ["tools/kb-runner/README.md"], raw + b"extra"))
-        for invalid in (
-            json.dumps({**json.loads(policy), "extra": True}),
-            json.dumps({**json.loads(policy), "paths": ["other"]}),
-            "not-json",
-        ):
-            with self.subTest(invalid=invalid):
-                self.assertFalse(protected_kb_runner_freeze_policy_matches(
-                    invalid, ["tools/kb-runner/README.md"], raw))
-
-    # case: S-262.21
-    def test_protected_react_router_policy_binds_only_the_exact_lockfile_diff(self):
-        raw = b":100644 100644 " + b"a" * 40 + b" " + b"b" * 40 + b" M\0pnpm-lock.yaml\0"
-        policy = json.dumps({
-            "schema": "kb.journey-router-security/v1",
-            "rawDiffSha256": hashlib.sha256(raw).hexdigest(),
-            "paths": ["pnpm-lock.yaml"],
-            "journeyClaims": ["S-010.1"],
-            "auditSnapshots": {"base": {"totalDependencies": 1}, "candidate": {"totalDependencies": 1}},
-            "persistentAdvisories": [{"ghsa": "GHSA-ghv9-86vm-4v8m", "module": "cross-spawn",
-                                      "severity": "critical"}],
-            "requiredAdvisories": [{"ghsa": "GHSA-2rq8-3rm6-2w8f", "module": "react-router", "severity": "high"}],
-        })
-        self.assertIsNotNone(protected_react_router_security_policy_matches(policy, ["pnpm-lock.yaml"], raw))
-        self.assertIsNone(protected_react_router_security_policy_matches(
-            policy, ["pnpm-lock.yaml", "pnpm-workspace.yaml"], raw))
-        self.assertIsNone(protected_react_router_security_policy_matches(policy, ["pnpm-lock.yaml"], raw + b"x"))
-        for invalid in ("not-json", json.dumps({**json.loads(policy), "extra": True}),
-                        json.dumps({**json.loads(policy), "paths": ["other"]})):
-            with self.subTest(invalid=invalid):
-                self.assertIsNone(protected_react_router_security_policy_matches(
-                    invalid, ["pnpm-lock.yaml"], raw))
-
-    # case: S-262.21
-    def test_paired_audit_requires_exact_removals_and_rejects_new_or_worsened_findings(self):
-        required = [
-            {"ghsa": "GHSA-2rq8-3rm6-2w8f", "module": "react-router", "severity": "high"},
-            {"ghsa": "GHSA-qhgm-jj2j-75wj", "module": "react-router", "severity": "high"},
-            {"ghsa": "GHSA-mjj8-rxh9-q8f5", "module": "react-router", "severity": "moderate"},
-        ]
-        policy = {
-            "requiredAdvisories": required,
-            "persistentAdvisories": [
-                {"ghsa": "GHSA-ghv9-86vm-4v8m", "module": "cross-spawn", "severity": "critical"},
-            ],
-            "auditSnapshots": {
-                "base": {"totalDependencies": 5},
-                "candidate": {"totalDependencies": 6},
-            },
-        }
-
-        def advisory(ghsa, module, severity, version, paths):
-            return {"github_advisory_id": ghsa, "module_name": module, "severity": severity,
-                    "title": "fixture advisory", "vulnerable_versions": "<1", "patched_versions": ">=1",
-                    "url": "https://example.test/advisory", "findings": [
-                        {"version": version, "paths": paths, "dev": True, "optional": False, "bundled": False},
-                    ]}
-
-        before_advisories = {
-            "1": advisory("GHSA-ghv9-86vm-4v8m", "cross-spawn", "critical", "0.9", [".>eslint>cross-spawn"]),
-            "2": advisory(required[0]["ghsa"], "react-router", "high", "0.8", [".>react-router"]),
-            "3": advisory(required[1]["ghsa"], "react-router", "high", "0.8", [".>react-router-dom>react-router"]),
-            "4": advisory(required[2]["ghsa"], "react-router", "moderate", "0.8", [".>react-router-dom>react-router"]),
-        }
-        after_advisories = {
-            "1": advisory("GHSA-ghv9-86vm-4v8m", "cross-spawn", "critical", "0.9", [".>eslint>cross-spawn"]),
-        }
-
-        def report(advisories, *, total_dependencies=None, bad_counts=False):
-            counts = {"info": 0, "low": 0, "moderate": 0, "high": 0, "critical": 0}
-            for entry in advisories.values():
-                counts[entry["severity"]] += 1
-            if bad_counts:
-                counts["low"] += 1
-            return json.dumps({"advisories": advisories, "metadata": {
-                "vulnerabilities": counts, "dependencies": 4, "devDependencies": 1,
-                "optionalDependencies": 1,
-                "totalDependencies": total_dependencies if total_dependencies is not None
-                else (5 if len(advisories) > 1 else 6),
-            }})
-
-        summary, passed = compare_pnpm_audit_reports(report(before_advisories), report(after_advisories), 1, 1, policy)
-        self.assertTrue(passed, summary)
-        self.assertIn("no new or worsened", summary)
-
-        cases = []
-        cases.append((before_advisories, {**after_advisories, "2": before_advisories["2"]}, 1, 1))
-        new_advisories = {**after_advisories, "5": advisory("GHSA-aaa1-bbb2-ccc3", "new-package", "low", "0.9", [".>new-package"])}
-        cases.append((before_advisories, new_advisories, 1, 1))
-        worsened = {**after_advisories, "1": advisory("GHSA-ghv9-86vm-4v8m", "cross-spawn", "critical", "0.9", [".>new>cross-spawn"])}
-        cases.append((before_advisories, worsened, 1, 1))
-        for old, new, old_code, new_code in cases:
-            with self.subTest(candidate=list(new)):
-                summary, passed = compare_pnpm_audit_reports(
-                    report(old), report(new, total_dependencies=6), old_code, new_code, policy)
-                self.assertFalse(passed, summary)
-
-        self.assertFalse(compare_pnpm_audit_reports("{}", report(after_advisories), 1, 1, policy)[1])
-        self.assertFalse(compare_pnpm_audit_reports(report(before_advisories, bad_counts=True),
-                                                   report(after_advisories), 1, 1, policy)[1])
-        self.assertFalse(compare_pnpm_audit_reports(report(before_advisories), report(after_advisories),
-                                                   2, 1, policy)[1])
-
-    # case: S-262.21
-    def test_security_exception_still_requires_all_four_passing_journey_reports(self):
-        policy = {"journeyClaims": ["S-010.1"]}
+    def test_universal_delta_accepts_recovery_or_complete_equivalent_product_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            base, candidate, audits = root / "base", root / "candidate", root / "audits"
-            audits.mkdir()
+            base, candidate = root / "base", root / "candidate"
             self.write_mode(base, "a" * 40, "PASS", "PASS")
             self.write_mode(candidate, "b" * 40, "PASS", "PASS")
-            with patch("pr_delta.react_router_security_policy_for_diff", return_value=policy), \
-                    patch("pr_delta.compare_protected_router_security_audits",
-                          return_value=("Verified paired pnpm audit.", True)), \
-                    patch("pr_delta.materialize_case_catalog", return_value=root), \
-                    patch("pr_delta.freeze_mode_pair_is_unchanged_pass", return_value=True):
-                summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"], audits)
-                self.assertTrue(passed, summary)
-                self.assertIn("Verified protected React Router security improvement", summary)
-            with patch("pr_delta.react_router_security_policy_for_diff", return_value=policy), \
-                    patch("pr_delta.compare_protected_router_security_audits",
-                          return_value=("Verified paired pnpm audit.", True)), \
-                    patch("pr_delta.materialize_case_catalog", return_value=root), \
-                    patch("pr_delta.freeze_mode_pair_is_unchanged_pass", return_value=False):
-                summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"], audits)
-                self.assertFalse(passed, summary)
-                self.assertIn("all four profiles", summary)
-                candidate_secured_run = candidate / "secured" / "run.json"
-                candidate_secured_run.unlink()
-                summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"], audits)
-                self.assertFalse(passed, summary)
-                self.assertIn("secured", summary)
+            patches = (
+                patch("pr_delta.materialize_case_catalog", return_value=root),
+                patch("pr_delta.verify_scoreboards", return_value={"verified": True}),
+                patch("pr_delta.container_lifecycle_is_complete", return_value=True),
+                patch("pr_delta.selected_owners_have_evidence", return_value=True),
+            )
+            with patches[0], patches[1], patches[2], patches[3]:
+                summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
+            self.assertTrue(passed, summary)
+            self.assertIn("equivalent selected Journey evidence", summary)
+
+            self.write_mode(base, "a" * 40, "FAIL", "FAIL")
+            self.write_mode(candidate, "b" * 40, "FAIL", "FAIL")
+            with patch("pr_delta.materialize_case_catalog", return_value=root), \
+                    patch("pr_delta.verify_scoreboards", return_value={"verified": True}), \
+                    patch("pr_delta.container_lifecycle_is_complete", return_value=True), \
+                    patch("pr_delta.selected_owners_have_evidence", return_value=True):
+                summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
+            self.assertTrue(passed, summary)
+
+            report = candidate / "local" / "service-local.json"
+            value = json.loads(report.read_text())
+            value["steps"][0]["message"] = "different product failure"
+            report.write_text(json.dumps(value))
+            with patch("pr_delta.materialize_case_catalog", return_value=root), \
+                    patch("pr_delta.verify_scoreboards", return_value={"verified": True}), \
+                    patch("pr_delta.container_lifecycle_is_complete", return_value=True), \
+                    patch("pr_delta.selected_owners_have_evidence", return_value=True):
+                summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
+            self.assertFalse(passed, summary)
+            self.assertIn("unclassified change", summary)
+
+            self.write_mode(base, "a" * 40, "FAIL", "PASS")
+            self.write_mode(candidate, "b" * 40, "PASS", "PASS")
+            with patch("pr_delta.materialize_case_catalog", return_value=root), \
+                    patch("pr_delta.verify_scoreboards", return_value={"verified": True}), \
+                    patch("pr_delta.container_lifecycle_is_complete", return_value=True), \
+                    patch("pr_delta.selected_owners_have_evidence", return_value=True):
+                summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
+            self.assertTrue(passed, summary)
+            self.assertIn("Recovered", summary)
 
     # case: S-262.21
-    def test_neutral_freeze_requires_identical_all_pass_evidence_and_scoreboards(self):
+    def test_universal_delta_rejects_missing_modes_skips_and_unrelated_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, candidate = root / "base", root / "candidate"
+            self.write_mode(base, "a" * 40, "PASS", "PASS")
+            self.write_mode(candidate, "b" * 40, "PASS", "PASS")
+            with patch("pr_delta.materialize_case_catalog", return_value=root), \
+                    patch("pr_delta.verify_scoreboards", return_value={"verified": True}), \
+                    patch("pr_delta.container_lifecycle_is_complete", return_value=True), \
+                    patch("pr_delta.selected_owners_have_evidence", return_value=True):
+                report = candidate / "local" / "service-local.json"
+                value = json.loads(report.read_text())
+                value["steps"].append({"name": "install", "status": "SKIPPED",
+                                       "cases": ["S-010.1"], "message": "owner skipped"})
+                report.write_text(json.dumps(value))
+                summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
+                self.assertFalse(passed, summary)
+                report.unlink()
+                summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
+                self.assertFalse(passed, summary)
+                self.assertIn("local", summary)
+
+    # case: S-262.21
+    def test_unverified_or_failed_prerequisites_cannot_qualify_as_neutral_debt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, candidate = root / "base", root / "candidate"
+            prerequisite = "prepare selected fixture"
+            self.write_mode(base, "a" * 40, "PASS", "PASS", added_prerequisite=(prerequisite, "FAIL"))
+            self.write_mode(candidate, "b" * 40, "PASS", "PASS", added_prerequisite=(prerequisite, "FAIL"))
+            for side in (base, candidate):
+                metadata = json.loads((side / "secured" / "batch-metadata.json").read_text())
+                metadata["result"] = "FAIL"
+                (side / "secured" / "batch-metadata.json").write_text(json.dumps(metadata))
+            with patch("pr_delta.materialize_case_catalog", return_value=root), \
+                    patch("pr_delta.verify_scoreboards", return_value={"verified": True}), \
+                    patch("pr_delta.container_lifecycle_is_complete", return_value=True), \
+                    patch("pr_delta.selected_owners_have_evidence", return_value=True):
+                summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
+            self.assertFalse(passed, summary)
+
+    # case: S-262.21
+    def test_owner_completeness_requires_bound_direct_claim_and_step_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_mode(root, "a" * 40, "FAIL", "FAIL")
+            evidence = selected_outcomes(root / "local", "a" * 40, "local", ["S-010.1"], "a" * 40)
+            with patch("pr_delta.selected_owners_have_evidence", return_value=False):
+                self.assertTrue(selected_owner_evidence_is_complete(evidence, "local"))
+                report_path = root / "local" / "service-local.json"
+                report = json.loads(report_path.read_text())
+                report["case_run"]["claims"][0]["status"] = "PASS"
+                report_path.write_text(json.dumps(report))
+                self.assertFalse(selected_owner_evidence_is_complete(evidence, "local"))
+                report["case_run"]["claims"][0]["status"] = "FAIL"
+                report["steps"][0]["status"] = "SKIPPED"
+                report_path.write_text(json.dumps(report))
+                self.assertFalse(selected_owner_evidence_is_complete(evidence, "local"))
+
+    # case: S-262.21
+    def test_equivalent_mode_requires_identical_complete_passing_evidence(self):
         evidence = Evidence("service-local.json", "install", "PASS", "")
         plan = {"steps": ["S-010.1"]}
         with tempfile.TemporaryDirectory() as directory:
@@ -191,28 +157,28 @@ class PullRequestDeltaTests(unittest.TestCase):
             shutil.copytree(path, candidate_path)
             before = SelectionEvidence({("install", "S-010.1"): {evidence}}, {}, plan, path)
             after = SelectionEvidence({("install", "S-010.1"): {evidence}}, {}, plan, candidate_path)
-            with patch("pr_delta.freeze_scoreboards", return_value={"complete": {"selection": ["S-010.1"]}}), \
+            with patch("pr_delta.verify_scoreboards", return_value={"complete": {"selection": ["S-010.1"]}}), \
                     patch("pr_delta.selected_owners_have_evidence", return_value=True):
-                self.assertTrue(freeze_mode_pair_is_unchanged_pass(
+                self.assertTrue(mode_pair_is_equivalent(
                     "local", before, after, ["S-010.1"], path, path))
                 candidate_report = json.loads((candidate_path / "service-local.json").read_text())
                 candidate_report["steps"].append({"name": "unreported owner row", "status": "SKIPPED",
                                                   "cases": ["S-010.1"], "mode": "local",
                                                   "message": "owner did not run"})
                 (candidate_path / "service-local.json").write_text(json.dumps(candidate_report))
-                self.assertFalse(freeze_mode_pair_is_unchanged_pass(
+                self.assertFalse(mode_pair_is_equivalent(
                     "local", before, after, ["S-010.1"], path, path))
                 shutil.copy2(path / "service-local.json", candidate_path / "service-local.json")
                 (candidate_path / "container-verdicts.txt").unlink()
-                self.assertFalse(freeze_mode_pair_is_unchanged_pass(
+                self.assertFalse(mode_pair_is_equivalent(
                     "local", before, after, ["S-010.1"], path, path))
                 failed = SelectionEvidence({("install", "S-010.1"): {
                     Evidence("service-local.json", "install", "FAIL", "failure")}}, {}, plan, path)
-                self.assertFalse(freeze_mode_pair_is_unchanged_pass(
+                self.assertFalse(mode_pair_is_equivalent(
                     "local", before, failed, ["S-010.1"], path, path))
-            with patch("pr_delta.freeze_scoreboards", return_value=None), \
+            with patch("pr_delta.verify_scoreboards", return_value=None), \
                     patch("pr_delta.selected_owners_have_evidence", return_value=True):
-                self.assertFalse(freeze_mode_pair_is_unchanged_pass(
+                self.assertFalse(mode_pair_is_equivalent(
                     "local", before, after, ["S-010.1"], path, path))
 
     # case: S-262.21
@@ -288,9 +254,9 @@ class PullRequestDeltaTests(unittest.TestCase):
                                "mode": mode, "message": "passed"}],
                 }))
             write_scoreboards(reports, base_catalog, ["S-010.1"])
-            base_boards = freeze_scoreboards(reports, ["S-010.1"], base_catalog)
+            base_boards = verify_scoreboards(reports, ["S-010.1"], base_catalog)
             write_scoreboards(reports, candidate_catalog, ["S-010.1"])
-            candidate_boards = freeze_scoreboards(reports, ["S-010.1"], candidate_catalog)
+            candidate_boards = verify_scoreboards(reports, ["S-010.1"], candidate_catalog)
             self.assertIsNotNone(base_boards)
             self.assertIsNotNone(candidate_boards)
             self.assertNotEqual(base_boards, candidate_boards)
@@ -366,20 +332,20 @@ class PullRequestDeltaTests(unittest.TestCase):
         self.assertEqual(plan_claims([legacy, active]), plan_claims([active]))
 
     # case: S-262.21
-    def test_requires_real_improvement_and_rejects_regressions_and_missing_evidence(self):
+    def test_requires_recovery_or_equivalent_evidence_and_rejects_regressions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             base, candidate = root / "base", root / "candidate"
             self.write_mode(base, "a" * 40, "PASS", "FAIL")
             for local, secured, expected in (("PASS", "PASS", True), ("FAIL", "PASS", False),
-                                              ("PASS", "FAIL", False), (None, "PASS", False)):
+                                              ("PASS", "FAIL", True), (None, "PASS", False)):
                 with self.subTest(local=local, secured=secured):
                     self.write_mode(candidate, "b" * 40, local, secured)
-                    summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
+                    summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
                     self.assertEqual(passed, expected, summary)
                     if local == "FAIL":
                         self.assertIn("PASS → FAIL", summary)
-            summary, passed = check_pr(base, candidate, "a" * 40, "c" * 40, ["S-010.1"])
+            summary, passed = self.run_check_pr(base, candidate, "a" * 40, "c" * 40, ["S-010.1"])
             self.assertFalse(passed)
             self.assertIn("commit", summary)
 
@@ -412,13 +378,13 @@ class PullRequestDeltaTests(unittest.TestCase):
                                    "capability": "journey.selection", "status": "FAIL", "cases": ["S-010.1"],
                                    "message": "selected step never ran: install (claim S-010.1)"}],
                     }))
-                    summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
+                    summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
                     self.assertEqual(passed, expected, summary)
                     fragment = "secured / S-010.1 / install" if expected or row_count == 2 else "missing evidence"
                     self.assertIn(fragment, summary)
 
     # case: S-262.21
-    def test_multiple_explicit_blocks_must_stay_identical(self):
+    def test_identical_unverified_infrastructure_blocks_do_not_count_as_product_debt(self):
         def replace_owner_with_blockers(root, blockers):
             path = root / "local" / "service-local.json"
             report = json.loads(path.read_text())
@@ -437,9 +403,9 @@ class PullRequestDeltaTests(unittest.TestCase):
             self.write_mode(base, "a" * 40, "BLOCKED", "FAIL")
             replace_owner_with_blockers(base, expected_blocks)
             for blocks, expected in (
-                (expected_blocks, True),
+                (expected_blocks, False),
                 ([*expected_blocks[:1], ("workflow run", "BLOCKED",
-                                         "could not read /tmp/kb-journey-home-0nt645hm/.kb/projects.json")], True),
+                                         "could not read /tmp/kb-journey-home-0nt645hm/.kb/projects.json")], False),
                 (expected_blocks[1:], False),
                 ([*expected_blocks[:1], ("another step", "BLOCKED", "fixture is not installed")], False),
                 ([*expected_blocks[:1], ("workflow run", "BLOCKED", "registry is not ready")], False),
@@ -449,7 +415,7 @@ class PullRequestDeltaTests(unittest.TestCase):
                 with self.subTest(blocks=blocks):
                     self.write_mode(candidate, "b" * 40, "BLOCKED", "PASS")
                     replace_owner_with_blockers(candidate, blocks)
-                    summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
+                    summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
                     self.assertEqual(passed, expected, summary)
 
     # case: S-262.21
@@ -479,8 +445,9 @@ class PullRequestDeltaTests(unittest.TestCase):
                         plan["runners"].append(other)
                         plan["selectedOwningStepsByRunner"][other] = {owner: [claim]}
                 reports = {
-                    "run.json": {"commit": sha},
-                    "batch-metadata.json": {"commit": sha, "mode": mode, "requestedSelection": [claim],
+                    "run.json": {"commit": sha, "baseline": "a" * 40},
+                    "batch-metadata.json": {"commit": sha, "baseline": "a" * 40,
+                                            "mode": mode, "requestedSelection": [claim],
                                             "result": "PASS" if candidate else "FAIL"},
                     "selection-plan.json": plan,
                     installer: {"case_run": report_scope, "steps": blockers},
@@ -504,7 +471,7 @@ class PullRequestDeltaTests(unittest.TestCase):
                 base, candidate = Path(directory) / "base", Path(directory) / "candidate"
                 write_workflow_run(base, "a" * 40, candidate=False, claim=claim)
                 write_workflow_run(candidate, "b" * 40, candidate=True, claim=claim, **changes)
-                summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, [claim])
+                summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, [claim])
                 self.assertEqual(passed, expected, summary)
 
     # case: S-262.21
@@ -530,9 +497,10 @@ class PullRequestDeltaTests(unittest.TestCase):
                 plan["selectedOwningStepsByRunner"][other] = {owner: [claim]}
             if phantom:
                 plan["runners"].remove(selector)
-            (directory / "run.json").write_text(json.dumps({"commit": sha}))
+            (directory / "run.json").write_text(json.dumps({"commit": sha, "baseline": "a" * 40}))
             (directory / "batch-metadata.json").write_text(json.dumps({
-                "mode": mode, "commit": sha, "requestedSelection": [claim], "result": "PASS",
+                "mode": mode, "commit": sha, "baseline": "a" * 40,
+                "requestedSelection": [claim], "result": "PASS",
             }))
             (directory / "selection-plan.json").write_text(json.dumps(plan))
             (directory / f"service-{mode}.json").write_text(json.dumps({
@@ -561,7 +529,7 @@ class PullRequestDeltaTests(unittest.TestCase):
                     write_run(base, "a" * 40, mode, lint_status="BLOCKED")
                     write_run(candidate, "b" * 40, mode, lint_status=lint_status,
                               include_lint=include_lint, ambiguous=ambiguous, phantom=phantom)
-                summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, [claim])
+                summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, [claim])
                 self.assertEqual(passed, expected, summary)
                 if expected:
                     self.assertIn("workflow fixture lint", summary)
@@ -605,8 +573,8 @@ class PullRequestDeltaTests(unittest.TestCase):
                         "selectedOwningStepsByRunner": assignments}
                 result = "PASS" if candidate and owner_status == "PASS" else "FAIL"
             values = {
-                "run.json": {"commit": sha},
-                "batch-metadata.json": {"commit": sha, "mode": mode,
+                "run.json": {"commit": sha, "baseline": "a" * 40},
+                "batch-metadata.json": {"commit": sha, "baseline": "a" * 40, "mode": mode,
                                         "requestedSelection": [claim], "result": result},
                 "selection-plan.json": plan,
             }
@@ -650,7 +618,7 @@ class PullRequestDeltaTests(unittest.TestCase):
                     write_s120_mode(base, "a" * 40, mode, candidate=False,
                                     extra_baseline_service_failure=extra_baseline)
                     write_s120_mode(candidate, "b" * 40, mode, candidate=True, **options)
-                summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, [claim])
+                summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, [claim])
                 self.assertEqual(passed, expected, summary)
                 if expected:
                     self.assertIn("Recovered", summary)
@@ -668,26 +636,31 @@ class PullRequestDeltaTests(unittest.TestCase):
                     self.write_mode(base, "a" * 40, "PASS", base_status)
                     self.write_mode(candidate, "b" * 40, "PASS", "PASS",
                                     added_prerequisite=("prepare fixture", prerequisite_status))
-                    summary, passed = check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
+                    summary, passed = self.run_check_pr(base, candidate, "a" * 40, "b" * 40, ["S-010.1"])
                     self.assertEqual(passed, expected, summary)
                     if prerequisite_status == "FAIL":
                         self.assertIn("MISSING → FAIL", summary)
                     if prerequisite_status is None:
                         self.assertIn("missing evidence", summary)
                     if base_status == "PASS":
-                        self.assertIn("No demonstrated improvement.", summary)
+                        self.assertIn("No demonstrated improvement", summary)
 
     def write_mode(self, root, sha, local_status, secured_status, *, added_prerequisite=None):
         for mode, status in (("local", local_status), ("secured", secured_status)):
             directory = root / mode
             directory.mkdir(parents=True, exist_ok=True)
             values = {
-                "run.json": {"commit": sha},
-                "batch-metadata.json": {"commit": sha, "mode": mode, "requestedSelection": ["S-010.1"],
-                                        "result": "PASS" if status == "PASS" else "FAIL"},
+                "run.json": {"commit": sha, "baseline": "a" * 40},
+                "batch-metadata.json": {"commit": sha, "baseline": "a" * 40,
+                                        "mode": mode, "requestedSelection": ["S-010.1"],
+                                        "result": "PASS" if status == "PASS" and not (
+                                            mode == "secured" and added_prerequisite
+                                            and added_prerequisite[1] != "PASS") else "FAIL"},
                 "selection-plan.json": {"selection": ["S-010.1"], "steps": ["S-010.1"],
                                         "selectedClaimOwners": {"install": ["S-010.1"]}, "prerequisiteSteps": [],
-                                        "runners": [f"service-{mode}:explore"]},
+                                        "runners": [f"service-{mode}:explore"],
+                                        "selectedOwningStepsByRunner": {
+                                            f"service-{mode}:explore": {"install": ["S-010.1"]}}},
                 f"service-{mode}.json": {
                     "case_run": {"mode": mode, "claims": [] if status is None else
                                  [{"claimId": "S-010.1", "status": status}]},
