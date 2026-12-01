@@ -51,7 +51,10 @@ overrides:
   '@hono/node-server': '2.1.6'
   koa: '>=2.16.4'
   webpack-dev-server: 5.2.6
-  ws: '>=8.21.0'
+  # GHSA-37g9-w4hg-h9qr: ws requires the patched 8.23.0 release.
+  ws: '>=8.23.0'
+  # GHSA-6jpm-p5cq-9q44: Terser requires the patched 5.51.3 release.
+  'terser@^5': '5.51.3'
   # GHSA-hrr3-gc8f-f4qj and GHSA-jvvf-x445-j334 (fast-uri v4 security fixes).
   'fast-uri@^4.0.0': '4.2.3'
   # GHSA-qw65-cvwx-89v3, GHSA-58mr-gqgx-xq4g, and GHSA-hrr3-gc8f-f4qj (fast-uri v3 security fixes).
