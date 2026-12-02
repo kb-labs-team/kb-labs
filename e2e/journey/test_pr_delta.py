@@ -9,7 +9,7 @@ from scoreboard import write_scoreboards
 from pr_delta import (Evidence, SelectionEvidence, check_pr as _check_pr, mode_pair_is_equivalent,
                       container_lifecycle_is_complete, verify_scoreboards, plan_claims,
                       selected_owner_evidence_is_complete, selected_outcomes, selected_raw_projection,
-                      without_devkit_coverage_tasks)
+                      without_devkit_coverage_tasks, _selected_projection_rows)
 
 
 class PullRequestDeltaTests(unittest.TestCase):
@@ -132,6 +132,34 @@ class PullRequestDeltaTests(unittest.TestCase):
                 report["case_run"]["claims"][0]["status"] = "PASS"
                 report_path.write_text(json.dumps(report))
                 self.assertFalse(selected_owner_evidence_is_complete(evidence, "local"))
+
+    def test_owner_requires_journey_claim_and_retains_independent_e2e_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_mode(root, "a" * 40, "FAIL", "FAIL")
+            report_path = root / "local" / "service-local.json"
+            report = json.loads(report_path.read_text())
+            report["case_run"]["claims"] = [
+                {"claimId": "S-010.1", "kind": "journey", "status": "FAIL"},
+                {"claimId": "S-010.1", "kind": "e2e", "status": "PASS"},
+            ]
+            report_path.write_text(json.dumps(report))
+            evidence = selected_outcomes(root / "local", "a" * 40, "local", ["S-010.1"], "a" * 40)
+            with patch("pr_delta.selected_owners_have_evidence", return_value=False):
+                self.assertTrue(selected_owner_evidence_is_complete(evidence, "local"))
+
+                report["case_run"]["claims"] = [
+                    {"claimId": "S-010.1", "kind": "e2e", "status": "FAIL"},
+                ]
+                report_path.write_text(json.dumps(report))
+                self.assertFalse(selected_owner_evidence_is_complete(evidence, "local"))
+
+                projected = _selected_projection_rows(evidence, "local")
+                self.assertIsNotNone(projected)
+                e2e_rows = [row for row in projected.values()
+                            if row.get("evidence") == "case_run.claims" and row.get("kind") == "e2e"]
+                self.assertEqual(len(e2e_rows), 1)
+                self.assertEqual(e2e_rows[0]["status"], "FAIL")
                 report["case_run"]["claims"][0]["status"] = "FAIL"
                 report["steps"][0]["status"] = "SKIPPED"
                 report_path.write_text(json.dumps(report))

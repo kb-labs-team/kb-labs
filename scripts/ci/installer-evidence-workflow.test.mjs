@@ -56,6 +56,36 @@ test('hosted PC-001 diagnostic runs independently of the legacy release gate', (
   assert.match(legacyGate.run, /jq -e '\.releasePassed == true'/);
 });
 
+test('installer journey matrix preserves coverage diagnostics and has a 105-minute case timeout', () => {
+  const compute = workflow.jobs.coverage.steps.find(step => step.name === 'Compute and validate full local and secured case coverage');
+
+  assert.equal(workflow.jobs.journey['timeout-minutes'], 105);
+  assert.match(compute.run, /error\.diagnostics/);
+  assert.match(compute.run, /Coverage diagnostics for/);
+});
+
+test('installer coverage errors print their structured diagnostics', (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'installer-coverage-diagnostics-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const cli = path.join(directory, 'cli/bin/dist');
+  mkdirSync(cli, { recursive: true });
+  writeFileSync(path.join(cli, 'bin.js'), `
+    console.log(JSON.stringify({ ok: false, error: {
+      code: 'KB_RUNTIME_INPUT_INVALID', message: 'Coverage input is invalid',
+      diagnostics: [{ code: 'QA_CLAIM_KIND_INVALID', severity: 'error', path: 'service-local.json', message: 'expected journey evidence' }]
+    }}));
+    process.exitCode = 1;
+  `);
+
+  const compute = workflow.jobs.coverage.steps.find(step => step.name === 'Compute and validate full local and secured case coverage');
+  const run = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', compute.run], { cwd: directory, encoding: 'utf8' });
+
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /Coverage diagnostics for local:/);
+  assert.match(run.stderr, /QA_CLAIM_KIND_INVALID/);
+  assert.match(run.stderr, /expected journey evidence/);
+});
+
 // case: S-261.3
 test('installer coverage collects completed evidence after another runner crashes', (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), 'installer-coverage-'));

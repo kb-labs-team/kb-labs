@@ -181,7 +181,7 @@ def selected_owners_have_evidence(directory: Path, mode: str) -> bool:
                 claim_id = claim["claimId"]
                 report_runner = report_runners.get(report_path.name)
                 for name, owner_claim in owner_obligations:
-                    if (claim_id == owner_claim
+                    if (claim_id == owner_claim and claim.get("kind", "journey") == "journey"
                             and report_runner in owner_assignments.get((name, owner_claim), set())):
                         key = (name, owner_claim, report_runner)
                         owner_claim_statuses.setdefault(key, set()).add(str(claim.get("status", "")))

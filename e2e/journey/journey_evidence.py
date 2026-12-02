@@ -182,7 +182,8 @@ def apply_clean_install_case_evidence(case_run: Mapping[str, Any], steps: list[M
     """Bind captured evidence to the recorded result without changing its status."""
     claims = case_run.get("claims")
     if not isinstance(claims, list) or not any(
-        isinstance(claim, Mapping) and claim.get("claimId") == claim_id for claim in claims
+        isinstance(claim, Mapping) and claim.get("claimId") == claim_id
+        and claim.get("kind", "journey") == "journey" for claim in claims
     ):
         return dict(case_run)
 
@@ -205,7 +206,8 @@ def apply_clean_install_case_evidence(case_run: Mapping[str, Any], steps: list[M
     if profile and all(isinstance(key, str) and key and isinstance(value, str) and value for key, value in profile.items()):
         result["profile"] = dict(profile)
 
-    claim = next(item for item in result["claims"] if item.get("claimId") == claim_id)
+    claim = next(item for item in result["claims"] if item.get("claimId") == claim_id
+                 and item.get("kind", "journey") == "journey")
     for key in ("configRef", "configDigest", "logRef", "logDigest"):
         value = artifacts.get(key)
         if isinstance(value, str) and value:
