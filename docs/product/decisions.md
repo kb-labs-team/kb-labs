@@ -2,6 +2,13 @@
 
 ## 2026-12-02
 
+### Dependency Review reports vulnerabilities introduced by a PR
+
+Dependency Review runs on pull requests targeting `master` when an npm, pnpm,
+or Go dependency manifest or lockfile changes. The GitHub Actions summary lists
+vulnerable versions added by the PR, and the check fails for high or critical
+findings. The daily audit covers existing dependency exposure. See S-324.7.
+
 ### Dependency maintenance proposes routine updates and expired exception cleanup
 
 Automated dependency updates, including security fixes, wait seven days from
