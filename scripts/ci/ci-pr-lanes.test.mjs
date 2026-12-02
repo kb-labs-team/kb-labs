@@ -21,7 +21,7 @@ const devkitTestRuns = (job) => runs(job).filter((step) => /kb-devkit run test(:
 // workflow only names the lane, never a package.
 const internalLane = [...new Set(Object.values(devkit.workspace.categories).map((c) => c.releaseLane).filter(Boolean))];
 
-// case: S-262.27
+// case: S-325.1
 test('draft-only routing gates build jobs while keeping the PR plan and required Journey workflow', () => {
   const { preflight, 'e2e-test-plan': plan, 'build-tools': tools, 'release-build-preflight': release } = ciPr.jobs;
   assert.equal(preflight.outputs.drafts_only, '${{ steps.route.outputs.drafts_only }}');
@@ -37,13 +37,13 @@ test('draft-only routing gates build jobs while keeping the PR plan and required
   assert.equal(workflow('journey-pr.yml').jobs['baseline-delta'].name, 'Journey baseline delta');
 });
 
-// case: S-262.27
+// case: S-325.1
 test('draft routing uses the verified merge diff and stays conservative across the boundary', (t) => {
   const route = ciPr.jobs.preflight.steps.find((step) => step.id === 'route');
   assert.ok(route);
   const fixture = mkdtempSync(join(tmpdir(), 'ci-draft-route-'));
   t.after(() => rmSync(fixture, { recursive: true, force: true }));
-  const git = (...args) => execFileSync('git', args, { cwd: fixture, encoding: 'utf8' }).trim();
+  const git = (...args) => execFileSync('git', args, { cwd: fixture, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const draft = join(fixture, 'docs/plans/agents/draft.md');
   mkdirSync(dirname(draft), { recursive: true });
   writeFileSync(draft, 'Draft before edit');
@@ -88,6 +88,7 @@ test('draft routing uses the verified merge diff and stays conservative across t
 
   const editDraft = () => writeFileSync(draft, 'Draft after edit');
   assert.equal(classify(editDraft), 'drafts_only=true');
+  assert.equal(classify(() => writeFileSync(join(dirname(draft), 'new draft.md'), 'New draft')), 'drafts_only=true');
   assert.equal(classify(() => rmSync(draft)), 'drafts_only=true');
   assert.equal(classify(() => renameSync(draft, join(dirname(draft), 'draft renamed.md'))), 'drafts_only=true');
   assert.equal(classify(() => renameSync(draft, join(fixture, 'moved.md'))), 'drafts_only=false');
