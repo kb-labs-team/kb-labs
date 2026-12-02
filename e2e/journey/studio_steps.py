@@ -385,9 +385,19 @@ def _record_playwright_case_claims(report: Path, json_report: str) -> bool:
     if not claims:
         return True
     case_run = result.setdefault("case_run", {})
-    existing = {item.get("claimId"): item for item in case_run.get("claims", []) if isinstance(item, dict)}
-    existing.update({case_id: {"claimId": case_id, "kind": "journey", "status": status}
-                     for case_id, status in claims.items()})
+    existing = {
+        (item.get("claimId"), item.get("kind", "journey")): item
+        for item in case_run.get("claims", [])
+        if isinstance(item, dict) and isinstance(item.get("claimId"), str)
+    }
+    for case_id, status in claims.items():
+        identity = (case_id, "e2e")
+        prior = existing.get(identity, {}).get("status")
+        existing[identity] = {
+            "claimId": case_id,
+            "kind": "e2e",
+            "status": "FAIL" if prior == "FAIL" or status == "FAIL" else "PASS",
+        }
     case_run["claims"] = [existing[key] for key in sorted(existing)]
     write_report_json(report, result)
     return True

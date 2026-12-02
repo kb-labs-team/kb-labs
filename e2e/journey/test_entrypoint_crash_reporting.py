@@ -10,9 +10,34 @@ from pathlib import Path
 
 
 JOURNEY_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(JOURNEY_DIR))
+
+from entrypoint import _write_partial_journey_result
+from service_steps import Journey
 
 
 class RunnerCrashReportingTests(unittest.TestCase):
+    def test_partial_journey_merge_preserves_e2e_and_journey_claims(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "service-local.json"
+            report_path.write_text(json.dumps({
+                "status": "FAIL",
+                "steps": [],
+                "case_run": {"claims": [
+                    {"claimId": "S-055.2", "kind": "e2e", "status": "FAIL"},
+                ]},
+            }), encoding="utf-8")
+            journey = Journey("local", "partial-merge-test")
+            journey.step("Studio Journey owner", "studio", lambda: None, cases=("S-055.2",))
+
+            _write_partial_journey_result(report_path, journey, env={})
+            saved = json.loads(report_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(saved["case_run"]["claims"], [
+            {"claimId": "S-055.2", "kind": "e2e", "status": "FAIL"},
+            {"claimId": "S-055.2", "kind": "journey", "status": "PASS"},
+        ])
+
     def _run_runner(self, body: str, *, limit_output: bool = False, cleanup_failure: bool = False,
                     selected: bool = False, crash_before_journey: bool = False,
                     initialize_journey_in_main: bool = False):

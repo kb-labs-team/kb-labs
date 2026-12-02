@@ -586,6 +586,29 @@ class WorkflowJourneyTests(unittest.TestCase):
             merged_ids = {claim["claimId"] for claim in merged["case_run"]["claims"]}
             self.assertEqual(merged_ids, claims | {"S-001.1"})
 
+    def test_workflow_report_merge_keeps_e2e_and_journey_claims(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "service-local.json"
+            report.write_text(json.dumps({
+                "steps": [],
+                "case_run": {"mode": "local", "claims": [
+                    {"claimId": "S-055.2", "kind": "e2e", "status": "FAIL"},
+                ]},
+            }))
+
+            merged = workflow_steps.merge_workflow_result(report, {
+                "status": "PASS",
+                "steps": [],
+                "case_run": {"claims": [
+                    {"claimId": "S-055.2", "kind": "journey", "status": "PASS"},
+                ]},
+            })
+
+        self.assertEqual(merged["case_run"]["claims"], [
+            {"claimId": "S-055.2", "kind": "e2e", "status": "FAIL"},
+            {"claimId": "S-055.2", "kind": "journey", "status": "PASS"},
+        ])
+
     def test_workflow_cron_fixture_cleanup_preserves_the_watched_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             crons = Path(directory) / ".kb" / "crons"

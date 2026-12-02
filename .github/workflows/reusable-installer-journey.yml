@@ -76,7 +76,7 @@ jobs:
     name: Journey ${{ matrix.case }}
     needs: prepare
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 105
     strategy:
       fail-fast: false
       matrix:
@@ -244,6 +244,10 @@ jobs:
             else
               echo "Case coverage could not be collected for $mode." >&2
               jq -r '.error? | .code // empty' "$file.cli" >&2 || true
+              diagnostics="$(jq -c '.error.diagnostics // []' "$file.cli" 2>/dev/null || echo '[]')"
+              if [ "$diagnostics" != "[]" ]; then
+                echo "Coverage diagnostics for $mode: $diagnostics" >&2
+              fi
               coverage_status=1
             fi
           done

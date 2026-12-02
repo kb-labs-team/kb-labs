@@ -747,6 +747,18 @@ exec "$REAL_TAR" "$@"
         owner_report_path = mode_dir / "service-secured.json"
         owner_report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertTrue(selected_owners_have_evidence(mode_dir, "secured"))
+        report["case_run"]["claims"] = [
+            {"claimId": "S-268.1", "kind": "journey", "status": "PASS"},
+            {"claimId": "S-268.1", "kind": "e2e", "status": "FAIL"},
+        ]
+        owner_report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
+        self.assertTrue(selected_owners_have_evidence(mode_dir, "secured"))
+        report["case_run"]["claims"] = [
+            {"claimId": "S-268.1", "kind": "e2e", "status": "PASS"},
+        ]
+        owner_report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "secured"))
+        report["case_run"]["claims"] = [{"claimId": "S-268.1", "status": "PASS"}]
         report["steps"] = []
         owner_report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertFalse(selected_owners_have_evidence(mode_dir, "secured"))

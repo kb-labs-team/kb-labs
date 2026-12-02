@@ -40,6 +40,10 @@ class DockerCommandError(RuntimeError):
             return False
         if self.returncode == 137:
             return True
+        if self.returncode == 128 and self.detail == (
+            "OCI runtime exec failed: exec failed: cannot exec in a stopped container"
+        ):
+            return True
         if self.returncode == 1 and re.fullmatch(
             rf"Error response from daemon: container {re.escape(container_id)} is not running",
             self.detail,
