@@ -3,7 +3,7 @@ set -euo pipefail
 
 patch=${1:?Usage: publish-dependency-cooldown.sh <verified-patch>}
 base=${BASE_BRANCH:?Missing default branch}
-branch=automation/dependency-cooldown-cleanup
+branch=verify/dependency-cleanup-proof-20261202
 subject='chore(deps): remove expired dependency exceptions'
 
 # The patch was verified against the checkout SHA. If master has advanced,
@@ -52,7 +52,7 @@ fi
 if [[ -n "$existing_pr" ]]; then
   gh pr view "$existing_pr" --json url --jq .url
 else
-  gh pr create --base "$base" --head "$branch" --title "$subject" --body-file - <<'BODY'
+  gh pr create --draft --base "$base" --head "$branch" --title "$subject" --body-file - <<'BODY'
 ## What
 
 Remove expired exact pnpm release-age exceptions and eligible temporary overrides.

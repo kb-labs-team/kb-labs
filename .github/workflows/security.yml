@@ -81,7 +81,7 @@ jobs:
     name: Open or refresh dependency exception cleanup PR
     needs: prepare-cooldown-cleanup
     if: >-
-      github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch &&
+      github.ref_type == 'branch' && github.ref_name == 'verify/dependency-maintenance-fixture-20261202' &&
       needs.prepare-cooldown-cleanup.outputs.changed == 'true' &&
       (github.event_name == 'schedule' || inputs.publish_cleanup)
     runs-on: ubuntu-latest
@@ -110,7 +110,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
-          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_BRANCH: ${{ github.ref_name }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           bot_login="${APP_SLUG}[bot]"
