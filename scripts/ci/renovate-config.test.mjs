@@ -6,7 +6,6 @@ import { validateBody } from './validate-pr-description.mjs';
 
 const config = readFileSync(new URL('../../.github/renovate.json5', import.meta.url), 'utf8');
 
-// case: S-324.5
 
 function packageRule(description) {
   const section = config.slice(config.indexOf('  packageRules: ['));
@@ -18,9 +17,11 @@ function packageRule(description) {
   return section.slice(ruleStart, ruleEnd);
 }
 
+// case: S-324.5
 test('Renovate uses the npm manager and applies the ordinary dependency cooldown', () => {
   assert.match(config, /enabledManagers: \["npm", "gomod", "github-actions", "dockerfile"\]/);
   assert.match(config, /minimumReleaseAge: "7 days"/);
+  assert.match(config, /semanticCommits: "enabled"/);
   assert.match(config, /internalChecksFilter: "strict"/);
   assert.doesNotMatch(config, /enabledManagers: \[[^\]]*"pnpm"/);
   assert.doesNotMatch(config, /internalChecksAsSuccess:\s*true/);
