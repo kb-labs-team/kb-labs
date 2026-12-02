@@ -8,6 +8,14 @@ describe('SandboxRunner — CLI command workspace routing', () => {
   function createRunner() {
     const execute = vi.fn<ExecutionBackend['execute']>()
     const backend: ExecutionBackend = {
+      health: vi.fn().mockResolvedValue({
+        healthy: true, backend: 'in-process', executionMode: 'in-process',
+      }),
+      executionMode: 'in-process',
+      stats: vi.fn().mockResolvedValue({
+        totalExecutions: 0, successCount: 0, errorCount: 0, avgExecutionTimeMs: 0,
+      }),
+      shutdown: vi.fn().mockResolvedValue(undefined),
       execute: execute.mockResolvedValue({
         ok: true,
         data: { ok: true, result: { cases: [] } },
