@@ -4,10 +4,18 @@
 
 ### Dependency maintenance proposes routine updates and expired exception cleanup
 
-Renovate proposes eligible npm and pnpm updates after the workspace release-age
-window. Selected patch and minor updates in the root and devkit tooling
-manifests can automerge after required checks. A security fix that needs an early release goes through review
-with an exact version in `minimumReleaseAgeExclude`.
+Automated dependency updates, including security fixes, wait seven days from
+publication. Selected patch and minor updates in the root and devkit tooling
+manifests can automerge after required checks. Security fix PRs require review.
+Dependabot alerts and the daily audit report vulnerabilities as they are found.
+Disable Dependabot security update PRs in the repository settings because its
+cooldown applies only to routine version updates.
+
+For a critical advisory that requires an earlier fix, open a manual PR with the
+GHSA or CVE, the exact fixed version, and the reason to update before seven days.
+Add only that exact `package@version` to `minimumReleaseAgeExclude` and get the
+PR reviewed. The daily cleanup proposes removing the exception when the version
+reaches seven days.
 
 The Security scan runs the full npm audit daily and on demand. To verify the
 cleanup without publishing, run the workflow manually with `publish_cleanup`

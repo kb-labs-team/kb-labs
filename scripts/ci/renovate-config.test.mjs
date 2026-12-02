@@ -18,9 +18,10 @@ function packageRule(description) {
 }
 
 // case: S-324.5
-test('Renovate uses the npm manager and applies the ordinary dependency cooldown', () => {
+test('Renovate uses the npm manager and waits seven days from publication for dependency updates', () => {
   assert.match(config, /enabledManagers: \["npm", "gomod", "github-actions", "dockerfile"\]/);
-  assert.match(config, /minimumReleaseAge: "7 days"/);
+  assert.match(config, /^  minimumReleaseAge: "7 days",$/m);
+  assert.match(config, /^  minimumReleaseAgeBehaviour: "timestamp-required",$/m);
   assert.match(config, /semanticCommits: "enabled"/);
   assert.match(config, /internalChecksFilter: "strict"/);
   assert.doesNotMatch(config, /enabledManagers: \[[^\]]*"pnpm"/);
@@ -49,11 +50,12 @@ test('only allowlisted development tooling can automerge, in its own group after
   assert.equal((config.match(/automerge:\s*true/g) ?? []).length, 1);
 });
 
-test('security updates stay immediate, review-gated and excluded from pnpm age bypasses', () => {
+test('automatic security updates also wait seven days and require review', () => {
   const match = config.match(/vulnerabilityAlerts: \{([\s\S]*?)\n  \},/);
   assert.ok(match, 'Missing vulnerabilityAlerts configuration');
-  assert.match(match[1], /prCreation: "immediate"/);
-  assert.match(match[1], /minimumReleaseAge: null/);
+  assert.match(match[1], /enabled: true/);
+  assert.match(match[1], /minimumReleaseAge: "7 days"/);
+  assert.match(match[1], /internalChecksFilter: "strict"/);
   assert.match(match[1], /automerge: false/);
   assert.match(config, /pnpmMinimumReleaseAgeExcludeSecurityUpdates: false/);
 });
