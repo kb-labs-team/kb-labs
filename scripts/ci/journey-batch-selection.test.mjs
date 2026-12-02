@@ -51,7 +51,7 @@ test('manual dispatch uses the full batch and a PR cannot start it', () => {
   assert.throws(() => resolveSelection('pull_request', 'any'), /no declared case selection/);
 });
 
-// case: S-262.26
+// case: S-262.29
 test('only opt-in batch pushes share a branch concurrency group', () => {
   const rollingPush = "github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/heads/batch/rolling/branches/')";
   assert.equal(workflow.concurrency.group, `journey-batch-\${{ ${rollingPush} && github.ref || github.run_id }}`);
