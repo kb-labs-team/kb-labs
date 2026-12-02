@@ -2436,7 +2436,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
     def test_doctor_root_isolation_claim_checks_repair_and_main_status(self):
         with tempfile.TemporaryDirectory(prefix="journey-doctor-isolation-") as temp:
             root = Path(temp)
-            source = root / "KB Labs ' primary"
+            source = root / "KB Labs '$` primary\nroot"
             receipt = source / ".kb/v2/receipt.json"
             receipt.parent.mkdir(parents=True)
             main_gateway_health_url = "http://127.0.0.1:4100/health"
@@ -2448,10 +2448,11 @@ class InstallerCaseStepsTest(unittest.TestCase):
             calls = []
             primary_running = False
             fixture_running = {}
-            installed_at_cross_root_start = False
+            applied_gateway_url = None
+            applied_without_b_receipt = False
 
             def run_command(args):
-                nonlocal primary_running
+                nonlocal primary_running, applied_gateway_url, applied_without_b_receipt
                 calls.append(args)
                 if args[1] == "install":
                     fake_product_install(args)
@@ -2469,11 +2470,22 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 elif args[1] == "start" and str(source) in args:
                     primary_running = True
                     output = {"ok": True, "data": {"operation": "start"}}
+                elif args[1] == "apply":
+                    applied_gateway_url = args[args.index("--gateway-url") + 1]
+                    requested_root = Path(args[args.index("--platform-root") + 1])
+                    applied_without_b_receipt = not requested_root.exists()
+                    stop_command = f"kb-create stop --platform-root {shlex.quote(str(source.resolve()))}"
+                    output = {"ok": False, "error": {
+                        "code": "KB_HOST_ALREADY_RUNNING",
+                        "message": f"The KB Labs host for platform root {source.resolve()} is already running (pid 42).",
+                        "hint": f"Stop that platform first with `{stop_command}`.",
+                        "meta": {"pid": "42", "platformRoot": str(source.resolve()),
+                                 "nextCommand": stop_command},
+                    }}
+                    return subprocess.CompletedProcess(args, 1, json.dumps(output), "")
                 elif args[1] == "start":
                     requested_root = Path(args[args.index("--platform-root") + 1])
-                    nonlocal installed_at_cross_root_start
-                    installed_at_cross_root_start = (requested_root / "current/.kb/v2/receipt.json").is_file()
-                    if not installed_at_cross_root_start:
+                    if not (requested_root / "current/.kb/v2/receipt.json").is_file():
                         output = {"ok": False, "error": {"code": "KB_INSTALL_LAYOUT_UNSUPPORTED",
                                    "message": "the requested platform root has no installed receipt",
                                    "hint": "install the platform before starting it"}}
@@ -2504,7 +2516,8 @@ class InstallerCaseStepsTest(unittest.TestCase):
             stable_index = root / "stable-index.json"
             stable_index.write_text("{}")
             registry = "http://journey-verdaccio.test:4873"
-            journey = run_doctor_root_isolation_step(mode="local", launcher="kb-create", stable_index=stable_index,
+            fixture_launcher = str(root / "bin" / "kb-create")
+            journey = run_doctor_root_isolation_step(mode="local", launcher=fixture_launcher, stable_index=stable_index,
                                                      platform_root=source, run_command=run_command,
                                                      marketplace_npm_url=registry)
 
@@ -2515,18 +2528,21 @@ class InstallerCaseStepsTest(unittest.TestCase):
         self.assertEqual(journey.steps[1].status, "PASS")
         isolated_installs = [call for call in calls if call[1] == "install"
                              and "s025-root-isolation" in call[call.index("--platform-root") + 1]]
-        self.assertEqual(len(isolated_installs), 2,
-                         "S-025.8 must create its own installed fixture when selected independently")
+        self.assertEqual(len(isolated_installs), 1,
+                         "S-025.8 must not install B before probing the conflicting Gateway claim")
         for fixture_install in isolated_installs:
             self.assertIn("--marketplace-npm-url", fixture_install)
             self.assertEqual(fixture_install[fixture_install.index("--marketplace-npm-url") + 1], registry)
-        self.assertTrue(installed_at_cross_root_start)
-        fixture_install = isolated_installs[1]
-        self.assertIn("--gateway-url", fixture_install)
-        self.assertEqual(fixture_install[fixture_install.index("--gateway-url") + 1],
-                         main_gateway_health_url.removesuffix("/health"),
-                         "S-025.8 must make B claim A's receipt-recorded Gateway URL")
-        self.assertEqual(calls[-1][1], "uninstall")
+        apply_calls = [call for call in calls if call[1] == "apply"
+                       and "s025-root-isolation" in call[call.index("--platform-root") + 1]]
+        self.assertEqual(len(apply_calls), 1)
+        self.assertEqual(applied_gateway_url, main_gateway_health_url.removesuffix("/health"),
+                         "S-025.8 must apply B using A's exact receipt-recorded Gateway URL")
+        self.assertTrue(applied_without_b_receipt,
+                        "S-025.8 must refuse the Gateway claim before writing B's receipt")
+        self.assertEqual(apply_calls[0][apply_calls[0].index("--scenario") + 1], "commit")
+        self.assertIn([fixture_launcher, "stop", "--platform-root", str(source.resolve()), "--json"], calls,
+                      "execute the printed stop command through the installed launcher path")
 
     def test_fixture_seeder_uses_product_install_and_requirement_is_an_explicit_fault(self):
         with tempfile.TemporaryDirectory(prefix="journey-doctor-fixture-") as temp:
