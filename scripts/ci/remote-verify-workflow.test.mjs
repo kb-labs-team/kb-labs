@@ -23,6 +23,15 @@ test('project-scoped workflow lint registers the checkout in a job-local KB_HOME
   assert.ok(configureIndex >= 0 && registerIndex > configureIndex && lintIndex > registerIndex, 'temporary registry configuration and checkout registration run before workflow lint');
   assert.doesNotMatch(run, /GITHUB_ENV/, 'the project registry does not leak into later tests');
 });
+// case: S-262.26
+test('only opt-in direct remote verification pushes share a branch concurrency group', () => {
+  const workflow = readYaml('.github/workflows/remote-verify.yml');
+  const rollingPush = "github.event_name == 'push' && !github.event.deleted && !inputs.profile && startsWith(github.ref, 'refs/heads/verify/rolling/branches/')";
+  assert.equal(workflow.concurrency?.group, `remote-verify-\${{ ${rollingPush} && github.ref || format('{0}-{1}', github.run_id, inputs.job_prefix) }}`);
+  assert.equal(workflow.concurrency?.['cancel-in-progress'], `\${{ ${rollingPush} }}`);
+  assert.deepEqual(workflow.on.push.branches, ['verify/**']);
+});
+
 // case: S-262.7
 test('remote verification builds once and fans out independent and artifact-dependent test matrices', () => {
   const workflow = readYaml('.github/workflows/remote-verify.yml');

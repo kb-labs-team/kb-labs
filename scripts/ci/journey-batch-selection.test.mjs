@@ -51,10 +51,15 @@ test('manual dispatch uses the full batch and a PR cannot start it', () => {
   assert.throws(() => resolveSelection('pull_request', 'any'), /no declared case selection/);
 });
 
-test('full journey runs use independent concurrency groups without a PR trigger', () => {
-  assert.equal(workflow.concurrency.group, 'journey-batch-${{ github.run_id }}');
-  assert.equal(workflow.concurrency['cancel-in-progress'], false);
+// case: S-262.26
+test('only opt-in batch pushes share a branch concurrency group', () => {
+  const rollingPush = "github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/heads/batch/rolling/branches/')";
+  assert.equal(workflow.concurrency.group, `journey-batch-\${{ ${rollingPush} && github.ref || github.run_id }}`);
+  assert.equal(workflow.concurrency['cancel-in-progress'], `\${{ ${rollingPush} }}`);
+  assert.deepEqual(workflow.on.push.branches, ['batch/**']);
   assert.equal(workflow.on.pull_request, undefined);
+  assert.equal(resolveSelection('push', 'batch/rolling/branches/workspace'), 'full');
+  assert.equal(resolveSelection('push', 'batch/rolling/branches/workspace/areas/marketplace'), 'area:marketplace');
 });
 
 // case: S-262.21
