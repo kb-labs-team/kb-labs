@@ -32,6 +32,8 @@ gh run view 46888315552 --repo kb-labs-team/kb-labs --json event,headBranch,head
 
 Match the workflow, trigger, and SHA before attaching, rerunning, or interpreting a verdict. Queue time affects feedback latency. Estimate runner usage by summing the execution time of jobs that obtained a runner, including parallel jobs.
 
+For a failed run, start with the run’s CI evidence where available. [Failure diagnostics](references/failure-diagnostics.md) describes the artifact, Docker startup evidence, and manual dispatch.
+
 ## Change job routing
 
 - Use the actual diff and keep the default route when the comparison cannot be verified. Check both endpoints of renames and preserve explicit full-verification requests.
