@@ -343,6 +343,18 @@ class InstallerCaseStepsTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "integrity disagrees"):
                 installer_case_steps._workspace_provenance_tarball(
                     packages, package, version, "sha512-wrong")
+
+            wrong_identity = json.dumps({"name": "@kb-labs/other-package", "version": version}).encode()
+            with tarfile.open(tarball, "w:gz") as archive:
+                member = tarfile.TarInfo("package/package.json")
+                member.size = len(wrong_identity)
+                archive.addfile(member, io.BytesIO(wrong_identity))
+            wrong_integrity = "sha512-" + base64.b64encode(
+                hashlib.sha512(tarball.read_bytes()).digest()).decode()
+            with self.assertRaisesRegex(RuntimeError, "identity disagrees"):
+                installer_case_steps._workspace_provenance_tarball(
+                    packages, package, version, wrong_integrity)
+
             with self.assertRaisesRegex(RuntimeError, "no indexed record or workspace package"):
                 installer_case_steps._workspace_provenance_tarball(
                     packages, package, "9.9.9", "sha512-missing")
