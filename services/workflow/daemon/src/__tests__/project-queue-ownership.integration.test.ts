@@ -35,7 +35,9 @@ describe('workflow project queue ownership', () => {
       platform: {
         executionBackend: createWorkflowExecutionBackendFixture().backend,
         hasExecutionBackend: true,
-        getAdapter: () => ({ startupCleanup: vi.fn().mockResolvedValue([retained]) }),
+        getAdapter: <T = unknown>() => ({
+          startupCleanup: vi.fn().mockResolvedValue([retained]),
+        }) as T,
       },
       workspaceRoot: '/tmp/project-b',
       projectRoot: '/tmp/project-b',
