@@ -3267,7 +3267,7 @@ def run_doctor_root_isolation_step(*, mode: str, launcher: str, stable_index: Pa
                     raise RuntimeError(f"cross-root apply did not identify the active Gateway owner and runnable stop command: {error}")
                 if root.exists():
                     raise RuntimeError("conflicting cross-root apply modified platform B before reporting its owner")
-                stopped = run_command(stop_argv + ["--json"])
+                stopped = run_command([launcher, *stop_argv[1:], "--json"])
                 _data(stopped, "execute printed cross-root stop command")
                 main_status = _data(run_command([launcher, "status", "--platform-root", str(platform_root), "--json"]),
                                     "main status after suggested stop command")

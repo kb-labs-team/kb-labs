@@ -2516,7 +2516,8 @@ class InstallerCaseStepsTest(unittest.TestCase):
             stable_index = root / "stable-index.json"
             stable_index.write_text("{}")
             registry = "http://journey-verdaccio.test:4873"
-            journey = run_doctor_root_isolation_step(mode="local", launcher="kb-create", stable_index=stable_index,
+            fixture_launcher = str(root / "bin" / "kb-create")
+            journey = run_doctor_root_isolation_step(mode="local", launcher=fixture_launcher, stable_index=stable_index,
                                                      platform_root=source, run_command=run_command,
                                                      marketplace_npm_url=registry)
 
@@ -2540,6 +2541,8 @@ class InstallerCaseStepsTest(unittest.TestCase):
         self.assertTrue(applied_without_b_receipt,
                         "S-025.8 must refuse the Gateway claim before writing B's receipt")
         self.assertEqual(apply_calls[0][apply_calls[0].index("--scenario") + 1], "commit")
+        self.assertIn([fixture_launcher, "stop", "--platform-root", str(source.resolve()), "--json"], calls,
+                      "execute the printed stop command through the installed launcher path")
 
     def test_fixture_seeder_uses_product_install_and_requirement_is_an_explicit_fault(self):
         with tempfile.TemporaryDirectory(prefix="journey-doctor-fixture-") as temp:
