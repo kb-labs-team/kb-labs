@@ -5,8 +5,8 @@
 ### Dependency maintenance proposes routine updates and expired exception cleanup
 
 Renovate proposes eligible npm and pnpm updates after the workspace release-age
-window. Selected development tooling patch and minor updates can automerge after
-required checks. A security fix that needs an early release goes through review
+window. Selected patch and minor updates in the root and devkit tooling
+manifests can automerge after required checks. A security fix that needs an early release goes through review
 with an exact version in `minimumReleaseAgeExclude`.
 
 The Security scan runs the full npm audit daily and on demand. To verify the

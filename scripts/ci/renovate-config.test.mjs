@@ -38,6 +38,7 @@ test('only allowlisted development tooling can automerge, in its own group after
   assert.match(genericMinor, /groupName: "non-major dependencies"/);
   assert.match(tooling, /matchManagers: \["npm"\]/);
   assert.match(tooling, /matchDepTypes: \["devDependencies"\]/);
+  assert.match(tooling, /matchFileNames: \["package\.json", "infra\/devkit\/package\.json"\]/);
   assert.match(tooling, /matchUpdateTypes: \["patch", "minor"\]/);
   assert.match(tooling, /groupName: "development tooling"/);
   assert.match(tooling, /automerge: true/);

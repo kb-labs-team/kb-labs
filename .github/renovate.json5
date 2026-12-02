@@ -45,6 +45,7 @@
       description: "Automerge allowlisted npm development tooling after CI",
       matchManagers: ["npm"],
       matchDepTypes: ["devDependencies"],
+      matchFileNames: ["package.json", "infra/devkit/package.json"],
       matchPackageNames: ["eslint", "prettier", "vitest", "@vitest/coverage-istanbul", "@vitest/coverage-v8"],
       matchUpdateTypes: ["patch", "minor"],
       groupName: "development tooling",
