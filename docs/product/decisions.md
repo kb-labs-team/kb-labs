@@ -1,5 +1,27 @@
 # Product decisions log
 
+## 2026-12-02
+
+### Dependency maintenance proposes routine updates and expired exception cleanup
+
+Renovate proposes eligible npm and pnpm updates after the workspace release-age
+window. Selected development tooling patch and minor updates can automerge after
+required checks. A security fix that needs an early release goes through review
+with an exact version in `minimumReleaseAgeExclude`.
+
+The Security scan runs the full npm audit daily and on demand. To verify the
+cleanup without publishing, run the workflow manually with `publish_cleanup`
+left unchecked. The preview shows the verified diff and keeps it as an artifact.
+On the default branch, the scheduled run or a manual run with `publish_cleanup`
+checked opens or updates the cleanup PR when there is a verified diff. A
+candidate that fails lockfile or audit verification stays in the workflow log
+for a maintainer. The cleanup branch uses the usual PR checks and review. The publisher uses a
+GitHub App installed only on `kb-labs`. Store its client ID in the Actions
+variable `DEPENDENCY_MAINTENANCE_APP_CLIENT_ID` and its private key in
+`DEPENDENCY_MAINTENANCE_APP_PRIVATE_KEY`. The app needs write access to
+repository contents and pull requests.
+Cases S-324.4–S-324.6.
+
 ## 2026-12-01
 
 ### Local dependency audit deferrals expire with the patch's release-age window
@@ -33,8 +55,8 @@ The GitHub dependency audit keeps its
 
 When adding a temporary override, add an entry to `temporaryOverrides` with
 its `selector`, current `value`, replacement `package` and `version`, and
-`reason`. When the check flags an expired override, test the replacement and
-remove the override and its tracking entry together. Run
+`reason`. The cleanup job tests an eligible replacement and proposes removal
+of the override together with its tracking entry. Run
 `node scripts/ci/dependency-cooldown.mjs expiry` to check the workspace locally.
 Cases S-324.1–S-324.3.
 
