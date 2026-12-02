@@ -164,7 +164,7 @@ export async function expiryIssues({ workspace, policy, publication, now = Date.
   return issues;
 }
 
-function npmPublication() {
+export function npmPublication() {
   const packages = new Map();
   return async (name, version) => {
     if (!packages.has(name)) {
