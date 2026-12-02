@@ -16,6 +16,36 @@ import jsonl
 
 
 class WorkflowJourneyTests(unittest.TestCase):
+    def test_workflow_fixture_timeout_reports_ids_and_redacts_command_output(self):
+        clock = [0.0]
+        calls = [0]
+
+        def fake_sleep(seconds):
+            clock[0] += seconds
+
+        def fake_run(args, *, env, cwd, timeout=120, input_text=None):
+            calls[0] += 1
+            if calls[0] == 1:
+                return CompletedProcess(args, 0, json.dumps({"ok": True, "data": [
+                    {"id": "journey-hello", "name": "journey-hello", "source": "standalone"},
+                ]}))
+            return CompletedProcess(args, 1, "", stderr="secret-token-must-not-appear")
+
+        original = workflow_steps.run_cli
+        workflow_steps.run_cli = fake_run
+        try:
+            with self.assertRaises(AssertionError) as caught:
+                workflow_steps._wait_for_workflow_fixtures(
+                    env={}, cwd=Path("/tmp/fixture"), clock=lambda: clock[0], sleep=fake_sleep)
+        finally:
+            workflow_steps.run_cli = original
+
+        message = str(caught.exception)
+        self.assertIn("expected IDs: ['journey-cron-target', 'journey-fails', 'journey-hello']", message)
+        self.assertIn("observed IDs: ['journey-hello']", message)
+        self.assertIn("last command error type: AssertionError", message)
+        self.assertNotIn("secret-token-must-not-appear", message)
+
     # case: S-007.5
     def test_workflow_health_claim_uses_the_registered_project_and_raw_payload(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -516,6 +546,8 @@ class WorkflowJourneyTests(unittest.TestCase):
                     clock=lambda: clock[0],
                     sleep=fake_sleep,
                 )
+                self.assertTrue((project / ".kb" / "crons").is_dir())
+                self.assertFalse((project / ".kb" / "crons" / "journey-cron.yml").exists())
             finally:
                 workflow_steps.run_cli = old_run_cli
                 workflow_steps.run_pty_command = old_run_pty_command
@@ -553,6 +585,44 @@ class WorkflowJourneyTests(unittest.TestCase):
             merged = workflow_steps.merge_workflow_result(report, result.__dict__)
             merged_ids = {claim["claimId"] for claim in merged["case_run"]["claims"]}
             self.assertEqual(merged_ids, claims | {"S-001.1"})
+
+    def test_workflow_report_merge_keeps_e2e_and_journey_claims(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "service-local.json"
+            report.write_text(json.dumps({
+                "steps": [],
+                "case_run": {"mode": "local", "claims": [
+                    {"claimId": "S-055.2", "kind": "e2e", "status": "FAIL"},
+                ]},
+            }))
+
+            merged = workflow_steps.merge_workflow_result(report, {
+                "status": "PASS",
+                "steps": [],
+                "case_run": {"claims": [
+                    {"claimId": "S-055.2", "kind": "journey", "status": "PASS"},
+                ]},
+            })
+
+        self.assertEqual(merged["case_run"]["claims"], [
+            {"claimId": "S-055.2", "kind": "e2e", "status": "FAIL"},
+            {"claimId": "S-055.2", "kind": "journey", "status": "PASS"},
+        ])
+
+    def test_workflow_cron_fixture_cleanup_preserves_the_watched_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            crons = Path(directory) / ".kb" / "crons"
+            crons.mkdir(parents=True)
+            owned = crons / "journey-cron.yml"
+            other = crons / "studio-a.yml"
+            owned.write_text("schedule: disabled\n")
+            other.write_text("schedule: enabled\n")
+
+            workflow_steps.cleanup_workflow_cron_fixture(Path(directory))
+
+            self.assertFalse(owned.exists())
+            self.assertTrue(other.is_file())
+            self.assertTrue(crons.is_dir())
 
 
 if __name__ == "__main__":

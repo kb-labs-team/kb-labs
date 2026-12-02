@@ -94,7 +94,7 @@ jobs:
     needs: [plan, prepare]
     if: needs.plan.outputs.claims != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -147,7 +147,7 @@ jobs:
     needs: [plan, prepare, journey]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       CLAIMS: ${{ needs.plan.outputs.claims }}
       PLAN_RESULT: ${{ needs.plan.result }}
@@ -156,6 +156,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: Test comparison and check scope
         env:
@@ -191,5 +192,6 @@ jobs:
               ln -s "$report" "$evidence/$side/$mode"
             done
           done
-          python3 e2e/journey/pr_delta.py check "$evidence/base" "$evidence/candidate" \
-            "$BASE_SHA" "$CANDIDATE_SHA" "$CLAIMS" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 e2e/journey/pr_delta.py check \
+            "$evidence/base" "$evidence/candidate" "$BASE_SHA" "$CANDIDATE_SHA" "$CLAIMS" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

@@ -12,6 +12,7 @@ from typing import Any
 
 from scoreboard_contract import release_gate_modes
 from scoreboard import write_scoreboards
+from dispatch_registry import RUNNERS
 
 
 STAGES = ("reset", "build", "unit", "candidate", "local", "secured", "total")
@@ -85,23 +86,84 @@ def selected_owners_have_evidence(directory: Path, mode: str) -> bool:
     owners = plan.get("selectedClaimOwners") if isinstance(plan, dict) else None
     prerequisites = plan.get("prerequisiteSteps") if isinstance(plan, dict) else None
     selected_claims = plan.get("steps") if isinstance(plan, dict) else None
+    selectors = plan.get("runners") if isinstance(plan, dict) else None
     if (not isinstance(owners, dict) or not isinstance(prerequisites, list)
-            or not isinstance(selected_claims, list)
+            or not isinstance(selected_claims, list) or not isinstance(selectors, list)
+            or any(not isinstance(selector, str) for selector in selectors)
+            or len(selectors) != len(set(selectors))
             or any(not isinstance(claim, str) for claim in selected_claims)
             or any(not isinstance(name, str) or not name or not isinstance(claims, list) or not claims
                    or any(not isinstance(claim, str) or not claim for claim in claims)
                    for name, claims in owners.items())
             or any(not isinstance(name, str) or not name for name in prerequisites)):
         return False
+    report_runners: dict[str, str] = {}
+    runner_reports: dict[str, str] = {}
+    service_selectors = []
+    for selector in selectors:
+        runner = RUNNERS.get(selector)
+        if runner is None or runner.mode != mode:
+            return False
+        report_name = f"installer-case-{mode}-{runner.front_door}-{runner.scenario}-{runner.variant}.json"
+        if report_name in report_runners:
+            return False
+        report_runners[report_name] = selector
+        runner_reports[selector] = report_name
+        if runner.service_profile == "nightly":
+            service_selectors.append(selector)
+    if len(service_selectors) > 1:
+        return False
+    if service_selectors:
+        report_runners[f"service-{mode}.json"] = service_selectors[0]
+
     owner_obligations = [(name, claim) for name, claims in owners.items()
                          if isinstance(name, str) and isinstance(claims, list)
                          for claim in claims if isinstance(claim, str)]
-    required_prerequisites = {name for name in prerequisites if isinstance(name, str)}
-    if not owner_obligations or any(claim not in selected_claims for _name, claim in owner_obligations):
+    owner_assignments: dict[tuple[str, str], set[str]] = {}
+    assignments_by_runner = plan.get("selectedOwningStepsByRunner")
+    if not isinstance(assignments_by_runner, dict):
         return False
-    evidence: set[tuple[str, str]] = set()
+    for selector, steps in assignments_by_runner.items():
+        if selector not in runner_reports or not isinstance(steps, dict):
+            return False
+        for name, claims in steps.items():
+            if (not isinstance(name, str) or not isinstance(claims, list)
+                    or any(not isinstance(claim, str) for claim in claims)):
+                return False
+            for claim in claims:
+                owner_assignments.setdefault((name, claim), set()).add(selector)
+
+    def is_unassigned_runner_placeholder(step: dict, report_path: Path) -> bool:
+        message = step.get("message")
+        cases = step.get("cases")
+        name = step.get("name")
+        marker = "; this execution used "
+        if (step.get("status") != "SKIPPED" or not isinstance(message, str)
+                or not message.startswith("registered for runner(s) ") or marker not in message
+                or not isinstance(name, str) or not isinstance(cases, list)):
+            return False
+        registered_text, current_runner = message.removeprefix("registered for runner(s) ").split(marker, 1)
+        registered = [runner.strip() for runner in registered_text.split(",")]
+        if any(not runner for runner in registered) or registered != sorted(set(registered)):
+            return False
+        report_runner = report_runners.get(report_path.name)
+        if report_runner is None or current_runner != report_runner:
+            return False
+        assigned = sorted(set().union(*(
+            owner_assignments.get((name, claim), set())
+            for claim in cases if isinstance(claim, str)
+        )))
+        return bool(assigned) and registered == assigned and report_runner not in assigned
+
+    required_prerequisites = {name for name in prerequisites if isinstance(name, str)}
+    if (not owner_obligations
+            or any(claim not in selected_claims for _name, claim in owner_obligations)
+            or any(not owner_assignments.get((name, claim)) for name, claim in owner_obligations)
+            or not set(selected_claims).issubset({claim for _name, claim in owner_assignments})):
+        return False
     step_statuses: dict[str, set[str]] = {}
-    claim_statuses: dict[str, set[str]] = {}
+    owner_step_statuses: dict[tuple[str, str, str], set[str]] = {}
+    owner_claim_statuses: dict[tuple[str, str, str], set[str]] = {}
     for report_path in directory.glob("*.json"):
         if report_path.name.startswith("case-scoreboard") or report_path.name == plan_path.name:
             continue
@@ -114,10 +176,22 @@ def selected_owners_have_evidence(directory: Path, mode: str) -> bool:
         case_run = report.get("case_run")
         if isinstance(case_run, dict) and case_run.get("mode") == mode:
             for claim in case_run.get("claims", []):
-                if isinstance(claim, dict) and isinstance(claim.get("claimId"), str):
-                    claim_statuses.setdefault(claim["claimId"], set()).add(str(claim.get("status", "")))
+                if not isinstance(claim, dict) or not isinstance(claim.get("claimId"), str):
+                    continue
+                claim_id = claim["claimId"]
+                report_runner = report_runners.get(report_path.name)
+                for name, owner_claim in owner_obligations:
+                    if (claim_id == owner_claim and claim.get("kind", "journey") == "journey"
+                            and report_runner in owner_assignments.get((name, owner_claim), set())):
+                        key = (name, owner_claim, report_runner)
+                        owner_claim_statuses.setdefault(key, set()).add(str(claim.get("status", "")))
         for step in report.get("steps", []):
             if not isinstance(step, dict) or not isinstance(step.get("name"), str):
+                continue
+            if is_unassigned_runner_placeholder(step, report_path):
+                # Selection dispatch writes a placeholder into non-owning runner
+                # reports. It is not evidence either way; the assigned runner
+                # must still provide a PASS record and claim evidence below.
                 continue
             step_mode = step.get("mode")
             if step_mode is None and isinstance(case_run, dict):
@@ -127,16 +201,21 @@ def selected_owners_have_evidence(directory: Path, mode: str) -> bool:
             name = step["name"]
             status = str(step.get("status", ""))
             step_statuses.setdefault(name, set()).add(status)
-            if status == "PASS":
-                for claim in step.get("cases", []):
-                    if isinstance(claim, str):
-                        evidence.add((name, claim))
-    passing_claims = {claim for claim, statuses in claim_statuses.items() if statuses == {"PASS"}}
-    return (set(selected_claims).issubset(passing_claims)
-            and all(step_statuses.get(name) == {"PASS"} for name in required_prerequisites)
-            and all(step_statuses.get(name) == {"PASS"}
-                    and claim in passing_claims and (name, claim) in evidence
-                    for name, claim in owner_obligations))
+            report_runner = report_runners.get(report_path.name)
+            for owner_name, owner_claim in owner_obligations:
+                if (name == owner_name and owner_claim in step.get("cases", [])
+                        and report_runner in owner_assignments.get((owner_name, owner_claim), set())):
+                    key = (owner_name, owner_claim, report_runner)
+                    owner_step_statuses.setdefault(key, set()).add(status)
+    owner_evidence_passes = all(
+        owner_step_statuses.get((name, claim, runner)) == {"PASS"}
+        and owner_claim_statuses.get((name, claim, runner)) == {"PASS"}
+        for name, claim in owner_obligations
+        for runner in owner_assignments.get((name, claim), set())
+    )
+    return (all(step_statuses.get(name) == {"PASS"} for name in required_prerequisites)
+            and all(step_statuses.get(name) == {"PASS"} for name, _claim in owner_obligations)
+            and owner_evidence_passes)
 
 
 def mode_is_gating(directory: Path, mode: str, selected_cases: str = "") -> bool:

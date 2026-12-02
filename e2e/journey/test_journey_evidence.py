@@ -25,6 +25,27 @@ class CleanInstallCaseEvidenceTests(unittest.TestCase):
             })
             probe.assert_called_once_with(["node", "--version"], timeout=5)
 
+    def test_clean_install_evidence_attaches_to_journey_claim_only(self):
+        case_run = {
+            "mode": "local",
+            "claims": [
+                {"claimId": "PC-001.2", "kind": "e2e", "status": "FAIL"},
+                {"claimId": "PC-001.2", "kind": "journey", "status": "PASS"},
+            ],
+        }
+
+        result = apply_clean_install_case_evidence(
+            case_run, [{"name": "candidate provenance", "status": "PASS"}], claim_id="PC-001.2",
+            profile={"runner": "service-local:explore"}, candidate_digest="a" * 64,
+            candidate_verified=True, artifacts={"configRef": "config.jsonc"},
+        )
+
+        self.assertEqual(result["claims"], [
+            {"claimId": "PC-001.2", "kind": "e2e", "status": "FAIL"},
+            {"claimId": "PC-001.2", "kind": "journey", "status": "PASS",
+             "configRef": "config.jsonc"},
+        ])
+
     # case: S-315.2
     def test_real_journey_invocation_and_platform_config_symlink_are_captured(self):
         with tempfile.TemporaryDirectory() as temporary:

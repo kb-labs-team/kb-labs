@@ -29,7 +29,7 @@ func realWorkspace(t *testing.T) (*workspace.Workspace, *config.DevkitConfig) {
 }
 
 // Seam: devkit.yaml categories -> discovery -> the default-build attribute.
-// Every package under sites/ is a product app; nothing else is.
+// Sites and internal tools are excluded from default builds.
 // case: S-179.48
 func TestRealWorkspaceMarksExactlyTheSitesAsProductApps(t *testing.T) {
 	ws, cfg := realWorkspace(t)
@@ -43,7 +43,8 @@ func TestRealWorkspaceMarksExactlyTheSitesAsProductApps(t *testing.T) {
 		if isSite {
 			sites++
 		}
-		if isSite == category.BuiltByDefault() {
+		excludedFromDefault := isSite || pkg.Category == "internal-tool"
+		if excludedFromDefault == category.BuiltByDefault() {
 			t.Errorf("%s (%s, category %s): built by default = %t", pkg.Name, pkg.RelPath, pkg.Category, category.BuiltByDefault())
 		}
 	}

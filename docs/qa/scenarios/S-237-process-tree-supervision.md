@@ -4,7 +4,7 @@ title: Tooling — supervise complete process trees
 persona: developer
 area: tooling
 priority: P1
-status: active
+status: historical
 release: false
 modes: [local]
 surfaces: [cli]
@@ -13,6 +13,8 @@ surfaces: [cli]
 ## Goal
 
 As a tooling operator, inspect and clean up supervised command trees, including when the invoking supervisor exits unexpectedly, so hung or orphaned work is visible and does not outlive its owner.
+
+This case is retained as historical documentation because kb-runner is frozen as a legacy tool. Its scenarios remain available for reference; the freeze does not change the product clikit.
 
 ## Preconditions
 

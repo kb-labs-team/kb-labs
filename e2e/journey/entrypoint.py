@@ -159,15 +159,16 @@ def _write_partial_journey_result(target: Path, journey, *, env: dict[str, str])
     new_case_run = partial.get("case_run")
     if isinstance(old_case_run, dict) and isinstance(new_case_run, dict):
         claims = {
-            item["claimId"]: item
+            (item["claimId"], item.get("kind", "journey")): item
             for item in old_case_run.get("claims", [])
             if isinstance(item, dict) and isinstance(item.get("claimId"), str)
         }
         for item in new_case_run.get("claims", []):
             if isinstance(item, dict) and isinstance(item.get("claimId"), str):
-                current = claims.get(item["claimId"])
+                identity = (item["claimId"], item.get("kind", "journey"))
+                current = claims.get(identity)
                 if current is None or item.get("status") == "FAIL":
-                    claims[item["claimId"]] = item
+                    claims[identity] = item
         old_case_run["claims"] = [claims[key] for key in sorted(claims)]
         for key in ("selection", "selectedClaims"):
             old_case_run[key] = sorted(set(old_case_run.get(key, [])) | set(new_case_run.get(key, [])))

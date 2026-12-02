@@ -21,7 +21,9 @@ class LocalGateExecutionTests(unittest.TestCase):
         self.bin = Path(self.temp.name) / "bin"
         self.root.mkdir()
         self.bin.mkdir()
-        (self.root / "scripts").mkdir()
+        (self.root / "scripts/ci").mkdir(parents=True)
+        for name in ("dependency-cooldown.mjs", "dependency-cooldown.json"):
+            shutil.copyfile(SOURCE_ROOT / "scripts/ci" / name, self.root / "scripts/ci" / name)
         (self.root / "scripts/local-gate.sh").write_text(GATE_SOURCE.read_text())
         package_dir = self.root / "packages/fake"
         package_dir.mkdir(parents=True)
@@ -51,6 +53,10 @@ class LocalGateExecutionTests(unittest.TestCase):
             stub = self.bin / name
             failure_check = (
                 'if [[ "$1" == install && "${FAIL_PNPM_INSTALL:-}" == "1" ]]; then exit 1; fi\n'
+                'if [[ "$1" == audit ]]; then\n'
+                '  if [[ "${FAIL_PNPM_AUDIT:-}" == "1" ]]; then echo \'{"error":"registry unavailable"}\'; exit 1; fi\n'
+                '  echo \'{"advisories":{},"metadata":{"vulnerabilities":{"info":0,"low":0,"moderate":0,"high":0,"critical":0}}}\'\n'
+                'fi\n'
                 if name == "pnpm" else
                 'if [[ "${FAIL_' + name.upper().replace('-', '_') + ':-}" == "1" ]]; then exit 1; fi\n'
             )
@@ -102,6 +108,14 @@ class LocalGateExecutionTests(unittest.TestCase):
         calls = log.read_text().splitlines() if log.exists() else []
         return result, report, calls
 
+    def run_quick(self, *args):
+        env = os.environ.copy()
+        env.update({"PATH": f"{self.bin}{os.pathsep}{env['PATH']}", "TMPDIR": self.temp.name})
+        return subprocess.run(
+            ["bash", "scripts/local-gate.sh", "quick", *args], cwd=self.root,
+            env=env, text=True, capture_output=True,
+        )
+
     @staticmethod
     def stages(report):
         return {item["name"]: item for item in report["stages"]}
@@ -122,6 +136,13 @@ class LocalGateExecutionTests(unittest.TestCase):
         self.assertEqual(stages["secret scan"]["status"], "PASS")
         self.assertTrue(any(line.startswith("pnpm|install --frozen-lockfile|true") for line in calls))
         self.assertFalse(any(line.startswith("colima|") for line in calls))
+
+    # case: S-324.2
+    def test_dependency_audit_registry_error_fails_the_batch_gate(self):
+        result, report, calls = self.run_gate(FAIL_PNPM_AUDIT=1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.stages(report)["dependency audit"]["status"], "FAIL")
+        self.assertTrue(any(line.startswith("pnpm|audit --audit-level info --json|") for line in calls))
 
     def test_candidate_failure_blocks_journeys_and_skips_colima(self):
         result, report, calls = self.run_gate("--keep-going", FAIL_CANDIDATE=1)
@@ -149,6 +170,46 @@ class LocalGateExecutionTests(unittest.TestCase):
         dry, _, _ = self.run_gate("--full", "--dry-run")
         self.assertEqual(dry.returncode, 0, dry.stderr)
         self.assertIn("full release case journey matrix", dry.stdout)
+
+    def test_quick_uses_origin_default_branch_when_local_main_is_stale(self):
+        unrelated = self.root / "packages/unrelated"
+        unrelated.mkdir()
+        (unrelated / "package.json").write_text('{"name":"@test/unrelated"}\n')
+        subprocess.run(["git", "add", "packages/unrelated/package.json"], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "advance default branch"], cwd=self.root, check=True)
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/master", "HEAD"], cwd=self.root, check=True)
+        subprocess.run(
+            ["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master"],
+            cwd=self.root, check=True,
+        )
+
+        result = self.run_quick("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("quick packages: @test/gate", result.stdout)
+        self.assertNotIn("@test/unrelated", result.stdout)
+
+    def test_quick_falls_back_to_origin_master_when_origin_head_is_dangling(self):
+        unrelated = self.root / "packages/unrelated"
+        unrelated.mkdir()
+        (unrelated / "package.json").write_text('{"name":"@test/unrelated"}\n')
+        subprocess.run(["git", "add", "packages/unrelated/package.json"], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "advance default branch"], cwd=self.root, check=True)
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/master", "HEAD"], cwd=self.root, check=True)
+        subprocess.run(
+            ["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/missing"],
+            cwd=self.root, check=True,
+        )
+
+        result = self.run_quick("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("quick packages: @test/gate", result.stdout)
+        self.assertNotIn("@test/unrelated", result.stdout)
+
+    def test_quick_explicit_package_selection_bypasses_base_detection(self):
+        subprocess.run(["git", "update-ref", "-d", "refs/heads/local/main"], cwd=self.root, check=True)
+        result = self.run_quick("--packages", "@test/selected", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("quick packages: @test/selected", result.stdout)
 
     def test_missing_go_reports_a_working_install_step(self):
         no_go_bin = Path(self.temp.name) / "no-go-bin"
