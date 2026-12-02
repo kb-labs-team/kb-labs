@@ -394,6 +394,42 @@ class ContainerOutcomeTests(unittest.TestCase):
         self.assertEqual(outcomes[0]["events"][0]["Action"], "oom")
         self.assertIn("origin killed by OOM", outcomes[0]["verdict"])
 
+    def test_final_metrics_exec_race_retries_transient_inspect_timeout(self):
+        class ExitingContainer:
+            def __init__(self):
+                self.inspect_calls = 0
+
+            def inspect(self, _container_id):
+                return {"Id": FULL_CONTAINER_ID, "Name": "/origin",
+                        "State": {"Running": True, "ExitCode": 0}}
+
+            def inspect_for_monitor(self, _container_id, *, timeout):
+                self.inspect_calls += 1
+                if self.inspect_calls == 1:
+                    return {"Id": FULL_CONTAINER_ID, "Name": "/origin",
+                            "State": {"Running": True, "ExitCode": 0}}
+                if self.inspect_calls == 2:
+                    raise subprocess.TimeoutExpired(["docker", "inspect"], timeout)
+                return {"Id": FULL_CONTAINER_ID, "Name": "/origin",
+                        "State": {"Running": False, "ExitCode": 0}}
+
+            def logs(self, _container_id):
+                return {"stdout": "", "stderr": ""}
+
+            def events(self, _since):
+                return []
+
+            def metrics(self, _container_id):
+                raise DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 137, "exit 137")
+
+        backend = ExitingContainer()
+        with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
+            outcomes = collect_container_outcomes(backend, [FULL_CONTAINER_ID], directory, since="now")
+        self.assertEqual(backend.inspect_calls, 3)
+        self.assertEqual(outcomes[0]["metrics"]["unavailable"],
+                         "container exited before final metrics sampling")
+
+
     def test_final_metrics_exec_failure_stays_fatal_while_container_runs(self):
         class RunningContainer:
             def inspect(self, _container_id):
@@ -679,7 +715,7 @@ class ContainerOutcomeTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
                     with self.assertRaisesRegex(RuntimeError, "exit 137") as caught:
                         monitor_container(publisher, "publisher-id", directory)
-                    self.assertIn("could not confirm container exit" if publisher.timeout
+                    self.assertIn("container remained running" if publisher.timeout
                                   else "did not return a boolean Running state", str(caught.exception))
 
     def test_sigterm_during_exec_137_cannot_hide_unconfirmed_probe_failure(self):

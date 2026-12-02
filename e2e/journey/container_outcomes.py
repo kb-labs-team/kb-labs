@@ -82,7 +82,14 @@ def _confirm_container_stopped_after_exec_race(
                 backend, container_id,
                 timeout=min(_MONITOR_RECONCILE_INSPECT_TIMEOUT_SECONDS, remaining),
             )
-        except (OSError, RuntimeError, TimeoutExpired, TypeError, ValueError) as inspect_error:
+        except TimeoutExpired as inspect_error:
+            # Docker can briefly stop answering inspect while Compose is
+            # tearing down several containers at once. Retry within the same
+            # bounded reconciliation window; a timeout alone is not evidence
+            # that the container stopped.
+            time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+            continue
+        except (OSError, RuntimeError, TypeError, ValueError) as inspect_error:
             raise RuntimeError(
                 f"{error}; could not confirm container exit after metrics exec failure: {inspect_error}"
             ) from error
