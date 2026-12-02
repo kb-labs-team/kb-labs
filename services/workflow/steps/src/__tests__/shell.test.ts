@@ -395,6 +395,24 @@ describe('ShellOutput type shape', () => {
 // must stop its child process group when that boundary aborts the context.
 // ---------------------------------------------------------------------------
 describe('shellHandler — execution-boundary cancellation', () => {
+  it.skipIf(process.platform !== 'linux')('runs a fast-exiting command after synchronously recording its process identity', async () => {
+    const { ctx, cleanup } = makeShellTestContext()
+    const onProcessStarted = vi.fn(async () => undefined)
+    Object.defineProperty(ctx, 'onProcessStarted', { value: onProcessStarted })
+    try {
+      const execution = shellModule.execute(ctx, { command: "printf 'fast-exit\\n'" })
+
+      // The callback must run in the same stack as spawn, before any async
+      // /proc read gives libuv a chance to reap the short-lived child.
+      expect(onProcessStarted).toHaveBeenCalledOnce()
+      const result = await execution
+      expect(result).toMatchObject({ exitCode: 0, ok: true, stdout: 'fast-exit\n' })
+      expect(onProcessStarted).toHaveBeenCalledWith(expect.objectContaining({ pid: expect.any(Number), startTime: expect.any(String) }))
+    } finally {
+      cleanup()
+    }
+  })
+
   // case: S-243.5
   it('stops the child process group on boundary abort and flushes captured output', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'workflow-shell-timeout-'))
@@ -427,6 +445,19 @@ describe('shellHandler — execution-boundary cancellation', () => {
       await rm(directory, { recursive: true, force: true })
     }
   }, 5000)
+
+  it('streams short command stdout while process identity is being recorded', async () => {
+    const { ctx, cleanup } = makeShellTestContext()
+    Object.defineProperty(ctx, 'onProcessStarted', { value: async () => {
+      await new Promise<void>(resolve => { setTimeout(resolve, 200) })
+    } })
+    try {
+      const result = await shellModule.execute(ctx, { command: 'sleep 0.05; echo "after approval"' })
+      expect(result.stdout).toContain('after approval')
+      expect(ctx.api.events.emit).toHaveBeenCalledWith('log.line', expect.objectContaining({ stream: 'stdout', line: 'after approval' }))
+      expect(ctx.api.events.emit).toHaveBeenCalledTimes(1)
+    } finally { cleanup() }
+  })
 
   it('keeps successful stderr diagnostics at warn level', async () => {
     const { ctx, cleanup } = makeShellTestContext()

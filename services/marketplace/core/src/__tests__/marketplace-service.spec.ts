@@ -11,7 +11,7 @@ import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { PackageSource, MarketplaceSource, InstalledPackage, ResolvedPackage, MarketplaceEntryWithId } from '@kb-labs/marketplace-contracts';
-import type { IExtensionStore, ResolvedStoreEntry } from '@kb-labs/core-extension-store';
+import type { IExtensionStore, InstallPackageRequest, ResolvedStoreEntry } from '@kb-labs/core-extension-store';
 import { IntegrityMismatchError } from '@kb-labs/core-extension-store';
 import { readMarketplaceLock, DiagnosticCollector, createMarketplaceEntry } from '@kb-labs/core-discovery';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
@@ -175,6 +175,36 @@ describe('MarketplaceService', () => {
   // ── install ──────────────────────────────────────────────────────────
 
   describe('install', () => {
+    // case: S-268.24
+    it('rejects the unsupported kb: Registry CLI prefix before contacting sources', async () => {
+      const registryResolve = vi.fn(async () => ({ status: 'not-found-unowned' as const }));
+      const npmResolve = vi.fn(async () => ({ status: 'not-found-unowned' as const }));
+      const createSource = (kind: 'registry' | 'npm', resolveIdentity: MarketplaceSource['resolveIdentity']): MarketplaceSource => ({
+        kind,
+        resolveIdentity,
+        async resolve() { throw new Error('identity resolver should reject the spec first'); },
+        async install() { throw new Error('identity resolver should reject the spec first'); },
+        async remove() {},
+        async commitInstall() {},
+        async rollbackInstall() {},
+      });
+      const service = makeMarketplaceService({
+        platformRoot: tmpDir,
+        sources: [createSource('registry', registryResolve), createSource('npm', npmResolve)],
+      });
+
+      await expect(service.install({ scope: 'platform' }, ['kb:no-slash-here']))
+        .rejects.toMatchObject({ envelope: {
+          code: 'KB_RUNTIME_INPUT_INVALID',
+          details: { field: 'specs' },
+          message: expect.stringContaining('kb:'),
+          hint: expect.stringContaining('@scope/name'),
+        } });
+      expect(registryResolve).not.toHaveBeenCalled();
+      expect(npmResolve).not.toHaveBeenCalled();
+      expect(await fs.readdir(tmpDir)).toEqual([]);
+    });
+
     // case: S-268.14
     it('installs the npm artifact under the same identity recorded in the Marketplace lock', async () => {
       const sourceDir = path.join(marketplaceServiceTestWorkspaceRoot, 'plugins/commit');
@@ -552,16 +582,75 @@ describe('MarketplaceService', () => {
       expect(result.installed[0]?.primaryKind).toBe('plugin');
     });
 
-    // case: S-010.8
-    it('passes the configured npm registry to the extension store for plugin dependencies', async () => {
+    it('forwards per-request Registry artifact headers to the extension store', async () => {
+      const packageId = '@kb-labs/shared-token-plugin';
+      const { dir, integrity } = await createPluginDir(tmpDir, 'shared-token-plugin', packageId);
+      const artifactUrl = 'https://registry.fixture.test/packages/author/plugin/1.0.0.tgz';
+      const token = `kbrt_${crypto.randomBytes(16).toString('hex')}`;
+      const createSource = (shareToken?: string): PackageSource => Object.assign(
+        createMockSource(new Map([[packageId, { dir, version: '1.0.0', integrity }]])),
+        {
+          getArtifactRequestHeaders: vi.fn(() => shareToken ? { 'X-Share-Token': shareToken } : {}),
+          ...(shareToken ? {} : { withShareToken: (nextToken: string) => createSource(nextToken) }),
+          resolve: async (spec: string): Promise<ResolvedPackage> => ({
+            id: spec,
+            version: '1.0.0',
+            integrity,
+            source: 'marketplace',
+            primaryKind: 'plugin',
+            downloadUrl: artifactUrl,
+          }),
+        },
+      );
+      const storeResolve = vi.fn(async () => ({
+        entry: {
+          schema: 'kb.store-entry/1' as const,
+          name: packageId,
+          version: '1.0.0',
+          kind: 'plugin' as const,
+          integrity,
+          installedAt: new Date().toISOString(),
+        },
+        packageRoot: dir,
+        entryDir: path.join(tmpDir, 'store', 'entries', 'shared-token-plugin'),
+      }));
+      const store: IExtensionStore = {
+        root: path.join(tmpDir, 'store'),
+        casDir: path.join(tmpDir, 'store', 'cas'),
+        entriesDir: path.join(tmpDir, 'store', 'entries'),
+        async lookup() { return undefined; },
+        resolve: storeResolve,
+        async listEntries() { return []; },
+      };
+      const source = asMarketplaceSource(createSource(), 'registry');
+      const service = makeMarketplaceService({ platformRoot: tmpDir, sources: [source], extensionStore: store });
+
+      await service.install({ scope: 'platform' }, [packageId], { shareToken: token });
+
+      expect(storeResolve).toHaveBeenCalledWith(expect.objectContaining({
+        spec: artifactUrl,
+        artifactHeaders: { 'X-Share-Token': token },
+      }));
+    });
+
+    // case: S-300.1
+    it('leaves dependency registry routing to the platform package manager config', async () => {
       const packageId = '@kb-labs/test-plugin';
-      const registryUrl = 'https://npm.fixture.example';
       const { dir, integrity } = await createPluginDir(tmpDir, 'registry-dependencies', packageId);
       const source = Object.assign(
         createMockSource(new Map([[packageId, { dir, version: '1.0.0', integrity }]])),
-        { dependencyRegistryUrl: registryUrl },
+        { dependencyRegistryUrl: 'https://marketplace-source-a.fixture' },
       );
-      const storeResolve = vi.fn(async () => ({
+      const marketplaceTarballUrl = 'https://marketplace-source-a.fixture/platform-plugin.tgz';
+      vi.spyOn(source, 'resolve').mockResolvedValue({
+        id: packageId,
+        version: '1.0.0',
+        integrity,
+        source: 'marketplace',
+        primaryKind: 'plugin',
+        downloadUrl: marketplaceTarballUrl,
+      });
+      const storeResolve = vi.fn(async (_request: InstallPackageRequest) => ({
         entry: {
           schema: 'kb.store-entry/1' as const,
           name: packageId,
@@ -585,7 +674,50 @@ describe('MarketplaceService', () => {
       await makeMarketplaceService({ platformRoot: tmpDir, source, extensionStore: store })
         .install({ scope: 'platform' }, [packageId]);
 
+      expect(storeResolve).toHaveBeenCalledOnce();
+      expect(storeResolve).toHaveBeenCalledWith(expect.objectContaining({ spec: marketplaceTarballUrl }));
+      expect(storeResolve.mock.calls[0]?.[0]).not.toHaveProperty('registryUrl');
+      expect(storeResolve.mock.calls[0]?.[0]).toMatchObject({ usePlatformNpmrc: true, requireExplicitSpec: true });
+    });
+
+    // case: S-010.8
+    it('uses the configured npm source for project-scope plugin dependencies', async () => {
+      const packageId = '@kb-labs/test-project-plugin';
+      const registryUrl = 'https://npm.fixture.example';
+      const { dir, integrity } = await createPluginDir(tmpDir, 'project-registry-dependencies', packageId);
+      const source = Object.assign(
+        createMockSource(new Map([[packageId, { dir, version: '1.0.0', integrity }]])),
+        { dependencyRegistryUrl: registryUrl },
+      );
+      const storeResolve = vi.fn(async (_request: InstallPackageRequest) => ({
+        entry: {
+          schema: 'kb.store-entry/1' as const,
+          name: packageId,
+          version: '1.0.0',
+          kind: 'plugin' as const,
+          integrity,
+          installedAt: new Date().toISOString(),
+        },
+        packageRoot: dir,
+        entryDir: path.join(tmpDir, 'store', 'entries', 'project-registry-dependencies'),
+      }));
+      const store: IExtensionStore = {
+        root: path.join(tmpDir, 'store'),
+        casDir: path.join(tmpDir, 'store', 'cas'),
+        entriesDir: path.join(tmpDir, 'store', 'entries'),
+        async lookup() { return undefined; },
+        resolve: storeResolve,
+        async listEntries() { return []; },
+      };
+      const projectRoot = path.join(tmpDir, 'project-registry-dependencies');
+      await fs.mkdir(projectRoot);
+
+      await makeMarketplaceService({ platformRoot: tmpDir, projectRoot, source, extensionStore: store })
+        .install({ scope: 'project', projectRoot }, [packageId]);
+
       expect(storeResolve).toHaveBeenCalledWith(expect.objectContaining({ registryUrl }));
+      expect(storeResolve.mock.calls[0]?.[0]).not.toHaveProperty('usePlatformNpmrc');
+      expect(storeResolve.mock.calls[0]?.[0]).not.toHaveProperty('requireExplicitSpec');
     });
 
     it('keeps platform adapters in the platform package graph', async () => {

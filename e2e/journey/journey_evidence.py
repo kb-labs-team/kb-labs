@@ -6,11 +6,10 @@ import json
 import os
 import platform
 import re
-import subprocess
 from pathlib import Path
 from typing import Any, Mapping
 
-from invocations import write_report_text
+from invocations import probe_harness_command, write_report_text
 from redaction import redact_report_value, redact_text
 
 _DIGEST = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
@@ -19,13 +18,11 @@ _DIGEST = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
 def clean_install_evidence_profile() -> dict[str, str]:
     """Return the observed host, Node major, and installer surface."""
     profile = {"os": platform.system().lower(), "surface": "cli"}
-    try:
-        result = subprocess.run(["node", "--version"], check=True, capture_output=True, text=True, timeout=5)
+    result = probe_harness_command(["node", "--version"], timeout=5)
+    if result is not None:
         match = re.fullmatch(r"v?(\d+)\.\d+\.\d+", result.stdout.strip())
         if match:
             profile["runtime"] = f"node-{match.group(1)}"
-    except (OSError, subprocess.SubprocessError):
-        pass
     return profile
 
 
@@ -185,7 +182,8 @@ def apply_clean_install_case_evidence(case_run: Mapping[str, Any], steps: list[M
     """Bind captured evidence to the recorded result without changing its status."""
     claims = case_run.get("claims")
     if not isinstance(claims, list) or not any(
-        isinstance(claim, Mapping) and claim.get("claimId") == claim_id for claim in claims
+        isinstance(claim, Mapping) and claim.get("claimId") == claim_id
+        and claim.get("kind", "journey") == "journey" for claim in claims
     ):
         return dict(case_run)
 
@@ -208,7 +206,8 @@ def apply_clean_install_case_evidence(case_run: Mapping[str, Any], steps: list[M
     if profile and all(isinstance(key, str) and key and isinstance(value, str) and value for key, value in profile.items()):
         result["profile"] = dict(profile)
 
-    claim = next(item for item in result["claims"] if item.get("claimId") == claim_id)
+    claim = next(item for item in result["claims"] if item.get("claimId") == claim_id
+                 and item.get("kind", "journey") == "journey")
     for key in ("configRef", "configDigest", "logRef", "logDigest"):
         value = artifacts.get(key)
         if isinstance(value, str) and value:

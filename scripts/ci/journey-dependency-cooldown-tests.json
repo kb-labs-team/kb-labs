@@ -1,0 +1,18 @@
+{
+  "schema": "kb.journey-dependency-cooldown-tests/v1",
+  "rawDiffSha256": "fb92532d80c3eee9dc3e42c222267385cde682a029f151a79ef999a7d985991e",
+  "paths": [
+    ".github/workflows/security.yml",
+    "docs/product/decisions.md",
+    "docs/qa/scenarios/S-324-dependency-audit-cooldown.md",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "scripts/ci/dependency-cooldown.json",
+    "scripts/ci/dependency-cooldown.mjs",
+    "scripts/ci/dependency-cooldown.test.mjs",
+    "scripts/local-gate.sh",
+    "scripts/local-gate.test.py"
+  ],
+  "journeyClaims": ["PC-001.2", "S-002.1", "S-010.1"]
+}

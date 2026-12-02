@@ -201,6 +201,13 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     const installed: InstallResultEntry[] = [];
     const warnings: string[] = [];
     const diagnostics: MarketplaceDiagnostic[] = [];
+    if (specs.some(spec => spec.startsWith('kb:'))) {
+      throw new ErrorEnvelopeError(createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+        details: { field: 'specs' },
+        message: 'Marketplace install specs do not use the Registry CLI "kb:" prefix.',
+        hint: 'Use the Marketplace package identity, for example "@scope/name", without the "kb:" prefix.',
+      }));
+    }
     const lock = await readMarketplaceLock(scopeRoot, new DiagnosticCollector(), ctx.scope);
 
     for (const spec of specs) {
@@ -259,7 +266,13 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         (ctx.scope === 'project' || resolved.primaryKind === 'plugin');
       const marketplaceState = usesExtensionStore ? [] : await snapshotMarketplaceState(scopeRoot);
       const result = usesExtensionStore
-        ? await this.installInStore(resolved, ctx.scope, source.dependencyRegistryUrl)
+        ? await this.installInStore(
+          resolved,
+          ctx.scope,
+          ctx.scope === 'project' ? source.dependencyRegistryUrl : undefined,
+          ctx.scope === 'platform',
+          resolved.downloadUrl ? source.getArtifactRequestHeaders?.(resolved.downloadUrl) : undefined,
+        )
         : await source.install(resolved, scopeRoot, opts);
 
       let canonicalId: string | null | undefined;
@@ -571,6 +584,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     resolved: Awaited<ReturnType<PackageSource['resolve']>>,
     scope: MarketplaceScope,
     registryUrl?: string,
+    usePlatformNpmrc = false,
+    artifactHeaders?: Record<string, string>,
   ): Promise<InstalledPackage> {
     const store = this.extensionStore;
     if (!store) {
@@ -585,6 +600,9 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         ...(resolved.downloadUrl ? { spec: resolved.downloadUrl } : {}),
         ...(resolved.integrity ? { expectedIntegrity: resolved.integrity } : {}),
         ...(registryUrl ? { registryUrl } : {}),
+        ...(usePlatformNpmrc ? { usePlatformNpmrc: true } : {}),
+        ...(usePlatformNpmrc ? { requireExplicitSpec: true } : {}),
+        ...(artifactHeaders && Object.keys(artifactHeaders).length > 0 ? { artifactHeaders } : {}),
       });
     } catch (error) {
       if (error instanceof IntegrityMismatchError) {

@@ -26,6 +26,7 @@ import { createErrorEnvelope, getCatalogEntry, isErrorCode, isErrorEnvelope, nor
 import type { IServiceTransport, ProjectServiceConnectionInfo } from "@kb-labs/core-platform";
 import { validateProjectServiceDeclarations, type ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
 import { createUxFailureResult, createUxSuccessResult } from "@kb-labs/core-platform/ux-result";
+import { isTrustedGatewayOrigin, type ProjectOriginTrustOptions } from "./project-origin.js";
 
 /** Path prefix under which project-scoped APIs are served. */
 export const PROJECT_ROUTE_PREFIX = "/api/v1/projects";
@@ -96,6 +97,8 @@ const HOP_BY_HOP = new Set([
 function buildRequestHeaders(
   request: FastifyRequest,
   upstream: ProjectUpstream,
+  suppressTrustedOrigin: boolean,
+  suppressGatewayInternalSecret: boolean,
 ): IncomingHttpHeaders {
   const supplied = new Set(
     Object.keys(upstream.headers).map((name) => name.toLowerCase()),
@@ -104,17 +107,121 @@ function buildRequestHeaders(
   for (const [name, value] of Object.entries(request.headers)) {
     const lower = name.toLowerCase();
     // Client-supplied copies of the runtime control headers are never forwarded.
-    if (HOP_BY_HOP.has(lower) || lower === "host" || supplied.has(lower)) {
+    if (
+      HOP_BY_HOP.has(lower) || lower === "host" || supplied.has(lower) ||
+      (lower === "x-internal-secret" && suppressGatewayInternalSecret) ||
+      (lower === "origin" && suppressTrustedOrigin)
+    ) {
       continue;
     }
     headers[lower] = value;
   }
   for (const [name, value] of Object.entries(upstream.headers)) {
-    headers[name.toLowerCase()] = value;
+    const lower = name.toLowerCase();
+    if (lower === "x-internal-secret" && suppressGatewayInternalSecret) {continue;}
+    headers[lower] = value;
   }
   headers.host = upstream.socketPath ? upstream.host : `${upstream.host}:${upstream.port}`;
   headers["x-forwarded-for"] = request.ip;
   return headers;
+}
+
+/**
+ * `/internal/adapter-call` uses x-internal-secret as a capability. The global
+ * Gateway auth hook also uses that header to mark a trusted forwarded identity,
+ * so do not leak the generated Gateway secret to this project REST endpoint.
+ * Normalize equivalent path spellings before matching because the upstream
+ * HTTP router may decode or collapse them before route dispatch.
+ */
+export function isInternalAdapterCallPath(path: string): boolean {
+  let pathname: string;
+  try {
+    pathname = new URL(path, "http://gateway.local").pathname;
+  } catch {
+    return true;
+  }
+  const segments: string[] = [];
+  try {
+    for (const rawSegment of pathname.split("/")) {
+      let segment = rawSegment;
+      for (let decodeCount = 0; decodeCount < 8; decodeCount += 1) {
+        const decoded = decodeURIComponent(segment);
+        if (decoded === segment) {break;}
+        segment = decoded;
+        if (decodeCount === 7 && /%[\da-f]{2}/i.test(segment)) {return true;}
+      }
+      if (!segment || segment === ".") {continue;}
+      if (segment === "..") {segments.pop();}
+      else {segments.push(segment);}
+    }
+  } catch {
+    // A malformed encoded path must not retain the Gateway's internal secret;
+    // the downstream router may normalize or reject it differently.
+    return true;
+  }
+  return `/${segments.join("/")}`.toLowerCase().endsWith("/api/v1/internal/adapter-call");
+}
+
+export function rewrittenStaticProxyPath(
+  rawUrl: string,
+  params: Record<string, string | undefined>,
+  prefix: string,
+  rewritePrefix: string,
+  upstreamBaseUrl: string,
+): string {
+  // Keep this in sync with @fastify/http-proxy 11.4.4's generateRewritePrefix
+  // and fromParameters: an empty rewrite falls back to upstream.pathname, and
+  // parameterized route prefixes are expanded from request.params.
+  const pathname = rawUrl.split("?", 1)[0] ?? rawUrl;
+  let effectiveRewritePrefix = rewritePrefix || (upstreamBaseUrl ? new URL(upstreamBaseUrl).pathname : "/");
+  if (!prefix.endsWith("/") && effectiveRewritePrefix.endsWith("/")) {
+    effectiveRewritePrefix = effectiveRewritePrefix.slice(0, -1);
+  }
+  let destination = pathname;
+  if (prefix.includes(":")) {
+    const requestedPathElements = pathname.split("/");
+    const prefixPathWithVariables = prefix.split("/")
+      .map((_, index) => requestedPathElements[index])
+      .join("/");
+    let rewritePrefixWithVariables = effectiveRewritePrefix;
+    for (const [name, value] of Object.entries(params)) {
+      rewritePrefixWithVariables = rewritePrefixWithVariables.replace(`:${name}`, String(value));
+    }
+    if (destination.startsWith(prefixPathWithVariables)) {
+      destination = destination.replace(prefixPathWithVariables, rewritePrefixWithVariables);
+    }
+  } else if (destination.startsWith(prefix)) {
+    destination = destination.replace(prefix, effectiveRewritePrefix);
+  }
+  return destination || "/";
+}
+
+export function rewriteStaticProxyRequestHeaders(
+  rawUrl: string,
+  params: Record<string, string | undefined>,
+  prefix: string,
+  rewritePrefix: string,
+  upstreamBaseUrl: string,
+  headers: Record<string, string | string[] | undefined>,
+): typeof headers {
+  let suppressSecret: boolean;
+  try {
+    const targetPath = rewrittenStaticProxyPath(rawUrl, params, prefix, rewritePrefix, upstreamBaseUrl);
+    // reply-from resolves relative source paths against its configured base URL.
+    // Classify the same final pathname, including any base pathname, independent
+    // of the logical serviceId alias used by the static upstream declaration.
+    const source = targetPath.length > 1 && targetPath.startsWith("//") ? `.${targetPath}` : targetPath;
+    const destination = new URL(source, upstreamBaseUrl);
+    suppressSecret = isInternalAdapterCallPath(destination.pathname);
+  } catch {
+    suppressSecret = true;
+  }
+  if (!suppressSecret) {return headers;}
+  const forwarded = { ...headers };
+  for (const name of Object.keys(forwarded)) {
+    if (name.toLowerCase() === "x-internal-secret") {delete forwarded[name];}
+  }
+  return forwarded;
 }
 
 function projectRoutingEnvelope(error: unknown): ErrorEnvelope | undefined {
@@ -151,6 +258,8 @@ function sendError(
 function forward(
   request: FastifyRequest,
   upstream: ProjectUpstream,
+  suppressTrustedOrigin: boolean,
+  suppressGatewayInternalSecret: boolean,
   path: string,
   timeoutMs: number,
   signal: AbortSignal,
@@ -170,7 +279,7 @@ function forward(
         ...(upstream.socketPath ? { socketPath: upstream.socketPath } : {}),
         method: request.method,
         path,
-        headers: buildRequestHeaders(request, upstream),
+        headers: buildRequestHeaders(request, upstream, suppressTrustedOrigin, suppressGatewayInternalSecret),
       },
       (response) => {
         if (settled) {
@@ -209,6 +318,7 @@ export async function registerProjectRoutes(
   services: readonly ProjectServiceDeclaration[],
   projectTransport: Pick<IServiceTransport, "resolveProjectService">,
   timeoutMs = 30_000,
+  originTrust: ProjectOriginTrustOptions = { publicUrl: process.env.GATEWAY_PUBLIC_URL, authEnabled: true },
 ): Promise<void> {
   validateProjectServiceDeclarations(services);
   await app.register(async function projectRoutes(scope) {
@@ -227,6 +337,12 @@ export async function registerProjectRoutes(
       },
       handler: async (request, reply) => {
         const { projectId, serviceId } = request.params;
+        const suppressTrustedOrigin = isTrustedGatewayOrigin({
+          origin: typeof request.headers.origin === "string" ? request.headers.origin : undefined,
+          host: typeof request.raw.headers.host === "string" ? request.raw.headers.host : undefined,
+          peerAddress: request.raw.socket.remoteAddress,
+          localPort: request.raw.socket.localPort,
+        }, originTrust);
         const service = services.find((candidate) => candidate.serviceId === serviceId);
         if (!service) {
           const error = createErrorEnvelope("KB_PROJECT_SERVICE_NOT_FOUND", {
@@ -302,7 +418,13 @@ export async function registerProjectRoutes(
             ...(upstream.socketPath ? { socketPath: upstream.socketPath } : {}),
             headers: upstream.headers ?? {},
             release,
-          }, path, timeoutMs, abortController.signal);
+          },
+          suppressTrustedOrigin,
+          isInternalAdapterCallPath(path),
+          path,
+          timeoutMs,
+          abortController.signal,
+        );
         } catch (error) {
           release();
           if (isHealthRequest) {
@@ -374,11 +496,14 @@ export async function registerProjectRoutes(
               : upstreamStatus === 401 ? "KB_AUTH_REQUIRED"
                 : upstreamStatus === 403 ? "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE"
                   : "KB_RUNTIME_COMMAND_FAILED";
-          const route = `${request.method} ${path}`;
+          const route = `${request.method} ${path.split("?", 1)[0]}`;
           const error = createErrorEnvelope(code, {
+            ...(code === "KB_RUNTIME_COMMAND_FAILED" ? { templateValues: { binary: "kb" } } : {}),
             details: code === "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE"
               ? { requestStage: route, httpStatus: String(upstreamStatus) }
-              : { upstreamStatus: String(upstreamStatus), route },
+              : code === "KB_RUNTIME_COMMAND_FAILED"
+                ? { upstreamStatus: String(upstreamStatus), route }
+                : { upstreamStatus: String(upstreamStatus) },
             correlationId: String(request.id),
           });
           return reply.code(upstreamStatus).send(createUxFailureResult(error));

@@ -23,9 +23,15 @@ async function signIn(page: import('@playwright/test').Page, email: string, pass
 test('registered project exposes its Commit plugin', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the project registered by the fresh-install journey').toBeTruthy()
+  const projectBName = process.env.KB_STUDIO_PROJECT_B_NAME
+  expect(projectBName, 'KB_STUDIO_PROJECT_B_NAME must come from real fixture setup').toBeTruthy()
   await openAdminStudio(page)
+  const activeProject = page.getByRole('combobox', { name: 'Active project' })
+  await activeProject.press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText(projectBName!, { exact: true }).click()
+  await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectBName! }).first()).toHaveText(projectBName!)
   await page.goto(`${GATEWAY}/plugins`)
-  await expect(page.getByText(/commit/i).first()).toBeVisible()
+  await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
 })
 
 async function openAdminStudio(page: import('@playwright/test').Page) {
@@ -41,7 +47,7 @@ test('local Studio opens Dashboard @S-020.1 @S-125.1', async ({ page }) => {
   await expect(page).not.toHaveURL(/\/login$/)
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
   for (const item of ['Dashboard', 'Projects', 'Workflows', 'Marketplace', 'Analytics', 'Observability']) {
-    await expect(page.getByRole('link', { name: item, exact: true })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: new RegExp(`${item}$`) })).toBeVisible()
   }
 })
 
@@ -82,7 +88,7 @@ test('secured admin login opens Dashboard @S-020.3 @S-125.3', async ({ page }) =
   test.skip(!enabled || mode !== 'secured', 'Enabled in the secured fresh-host journey')
   await signIn(page, process.env.KB_STUDIO_ADMIN_EMAIL!, process.env.KB_STUDIO_ADMIN_PASSWORD!)
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Projects', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /Projects$/ })).toBeVisible()
   await expect(page.getByText(process.env.KB_STUDIO_ADMIN_EMAIL!, { exact: true }).first()).toBeVisible()
   await expect(page.getByRole('combobox', { name: 'Active project' })).toBeVisible()
   await expect(page.getByText(projectName!, { exact: true }).first()).toBeVisible()
@@ -159,9 +165,9 @@ test('member lacks user administration navigation @S-108.1', async ({ browser })
   const context = await browser.newContext()
   const memberPage = await context.newPage()
   await signIn(memberPage, process.env.KB_STUDIO_MEMBER_EMAIL!, process.env.KB_STUDIO_MEMBER_PASSWORD!)
-  await expect(memberPage.getByRole('link', { name: 'Settings' })).toHaveCount(0)
-  await expect(memberPage.getByRole('link', { name: 'Users' })).toHaveCount(0)
-  await expect(memberPage.getByRole('link', { name: 'Invites' })).toHaveCount(0)
+  await expect(memberPage.getByRole('menuitem', { name: /Settings$/ })).toHaveCount(0)
+  await expect(memberPage.getByRole('menuitem', { name: /Users$/ })).toHaveCount(0)
+  await expect(memberPage.getByRole('menuitem', { name: /Invites$/ })).toHaveCount(0)
   await context.close()
 })
 
@@ -294,16 +300,20 @@ test('project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3', as
   expect(projectBId, 'KB_STUDIO_PROJECT_B_ID must identify the registered project B').toBeTruthy()
   expect(projectAName, 'KB_STUDIO_PROJECT_A_NAME must come from real fixture setup').toBeTruthy()
   expect(projectBName, 'KB_STUDIO_PROJECT_B_NAME must come from real fixture setup').toBeTruthy()
-  await page.addInitScript((id) => localStorage.setItem('kb.workflow.projectId', id), projectId)
   await openAdminStudio(page)
+  const activeProject = page.getByRole('combobox', { name: 'Active project' })
+  await activeProject.press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText(projectAName!, { exact: true }).click()
+  await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectAName! }).first()).toHaveText(projectAName!)
   await page.goto(`${GATEWAY}/plugins`)
   await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
   await expect(page.getByText('No plugins found', { exact: true })).toBeVisible()
   await expect(page.getByText(projectAName!, { exact: true }).first()).toBeVisible()
   await expect(page.getByRole('row')).toHaveCount(0)
   await expect(page.getByText(/adapter settings/i)).toHaveCount(0)
-  await page.getByRole('combobox', { name: 'Active project' }).click()
-  await page.getByRole('option', { name: projectBName!, exact: true }).click()
+  await activeProject.press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText(projectBName!, { exact: true }).click()
+  await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectBName! }).first()).toHaveText(projectBName!)
   await page.goto(`${GATEWAY}/plugins`)
   await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
   await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
@@ -390,27 +400,40 @@ test('Studio schedules @S-055.1 shows user and read-only plugin crons', async ({
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   await openCrons(page)
   const cronId = process.env.KB_STUDIO_CRON_ID!
-  await expect(page.getByText(cronId, { exact: true })).toBeVisible()
+  const pluginCronIds = (process.env.KB_STUDIO_PROJECT_A_PLUGIN_CRON_IDS ?? '').split(',').filter(Boolean)
+  expect(pluginCronIds.length, 'the CLI fixture must provide verified Steward plugin crons').toBeGreaterThan(0)
+  const userRow = page.locator(`tr[data-row-key=${JSON.stringify(cronId)}]`)
+  await expect(userRow).toBeVisible()
   for (const column of ['Schedule', 'Target', 'Status', 'Last Run', 'Next Run', 'Source', 'Action']) {
     await expect(page.getByRole('columnheader', { name: column })).toBeVisible()
   }
-  const userRow = page.getByRole('row').filter({ hasText: cronId })
   await expect(userRow).toContainText('0 0 * * *')
   await expect(userRow).toContainText('journey-hello')
   await expect(userRow).toContainText('Enabled')
   await expect(userRow.locator('td').nth(5)).toContainText('-')
   await expect(userRow.locator('td').nth(6)).not.toContainText('-')
-  const pluginRow = page.getByRole('row').filter({ hasText: 'Read only' })
-  await expect(pluginRow).toContainText('plugin')
-  await expect(pluginRow.locator('td').nth(1)).not.toBeEmpty()
-  await expect(pluginRow.locator('td').nth(2)).not.toBeEmpty()
-  await expect(pluginRow.locator('td').nth(6)).not.toBeEmpty()
+  for (const pluginCronId of pluginCronIds) {
+    const pluginRow = page.locator(`tr[data-row-key=${JSON.stringify(pluginCronId)}]`)
+    await expect(pluginRow).toBeVisible()
+    await expect(pluginRow).toContainText('Read only')
+    await expect(pluginRow.locator('td').nth(1)).not.toBeEmpty()
+    await expect(pluginRow.locator('td').nth(2)).not.toBeEmpty()
+    await expect(pluginRow.locator('td').nth(6)).not.toBeEmpty()
+  }
 })
 
 test('Studio schedules @S-055.2 toggles a project cron', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   await openCrons(page)
-  const row = page.getByRole('row').filter({ hasText: process.env.KB_STUDIO_CRON_ID! })
+  const cronId = process.env.KB_STUDIO_CRON_ID!
+  const row = page.locator(`tr[data-row-key=${JSON.stringify(cronId)}]`)
+  await expect(row).toBeVisible()
+  // Restore the precondition if an earlier interrupted attempt disabled this fixture.
+  const enable = row.getByRole('button', { name: 'Enable' })
+  if (await enable.isVisible()) {
+    await enable.click()
+    await expect(row.getByText('Enabled', { exact: true })).toBeVisible()
+  }
   await row.getByRole('button', { name: 'Disable' }).click()
   await expect(row.getByText('Disabled', { exact: true })).toBeVisible()
   const response = await page.request.get(`${GATEWAY}${projectServicePath(projectId!, 'workflow', 'crons')}`)
@@ -422,25 +445,44 @@ test('Studio schedules @S-055.2 toggles a project cron', async ({ page }) => {
 test('Studio schedules @S-055.3 reflects a CLI disable', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   await openCrons(page)
+  const cronId = process.env.KB_STUDIO_CRON_ID!
+  const kbBin = process.env.KB_STUDIO_KB_BIN
+  expect(kbBin, 'KB_STUDIO_KB_BIN must identify the installed journey CLI').toBeTruthy()
+  const row = page.locator(`tr[data-row-key=${JSON.stringify(cronId)}]`)
+  runKbCommand(['workflow', 'crons', 'enable'], {
+    cwd: process.env.KB_STUDIO_CRON_PROJECT_ROOT,
+    env: process.env,
+    stdio: 'pipe',
+  }, kbBin!, [cronId])
+  await page.reload()
+  await expect(row.getByText('Enabled', { exact: true })).toBeVisible()
   runKbCommand(['workflow', 'crons', 'disable'], {
     cwd: process.env.KB_STUDIO_CRON_PROJECT_ROOT,
     env: process.env,
     stdio: 'pipe',
-  }, 'kb', [process.env.KB_STUDIO_CRON_ID!])
+  }, kbBin!, [cronId])
   await page.reload()
-  const row = page.getByRole('row').filter({ hasText: process.env.KB_STUDIO_CRON_ID! })
   await expect(row.getByText('Disabled', { exact: true })).toBeVisible()
 })
 
 test('Studio schedules @S-055.4 isolates schedules by project', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   await openCrons(page)
+  const projectAUserCronIds = (process.env.KB_STUDIO_PROJECT_A_USER_CRON_IDS ?? '').split(',').filter(Boolean)
+  const projectAPluginCronIds = (process.env.KB_STUDIO_PROJECT_A_PLUGIN_CRON_IDS ?? '').split(',').filter(Boolean)
+  expect(projectAUserCronIds.length, 'Project A user cron IDs must be verified by the CLI').toBeGreaterThan(0)
+  expect(projectAPluginCronIds.length, 'Project A plugin cron IDs must be verified by the CLI').toBeGreaterThan(0)
+  const projectBCronId = process.env.KB_STUDIO_PROJECT_B_CRON_ID!
+  expect((process.env.KB_STUDIO_PROJECT_B_USER_CRON_IDS ?? '').split(',').filter(Boolean))
+    .toContain(projectBCronId)
   await page.getByLabel('Workflow project').selectOption(process.env.KB_STUDIO_PROJECT_B_ID!)
-  await expect(page.getByText(process.env.KB_STUDIO_PROJECT_B_CRON_ID!, { exact: true })).toBeVisible()
-  for (const cronId of (process.env.KB_STUDIO_PROJECT_A_USER_CRON_IDS ?? '').split(',').filter(Boolean)) {
-    await expect(page.getByText(cronId, { exact: true })).toHaveCount(0)
+  await expect(page.locator(`tr[data-row-key=${JSON.stringify(projectBCronId)}]`)).toBeVisible()
+  for (const cronId of projectAUserCronIds) {
+    await expect(page.locator(`tr[data-row-key=${JSON.stringify(cronId)}]`)).toHaveCount(0)
   }
-  for (const cronId of (process.env.KB_STUDIO_PROJECT_A_PLUGIN_CRON_IDS ?? '').split(',').filter(Boolean)) {
-    await expect(page.getByText(cronId, { exact: true })).toBeVisible()
+  for (const cronId of projectAPluginCronIds) {
+    const row = page.locator(`tr[data-row-key=${JSON.stringify(cronId)}]`)
+    await expect(row).toBeVisible()
+    await expect(row).toContainText('Read only')
   }
 })

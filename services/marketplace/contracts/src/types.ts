@@ -97,6 +97,9 @@ export interface PackageSource {
 
   /** Return a copy of this source with a per-request share token injected (optional) */
   withShareToken?(token: string): PackageSource;
+
+  /** Auth headers for a resolved artifact URL, scoped by the source implementation to its trusted origin. */
+  getArtifactRequestHeaders?(downloadUrl: string): Record<string, string>;
 }
 
 export type MarketplaceSourceKind = 'registry' | 'npm';
@@ -104,7 +107,7 @@ export type MarketplaceSourceResolution = MarketplaceIdentityResolution;
 
 export interface MarketplaceSource extends PackageSource {
   kind: MarketplaceSourceKind;
-  /** npm registry used to resolve dependencies for packages from this source. */
+  /** npm registry used for project-scope package dependency resolution. */
   dependencyRegistryUrl?: string;
   /** Public verification key resolved from this Registry source's config. */
   verificationKey?: string;

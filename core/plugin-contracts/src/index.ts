@@ -327,6 +327,8 @@ export type {
   StudioConfig,
   StudioPageEntry,
   StudioMenuEntry,
+  StudioPluginEntryV2,
+  StudioRegistryV2,
 } from "./studio.js";
 
 // CLI Command Archetypes (opt-in interfaces for plugin authors)
@@ -341,5 +343,5 @@ export type {
 
 export * from './catalog.js';
 export { mergeOpenAPISpecs } from './openapi-merge.js';
-export { captureProcessIdentity, isProcessIdentityAlive, isProcessIdentity, sameProcessIdentity } from './process-identity.js';
+export { captureProcessIdentity, captureProcessIdentitySync, isProcessIdentityAlive, isProcessIdentity, sameProcessIdentity } from './process-identity.js';
 export type { ProcessIdentity } from './process-identity.js';

@@ -99,8 +99,48 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
     ]);
     expect(ports.size).toBe(3);
     // The internal modules answer directly on loopback, so the map is real.
-    const direct = await fetch(`${marketplaceUrl}/health`);
-    expect(direct.status).toBe(200);
+    const before = Date.now();
+    const health = await fetch(`${marketplaceUrl}/health`);
+    const after = Date.now();
+    expect(health.status).toBe(200);
+    const healthBody = await health.json() as { status: string; service: string; ts: number };
+    expect(healthBody.status).toBe("ok");
+    expect(healthBody.service).toBe("marketplace");
+    expect(typeof healthBody.ts).toBe("number");
+    expect(healthBody.ts).toBeGreaterThanOrEqual(before - 5_000);
+    expect(healthBody.ts).toBeLessThanOrEqual(after + 5_000);
+
+    const ready = await fetch(`${marketplaceUrl}/ready`);
+    expect(ready.status).toBe(200);
+    expect(await ready.json()).toMatchObject({
+      ready: true,
+      components: { marketplaceService: { ready: true } },
+    });
+
+    const metrics = await fetch(`${marketplaceUrl}/metrics`);
+    expect(metrics.status).toBe(200);
+    expect(metrics.headers.get("content-type")).toContain("text/plain");
+    expect((await metrics.text()).length).toBeGreaterThan(0);
+  });
+
+  // case: S-120.1
+  it("serves the plugin catalog and Studio registry from the Gateway", async () => {
+    running = await startTestHost();
+
+    const studioResponse = await running.fetchGateway("/api/v1/studio/registry");
+    expect(studioResponse.status).toBe(200);
+    const studioRegistry = await readUxSuccessResult<{
+      schema: string;
+      schemaVersion: number;
+      plugins: unknown[];
+    }>(studioResponse);
+    expect(studioRegistry).toMatchObject({ schema: "kb.studio/2", schemaVersion: 2 });
+    expect(Array.isArray(studioRegistry.plugins)).toBe(true);
+
+    const pluginResponse = await running.fetchGateway("/api/v1/plugins/registry");
+    expect(pluginResponse.status).toBe(200);
+    const pluginRegistry = await readUxSuccessResult<{ manifests: unknown[] }>(pluginResponse);
+    expect(Array.isArray(pluginRegistry.manifests)).toBe(true);
   });
 
   it("stops every module on SIGTERM, exits 0 and releases all ports", async () => {

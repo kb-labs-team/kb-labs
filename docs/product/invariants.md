@@ -48,7 +48,7 @@ in `Owner`.
 
 **Gap:** A workspace-wide runtime rail must reject every successful-looking command or run result with zero executed work and require a catalogued cause and next command.
 
-**Owner:** [tools/kb-runner](../../tools/kb-runner)
+**Owner:** [tools/kb-runner](../../tools/kb-runner) is frozen legacy tooling; the workspace-wide runtime rail still needs an active owner before this gap can be closed.
 
 **Status:** partial
 

@@ -4,8 +4,10 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
+import fastifyHttpProxy from "@fastify/http-proxy";
 import { createCatalogErrorEnvelope, type CatalogErrorRequest } from "@kb-labs/core-platform";
-import { registerProjectRoutes } from "../project-routing.js";
+import { registerProjectRoutes, rewriteStaticProxyRequestHeaders } from "../project-routing.js";
+import type { ProjectOriginTrustOptions } from "../project-origin.js";
 
 const PROJECT_SERVICES = [{ serviceId: "rest", rewritePrefix: "/api/v1", healthCheck: "/health" }];
 
@@ -44,7 +46,7 @@ describe("registerProjectRoutes", () => {
     ], transport)).rejects.toThrow(/invalid project service id/i);
   });
 
-  async function setup(transport: (port: number) => { resolveProjectService: (projectId: string, serviceId: string) => Promise<{ baseUrl: string; pathPrefix?: string; headers: Record<string, string>; release: () => void } | undefined> }, upstreamReply?: { statusCode: number; body: string; contentType?: string; headers?: Record<string, string>; stall?: boolean; stream?: boolean } | Array<{ statusCode: number; body: string; contentType?: string; headers?: Record<string, string>; stall?: boolean; stream?: boolean }>, services = PROJECT_SERVICES, timeoutMs = 30_000) {
+  async function setup(transport: (port: number) => { resolveProjectService: (projectId: string, serviceId: string) => Promise<{ baseUrl: string; pathPrefix?: string; headers: Record<string, string>; release: () => void } | undefined> }, upstreamReply?: { statusCode: number; body: string; contentType?: string; headers?: Record<string, string>; stall?: boolean; stream?: boolean } | Array<{ statusCode: number; body: string; contentType?: string; headers?: Record<string, string>; stall?: boolean; stream?: boolean }>, services = PROJECT_SERVICES, timeoutMs = 30_000, originTrust: ProjectOriginTrustOptions = { authEnabled: true }, trustProxy = false) {
     const seen: Array<{ url?: string; headers: Record<string, unknown>; body: string }> = [];
     upstream = createServer((req, res) => {
       const chunks: Buffer[] = [];
@@ -70,8 +72,8 @@ describe("registerProjectRoutes", () => {
       upstream!.listen(0, "127.0.0.1", resolve);
     });
     const port = (upstream.address() as { port: number }).port;
-    app = Fastify();
-    await registerProjectRoutes(app, services, transport(port), timeoutMs);
+    app = Fastify({ trustProxy });
+    await registerProjectRoutes(app, services, transport(port), timeoutMs, originTrust);
     await app.ready();
     return seen;
   }
@@ -108,6 +110,187 @@ describe("registerProjectRoutes", () => {
     expect(released).toBe(1);
   });
 
+  // case: S-323.1
+  it("does not forward Gateway identity secret to the REST internal adapter-call route", async () => {
+    const seen = await setup((port) => ({
+      resolveProjectService: async () => ({
+        baseUrl: `http://127.0.0.1:${port}`,
+        pathPrefix: "/rest",
+        headers: {
+          "x-kb-runtime-token": "runtime-secret",
+          "x-internal-secret": "trusted-project-route-secret",
+        },
+        release: () => undefined,
+      }),
+    }));
+
+    for (const route of [
+      "/api/v1/projects/prj_a/rest/internal/adapter-call",
+      "/api/v1/projects/prj_a/rest//internal/%61dapter-call",
+      "/api/v1/projects/prj_a/rest/internal/../internal/adapter-call",
+    ]) {
+      const response = await app!.inject({
+        method: "POST",
+        url: route,
+        headers: {
+          "x-internal-secret": "gateway-internal-secret",
+          "x-kb-auth-user-id": "member-1",
+          "content-type": "application/json",
+        },
+        payload: "{}",
+      });
+
+      expect(response.statusCode, `${route}: ${response.body}; upstream=${JSON.stringify(seen.at(-1))}`).toBe(202);
+      expect(seen.at(-1)?.headers["x-internal-secret"], route).toBeUndefined();
+      expect(seen.at(-1)?.headers["x-kb-runtime-token"], route).toBe("runtime-secret");
+    }
+
+    const ordinary = await app!.inject({
+      method: "GET",
+      url: "/api/v1/projects/prj_a/rest/analytics/events",
+      headers: { "x-internal-secret": "gateway-internal-secret" },
+    });
+    expect(ordinary.statusCode).toBe(202);
+    expect(seen.at(-1)?.headers["x-internal-secret"]).toBe("trusted-project-route-secret");
+  });
+
+  // case: S-323.1
+  it("filters the generated secret on the actual static HTTP proxy after prefix rewrite", async () => {
+    const seen: Array<{ url: string; secret?: string }> = [];
+    upstream = createServer((request, response) => {
+      const secret = request.headers["x-internal-secret"];
+      seen.push({ url: request.url ?? "", secret: typeof secret === "string" ? secret : undefined });
+      response.writeHead(secret ? 200 : 403, { "content-type": "application/json" });
+      response.end(JSON.stringify(secret ? { ok: true } : { ok: false, error: { code: "KB_AUTH_FORBIDDEN" } }));
+    });
+    await new Promise<void>((resolve) => {
+      upstream!.listen(0, "127.0.0.1", resolve);
+    });
+    const port = (upstream.address() as { port: number }).port;
+    app = Fastify();
+    const prefix = "/api/v1/rest";
+    const rewritePrefix = "/api/v1";
+    await app.register(fastifyHttpProxy, {
+      upstream: `http://127.0.0.1:${port}`,
+      prefix,
+      rewritePrefix,
+      replyOptions: {
+        rewriteRequestHeaders: (request, headers) => rewriteStaticProxyRequestHeaders(
+          request.raw.url ?? request.url,
+          request.params as Record<string, string | undefined>,
+          prefix,
+          rewritePrefix,
+          `http://127.0.0.1:${port}`,
+          headers,
+        ),
+      },
+    });
+    await app.ready();
+
+    const aliases = [
+      "/api/v1/rest/internal/adapter-call",
+      "/api/v1/rest/internal/%61dapter-call",
+      "/api/v1/rest/%69nternal/adapter-call",
+      "/api/v1/rest//internal/adapter-call",
+      "/api/v1/rest/internal/../internal/adapter-call",
+      "/api/v1/rest/internal%2Fadapter-call",
+    ];
+    for (const path of aliases) {
+      const previousCount = seen.length;
+      const response = await app.inject({
+        method: "POST",
+        url: path,
+        headers: { "x-internal-secret": "gateway-internal-secret", "content-type": "application/json" },
+        payload: "{}",
+      });
+      expect([403, 404], path).toContain(response.statusCode);
+      if (seen.length > previousCount) {
+        expect(seen.at(-1)?.secret, path).toBeUndefined();
+      }
+    }
+
+    const ordinary = await app.inject({
+      method: "GET",
+      url: "/api/v1/rest/health",
+      headers: { "x-internal-secret": "gateway-internal-secret" },
+    });
+    expect(ordinary.statusCode).toBe(200);
+    expect(seen.at(-1)).toEqual({ url: "/api/v1/health", secret: "gateway-internal-secret" });
+  });
+
+  // case: S-323.1
+  it("uses the resolved http-proxy destination for parameterized, relative, and empty rewrite prefixes", async () => {
+    const seen: Array<{ url: string; secret?: string }> = [];
+    upstream = createServer((request, response) => {
+      const secret = request.headers["x-internal-secret"];
+      seen.push({ url: request.url ?? "", secret: typeof secret === "string" ? secret : undefined });
+      response.writeHead(secret ? 200 : 403, { "content-type": "application/json" });
+      response.end(JSON.stringify(secret ? { ok: true } : { ok: false, error: { code: "KB_AUTH_FORBIDDEN" } }));
+    });
+    await new Promise<void>((resolve) => {
+      upstream!.listen(0, "127.0.0.1", resolve);
+    });
+    const port = (upstream.address() as { port: number }).port;
+    const proxyConfigs = [
+      {
+        prefix: "/api/v1/:tenant/rest",
+        rewritePrefix: "/api/v1",
+        upstream: `http://127.0.0.1:${port}`,
+        path: "/api/v1/acme/rest/internal/adapter-call",
+      },
+      {
+        prefix: "/api/v1/rest",
+        rewritePrefix: "",
+        upstream: `http://127.0.0.1:${port}/api/v1`,
+        path: "/api/v1/rest/internal/adapter-call",
+      },
+      {
+        prefix: "/api/v1/:tenant/rest",
+        rewritePrefix: "v1",
+        upstream: `http://127.0.0.1:${port}/api/`,
+        path: "/api/v1/acme/rest/internal/adapter-call",
+      },
+      {
+        prefix: "/api/v1/rest",
+        rewritePrefix: "",
+        upstream: `http://127.0.0.1:${port}/api/v1/`,
+        path: "/api/v1/rest/internal/adapter-call",
+      },
+    ];
+
+    for (const config of proxyConfigs) {
+      const proxyApp = Fastify();
+      await proxyApp.register(fastifyHttpProxy, {
+        upstream: config.upstream,
+        prefix: config.prefix,
+        rewritePrefix: config.rewritePrefix,
+        replyOptions: {
+          rewriteRequestHeaders: (request, headers) => rewriteStaticProxyRequestHeaders(
+            request.raw.url ?? request.url,
+            request.params as Record<string, string | undefined>,
+            config.prefix,
+            config.rewritePrefix,
+            config.upstream,
+            headers,
+          ),
+        },
+      });
+      await proxyApp.ready();
+      try {
+        const response = await proxyApp.inject({
+          method: "POST",
+          url: config.path,
+          headers: { "x-internal-secret": "gateway-internal-secret", "content-type": "application/json" },
+          payload: "{}",
+        });
+        expect(response.statusCode, config.path).toBe(403);
+        expect(seen.at(-1)).toEqual({ url: "/api/v1/internal/adapter-call", secret: undefined });
+      } finally {
+        await proxyApp.close();
+      }
+    }
+  });
+
   it("mounts a service-relative workflow operation under the declared API prefix exactly once", async () => {
     const seen = await setup((port) => ({
       resolveProjectService: async () => ({
@@ -127,6 +310,60 @@ describe("registerProjectRoutes", () => {
 
     expect(response.statusCode).toBe(200);
     expect(seen[0]?.url).toBe('/api/v1/crons/journey-cron/enable');
+  });
+
+  // case: S-022.2
+  it("suppresses only the exact configured Gateway origin on the private project hop", async () => {
+    const workflowServices = [{ serviceId: "workflow", rewritePrefix: "/api/v1", healthCheck: "/health" }];
+    const seen = await setup((port) => ({
+      resolveProjectService: async () => ({
+        baseUrl: `http://127.0.0.1:${port}`,
+        pathPrefix: "",
+        headers: { "x-kb-runtime-token": "runtime-secret" },
+        release: () => undefined,
+      }),
+    }), undefined, workflowServices, 30_000, {
+      publicUrl: "https://studio.example.test:8443",
+      authEnabled: true,
+    }, true);
+
+    const run = (origin?: string, host = "studio.example.test:8443", forwarded?: { host: string; proto: string }) => app!.inject({
+      method: "POST",
+      url: "/api/v1/projects/prj_a/workflow/workflows/greet/runs",
+      headers: {
+        host,
+        ...(origin === undefined ? {} : { origin }),
+        ...(forwarded ? { "x-forwarded-host": forwarded.host, "x-forwarded-proto": forwarded.proto } : {}),
+        referer: "https://studio.example.test:8443/p/workflows/definitions/greet",
+        "content-type": "application/json",
+      },
+      payload: JSON.stringify({ inputs: { name: "Ada" } }),
+    });
+
+    expect((await run("https://studio.example.test:8443")).statusCode).toBe(202);
+    expect(seen[0]?.headers.origin).toBeUndefined();
+    expect(seen[0]?.url).toBe("/api/v1/workflows/greet/runs");
+    expect(seen[0]?.headers.referer).toBe("https://studio.example.test:8443/p/workflows/definitions/greet");
+    expect(seen[0]?.headers["x-kb-runtime-token"]).toBe("runtime-secret");
+
+    expect((await run("https://studio.example.test:8444")).statusCode).toBe(202);
+    expect(seen[1]?.headers.origin).toBe("https://studio.example.test:8444");
+
+    expect((await run("https://studio.example.test:8443", "tenant.example.test:8443")).statusCode).toBe(202);
+    expect(seen[2]?.headers.origin).toBe("https://studio.example.test:8443");
+
+    expect((await run("null")).statusCode).toBe(202);
+    expect(seen[3]?.headers.origin).toBe("null");
+
+    expect((await run(
+      "https://studio.example.test:8443",
+      "tenant.example.test:8443",
+      { host: "studio.example.test:8443", proto: "https" },
+    )).statusCode).toBe(202);
+    expect(seen[4]?.headers.origin).toBe("https://studio.example.test:8443");
+
+    expect((await run()).statusCode).toBe(202);
+    expect(seen[5]?.headers.origin).toBeUndefined();
   });
 
   it("routes the MCP service root without requiring a trailing slash", async () => {
@@ -461,5 +698,44 @@ describe("registerProjectRoutes", () => {
         correlationId: expect.any(String),
       },
     });
+  });
+
+  // case: S-022.5
+  it("wraps an unstructured workflow 500 as a catalogued command failure", async () => {
+    await setup(() => ({
+      resolveProjectService: async () => ({
+        baseUrl: `http://127.0.0.1:${(upstream!.address() as { port: number }).port}`,
+        pathPrefix: "",
+        headers: {},
+        release: () => undefined,
+      }),
+    }), { statusCode: 500, body: "UPSTREAM_PRIVATE_FAILURE", contentType: "text/plain" }, [
+      { serviceId: "workflow", rewritePrefix: "/api/v1", healthCheck: "/health" },
+    ]);
+
+    const response = await app!.inject({
+      method: "POST",
+      url: "/api/v1/projects/prj_a/workflow/workflows/graph-view-demo/runs?access_token=UPSTREAM_PRIVATE_QUERY",
+      payload: {},
+    });
+
+    const body = response.json();
+    expect(response.statusCode).toBe(500);
+    expect(body).toMatchObject({
+      ok: false,
+      error: {
+        code: "KB_RUNTIME_COMMAND_FAILED",
+        details: {
+          route: "POST /api/v1/workflows/graph-view-demo/runs",
+          upstreamStatus: "500",
+        },
+        correlationId: expect.any(String),
+      },
+    });
+    expect(body.error.message).toEqual(expect.any(String));
+    expect(body.error.hint).toEqual(expect.any(String));
+    expect(response.body).not.toContain("UPSTREAM_PRIVATE_FAILURE");
+    expect(response.body).not.toContain("UPSTREAM_PRIVATE_QUERY");
+    expect(response.body).not.toContain("KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION");
   });
 });

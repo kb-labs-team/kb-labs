@@ -36,6 +36,37 @@ def _journey_step_line(source: str, step_name: str, case_id: str) -> int:
 
 
 class JourneyBatchEntryTests(unittest.TestCase):
+    def test_runner_launch_passes_completion_owners_for_its_selector(self):
+        source = (REPO / "e2e/journey/run.sh").read_text(encoding="utf-8")
+        launch = source[source.index("run_journey() {"):source.index("\nRUN_INDEX=0")]
+        result = subprocess.run(["bash", "-c", launch + r'''
+set -eu
+journey_compose() {
+  local scope=unset arg
+  for arg in "$@"; do
+    case "$arg" in KB_JOURNEY_SELECTED_COMPLETION_OWNERS=*) scope="${arg#*=}";; esac
+  done
+  printf '%s %s\n' "$KB_JOURNEY_RUNNER_SELECTOR" "$scope" >&2
+  printf 'runner-id\n'
+}
+start_container_monitor() { :; }
+start_project_container_monitors() { :; }
+docker() { printf '0\n'; }
+RUN_INDEX=0
+status=0
+selection_json='{"selectedOwningStepsByRunner":{"service-local:explore":{"workflow owner":["S-002.1"]}}}'
+run_journey agent:commit agent commit default
+run_journey service-local:explore agent explore default
+selection_json=''
+run_journey service-local:explore agent explore default
+exit "$status"
+'''], check=True, capture_output=True, text=True)
+        self.assertEqual(result.stderr.splitlines(), [
+            "agent:commit {}",
+            'service-local:explore {"workflow owner":["S-002.1"]}',
+            "service-local:explore unset",
+        ])
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="journey-batch-entry-")
         self.root = Path(self.temporary.name)
@@ -127,6 +158,14 @@ report = {"case_run": {"mode": sys.argv[2], "claims": [
     for name, owner_claims in plan["selectedOwningSteps"].items()]}
 with open(os.path.join(os.environ["REPORTS"], "service-" + sys.argv[2] + ".json"), "w", encoding="utf-8") as output:
     json.dump(report, output)
+sys.path.insert(0, os.path.join(os.environ["ROOT"], "e2e/journey"))
+from dispatch_registry import RUNNERS
+for selector in plan["runners"]:
+    runner = RUNNERS[selector]
+    filename = (f"installer-case-{sys.argv[2]}-{runner.front_door}-"
+                f"{runner.scenario}-{runner.variant}.json")
+    with open(os.path.join(os.environ["REPORTS"], filename), "w", encoding="utf-8") as output:
+        json.dump(report, output)
 PY
   fi
 fi
@@ -219,7 +258,7 @@ case "$1" in
     fi
     mode="$KB_JOURNEY_SELECTION_MODE"
     case "$mode" in local) runners="${{SELECTED_RUNNERS_LOCAL:-[]}}" ;; secured) runners="${{SELECTED_RUNNERS_SECURED:-[]}}" ;; *) exit 2 ;; esac
-    SELECTED_RUNNERS="$runners" "{sys.executable}" -c 'import json,os; tokens=[x.strip() for x in os.environ["KB_JOURNEY_CASES"].split(",") if x.strip()]; claims=[x if "." in x else x+".1" for x in tokens]; print(json.dumps({{"selection":tokens,"steps":claims,"prerequisiteSteps":[],"selectedOwningSteps":{{"selected owner":claims}},"selectedClaimOwners":{{"selected owner":claims}},"runners":json.loads(os.environ["SELECTED_RUNNERS"])}}))'
+    SELECTED_RUNNERS="$runners" "{sys.executable}" -c 'import json,os; tokens=[x.strip() for x in os.environ["KB_JOURNEY_CASES"].split(",") if x.strip()]; claims=[x if "." in x else x+".1" for x in tokens]; mode=os.environ["KB_JOURNEY_SELECTION_MODE"]; runners=json.loads(os.environ["SELECTED_RUNNERS"]); runners=["service-marketplace-registry:"+mode if r=="marketplace-registry" else r for r in runners]; owners={{"selected owner":claims}}; print(json.dumps({{"selection":tokens,"steps":claims,"prerequisiteSteps":[],"selectedOwningSteps":owners,"selectedClaimOwners":owners,"selectedOwningStepsByRunner":{{r:owners for r in runners}},"runners":runners}}))'
     ;;
   *) exec "{sys.executable}" "$@" ;;
 esac
@@ -697,16 +736,114 @@ exec "$REAL_TAR" "$@"
         mode_dir = self.root / "selected-evidence"
         mode_dir.mkdir()
         plan = {"steps": ["S-268.1"], "prerequisiteSteps": [],
-                "selectedClaimOwners": {"publish package": ["S-268.1"]}}
+                "selectedClaimOwners": {"publish package": ["S-268.1"]},
+                "runners": ["service-marketplace-registry:secured"],
+                "selectedOwningStepsByRunner": {
+                    "service-marketplace-registry:secured": {"publish package": ["S-268.1"]}}}
         (mode_dir / "selection-plan.json").write_text(__import__("json").dumps(plan), encoding="utf-8")
         report = {"case_run": {"mode": "secured", "claims": [
             {"claimId": "S-268.1", "status": "PASS"}]}, "steps": [
                 {"name": "publish package", "mode": "secured", "status": "PASS", "cases": ["S-268.1"]}]}
-        (mode_dir / "service-secured.json").write_text(__import__("json").dumps(report), encoding="utf-8")
+        owner_report_path = mode_dir / "service-secured.json"
+        owner_report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertTrue(selected_owners_have_evidence(mode_dir, "secured"))
-        report["steps"] = []
-        (mode_dir / "service-secured.json").write_text(__import__("json").dumps(report), encoding="utf-8")
+        report["case_run"]["claims"] = [
+            {"claimId": "S-268.1", "kind": "journey", "status": "PASS"},
+            {"claimId": "S-268.1", "kind": "e2e", "status": "FAIL"},
+        ]
+        owner_report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
+        self.assertTrue(selected_owners_have_evidence(mode_dir, "secured"))
+        report["case_run"]["claims"] = [
+            {"claimId": "S-268.1", "kind": "e2e", "status": "PASS"},
+        ]
+        owner_report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertFalse(selected_owners_have_evidence(mode_dir, "secured"))
+        report["case_run"]["claims"] = [{"claimId": "S-268.1", "status": "PASS"}]
+        report["steps"] = []
+        owner_report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "secured"))
+
+    # case: S-262.17
+    def test_selected_owner_placeholder_is_ignored_only_for_the_unassigned_runner(self):
+        from batch_summary import selected_owners_have_evidence
+        import json
+
+        mode_dir = self.root / "selected-owner-runner-placeholder"
+        mode_dir.mkdir()
+        owner = "Studio dashboard with empty project registry"
+        claim = "S-120.1"
+        assigned = "service-local:explore"
+        unassigned = "agent:commit"
+        plan = {
+            "steps": [claim],
+            "runners": [assigned, unassigned],
+            "prerequisiteSteps": [],
+            "selectedClaimOwners": {owner: [claim]},
+            "selectedOwningStepsByRunner": {
+                assigned: {owner: [claim]},
+                unassigned: {},
+            },
+        }
+        (mode_dir / "selection-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        owner_report = {
+            "case_run": {"mode": "local", "claims": [{"claimId": claim, "status": "PASS"}]},
+            "steps": [{"name": owner, "mode": "local", "status": "PASS", "cases": [claim]}],
+        }
+        placeholder = {
+            "case_run": {"mode": "local", "claims": []},
+            "steps": [{
+                "name": owner, "mode": "local", "status": "SKIPPED", "cases": [claim],
+                "message": f"registered for runner(s) {assigned}; this execution used {unassigned}",
+            }],
+        }
+        owner_path = mode_dir / "service-local.json"
+        other_path = mode_dir / "installer-case-local-agent-commit-default.json"
+        owner_path.write_text(json.dumps(owner_report), encoding="utf-8")
+        other_path.write_text(json.dumps(placeholder), encoding="utf-8")
+        self.assertTrue(selected_owners_have_evidence(mode_dir, "local"))
+
+        nonowner_failure = {"case_run": {"mode": "local", "claims": []}, "steps": [{
+            "name": owner, "mode": "local", "status": "FAIL", "cases": [claim]}]}
+        other_path.write_text(json.dumps(nonowner_failure), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
+        other_path.write_text(json.dumps(placeholder), encoding="utf-8")
+        self.assertTrue(selected_owners_have_evidence(mode_dir, "local"))
+
+        # A dispatch placeholder cannot replace the assigned owner's direct PASS.
+        owner_path.unlink()
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
+
+        owner_path.write_text(json.dumps(owner_report), encoding="utf-8")
+        placeholder["steps"][0]["message"] = (
+            "registered for runner(s) unrelated:runner; this execution used agent:commit")
+        other_path.write_text(json.dumps(placeholder), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
+
+        # A PASS moved into a non-owner report cannot stand in for owner evidence.
+        wrong_source = dict(owner_report)
+        owner_path.unlink()
+        other_path.write_text(json.dumps(wrong_source), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
+
+        # Even a matching placeholder is invalid when it comes from its owner file.
+        owner_path.write_text(json.dumps(placeholder), encoding="utf-8")
+        placeholder["steps"][0]["message"] = (
+            f"registered for runner(s) {assigned}; this execution used {assigned}")
+        owner_path.write_text(json.dumps(placeholder), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
+
+        plan["runners"] = ["unknown:selector"]
+        (mode_dir / "selection-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
+
+        plan["runners"] = [assigned, "service-marketplace-registry:local"]
+        plan["selectedOwningStepsByRunner"] = {assigned: {owner: [claim]}}
+        (mode_dir / "selection-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
+
+        placeholder["steps"][0]["status"] = "FAIL"
+        other_path.write_text(json.dumps(placeholder), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
 
     # case: S-262.17
     def test_real_s268_selection_plan_checks_prerequisite_by_name_and_owner_by_claim(self):
@@ -730,10 +867,17 @@ exec "$REAL_TAR" "$@"
                  "status": "PASS", "cases": []},
                 {"name": "verify Commit Registry signature and provenance", "mode": "local",
                  "status": "PASS", "cases": ["S-268.1"]}]}
-        (mode_dir / "service-local.json").write_text(__import__("json").dumps(report), encoding="utf-8")
+        from dispatch_registry import RUNNERS
+        owner_selector = next(selector for selector, steps in plan["selectedOwningStepsByRunner"].items()
+                              if "verify Commit Registry signature and provenance" in steps)
+        runner = RUNNERS[owner_selector]
+        owner_report = mode_dir / ("service-local.json" if runner.service_profile == "nightly" else
+                                   f"installer-case-local-{runner.front_door}-{runner.scenario}-"
+                                   f"{runner.variant}.json")
+        owner_report.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertTrue(selected_owners_have_evidence(mode_dir, "local"))
         report["steps"] = report["steps"][1:]
-        (mode_dir / "service-local.json").write_text(__import__("json").dumps(report), encoding="utf-8")
+        owner_report.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertFalse(selected_owners_have_evidence(mode_dir, "local"))
 
     # case: S-262.17
@@ -763,7 +907,13 @@ exec "$REAL_TAR" "$@"
             {"claimId": "S-141.1", "status": "PASS"}]}, "steps": [
             {"name": "create project agent session", "mode": "secured",
                  "status": "PASS", "cases": ["S-141.1"]}]}
-        report_path = mode_dir / "service-secured.json"
+        from dispatch_registry import RUNNERS
+        owner_selector = next(selector for selector, steps in plan["selectedOwningStepsByRunner"].items()
+                              if "create project agent session" in steps)
+        runner = RUNNERS[owner_selector]
+        report_path = mode_dir / ("service-secured.json" if runner.service_profile == "nightly" else
+                                  f"installer-case-secured-{runner.front_door}-{runner.scenario}-"
+                                  f"{runner.variant}.json")
         report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertFalse(selected_owners_have_evidence(mode_dir, "secured"))
         report["case_run"]["claims"].append({"claimId": "S-141.2", "status": "PASS"})
@@ -1534,7 +1684,7 @@ exec "$REAL_TAR" "$@"
         spec = json.loads(parsed.stdout)
         self.assertIn("workflow_dispatch", spec["on"])
         self.assertEqual(spec["on"]["push"]["branches"], ["batch/**"])
-        self.assertIn("pull_request", spec["on"])
+        self.assertNotIn("pull_request", spec["on"])
         self.assertIn("baseline", spec["on"]["workflow_dispatch"]["inputs"])
         self.assertIn("recorded in batch metadata", spec["on"]["workflow_dispatch"]["inputs"]["baseline"]["description"])
         self.assertNotIn("cases", spec["on"]["workflow_dispatch"]["inputs"])
@@ -1545,10 +1695,9 @@ exec "$REAL_TAR" "$@"
             command = next(step["run"] for step in spec["jobs"][mode]["steps"]
                            if step.get("name") == f"Run {mode} journey stage")
             self.assertIn('journey-batch-selection.mjs run "$BATCH_SELECTION" --', command)
-        self.assertNotIn("docs/**", spec["on"]["pull_request"]["paths"])
         self.assertEqual(
             spec["concurrency"]["group"],
-            "journey-batch-${{ github.event.pull_request.number || github.run_id }}",
+            "journey-batch-${{ github.run_id }}",
         )
         self.assertFalse(spec["concurrency"]["cancel-in-progress"])
         jobs = spec["jobs"]
@@ -1625,6 +1774,7 @@ exec "$REAL_TAR" "$@"
         shutil.copy2(REPO / "e2e/journey/prepare-candidate.sh", self.root / "e2e/journey/prepare-candidate.sh")
         shutil.copy2(REPO / "e2e/compose-owner.sh", self.root / "e2e/compose-owner.sh")
         shutil.copy2(REPO / "e2e/journey/candidate-services.sh", self.root / "e2e/journey/candidate-services.sh")
+        shutil.copy2(REPO / "e2e/journey/phase-timing.sh", self.root / "e2e/journey/phase-timing.sh")
         compose_source = self.root / "compose-workspace-source.txt"
         self._script(self.bin / "docker", '''#!/bin/sh
 if [ "$1 $2" = "compose version" ]; then
@@ -1640,7 +1790,7 @@ exit 1
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("preflight fixture failed", result.stdout)
-        self.assertEqual(compose_source.read_text(), str(self.root))
+        self.assertEqual(Path(compose_source.read_text()), self.root.resolve())
         self.assertFalse((self.root / "e2e/packages").exists())
 
 

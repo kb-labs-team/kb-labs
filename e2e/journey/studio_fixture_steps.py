@@ -45,7 +45,8 @@ def _cli(command: list[str], *, cwd: Path, env: dict[str, str], runner) -> Compl
 
 
 def _install(package: str, *, cwd: Path, env: dict[str, str], runner) -> None:
-    command = kb_command([ "marketplace", "install", package, "--json"])
+    command = kb_command(["marketplace", "install", package, "--json"],
+                         executable=env["KB_JOURNEY_CLI_PATH"])
     result = _cli(command, cwd=cwd, env=env, runner=runner)
     try:
         payload = decode_ux_success_result(read_ux_cli_result(result))
@@ -59,7 +60,8 @@ def _install(package: str, *, cwd: Path, env: dict[str, str], runner) -> None:
 
 
 def _verify_greet(*, cwd: Path, env: dict[str, str], runner) -> None:
-    command = kb_command([ "workflow", "defs", "list", "--json"])
+    command = kb_command(["workflow", "defs", "list", "--json"],
+                         executable=env["KB_JOURNEY_CLI_PATH"])
     result = _cli(command, cwd=cwd, env=env, runner=runner)
     try:
         payload = decode_ux_success_result(read_ux_cli_result(result))
@@ -72,7 +74,8 @@ def _verify_greet(*, cwd: Path, env: dict[str, str], runner) -> None:
 
 
 def _ensure_only_plugins(packages: tuple[str, ...], *, cwd: Path, env: dict[str, str], runner) -> None:
-    list_command = kb_command([ "marketplace", "plugins", "list", "--json"])
+    executable = env["KB_JOURNEY_CLI_PATH"]
+    list_command = kb_command(["marketplace", "plugins", "list", "--json"], executable=executable)
     listed = _cli(list_command, cwd=cwd, env=env, runner=runner)
     try:
         payload = decode_ux_success_result(read_ux_cli_result(listed))
@@ -86,7 +89,7 @@ def _ensure_only_plugins(packages: tuple[str, ...], *, cwd: Path, env: dict[str,
         installed_id = entry["id"]
         if installed_id in packages:
             continue
-        uninstall = kb_command([ "marketplace", "uninstall", installed_id, "--json"])
+        uninstall = kb_command(["marketplace", "uninstall", installed_id, "--json"], executable=executable)
         removed = _cli(uninstall, cwd=cwd, env=env, runner=runner)
         try:
             envelope = read_ux_cli_result(removed)

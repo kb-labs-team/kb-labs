@@ -8,6 +8,7 @@ import { runKbCommand, runProcessSync } from '../../../kb-command'
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
 const enabled = process.env.KB_STUDIO_FIRST_TIER_JOURNEY === '1'
+const emptyProjectPhase = process.env.KB_STUDIO_EMPTY_PROJECT_PHASE === '1'
 const accessMode = process.env.KB_ACCESS_MODE ?? 'local'
 
 async function signInIfSecured(page: import('@playwright/test').Page) {
@@ -24,7 +25,77 @@ async function signInIfSecured(page: import('@playwright/test').Page) {
   await expect(page).not.toHaveURL(/\/login$/)
 }
 
-test('dashboard frame and Gateway health response @S-120.1 @S-120.8 @S-020.6', async ({ page }) => {
+test('dashboard opens on a fresh host with an empty project registry @S-120.1', async ({ page }) => {
+  test.skip(!enabled || !emptyProjectPhase || accessMode !== 'local',
+    'Runs only in the isolated local empty-project phase before project registration')
+
+  const projectsResponse = await page.request.get(`${GATEWAY}/api/v1/projects`)
+  expect(projectsResponse.status()).toBe(200)
+  const projects = await projectsResponse.json() as { ok?: boolean; data?: unknown[] }
+  expect(projects.ok).toBe(true)
+  expect(projects.data).toEqual([])
+
+  const healthResponse = await page.request.get(`${GATEWAY}/api/observability/health`)
+  expect(healthResponse.status()).toBe(200)
+  expect(await healthResponse.json()).toMatchObject({
+    ok: true,
+    data: { serviceId: 'gateway', status: 'healthy', checks: expect.any(Array) },
+  })
+  const readyResponse = await page.request.get(`${GATEWAY}/api/ready`)
+  expect(readyResponse.status()).toBe(200)
+
+  await page.goto(`${GATEWAY}/`)
+  await expect(page.getByText('No registered project', { exact: true })).toBeVisible()
+  await expect(page.getByText('Intelligence Dashboard', { exact: true })).toBeVisible()
+  await expect(page.getByText('Real-time platform observability and performance analytics', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+  await expect(page.getByText('Current gateway health and readiness.', { exact: true })).toBeVisible()
+  await expect(page.getByText('Gateway health', { exact: true })).toBeVisible()
+  await expect(page.getByText('Healthy', { exact: true })).toBeVisible()
+  await expect(page.getByText('Gateway is ready.', { exact: true })).toBeVisible()
+  await expect(page.locator('button').filter({ has: page.locator('svg.lucide-bell') })).toBeVisible()
+  await expect(page.getByText('local-admin', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('Online', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Search ⌘K', exact: true })).toBeVisible()
+  for (const label of ['Dashboard', 'Projects', 'Plugins', 'Marketplace', 'Analytics',
+    'Observability', 'Settings']) {
+    await expect(page.getByRole('menuitem', { name: new RegExp(`${label}$`, 'i') }).first()).toBeVisible()
+  }
+  await page.getByRole('menuitem', { name: /Analytics$/i }).click()
+  await expect(page.getByText('Adapters', { exact: true })).toBeVisible()
+  await expect(page.getByText('v0.1.0', { exact: true })).toBeVisible()
+  await expect(page.getByText('Help', { exact: true })).toBeVisible()
+
+  const studioRegistryResponse = await page.request.get(`${GATEWAY}/api/v1/studio/registry`)
+  expect(studioRegistryResponse.status()).toBe(200)
+  const studioRegistry = await studioRegistryResponse.json() as {
+    ok?: boolean
+    data?: { schema?: string; schemaVersion?: number; plugins?: unknown[] }
+  }
+  expect(studioRegistry.ok).toBe(true)
+  expect(studioRegistry.data).toMatchObject({ schema: 'kb.studio/2', schemaVersion: 2 })
+  expect(Array.isArray(studioRegistry.data?.plugins)).toBe(true)
+
+  const pluginRegistryResponse = await page.request.get(`${GATEWAY}/api/v1/plugins/registry`)
+  expect(pluginRegistryResponse.status()).toBe(200)
+  const pluginRegistry = await pluginRegistryResponse.json() as {
+    ok?: boolean
+    data?: { manifests?: unknown[] }
+  }
+  expect(pluginRegistry.ok).toBe(true)
+  expect(Array.isArray(pluginRegistry.data?.manifests)).toBe(true)
+  const studioPluginCount = studioRegistry.data!.plugins!.length
+  await expect(page.getByText(studioPluginCount > 0 ? 'Connected' : 'Disconnected', { exact: true })).toBeVisible()
+  if (studioPluginCount > 0) {
+    await expect(page.getByText(`${studioPluginCount} extension${studioPluginCount === 1 ? '' : 's'}`, { exact: true })).toBeVisible()
+  }
+  if (pluginRegistry.data!.manifests!.length === 0) {
+    await page.getByRole('menuitem', { name: /Marketplace$/i }).click()
+    await expect(page.getByText('No extensions found', { exact: true })).toBeVisible()
+  }
+})
+
+test('dashboard frame and Gateway health response @S-120.8 @S-020.6', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the installed Studio journey hook')
   await signInIfSecured(page)
 
@@ -44,17 +115,66 @@ test('dashboard frame and Gateway health response @S-120.1 @S-120.8 @S-020.6', a
   await expect(page.getByText('Healthy', { exact: true })).toBeVisible()
   await expect(page.getByText('Gateway is ready.', { exact: true })).toBeVisible()
   await expect(page.getByText('Gateway unavailable', { exact: true })).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'Projects' })).toBeVisible()
-
-  for (const [label, path, title] of [
-    ['Projects', '/projects', 'Projects'],
-    ['Analytics', '/analytics/overview', 'Analytics Overview'],
-    ['Observability', '/observability/logs', 'Logs'],
-  ]) {
-    await page.getByRole('link', { name: label, exact: true }).click()
-    await expect(page).toHaveURL(new RegExp(`${path.replaceAll('/', '\\/')}$`))
-    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /Projects$/ })).toBeVisible()
+  const studioRegistryResponse = await page.request.get(`${GATEWAY}/api/v1/studio/registry`)
+  expect(studioRegistryResponse.status()).toBe(200)
+  const studioRegistry = await studioRegistryResponse.json() as {
+    ok?: boolean
+    data?: { schema?: string; schemaVersion?: number; plugins?: unknown[] }
   }
+  expect(studioRegistry.ok).toBe(true)
+  expect(studioRegistry.data).toMatchObject({ schema: 'kb.studio/2', schemaVersion: 2 })
+  expect(Array.isArray(studioRegistry.data?.plugins)).toBe(true)
+
+  const pluginRegistryResponse = await page.request.get(`${GATEWAY}/api/v1/plugins/registry`)
+  expect(pluginRegistryResponse.status()).toBe(200)
+  const pluginRegistry = await pluginRegistryResponse.json() as {
+    ok?: boolean
+    data?: { manifests?: unknown[] }
+  }
+  expect(pluginRegistry.ok).toBe(true)
+  expect(Array.isArray(pluginRegistry.data?.manifests)).toBe(true)
+
+  await page.getByRole('menuitem', { name: /Projects$/ }).click()
+  await expect(page).toHaveURL(/\/projects$/)
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
+
+  await page.getByRole('menuitem', { name: /Analytics$/ }).click()
+  await page.getByRole('menuitem', { name: /Overview$/ }).click()
+  await expect(page).toHaveURL(/\/analytics\/overview$/)
+  await expect(page.getByRole('heading', { name: 'Analytics Overview', exact: true })).toBeVisible()
+
+  await page.getByRole('menuitem', { name: /Observability$/ }).click()
+  await page.getByRole('menuitem', { name: /Logs$/ }).click()
+  await expect(page).toHaveURL(/\/observability\/logs$/)
+  await expect(page.getByRole('heading', { name: 'Logs', exact: true })).toBeVisible()
+})
+
+test('Marketplace distinguishes an unavailable catalog from an empty one @S-120.9', async ({ page }) => {
+  test.skip(!enabled, 'Enabled by the installed Studio journey hook')
+  await signInIfSecured(page)
+
+  let catalogAttempts = 0
+  await page.route('**/api/v1/plugins/registry', async (route) => {
+    catalogAttempts += 1
+    if (catalogAttempts === 1) {
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'unavailable' }) })
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, data: { manifests: [], apiBasePath: '/api/v1', diagnostics: { total: 0, items: [] } } }),
+    })
+  })
+
+  await page.goto(`${GATEWAY}/`)
+  await page.getByRole('menuitem', { name: /Marketplace$/ }).click()
+  await expect(page.getByText('Marketplace unavailable', { exact: true })).toBeVisible()
+  await expect(page.getByText('No extensions found', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.getByText('No extensions found', { exact: true })).toBeVisible()
+  expect(catalogAttempts).toBe(2)
 })
 
 test('inspect, register, and safely unregister a project @S-046.4 @S-124.7', async ({ page }) => {
@@ -195,7 +315,11 @@ test('S-122.2 and S-122.3: failed workflow detail carries its project and run to
   test.skip(!enabled, 'Enabled by the installed Studio journey hook')
   const projectId = process.env.KB_STUDIO_PROJECT_ID
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
-  await page.addInitScript((id) => localStorage.setItem('kb.workflow.projectId', id), projectId!)
+  const previouslySelectedProject = `${projectId}-previous`
+  await page.addInitScript(({ requested, selected }) => {
+    localStorage.setItem('kb.workflow.projectId', requested)
+    localStorage.setItem('kb-studio-active-project', selected)
+  }, { requested: projectId!, selected: previouslySelectedProject })
   await page.route(`**${projectServicePath(projectId!, 'workflow', 'runs/run-studio-diagnostic')}`, async (route) => {
     await route.fulfill({
       status: 200,
@@ -217,14 +341,72 @@ test('S-122.2 and S-122.3: failed workflow detail carries its project and run to
     })
   })
 
+  let previousProjectLogRequests = 0
+  await page.route(`**${projectServicePath(previouslySelectedProject, 'rest', 'logs')}**`, async (route) => {
+    previousProjectLogRequests += 1
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: { logs: [], total: 0 } }) })
+  })
+
+  await page.route(`**${projectServicePath(projectId!, 'rest', 'logs')}**`, async (route) => {
+    if (route.request().url().includes('/stream')) {
+      await route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' })
+      return
+    }
+    const url = new URL(route.request().url())
+    const runLogs = [{ id: 'run-log', time: '2026-11-19T10:00:00.000Z', level: 'error', msg: 'RUN_LOG_MARKER', runId: 'run-studio-diagnostic', executionId: 'step-exec-diagnostic' }]
+    const from = url.searchParams.get('from')
+    const to = url.searchParams.get('to')
+    const logs = runLogs.filter(log => (!from || Date.parse(log.time) >= Date.parse(from)) && (!to || Date.parse(log.time) <= Date.parse(to)))
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true,
+        data: {
+          logs,
+          total: logs.length,
+          hasMore: false,
+          filters: { runId: 'run-studio-diagnostic' },
+          source: 'persistence',
+          stats: {},
+        },
+      }),
+    })
+  })
+  await page.route(`**${projectServicePath(projectId!, 'rest', 'logs/summarize')}`, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, data: { summary: { question: 'Summarize this workflow run', timeRange: { from: null, to: null }, total: 1, stats: {} }, aiSummary: 'Run-specific summary', message: null } }),
+    })
+  })
+
   await page.goto(`${GATEWAY}/p/workflows/runs/run-studio-diagnostic`)
   const logsLink = page.getByRole('link', { name: 'Inspect run logs', exact: true })
   await expect(logsLink).toBeVisible()
-  await expect(logsLink).toHaveAttribute('href', `/observability/logs?projectId=${encodeURIComponent(projectId!)}&executionId=run-studio-diagnostic`)
-  const logsRequest = page.waitForRequest(request => request.url().includes(projectServicePath(projectId!, 'rest', 'logs/stream')))
+  await expect(logsLink).toHaveAttribute('href', `/observability/logs?projectId=${encodeURIComponent(projectId!)}&runId=run-studio-diagnostic&mode=history`)
+  const streamRequest = page.waitForRequest(request => request.url().includes(projectServicePath(projectId!, 'rest', 'logs/stream')))
+  const historyRequest = page.waitForRequest(request => request.url().includes(projectServicePath(projectId!, 'rest', 'logs?')))
   await logsLink.click()
-  await expect(page).toHaveURL(new RegExp(`/observability/logs\\?projectId=${encodeURIComponent(projectId!)}&executionId=run-studio-diagnostic$`))
-  expect((await logsRequest).url()).toContain('executionId=run-studio-diagnostic')
+  await expect(page).toHaveURL(new RegExp(`/observability/logs\\?projectId=${encodeURIComponent(projectId!)}&runId=run-studio-diagnostic&mode=history$`))
+  expect((await streamRequest).url()).toContain('runId=run-studio-diagnostic')
+  const historyUrl = new URL((await historyRequest).url())
+  expect(historyUrl.pathname).toContain(projectServicePath(projectId!, 'rest', 'logs'))
+  expect(historyUrl.searchParams.get('runId')).toBe('run-studio-diagnostic')
+  expect(historyUrl.searchParams.get('from')).toBeNull()
+  expect(historyUrl.searchParams.get('to')).toBeNull()
+  await expect(page.getByText('Historical Logs', { exact: true })).toBeVisible()
+  await expect(page.getByText('RUN_LOG_MARKER', { exact: true })).toBeVisible()
+  expect(previousProjectLogRequests).toBe(0)
+
+  await page.getByRole('button', { name: 'AI Summarize', exact: true }).click()
+  await page.getByPlaceholder(/Ask anything about these logs/).fill('Summarize this workflow run')
+  const summarizeRequest = page.waitForRequest(request => request.url().includes(projectServicePath(projectId!, 'rest', 'logs/summarize')))
+  await page.getByRole('button', { name: 'Generate Summary', exact: true }).click()
+  const summaryBody = (await summarizeRequest).postDataJSON()
+  expect(summaryBody.filters.runId).toBe('run-studio-diagnostic')
+  expect(summaryBody.timeRange).toBeUndefined()
+  await expect(page.getByText('Run-specific summary', { exact: true })).toBeVisible()
 })
 
 test('S-122.5: unavailable observability logs name the source and doctor command', async ({ page }) => {
@@ -236,14 +418,14 @@ test('S-122.5: unavailable observability logs name the source and doctor command
     await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'unavailable' }) })
   })
 
-  await page.goto(`${GATEWAY}/observability/logs?projectId=${encodeURIComponent(projectId!)}&executionId=run-studio-diagnostic`)
+  await page.goto(`${GATEWAY}/observability/logs?projectId=${encodeURIComponent(projectId!)}&runId=run-studio-diagnostic`)
   await page.getByText('History', { exact: true }).click()
   await expect(page.getByText('Observability logs unavailable', { exact: true })).toBeVisible()
   await expect(page.getByText('Source: REST API observability logs.', { exact: false })).toBeVisible()
   await expect(page.getByText('kb-create doctor --platform-root <platform-root>', { exact: false })).toBeVisible()
 })
 
-test('install Commit, inspect real changes, generate a plan, and uninstall it @S-123.1 @S-123.2 @S-123.3 @S-123.4 @S-123.5 @S-123.6', async ({ page }) => {
+test('install Commit, inspect real changes, generate a plan, and uninstall it @S-123.1 @S-123.2 @S-123.3 @S-123.4 @S-123.5 @S-123.6 @S-251.1', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the installed Studio journey hook')
   await signInIfSecured(page)
   const projectId = process.env.KB_STUDIO_PROJECT_ID
@@ -280,6 +462,17 @@ test('install Commit, inspect real changes, generate a plan, and uninstall it @S
   expect(commitPin?.resolvedPath).toBe(`store:${encodeURIComponent('@kb-labs/commit')}@${encodeURIComponent(commitVersion!)}`)
   expect(existsSync(extensionEntry), `installed Commit entry should exist at ${extensionEntry}`).toBe(true)
 
+  const installedPluginsResponse = await page.request.get(`${GATEWAY}/api/v1/plugins?projectId=${encodeURIComponent(projectId!)}`)
+  expect(installedPluginsResponse.status()).toBe(200)
+  const installedPlugins = await installedPluginsResponse.json() as {
+    ok?: boolean
+    data?: Array<{ id?: string; version?: string }>
+  }
+  expect(installedPlugins.ok).toBe(true)
+  expect(installedPlugins.data?.some(plugin =>
+    plugin.id === '@kb-labs/commit' && plugin.version === commitVersion,
+  )).toBe(true)
+
   await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId!)
   await page.goto(`${GATEWAY}/p/commit`)
   await expect(page.getByRole('tab', { name: 'Commit Plan', exact: true })).toBeVisible()
@@ -311,7 +504,7 @@ test('install Commit, inspect real changes, generate a plan, and uninstall it @S
   const afterUninstall = JSON.parse(readFileSync(lockFile, 'utf8')) as { plugins?: Record<string, unknown> }
   expect(afterUninstall.plugins?.['@kb-labs/commit']).toBeUndefined()
   await page.goto(`${GATEWAY}/`)
-  await expect(page.getByRole('link', { name: /commit/i })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: /Commit$/i })).toHaveCount(0)
   const pluginsResponse = await page.request.get(`${GATEWAY}/api/v1/plugins?projectId=${encodeURIComponent(projectId!)}`)
   const plugins = await pluginsResponse.json() as { data?: Array<{ id?: string }> }
   expect(plugins.data?.some(plugin => plugin.id === '@kb-labs/commit' || plugin.id === 'commit')).toBe(false)
