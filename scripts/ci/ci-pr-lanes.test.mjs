@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
@@ -18,6 +20,89 @@ const devkitTestRuns = (job) => runs(job).filter((step) => /kb-devkit run test(:
 // The non-shipped set is the devkit.yaml categories that declare the lane; the
 // workflow only names the lane, never a package.
 const internalLane = [...new Set(Object.values(devkit.workspace.categories).map((c) => c.releaseLane).filter(Boolean))];
+
+// case: S-262.27
+test('draft-only routing gates build jobs while keeping the PR plan and required Journey workflow', () => {
+  const { preflight, 'e2e-test-plan': plan, 'build-tools': tools, 'release-build-preflight': release } = ciPr.jobs;
+  assert.equal(preflight.outputs.drafts_only, '${{ steps.route.outputs.drafts_only }}');
+  assert.match(preflight.steps.find((step) => step.id === 'route').env.FORCE_CODE_CI, /'full-ci'.*'candidate'/);
+  assert.equal(preflight.steps[0].with['fetch-depth'], 2);
+  assert.ok(preflight.steps.slice(2).every((step) => step.if === "steps.route.outputs.drafts_only != 'true'"));
+  for (const job of [tools, release]) {
+    assert.equal(job.needs, 'preflight');
+    assert.equal(job.if, "needs.preflight.outputs.drafts_only != 'true'");
+  }
+  assert.equal(plan.needs, 'preflight');
+  assert.ok(plan.steps.some((step) => step.with?.name === 'e2e-test-plan'));
+  assert.equal(workflow('journey-pr.yml').jobs['baseline-delta'].name, 'Journey baseline delta');
+});
+
+// case: S-262.27
+test('draft routing uses the verified merge diff and stays conservative across the boundary', (t) => {
+  const route = ciPr.jobs.preflight.steps.find((step) => step.id === 'route');
+  assert.ok(route);
+  const fixture = mkdtempSync(join(tmpdir(), 'ci-draft-route-'));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: fixture, encoding: 'utf8' }).trim();
+  const draft = join(fixture, 'docs/plans/agents/draft.md');
+  mkdirSync(dirname(draft), { recursive: true });
+  writeFileSync(draft, 'Draft before edit');
+  writeFileSync(join(fixture, 'source.ts'), 'export const original = true;');
+  git('init', '-b', 'base');
+  git('config', 'user.email', 'ci@example.invalid');
+  git('config', 'user.name', 'CI fixture');
+  git('config', 'commit.gpgsign', 'false');
+  git('add', '.');
+  git('commit', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+
+  function classify(change, overrides = {}) {
+    git('switch', 'base');
+    git('reset', '--hard', base);
+    git('clean', '-fd');
+    git('switch', '-C', 'proposal');
+    change();
+    git('add', '-A');
+    git('commit', '--allow-empty', '-m', 'proposed change');
+    const head = git('rev-parse', 'HEAD');
+    git('switch', 'base');
+    git('merge', '--no-ff', '--no-edit', head);
+    const output = join(fixture, 'output');
+    writeFileSync(output, '');
+    execFileSync('bash', ['-e', '-o', 'pipefail', '-c', route.run], {
+      cwd: fixture,
+      env: {
+        ...process.env,
+        FORCE_CODE_CI: 'false',
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: join(fixture, 'summary'),
+        GITHUB_SHA: git('rev-parse', 'HEAD'),
+        PR_BASE_SHA: base,
+        PR_HEAD_SHA: head,
+        RUNNER_TEMP: fixture,
+        ...overrides,
+      },
+    });
+    return readFileSync(output, 'utf8').trim();
+  }
+
+  const editDraft = () => writeFileSync(draft, 'Draft after edit');
+  assert.equal(classify(editDraft), 'drafts_only=true');
+  assert.equal(classify(() => rmSync(draft)), 'drafts_only=true');
+  assert.equal(classify(() => renameSync(draft, join(dirname(draft), 'draft renamed.md'))), 'drafts_only=true');
+  assert.equal(classify(() => renameSync(draft, join(fixture, 'moved.md'))), 'drafts_only=false');
+  assert.equal(classify(() => {
+    editDraft();
+    writeFileSync(join(fixture, 'source.ts'), 'export const changed = true;');
+  }), 'drafts_only=false');
+  assert.equal(classify(() => {
+    rmSync(draft);
+    symlinkSync('../../../source.ts', draft);
+  }), 'drafts_only=false');
+  assert.equal(classify(() => {}), 'drafts_only=false');
+  assert.equal(classify(editDraft, { FORCE_CODE_CI: 'true' }), 'drafts_only=false');
+  assert.equal(classify(editDraft, { PR_BASE_SHA: 'unexpected' }), 'drafts_only=false');
+});
 
 test('devkit.yaml declares exactly one non-shipped lane for the CI split to name', () => {
   assert.deepEqual(internalLane, ['internal-tool']);
