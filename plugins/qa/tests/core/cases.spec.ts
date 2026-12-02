@@ -135,8 +135,12 @@ describe('QA case claim scanning', () => {
       'func TestCommaSeparatedCaseClaims(t *testing.T) {}',
     ].join('\n'));
     writeFileSync(join(tests, 'malformed.test.ts'), [
-      '// case: S-328.1, not-a-step, S-328.2',
+      '// case: S-328.1, not-a-step, S-328.2 — malformed IDs remain invalid',
       "it('does not partially claim malformed list', () => {})",
+    ].join('\n'));
+    writeFileSync(join(tests, 'descriptive.test.ts'), [
+      '// case: S-328.1 — HTTP boundary of the installed same-version update.',
+      "it('keeps the existing descriptive case annotation', () => {})",
     ].join('\n'));
 
     const scanned = scanQACaseClaims(directory, [testCase]);
@@ -147,6 +151,7 @@ describe('QA case claim scanning', () => {
       expect.objectContaining({ id: 'S-328.9', kind: 'e2e', source: expect.stringContaining('adapter.spec.mjs'), line: 3 }),
       expect.objectContaining({ id: 'S-328.3', kind: 'unit', source: expect.stringContaining('claims.go'), line: 2, testName: 'TestCommaSeparatedCaseClaims' }),
       expect.objectContaining({ id: 'S-328.4', kind: 'unit', source: expect.stringContaining('claims.go'), line: 2, testName: 'TestCommaSeparatedCaseClaims' }),
+      expect.objectContaining({ id: 'S-328.1', kind: 'unit', source: expect.stringContaining('descriptive.test.ts'), line: 2, testName: 'keeps the existing descriptive case annotation' }),
     ]);
     expect(scanned.diagnostics).toEqual([
       expect.objectContaining({ file: expect.stringContaining('adapter.spec.mjs'), line: 2, message: 'claim references unknown case S-999' }),

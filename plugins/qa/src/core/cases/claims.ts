@@ -142,7 +142,8 @@ function validateClaim(claim: QACaseClaim, cases: QACase[], file: string, line: 
 
 
 function parseCommentCaseIds(value: string): { ids: string[]; invalid: boolean } {
-  const tokens = value.split(',').map(item => item.trim());
+  const claimValue = value.match(/^(.*?)\s+—\s+.+$/)?.[1] ?? value;
+  const tokens = claimValue.split(',').map(item => item.trim());
   const ids = tokens.filter(item => CLAIM_ID.test(item));
   return { ids, invalid: tokens.length === 0 || ids.length !== tokens.length };
 }
