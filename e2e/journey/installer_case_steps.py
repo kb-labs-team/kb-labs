@@ -3237,34 +3237,37 @@ def run_doctor_root_isolation_step(*, mode: str, launcher: str, stable_index: Pa
     def refuse_start_for_other_root() -> None:
         try:
             cleanup_installer_fixture_root(root, launcher, run_command)
+            if root.exists():
+                raise RuntimeError("cross-root Gateway apply requires platform B to be absent")
             gateway_health = main_receipt.get("verification", {}).get("hostHealthUrl", "")
             gateway = urlsplit(gateway_health)
             if not gateway.scheme or not gateway.netloc:
                 raise RuntimeError("platform A's active receipt omitted its Gateway health URL")
             main_gateway_url = f"{gateway.scheme}://{gateway.netloc}"
-            _seed_installed_fixture(root, launcher=launcher, index=stable_index,
-                                    run_command=run_command, label="cross-root start fixture",
-                                    gateway_url=main_gateway_url,
-                                    marketplace_npm_url=marketplace_npm_url)
-            stop_installer_fixture_host(root, launcher, run_command)
             lifecycle = InstallerHostLifecycle(launcher, run_command)
             with lifecycle.preserve([platform_root]) as initial:
                 if not initial[platform_root]:
                     lifecycle.set_running(platform_root, True)
-                result = run_command([launcher, "start", "--platform-root", str(root), "--json"])
-                envelope, error = _diagnostic(result, "cross-root host start")
+                result = run_command([launcher, "apply", "--json", "--index", str(stable_index),
+                                      "--platform-root", str(root), "--gateway-url", main_gateway_url,
+                                      "--service-profile", "default", "--scenario", "commit",
+                                      "--marketplace-npm-url", marketplace_npm_url])
+                envelope, error = _diagnostic(result, "cross-root Gateway apply")
                 details = error.get("meta", error.get("details", {}))
-                hint = error.get("hint", "")
-                commands = re.findall(r"`([^`]+)`", hint)
-                stop_argv = shlex.split(commands[0]) if commands else []
+                next_command = details.get("nextCommand", "") if isinstance(details, dict) else ""
+                stop_argv = shlex.split(next_command) if isinstance(next_command, str) else []
                 expected_stop = ["kb-create", "stop", "--platform-root", str(platform_root.resolve())]
                 if (result.returncode == 0 or envelope.get("ok") is not False
                         or error.get("code") != "KB_HOST_ALREADY_RUNNING"
                         or str(platform_root.resolve()) not in error.get("message", "")
                         or not isinstance(details, dict) or not details.get("pid")
+                        or details.get("platformRoot") != str(platform_root.resolve())
+                        or not next_command or next_command not in error.get("hint", "")
                         or stop_argv != expected_stop):
-                    raise RuntimeError(f"cross-root start did not identify the active platform and runnable stop command: {error}")
-                stopped = run_command(stop_argv + ["--json"])
+                    raise RuntimeError(f"cross-root apply did not identify the active Gateway owner and runnable stop command: {error}")
+                if root.exists():
+                    raise RuntimeError("conflicting cross-root apply modified platform B before reporting its owner")
+                stopped = run_command([launcher, *stop_argv[1:], "--json"])
                 _data(stopped, "execute printed cross-root stop command")
                 main_status = _data(run_command([launcher, "status", "--platform-root", str(platform_root), "--json"]),
                                     "main status after suggested stop command")
