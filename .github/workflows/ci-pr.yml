@@ -23,7 +23,7 @@ env:
 jobs:
   # ── 0. Preflight — gates everything else (~30s) ────────────────────────────
   preflight:
-    name: Preflight
+    name: Quality / Workspace dependencies
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -42,7 +42,7 @@ jobs:
   # This runs the same versioned release build path used for immutable
   # candidates, with a throwaway commit-scoped preflight version.
   release-build-preflight:
-    name: Release build preflight
+    name: Packaging / Release preflight
     runs-on: ubuntu-latest
     needs: preflight
     timeout-minutes: 120
@@ -64,7 +64,7 @@ jobs:
   # ── 0a. Resolve E2E ownership from the complete PR diff ──────────────────
   # The same JSON plan drives the selective E2E jobs below.
   e2e-test-plan:
-    name: E2E test plan
+    name: E2E / Test plan
     runs-on: ubuntu-latest
     needs: preflight
     outputs:
@@ -76,8 +76,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Resolve zones from the complete PR diff
         id: resolve-zones
+        env:
+          KB_DEVKIT_BASE_REF: HEAD^1...HEAD
         run: |
           mkdir -p .ci
           node scripts/ci/resolve-e2e-zones.mjs \
@@ -90,6 +93,13 @@ jobs:
           else
             echo "launcher_changed=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Record tested E2E source
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          jq -n --arg sha "$(git rev-parse HEAD)" --arg base "$(git rev-parse HEAD^1)" --arg head "$PR_HEAD_SHA" --arg run "$GITHUB_RUN_ID" --arg pr "$PR_NUMBER" \
+            '{sha: $sha, base: $base, head: $head, run: $run, pr: $pr}' > .ci/e2e-source.json
       - name: Update PR test-plan comment
         # Fork PR tokens cannot write comments; their plan remains available in
         # the job summary and artifact.
@@ -114,7 +124,9 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: e2e-test-plan
-          path: .ci/e2e-test-plan.json
+          path: |
+            .ci/e2e-test-plan.json
+            .ci/e2e-source.json
           retention-days: 14
 
   # ── 0b. kb-create V2 contract matrix — no registry, Docker or shared HOME ─
@@ -122,7 +134,7 @@ jobs:
   # owns one V2 contract and only deterministic fixtures, making configuration
   # and recovery failures fast, diagnosable PR feedback.
   launcher-v2-contracts:
-    name: kb-create V2 / ${{ matrix.shard }}
+    name: Tests / kb-create contracts / ${{ matrix.shard }}
     runs-on: ubuntu-latest
     needs: e2e-test-plan
     if: needs.e2e-test-plan.outputs.launcher_changed == 'true'
@@ -163,7 +175,7 @@ jobs:
 
   # ── 1. Build Go tools ──────────────────────────────────────────────────────
   build-tools:
-    name: Build Go tools
+    name: Build
     needs: preflight
     uses: ./.github/workflows/build-go-tools.yml
     permissions:
@@ -171,7 +183,7 @@ jobs:
 
   # ── 2. Build TS packages in the complete PR diff closure ───────────────────
   build:
-    name: Build TS (affected)
+    name: Build / TypeScript (affected)
     runs-on: ubuntu-latest
     needs: [preflight, build-tools]
     permissions:
@@ -213,7 +225,7 @@ jobs:
 
   # ── 3. Lint / Type-check — affected packages only ──────────────────────────
   checks:
-    name: ${{ matrix.task }}
+    name: ${{ matrix.label }}
     runs-on: ubuntu-latest
     needs: build
     permissions:
@@ -221,7 +233,11 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        task: [lint, type-check]
+        include:
+          - task: lint
+            label: Quality / Lint (affected)
+          - task: type-check
+            label: Quality / Type checking (affected)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -255,10 +271,64 @@ jobs:
   # The affected graph deliberately keeps PR feedback fast, but cannot cover
   # a regression in an otherwise-unaffected package. This remains much cheaper
   # than E2E and matches main's unit-test scope and Node runtime.
-  full-unit-tests:
-    name: test (full)
+  full-dist-for-devkit-build:
+    name: Build / Workspace dist
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build-tools, build]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.11'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install Go tools
+        run: |
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+      - run: pnpm install --frozen-lockfile
+      - name: Build complete workspace for unit resolution
+        env:
+          # Studio Module Federation DTS workers are a development convenience
+          # and can hang indefinitely when several rspack builds overlap. Unit
+          # resolution needs built JS, not those background DTS workers.
+          NODE_ENV: production
+        run: ./tools/kb-devkit/kb-devkit run build
+      - name: Archive workspace outputs for repository checks
+        run: find . -path '*/node_modules/*' -prune -o -path '*/.kb/*' -prune -o -type d -name dist -print | tar cf full-dist-artifacts.tar -T -
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: full-dist-for-devkit-checks
+          path: full-dist-artifacts.tar
+          retention-days: 1
+          compression-level: 3
+      - name: Upload devkit task logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: devkit-logs-full-dist-build
+          path: .kb/devkit/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  full-unit-tests:
+    name: Tests / Unit and CLI
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [build, full-dist-for-devkit-build]
     permissions:
       contents: read
     steps:
@@ -284,26 +354,10 @@ jobs:
           cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
           cp tools-bin/kb-dev tools/kb-dev/kb-dev
       - run: pnpm install --frozen-lockfile
-      # `test` resolves workspace packages through their built exports. The
-      # build artifact above contains only affected packages, which is enough
-      # for fast checks but not for this deliberately full unit-test gate. Keep
-      # the dependency-order build cacheable so the gate is reproducible
-      # without turning every PR into an unbounded cold rebuild.
-      - name: Build complete workspace for unit resolution
-        env:
-          # Studio Module Federation DTS workers are a development convenience
-          # and can hang indefinitely when several rspack builds overlap. Unit
-          # resolution needs built JS, not those background DTS workers.
-          NODE_ENV: production
-        run: ./tools/kb-devkit/kb-devkit run build
-      - name: Archive workspace outputs for repository checks
-        run: find . -path '*/node_modules/*' -prune -o -path '*/.kb/*' -prune -o -type d -name dist -print | tar cf full-dist-artifacts.tar -T -
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: full-dist-for-devkit-checks
-          path: full-dist-artifacts.tar
-          retention-days: 1
-          compression-level: 3
+      - run: tar xf full-dist-artifacts.tar
       - name: Run all unit tests
         run: ./tools/kb-devkit/kb-devkit run test --lane shipped --no-cache
       - name: Run all CLI handler tests
@@ -326,7 +380,7 @@ jobs:
   # never skipped. They run here, on their own affected inputs, as their own
   # check.
   internal-tool-tests:
-    name: internal tools (go)
+    name: Tests / Internal Go tools
     runs-on: ubuntu-latest
     needs: build-tools
     permissions:
@@ -360,9 +414,9 @@ jobs:
 
   # ── 4. Workspace checks — devkit structure, deps and boundaries ────────────
   devkit-checks:
-    name: Devkit checks
+    name: Quality / Workspace checks
     runs-on: ubuntu-latest
-    needs: [build-tools, build, e2e-test-plan, full-unit-tests]
+    needs: [build-tools, build, e2e-test-plan, full-dist-for-devkit-build]
     permissions:
       contents: read
     steps:
@@ -389,19 +443,29 @@ jobs:
         with:
           name: full-dist-for-devkit-checks
       - run: tar xf full-dist-artifacts.tar
-      - run: pnpm install --frozen-lockfile
+      - name: Install dependencies and provision pinned pnpm for clean Go tests
+        run: corepack pnpm install --frozen-lockfile
       - name: Configure job-local project registry
         run: echo "KB_HOME=${RUNNER_TEMP}/kb-home" >> "$GITHUB_ENV"
       - name: Register checkout for project-scoped CLI checks
         run: pnpm kb project add "$GITHUB_WORKSPACE"
+      - name: Validate QA cases and test claims
+        run: pnpm kb qa cases validate
       - name: Lint workflow definitions
         run: pnpm kb workflow lint --path .kb/workflows --strict
       - name: Devkit workspace checks (structure, dependencies, boundaries)
-        run: ./tools/kb-devkit/kb-devkit check
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          report="$RUNNER_TEMP/devkit-check.json"
+          status=0
+          ./tools/kb-devkit/kb-devkit check --json > "$report" || status=$?
+          node scripts/ci/devkit-baseline.mjs "$report" "$PR_BASE_SHA" "$status" | tee -a "$GITHUB_STEP_SUMMARY"
 
   ci-evidence:
     name: CI evidence
-    needs: [preflight, e2e-test-plan, launcher-v2-contracts, build-tools, build, checks, full-unit-tests, internal-tool-tests, devkit-checks, launcher-e2e]
+    needs: [preflight, e2e-test-plan, launcher-v2-contracts, build-tools, build, checks, full-dist-for-devkit-build, full-unit-tests, internal-tool-tests, devkit-checks, launcher-e2e]
     if: always()
     uses: ./.github/workflows/reusable-ci-evidence.yml
     permissions:
@@ -424,7 +488,7 @@ jobs:
   # NPM_CONFIG_REGISTRY is intentionally NOT set: pm.Detect() only falls back
   # to KB_REGISTRY_URL when NPM_CONFIG_REGISTRY is absent.
   launcher-e2e:
-    name: kb-create e2e / ${{ matrix.shard }}
+    name: E2E / kb-create / ${{ matrix.shard }}
     runs-on: ubuntu-latest
     needs: [build-tools, build, e2e-test-plan]
     if: needs.e2e-test-plan.outputs.launcher_changed == 'true'

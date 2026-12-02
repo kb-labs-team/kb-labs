@@ -7,8 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
 import test from 'node:test';
 import { parseAffectedSelection } from './remote-verify-plan.mjs';
-import { aggregateVerdict } from './aggregate-remote-verdict.mjs';
-import { runStage } from './remote-verify-stage.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const profile = JSON.parse(readFileSync(new URL('./verification-profile.json', import.meta.url), 'utf8'));
@@ -24,7 +22,6 @@ test('project-scoped workflow lint registers the checkout in a job-local KB_HOME
   assert.ok(configureIndex >= 0 && registerIndex > configureIndex && lintIndex > registerIndex, 'temporary registry configuration and checkout registration run before workflow lint');
   assert.equal(job.steps[registerIndex].run, 'pnpm kb project add "$GITHUB_WORKSPACE"');
 });
-
 // case: S-262.7
 test('remote verification builds once and fans out independent and artifact-dependent test matrices', () => {
   const workflow = readYaml('.github/workflows/remote-verify.yml');
@@ -70,6 +67,8 @@ test('remote verification builds once and fans out independent and artifact-depe
   assert.equal(dependent.strategy['max-parallel'], '${{ fromJSON(needs.build.outputs.max_parallel) }}');
   assert.equal(build.outputs.build_dependent_matrix, '${{ needs.prepare.outputs.build_dependent_matrix }}');
   assert.equal(prepare.outputs.selected_package_count, '${{ steps.plan.outputs.selected_package_count }}');
+  assert.equal(prepare.outputs.build_packages, '${{ steps.plan.outputs.build_packages }}');
+  assert.equal(prepare.outputs.build_package_count, '${{ steps.plan.outputs.build_package_count }}');
   assert.equal(prepare.outputs.internal_tool_matrix, '${{ steps.plan.outputs.internal_tool_matrix }}');
   assert.equal(prepare.outputs.internal_tool_packages, '${{ steps.plan.outputs.internal_tool_packages }}');
   assert.equal(prepare.outputs.shard_timeout_minutes, '${{ steps.plan.outputs.shard_timeout_minutes }}');
@@ -77,11 +76,14 @@ test('remote verification builds once and fans out independent and artifact-depe
   assert.equal(independent['timeout-minutes'], '${{ fromJSON(needs.prepare.outputs.shard_timeout_minutes) }}');
   assert.equal(dependent['timeout-minutes'], '${{ fromJSON(needs.build.outputs.shard_timeout_minutes) }}');
   assert.equal(build.outputs.selected_package_count, '${{ needs.prepare.outputs.selected_package_count }}');
+  assert.equal(build.outputs.build_package_count, '${{ needs.prepare.outputs.build_package_count }}');
   assert.equal(independent.env.REMOTE_SELECTED_PACKAGE_COUNT, '${{ needs.prepare.outputs.selected_package_count }}');
   assert.equal(dependent.env.REMOTE_SELECTED_PACKAGE_COUNT, '${{ needs.build.outputs.selected_package_count }}');
   assert.equal(aggregateStep.env.REMOTE_SELECTED_PACKAGE_COUNT, "${{ needs.prepare.outputs.selected_package_count || '0' }}");
   const buildRun = buildSteps.find((step) => step.name === 'Build selected workspace packages once');
   assert.equal(buildRun.env.REMOTE_STAGE, '${{ needs.prepare.outputs.build_stage }}');
+  assert.equal(buildRun.env.AFFECTED_PACKAGES, '${{ needs.prepare.outputs.build_packages }}');
+  assert.equal(buildRun.env.REMOTE_SELECTED_PACKAGE_COUNT, '${{ needs.prepare.outputs.build_package_count }}');
   assert.equal(buildRun.env.REMOTE_RESOURCE_SAMPLES, 'stage-resource-samples.jsonl');
   assert.ok(!prepareSteps.some((step) => step.name === 'Install workspace dependencies'));
   assert.ok(buildSteps.some((step) => step.uses === './.github/actions/devkit-cas'));
@@ -161,7 +163,7 @@ test('journey batch and candidate route builds through the same runner entry', (
   const batchSteps = batch.jobs.producer.steps;
   const batchCas = batchSteps.find((step) => step.id === 'devkit-cas');
   const candidateBuild = candidate.jobs.build.steps.find((step) => step.name === 'Build selected workspace packages once');
-  assert.equal(batch.jobs.producer.env.KB_DEVKIT_BASE_REF, "${{ github.event.pull_request.base.sha || format('origin/{0}', github.event.repository.default_branch) }}");
+  assert.equal(batch.jobs.producer.env.KB_DEVKIT_BASE_REF, "${{ format('origin/{0}', github.event.repository.default_branch) }}");
   assert.equal(batchBuild.run, 'node scripts/ci/run-remote-stage.mjs --journey-batch-prepare "$BATCH_PRODUCER_OUTPUT" "$BATCH_BASELINE"');
   assert.ok(batchSteps.indexOf(batchCas) < batchSteps.indexOf(batchBuild), 'restore the shared DevKit CAS before the batch build');
   assert.equal(batchCas.uses, './.github/actions/devkit-cas');
@@ -383,15 +385,21 @@ test('candidate producer-to-plan uses real workspace selection and keeps shipped
     assert.ok(!selection.unitTestPackages.includes(webPackage), 'web package has no unit-test task');
     assert.ok(!selection.internalToolPackages.includes(kbRunnerModule), 'frozen kb-runner tests are absent from automatic internal-tool shards');
     assert.ok(selection.skippedManualTasks.some((task) => task.package === kbRunnerModule && task.task === 'test'), 'prepare evidence reports the frozen task as manually skipped');
+    assert.ok(!selection.buildPackages.includes(kbRunnerModule), 'frozen kb-runner build is absent from automatic candidate build packages');
+    assert.ok(selection.skippedManualTasks.some((task) => task.package === kbRunnerModule && task.task === 'build'), 'prepare evidence reports the frozen build as manually skipped');
     assert.match(outputs, /skipped_manual_tasks=.*kb-labs\/kb-runner/);
+    assert.match(outputs, /build_packages=/);
+    assert.doesNotMatch(outputs.match(/build_packages=([^\n]*)/)?.[1] ?? '', /kb-labs\/kb-runner/);
     assert.ok(!gatedPackages.includes(kbRunnerModule));
     for (const name of ['@kb-labs/commit', '@kb-labs/e2e-delivery', '@kb-labs/e2e-shared', '@kb-labs/e2e-platform', '@kb-labs/e2e-llm-deterministic', '@kb-labs/core-platform']) {
       assert.ok(gatedPackages.includes(name), `candidate plan omitted ${name}`);
     }
     assert.deepEqual(gatedPackages.sort(), selection.unitTestPackages.sort());
-    assert.deepEqual(matrix.dependent.include.find(({ stage }) => stage === 'kb-create-go-suite'), {
-      stage: 'kb-create-go-suite', shard: 1, packages: ['kb-create'],
-    });
+    const kbCreatePackageShards = matrix.dependent.include.filter(({ stage, packages = [] }) =>
+      stage === profile.packageTestStage && packages.includes('kb-create'));
+    assert.equal(kbCreatePackageShards.length, 1, 'candidate runs the kb-create test task once as an ordinary package shard');
+    assert.ok(!matrix.dependent.include.some(({ stage }) => stage === 'kb-create-go-suite'),
+      'candidate must not schedule a duplicate dedicated kb-create suite');
   } finally {
     rmSync(temporaryRoot, { recursive: true, force: true });
   }
@@ -440,7 +448,7 @@ test('verify stream detects a trusted base that resolves to HEAD and explains th
     mkdirSync(gitShim);
     writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
-    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
+    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
     chmodSync(fakeDevkit, 0o755);
     const producer = spawnSync(process.execPath, ['scripts/ci/resolve-remote-selection.mjs', 'stream', selectionPath, fakeDevkit], {
       cwd: root, encoding: 'utf8', env: { ...process.env, PATH: `${gitShim}:${process.env.PATH}`, VERIFICATION_PROFILE: 'stream', DEFAULT_BRANCH: 'master', REMOTE_TARGET_SHA: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(), REMOTE_REF_NAME: 'verify/stream/head-base', REMOTE_BASE_REF: 'origin/master' },
@@ -465,7 +473,7 @@ test('verify stream selects affected packages against the pinned master SHA', ()
     mkdirSync(gitShim);
     writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/plugin-contracts/src/color-policy.mjs'; exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
-    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
+    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
     chmodSync(fakeDevkit, 0o755);
     const producer = spawnSync(process.execPath, ['scripts/ci/resolve-remote-selection.mjs', 'stream', selectionPath, fakeDevkit], {
       cwd: root,
@@ -589,7 +597,7 @@ test('candidate remains full and verify stream uses the pinned master commit', (
     mkdirSync(gitShim);
     writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
-    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
+    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
     chmodSync(fakeDevkit, 0o755);
     for (const branch of ['batch/cases/S-010.1', 'verify/short-lived-fix', 'verify-candidate/release/sha']) {
       const producer = spawnSync(process.execPath, ['scripts/ci/resolve-remote-selection.mjs', 'candidate', selectionPath, fakeDevkit], {
@@ -627,7 +635,7 @@ test('verify stream converts an empty diff to a full selection with a reason', (
     mkdirSync(gitShim);
     writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
-    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
+    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
     chmodSync(fakeDevkit, 0o755);
     const producer = spawnSync(process.execPath, ['scripts/ci/resolve-remote-selection.mjs', 'stream', selectionPath, fakeDevkit], {
       cwd: root, encoding: 'utf8', env: { ...process.env, PATH: `${gitShim}:${process.env.PATH}`, VERIFICATION_PROFILE: 'stream', DEFAULT_BRANCH: 'master', REMOTE_TARGET_SHA: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(), REMOTE_REF_NAME: 'verify/stream/empty', REMOTE_BASE_REF: 'origin/master' },
@@ -654,7 +662,7 @@ test('verify stream retries an empty result for a non-empty diff using the compl
     mkdirSync(gitShim);
     writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
-    writeFileSync(fakeDevkit, `#!/bin/sh\ncalls=0\n[ ! -f "$REMOTE_SELECTION_CALLS" ] || calls=$(cat "$REMOTE_SELECTION_CALLS")\ncalls=$((calls + 1))\nprintf '%s' "$calls" > "$REMOTE_SELECTION_CALLS"\nif [ "$calls" -eq 1 ]; then printf '%s\\n' '{"ok":true,"data":{"packages":[],"testPackages":[],"internalToolPackages":[],"selectionReason":"affected"}}'; else printf '%s\\n' '{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"full: complete workspace"}}'; fi\n`);
+    writeFileSync(fakeDevkit, `#!/bin/sh\ncalls=0\n[ ! -f "$REMOTE_SELECTION_CALLS" ] || calls=$(cat "$REMOTE_SELECTION_CALLS")\ncalls=$((calls + 1))\nprintf '%s' "$calls" > "$REMOTE_SELECTION_CALLS"\nif [ "$calls" -eq 1 ]; then printf '%s\\n' '{"ok":true,"data":{"packages":[],"buildPackages":[],"testPackages":[],"internalToolPackages":[],"selectionReason":"affected"}}'; else printf '%s\\n' '{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"full: complete workspace"}}'; fi\n`);
     chmodSync(fakeDevkit, 0o755);
     const producer = spawnSync(process.execPath, ['scripts/ci/resolve-remote-selection.mjs', 'stream', selectionPath, fakeDevkit], {
       cwd: root,
@@ -683,7 +691,7 @@ test('candidate workflow dispatch has no affected-base input and always selects 
     assert.equal(prepareEnv.REMOTE_BASE_REF, "${{ github.event_name == 'push' && format('origin/{0}', github.event.repository.default_branch) || '' }}");
     assert.equal(workflow.on.workflow_dispatch.inputs.base_ref, undefined);
     assert.equal(workflow.on.workflow_call.inputs.base_ref, undefined);
-    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
+    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
     chmodSync(fakeDevkit, 0o755);
     const producer = spawnSync(process.execPath, ['scripts/ci/resolve-remote-selection.mjs', 'candidate', selectionPath, fakeDevkit], {
       cwd: root, encoding: 'utf8', env: { ...process.env, VERIFICATION_PROFILE: 'candidate', REMOTE_REF_NAME: 'verify-candidate/release/sha', REMOTE_BASE_REF: 'origin/master' },
@@ -703,7 +711,7 @@ test('stream profile cannot run affected checks on a protected ref with supplied
   const selectionPath = path.join(temporaryRoot, 'selection.json');
   const fakeDevkit = path.join(temporaryRoot, 'kb-devkit');
   try {
-    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
+    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
     chmodSync(fakeDevkit, 0o755);
     const producer = spawnSync(process.execPath, ['scripts/ci/resolve-remote-selection.mjs', 'stream', selectionPath, fakeDevkit], {
       cwd: root,
@@ -731,7 +739,7 @@ test('verify stream retries a malformed affected selection against the full work
     mkdirSync(gitShim);
     writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
-    writeFileSync(fakeDevkit, `#!/bin/sh\ncalls=0\n[ ! -f "$REMOTE_SELECTION_CALLS" ] || calls=$(cat "$REMOTE_SELECTION_CALLS")\ncalls=$((calls + 1))\nprintf '%s' "$calls" > "$REMOTE_SELECTION_CALLS"\nif [ "$calls" -eq 1 ]; then printf 'not-json\n'; else printf '%s\n' '{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}'; fi\n`);
+    writeFileSync(fakeDevkit, `#!/bin/sh\ncalls=0\n[ ! -f "$REMOTE_SELECTION_CALLS" ] || calls=$(cat "$REMOTE_SELECTION_CALLS")\ncalls=$((calls + 1))\nprintf '%s' "$calls" > "$REMOTE_SELECTION_CALLS"\nif [ "$calls" -eq 1 ]; then printf 'not-json\n'; else printf '%s\n' '{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}'; fi\n`);
     chmodSync(fakeDevkit, 0o755);
     const producer = spawnSync(process.execPath, ['scripts/ci/resolve-remote-selection.mjs', 'stream', selectionPath, fakeDevkit], {
       cwd: root,
@@ -743,47 +751,6 @@ test('verify stream retries a malformed affected selection against the full work
     assert.equal(readFileSync(callsPath, 'utf8'), '2');
     assert.equal(selection.mode, 'full');
     assert.equal(selection.selectionReason, 'full: affected computation failed; selected the complete workspace');
-  } finally {
-    rmSync(temporaryRoot, { recursive: true, force: true });
-  }
-});
-
-test('candidate producer, plan, stage, and aggregate preserve the manifest stage shard identity', async () => {
-  const temporaryRoot = mkdtempSync(path.join(os.tmpdir(), 'remote-stage-identity-'));
-  const selectionPath = path.join(temporaryRoot, 'selection.json');
-  const planPath = path.join(temporaryRoot, 'plan.json');
-  const githubOutput = path.join(temporaryRoot, 'github-output');
-  const fakeDevkit = path.join(temporaryRoot, 'kb-devkit');
-  try {
-    writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform","github.com/kb-labs/kb-runner"],"testPackages":["@kb-labs/core-platform","github.com/kb-labs/kb-runner"],"internalToolPackages":["github.com/kb-labs/kb-runner"],"selectionReason":"fixture"}}\'\n');
-    chmodSync(fakeDevkit, 0o755);
-    const env = { ...process.env, VERIFICATION_PROFILE: 'candidate' };
-    const producer = spawnSync(process.execPath, ['scripts/ci/resolve-remote-selection.mjs', 'candidate', selectionPath, fakeDevkit], { cwd: root, encoding: 'utf8', env });
-    assert.equal(producer.status, 0, `selection producer failed: ${producer.stderr}`);
-    const planner = spawnSync(process.execPath, ['scripts/ci/remote-verify-plan.mjs', 'candidate', selectionPath, planPath, githubOutput], { cwd: root, encoding: 'utf8', env });
-    assert.equal(planner.status, 0, `plan producer failed: ${planner.stderr}`);
-    const plan = JSON.parse(readFileSync(planPath, 'utf8'));
-    const matrixEntry = plan.dependent.include.find((entry) => entry.stage === 'kb-create-go-suite');
-    assert.deepEqual(matrixEntry, { stage: 'kb-create-go-suite', shard: 1, packages: ['kb-create'] });
-
-    const result = await runStage({
-      stage: matrixEntry.stage, packageNames: matrixEntry.packages, shard: matrixEntry.shard,
-      selectedPackageCount: plan.include.length,
-      runCommand: async () => ({
-        status: 0,
-        stdout: JSON.stringify({ ok: true, data: { results: [{ Package: 'kb-create', Task: 'test', OK: true, ExitCode: 0, Stdout: '', Stderr: '' }] } }),
-        stderr: '',
-      }),
-    });
-    const verdict = aggregateVerdict({
-      sha: 'f'.repeat(40), prepare: { name: 'prepare', status: 'pass', selectedPackageCount: 1, failures: [], logTail: '' },
-      build: { name: profile.buildStage, status: 'pass', selectedPackageCount: 1, failures: [], logTail: '' },
-      matrix: { include: [matrixEntry], internalTool: { include: [] } }, results: [result],
-      selectedPackageCount: 1, verificationProfile: 'candidate', prepareJobResult: 'success', buildJobResult: 'success',
-      githubJobs: [{ name: 'Build-dependent test 1', conclusion: 'success', steps: [], annotations: [] }],
-    });
-    assert.equal(verdict.jobs.at(-1).name, 'kb-create-go-suite:shard-1');
-    assert.equal(verdict.jobs.at(-1).status, 'pass');
   } finally {
     rmSync(temporaryRoot, { recursive: true, force: true });
   }

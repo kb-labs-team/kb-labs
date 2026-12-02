@@ -1,5 +1,92 @@
 # Product decisions log
 
+## 2026-12-02
+
+### Dependency Review reports vulnerabilities introduced by a PR
+
+Dependency Review runs on pull requests targeting `master` when an npm, pnpm,
+or Go dependency manifest or lockfile changes. The GitHub Actions summary lists
+vulnerable versions added by the PR, and the check fails for high or critical
+findings. The daily audit covers existing dependency exposure. See S-324.7.
+
+### Dependency maintenance proposes routine updates and expired exception cleanup
+
+Automated dependency updates, including security fixes, wait seven days from
+publication. Selected patch and minor updates in the root and devkit tooling
+manifests can automerge after required checks. Security fix PRs require review.
+Dependabot alerts and the daily audit report vulnerabilities as they are found.
+Disable Dependabot security update PRs in the repository settings because its
+cooldown applies only to routine version updates.
+
+For a critical advisory that requires an earlier fix, open a manual PR with the
+GHSA or CVE, the exact fixed version, and the reason to update before seven days.
+Add only that exact `package@version` to `minimumReleaseAgeExclude` and get the
+PR reviewed. The daily cleanup proposes removing the exception when the version
+reaches seven days.
+
+The Security scan runs the full npm audit daily and on demand. To verify the
+cleanup without publishing, run the workflow manually with `publish_cleanup`
+left unchecked. The preview shows the verified diff and keeps it as an artifact.
+On the default branch, the scheduled run or a manual run with `publish_cleanup`
+checked opens or updates the cleanup PR when there is a verified diff. A
+candidate that fails lockfile or audit verification stays in the workflow log
+for a maintainer. The cleanup branch uses the usual PR checks and review. The publisher uses a
+GitHub App installed only on `kb-labs`. Store its client ID in the Actions
+variable `DEPENDENCY_MAINTENANCE_APP_CLIENT_ID` and its private key in
+`DEPENDENCY_MAINTENANCE_APP_PRIVATE_KEY`. The app needs write access to
+repository contents and pull requests.
+Cases S-324.4–S-324.6.
+
+## 2026-12-01
+
+### Local dependency audit deferrals expire with the patch's release-age window
+
+The batch gate can defer a moderate or high advisory already present on the
+Git base. It reads the deferral policy and `minimumReleaseAge` from that base,
+so a candidate change cannot approve its own deferral or extend the wait. A
+review of the policy change must confirm that the selected patch is compatible,
+release age is the only blocker, and the remediation deadline allows waiting.
+Record the GHSA, package, exact fix, and reason in
+`scripts/ci/dependency-cooldown.json`. For example, an entry in `deferrals`
+for an advisory on `example` would have this shape:
+
+```json
+{
+  "advisory": "GHSA-abcd-efgh-2345",
+  "package": "example",
+  "fixedVersion": "1.0.2",
+  "reason": "Existing exposure, waiting for the compatible patch to clear the release-age window."
+}
+```
+
+The local audit prints the eligibility time computed from npm publication
+metadata and the base workspace `minimumReleaseAge`. It blocks new vulnerable
+versions or paths, increased severity, critical advisories, unavailable audit
+evidence and unresolved advisories once the configured patch is eligible. Remove
+the deferral when the advisory is fixed.
+The GitHub dependency audit keeps its
+`moderate` threshold and runs alongside the daily check for expired exact
+`minimumReleaseAgeExclude` entries and tracked temporary overrides.
+
+When adding a temporary override, add an entry to `temporaryOverrides` with
+its `selector`, current `value`, replacement `package` and `version`, and
+`reason`. The cleanup job tests an eligible replacement and proposes removal
+of the override together with its tracking entry. Run
+`node scripts/ci/dependency-cooldown.mjs expiry` to check the workspace locally.
+Cases S-324.1–S-324.3.
+
+## 2026-11-29
+
+### Freeze kb-runner as a legacy internal tool
+
+`tools/kb-runner` is retained as frozen legacy tooling for possible future
+evaluation or removal. It is not a platform dependency or a source of new
+product requirements. Ordinary workspace builds and affected verification
+must not automatically build or test it; maintainers can still select its
+build and tests explicitly. Its former product scenarios are historical.
+This decision does not change the shipped clikit child-process contract or
+its coverage. Cases: S-237, S-261.6, S-310.
+
 ## 2026-11-23
 
 ### Higher config layers replace arrays consistently

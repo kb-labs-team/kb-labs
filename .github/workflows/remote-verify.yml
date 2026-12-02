@@ -45,6 +45,8 @@ jobs:
       build_stage: ${{ steps.plan.outputs.build_stage }}
       packages: ${{ steps.plan.outputs.packages }}
       selected_package_count: ${{ steps.plan.outputs.selected_package_count }}
+      build_packages: ${{ steps.plan.outputs.build_packages }}
+      build_package_count: ${{ steps.plan.outputs.build_package_count }}
       max_parallel: ${{ steps.plan.outputs.max_parallel }}
       shard_timeout_minutes: ${{ steps.plan.outputs.shard_timeout_minutes }}
     env:
@@ -107,6 +109,7 @@ jobs:
     outputs:
       build_dependent_matrix: ${{ needs.prepare.outputs.build_dependent_matrix }}
       selected_package_count: ${{ needs.prepare.outputs.selected_package_count }}
+      build_package_count: ${{ needs.prepare.outputs.build_package_count }}
       max_parallel: ${{ needs.prepare.outputs.max_parallel }}
       shard_timeout_minutes: ${{ needs.prepare.outputs.shard_timeout_minutes }}
     steps:
@@ -145,8 +148,8 @@ jobs:
           REMOTE_STAGE: ${{ needs.prepare.outputs.build_stage }}
           REMOTE_STAGE_RESULT: stage-result-build.json
           REMOTE_RESOURCE_SAMPLES: stage-resource-samples.jsonl
-          AFFECTED_PACKAGES: ${{ needs.prepare.outputs.packages }}
-          REMOTE_SELECTED_PACKAGE_COUNT: ${{ needs.prepare.outputs.selected_package_count }}
+          AFFECTED_PACKAGES: ${{ needs.prepare.outputs.build_packages }}
+          REMOTE_SELECTED_PACKAGE_COUNT: ${{ needs.prepare.outputs.build_package_count }}
           PNPM_CACHE_HIT: ${{ steps.setup-node.outputs.cache-hit }}
           GO_CACHE_HIT: ${{ steps.setup-go.outputs.cache-hit }}
           DEVKIT_CACHE_HIT: ${{ steps.devkit-cache.outputs.cache-hit }}

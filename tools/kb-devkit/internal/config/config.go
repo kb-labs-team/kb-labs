@@ -44,7 +44,7 @@ type AffectedConfig struct {
 type TaskVariant struct {
 	Categories []string `yaml:"categories"` // e.g. ["ts-lib", "ts-app"]; empty = all
 	Packages   []string `yaml:"packages"`   // exact package names; package-scoped overrides take precedence
-	ManualOnly bool     `yaml:"manualOnly"` // omitted from --affected runs; explicit package selection still runs it
+	ManualOnly bool     `yaml:"manualOnly"` // omitted from automatic runs; explicit package selection still runs it
 	Command    string   `yaml:"command"`
 	Inputs     []string `yaml:"inputs"`  // glob patterns relative to package dir
 	Outputs    []string `yaml:"outputs"` // glob patterns; empty = cache exit code only

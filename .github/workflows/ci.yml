@@ -33,7 +33,7 @@ jobs:
   # Keep the release candidate's exact build path green on every merge to
   # master, using a throwaway version derived from this commit.
   release-build-preflight:
-    name: Release build preflight
+    name: Packaging / Release preflight
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -53,7 +53,7 @@ jobs:
 
   # The chart's render-time config/security contract is a static release gate.
   helm-chart-static:
-    name: Helm chart topology gate
+    name: Quality / Helm topology
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -75,7 +75,7 @@ jobs:
   # Kept separate from Verdaccio/Docker launcher E2E so a configuration or
   # recovery regression has a small, stable failure domain.
   launcher-v2-contracts:
-    name: kb-create V2 / ${{ matrix.shard }}
+    name: Tests / kb-create contracts / ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -117,12 +117,12 @@ jobs:
   # All quality checks (lint/test/e2e) are driven through kb-devkit so the
   # same task graph and cache semantics apply everywhere.
   build-tools:
-    name: Build Go tools
+    name: Build
     uses: ./.github/workflows/build-go-tools.yml
 
   # ── 2. Build all TS packages via devkit (topological order) ──────────────────
   build:
-    name: Build TS (devkit)
+    name: Build / TypeScript
     runs-on: ubuntu-latest
     needs: build-tools
     steps:
@@ -182,7 +182,7 @@ jobs:
 
   # ── 2b. Dependency hygiene (Single Version Policy) ─────────────────────────
   deps:
-    name: Deps (syncpack)
+    name: Quality / Workspace dependencies
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -198,13 +198,21 @@ jobs:
 
   # ── 3. Lint / Type-check / Test — all packages ──────────────────────────────
   checks:
-    name: ${{ matrix.task }}
+    name: ${{ matrix.label }}
     runs-on: ubuntu-latest
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        task: [lint, type-check, test, 'test:cli']
+        include:
+          - task: lint
+            label: Quality / Lint
+          - task: type-check
+            label: Quality / Type checking
+          - task: test
+            label: Tests / Unit
+          - task: 'test:cli'
+            label: Tests / CLI
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -232,12 +240,16 @@ jobs:
           name: dist
       - run: tar xf dist-artifacts.tar
       - run: pnpm install --frozen-lockfile
-      - name: Run ${{ matrix.task }}
+      - name: Run ${{ matrix.task }} (lint / type-check)
+        if: matrix.task == 'lint' || matrix.task == 'type-check'
         run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache
+      - name: Run ${{ matrix.task }} (shipped lane)
+        if: matrix.task == 'test' || matrix.task == 'test:cli'
+        run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --lane shipped --no-cache
 
   # ── 4. Repository checks — script gates and workspace standards ────────────
   devkit-checks:
-    name: Devkit checks
+    name: Quality / Workspace checks
     runs-on: ubuntu-latest
     needs: [build-tools, build]
     steps:
@@ -262,13 +274,23 @@ jobs:
         with:
           name: dist
       - run: tar xf dist-artifacts.tar
-      - run: pnpm install --frozen-lockfile
+      - name: Install dependencies and provision pinned pnpm for clean Go tests
+        run: corepack pnpm install --frozen-lockfile
+      - name: Compare master workspace standards against its committed snapshot
+        if: github.ref == 'refs/heads/master'
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/devkit-check.json"
+          status=0
+          ./tools/kb-devkit/kb-devkit check --json > "$report" || status=$?
+          node scripts/ci/devkit-baseline.mjs "$report" "$GITHUB_SHA" "$status" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run repository checks through kb-devkit
+        if: github.ref != 'refs/heads/master'
         run: ./tools/kb-devkit/kb-devkit check
 
   # ── 5. Coverage — run tests with instrumentation + check thresholds ─────────
   coverage:
-    name: coverage
+    name: Quality / TypeScript coverage
     runs-on: ubuntu-latest
     needs: build
     steps:
@@ -300,6 +322,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Run coverage
         run: pnpm coverage
+      - name: Upload coverage summary
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: coverage-summary-${{ github.run_id }}
+          path: coverage/summary.json
+          if-no-files-found: warn
+          retention-days: 7
 
   # ── 5. kb-create e2e — always on main ──────────────────────────────────────
   #
@@ -310,7 +340,7 @@ jobs:
   #   build → pack .tgz → start Verdaccio (Docker, port 4873) →
   #   publish → run Go e2e tests with KB_REGISTRY_URL=http://localhost:4873
   launcher-e2e:
-    name: kb-create e2e / ${{ matrix.shard }}
+    name: E2E / kb-create / ${{ matrix.shard }}
     runs-on: ubuntu-latest
     needs: [build-tools, build]
     timeout-minutes: 60
