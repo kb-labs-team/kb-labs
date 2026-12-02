@@ -25,6 +25,14 @@ on:
         options: [stream, candidate]
         default: candidate
 
+# The CLI uses unique refs for exact-SHA verification. Rolling branches are explicit.
+concurrency:
+  group: >-
+    remote-verify-${{ github.event_name == 'push' && github.run_attempt == 1 && !github.event.deleted && !inputs.profile && startsWith(github.ref, 'refs/heads/verify/rolling/branches/')
+    && github.ref || format('{0}-{1}', github.run_id, inputs.job_prefix) }}
+  cancel-in-progress: >-
+    ${{ github.event_name == 'push' && github.run_attempt == 1 && !github.event.deleted && !inputs.profile && startsWith(github.ref, 'refs/heads/verify/rolling/branches/') }}
+
 permissions:
   contents: read
   actions: read

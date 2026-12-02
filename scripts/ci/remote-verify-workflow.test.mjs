@@ -25,7 +25,7 @@ test('project-scoped workflow lint registers the checkout in a job-local KB_HOME
 // case: S-262.26
 test('only opt-in direct remote verification pushes share a branch concurrency group', () => {
   const workflow = readYaml('.github/workflows/remote-verify.yml');
-  const rollingPush = "github.event_name == 'push' && !github.event.deleted && !inputs.profile && startsWith(github.ref, 'refs/heads/verify/rolling/branches/')";
+  const rollingPush = "github.event_name == 'push' && github.run_attempt == 1 && !github.event.deleted && !inputs.profile && startsWith(github.ref, 'refs/heads/verify/rolling/branches/')";
   assert.equal(workflow.concurrency?.group, `remote-verify-\${{ ${rollingPush} && github.ref || format('{0}-{1}', github.run_id, inputs.job_prefix) }}`);
   assert.equal(workflow.concurrency?.['cancel-in-progress'], `\${{ ${rollingPush} }}`);
   assert.deepEqual(workflow.on.push.branches, ['verify/**']);
