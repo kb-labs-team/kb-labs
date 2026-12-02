@@ -163,6 +163,14 @@ class Journey:
         self.selected_steps = set(self.selection_boundary.claims)
         self.selected_claims = set(self.selected_steps)
         self.selected_owning_steps = self.selection_boundary.owning_steps
+        self.selected_completion_owners = (
+            self.selection_boundary.completion_owners
+            if self.selection_boundary.completion_owners is not None
+            else self.selected_owning_steps
+        )
+        self.selected_runner_claims = (self.selected_steps if self.selection_boundary.completion_owners is None
+                                       else {claim for claims in self.selected_completion_owners.values()
+                                             for claim in claims})
         self.selected_capabilities = set(self.selection_boundary.capabilities)
         self.prerequisite_steps = set(self.selection_boundary.prerequisite_steps)
         self.prerequisite_flows = set(self.selection_boundary.prerequisite_flows)
@@ -177,8 +185,10 @@ class Journey:
     def step(self, name: str, capability: str, check: Callable[[], str | None], cases: Iterable[str] = (),
              details: Callable[[], dict[str, Any]] | None = None, *,
              requires: Iterable[str] = (), provides: Iterable[str] = (), role: str = "step",
-             runners: Iterable[str] = (), plan_after_phase: str | None = None,
+             runners: Iterable[str] = (), selection_requires: Iterable[str] = (),
+             plan_after_phase: str | None = None,
              plan_phase: str | None = None) -> StepResult:
+        # selection_requires is consumed by the static planner; it is not a runtime edge.
         return self._record_step(name, capability, check, cases, details, requires=requires,
                                  provides=provides, role=role, runners=runners,
                                  plan_after_phase=plan_after_phase, plan_phase=plan_phase)
@@ -199,7 +209,10 @@ class Journey:
         step_id = "case:" + ",".join(sorted(set(case_ids))) if case_ids else f"flow:{name}"
         normalized_requirements = self._identified_requirements(required_items)
         dependency_details = {"requires": normalized_requirements} if normalized_requirements else None
-        selected = bool(self.selected_steps.intersection(case_ids))
+        runner_claims = (self.selected_runner_claims
+                         if self.selection_boundary.completion_owners is not None
+                         else self.selected_steps)
+        selected = bool(runner_claims.intersection(case_ids))
         eligible_runners = set(runners)
         if selected and eligible_runners and self.runner_selector not in eligible_runners:
             message = (f"registered for runner(s) {', '.join(sorted(eligible_runners))}; "
@@ -397,7 +410,7 @@ class Journey:
             if step.get("status") in {"PASS", "FAIL", "BLOCKED"}
             for case_id in step.get("cases", [])
         }
-        return sorted(self.selected_steps - executed)
+        return sorted(self.selected_runner_claims - executed)
 
     def result(self) -> JourneyResult:
         first_step = next((step for step in self.steps if step.status == "FAIL"), None)
@@ -710,6 +723,7 @@ class FlowGraph:
     def flow(self, name: str, group: str, capability: str, action: Callable[[], object],
              cases: Iterable[str] = (), *, role: str = "step",
              record_empty_success: bool = True, runners: Iterable[str] = (),
+             selection_requires: Iterable[str] = (),
              skip_note: str | None = None, case_action: None = None,
              plan_after_phase: str | None = None, plan_phase: str | None = None) -> str: ...
 
@@ -717,6 +731,7 @@ class FlowGraph:
     def flow(self, name: str, group: str, capability: str, action: None,
              cases: Iterable[str] = (), *, role: str = "step",
              record_empty_success: bool = True, runners: Iterable[str] = (),
+             selection_requires: Iterable[str] = (),
              skip_note: str | None = None,
              case_action: Callable[[tuple[str, ...]], object],
              plan_after_phase: str | None = None, plan_phase: str | None = None) -> str: ...
@@ -724,6 +739,7 @@ class FlowGraph:
     def flow(self, name: str, group: str, capability: str, action: Callable[[], object] | None,
              cases: Iterable[str] = (), *, role: str = "step",
              record_empty_success: bool = True, runners: Iterable[str] = (),
+             selection_requires: Iterable[str] = (),
              skip_note: str | None = None,
              case_action: Callable[[tuple[str, ...]], object] | None = None,
              plan_after_phase: str | None = None, plan_phase: str | None = None) -> str:
@@ -737,6 +753,8 @@ class FlowGraph:
             if plan_phase == "teardown":
                 return self.journey.step(name, capability, check, cases=cases, role=role,
                                          runners=runners, plan_phase="teardown")
+            # The selector reads literal selection_requires= values from flow call sites.
+            # Runtime ordering for outer flows is still enforced by group states.
             return self.journey.step(name, capability, check, cases=cases, role=role, runners=runners)
 
         if (action is None) == (case_action is None):

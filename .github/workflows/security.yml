@@ -5,7 +5,12 @@ on:
     - cron: '0 2 * * *'   # daily at 02:00 UTC
   push:
     branches: [master]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      publish_cleanup:
+        description: Open or refresh a cleanup PR (default branch only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,7 +19,8 @@ permissions:
 jobs:
   # ── 1. npm / pnpm dependency CVEs ─────────────────────────────────────────
   audit-npm:
-    name: pnpm audit
+    if: github.event_name != 'push'
+    name: Dependency audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -25,12 +31,97 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - id: install-npm
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm audit --audit-level moderate
+      - name: Check dependency cooldown exception expiry
+        if: ${{ !cancelled() && steps.install-npm.outcome == 'success' }}
+        run: node scripts/ci/dependency-cooldown.mjs expiry
+
+  prepare-cooldown-cleanup:
+    if: github.event_name != 'push'
+    name: Prepare expired dependency exception cleanup
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.prepare.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @kb-labs/monorepo
+      - id: prepare
+        run: |
+          node scripts/ci/dependency-cooldown-cleanup.mjs
+          if git diff --quiet HEAD; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            git diff --binary HEAD > "$RUNNER_TEMP/dependency-cooldown.patch"
+            git diff --stat HEAD >> "$GITHUB_STEP_SUMMARY"
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.prepare.outputs.changed == 'true'
+        with:
+          name: dependency-cooldown-patch
+          path: ${{ runner.temp }}/dependency-cooldown.patch
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-cooldown-cleanup:
+    name: Open or refresh dependency exception cleanup PR
+    needs: prepare-cooldown-cleanup
+    if: >-
+      github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch &&
+      needs.prepare-cooldown-cleanup.outputs.changed == 'true' &&
+      (github.event_name == 'schedule' || inputs.publish_cleanup)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: dependency-cooldown-publisher
+      cancel-in-progress: false
+    steps:
+      - name: Mint a repository-scoped GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.DEPENDENCY_MAINTENANCE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPENDENCY_MAINTENANCE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
+        with:
+          name: dependency-cooldown-patch
+          path: ${{ runner.temp }}
+      - env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          bot_login="${APP_SLUG}[bot]"
+          bot_id=$(gh api "/users/$bot_login" --jq .id)
+          git config user.name "$bot_login"
+          git config user.email "$bot_id+$bot_login@users.noreply.github.com"
+          bash scripts/ci/publish-dependency-cooldown.sh "$RUNNER_TEMP/dependency-cooldown.patch"
 
   # ── 2. Go dependency CVEs ─────────────────────────────────────────────────
   audit-go:
-    name: govulncheck
+    name: Go dependency audit
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false   # report every module's vulns, don't cancel siblings
@@ -68,7 +159,7 @@ jobs:
 
   # ── 3. Secrets in code and git history ────────────────────────────────────
   secrets:
-    name: gitleaks
+    name: Secret scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -88,7 +179,7 @@ jobs:
 
   # ── 4. SAST — injections, path traversal, info disclosure ─────────────────
   sast:
-    name: Semgrep
+    name: Static analysis
     runs-on: ubuntu-latest
     container:
       image: semgrep/semgrep

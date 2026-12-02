@@ -18,11 +18,33 @@ from service_steps import Journey
 class CleanInstallCaseEvidenceTests(unittest.TestCase):
     def test_profile_uses_observed_node_major_and_cli_surface(self):
         with patch("journey_evidence.platform.system", return_value="Linux"), \
-             patch("journey_evidence.subprocess.run") as run:
-            run.return_value.stdout = "v24.1.0\n"
+             patch("journey_evidence.probe_harness_command") as probe:
+            probe.return_value.stdout = "v24.1.0\n"
             self.assertEqual(clean_install_evidence_profile(), {
                 "os": "linux", "runtime": "node-24", "surface": "cli",
             })
+            probe.assert_called_once_with(["node", "--version"], timeout=5)
+
+    def test_clean_install_evidence_attaches_to_journey_claim_only(self):
+        case_run = {
+            "mode": "local",
+            "claims": [
+                {"claimId": "PC-001.2", "kind": "e2e", "status": "FAIL"},
+                {"claimId": "PC-001.2", "kind": "journey", "status": "PASS"},
+            ],
+        }
+
+        result = apply_clean_install_case_evidence(
+            case_run, [{"name": "candidate provenance", "status": "PASS"}], claim_id="PC-001.2",
+            profile={"runner": "service-local:explore"}, candidate_digest="a" * 64,
+            candidate_verified=True, artifacts={"configRef": "config.jsonc"},
+        )
+
+        self.assertEqual(result["claims"], [
+            {"claimId": "PC-001.2", "kind": "e2e", "status": "FAIL"},
+            {"claimId": "PC-001.2", "kind": "journey", "status": "PASS",
+             "configRef": "config.jsonc"},
+        ])
 
     # case: S-315.2
     def test_real_journey_invocation_and_platform_config_symlink_are_captured(self):

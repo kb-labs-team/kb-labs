@@ -6,8 +6,10 @@ import { load } from 'js-yaml';
 import { test } from 'node:test';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const ciPr = load(readFileSync(join(root, '.github/workflows/ci-pr.yml'), 'utf8'));
+const workflow = (file) => load(readFileSync(join(root, '.github/workflows', file), 'utf8'));
+const ciPr = workflow('ci-pr.yml');
 const devkit = load(readFileSync(join(root, 'devkit.yaml'), 'utf8'));
+const installerJourney = load(readFileSync(join(root, '.github/workflows/reusable-installer-journey.yml'), 'utf8'));
 
 const jobs = Object.entries(ciPr.jobs);
 const runs = (job) => (job.steps ?? []).filter((step) => typeof step.run === 'string');
@@ -35,11 +37,65 @@ test('workspace package tests run the declared test script for plugin-entry pack
   assert.notEqual(pluginTest.command, 'pnpm run test:cli');
 });
 
-test('test (full) gates the shipped lane only', () => {
+test('full unit and CLI tests gate the shipped lane only', () => {
   const full = ciPr.jobs['full-unit-tests'];
   const steps = devkitTestRuns(full);
-  assert.ok(steps.length >= 2, 'test (full) must still run unit and CLI handler tests');
+  assert.ok(steps.length >= 2, 'full tests still run unit and CLI handler tests');
   for (const step of steps) assert.match(step.run, /--lane shipped\b/, `${step.name} must be limited to the shipped lane`);
+});
+
+// case: S-262.7
+test('master unit tests use the shipped lane while lint and type-check stay workspace-wide', () => {
+  const ci = load(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8'));
+  const steps = ci.jobs.checks.steps;
+  const shipped = steps.find((step) => step.name === 'Run ${{ matrix.task }} (shipped lane)');
+  const broad = steps.find((step) => step.name === 'Run ${{ matrix.task }} (lint / type-check)');
+
+  assert.equal(shipped.if, "matrix.task == 'test' || matrix.task == 'test:cli'");
+  assert.match(shipped.run, /kb-devkit run \$\{\{ matrix\.task \}\} --lane shipped --no-cache/);
+  assert.equal(broad.if, "matrix.task == 'lint' || matrix.task == 'type-check'");
+  assert.match(broad.run, /kb-devkit run \$\{\{ matrix\.task \}\} --no-cache/);
+  assert.doesNotMatch(broad.run, /--lane/);
+});
+
+test('full workspace dist is built once and shared by full tests and Devkit checks', () => {
+  const producerId = 'full-dist-for-devkit-build';
+  const producer = ciPr.jobs[producerId];
+  const consumers = [ciPr.jobs['full-unit-tests'], ciPr.jobs['devkit-checks']];
+
+  assert.ok(producer, 'the shared full-dist producer must exist');
+  assert.equal(producer.steps.filter((step) => /kb-devkit run build\b/.test(step.run ?? '')).length, 1);
+  assert.equal(producer.steps.find((step) => /kb-devkit run build\b/.test(step.run ?? '')).run, './tools/kb-devkit/kb-devkit run build');
+  assert.ok(producer.steps.some((step) => step.with?.name === 'full-dist-for-devkit-checks'));
+  for (const consumer of consumers) {
+    assert.ok(consumer.needs.includes(producerId), 'both consumers must depend on the producer');
+    assert.ok(consumer.steps.some((step) => step.with?.name === 'full-dist-for-devkit-checks'));
+  }
+  assert.ok(!ciPr.jobs['devkit-checks'].needs.includes('full-unit-tests'), 'Devkit checks can run alongside full tests');
+  assert.ok(ciPr.jobs['ci-evidence'].needs.includes(producerId));
+});
+
+// case: S-262.25
+test('checks show their purpose while the E2E sources and tested tasks stay the same', () => {
+  const ci = workflow('ci.yml');
+  const security = workflow('security.yml');
+
+  for (const pipeline of [ci, ciPr]) {
+    assert.equal(pipeline.jobs['build-tools'].name, 'Build');
+    assert.equal(pipeline.jobs['devkit-checks'].name, 'Quality / Workspace checks');
+    assert.equal(pipeline.jobs.checks.name, '${{ matrix.label }}');
+  }
+  assert.equal(workflow('build-go-tools.yml').jobs.build.name, 'Go tools');
+  assert.equal(ci.jobs.coverage.name, 'Quality / TypeScript coverage');
+  assert.equal(ciPr.jobs['full-unit-tests'].name, 'Tests / Unit and CLI');
+  assert.equal(security.jobs['audit-npm'].name, 'Dependency audit');
+  assert.deepEqual(ci.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check', 'test', 'test:cli']);
+  assert.deepEqual(ciPr.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check']);
+
+  assert.equal(ci.name, 'CI');
+  assert.equal(ciPr.name, 'CI (PR)');
+  assert.deepEqual(workflow('e2e-platform.yml').on.workflow_run.workflows, [ci.name, 'Release Binaries']);
+  assert.deepEqual(workflow('e2e-affected.yml').on.workflow_run.workflows, [ciPr.name]);
 });
 
 test('internal tools run in their own visible job on their own affected inputs', () => {
@@ -47,11 +103,34 @@ test('internal tools run in their own visible job on their own affected inputs',
   assert.equal(lane.length, 1, 'exactly one job runs the internal-tool lane');
   const [id, job] = lane[0];
   assert.notEqual(id, 'full-unit-tests');
-  assert.match(job.name, /internal tools/);
+  assert.equal(job.name, 'Tests / Internal Go tools');
   const step = devkitTestRuns(job)[0];
   assert.match(step.run, /--affected --diff-only/, 'runs only when the tools inputs changed');
   assert.ok((job.steps ?? []).some((s) => String(s.uses ?? '').startsWith('actions/setup-go@')), 'same Go toolchain setup');
   assert.ok(ciPr.jobs['ci-evidence'].needs.includes(id), 'the lane is part of the CI evidence');
+});
+
+// case: S-262.22
+test('CI (PR) validates QA cases from the restored CLI dist before repository checks', () => {
+  const job = ciPr.jobs['devkit-checks'];
+  const steps = job.steps ?? [];
+  const find = (name) => steps.findIndex((step) => step.name === name);
+  const validatorIndex = find('Validate QA cases and test claims');
+  const validator = steps[validatorIndex];
+  const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const installerSteps = runs(installerJourney.jobs.prepare);
+  const installerValidator = installerSteps.find((step) => step.name === 'Validate QA cases and test claims');
+
+  assert.equal(validator.run, 'pnpm kb qa cases validate');
+  assert.equal(packageJson.scripts.kb, 'node ./cli/bin/dist/bin.js',
+    'the validator uses the built CLI bundled by the dist artifact');
+  assert.ok(job.steps.some((step) => step.with?.name === 'full-dist-for-devkit-checks'));
+  assert.ok(find('Install dependencies and provision pinned pnpm for clean Go tests') < validatorIndex);
+  assert.ok(find('Register checkout for project-scoped CLI checks') < validatorIndex);
+  assert.ok(find('Lint workflow definitions') > validatorIndex);
+  assert.ok(find('Devkit workspace checks (structure, dependencies, boundaries)') > validatorIndex);
+  assert.equal(installerValidator.run, 'pnpm kb qa cases validate',
+    'release candidate preparation keeps its existing validation step');
 });
 
 test('every devkit test job uploads its task logs when it fails', () => {
@@ -63,4 +142,20 @@ test('every devkit test job uploads its task logs when it fails', () => {
     assert.equal(upload.with.path, '.kb/devkit/logs/');
     assert.match(upload.with.name, new RegExp(id));
   }
+});
+
+// case: S-262.22
+test('master checks its own snapshot and release candidate keeps strict workspace checks', () => {
+  const ci = load(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8'));
+  const profile = JSON.parse(readFileSync(join(root, 'scripts/ci/verification-profile.json'), 'utf8'));
+  const steps = runs(ci.jobs['devkit-checks']);
+  const compare = steps.find((step) => step.run.includes('scripts/ci/devkit-baseline.mjs'));
+
+  assert.equal(compare.if, "github.ref == 'refs/heads/master'");
+  assert.equal(compare.shell, 'bash');
+  assert.match(compare.run, /devkit-baseline\.mjs "\$report" "\$GITHUB_SHA"/);
+  assert.ok(steps.some((step) => step.if === "github.ref != 'refs/heads/master'" &&
+    step.run === './tools/kb-devkit/kb-devkit check'));
+  assert.deepEqual(profile.stages['kb-devkit-check'].args, ['check']);
+  assert.ok(profile.buildDependentTestStages.candidate.includes('kb-devkit-check'));
 });

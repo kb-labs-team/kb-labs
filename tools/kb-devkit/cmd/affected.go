@@ -43,7 +43,9 @@ var affectedCmd = &cobra.Command{
 		if jsonMode {
 			packages := make([]string, 0, len(selection.Packages))
 			internalToolPackages := make([]string, 0)
-			testPackages, skippedManualTasks := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "test")
+			buildPackages, skippedBuildTasks := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "build")
+			testPackages, skippedTestTasks := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "test")
+			skippedManualTasks := append(skippedBuildTasks, skippedTestTasks...)
 			automaticTestPackages := make(map[string]bool, len(testPackages))
 			for _, name := range testPackages {
 				automaticTestPackages[name] = true
@@ -54,7 +56,7 @@ var affectedCmd = &cobra.Command{
 					internalToolPackages = append(internalToolPackages, pkg.Name)
 				}
 			}
-			return JSONOut(map[string]any{"packages": packages, "testPackages": testPackages, "skippedManualTasks": skippedManualTasks, "internalToolPackages": internalToolPackages, "selectionReason": selection.Reason})
+			return JSONOut(map[string]any{"packages": packages, "buildPackages": buildPackages, "testPackages": testPackages, "skippedManualTasks": skippedManualTasks, "internalToolPackages": internalToolPackages, "selectionReason": selection.Reason})
 		}
 
 		if len(selection.Packages) == 0 {
@@ -64,7 +66,9 @@ var affectedCmd = &cobra.Command{
 		for _, pkg := range selection.Packages {
 			clikitcommand.Println(pkg.Name)
 		}
-		_, skippedManualTasks := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "test")
+		_, skippedBuildTasks := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "build")
+		_, skippedTestTasks := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "test")
+		skippedManualTasks := append(skippedBuildTasks, skippedTestTasks...)
 		for _, skipped := range skippedManualTasks {
 			clikitcommand.Printf("skipped manual-only task: %s:%s (%s)\n", skipped.Package, skipped.Task, skipped.Reason)
 		}

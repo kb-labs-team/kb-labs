@@ -964,6 +964,53 @@ class DispatchRegistryTests(unittest.TestCase):
             self.assertTrue(graph.group_selected("isolated-fixture:selected_consumer"))
             self.assertTrue(graph.group_selected("isolated-fixture:fixture_producer"))
 
+    def test_s056_history_owner_selects_discovery_and_submission_prerequisites(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/workflow_steps.py"
+        line, declaration = next(
+            (line, item) for line, item in _case_declarations(source, root).items()
+            if item["name"] == "verify terminal status and submitted input"
+            and "S-056.1" in item["cases"]
+        )
+        self.assertEqual(set(declaration["requires"]), {
+            "step:discover installed project workflow definitions",
+            "step:start workflow with input",
+        })
+
+        resolved = resolve_selection(
+            ["S-056.1"],
+            {"S-056.1": {source}},
+            {"S-056.1": [_step_declaration(source, line, root)]},
+            validate_dependency_declarations({source}, root),
+            {"S-056.1": {"service-local:explore": {"S-056.1"}}},
+        )
+        self.assertEqual(resolved["prerequisiteSteps"], [
+            "discover installed project workflow definitions",
+            "start workflow with input",
+        ])
+
+        selection = JourneySelection(
+            requested=("S-056.1",), claims=frozenset({"S-056.1"}),
+            owning_steps=resolved["selectedOwningSteps"],
+            prerequisite_steps=frozenset(resolved["prerequisiteSteps"]),
+            prerequisite_flows=frozenset(resolved["prerequisiteFlows"]),
+            capabilities=frozenset(resolved["capabilities"]),
+            runner_selector="service-local:explore", requested_runners="",
+        )
+        journey = Journey("local", "s056-history-owner-selection", selection=selection)
+        events = []
+        journey.step("discover installed project workflow definitions", "workflow",
+                     lambda: events.append("discovered"), cases=["S-006.3"])
+        journey.step("start workflow with input", "workflow",
+                     lambda: events.append("started"), cases=["S-007.1"])
+        result = journey.step(
+            "verify terminal status and submitted input", "workflow",
+            lambda: events.append("verified"), cases=["S-056.1"],
+            requires=declaration["requires"],
+        )
+        self.assertEqual(events, ["discovered", "started", "verified"])
+        self.assertEqual(result.status, "PASS")
+
     def test_fixture_execution_and_host_cycle_use_outer_flow_graph(self):
         root = Path(__file__).resolve().parents[2]
         source = ast.parse((root / "e2e/journey/runner.py").read_text())
@@ -1361,6 +1408,48 @@ class DispatchRegistryTests(unittest.TestCase):
                 self.assertIn("e2e/journey/service_runner.py", resolved["stepSources"])
                 self.assertIn("project MCP cross-project isolation", resolved["selectedOwningSteps"])
 
+    def test_s160_5_selection_includes_commit_install_and_fixture_prerequisites(self):
+        root = Path(__file__).resolve().parents[2]
+        declarations = _case_declarations("e2e/journey/plugin_author_steps.py", root)
+        owner_line = next(
+            line for line, declaration in declarations.items()
+            if declaration["name"] == "execute the installed Commit command through the secured project runtime"
+        )
+        coverage = [{"mode": "secured", "cases": [{
+            "id": "S-160.5", "status": "active", "steps": [{
+                "stepId": "S-160.5", "claims": [{
+                    "kind": "journey", "source": "e2e/journey/plugin_author_steps.py", "line": owner_line,
+                }],
+            }],
+        }]}]
+
+        resolved = selection_from_coverage(coverage, "S-160.5", mode="secured")
+
+        self.assertEqual(resolved["runners"], ["service-secured:explore"])
+        self.assertEqual(resolved["prerequisiteSteps"], [
+            "install Commit into the project for the route lifecycle",
+            "install exact marketplace plugin into both scopes",
+            "prepare Commit and Review case fixtures",
+            "prepare clean scopes for the S-010 install",
+            "verify S-192 platform and project pins and route are absent before install",
+        ])
+        self.assertNotIn("publish next-major Commit update fixture", resolved["prerequisiteSteps"])
+
+        marketplace_declarations = _case_declarations("e2e/journey/marketplace_steps.py", root)
+        install_line = next(
+            line for line, declaration in marketplace_declarations.items()
+            if declaration["name"] == "install exact marketplace plugin into both scopes"
+        )
+        install_coverage = [{"mode": "secured", "cases": [{
+            "id": "S-010.1", "status": "active", "steps": [{
+                "stepId": "S-010.1", "claims": [{
+                    "kind": "journey", "source": "e2e/journey/marketplace_steps.py", "line": install_line,
+                }],
+            }],
+        }]}]
+        install_selection = selection_from_coverage(install_coverage, "S-010.1", mode="secured")
+        self.assertIn("prepare clean scopes for the S-010 install", install_selection["prerequisiteSteps"])
+
     def test_every_active_journey_claim_resolves_its_runner_and_prerequisites(self):
         root = Path(__file__).resolve().parents[2]
         results = coverage_results(root)
@@ -1398,6 +1487,11 @@ class DispatchRegistryTests(unittest.TestCase):
                         expected_routes.update(selector for selector in routes
                                                if selector in RUNNERS and
                                                RUNNERS[selector].mode == mode)
+                    # Browser evidence cannot add a runner to explicit Journey declarations.
+                    if declarations and all(declaration["runners"] for declaration in declarations):
+                        expected_routes.intersection_update(
+                            runner for declaration in declarations for runner in declaration["runners"]
+                        )
                     try:
                         resolved = selection_from_coverage([coverage], step_id)
                     except ValueError as error:
@@ -1479,6 +1573,28 @@ class DispatchRegistryTests(unittest.TestCase):
         })
         self.assertEqual(resolved["selectedClaimOwners"], {
             "plan the newer sealed release": ["S-023.2"],
+        })
+
+    def test_selected_owner_plan_keeps_catalog_runner_scope(self):
+        self.assertEqual(runners_for_source("e2e/journey/workflow_steps.py", "local"),
+                         {"service-local:explore"})
+        resolved = resolve_selection(
+            ["S-010.6"],
+            {"S-010.6": {"e2e/journey/marketplace_steps.py"}},
+            {"S-010.6": [{"kind": "step", "name": "secured marketplace login error",
+                           "runners": ["service-secured:explore"]}]},
+            {},
+            {"S-010.6": {
+                "agent:commit": {"S-010.6"},
+                "service-secured:explore": {"S-010.6"},
+            }},
+            "",
+        )
+        self.assertEqual(resolved["selectedOwningSteps"], {
+            "secured marketplace login error": ["S-010.6"],
+        })
+        self.assertEqual(resolved["selectedOwningStepsByRunner"], {
+            "service-secured:explore": {"secured marketplace login error": ["S-010.6"]},
         })
 
     # case: S-262.19
