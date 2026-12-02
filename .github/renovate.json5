@@ -1,9 +1,12 @@
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   extends: ["config:recommended"],
-  enabledManagers: ["pnpm", "gomod", "github-actions", "dockerfile"],
-  dependencyDashboard: true,
+  enabledManagers: ["npm", "gomod", "github-actions", "dockerfile"],
+  dependencyDashboard: { enabled: true },
   prCreation: "immediate",
+  internalChecksFilter: "strict",
+  minimumReleaseAge: "7 days",
+  prBodyTemplate: "## What\n\nRenovate proposes the dependency version changes shown in the table.\n\n{{{header}}}\n{{{table}}}\n{{{warnings}}}\n\n## Why\n\nThis update keeps project dependencies current and includes any security rationale listed below.\n\n{{{configDescription}}}\n{{{notes}}}\n\n## How verified\n\nReview the required CI and Renovate status checks for this update before merging.\n\n## Plan / Reference\n\n{{{changelogs}}}\n{{{controls}}}\n\n## Checklist\n\n- [ ] Required CI and Renovate checks pass.\n- [ ] Review the upgrade and security details above.\n{{{footer}}}",
   rebaseWhen: "conflicted",
   rangeStrategy: "bump",
   separateMajorMinor: true,
@@ -14,29 +17,37 @@
     enabled: true,
     labels: ["security", "dependencies"],
     prCreation: "immediate",
-    prPriority: 100,
+    minimumReleaseAge: null,
+    automerge: false,
   },
-  // GitHub Dependabot alerts can lag behind the OSV database; scan OSV directly
-  // so Renovate opens fix PRs without waiting for a Dependabot alert to appear.
+  // Supplement GitHub alerts with OSV data for the datasources Renovate supports.
   osvVulnerabilityAlerts: true,
+  toolSettings: {
+    // Security fixes still need a reviewer to add their exact pnpm age exemption.
+    pnpmMinimumReleaseAgeExcludeSecurityUpdates: false,
+  },
   lockFileMaintenance: {
     enabled: true,
     schedule: ["before 4am on monday"],
   },
   packageRules: [
     {
-      description: "Automerge safe patch updates after CI",
-      matchManagers: ["pnpm", "gomod", "github-actions", "dockerfile"],
-      matchUpdateTypes: ["patch"],
-      automerge: true,
-      automergeType: "pr",
-      platformAutomerge: true,
-    },
-    {
-      description: "Group non-major updates for review",
+      description: "Group runtime dependency minor updates for review",
+      matchDepTypes: ["dependencies"],
       matchUpdateTypes: ["minor"],
       groupName: "non-major dependencies",
       groupSlug: "non-major",
+    },
+    {
+      description: "Automerge allowlisted npm development tooling after CI",
+      matchManagers: ["npm"],
+      matchDepTypes: ["devDependencies"],
+      matchPackageNames: ["eslint", "prettier", "vitest", "@vitest/coverage-istanbul", "@vitest/coverage-v8"],
+      matchUpdateTypes: ["patch", "minor"],
+      groupName: "development tooling",
+      automerge: true,
+      automergeType: "pr",
+      platformAutomerge: true,
     },
     {
       description: "Keep Go module updates together",
@@ -47,7 +58,7 @@
     },
     {
       description: "Root pnpm overrides need explicit lockfile updates",
-      matchManagers: ["pnpm"],
+      matchManagers: ["npm"],
       matchFileNames: ["pnpm-workspace.yaml"],
       rangeStrategy: "replace",
     },
