@@ -419,12 +419,15 @@ def selected_raw_projection(directory: Path, mode: str, plan: dict) -> tuple | N
                     return None
                 claim_id = result.get("claimId")
                 status = result.get("status")
+                kind = result.get("kind", "journey")
                 if claim_id in claims:
-                    if not isinstance(claim_id, str) or not isinstance(status, str):
+                    if (not isinstance(claim_id, str) or not isinstance(status, str)
+                            or kind not in {"journey", "e2e"}):
                         return None
                     rows.append(json.dumps({
                         "report": path.name,
                         "claimId": claim_id,
+                        "kind": kind,
                         "status": status,
                         "evidence": "case_run.claims",
                     }, sort_keys=True, separators=(",", ":")))
@@ -587,7 +590,8 @@ def selected_owner_evidence_is_complete(evidence: SelectionEvidence, mode: str,
                 if case_run.get("mode") != mode:
                     continue
                 for row in case_run.get("claims", []):
-                    if isinstance(row, dict) and row.get("claimId") == claim:
+                    if (isinstance(row, dict) and row.get("claimId") == claim
+                            and row.get("kind", "journey") == "journey"):
                         claim_statuses.add(row.get("status"))
                 for row in report.get("steps", []):
                     if (isinstance(row, dict) and row.get("name") == name
@@ -659,7 +663,7 @@ def _selected_projection_rows(evidence: SelectionEvidence, mode: str) -> dict[tu
         except (TypeError, json.JSONDecodeError):
             return None
         if row.get("evidence") == "case_run.claims":
-            identity = ("claim", row.get("report"), row.get("claimId"))
+            identity = ("claim", row.get("report"), row.get("claimId"), row.get("kind", "journey"))
         else:
             identity = ("step", row.get("report"), row.get("stepId"), row.get("name"),
                         row.get("mode"), row.get("capability"), tuple(row.get("cases", [])))
@@ -730,6 +734,7 @@ def selected_raw_changes_are_safe(mode: str, base: SelectionEvidence, candidate:
             workflow = read_json(CLAIM_MAP)["legacyWorkflowChild"]
             if (identity[0] == "claim" and new.get("status") == "PASS"
                     and new.get("claimId") == workflow["claim"]
+                    and new.get("kind", "journey") == "journey"
                     and new.get("report") == f"service-{mode}.json"
                     and (mode, workflow["owner"], workflow["claim"]) in recovered):
                 continue
@@ -749,6 +754,7 @@ def selected_raw_changes_are_safe(mode: str, base: SelectionEvidence, candidate:
                                 if runner is not None else None)
             if (new is None and old is not None and identity[0] == "claim"
                     and old.get("claimId") == workflow["claim"]
+                    and old.get("kind", "journey") == "journey"
                     and old.get("report") == installer_report
                     and old.get("status") in {"FAIL", "BLOCKED"}
                     and (mode, workflow["claim"]) in workflow_recovered):

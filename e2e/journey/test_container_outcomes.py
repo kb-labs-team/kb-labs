@@ -89,6 +89,62 @@ class ContainerOutcomeTests(unittest.TestCase):
             ("exec", FULL_CONTAINER_ID, "sh"), 126, detail,
         ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
 
+    def test_stopped_container_rc128_requires_exact_exec_error_and_target(self):
+        detail = "OCI runtime exec failed: exec failed: cannot exec in a stopped container"
+        self.assertTrue(DockerCommandError(
+            ("exec", FULL_CONTAINER_ID, "sh"), 128, detail,
+        ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
+        for argv, error_detail in (
+            (("exec", "another-id", "sh"), detail),
+            (("exec", FULL_CONTAINER_ID, "sh"), detail + "."),
+            (("exec", FULL_CONTAINER_ID, "sh"), "exit 128"),
+            (("run", FULL_CONTAINER_ID, "sh"), detail),
+        ):
+            with self.subTest(argv=argv, detail=error_detail):
+                self.assertFalse(DockerCommandError(argv, 128, error_detail)
+                                 .is_exec_teardown_race_for(FULL_CONTAINER_ID))
+
+    def test_stopped_container_rc128_is_reconciled_by_both_monitor_paths(self):
+        detail = "OCI runtime exec failed: exec failed: cannot exec in a stopped container"
+
+        class Backend:
+            def __init__(self, confirmation):
+                self.states = iter((True, confirmation))
+
+            def inspect(self, _container_id):
+                return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
+                        "State": {"Running": True, "ExitCode": 0}}
+
+            def inspect_for_monitor(self, _container_id, *, timeout):
+                return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
+                        "State": {"Running": next(self.states, True), "ExitCode": 0}}
+
+            def logs(self, _container_id):
+                return {"stdout": "", "stderr": ""}
+
+            def events(self, _since):
+                return []
+
+            def metrics(self, container_id):
+                raise DockerCommandError(("exec", container_id, "sh"), 128, detail)
+
+            def metrics_for_monitor(self, container_id):
+                return self.metrics(container_id)
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
+            captured = collect_container_outcomes(Backend(False), [FULL_CONTAINER_ID],
+                                                  directory, since="now")
+        self.assertFalse(captured[0]["state"]["Running"])
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+            monitor_container(Backend(False), "runner", directory)
+
+        for confirmation, expected in ((True, "container remained running"),
+                                       (None, "did not return a boolean")):
+            with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+                with self.assertRaisesRegex(RuntimeError, expected):
+                    monitor_container(Backend(confirmation), "runner", directory)
+
     def test_monitor_reconciles_daemon_not_running_race_but_stays_fail_closed(self):
         detail = f"Error response from daemon: container {FULL_CONTAINER_ID} is not running"
 
@@ -190,8 +246,8 @@ class ContainerOutcomeTests(unittest.TestCase):
 
             def metrics(self, container_id):
                 raise DockerCommandError(
-                    ("exec", container_id, "sh"), 1,
-                    f"Error response from daemon: container {FULL_CONTAINER_ID} is not running",
+                    ("exec", container_id, "sh"), 128,
+                    "OCI runtime exec failed: exec failed: cannot exec in a stopped container",
                 )
 
         with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
@@ -288,7 +344,10 @@ class ContainerOutcomeTests(unittest.TestCase):
                 return result
 
             def metrics(self, _container_id):
-                raise DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 137, "exit 137")
+                raise DockerCommandError(
+                    ("exec", FULL_CONTAINER_ID, "sh"), 128,
+                    "OCI runtime exec failed: exec failed: cannot exec in a stopped container",
+                )
 
         for confirmation_id in ("b" * 64, None):
             with self.subTest(confirmation_id=confirmation_id):

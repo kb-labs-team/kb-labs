@@ -1228,13 +1228,13 @@ def merge_workflow_result(service_report: Path, workflow_result: dict) -> dict:
         raise RuntimeError(f"cannot merge workflow journey into {service_report}: {error}") from error
     service_result.setdefault("steps", []).extend(workflow_result.get("steps", []))
     claims = {
-        claim["claimId"]: claim
+        (claim["claimId"], claim.get("kind", "journey")): claim
         for claim in service_result.get("case_run", {}).get("claims", [])
         if isinstance(claim, dict) and isinstance(claim.get("claimId"), str)
     }
     for claim in workflow_result.get("case_run", {}).get("claims", []):
         if isinstance(claim, dict) and isinstance(claim.get("claimId"), str):
-            claims[claim["claimId"]] = claim
+            claims[(claim["claimId"], claim.get("kind", "journey"))] = claim
     service_result.setdefault("case_run", {})["claims"] = [claims[key] for key in sorted(claims)]
     if workflow_result.get("status") != "PASS":
         service_result["status"] = "FAIL"

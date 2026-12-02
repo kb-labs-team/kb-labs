@@ -1879,7 +1879,8 @@ def _main(*, update_variant_runner=None):
                 runners=("agent:commit", "agent-secured:commit", "service-local:explore",
                          "service-secured:explore"))
     evidence_case_run = CASE_JOURNEY.result().__dict__["case_run"]
-    if any(claim.get("claimId") == "PC-001.2" for claim in evidence_case_run.get("claims", [])):
+    if any(claim.get("claimId") == "PC-001.2" and claim.get("kind", "journey") == "journey"
+           for claim in evidence_case_run.get("claims", [])):
         report_root = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).parent
         CLEAN_INSTALL_EVIDENCE_CAPTURE = capture_clean_install_artifacts(
             report_root=report_root, run_id=CLEAN_INSTALL_EVIDENCE_RUN_ID, claim_id="PC-001.2",

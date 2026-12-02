@@ -367,7 +367,44 @@ class StudioJourneyTests(unittest.TestCase):
             saved = json.loads(report.read_text())
 
         self.assertEqual(saved["case_run"]["claims"], [
+            {"claimId": "S-055.2", "kind": "e2e", "status": "PASS"},
+        ])
+
+    def test_playwright_claim_keeps_independent_journey_outcome(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "service-local.json"
+            playwright = Path(directory) / "playwright.json"
+            report.write_text(json.dumps({"case_run": {"claims": [
+                {"claimId": "S-055.2", "kind": "journey", "status": "PASS"},
+            ]}}))
+            playwright.write_text(json.dumps({"suites": [{"specs": [{
+                "title": "Studio schedules @S-055.2",
+                "tests": [{"results": [{"status": "failed"}]}],
+            }]}]}))
+
+            self.assertTrue(_record_playwright_case_claims(report, str(playwright)))
+            saved = json.loads(report.read_text())
+
+        self.assertEqual(saved["case_run"]["claims"], [
+            {"claimId": "S-055.2", "kind": "e2e", "status": "FAIL"},
             {"claimId": "S-055.2", "kind": "journey", "status": "PASS"},
+        ])
+
+    def test_playwright_projection_keeps_failure_across_later_passing_projection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "service-local.json"
+            playwright = Path(directory) / "playwright.json"
+            report.write_text(json.dumps({"case_run": {"claims": []}}))
+            for status in ("failed", "passed"):
+                playwright.write_text(json.dumps({"suites": [{"specs": [{
+                    "title": "Studio schedules @S-055.2",
+                    "tests": [{"results": [{"status": status}]}],
+                }]}]}))
+                self.assertTrue(_record_playwright_case_claims(report, str(playwright)))
+
+            saved = json.loads(report.read_text())
+        self.assertEqual(saved["case_run"]["claims"], [
+            {"claimId": "S-055.2", "kind": "e2e", "status": "FAIL"},
         ])
 
     def test_playwright_projection_excludes_raw_errors_attachments_and_stdio(self):
@@ -394,7 +431,7 @@ class StudioJourneyTests(unittest.TestCase):
                               "fixture-secret-stdout", "fixture-secret-stderr"):
             self.assertNotIn(private_value, rendered)
         self.assertEqual(saved["case_run"]["claims"], [
-            {"claimId": "S-021.1", "kind": "journey", "status": "PASS"},
+            {"claimId": "S-021.1", "kind": "e2e", "status": "PASS"},
         ])
 
     def test_playwright_projection_fails_closed_for_malformed_report(self):
@@ -431,7 +468,7 @@ class StudioJourneyTests(unittest.TestCase):
             }]}]}))
             self.assertTrue(_record_playwright_case_claims(report, str(playwright)))
             self.assertEqual(json.loads(report.read_text())["case_run"]["claims"], [
-                {"claimId": "S-021.1", "kind": "journey", "status": "FAIL"},
+                {"claimId": "S-021.1", "kind": "e2e", "status": "FAIL"},
             ])
 
     def test_early_studio_owner_can_validate_private_json_before_service_report_exists(self):
