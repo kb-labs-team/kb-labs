@@ -160,7 +160,10 @@ class PullRequestDeltaTests(unittest.TestCase):
                             if row.get("evidence") == "case_run.claims" and row.get("kind") == "e2e"]
                 self.assertEqual(len(e2e_rows), 1)
                 self.assertEqual(e2e_rows[0]["status"], "FAIL")
-                report["case_run"]["claims"][0]["status"] = "FAIL"
+                report["case_run"]["claims"] = [
+                    {"claimId": "S-010.1", "kind": "journey", "status": "FAIL"},
+                    {"claimId": "S-010.1", "kind": "e2e", "status": "FAIL"},
+                ]
                 report["steps"][0]["status"] = "SKIPPED"
                 report_path.write_text(json.dumps(report))
                 self.assertFalse(selected_owner_evidence_is_complete(evidence, "local"))
