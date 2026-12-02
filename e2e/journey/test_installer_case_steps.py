@@ -2523,9 +2523,10 @@ class InstallerCaseStepsTest(unittest.TestCase):
         self.assertTrue(installed_at_cross_root_start)
         fixture_install = isolated_installs[1]
         self.assertIn("--gateway-url", fixture_install)
-        self.assertEqual(fixture_install[fixture_install.index("--gateway-url") + 1],
-                         main_gateway_health_url.removesuffix("/health"),
-                         "S-025.8 must make B claim A's receipt-recorded Gateway URL")
+        fixture_gateway_url = fixture_install[fixture_install.index("--gateway-url") + 1]
+        self.assertNotEqual(fixture_gateway_url, main_gateway_health_url.removesuffix("/health"),
+                            "S-025.8 must give B its own Gateway URL so install reaches the host conflict")
+        self.assertEqual(urlsplit(fixture_gateway_url).hostname, "127.0.0.1")
         self.assertEqual(calls[-1][1], "uninstall")
 
     def test_fixture_seeder_uses_product_install_and_requirement_is_an_explicit_fault(self):

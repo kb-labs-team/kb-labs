@@ -3241,10 +3241,10 @@ def run_doctor_root_isolation_step(*, mode: str, launcher: str, stable_index: Pa
             gateway = urlsplit(gateway_health)
             if not gateway.scheme or not gateway.netloc:
                 raise RuntimeError("platform A's active receipt omitted its Gateway health URL")
-            main_gateway_url = f"{gateway.scheme}://{gateway.netloc}"
+            isolated_gateway = unused_loopback_gateway_url()
             _seed_installed_fixture(root, launcher=launcher, index=stable_index,
                                     run_command=run_command, label="cross-root start fixture",
-                                    gateway_url=main_gateway_url,
+                                    gateway_url=isolated_gateway,
                                     marketplace_npm_url=marketplace_npm_url)
             stop_installer_fixture_host(root, launcher, run_command)
             lifecycle = InstallerHostLifecycle(launcher, run_command)
