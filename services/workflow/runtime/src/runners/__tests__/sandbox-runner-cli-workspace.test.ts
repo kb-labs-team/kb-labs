@@ -47,7 +47,7 @@ describe('SandboxRunner — CLI command workspace routing', () => {
     }
   }
 
-  // case: S-325.1
+  // case: S-327.1
   it('uses the task worktree for direct flags and existing CLI input objects', async () => {
     const { runner, execute } = createRunner()
     const env = {
@@ -72,7 +72,7 @@ describe('SandboxRunner — CLI command workspace routing', () => {
     ])
   })
 
-  // case: S-325.2
+  // case: S-327.2
   it('falls back to the supplied workspace when there is no task worktree', async () => {
     const { runner, execute } = createRunner()
 
@@ -83,7 +83,7 @@ describe('SandboxRunner — CLI command workspace routing', () => {
     expect(request?.input).toMatchObject({ cwd: '/platform/workspace' })
   })
 
-  // case: S-325.3
+  // case: S-327.3
   it('preserves an explicit CLI input cwd while routing the handler to the task worktree', async () => {
     const { runner, execute } = createRunner()
 
