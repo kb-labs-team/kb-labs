@@ -8,6 +8,49 @@ import { createWorkflowWorker } from '../worker.js';
 import { createWorkflowExecutionBackendFixture } from '../../test-fixtures/execution-backend-fixture.js';
 
 describe('workflow project queue ownership', () => {
+  // case: S-198.8
+  it('reports retained worktrees in the worker startup log', async () => {
+    const logger = mockLogger();
+    const engine = new WorkflowEngine({
+      projectId: 'prj_0000000000000002',
+      cache: new InMemoryCache(),
+      storage: new InMemoryStorage(),
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider: new EnvSecretProvider(),
+      workspaceRoot: '/tmp/project-b',
+    });
+    const retained = {
+      workspaceId: 'workspace-7',
+      status: 'preserved' as const,
+      path: '/tmp/project-b/.worktrees/workspace-7',
+      reason: 'dirty' as const,
+    };
+
+    await createWorkflowWorker({
+      engine,
+      secretProvider: new EnvSecretProvider(),
+      cliApi: {} as unknown as IEntityRegistry,
+      logger,
+      platform: {
+        executionBackend: createWorkflowExecutionBackendFixture().backend,
+        hasExecutionBackend: true,
+        getAdapter: <T = unknown>() => ({
+          startupCleanup: vi.fn().mockResolvedValue([retained]),
+        }) as T,
+      },
+      workspaceRoot: '/tmp/project-b',
+      projectRoot: '/tmp/project-b',
+      projectId: 'prj_0000000000000002',
+      concurrency: 1,
+    });
+
+    expect(logger.messages).toContainEqual(expect.objectContaining({
+      level: 'warn',
+      msg: 'Preserved workflow worktree for recovery',
+      meta: expect.objectContaining(retained),
+    }));
+  });
   // case: S-007.2
   it('keeps a queued input run for its owning project worker when project workers share a cache', async () => {
     const cache = new InMemoryCache();
