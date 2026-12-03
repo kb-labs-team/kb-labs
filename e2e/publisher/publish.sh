@@ -14,6 +14,17 @@ export KB_ERROR_CATALOG_PATH
 REGISTRY="${VERDACCIO_URL:-http://verdaccio:4873}"
 REGISTRY_HOST="${REGISTRY#http://}"
 REGISTRY_HOST="${REGISTRY_HOST#https://}"
+REGISTRY_MODE="${PUBLISH_REGISTRY_MODE:-default}"
+PROOF_PATH="${PUBLISH_REUSE_PROOF_PATH:-}"
+PROOF_HELPER="$(dirname "$0")/registry_proof.py"
+if [ "$REGISTRY_MODE" != "default" ] && [ "$REGISTRY_MODE" != "record" ] && [ "$REGISTRY_MODE" != "reuse" ]; then
+  echo "ERROR: PUBLISH_REGISTRY_MODE must be default, record, or reuse."
+  exit 2
+fi
+if [ "$REGISTRY_MODE" != "default" ] && [ -z "$PROOF_PATH" ]; then
+  echo "ERROR: registry record/reuse requires PUBLISH_REUSE_PROOF_PATH."
+  exit 2
+fi
 
 USER="e2e"
 PASS="e2e123"
@@ -30,47 +41,7 @@ until curl -sf "$REGISTRY/-/ping" > /dev/null 2>&1; do
 done
 echo "    Verdaccio ready after ${ATTEMPTS}s"
 
-# Get auth token — try creating user first, fall back to basic-auth login.
-get_token() {
-  # 1. Try to create user (succeeds on fresh Verdaccio)
-  CREATE_RESP=$(curl -sf -X PUT \
-    -H "Content-Type: application/json" \
-    -d "{\"_id\":\"org.couchdb.user:${USER}\",\"name\":\"${USER}\",\"password\":\"${PASS}\",\"type\":\"user\",\"roles\":[],\"date\":\"2024-01-01T00:00:00.000Z\"}" \
-    "$REGISTRY/-/user/org.couchdb.user:${USER}" 2>/dev/null || echo "{}")
-  TOKEN=$(echo "$CREATE_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('token',''))" 2>/dev/null || echo "")
-  [ -n "$TOKEN" ] && echo "$TOKEN" && return
-
-  # 2. User already exists — re-login to get a token
-  LOGIN_RESP=$(curl -sf -u "${USER}:${PASS}" \
-    -X PUT \
-    -H "Content-Type: application/json" \
-    -d "{\"name\":\"${USER}\",\"password\":\"${PASS}\"}" \
-    "$REGISTRY/-/user/org.couchdb.user:${USER}" 2>/dev/null || echo "{}")
-  TOKEN=$(echo "$LOGIN_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('token',''))" 2>/dev/null || echo "")
-  echo "$TOKEN"
-}
-
-TOKEN=$(get_token)
-
-if [ -n "$TOKEN" ]; then
-  npm config set "//${REGISTRY_HOST}/:_authToken" "$TOKEN" 2>/dev/null || true
-  echo "    Auth token acquired"
-else
-  # Last resort: use basic-auth (base64-encoded user:pass) in npm config
-  B64=$(echo -n "${USER}:${PASS}" | base64)
-  npm config set "//${REGISTRY_HOST}/:_auth" "$B64" 2>/dev/null || true
-  npm config set "//${REGISTRY_HOST}/:username" "$USER" 2>/dev/null || true
-  echo "    Using basic-auth (no token available)"
-fi
-
-if ! npm whoami --registry "$REGISTRY" >/dev/null 2>&1; then
-  echo "ERROR: Verdaccio publisher authentication failed for $REGISTRY; check registry credentials and writable storage."
-  echo "Next: ${PUBLISHER_DIAGNOSTIC_NEXT:-docker compose logs verdaccio}"
-  exit 1
-fi
-
 PARALLELISM="${PUBLISH_PARALLELISM:-4}"
-echo "==> Publishing packages (npm publish from tarballs, parallel x${PARALLELISM})..."
 
 # Each pnpm publish handshakes with Verdaccio per package. Sequential
 # loop over 160+ tarballs takes ~160s of mostly-idle waiting. Running
@@ -218,18 +189,76 @@ PY
 # whose name@version is already in the local PR set. Digest checks still apply
 # to every registry conflict in either phase.
 PACKAGES_DIR="${PUBLISH_PACKAGES_DIR:-/packages}"
+
 if [ -d "$PACKAGES_DIR/pr" ]; then
   PR_TARBALLS="$(publish_set "$PACKAGES_DIR/pr")"
   BASE_TARBALLS="$(filter_superseded_tarballs "$PACKAGES_DIR/base" "$PACKAGES_DIR/pr")"
   LATEST_STABLE_VERSIONS="$(latest_stable_versions $(printf '%s\n%s\n' "$PR_TARBALLS" "$BASE_TARBALLS" | sed '/^$/d'))"
   export LATEST_STABLE_VERSIONS
-  publish_tarballs "$PACKAGES_DIR/pr"
-  publish_tarballs "$PACKAGES_DIR/base" "$PACKAGES_DIR/pr"
+  ALL_TARBALLS="$(printf '%s\n%s\n' "$PR_TARBALLS" "$BASE_TARBALLS" | sed '/^$/d')"
 else
   ALL_TARBALLS="$(publish_set "$PACKAGES_DIR")"
   LATEST_STABLE_VERSIONS="$(latest_stable_versions $ALL_TARBALLS)"
   export LATEST_STABLE_VERSIONS
+fi
+
+PROOF_LIST=""
+if [ "$REGISTRY_MODE" != "default" ]; then
+  PROOF_LIST="$(mktemp)"
+  trap 'if [ -n "$PROOF_LIST" ]; then rm -f "$PROOF_LIST"; fi' EXIT HUP INT TERM
+  printf '%s\n' "$ALL_TARBALLS" | sed '/^$/d' > "$PROOF_LIST"
+fi
+if [ "$REGISTRY_MODE" = "reuse" ]; then
+  if [ ! -s "$PROOF_PATH" ]; then
+    echo "ERROR: strict registry reuse requires an existing successful-publish receipt."
+    exit 1
+  fi
+  python3 "$PROOF_HELPER" verify --registry "$REGISTRY" --proof "$PROOF_PATH" --tarball-list "$PROOF_LIST"
+  exit $?
+fi
+
+echo "==> Publishing packages (npm publish from tarballs, parallel x${PARALLELISM})..."
+
+# Write authentication is only needed after strict reuse has proven the
+# already-published candidate set. This keeps verification read-only.
+get_token() {
+  CREATE_RESP=$(curl -sf -X PUT \
+    -H "Content-Type: application/json" \
+    -d "{\"_id\":\"org.couchdb.user:${USER}\",\"name\":\"${USER}\",\"password\":\"${PASS}\",\"type\":\"user\",\"roles\":[],\"date\":\"2024-01-01T00:00:00.000Z\"}" \
+    "$REGISTRY/-/user/org.couchdb.user:${USER}" 2>/dev/null || echo "{}")
+  TOKEN=$(echo "$CREATE_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('token',''))" 2>/dev/null || echo "")
+  [ -n "$TOKEN" ] && echo "$TOKEN" && return
+  LOGIN_RESP=$(curl -sf -u "${USER}:${PASS}" -X PUT -H "Content-Type: application/json" \
+    -d "{\"name\":\"${USER}\",\"password\":\"${PASS}\"}" \
+    "$REGISTRY/-/user/org.couchdb.user:${USER}" 2>/dev/null || echo "{}")
+  TOKEN=$(echo "$LOGIN_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('token',''))" 2>/dev/null || echo "")
+  echo "$TOKEN"
+}
+TOKEN=$(get_token)
+if [ -n "$TOKEN" ]; then
+  npm config set "//${REGISTRY_HOST}/:_authToken" "$TOKEN" 2>/dev/null || true
+  echo "    Auth token acquired"
+else
+  B64=$(echo -n "${USER}:${PASS}" | base64)
+  npm config set "//${REGISTRY_HOST}/:_auth" "$B64" 2>/dev/null || true
+  npm config set "//${REGISTRY_HOST}/:username" "$USER" 2>/dev/null || true
+  echo "    Using basic-auth (no token available)"
+fi
+if ! npm whoami --registry "$REGISTRY" >/dev/null 2>&1; then
+  echo "ERROR: Verdaccio publisher authentication failed for $REGISTRY; check registry credentials and writable storage."
+  echo "Next: ${PUBLISHER_DIAGNOSTIC_NEXT:-docker compose logs verdaccio}"
+  exit 1
+fi
+
+if [ -d "$PACKAGES_DIR/pr" ]; then
+  publish_tarballs "$PACKAGES_DIR/pr"
+  publish_tarballs "$PACKAGES_DIR/base" "$PACKAGES_DIR/pr"
+else
   publish_tarballs "$PACKAGES_DIR"
+fi
+
+if [ "$REGISTRY_MODE" = "record" ]; then
+  python3 "$PROOF_HELPER" record --registry "$REGISTRY" --proof "$PROOF_PATH" --tarball-list "$PROOF_LIST"
 fi
 
 echo "==> All packages ready in Verdaccio"

@@ -19,6 +19,7 @@ RUN mkdir -p /packages
 COPY e2e/packages/ /packages/
 
 COPY e2e/publisher/publish.sh /publish.sh
+COPY e2e/publisher/registry_proof.py /registry_proof.py
 COPY core/platform/src/error-envelope/errors.catalog.json /errors.catalog.json
 RUN chmod +x /publish.sh
 
