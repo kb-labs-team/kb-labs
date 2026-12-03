@@ -103,6 +103,22 @@ describe('StateStore', () => {
     ]);
   });
 
+  it('surfaces cache lock failures instead of returning an empty history list', async () => {
+    class UnavailableLockCache extends MockCache {
+      override async zrangebyscore(_key: string, _min: number, _max: number): Promise<string[]> {
+        throw new Error('cache index unavailable');
+      }
+
+      override async setIfNotExists<T>(_key: string, _value: T, _ttl?: number): Promise<boolean> {
+        throw new Error('cache lock unavailable');
+      }
+    }
+    await storage.write('workflows/run-1.json', Buffer.from(JSON.stringify(makeRun())));
+    const unavailable = new StateStore(new UnavailableLockCache(), storage, mockLogger());
+
+    await expect(unavailable.getAllRunIds()).rejects.toThrow('cache lock unavailable');
+  });
+
   // case: S-056.1
   it('serializes a run read with an in-progress update', async () => {
     const backing = new InMemoryStorage();
