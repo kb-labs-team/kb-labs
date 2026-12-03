@@ -168,6 +168,88 @@ class ContainerOutcomeTests(unittest.TestCase):
                     monitor_container(backend, FULL_CONTAINER_ID, directory)
         self.assertEqual(backend.metrics_calls, 2)
 
+    def test_initial_inspect_timeout_retries_once_for_the_same_full_container_id(self):
+        class Backend:
+            def __init__(self):
+                self.inspect_calls = 0
+                self.metrics_calls = 0
+
+            def inspect(self, container_id):
+                self.inspect_calls += 1
+                if self.inspect_calls == 1:
+                    raise subprocess.TimeoutExpired(["docker", "inspect", container_id], 2)
+                return {"Id": FULL_CONTAINER_ID, "Name": "/origin",
+                        "State": {"Running": self.inspect_calls == 2, "ExitCode": 0}}
+
+            def logs(self, _container_id):
+                return {"stdout": "", "stderr": ""}
+
+            def events(self, _since):
+                return []
+
+            def metrics(self, _container_id):
+                self.metrics_calls += 1
+                return {"memoryCurrentBytes": 10, "memoryPeakBytes": 20,
+                        "freeDiskBytes": 30, "observedAt": "now"}
+
+        backend = Backend()
+        with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
+            with patch("container_outcomes.time.sleep"):
+                outcomes = collect_container_outcomes(backend, [FULL_CONTAINER_ID], directory, since="now")
+        self.assertEqual(backend.inspect_calls, 3)
+        self.assertEqual(backend.metrics_calls, 1)
+        self.assertFalse(outcomes[0]["state"]["Running"])
+
+    def test_repeated_initial_inspect_timeout_stays_fatal_without_metrics(self):
+        class Backend:
+            def __init__(self):
+                self.inspect_calls = 0
+                self.metrics_calls = 0
+
+            def inspect(self, container_id):
+                self.inspect_calls += 1
+                raise subprocess.TimeoutExpired(["docker", "inspect", container_id], 2)
+
+            def logs(self, _container_id):
+                return {"stdout": "", "stderr": ""}
+
+            def events(self, _since):
+                return []
+
+            def metrics(self, _container_id):
+                self.metrics_calls += 1
+                return {}
+
+        backend = Backend()
+        with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
+            with patch("container_outcomes.time.sleep"):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    collect_container_outcomes(backend, [FULL_CONTAINER_ID], directory, since="now")
+        self.assertEqual(backend.inspect_calls, 2)
+        self.assertEqual(backend.metrics_calls, 0)
+
+    def test_monitor_does_not_retry_unknown_inspect_state(self):
+        class Backend:
+            def __init__(self):
+                self.inspect_calls = 0
+                self.metrics_calls = 0
+
+            def inspect_for_monitor(self, _container_id, *, timeout):
+                self.inspect_calls += 1
+                return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
+                        "State": {"Running": None}}
+
+            def metrics_for_monitor(self, _container_id):
+                self.metrics_calls += 1
+                return {}
+
+        backend = Backend()
+        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+            with self.assertRaisesRegex(RuntimeError, "unknown running state"):
+                monitor_container(backend, FULL_CONTAINER_ID, directory)
+        self.assertEqual(backend.inspect_calls, 1)
+        self.assertEqual(backend.metrics_calls, 0)
+
     def test_stopped_container_rc128_requires_exact_exec_error_and_target(self):
         detail = "OCI runtime exec failed: exec failed: cannot exec in a stopped container"
         self.assertTrue(DockerCommandError(

@@ -123,6 +123,18 @@ def _inspect_with_timeout(backend: DockerBackend, container_id: str, *, timeout:
     return backend.inspect(container_id)
 
 
+def _inspect_with_single_timeout_retry(backend: DockerBackend, container_id: str, *, timeout: float) -> dict:
+    try:
+        return _inspect_with_timeout(backend, container_id, timeout=timeout)
+    except TimeoutExpired:
+        if re.fullmatch(r"[0-9a-fA-F]{64}", container_id) is None:
+            raise
+    # Inspect is read-only. Retry only its timeout, for the same immutable
+    # container ID; a second timeout or any unknown result stays fatal.
+    time.sleep(0.1)
+    return _inspect_with_timeout(backend, container_id, timeout=timeout)
+
+
 def _metrics_with_proc_ready_retry(backend: DockerBackend, container_id: str, expected_id: str,
                                    *, monitor: bool = False) -> dict:
     metrics_for_monitor = getattr(backend, "metrics_for_monitor", None)
@@ -137,7 +149,7 @@ def _metrics_with_proc_ready_retry(backend: DockerBackend, container_id: str, ex
 
     # runc can fail before an exec helper sends its ready handshake. Retry the
     # metrics probe once only after confirming the exact target is still live.
-    inspected = _inspect_with_timeout(
+    inspected = _inspect_with_single_timeout_retry(
         backend, container_id, timeout=_MONITOR_RECONCILE_INSPECT_TIMEOUT_SECONDS
     )
     if inspected.get("Id") != expected_id or inspected.get("State", {}).get("Running") is not True:
@@ -346,7 +358,7 @@ def collect_container_outcomes(backend: DockerBackend, container_ids: list[str],
     report = Path(report_dir)
     report.mkdir(parents=True, exist_ok=True)
     inspected_containers = [
-        _inspect_with_timeout(backend, container_id, timeout=_MONITOR_INSPECT_TIMEOUT_SECONDS)
+        _inspect_with_single_timeout_retry(backend, container_id, timeout=_MONITOR_INSPECT_TIMEOUT_SECONDS)
         for container_id in container_ids
     ]
     containers = []
@@ -379,7 +391,7 @@ def collect_container_outcomes(backend: DockerBackend, container_ids: list[str],
                        "observedAt": datetime.now(timezone.utc).isoformat(),
                        "unavailable": "container exited before final metrics sampling"}
         else:
-            final_inspect = _inspect_with_timeout(
+            final_inspect = _inspect_with_single_timeout_retry(
                 backend, identity, timeout=_MONITOR_INSPECT_TIMEOUT_SECONDS
             )
             if final_inspect.get("State", {}).get("Running") is False:
@@ -464,9 +476,13 @@ def monitor_container(backend: DockerBackend, container_id: str, report_dir: str
             return
         inspect_for_monitor = getattr(backend, "inspect_for_monitor", None)
         if callable(inspect_for_monitor):
-            inspected = inspect_for_monitor(container_id, timeout=_MONITOR_INSPECT_TIMEOUT_SECONDS)
+            inspected = _inspect_with_single_timeout_retry(
+                backend, container_id, timeout=_MONITOR_INSPECT_TIMEOUT_SECONDS
+            )
         else:
-            inspected = backend.inspect(container_id)
+            inspected = _inspect_with_single_timeout_retry(
+                backend, container_id, timeout=_MONITOR_INSPECT_TIMEOUT_SECONDS
+            )
         if not isinstance(inspected, dict):
             raise RuntimeError(f"docker inspect returned malformed data for {container_id}")
         state = inspected.get("State")
