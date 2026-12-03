@@ -183,6 +183,16 @@ def _candidate_package_sources(index: dict, registry: str) -> dict[tuple[str, st
     return sources
 
 
+def _verify_candidate_package_tarball(tarball: Path, key: tuple[str, str],
+                                     provenance: dict[tuple[str, str], dict]) -> None:
+    """Verify the downloaded package bytes against sealed SHA-512 provenance."""
+    record = provenance.get(key)
+    integrity = record.get("integrity") if isinstance(record, dict) else None
+    actual = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode()
+    if not isinstance(integrity, str) or integrity != actual:
+        raise RuntimeError(f"candidate tarball integrity disagrees with sealed provenance for {key[0]}@{key[1]}")
+
+
 def commit_marketplace_install_record(receipt: dict) -> dict | None:
     """Return the resolved Marketplace record for the requested Commit scenario plugin."""
     installs = receipt.get("marketplaceInstalls", [])
@@ -429,6 +439,7 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
             if status != 200:
                 raise RuntimeError(f"candidate package request returned HTTP {status}")
             source_tarball.write_bytes(body)
+        _verify_candidate_package_tarball(source_tarball, key, provenance)
         source_tarballs[key] = source_tarball
         package_tarball = served_tarball if key == identity else source_tarball
         _extract_candidate_package(package_tarball, manifest_root, key[0])
