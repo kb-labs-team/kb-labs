@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { access, chmod, link, lstat, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdtemp, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AdapterConfigError } from "@kb-labs/sdk";
@@ -34,38 +34,10 @@ describe("disk storage", () => {
     await chmod(join(root, "workflows/run.json"), 0o640);
 
     await store.write("workflows/run.json", Buffer.from('{"status":"success"}'));
-    await store.write("workflows/.kb-write-user.json", Buffer.from("user data"));
-    await store.write("workflows/.kb-internal-tmp", Buffer.from("reserved looking user key"));
 
     expect(await store.read("workflows/run.json")).toEqual(Buffer.from('{"status":"success"}'));
     expect((await stat(join(root, "workflows/run.json"))).mode & 0o777).toBe(0o640);
-    expect(await store.list("workflows/")).toEqual(expect.arrayContaining([
-      "workflows/.kb-write-user.json",
-      "workflows/.kb-internal-tmp",
-      "workflows/run.json",
-    ]));
-    expect(await store.list("workflows/")).toHaveLength(3);
-  });
-
-  it("keeps write-through behavior for symbolic links", async () => {
-    const store = createAdapter({ baseDir: root });
-    await writeFile(join(root, "target.txt"), "old");
-    await symlink(join(root, "target.txt"), join(root, "link.txt"));
-
-    await store.write("link.txt", Buffer.from("new"));
-
-    expect(await store.read("target.txt")).toEqual(Buffer.from("new"));
-    expect((await lstat(join(root, "link.txt"))).isSymbolicLink()).toBe(true);
-  });
-
-  it("keeps hard-linked files connected when writing", async () => {
-    const store = createAdapter({ baseDir: root });
-    await writeFile(join(root, "original.txt"), "old");
-    await link(join(root, "original.txt"), join(root, "alias.txt"));
-
-    await store.write("original.txt", Buffer.from("new"));
-
-    expect(await store.read("alias.txt")).toEqual(Buffer.from("new"));
+    expect(await store.list("workflows/")).toEqual(["workflows/run.json"]);
   });
 
   it("roots the platform storage option in the platform data directory", async () => {

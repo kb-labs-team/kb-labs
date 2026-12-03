@@ -1,6 +1,6 @@
-import { constants as fsConstants, createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { access, chmod, copyFile, lstat, mkdir, readFile, readdir, rename, rmdir, stat as statFile, unlink, writeFile } from "node:fs/promises";
+import { access, chmod, copyFile, mkdir, readFile, readdir, rename, stat as statFile, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { AdapterConfigError } from "@kb-labs/sdk";
@@ -80,6 +80,7 @@ export class DiskStorageAdapter implements IStorage {
     }
 
     for (const entry of entries) {
+      if (entry.name.startsWith(".kb-write-")) continue;
       const fullPath = join(directory, entry.name);
       if (entry.isDirectory()) {
         yield* this.filesUnder(fullPath);
@@ -112,73 +113,24 @@ export class DiskStorageAdapter implements IStorage {
   async write(filePath: string, data: Buffer): Promise<void> {
     const target = this.insideRoot(filePath);
     await this.makeParent(target);
-    try {
-      if ((await lstat(target)).isSymbolicLink()) {
-        await writeFile(target, data);
-        return;
-      }
-    } catch (error) {
-      if (!isMissing(error)) throw error;
-    }
-
-    const existingInfo = await statFile(target).catch((error: NodeJS.ErrnoException) => {
-      if (isMissing(error)) return null;
-      throw error;
-    });
-    if (existingInfo && (
-      process.platform === "win32"
-      || existingInfo.nlink > 1
-      || (typeof process.getuid === "function" && existingInfo.uid !== process.getuid())
-    )) {
-      // Replacing an inode would change Windows ACL inheritance, hard-link
-      // behavior, or ownership. Preserve those existing writeFile semantics.
-      await writeFile(target, data);
-      return;
-    }
-
-    const temporaryDirectory = join(dirname(this.root), `.kb-tmp-${randomUUID()}`);
-    const targetDirectory = dirname(target);
-    let stagingDirectory = temporaryDirectory;
-    let temporary: string | undefined;
-    let temporaryDirectoryCreated = false;
+    const temporary = join(dirname(target), `.kb-write-${process.pid}-${randomUUID()}.tmp`);
     try {
       let existingMode: number | undefined;
-      if (existingInfo) {
-        await access(target, fsConstants.W_OK);
-        existingMode = existingInfo.mode & 0o777;
-      }
       try {
-        await mkdir(stagingDirectory, { mode: 0o700 });
-        temporaryDirectoryCreated = true;
-      } catch {
-        stagingDirectory = targetDirectory;
+        existingMode = (await statFile(target)).mode & 0o777;
+      } catch (error) {
+        if (!isMissing(error)) throw error;
       }
-      if (stagingDirectory === temporaryDirectory
-          && (await statFile(stagingDirectory)).dev !== (await statFile(targetDirectory)).dev) {
-        stagingDirectory = targetDirectory;
-      }
-      temporary = join(stagingDirectory, `.kb-write-${process.pid}-${randomUUID()}.tmp`);
-      await writeFile(temporary, data, { mode: 0o600, flag: "wx" });
-      const finalMode = existingMode ?? (0o666 & ~process.umask());
-      await chmod(temporary, finalMode);
+      await writeFile(temporary, data);
+      if (existingMode !== undefined) await chmod(temporary, existingMode);
       await rename(temporary, target);
     } catch (error) {
-      if (temporary) {
-        try {
-          await unlink(temporary);
-        } catch {
-          // Keep the write/rename error as the operation's failure.
-        }
+      try {
+        await unlink(temporary);
+      } catch {
+        // Keep the write/rename error as the operation's failure.
       }
       throw error;
-    } finally {
-      if (temporaryDirectoryCreated) {
-        try {
-          await rmdir(temporaryDirectory);
-        } catch {
-        // Keep the write/rename error as the operation's failure.
-        }
-      }
     }
   }
 
