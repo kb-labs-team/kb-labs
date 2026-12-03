@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { StateStore } from '../state-store.js';
 import type { WorkflowRun, JobRun } from '@kb-labs/workflow-contracts';
-import type { ICache } from '@kb-labs/core-platform';
+import type { ICache, IStorage } from '@kb-labs/core-platform';
 import { InMemoryStorage } from '@kb-labs/core-platform/inmemory';
 import { mockLogger } from '@kb-labs/shared-testing';
 
@@ -88,6 +88,58 @@ describe('StateStore', () => {
     expect(loaded!.name).toBe('test-workflow');
     expect(loaded!.jobs).toHaveLength(1);
     expect(loaded!.jobs[0]!.steps).toHaveLength(2);
+  });
+
+  // case: S-056.1
+  it('does not expose a run while another store is rewriting its record', async () => {
+    const backing = new InMemoryStorage();
+    let pauseNextWrite = false;
+    let writeBlocked = false;
+    let notifyWriteStarted: (() => void) | undefined;
+    let notifyReadDuringWrite: (() => void) | undefined;
+    let releaseWrite: (() => void) | undefined;
+    const writeStarted = new Promise<void>((resolve) => { notifyWriteStarted = resolve; });
+    const readDuringWrite = new Promise<void>((resolve) => { notifyReadDuringWrite = resolve; });
+    const writeGate = new Promise<void>((resolve) => { releaseWrite = resolve; });
+    const racingStorage: IStorage = {
+      read: async (path) => {
+        if (writeBlocked && path === 'workflows/run-1.json') {
+          notifyReadDuringWrite?.();
+        }
+        return backing.read(path);
+      },
+      write: async (path, data) => {
+        if (pauseNextWrite && path === 'workflows/run-1.json') {
+          pauseNextWrite = false;
+          writeBlocked = true;
+          await backing.write(path, data.subarray(0, 12));
+          notifyWriteStarted?.();
+          await writeGate;
+          writeBlocked = false;
+        }
+        await backing.write(path, data);
+      },
+      delete: (path) => backing.delete(path),
+      list: (prefix) => backing.list(prefix),
+      exists: (path) => backing.exists(path),
+    };
+    store = new StateStore(cache, racingStorage, mockLogger());
+    const readerStore = new StateStore(cache, racingStorage, mockLogger());
+    await store.saveRun(makeRun());
+    pauseNextWrite = true;
+
+    const update = store.updateRun('run-1', (run) => { run.status = 'running'; });
+    await writeStarted;
+    const read = readerStore.getRun('run-1');
+    await Promise.race([
+      readDuringWrite,
+      new Promise<void>((resolve) => setTimeout(resolve, 10)),
+    ]);
+    releaseWrite?.();
+
+    await update;
+    const loaded = await read;
+    expect(loaded?.status).toBe('running');
   });
 
   it('lists active runs and jobs from persisted records only', async () => {
