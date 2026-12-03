@@ -72,19 +72,33 @@ def _stage_workspace_checkout(repo_root: Path, stage_root: Path) -> Path:
     return stage_root
 
 
+def record_workspace_checkout_preflight(journey: Journey, repo_root: Path) -> str | None:
+    problem = workspace_checkout_problem(repo_root)
+    result = journey.step(
+        "workspace checkout is staged and built",
+        "workspace-cli",
+        lambda: problem,
+        cases=[
+            "S-179.2", "S-179.3", "S-179.4", "S-179.5", "S-179.13", "S-179.33",
+            "S-142.5", "S-203.1", "S-203.19", "S-204.7",
+        ],
+        runners=("service-local:explore", "service-secured:explore"),
+    )
+    # Keep the literal declaration above as the source for selector routing,
+    # but report only claims selected for this run on partial executions.
+    selected_claims = (journey.selected_runner_claims
+                       if journey.selection_boundary.completion_owners is not None
+                       else journey.selected_steps)
+    selected_cases = [case for case in result.cases if case in selected_claims]
+    if result.status in {"PASS", "FAIL"} and selected_cases:
+        result.cases = selected_cases
+    return problem
+
+
 def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bool = False) -> None:
     if not prechecked:
-        problem = workspace_checkout_problem(repo_root)
+        problem = record_workspace_checkout_preflight(journey, repo_root)
         if problem:
-            journey.step(
-                "workspace checkout is staged and built",
-                "workspace-cli",
-                lambda: problem,
-                cases=[
-                    "S-179.2", "S-179.3", "S-179.4", "S-179.5", "S-179.13", "S-179.33",
-                    "S-142.5", "S-203.1", "S-203.19", "S-204.7",
-                ],
-            )
             return
 
     cli = repo_root / "cli/bin/dist/bin.js"
@@ -92,7 +106,8 @@ def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bo
         workspace_root = _stage_workspace_checkout(repo_root, Path(home) / "workspace")
         env = configure_hermetic_cli_fixture(
             Path(home), env=os.environ, workspace_root=workspace_root,
-            platform_root=workspace_root, source_config=workspace_root / ".kb" / "kb.config.jsonc")
+            platform_root=workspace_root, source_config=workspace_root / ".kb" / "kb.config.jsonc",
+            source_workspace_root=repo_root)
         env["GATEWAY_PORT"] = "1"
         cli = workspace_root / "cli/bin/dist/bin.js"
 
@@ -135,7 +150,9 @@ def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bo
                 return "workspace QA case validation data did not report valid cases"
             return None
 
-        journey.step("validate QA cases with the workspace CLI", "workspace-cli", validate_cases, cases=["S-179.2", "S-203.1"])
+        journey.step("validate QA cases with the workspace CLI", "workspace-cli", validate_cases,
+                     cases=["S-179.2", "S-203.1"],
+                     runners=("service-local:explore", "service-secured:explore"))
 
         def check_system_command_envelopes() -> str | None:
             commands = (

@@ -187,7 +187,11 @@ def inject_existing_version_fault(root: Path, identity: str, transform: PathTran
     return _mutate_existing_target(target, transform, identity)
 
 
-def write_local_access_mode(platform_root: Path, source_config: Path | None = None) -> Path:
+def write_local_access_mode(
+    platform_root: Path,
+    source_config: Path | None = None,
+    source_workspace_root: Path | None = None,
+) -> Path:
     """Create a platform config fixture with explicit local access mode."""
     config_path = Path(platform_root) / ".kb" / "kb.config.json"
     config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -196,7 +200,8 @@ def write_local_access_mode(platform_root: Path, source_config: Path | None = No
     else:
         from invocations import run_command
 
-        workspace_root = Path(__file__).resolve().parents[2]
+        workspace_root = (Path(source_workspace_root).resolve() if source_workspace_root is not None
+                          else Path(__file__).resolve().parents[2])
         for source in workspace_root.iterdir():
             if source.name in {".git", ".kb", "node_modules"}:
                 continue
@@ -204,11 +209,17 @@ def write_local_access_mode(platform_root: Path, source_config: Path | None = No
             if not destination.exists() and not destination.is_symlink():
                 destination.symlink_to(source, target_is_directory=source.is_dir())
         modules_link = Path(platform_root) / "node_modules"
-        if modules_link.is_symlink():
-            modules_link.unlink()
-        if not modules_link.exists():
-            modules_link.symlink_to(
-                workspace_root / "node_modules" / ".pnpm" / "node_modules", target_is_directory=True)
+        source_modules = workspace_root / "node_modules" / ".pnpm" / "node_modules"
+        platform_root_resolved = Path(platform_root).resolve()
+        # A platform root that is itself the source checkout already owns its
+        # node_modules tree. Linking it to a descendant would create a cycle.
+        if workspace_root != platform_root_resolved:
+            if source_modules.resolve(strict=False).is_relative_to(platform_root_resolved):
+                raise RuntimeError("source workspace node_modules would create a cycle in the platform fixture")
+            if modules_link.is_symlink():
+                modules_link.unlink()
+            if not modules_link.exists():
+                modules_link.symlink_to(source_modules, target_is_directory=True)
         parser_module = config_parser_source_path().as_uri()
         script = (
             "import { readFileSync, writeFileSync } from 'node:fs'; "
@@ -350,6 +361,7 @@ def configure_hermetic_cli_fixture(
     workspace_root: Path | None = None,
     installed_platform_root: Path | None = None,
     source_config: Path | None = None,
+    source_workspace_root: Path | None = None,
     platform_root: Path | None = None,
 ) -> dict[str, str]:
     """Own isolated CLI HOME, platform config, and optional workspace lock roots."""
@@ -372,7 +384,8 @@ def configure_hermetic_cli_fixture(
             if candidate_config.is_file():
                 source_config = candidate_config
 
-    root = write_local_access_mode(root, source_config)
+    root = (write_local_access_mode(root, source_config, source_workspace_root)
+            if source_workspace_root is not None else write_local_access_mode(root, source_config))
     if workspace_root is not None and installed_platform_root is not None:
         _stage_workspace_node_modules(root, workspace_root, Path(installed_platform_root).resolve())
     fixture_env["KB_PLATFORM_ROOT"] = str(root)

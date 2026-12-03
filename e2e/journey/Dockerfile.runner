@@ -54,6 +54,7 @@ COPY e2e/platform/fixtures/installer-cases /opt/kb-journey/e2e/platform/fixtures
 COPY .journey/runner-inputs/marketplace-sync-server.mjs /opt/kb-journey/e2e/platform/fixtures/marketplace-sync-server.mjs
 COPY .journey/runner-inputs/static/logo.svg /opt/kb-journey/e2e/platform/fixtures/static/logo.svg
 COPY e2e/platform/journey-update-packages.mjs /opt/kb-journey/e2e/platform/journey-update-packages.mjs
+COPY e2e/platform/release-index-package-stage.mjs /opt/kb-journey/e2e/platform/release-index-package-stage.mjs
 COPY tools/kb-create/package.json /opt/kb-journey/node_modules/kb-create/package.json
 COPY tools/kb-create/scripts/package-provenance.mjs /opt/kb-journey/node_modules/kb-create/scripts/package-provenance.mjs
 COPY tools/kb-create/scripts/platform-release-config.mjs /opt/kb-journey/node_modules/kb-create/scripts/platform-release-config.mjs

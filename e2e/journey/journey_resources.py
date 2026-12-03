@@ -112,6 +112,8 @@ RUNNER_IMAGE_RESOURCES = (
                         "/opt/kb-journey/e2e/platform/fixtures/static/logo.svg"),
     RunnerImageResource("e2e/platform/journey-update-packages.mjs",
                         "/opt/kb-journey/e2e/platform/journey-update-packages.mjs"),
+    RunnerImageResource("e2e/platform/release-index-package-stage.mjs",
+                        "/opt/kb-journey/e2e/platform/release-index-package-stage.mjs"),
     RunnerImageResource("tools/kb-create/package.json",
                         "/opt/kb-journey/node_modules/kb-create/package.json"),
     RunnerImageResource("tools/kb-create/scripts/package-provenance.mjs",
