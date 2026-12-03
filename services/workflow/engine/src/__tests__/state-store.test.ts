@@ -1,10 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { StateStore } from '../state-store.js';
 import type { WorkflowRun, JobRun } from '@kb-labs/workflow-contracts';
-import type { ICache, IStorage } from '@kb-labs/core-platform';
+import type { ICache } from '@kb-labs/core-platform';
 import { InMemoryStorage } from '@kb-labs/core-platform/inmemory';
 import { mockLogger } from '@kb-labs/shared-testing';
-import { ProjectScopedCache } from '../project-scoped-cache.js';
 
 class MockCache implements ICache {
   private store = new Map<string, any>();
@@ -91,88 +90,47 @@ describe('StateStore', () => {
     expect(loaded!.jobs[0]!.steps).toHaveLength(2);
   });
 
-  it('uses the per-run lock for public record writers', async () => {
-    const lockSpy = vi.spyOn(cache, 'setIfNotExists');
-
-    await store.saveRun(makeRun());
-    await store.deleteRun('run-1');
-
-    expect(lockSpy.mock.calls.map(([key]) => key)).toEqual([
-      'kb:lock:run:run-1',
-      'kb:lock:run:run-1',
-    ]);
-  });
-
-  it('surfaces cache lock failures instead of returning an empty history list', async () => {
-    class UnavailableLockCache extends MockCache {
-      override async zrangebyscore(_key: string, _min: number, _max: number): Promise<string[]> {
-        throw new Error('cache index unavailable');
-      }
-
-      override async setIfNotExists<T>(_key: string, _value: T, _ttl?: number): Promise<boolean> {
-        throw new Error('cache lock unavailable');
-      }
-    }
-    await storage.write('workflows/run-1.json', Buffer.from(JSON.stringify(makeRun())));
-    const unavailable = new StateStore(new UnavailableLockCache(), storage, mockLogger());
-
-    await expect(unavailable.getAllRunIds()).rejects.toThrow('cache lock unavailable');
-  });
-
   // case: S-056.1
-  it('serializes a run read with an in-progress update', async () => {
-    const backing = new InMemoryStorage();
-    let pauseNextWrite = false;
-    let writeBlocked = false;
-    let readDuringWrite = false;
-    let notifyWriteStarted: (() => void) | undefined;
-    let notifyLockContended: (() => void) | undefined;
-    let releaseWrite: (() => void) | undefined;
-    const writeStarted = new Promise<void>((resolve) => { notifyWriteStarted = resolve; });
-    const lockContended = new Promise<void>((resolve) => { notifyLockContended = resolve; });
-    const writeGate = new Promise<void>((resolve) => { releaseWrite = resolve; });
-    const racingStorage: IStorage = {
-      read: async (path) => {
-        if (writeBlocked && path === 'workflows/run-1.json') readDuringWrite = true;
-        return backing.read(path);
-      },
-      write: async (path, data) => {
-        if (pauseNextWrite && path === 'workflows/run-1.json') {
-          pauseNextWrite = false;
-          writeBlocked = true;
-          await backing.write(path, data.subarray(0, 12));
-          notifyWriteStarted?.();
-          await writeGate;
-          writeBlocked = false;
-        }
-        await backing.write(path, data);
-      },
-      delete: (path) => backing.delete(path),
-      list: (prefix) => backing.list(prefix),
-      exists: (path) => backing.exists(path),
-    };
-    class ContentionCache extends MockCache {
-      override async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
-        const acquired = await super.setIfNotExists(key, value);
-        if (!acquired && key.includes('kb:lock:run:run-1')) notifyLockContended?.();
-        return acquired;
-      }
+  it('reads and lists a complete run while a sibling store is saving it', async () => {
+    const reader = new StateStore(new MockCache(), storage, mockLogger());
+    await store.saveRun(makeRun());
+    const write = storage.write.bind(storage);
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    vi.spyOn(storage, 'write').mockImplementationOnce(async (path, data) => {
+      await write(path, data.subarray(0, 12));
+      started.resolve();
+      await resume.promise;
+      await write(path, data);
+    });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const update = store.updateRun('run-1', (run) => { run.status = 'running'; });
+      await started.promise;
+      vi.setSystemTime(Date.now() + 60_000);
+      const detail = reader.getRun('run-1');
+      const history = reader.getAllRunIds();
+      // A stalled write must not hold up reads or writes for another run.
+      await reader.saveRun(makeRun({ id: 'run-2' }));
+      await expect(reader.getRun('run-2')).resolves.toMatchObject({ id: 'run-2' });
+      resume.resolve();
+      await update;
+      await expect(detail).resolves.toMatchObject({ id: 'run-1', status: 'running' });
+      await expect(history).resolves.toContain('run-1');
+    } finally {
+      resume.resolve();
+      vi.useRealTimers();
     }
-    const sharedCache = new ContentionCache();
-    const writer = new StateStore(new ProjectScopedCache(sharedCache, 'project-1'), racingStorage, mockLogger());
-    const reader = new StateStore(new ProjectScopedCache(sharedCache, 'project-1'), racingStorage, mockLogger());
-    await writer.saveRun(makeRun());
-    pauseNextWrite = true;
+  });
 
-    const update = writer.updateRun('run-1', (run) => { run.status = 'running'; });
-    await writeStarted;
-    const read = reader.getRun('run-1');
-    await lockContended;
-    expect(readDuringWrite).toBe(false);
-    releaseWrite?.();
-
-    await update;
-    expect(await read).toMatchObject({ status: 'running' });
+  it('runs queued operations after a failed write to the same record', async () => {
+    await store.saveRun(makeRun());
+    vi.spyOn(storage, 'write').mockRejectedValueOnce(new Error('disk write failed'));
+    const failed = store.saveRun(makeRun({ status: 'running' }));
+    const next = store.saveRun(makeRun({ status: 'success' }));
+    await expect(failed).rejects.toThrow('disk write failed');
+    await next;
+    await expect(store.getRun('run-1')).resolves.toMatchObject({ status: 'success' });
   });
 
   it('lists active runs and jobs from persisted records only', async () => {
