@@ -280,6 +280,19 @@ class CandidateProvenanceSourceTests(unittest.TestCase):
                 with patch("installer_case_steps.open_http", return_value=response):
                     with self.assertRaisesRegex(RuntimeError, "candidate registry metadata"):
                         installer_case_steps._candidate_package_sources(index, "http://registry.test")
+
+    # case: PC-001.19
+    def test_candidate_provenance_source_rejects_downloaded_tarball_integrity_mismatch(self):
+        package = "@kb-labs/cli-commands"
+        version = "2.0.0"
+        body = b"registry tarball bytes do not match provenance"
+        expected = "sha512-" + base64.b64encode(hashlib.sha512(b"sealed tarball bytes").digest()).decode()
+        provenance = {(package, version): {"integrity": expected}}
+        with tempfile.TemporaryDirectory(prefix="journey-registry-integrity-") as temporary:
+            tarball = Path(temporary) / "commands.tgz"
+            tarball.write_bytes(body)
+            with self.assertRaisesRegex(RuntimeError, "tarball integrity disagrees"):
+                installer_case_steps._verify_candidate_package_tarball(tarball, (package, version), provenance)
 class InstalledHostStopJourneyTests(unittest.TestCase):
     def test_stop_case_invokes_installed_launcher_outside_path(self):
         with tempfile.TemporaryDirectory(prefix="journey-installed-stop-path-") as directory:
