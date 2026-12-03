@@ -57,6 +57,18 @@ class DockerCommandError(RuntimeError):
             self.detail,
         ) is not None
 
+    def is_exec_proc_ready_failure_for(self, container_id: str) -> bool:
+        return (
+            len(self.argv) >= 2
+            and self.argv[0] == "exec"
+            and self.argv[1] == container_id
+            and self.returncode == 128
+            and self.detail == (
+                "OCI runtime exec failed: exec failed: unable to start container process: "
+                "procReady not received"
+            )
+        )
+
 
 _STOP_REQUESTED = False
 _MONITOR_PROBE_TIMEOUT_SECONDS = 10.0
@@ -109,6 +121,32 @@ def _inspect_with_timeout(backend: DockerBackend, container_id: str, *, timeout:
     if callable(inspect_for_monitor):
         return inspect_for_monitor(container_id, timeout=timeout)
     return backend.inspect(container_id)
+
+
+def _metrics_with_proc_ready_retry(backend: DockerBackend, container_id: str, expected_id: str,
+                                   *, monitor: bool = False) -> dict:
+    metrics_for_monitor = getattr(backend, "metrics_for_monitor", None)
+    read_metrics = metrics_for_monitor if monitor and callable(metrics_for_monitor) else backend.metrics
+    try:
+        return read_metrics(container_id)
+    except DockerCommandError as error:
+        if (not error.is_exec_proc_ready_failure_for(container_id)
+                or expected_id != container_id
+                or re.fullmatch(r"[0-9a-fA-F]{64}", expected_id) is None):
+            raise
+
+    # runc can fail before an exec helper sends its ready handshake. Retry the
+    # metrics probe once only after confirming the exact target is still live.
+    inspected = _inspect_with_timeout(
+        backend, container_id, timeout=_MONITOR_RECONCILE_INSPECT_TIMEOUT_SECONDS
+    )
+    if inspected.get("Id") != expected_id or inspected.get("State", {}).get("Running") is not True:
+        raise RuntimeError(
+            f"Docker metrics exec for {container_id} failed before procReady; "
+            "target identity or running state could not be confirmed for retry"
+        )
+    time.sleep(0.1)
+    return read_metrics(container_id)
 
 
 def decode_engine_log_stream(data: bytes, container_id: str) -> dict[str, str]:
@@ -317,7 +355,7 @@ def collect_container_outcomes(backend: DockerBackend, container_ids: list[str],
         identity = inspected_id if isinstance(inspected_id, str) and inspected_id else container_id
         logs = backend.logs(identity)
         try:
-            metrics = backend.metrics(identity)
+            metrics = _metrics_with_proc_ready_retry(backend, identity, identity)
         except RuntimeError as error:
             # A container can stop after the initial inspect and before the
             # live cgroup probe runs. Preserve the last sampled metrics in the
@@ -442,8 +480,9 @@ def monitor_container(backend: DockerBackend, container_id: str, report_dir: str
         inspected_id = inspected.get("Id")
         identity = inspected_id if isinstance(inspected_id, str) and inspected_id else container_id
         try:
-            metrics_for_monitor = getattr(backend, "metrics_for_monitor", None)
-            metrics = metrics_for_monitor(identity) if callable(metrics_for_monitor) else backend.metrics(identity)
+            metrics = _metrics_with_proc_ready_retry(
+                backend, identity, identity, monitor=True
+            )
         except DockerCommandError as error:
             if not error.is_exec_teardown_race_for(identity):
                 raise
