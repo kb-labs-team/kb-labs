@@ -19,6 +19,7 @@
 
 import fs from "fs-extra";
 import { randomUUID } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import fg from "fast-glob";
 import {
@@ -88,22 +89,62 @@ export class FilesystemStorageAdapter implements IStorage {
     // Ensure directory exists
     await fs.ensureDir(path.dirname(absolutePath));
 
-    // Replace through a same-directory temporary file so readers never observe
-    // a truncated or partially written file.
-    const temporaryPath = path.join(path.dirname(absolutePath), `.kb-write-${process.pid}-${randomUUID()}.tmp`);
+    // Keep write-through behavior for symlinks, matching writeFile's semantics.
+    const targetInfo = await fs.lstat(absolutePath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (targetInfo?.isSymbolicLink()) {
+      await fs.writeFile(absolutePath, data);
+      return;
+    }
+
+    const existingInfo = await fs.stat(absolutePath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (existingInfo && (
+      process.platform === "win32"
+      || existingInfo.nlink > 1
+      || (typeof process.getuid === "function" && existingInfo.uid !== process.getuid())
+    )) {
+      // Replacing an inode would change Windows ACL inheritance, hard-link
+      // behavior, or ownership. Preserve those existing writeFile semantics.
+      await fs.writeFile(absolutePath, data);
+      return;
+    }
+
+    const temporaryDirectory = path.join(path.dirname(this.baseDir), `.kb-tmp-${randomUUID()}`);
+    const targetDirectory = path.dirname(absolutePath);
+    let stagingDirectory = temporaryDirectory;
+    let temporaryPath: string | undefined;
+    let temporaryDirectoryCreated = false;
     try {
       let existingMode: number | undefined;
-      try {
-        existingMode = (await fs.stat(absolutePath)).mode & 0o777;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      if (existingInfo) {
+        await fs.access(absolutePath, fsConstants.W_OK);
+        existingMode = existingInfo.mode & 0o777;
       }
-      await fs.writeFile(temporaryPath, data);
-      if (existingMode !== undefined) await fs.chmod(temporaryPath, existingMode);
+      try {
+        await fs.mkdir(stagingDirectory, { mode: 0o700 });
+        temporaryDirectoryCreated = true;
+      } catch {
+        stagingDirectory = targetDirectory;
+      }
+      if (stagingDirectory === temporaryDirectory
+          && (await fs.stat(stagingDirectory)).dev !== (await fs.stat(targetDirectory)).dev) {
+        stagingDirectory = targetDirectory;
+      }
+      temporaryPath = path.join(stagingDirectory, `.kb-write-${process.pid}-${randomUUID()}.tmp`);
+      await fs.writeFile(temporaryPath, data, { mode: 0o600, flag: "wx" });
+      const finalMode = existingMode ?? (0o666 & ~process.umask());
+      await fs.chmod(temporaryPath, finalMode);
       await fs.rename(temporaryPath, absolutePath);
     } catch (error) {
-      await fs.remove(temporaryPath).catch(() => undefined);
+      if (temporaryPath) await fs.remove(temporaryPath).catch(() => undefined);
       throw error;
+    } finally {
+      if (temporaryDirectoryCreated) await fs.rmdir(temporaryDirectory).catch(() => undefined);
     }
   }
 
