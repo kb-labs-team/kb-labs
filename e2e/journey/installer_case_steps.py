@@ -5,6 +5,7 @@ from kb_invocation import kb_command
 from journey_values import journey_value
 
 import json
+import jsonl
 import hashlib
 import base64
 import copy
@@ -24,7 +25,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Sequence
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from platform_update_steps import _json_command
 from installed_fixture import (
@@ -68,7 +69,37 @@ def parse_install_refusal(result: CompletedProcess[str]) -> dict | None:
     try:
         envelope = read_ux_cli_stream(result)
     except ValueError:
-        return None
+        # Installer releases can make the error itself the terminal JSONL record.
+        # The shared stream reader currently accepts only a successful terminal
+        # record, so validate that specific failure shape here.
+        try:
+            records = [row.value for row in jsonl.read_jsonl_text(result.stdout or "", skip_blank=True)]
+        except (TypeError, ValueError):
+            return None
+        if not records or result.returncode == 0:
+            return None
+        for record in records:
+            if not isinstance(record, dict):
+                return None
+            if record.get("ok") is False:
+                try:
+                    decode_ux_error_result({"ok": False, "error": record.get("error")})
+                except ValueError:
+                    return None
+            elif record.get("ok") is True:
+                try:
+                    decode_ux_success_result(record)
+                except ValueError:
+                    return None
+            else:
+                return None
+        terminal = records[-1]
+        stream = terminal.get("meta", {}).get("stream", {})
+        if (terminal.get("ok") is not False or not isinstance(stream, dict)
+                or stream.get("terminal") is not True
+                or stream.get("exitCode") != result.returncode):
+            return None
+        return decode_ux_error_result({"ok": False, "error": terminal.get("error")})
     return next((decode_ux_error_result(record) for record in envelope[:-1]
                  if record.get("ok") is False), None)
 
@@ -116,6 +147,40 @@ def _candidate_package_records(index: dict) -> list[dict]:
     return [record for record in records
             if isinstance(record, dict) and all(isinstance(record.get(field), str) and record[field]
                                                 for field in ("package", "version", "tarball", "sha256"))]
+
+
+def _candidate_package_sources(index: dict, registry: str) -> dict[tuple[str, str], str]:
+    """Resolve every sealed provenance package to its immutable registry tarball."""
+    sources = {}
+    for record in _candidate_package_records(index):
+        key = record["package"], record["version"]
+        sources.setdefault(key, record["tarball"])
+
+    for provenance in index.get("provenance", []):
+        package, version = provenance.get("package"), provenance.get("version")
+        if not isinstance(package, str) or not package or not isinstance(version, str) or not version:
+            raise RuntimeError("candidate provenance contains an incomplete package identity")
+        key = package, version
+        if key in sources:
+            continue
+        request = urllib.request.Request(
+            f"{registry.rstrip('/')}/{quote(package, safe='@')}",
+            headers={"Accept": "application/vnd.npm.install-v1+json"},
+        )
+        status, body, _ = open_http(urllib.request.urlopen, request, timeout=60, env=os.environ)
+        if status != 200:
+            raise RuntimeError(f"candidate registry metadata request returned HTTP {status} for {package}@{version}")
+        try:
+            metadata = json.loads(body)
+        except (TypeError, ValueError) as error:
+            raise RuntimeError(f"candidate registry metadata is invalid for {package}@{version}") from error
+        dist = metadata.get("versions", {}).get(version, {}).get("dist", {})
+        tarball = dist.get("tarball")
+        if (metadata.get("name") != package or not isinstance(tarball, str) or not tarball
+                or dist.get("integrity") != provenance.get("integrity")):
+            raise RuntimeError(f"candidate registry metadata does not match sealed provenance for {package}@{version}")
+        sources[key] = tarball
+    return sources
 
 
 def commit_marketplace_install_record(receipt: dict) -> dict | None:
@@ -242,6 +307,73 @@ def _serve_candidate_directory(directory: Path):
         server.server_close()
 
 
+def _candidate_content_version_command(producer: Path, package_set: Path, sealer: str,
+                                       index: dict) -> list[str]:
+    # The release index records its platform membership. Use those roots with
+    # the shared release helper, without depending on release config being
+    # copied into the runner image.
+    platform_members = sorted({member["package"]
+                               for platform in index.get("platforms", [])
+                               for member in platform.get("members", [])
+                               if isinstance(member.get("package"), str) and member["package"]})
+    if not platform_members:
+        raise RuntimeError("candidate provenance has no packages for content version calculation")
+    return ["node", str(producer), "--base-version", "1.0.0",
+            "--packages-dir", str(package_set), "--digest-tool", sealer,
+            "--platform-members", ",".join(platform_members)]
+
+
+def _write_candidate_artifact_manifests(index: dict, manifest_root: Path) -> None:
+    def manifest_requirements(config: list[dict]) -> list[dict]:
+        requirements = []
+        for requirement in config:
+            projected = dict(requirement)
+            # Release indexes serialize defaults as strings, while the shipped
+            # artifact manifest carries the default itself as raw JSON.
+            default = projected.get("default")
+            if isinstance(default, str):
+                try:
+                    projected["default"] = json.loads(default)
+                except ValueError as error:
+                    raise RuntimeError(
+                        f"candidate release index has invalid JSON default for {projected.get('id')}"
+                    ) from error
+            requirements.append(projected)
+        return requirements
+
+    artifacts = []
+    for platform in index.get("platforms", []):
+        artifacts.append(platform)
+        artifacts.extend(platform.get("members", []))
+    artifacts.extend(index.get("sdks", []))
+    artifacts.extend(index.get("plugins", []))
+    artifacts.extend(index.get("adapters", []))
+    manifests = {}
+    for artifact in artifacts:
+        package = artifact.get("package")
+        version = artifact.get("version")
+        artifact_id = artifact.get("id")
+        if not all(isinstance(value, str) and value for value in (package, version, artifact_id)):
+            raise RuntimeError("candidate release index contains an artifact without package identity")
+        manifest = {
+            "schema": "kb.create.artifact-manifest/v2",
+            "id": artifact_id,
+            "package": package,
+            "version": version,
+            "requirements": manifest_requirements(artifact.get("config", [])),
+        }
+        previous = manifests.get(package)
+        if previous is not None and previous != manifest:
+            raise RuntimeError(f"candidate release index has conflicting manifests for {package}")
+        manifests[package] = manifest
+
+    for package, manifest in manifests.items():
+        package_root = manifest_root / "node_modules" / Path(*PurePosixPath(package).parts)
+        package_root.mkdir(parents=True, exist_ok=True)
+        (package_root / "kb-create.manifest.json").write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
 @contextmanager
 def _candidate_origin(directory: Path):
     yield from _serve_candidate_directory(directory)
@@ -249,7 +381,7 @@ def _candidate_origin(directory: Path):
 
 def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
                                          sealer: str, install_receipt: dict,
-                                         origin_base: str) -> tuple[Path, str, str, str, Path]:
+                                         origin_base: str, registry: str) -> tuple[Path, str, str, str, str, Path]:
     index = json.loads(index_path.read_text(encoding="utf-8"))
     provenance = {(item["package"], item["version"]): item
                   for item in index.get("provenance", [])}
@@ -274,6 +406,7 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
     mutated = directory / "mutated-package.tgz"
     _mutate_candidate_dist(original, mutated, identity[0])
     expected_dist = provenance[identity]["distSha256"]
+    expected_integrity = provenance[identity]["integrity"]
     mutated_name = f"{identity[0].replace('/', '-')}-{identity[1]}-mutated.tgz"
     served_tarball = directory / mutated_name
     mutated.replace(served_tarball)
@@ -285,23 +418,21 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
 
     manifest_root = directory / "manifest-root"
     source_tarballs: dict[tuple[str, str], Path] = {}
-    for item in records:
-        key = item["package"], item["version"]
-        if key in source_tarballs:
-            continue
+    for key, source_url in _candidate_package_sources(index, registry).items():
         if key == identity:
             source_tarball = original
         else:
             source_tarball = directory / f"package-{len(source_tarballs)}.tgz"
             status, body, _ = open_http(urllib.request.urlopen,
-                                       urllib.request.Request(item["tarball"]),
+                                       urllib.request.Request(source_url),
                                        timeout=60, env=os.environ)
             if status != 200:
                 raise RuntimeError(f"candidate package request returned HTTP {status}")
             source_tarball.write_bytes(body)
         source_tarballs[key] = source_tarball
         package_tarball = served_tarball if key == identity else source_tarball
-        _extract_candidate_package(package_tarball, manifest_root, item["package"])
+        _extract_candidate_package(package_tarball, manifest_root, key[0])
+    _write_candidate_artifact_manifests(index, manifest_root)
 
     original_set = directory / "candidate-packages-original"
     repacked_set = directory / "candidate-packages-repacked"
@@ -322,9 +453,8 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
 
     producer = workspace_resource("e2e", "platform", "journey-update-packages.mjs")
     def candidate_version(package_set: Path) -> str:
-        result = evidence_run_command(["node", str(producer), "--base-version", "1.0.0",
-                                       "--packages-dir", str(package_set),
-                                       "--digest-tool", sealer], timeout=300)
+        result = evidence_run_command(_candidate_content_version_command(
+            producer, package_set, sealer, index), timeout=300)
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
             raise RuntimeError(f"candidate content version calculation failed: {detail}")
@@ -345,29 +475,45 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
         raise RuntimeError(f"could not seal the candidate-derived provenance mutation index: {detail}")
-    return mutated_index, identity[0], identity[1], expected_dist, served_tarball
+    return mutated_index, identity[0], identity[1], expected_dist, expected_integrity, served_tarball
 
 
 def assert_provenance_mismatch_refusal(result: CompletedProcess[str], *, install_root: Path,
-                                       package: str, expected_dist: str) -> None:
-    _, error = _diagnostic(result, "PC-001.19 tampered candidate install")
+                                       package: str, expected_dist: str,
+                                       expected_integrity: str | None = None) -> None:
+    error = parse_install_refusal(result)
+    if error is None:
+        raise RuntimeError("PC-001.19 tampered candidate install did not return a structured CLI failure")
     if error.get("code") != "KB_INSTALL_PROVENANCE_MISMATCH":
         raise RuntimeError("tampered candidate install did not return the catalogued provenance-mismatch code")
     details = error.get("details", {})
+    field = details.get("field") if isinstance(details, dict) else None
+    expected = (expected_dist if field == "digest" else expected_integrity
+                if field == "integrity" else None)
     actual_dist = details.get("actual") if isinstance(details, dict) else None
     package_path = f"node_modules/{package}"
     template_values = {
-        "package": package, "field": "digest", "expected": expected_dist,
+        "package": package, "field": field, "expected": expected,
         "actual": actual_dist, "packagePath": package_path, "digestVersion": "kb-dist-digest/v1",
     }
-    if (not isinstance(details, dict) or details.get("field") != "digest"
-            or details.get("expected") != expected_dist or details.get("package") != package
+    actual_matches_expected_type = (
+        isinstance(actual_dist, str) and actual_dist != expected
+        and (field == "digest" and len(actual_dist) == 64
+             or field == "integrity" and actual_dist.startswith("sha512-")
+             and isinstance(expected_integrity, str) and expected_integrity.startswith("sha512-"))
+    )
+    expected_hint = catalogued_error_hint("KB_INSTALL_PROVENANCE_MISMATCH", **template_values)
+    hint_is_catalogued = (error.get("hint") == expected_hint
+                          or isinstance(error.get("hint"), str)
+                          and error["hint"].startswith(expected_hint + " Retry: "))
+    if (field not in ("digest", "integrity") or expected is None
+            or details.get("expected") != expected or details.get("package") != package
             or details.get("packagePath") != package_path
             or details.get("digestVersion") != "kb-dist-digest/v1"
-            or not isinstance(actual_dist, str) or len(actual_dist) != 64 or actual_dist == expected_dist
+            or not actual_matches_expected_type
             or error.get("message") != catalogued_error_message("KB_INSTALL_PROVENANCE_MISMATCH").format_map(template_values)
-            or error.get("hint") != catalogued_error_hint("KB_INSTALL_PROVENANCE_MISMATCH", **template_values)):
-        raise RuntimeError("provenance refusal omitted its catalogued field, values, package path, or digest version")
+            or not hint_is_catalogued):
+        raise RuntimeError("provenance refusal omitted its catalogued integrity/digest field, values, package path, or digest version")
     current = install_root / layout_value("currentLink")
     versions = install_root / layout_value("versionRoots.path")
     if current.exists() or current.is_symlink():
@@ -395,6 +541,14 @@ def assert_immutable_publish_conflict(result: CompletedProcess[str], *, package:
         raise RuntimeError("publisher conflict omitted the registry and changed tarball digests")
 
 
+def _candidate_provenance_install_command(launcher: str, index: Path, install_root: Path) -> list[str]:
+    # Keep the sealed index's per-artifact tarball URLs authoritative so only
+    # the selected mutated package is served by the temporary candidate origin.
+    return [launcher, "install", "--json", "--index", str(index),
+            "--platform-root", str(install_root), "--service-profile", "default",
+            "--scenario", "commit"]
+
+
 def run_candidate_provenance_mismatch_step(*, launcher: str, candidate_index: Path,
                                            installed_root: Path, registry: str,
                                            run_command: CommandRunner) -> None:
@@ -405,16 +559,18 @@ def run_candidate_provenance_mismatch_step(*, launcher: str, candidate_index: Pa
     with tempfile.TemporaryDirectory(prefix="pc001-provenance-mismatch-") as temporary:
         directory = Path(temporary)
         with _candidate_origin(directory) as origin_base:
-            mutated_index, package, version, expected_dist, changed_tarball = _build_candidate_provenance_mutation(
+            mutated_index, package, version, expected_dist, expected_integrity, changed_tarball = _build_candidate_provenance_mutation(
                 index_path=candidate_index, directory=directory, sealer=sealer,
-                install_receipt=receipt, origin_base=origin_base)
+                install_receipt=receipt, origin_base=origin_base, registry=registry)
             disposable_root = directory / "install-root"
             disposable_root.mkdir()
-            result = run_command([launcher, "install", "--json", "--index", str(mutated_index),
-                                  "--platform-root", str(disposable_root), "--registry", registry,
-                                  "--service-profile", "default", "--scenario", "commit"])
+            install_environment = dict(os.environ)
+            install_environment["npm_config_registry"] = ""
+            result = run_command(_candidate_provenance_install_command(
+                launcher, mutated_index, disposable_root), env=install_environment)
             assert_provenance_mismatch_refusal(result, install_root=disposable_root,
-                                               package=package, expected_dist=expected_dist)
+                                               package=package, expected_dist=expected_dist,
+                                               expected_integrity=expected_integrity)
             publisher_dir = directory / "publisher-conflict"
             publisher_dir.mkdir()
             publisher_tarball = publisher_dir / changed_tarball.name

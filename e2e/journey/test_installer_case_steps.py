@@ -14,7 +14,7 @@ import re
 import shutil
 from copy import deepcopy
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from unittest.mock import patch
 
 import jsonl
@@ -51,6 +51,8 @@ from installer_case_steps import (assert_immutable_publish_conflict,
                                   assert_provenance_mismatch_refusal)
 from invocations import PtyCommandTimeout, decode_ux_error_result, read_kb_create_cli_result
 from journey_resources import active_platform_root, case_catalog_root
+from service_steps import Journey
+from installed_fixture import layout_value
 
 
 class RequestPlanConfigRoundTripTests(unittest.TestCase):
@@ -140,10 +142,144 @@ class RequestPlanConfigRoundTripTests(unittest.TestCase):
 
             self.assertTrue(observed["apply"])
             self.assertTrue(observed["update"])
-from service_steps import Journey
-from installed_fixture import layout_value
 
 
+class CandidateProvenanceSourceTests(unittest.TestCase):
+    # case: PC-001.19
+    def test_candidate_reseal_manifests_match_release_index_components(self):
+        fixture_path = Path(__file__).parents[2] / "e2e/platform/fixtures/release-index-v2.json"
+        index = json.loads(fixture_path.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(prefix="pc001-candidate-manifests-") as temporary:
+            manifest_root = Path(temporary)
+            installer_case_steps._write_candidate_artifact_manifests(index, manifest_root)
+
+            artifacts = [platform for platform in index["platforms"]]
+            artifacts.extend(member for platform in index["platforms"] for member in platform["members"])
+            artifacts.extend(index["sdks"] + index["plugins"] + index["adapters"])
+            self.assertEqual(len(list(manifest_root.rglob("kb-create.manifest.json"))),
+                             len({artifact["package"] for artifact in artifacts}))
+            for artifact in artifacts:
+                path = manifest_root / "node_modules" / Path(*artifact["package"].split("/")) / "kb-create.manifest.json"
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+                expected_requirements = json.loads(json.dumps(artifact.get("config", [])))
+                for requirement in expected_requirements:
+                    if isinstance(requirement.get("default"), str):
+                        requirement["default"] = json.loads(requirement["default"])
+                self.assertEqual(manifest, {
+                    "schema": "kb.create.artifact-manifest/v2",
+                    "id": artifact["id"],
+                    "package": artifact["package"],
+                    "version": artifact["version"],
+                    "requirements": expected_requirements,
+                })
+
+            platform_manifest = json.loads((manifest_root / "node_modules" / "@kb-labs" / "core-runtime" /
+                                            "kb-create.manifest.json").read_text(encoding="utf-8"))
+            adapter_default = next(requirement["default"]
+                                   for requirement in platform_manifest["requirements"]
+                                   if requirement["id"] == "platform.adapterOptions")
+            self.assertIsInstance(adapter_default, dict)
+            self.assertIsInstance(json.loads(next(requirement["default"]
+                                                  for requirement in index["platforms"][0]["config"]
+                                                  if requirement["id"] == "platform.adapterOptions")), dict)
+
+    # case: PC-001.19
+    def test_candidate_reseal_manifests_reject_invalid_json_default(self):
+        index = {"platforms": [{"id": "platform", "package": "@kb/platform", "version": "1.0.0",
+                                "config": [{"id": "platform.adapterOptions", "default": "{bad"}]}],
+                 "sdks": [], "plugins": [], "adapters": []}
+        with tempfile.TemporaryDirectory(prefix="pc001-candidate-invalid-default-") as temporary:
+            with self.assertRaisesRegex(RuntimeError, "invalid JSON default for platform.adapterOptions"):
+                installer_case_steps._write_candidate_artifact_manifests(index, Path(temporary))
+
+    # case: PC-001.19
+    def test_candidate_reseal_manifests_preserve_json_default_types(self):
+        expected = ["text", 3, True, None, {"enabled": True}, ["a", "b"]]
+        defaults = [json.dumps(value) for value in expected]
+        index = {"platforms": [{"id": "platform", "package": "@kb/platform", "version": "1.0.0",
+                                "config": [{"id": f"default.{position}", "default": value}
+                                           for position, value in enumerate(defaults)]}],
+                 "sdks": [], "plugins": [], "adapters": []}
+        with tempfile.TemporaryDirectory(prefix="pc001-candidate-default-types-") as temporary:
+            manifest_root = Path(temporary)
+            installer_case_steps._write_candidate_artifact_manifests(index, manifest_root)
+            manifest = json.loads((manifest_root / "node_modules" / "@kb" / "platform" /
+                                   "kb-create.manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual([requirement["default"] for requirement in manifest["requirements"]], expected)
+
+    # case: PC-001.19
+    def test_candidate_content_version_receives_release_index_platform_members(self):
+        fixture_path = Path(__file__).parents[2] / "e2e/platform/fixtures/release-index-v2.json"
+        index = json.loads(fixture_path.read_text(encoding="utf-8"))
+        members = sorted({member["package"] for platform in index["platforms"]
+                          for member in platform["members"]})
+
+        command = installer_case_steps._candidate_content_version_command(
+            Path("journey-update-packages.mjs"), Path("candidate-packages"),
+            "kb-create-release-index", index)
+
+        self.assertEqual(command[:2], ["node", "journey-update-packages.mjs"])
+        self.assertEqual(command[2:6], ["--base-version", "1.0.0", "--packages-dir", "candidate-packages"])
+        self.assertEqual(command[6:8], ["--digest-tool", "kb-create-release-index"])
+        self.assertEqual(command[8:], ["--platform-members", ",".join(members)])
+
+    # case: PC-001.19
+    def test_candidate_provenance_install_uses_per_artifact_tarball_urls(self):
+        command = installer_case_steps._candidate_provenance_install_command(
+            "kb-create", Path("mutated-index.json"), Path("install-root"))
+        self.assertIn("mutated-index.json", command)
+        self.assertIn("install-root", command)
+        self.assertNotIn("--registry", command)
+
+    # case: PC-001.19
+    def test_candidate_provenance_sources_include_unlisted_registry_packages(self):
+        fixture_path = Path(__file__).parents[2] / "e2e/platform/fixtures/release-index-v2.json"
+        index = json.loads(fixture_path.read_text(encoding="utf-8"))
+        record_keys = {(item["package"], item["version"])
+                       for item in installer_case_steps._candidate_package_records(index)}
+        missing = [item for item in index["provenance"]
+                   if (item["package"], item["version"]) not in record_keys]
+        self.assertIn(("@kb-labs/cli-commands", "2.120.1"),
+                      {(item["package"], item["version"]) for item in missing})
+        metadata_by_url = {
+            f"http://registry.test/{quote(item['package'], safe='@')}": {
+                "name": item["package"],
+                "versions": {item["version"]: {"dist": {
+                    "tarball": f"http://registry.test/tarballs/{position}.tgz",
+                    "integrity": item["integrity"],
+                }}},
+            }
+            for position, item in enumerate(missing)
+        }
+
+        def fake_open_http(_opener, request, **_kwargs):
+            self.assertIn(request.full_url, metadata_by_url)
+            return 200, json.dumps(metadata_by_url[request.full_url]).encode(), {}
+
+        with patch("installer_case_steps.open_http", side_effect=fake_open_http):
+            sources = installer_case_steps._candidate_package_sources(index, "http://registry.test")
+
+        self.assertEqual(sources[("@kb-labs/cli-commands", "2.120.1")],
+                         metadata_by_url["http://registry.test/@kb-labs%2Fcli-commands"]
+                         ["versions"]["2.120.1"]["dist"]["tarball"])
+        self.assertEqual(len(sources), len(index["provenance"]))
+
+    # case: PC-001.19
+    def test_candidate_provenance_source_rejects_registry_mismatch(self):
+        index = {"platforms": [], "sdks": [], "plugins": [], "adapters": [], "provenance": [{
+            "package": "@kb-labs/cli-commands", "version": "2.0.0", "integrity": "sha512-sealed",
+        }]}
+        responses = [
+            (200, json.dumps({"name": "@kb-labs/cli-commands", "versions": {"2.0.0": {"dist": {
+                "tarball": "http://registry.test/commands.tgz", "integrity": "sha512-other",
+            }}}}).encode(), {}),
+            (404, b"not found", {}),
+        ]
+        for response in responses:
+            with self.subTest(status=response[0]):
+                with patch("installer_case_steps.open_http", return_value=response):
+                    with self.assertRaisesRegex(RuntimeError, "candidate registry metadata"):
+                        installer_case_steps._candidate_package_sources(index, "http://registry.test")
 class InstalledHostStopJourneyTests(unittest.TestCase):
     def test_stop_case_invokes_installed_launcher_outside_path(self):
         with tempfile.TemporaryDirectory(prefix="journey-installed-stop-path-") as directory:
@@ -498,6 +634,43 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 assert_provenance_mismatch_refusal(
                     result, install_root=install_root, package=package,
                     expected_dist=expected)
+
+    # case: PC-001.19
+    def test_provenance_mismatch_assertion_accepts_catalogued_integrity_refusal(self):
+        expected = "sha512-expected"
+        actual = "sha512-actual"
+        with tempfile.TemporaryDirectory(prefix="journey-provenance-integrity-refusal-") as temporary:
+            install_root = Path(temporary) / "install"
+            install_root.mkdir()
+            package = "@kb-labs/sample"
+            package_path = f"node_modules/{package}"
+            values = {"package": package, "field": "integrity", "expected": expected,
+                      "actual": actual, "packagePath": package_path,
+                      "digestVersion": "kb-dist-digest/v1"}
+            result = subprocess.CompletedProcess(
+                ["kb-create", "install", "--json"], 1,
+                kb_create_stream({"ok": False, "error": {
+                    "code": "KB_INSTALL_PROVENANCE_MISMATCH",
+                    "message": installer_case_steps.catalogued_error_message(
+                        "KB_INSTALL_PROVENANCE_MISMATCH").format_map(values),
+                    "hint": installer_case_steps.catalogued_error_hint(
+                        "KB_INSTALL_PROVENANCE_MISMATCH", **values),
+                    "details": {**values},
+                }}, 1), "")
+
+            assert_provenance_mismatch_refusal(
+                result, install_root=install_root, package=package,
+                expected_dist="a" * 64, expected_integrity=expected)
+
+    # case: PC-001.19
+    def test_install_refusal_parser_accepts_error_as_terminal_jsonl_record(self):
+        error = {"code": "KB_INSTALL_PROVENANCE_MISMATCH", "message": "provenance differs"}
+        terminal = {"ok": False, "error": error,
+                    "meta": {"stream": {"exitCode": 1, "terminal": True}}}
+        result = subprocess.CompletedProcess(
+            ["kb-create", "install", "--json"], 1,
+            jsonl.encode_jsonl_records((terminal,)), "")
+        self.assertEqual(installer_case_steps.parse_install_refusal(result), error)
 
     def test_installed_candidate_provenance_compares_executed_package_digests(self):
         with tempfile.TemporaryDirectory(prefix="journey-installed-candidate-provenance-") as temporary:
