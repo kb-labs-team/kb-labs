@@ -1393,22 +1393,17 @@ describe('WorkflowEngine', () => {
   });
 
   describe('cleanupStaleRuns — reconciliation decides on the state read under the run lock', () => {
-    // Deterministic race: the finishing write is injected at the failure
-    // transition's run-lock acquisition, after reconciliation has read the
-    // abandoned job but before it writes the failure. No timing involved.
+    // Deterministic race: the finishing write is injected at the run lock's
+    // acquisition, i.e. exactly between the unlocked read that picked the job
+    // as abandoned and the locked write that fails it. No timing involved.
     class LockHookCache extends MockCache {
       beforeNextLock: (() => Promise<void>) | undefined;
-      runLocksBeforeHook = 2;
 
       override async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
         const hook = this.beforeNextLock;
         if (hook && key.includes('kb:lock:run:')) {
-          if (this.runLocksBeforeHook > 0) {
-            this.runLocksBeforeHook -= 1;
-          } else {
-            this.beforeNextLock = undefined;
-            await hook();
-          }
+          this.beforeNextLock = undefined;
+          await hook();
         }
         return super.setIfNotExists(key, value, ttl);
       }

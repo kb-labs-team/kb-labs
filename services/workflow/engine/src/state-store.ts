@@ -43,9 +43,14 @@ export interface ActiveWorkflowWork {
   jobs: string[];
 }
 
+// Within a workflow daemon, requests and workers share a storage adapter. Keep
+// each record's reads and writes ordered until the adapter actually finishes I/O.
+const recordQueues = new WeakMap<IStorage, Map<string, Promise<void>>>()
+
 export class StateStore {
   private readonly cache: ICache
   private readonly storage: IStorage
+  private readonly pendingRecords: Map<string, Promise<void>>
 
   constructor(
     cache: ICache,
@@ -54,16 +59,28 @@ export class StateStore {
   ) {
     this.cache = cache
     this.storage = storage
+    this.pendingRecords = recordQueues.get(storage) ?? new Map()
+    recordQueues.set(storage, this.pendingRecords)
+  }
+
+  private async accessRecord<T>(path: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.pendingRecords.get(path) ?? Promise.resolve()
+    const result = previous.then(operation)
+    // A failed operation rejects its caller, while subsequent operations still run.
+    const tail = result.then(() => undefined, () => undefined)
+    this.pendingRecords.set(path, tail)
+    try {
+      return await result
+    } finally {
+      if (this.pendingRecords.get(path) === tail) this.pendingRecords.delete(path)
+    }
   }
 
   async saveRun(run: WorkflowRun): Promise<void> {
-    await withLock(this.cache, `kb:lock:run:${run.id}`, () => this.writeRunRecord(run))
-  }
-
-  private async writeRunRecord(run: WorkflowRun): Promise<void> {
     const path = runRecordPath(run.id)
     this.logger.debug('Persisting workflow run', { runId: run.id, path })
-    await this.storage.write(path, Buffer.from(JSON.stringify(run), 'utf8'))
+    const data = Buffer.from(JSON.stringify(run), 'utf8')
+    await this.accessRecord(path, () => this.storage.write(path, data))
     try {
       await this.cache.zadd('workflow:runs:index', new Date(run.createdAt).getTime(), run.id)
     } catch (error) {
@@ -75,13 +92,8 @@ export class StateStore {
   }
 
   async getRun(runId: string): Promise<WorkflowRun | null> {
-    // WorkflowEngine supplies the same project-scoped cache to every reader
-    // and writer. Process-local caches require ADR-0043's one-process topology.
-    return withLock(this.cache, `kb:lock:run:${runId}`, () => this.readRunRecord(runId))
-  }
-
-  private async readRunRecord(runId: string): Promise<WorkflowRun | null> {
-    const payload = await this.storage.read(runRecordPath(runId))
+    const path = runRecordPath(runId)
+    const payload = await this.accessRecord(path, () => this.storage.read(path))
     if (!payload) {
       return null
     }
@@ -102,17 +114,16 @@ export class StateStore {
   }
 
   async deleteRun(runId: string): Promise<void> {
-    await withLock(this.cache, `kb:lock:run:${runId}`, async () => {
-      await this.storage.delete(runRecordPath(runId))
-      try {
-        await this.cache.zrem('workflow:runs:index', runId)
-      } catch (error) {
-        this.logger.warn('Failed to remove workflow run from cache index', {
-          runId,
-          error: error instanceof Error ? error.message : String(error),
-        })
-      }
-    })
+    const path = runRecordPath(runId)
+    await this.accessRecord(path, () => this.storage.delete(path))
+    try {
+      await this.cache.zrem('workflow:runs:index', runId)
+    } catch (error) {
+      this.logger.warn('Failed to remove workflow run from cache index', {
+        runId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
   }
 
   async getAllRunIds(): Promise<string[]> {
@@ -133,15 +144,32 @@ export class StateStore {
       return indexed
     }
 
-    const records = await Promise.all(ids.map(async (id) => {
-      const path = runRecordPath(id)
-      const run = await this.getRun(id)
-      if (!run) return null
-      if (typeof run.createdAt !== 'string') {
-        this.logger.error('Stored workflow run is missing history fields', undefined, { path })
-        return null
-      }
-      return { id, createdAt: run.createdAt }
+    const records = await Promise.all(paths.flatMap((path) => {
+      const match = /^workflows\/([^/]+)\.json$/.exec(path)
+      if (!match?.[1]) { return [] }
+      return [this.accessRecord(path, () => this.storage.read(path)).then((payload) => {
+        if (!payload) { return null }
+        try {
+          const run: unknown = JSON.parse(payload.toString('utf8'))
+          // The platform core runtime has a separate workflow engine and may
+          // use the shared `workflows/` prefix for its own run representation.
+          // Only records with the daemon engine's jobs array belong in this
+          // state store's history index.
+          if (run && typeof run === 'object' && !Array.isArray(run) && !('jobs' in run)) {
+            return null
+          }
+          if (!run || typeof run !== 'object' || Array.isArray(run)
+              || !('id' in run) || run.id !== match[1]
+              || !('createdAt' in run) || typeof run.createdAt !== 'string') {
+            this.logger.error('Stored workflow run is missing history fields', undefined, { path })
+            return null
+          }
+          return { id: match[1], createdAt: run.createdAt }
+        } catch (error) {
+          this.logger.error('Failed to parse stored workflow run', error instanceof Error ? error : undefined, { path })
+          return null
+        }
+      })]
     }))
     const sorted = records
       .filter((record): record is { id: string; createdAt: string } => record !== null)
@@ -231,7 +259,7 @@ export class StateStore {
     terminalTransitionOwner: boolean,
   ): Promise<WorkflowRun | null> {
     return withLock(this.cache, `kb:lock:run:${runId}`, async () => {
-      const run = await this.readRunRecord(runId)
+      const run = await this.getRun(runId)
       if (!run) {
         return null
       }
@@ -243,7 +271,7 @@ export class StateStore {
       if (!terminalTransitionOwner && run.status !== next.status && isTerminal(next.status, 'run')) {
         throw new Error(`Workflow run status "${next.status}" can only be written by the terminal transition owner`)
       }
-      await this.writeRunRecord(next)
+      await this.saveRun(next)
       return next
     })
   }

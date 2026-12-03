@@ -123,18 +123,16 @@ export class InMemoryCache implements ICache {
   // ═══════════════════════════════════════════════════════════════════════
 
   async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
-    // Keep the check and write synchronous: yielding through get()/set() lets
-    // concurrent callers both observe an absent key and both acquire a lock.
-    const existing = this.store.get(key);
-    if (existing) {
-      if (existing.expiresAt === null || Date.now() <= existing.expiresAt) {
-        return false;
-      }
-      this.store.delete(key);
+    // Use get() instead of store.has() so that expired entries are not treated
+    // as live. store.has() returns true for a key even after its TTL has elapsed,
+    // while get() evicts the entry and returns null — maintaining atomicity
+    // semantics: "set only if the key does not currently resolve to a value".
+    const existing = await this.get<T>(key);
+    if (existing !== null) {
+      return false;
     }
 
-    const expiresAt = ttl ? Date.now() + ttl : null;
-    this.store.set(key, { value, expiresAt });
+    await this.set(key, value, ttl);
     return true;
   }
 

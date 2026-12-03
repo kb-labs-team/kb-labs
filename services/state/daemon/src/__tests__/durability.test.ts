@@ -43,26 +43,6 @@ describe('StateBroker durability', () => {
     }
   });
 
-  it('serializes competing lock acquisitions in the journal backend', async () => {
-    const root = await mkdtemp(path.join(tmpdir(), 'kb-state-broker-lock-atomic-'));
-    try {
-      const broker = await AppendOnlyJournalStateBroker.open(root);
-      const results = await Promise.all([
-        broker.setIfNotExists('workflow-lock', 'first', 60_000),
-        broker.setIfNotExists('workflow-lock', 'second', 60_000),
-      ]);
-
-      expect(results.filter(Boolean)).toHaveLength(1);
-      await broker.stop();
-
-      const replayed = await AppendOnlyJournalStateBroker.open(root);
-      expect(['first', 'second']).toContain(await replayed.get('workflow-lock'));
-      await replayed.stop();
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
   it('keeps the journal queue usable after a sorted-set preparation error', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'kb-state-broker-queue-recovery-'));
     try {

@@ -95,30 +95,32 @@ describe('StateStore', () => {
     const reader = new StateStore(new MockCache(), storage, mockLogger());
     await store.saveRun(makeRun());
     const write = storage.write.bind(storage);
-    const started = Promise.withResolvers<void>();
-    const resume = Promise.withResolvers<void>();
+    let notifyStarted!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { notifyStarted = resolve; });
+    const resume = new Promise<void>((resolve) => { release = resolve; });
     vi.spyOn(storage, 'write').mockImplementationOnce(async (path, data) => {
       await write(path, data.subarray(0, 12));
-      started.resolve();
-      await resume.promise;
+      notifyStarted();
+      await resume;
       await write(path, data);
     });
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       const update = store.updateRun('run-1', (run) => { run.status = 'running'; });
-      await started.promise;
+      await started;
       vi.setSystemTime(Date.now() + 60_000);
       const detail = reader.getRun('run-1');
       const history = reader.getAllRunIds();
       // A stalled write must not hold up reads or writes for another run.
       await reader.saveRun(makeRun({ id: 'run-2' }));
       await expect(reader.getRun('run-2')).resolves.toMatchObject({ id: 'run-2' });
-      resume.resolve();
+      release();
       await update;
       await expect(detail).resolves.toMatchObject({ id: 'run-1', status: 'running' });
       await expect(history).resolves.toContain('run-1');
     } finally {
-      resume.resolve();
+      release();
       vi.useRealTimers();
     }
   });
