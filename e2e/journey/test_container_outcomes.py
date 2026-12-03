@@ -90,26 +90,28 @@ class ContainerOutcomeTests(unittest.TestCase):
         ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
 
     def test_stopped_container_rc128_requires_exact_exec_error_and_target(self):
-        detail = "OCI runtime exec failed: exec failed: cannot exec in a stopped container"
-        self.assertTrue(DockerCommandError(
-            ("exec", FULL_CONTAINER_ID, "sh"), 128, detail,
-        ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
-        for argv, error_detail in (
-            (("exec", "another-id", "sh"), detail),
-            (("exec", FULL_CONTAINER_ID, "sh"), detail + "."),
-            (("exec", FULL_CONTAINER_ID, "sh"), "exit 128"),
-            (("run", FULL_CONTAINER_ID, "sh"), detail),
+        for detail in (
+            "OCI runtime exec failed: exec failed: cannot exec in a stopped container",
+            "cannot exec in a stopped state",
         ):
-            with self.subTest(argv=argv, detail=error_detail):
-                self.assertFalse(DockerCommandError(argv, 128, error_detail)
-                                 .is_exec_teardown_race_for(FULL_CONTAINER_ID))
+            with self.subTest(detail=detail):
+                self.assertTrue(DockerCommandError(
+                    ("exec", FULL_CONTAINER_ID, "sh"), 128, detail,
+                ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
+                for argv, error_detail in (
+                    (("exec", "another-id", "sh"), detail),
+                    (("exec", FULL_CONTAINER_ID, "sh"), detail + "."),
+                    (("exec", FULL_CONTAINER_ID, "sh"), "exit 128"),
+                    (("run", FULL_CONTAINER_ID, "sh"), detail),
+                ):
+                    self.assertFalse(DockerCommandError(argv, 128, error_detail)
+                                     .is_exec_teardown_race_for(FULL_CONTAINER_ID))
 
     def test_stopped_container_rc128_is_reconciled_by_both_monitor_paths(self):
-        detail = "OCI runtime exec failed: exec failed: cannot exec in a stopped container"
-
         class Backend:
-            def __init__(self, confirmation):
+            def __init__(self, confirmation, detail):
                 self.states = iter((True, confirmation))
+                self.detail = detail
 
             def inspect(self, _container_id):
                 return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
@@ -126,24 +128,30 @@ class ContainerOutcomeTests(unittest.TestCase):
                 return []
 
             def metrics(self, container_id):
-                raise DockerCommandError(("exec", container_id, "sh"), 128, detail)
+                raise DockerCommandError(("exec", container_id, "sh"), 128, self.detail)
 
             def metrics_for_monitor(self, container_id):
                 return self.metrics(container_id)
 
-        with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
-            captured = collect_container_outcomes(Backend(False), [FULL_CONTAINER_ID],
-                                                  directory, since="now")
-        self.assertFalse(captured[0]["state"]["Running"])
+        for detail in (
+            "OCI runtime exec failed: exec failed: cannot exec in a stopped container",
+            "cannot exec in a stopped state",
+        ):
+            with self.subTest(detail=detail):
+                with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
+                    captured = collect_container_outcomes(
+                        Backend(False, detail), [FULL_CONTAINER_ID], directory, since="now"
+                    )
+                self.assertFalse(captured[0]["state"]["Running"])
 
-        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
-            monitor_container(Backend(False), "runner", directory)
+                with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+                    monitor_container(Backend(False, detail), "runner", directory)
 
-        for confirmation, expected in ((True, "container remained running"),
-                                       (None, "did not return a boolean")):
-            with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
-                with self.assertRaisesRegex(RuntimeError, expected):
-                    monitor_container(Backend(confirmation), "runner", directory)
+                for confirmation, expected in ((True, "container remained running"),
+                                               (None, "did not return a boolean")):
+                    with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+                        with self.assertRaisesRegex(RuntimeError, expected):
+                            monitor_container(Backend(confirmation, detail), "runner", directory)
 
     def test_monitor_reconciles_daemon_not_running_race_but_stays_fail_closed(self):
         detail = f"Error response from daemon: container {FULL_CONTAINER_ID} is not running"
