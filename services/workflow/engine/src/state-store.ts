@@ -72,7 +72,9 @@ export class StateStore {
     try {
       return await result
     } finally {
-      if (this.pendingRecords.get(path) === tail) this.pendingRecords.delete(path)
+      if (this.pendingRecords.get(path) === tail) {
+        this.pendingRecords.delete(path)
+      }
     }
   }
 
