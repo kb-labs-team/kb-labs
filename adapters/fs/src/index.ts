@@ -18,7 +18,6 @@
  */
 
 import fs from "fs-extra";
-import { randomUUID } from "node:crypto";
 import path from "node:path";
 import fg from "fast-glob";
 import {
@@ -88,23 +87,7 @@ export class FilesystemStorageAdapter implements IStorage {
     // Ensure directory exists
     await fs.ensureDir(path.dirname(absolutePath));
 
-    // Replace through a same-directory temporary file so readers never observe
-    // a truncated or partially written file.
-    const temporaryPath = path.join(path.dirname(absolutePath), `.kb-write-${process.pid}-${randomUUID()}.tmp`);
-    try {
-      let existingMode: number | undefined;
-      try {
-        existingMode = (await fs.stat(absolutePath)).mode & 0o777;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
-      await fs.writeFile(temporaryPath, data);
-      if (existingMode !== undefined) await fs.chmod(temporaryPath, existingMode);
-      await fs.rename(temporaryPath, absolutePath);
-    } catch (error) {
-      await fs.remove(temporaryPath).catch(() => undefined);
-      throw error;
-    }
+    await fs.writeFile(absolutePath, data);
   }
 
   async delete(filepath: string): Promise<void> {

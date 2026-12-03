@@ -50,6 +50,16 @@ describe('InMemoryStateBroker', () => {
       expect(await broker.zrangebyscore('queue', 0, 10)).toEqual(['first', 'third', 'fourth']);
     });
 
+    it('sets only one value when concurrent callers acquire a key', async () => {
+      const results = await Promise.all([
+        broker.setIfNotExists('lock', 'first', 60_000),
+        broker.setIfNotExists('lock', 'second', 60_000),
+      ]);
+
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect(['first', 'second']).toContain(await broker.get('lock'));
+    });
+
     it('keeps delete and clear ordered after a sorted-set mutation starts', async () => {
       const deleteWrite = broker.zadd('delete-queue', 1, 'new');
       await Promise.resolve();

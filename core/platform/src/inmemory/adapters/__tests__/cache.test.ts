@@ -147,6 +147,16 @@ describe('InMemoryCache', () => {
       expect(await cache.get('k')).toBe('a');
     });
 
+    it('allows only one concurrent caller to set an absent key', async () => {
+      const results = await Promise.all([
+        cache.setIfNotExists('concurrent', 'a'),
+        cache.setIfNotExists('concurrent', 'b'),
+      ]);
+
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect(['a', 'b']).toContain(await cache.get('concurrent'));
+    });
+
     it('treats expired entries as absent (TTL liveness)', async () => {
       vi.useFakeTimers();
       try {

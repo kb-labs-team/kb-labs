@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { StateStore } from '../state-store.js';
 import type { WorkflowRun, JobRun } from '@kb-labs/workflow-contracts';
-import type { ICache } from '@kb-labs/core-platform';
+import type { ICache, IStorage } from '@kb-labs/core-platform';
 import { InMemoryStorage } from '@kb-labs/core-platform/inmemory';
 import { mockLogger } from '@kb-labs/shared-testing';
+import { ProjectScopedCache } from '../project-scoped-cache.js';
 
 class MockCache implements ICache {
   private store = new Map<string, any>();
@@ -88,6 +89,74 @@ describe('StateStore', () => {
     expect(loaded!.name).toBe('test-workflow');
     expect(loaded!.jobs).toHaveLength(1);
     expect(loaded!.jobs[0]!.steps).toHaveLength(2);
+  });
+
+  it('uses the per-run lock for public record writers', async () => {
+    const lockSpy = vi.spyOn(cache, 'setIfNotExists');
+
+    await store.saveRun(makeRun());
+    await store.deleteRun('run-1');
+
+    expect(lockSpy.mock.calls.map(([key]) => key)).toEqual([
+      'kb:lock:run:run-1',
+      'kb:lock:run:run-1',
+    ]);
+  });
+
+  // case: S-056.1
+  it('serializes a run read with an in-progress update', async () => {
+    const backing = new InMemoryStorage();
+    let pauseNextWrite = false;
+    let writeBlocked = false;
+    let readDuringWrite = false;
+    let notifyWriteStarted: (() => void) | undefined;
+    let notifyLockContended: (() => void) | undefined;
+    let releaseWrite: (() => void) | undefined;
+    const writeStarted = new Promise<void>((resolve) => { notifyWriteStarted = resolve; });
+    const lockContended = new Promise<void>((resolve) => { notifyLockContended = resolve; });
+    const writeGate = new Promise<void>((resolve) => { releaseWrite = resolve; });
+    const racingStorage: IStorage = {
+      read: async (path) => {
+        if (writeBlocked && path === 'workflows/run-1.json') readDuringWrite = true;
+        return backing.read(path);
+      },
+      write: async (path, data) => {
+        if (pauseNextWrite && path === 'workflows/run-1.json') {
+          pauseNextWrite = false;
+          writeBlocked = true;
+          await backing.write(path, data.subarray(0, 12));
+          notifyWriteStarted?.();
+          await writeGate;
+          writeBlocked = false;
+        }
+        await backing.write(path, data);
+      },
+      delete: (path) => backing.delete(path),
+      list: (prefix) => backing.list(prefix),
+      exists: (path) => backing.exists(path),
+    };
+    class ContentionCache extends MockCache {
+      override async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
+        const acquired = await super.setIfNotExists(key, value);
+        if (!acquired && key.includes('kb:lock:run:run-1')) notifyLockContended?.();
+        return acquired;
+      }
+    }
+    const sharedCache = new ContentionCache();
+    const writer = new StateStore(new ProjectScopedCache(sharedCache, 'project-1'), racingStorage, mockLogger());
+    const reader = new StateStore(new ProjectScopedCache(sharedCache, 'project-1'), racingStorage, mockLogger());
+    await writer.saveRun(makeRun());
+    pauseNextWrite = true;
+
+    const update = writer.updateRun('run-1', (run) => { run.status = 'running'; });
+    await writeStarted;
+    const read = reader.getRun('run-1');
+    await lockContended;
+    expect(readDuringWrite).toBe(false);
+    releaseWrite?.();
+
+    await update;
+    expect(await read).toMatchObject({ status: 'running' });
   });
 
   it('lists active runs and jobs from persisted records only', async () => {

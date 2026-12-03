@@ -118,13 +118,15 @@ export class MemoryCache implements ICache {
   // ═══════════════════════════════════════════════════════════════════════
 
   async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
-    // Check if key already exists
-    if (this.store.has(key)) {
-      return false;
+    const existing = this.store.get(key);
+    if (existing) {
+      if (existing.expiresAt === null || Date.now() <= existing.expiresAt) {
+        return false;
+      }
+      this.store.delete(key);
     }
 
-    // Key doesn't exist, set it
-    await this.set(key, value, ttl);
+    this.store.set(key, { value, expiresAt: ttl ? Date.now() + ttl : null });
     return true;
   }
 

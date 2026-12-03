@@ -18,6 +18,7 @@ A project user can inspect a completed workflow and its logs after the host and 
 
 - [ ] A registered project using the platform's default or another persistent storage adapter.
 - [ ] `kb-create` is installed for the journey environment.
+- [ ] The project's workflow daemon uses the supported one-process-per-project topology (ADR-0043) or a cache adapter with shared atomic `setIfNotExists` across all daemon instances.
 
 ## Steps
 

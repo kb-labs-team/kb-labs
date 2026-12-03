@@ -3,8 +3,7 @@
  * Unit tests for FilesystemStorageAdapter
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import fs from "fs-extra";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -77,34 +76,6 @@ describe("FilesystemStorageAdapter", () => {
       const result = await storage.read("docs/nested/file.txt");
 
       expect(result).toEqual(content);
-    });
-
-    // case: S-056.1
-    it("keeps the previous file visible until a replacement is complete", async () => {
-      await storage.write("workflows/run-1.json", Buffer.from('{"status":"queued"}'));
-      let notifyRenameStarted: (() => void) | undefined;
-      let releaseRename: (() => void) | undefined;
-      const renameStarted = new Promise<void>((resolve) => { notifyRenameStarted = resolve; });
-      const renameGate = new Promise<void>((resolve) => { releaseRename = resolve; });
-      const originalRename = fs.rename.bind(fs);
-      const renameSpy = vi.spyOn(fs, "rename").mockImplementation(async (source, destination) => {
-        notifyRenameStarted?.();
-        await renameGate;
-        return originalRename(source, destination);
-      });
-
-      try {
-        const replacing = storage.write("workflows/run-1.json", Buffer.from('{"status":"success"}'));
-        await renameStarted;
-        expect((await storage.read("workflows/run-1.json"))?.toString()).toBe('{"status":"queued"}');
-        expect(await storage.list("workflows/")).toEqual(["workflows/run-1.json"]);
-        releaseRename?.();
-        await replacing;
-        expect((await storage.read("workflows/run-1.json"))?.toString()).toBe('{"status":"success"}');
-      } finally {
-        releaseRename?.();
-        renameSpy.mockRestore();
-      }
     });
 
     it("should check if file exists", async () => {
