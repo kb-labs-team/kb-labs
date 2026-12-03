@@ -71,10 +71,6 @@ export class StateStore {
   }
 
   async getRun(runId: string): Promise<WorkflowRun | null> {
-    return withLock(this.cache, `kb:lock:run:${runId}`, () => this.readRunRecord(runId))
-  }
-
-  private async readRunRecord(runId: string): Promise<WorkflowRun | null> {
     const payload = await this.storage.read(runRecordPath(runId))
     if (!payload) {
       return null
@@ -240,7 +236,7 @@ export class StateStore {
     terminalTransitionOwner: boolean,
   ): Promise<WorkflowRun | null> {
     return withLock(this.cache, `kb:lock:run:${runId}`, async () => {
-      const run = await this.readRunRecord(runId)
+      const run = await this.getRun(runId)
       if (!run) {
         return null
       }

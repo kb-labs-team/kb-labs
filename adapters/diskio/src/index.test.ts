@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { access, mkdtemp, rm, symlink } from "node:fs/promises";
+import { access, chmod, mkdtemp, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AdapterConfigError } from "@kb-labs/sdk";
@@ -26,6 +26,18 @@ describe("disk storage", () => {
     expect(await store.list("a/")).toEqual(["a/b/blob.bin"]);
     expect((await store.stat("a/b/blob.bin"))?.size).toBe(payload.length);
     expect((await store.stat("a/b/blob.bin"))?.contentType).toBe("application/octet-stream");
+  });
+
+  it("replaces existing files without changing their permissions or exposing temporary files", async () => {
+    const store = createAdapter({ baseDir: root });
+    await store.write("workflows/run.json", Buffer.from('{"status":"queued"}'));
+    await chmod(join(root, "workflows/run.json"), 0o640);
+
+    await store.write("workflows/run.json", Buffer.from('{"status":"success"}'));
+
+    expect(await store.read("workflows/run.json")).toEqual(Buffer.from('{"status":"success"}'));
+    expect((await stat(join(root, "workflows/run.json"))).mode & 0o777).toBe(0o640);
+    expect(await store.list("workflows/")).toEqual(["workflows/run.json"]);
   });
 
   it("roots the platform storage option in the platform data directory", async () => {

@@ -1,5 +1,6 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { access, copyFile, mkdir, readFile, readdir, rename, stat as statFile, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, chmod, copyFile, mkdir, readFile, readdir, rename, stat as statFile, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { AdapterConfigError } from "@kb-labs/sdk";
@@ -79,6 +80,7 @@ export class DiskStorageAdapter implements IStorage {
     }
 
     for (const entry of entries) {
+      if (entry.name.startsWith(".kb-write-")) continue;
       const fullPath = join(directory, entry.name);
       if (entry.isDirectory()) {
         yield* this.filesUnder(fullPath);
@@ -111,7 +113,25 @@ export class DiskStorageAdapter implements IStorage {
   async write(filePath: string, data: Buffer): Promise<void> {
     const target = this.insideRoot(filePath);
     await this.makeParent(target);
-    await writeFile(target, data);
+    const temporary = join(dirname(target), `.kb-write-${process.pid}-${randomUUID()}.tmp`);
+    try {
+      let existingMode: number | undefined;
+      try {
+        existingMode = (await statFile(target)).mode & 0o777;
+      } catch (error) {
+        if (!isMissing(error)) throw error;
+      }
+      await writeFile(temporary, data);
+      if (existingMode !== undefined) await chmod(temporary, existingMode);
+      await rename(temporary, target);
+    } catch (error) {
+      try {
+        await unlink(temporary);
+      } catch {
+        // Keep the write/rename error as the operation's failure.
+      }
+      throw error;
+    }
   }
 
   async delete(filePath: string): Promise<void> {
