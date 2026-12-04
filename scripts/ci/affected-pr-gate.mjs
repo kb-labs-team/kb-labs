@@ -16,7 +16,7 @@ export function evaluateAffectedPrGate(input) {
     throw new Error(`tested base SHA mismatch: expected ${expectedBaseSha || '(missing)'}, verified base ${actualBaseSha || '(missing)'}`);
   }
 
-  const required = ['preflight', 'buildTools', 'lint', 'internalTests', 'plan'];
+  const required = ['preflight', 'buildTools', 'internalTests', 'plan'];
   for (const name of required) {
     if (input.results?.[name] !== 'success') {
       throw new Error(`required result ${name} is ${input.results?.[name] || 'missing'}, expected success`);
@@ -24,6 +24,10 @@ export function evaluateAffectedPrGate(input) {
   }
   if (typeof input.fullExecution !== 'boolean') throw new Error('fullExecution is missing or malformed');
   if (input.fullCi && !input.fullExecution) throw new Error('full-ci requires the full affected build and test gate');
+  const expectedLintResult = input.fullExecution ? 'skipped' : 'success';
+  if (input.results?.lint !== expectedLintResult) {
+    throw new Error(`fast affected lint result is ${input.results?.lint || 'missing'}, expected ${expectedLintResult}`);
+  }
   for (const name of ['build', 'checks', 'tests']) {
     const expected = input.fullExecution ? 'success' : 'skipped';
     if (input.results?.[name] !== expected) {
@@ -63,8 +67,8 @@ export function evaluateAffectedPrGate(input) {
   if (input.fullCi) requireSelectedResult('launcher E2E', results.launcherE2e, launcherSelected);
 
   const scope = input.fullExecution
-    ? `Full affected checks (build, lint, type-check, unit/CLI)${input.fullCi ? ', plus selected E2E/release checks' : '; selected E2E/release checks remain deferred'}`
-    : 'Fast PR checks (affected lint, dependency policy, Go control-plane tests, selector and SHA); affected build/type-check/unit/CLI and selected E2E/release checks are deferred';
+    ? `Full affected checks (build, complete lint, type-check, unit/CLI)${input.fullCi ? ', plus selected E2E/release checks' : '; selected E2E/release checks remain deferred'}`
+    : 'Fast PR checks (affected lint except exported-parameter rule pending cross-package declarations, dependency policy, Go control-plane tests, selector and SHA); full lint, affected build/type-check/unit/CLI and selected E2E/release checks are deferred';
   return [
     `Tested merge SHA: ${actualSha}`,
     `Tested base SHA: ${actualBaseSha}`,

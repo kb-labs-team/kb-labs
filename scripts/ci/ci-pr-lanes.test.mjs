@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -274,12 +275,43 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
   assert.equal(ci.jobs.coverage.name, 'Quality / TypeScript coverage');
   assert.equal(security.jobs['audit-npm'].name, 'Dependency audit');
   assert.deepEqual(ci.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check', 'test', 'test:cli']);
-  assert.deepEqual(ciPr.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['type-check']);
+  assert.deepEqual(ciPr.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check']);
   const fastLint = ciPr.jobs['affected-lint'];
   assert.deepEqual(fastLint.needs, ['build-tools', 'e2e-test-plan']);
+  assert.match(fastLint.if, /pull_request/);
+  assert.match(fastLint.if, /full-ci/);
   assert.ok(!fastLint.needs.includes('build'), 'affected lint must run before and without the TypeScript build');
-  assert.match(fastLint.steps.find(step => /Run affected lint/.test(step.name)).run, /run lint --affected --diff-only/);
-  assert.doesNotMatch(fastLint.steps.find(step => /Run affected lint/.test(step.name)).run, /--no-cache/);
+  const fastLintStep = fastLint.steps.find(step => /Run affected lint/.test(step.name));
+  assert.match(fastLintStep.run, /run lint --affected --diff-only/);
+  assert.doesNotMatch(fastLintStep.run, /--no-cache/);
+  assert.deepEqual(fastLintStep.env, { KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES: '1' });
+  assert.equal(ciPr.jobs.checks.needs, 'build', 'full lint runs after the workspace build has produced dependency declarations');
+  const fullLintStep = ciPr.jobs.checks.steps.find(step => /Run \$\{\{ matrix.task \}\} on affected packages/.test(step.name));
+  assert.equal(fullLintStep.env, undefined, 'full lint does not disable the exported-parameter rule');
+
+  const configUrl = new URL('../../infra/devkit/eslint/node.js', import.meta.url).href;
+  const inspectRule = (fast) => {
+    const env = { ...process.env };
+    if (fast) env.KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES = '1';
+    else delete env.KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES;
+    const source = `
+      const { default: config } = await import(${JSON.stringify(configUrl)});
+      const rules = Object.assign({}, ...config.map((entry) => entry.rules ?? {}));
+      process.stdout.write(JSON.stringify(rules));
+    `;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], { cwd: root, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const fullRules = inspectRule(false);
+  const fastRules = inspectRule(true);
+  assert.equal(fullRules['kb-labs/no-unused-exported-parameters'], 'error', 'the full lint profile keeps the custom rule enabled');
+  assert.equal(fastRules['kb-labs/no-unused-exported-parameters'], 'off', 'the fast no-dist profile disables the unresolved-contract rule');
+  assert.deepEqual(
+    { ...fullRules, 'kb-labs/no-unused-exported-parameters': 'off' },
+    fastRules,
+    'the fast profile changes no other ESLint rule',
+  );
 
   assert.equal(ci.name, 'CI');
   assert.equal(ciPr.name, 'CI (PR)');

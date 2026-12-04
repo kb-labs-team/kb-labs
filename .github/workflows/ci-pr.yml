@@ -313,6 +313,7 @@ jobs:
   affected-lint:
     name: Quality / Lint (affected)
     runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [build-tools, e2e-test-plan]
     permissions:
       contents: read
@@ -345,6 +346,8 @@ jobs:
           cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
       - run: pnpm install --frozen-lockfile
       - name: Run affected lint without building packages
+        env:
+          KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES: '1'
         run: ./tools/kb-devkit/kb-devkit run lint --affected --diff-only
 
   checks:
@@ -358,6 +361,8 @@ jobs:
       fail-fast: true
       matrix:
         include:
+          - task: lint
+            label: Quality / Lint (affected)
           - task: type-check
             label: Quality / Type checking (affected)
     steps:
