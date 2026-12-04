@@ -114,7 +114,7 @@ test('candidate PR label runs full verification for the exact head without secre
   const candidate = pr.jobs['candidate-verification'];
   assert.deepEqual(pr.on.pull_request.types, ['opened', 'synchronize', 'reopened', 'labeled', 'unlabeled']);
   assert.equal(pr.concurrency['cancel-in-progress'], true);
-  assert.equal(pr.concurrency.group, 'ci-pr-${{ github.event.pull_request.number }}');
+  assert.equal(pr.concurrency.group, 'ci-pr-${{ github.event.pull_request.number || github.sha }}');
   assert.equal(candidate.if, "contains(github.event.pull_request.labels.*.name, 'candidate')");
   assert.equal(candidate.needs, undefined);
   assert.equal(candidate.name, 'Full candidate verification (${{ github.event.pull_request.head.sha }})');

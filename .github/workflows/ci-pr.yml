@@ -1,6 +1,9 @@
 name: CI (PR)
 
 on:
+  merge_group:
+    types: [checks_requested]
+    branches: [master]
   pull_request:
     # A maintainer can request the expensive full regression by adding
     # `full-ci`; removing it returns the PR to the affected-only lane.
@@ -12,12 +15,14 @@ permissions:
   contents: write
 
 concurrency:
-  group: ci-pr-${{ github.event.pull_request.number }}
+  group: ci-pr-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
-# Diff base: immutable PR base SHA to the tested merge SHA.
+# For PRs, use the actual first parent of GitHub's tested merge commit. The event
+# base can lag when the PR merge ref is refreshed before the payload is updated.
+# Merge groups use their immutable queue base directly.
 env:
-  KB_DEVKIT_BASE_REF: ${{ github.event.pull_request.base.sha }}...${{ github.sha }}
+  KB_DEVKIT_BASE_REF: ${{ github.event_name == 'merge_group' && format('{0}...{1}', github.event.merge_group.base_sha, github.sha) || format('{0}^1...{0}', github.sha) }}
 
 jobs:
   # ── 0. Preflight — gates everything else (~30s) ────────────────────────────
@@ -72,7 +77,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: preflight
     outputs:
-      launcher_changed: ${{ steps.resolve-zones.outputs.launcher_changed }}
+      effective_base: ${{ steps.source.outputs.effective_base }}
+      launcher_changed: ${{ steps.matrix.outputs.launcher_changed }}
       generic: ${{ steps.matrix.outputs.generic }}
       has_auth: ${{ steps.matrix.outputs.has_auth }}
       has_oauth: ${{ steps.matrix.outputs.has_oauth }}
@@ -80,28 +86,24 @@ jobs:
       release_preflight_required: ${{ steps.matrix.outputs.release_preflight_required }}
     permissions:
       contents: read
-      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve zones from the complete PR diff
-        id: resolve-zones
-        env:
-          KB_DEVKIT_BASE_REF: HEAD^1...HEAD
+      - name: Record tested E2E source
+        id: source
         run: |
           mkdir -p .ci
+          node scripts/ci/affected-ci-source.mjs > .ci/e2e-source.json
+      - name: Resolve zones from the complete affected diff
+        id: resolve-zones
+        run: |
           node scripts/ci/resolve-e2e-zones.mjs \
             --base-ref "$KB_DEVKIT_BASE_REF" \
             --output .ci/e2e-test-plan.json \
             --markdown .ci/e2e-test-plan.md
           cat .ci/e2e-test-plan.md >> "$GITHUB_STEP_SUMMARY"
-          if git diff --name-only "$KB_DEVKIT_BASE_REF" | grep -qE '^(tools/kb-create/|tools/kb-dev/)'; then
-            echo "launcher_changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "launcher_changed=false" >> "$GITHUB_OUTPUT"
-          fi
       - name: Create same-run E2E selection
         id: matrix
         run: |
@@ -118,6 +120,7 @@ jobs:
           let auth = false;
           let oauth = false;
           let launcher = false;
+          let launcherChanged = false;
           let releasePreflight = false;
           const releaseSensitive = [
             /(^|\/)package\.json$/,
@@ -136,6 +139,7 @@ jobs:
           ];
           for (const change of plan.changes) {
             if (!change || !Array.isArray(change.paths) || change.paths.some((file) => typeof file !== 'string')) throw new Error('Invalid E2E plan change entry');
+            if (change.paths.some((file) => /^(tools\/kb-create\/|tools\/kb-dev\/)/.test(file))) launcherChanged = true;
             if (change.paths.some((file) => releaseSensitive.some((pattern) => pattern.test(file)))) releasePreflight = true;
           }
           for (const zone of plan.selected) {
@@ -149,19 +153,32 @@ jobs:
               if (zone.runner === 'docker' && !['e2e-auth', 'e2e-oauth'].includes(suite)) generic.add(suite.slice(4));
             }
           }
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `generic=${JSON.stringify([...generic])}\nhas_auth=${auth}\nhas_oauth=${oauth}\nhas_launcher=${launcher}\nrelease_preflight_required=${releasePreflight}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `generic=${JSON.stringify([...generic])}\nhas_auth=${auth}\nhas_oauth=${oauth}\nhas_launcher=${launcher}\nlauncher_changed=${launcherChanged}\nrelease_preflight_required=${releasePreflight}\n`);
           NODE
-      - name: Record tested E2E source
-        env:
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          jq -n --arg sha "$(git rev-parse HEAD)" --arg base "$(git rev-parse HEAD^1)" --arg head "$PR_HEAD_SHA" --arg run "$GITHUB_RUN_ID" --arg pr "$PR_NUMBER" \
-            '{sha: $sha, base: $base, head: $head, run: $run, pr: $pr}' > .ci/e2e-source.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: e2e-test-plan
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            .ci/e2e-test-plan.json
+            .ci/e2e-test-plan.md
+            .ci/e2e-source.json
+          retention-days: 14
+
+  pr-test-plan-comment:
+    name: E2E / PR test-plan comment
+    needs: e2e-test-plan
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: e2e-test-plan
+          path: .ci
       - name: Update PR test-plan comment
-        # Fork PR tokens cannot write comments; their plan remains available in
-        # the job summary and artifact.
-        if: github.event.pull_request.head.repo.fork == false
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |
@@ -179,13 +196,6 @@ jobs:
             } else {
               await github.rest.issues.createComment({ owner, repo, issue_number, body });
             }
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: e2e-test-plan
-          path: |
-            .ci/e2e-test-plan.json
-            .ci/e2e-source.json
-          retention-days: 14
 
   # ── 0b. kb-create V2 contract matrix — no registry, Docker or shared HOME ─
   # These are the public launcher contract shards. Each shard
@@ -424,8 +434,7 @@ jobs:
           pnpm kb workflow lint --path .kb/workflows --strict
       - name: Run affected unit and CLI tests
         run: |
-          ./tools/kb-devkit/kb-devkit run test --affected --diff-only --no-cache
-          ./tools/kb-devkit/kb-devkit run test:cli --affected --diff-only --no-cache
+          ./tools/kb-devkit/kb-devkit run test test:cli --affected --diff-only --no-cache
       - name: Upload devkit task logs
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -525,12 +534,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify tested SHA and summarize affected scope
         env:
           EXPECTED_SHA: ${{ github.sha }}
-          EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           RELEASE_PREFLIGHT_RESULT: ${{ needs.affected-release-preflight.result }}
           BUILD_RESULT: ${{ needs.build.result }}

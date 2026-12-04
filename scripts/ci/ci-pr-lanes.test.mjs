@@ -86,19 +86,34 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
     assert.ok(!gate.needs.includes(shadow), `${shadow} stays outside the independent gate`);
   }
   assert.equal(ciPr.env.KB_DEVKIT_BASE_REF,
-    '${{ github.event.pull_request.base.sha }}...${{ github.sha }}',
-    'affected selection uses immutable base and tested merge SHAs');
+    "${{ github.event_name == 'merge_group' && format('{0}...{1}', github.event.merge_group.base_sha, github.sha) || format('{0}^1...{0}', github.sha) }}",
+    'PR affected selection uses the tested merge first parent; merge groups use their immutable queue base');
   const verify = gate.steps.find((step) => step.name === 'Verify tested SHA and summarize affected scope');
   assert.equal(verify.env.EXPECTED_SHA, '${{ github.sha }}');
-  assert.equal(verify.env.EXPECTED_BASE_SHA, '${{ github.event.pull_request.base.sha }}');
+  assert.equal(verify.env.EXPECTED_BASE_SHA, '${{ needs.e2e-test-plan.outputs.effective_base }}');
   assert.match(verify.run, /affected-pr-gate\.mjs/);
   const gateScript = readFileSync(join(root, 'scripts/ci/affected-pr-gate.mjs'), 'utf8');
   assert.match(gateScript, /SHA mismatch/);
   assert.match(gateScript, /missing/);
   assert.match(gateScript, /skipped/);
-  assert.match(gateScript, /rev-parse', 'HEAD'/);
-  assert.match(gateScript, /rev-parse', 'HEAD\^1'/);
-  assert.equal(gate.steps[0].with['fetch-depth'], 2, 'the merge parent must be available to verify the PR base');
+  assert.deepEqual(ciPr.on.merge_group.types, ['checks_requested']);
+  assert.equal(gate.steps[0].with['fetch-depth'], 0, 'a grouped base may precede the immediate parent');
+  const planner = ciPr.jobs['e2e-test-plan'];
+  assert.equal(planner.outputs.effective_base, '${{ steps.source.outputs.effective_base }}');
+  assert.equal(planner.steps.find(step => step.name === 'Record tested E2E source').id, 'source');
+  assert.equal(planner.steps.find(step => step.id === 'resolve-zones').env?.KB_DEVKIT_BASE_REF, undefined,
+    'the E2E plan must use the same complete range as affected build and tests');
+  assert.deepEqual(planner.permissions, { contents: 'read' });
+  assert.match(planner.steps.find(step => step.uses?.startsWith('actions/upload-artifact@')).with.path, /e2e-test-plan\.md/);
+  const comment = ciPr.jobs['pr-test-plan-comment'];
+  assert.equal(comment.needs, 'e2e-test-plan');
+  assert.equal(comment.if, "github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false");
+  assert.deepEqual(comment.permissions, { 'pull-requests': 'write' });
+  assert.equal(comment.steps.length, 2);
+  assert.match(comment.steps[0].uses, /^actions\/download-artifact@/);
+  assert.deepEqual(comment.steps[0].with, { name: 'e2e-test-plan', path: '.ci' });
+  assert.match(comment.steps[1].uses, /^actions\/github-script@/);
+  assert.match(comment.steps[1].with.script, /readFileSync\('\.ci\/e2e-test-plan\.md'/);
   assert.ok(!gate.needs.includes('release-build-preflight'),
     'the gate must not wait for the unconditional shadow preflight');
   const release = ciPr.jobs['affected-release-preflight'];
@@ -169,11 +184,13 @@ test('PR affected selector rejects malformed plans and retains auth, OAuth and l
       return spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, GITHUB_OUTPUT: output }, encoding: 'utf8' });
     };
     assert.equal(run([]).status, 0);
-    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nrelease_preflight_required=false/);
+    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nlauncher_changed=false\nrelease_preflight_required=false/);
     assert.equal(run([{ runner: 'docker', suites: ['e2e-auth', 'e2e-oauth'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /has_auth=true\nhas_oauth=true/);
     assert.equal(run([{ runner: 'launcher', suites: ['e2e-kb-create'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /has_launcher=true/);
+    assert.equal(run([], [{ paths: ['tools/kb-dev/moved.go', 'elsewhere/moved.go'] }]).status, 0);
+    assert.match(readFileSync(output, 'utf8'), /launcher_changed=true/);
     const launcherGate = ciPr.jobs['launcher-e2e'].steps.find((step) => step.name === 'Apply E2E zone gate');
     const runLauncherGate = (selected, launcherChanged) => {
       writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes: [] }));
