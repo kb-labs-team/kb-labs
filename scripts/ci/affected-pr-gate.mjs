@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { execFileSync } from 'node:child_process';
+import { readAffectedSource } from './affected-ci-source.mjs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -13,7 +13,7 @@ export function evaluateAffectedPrGate(input) {
     throw new Error(`tested merge SHA mismatch: expected ${expectedSha || '(missing)'}, checked out ${actualSha || '(missing)'}`);
   }
   if (!shaPattern.test(expectedBaseSha ?? '') || actualBaseSha !== expectedBaseSha) {
-    throw new Error(`tested base SHA mismatch: expected ${expectedBaseSha || '(missing)'}, merge parent ${actualBaseSha || '(missing)'}`);
+    throw new Error(`tested base SHA mismatch: expected ${expectedBaseSha || '(missing)'}, verified base ${actualBaseSha || '(missing)'}`);
   }
 
   const required = ['preflight', 'build', 'checks', 'tests', 'internalTests', 'plan'];
@@ -64,8 +64,7 @@ function requireSelectedResult(label, result, selected) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    const actualSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    const actualBaseSha = execFileSync('git', ['rev-parse', 'HEAD^1'], { encoding: 'utf8' }).trim();
+    const { sha: actualSha, base: actualBaseSha } = readAffectedSource();
     const selectedDocker = JSON.parse(process.env.SELECTED_DOCKER ?? 'null');
     const flag = (name) => process.env[name] === 'true' ? true : process.env[name] === 'false' ? false : null;
     const summary = evaluateAffectedPrGate({

@@ -172,11 +172,13 @@ test('PR affected selector rejects malformed plans and retains auth, OAuth and l
       return spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, GITHUB_OUTPUT: output }, encoding: 'utf8' });
     };
     assert.equal(run([]).status, 0);
-    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nrelease_preflight_required=false/);
+    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nlauncher_changed=false\nrelease_preflight_required=false/);
     assert.equal(run([{ runner: 'docker', suites: ['e2e-auth', 'e2e-oauth'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /has_auth=true\nhas_oauth=true/);
     assert.equal(run([{ runner: 'launcher', suites: ['e2e-kb-create'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /has_launcher=true/);
+    assert.equal(run([], [{ paths: ['tools/kb-dev/moved.go', 'elsewhere/moved.go'] }]).status, 0);
+    assert.match(readFileSync(output, 'utf8'), /launcher_changed=true/);
     const launcherGate = ciPr.jobs['launcher-e2e'].steps.find((step) => step.name === 'Apply E2E zone gate');
     const runLauncherGate = (selected, launcherChanged) => {
       writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes: [] }));

@@ -12,9 +12,14 @@ test('a two-entry merge group verifies the full range and rejects incorrect even
   const cwd = mkdtempSync(join(tmpdir(), 'kb-merge-group-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
-  git('init', '-q'); git('config', 'user.email', 'test@example.invalid'); git('config', 'user.name', 'Test');
+  git('init', '-q');
+  git('config', 'user.email', 'test@example.invalid');
+  git('config', 'user.name', 'Test');
   function commit(path) {
-    writeFileSync(join(cwd, path), path); git('add', path); git('commit', '-qm', path); return git('rev-parse', 'HEAD');
+    writeFileSync(join(cwd, path), path);
+    git('add', path);
+    git('commit', '-qm', path);
+    return git('rev-parse', 'HEAD');
   }
   const base = commit('README.md');
   mkdirSync(join(cwd, 'tools/kb-create'), { recursive: true });
@@ -22,10 +27,10 @@ test('a two-entry merge group verifies the full range and rejects incorrect even
   const sha = commit('unrelated.ts');
   const helper = fileURLToPath(new URL('./affected-ci-source.mjs', import.meta.url));
   const payloadPath = join(cwd, 'event.json');
-  function source(mergeGroup, range = `${base}...${sha}`, eventName = 'merge_group', pr) {
+  function source(mergeGroup, range = `${base}...${sha}`, eventName = 'merge_group', pr, testedSha = sha) {
     writeFileSync(payloadPath, JSON.stringify({ merge_group: mergeGroup, pull_request: pr, number: 12 }));
     return spawnSync(process.execPath, [helper], { cwd, encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: eventName,
-      GITHUB_EVENT_PATH: payloadPath, GITHUB_SHA: sha, GITHUB_RUN_ID: '99', KB_DEVKIT_BASE_REF: range } });
+      GITHUB_EVENT_PATH: payloadPath, GITHUB_SHA: testedSha, GITHUB_RUN_ID: '99', KB_DEVKIT_BASE_REF: range } });
   }
   const group = { base_sha: base, head_sha: sha, base_ref: 'refs/heads/master' };
   const result = source(group);
@@ -42,4 +47,13 @@ test('a two-entry merge group verifies the full range and rejects incorrect even
   const unrelated = git('commit-tree', 'HEAD^{tree}', '-m', 'unrelated history');
   assert.notEqual(source({ ...group, base_sha: unrelated }, `${unrelated}...${sha}`).status, 0, 'unrelated base');
   assert.notEqual(source(null, `${base}...${sha}`, 'pull_request', { base: { sha: base }, head: { sha: first } }).status, 0, 'PR base must still be first parent');
+  const prMergeSha = git('commit-tree', 'HEAD^{tree}', '-p', base, '-p', sha, '-m', 'test merge');
+  git('checkout', '--quiet', '--detach', prMergeSha);
+  assert.notEqual(source(group).status, 0, 'checkout differs from the event SHA');
+  const pr = { base: { sha: base }, head: { sha } };
+  const pullRequest = source(null, `${base}...${prMergeSha}`, 'pull_request', pr, prMergeSha);
+  assert.equal(pullRequest.status, 0, pullRequest.stderr);
+  assert.deepEqual(JSON.parse(pullRequest.stdout), {
+    sha: prMergeSha, base, head: sha, run: '99', pr: '12', event: 'pull_request',
+  });
 });
