@@ -44,7 +44,11 @@ test('master unit tests use the shipped lane while lint and type-check stay work
   const steps = ci.jobs.checks.steps;
   const shipped = steps.find((step) => step.name === 'Run ${{ matrix.task }} (shipped lane)');
   const broad = steps.find((step) => step.name === 'Run ${{ matrix.task }} (lint / type-check)');
+  const corepack = steps.find((step) => step.name === 'Prepare pinned Corepack pnpm cache');
 
+  assert.equal(corepack.if, "matrix.task == 'test' || matrix.task == 'test:cli'");
+  assert.equal(corepack.run, 'corepack pnpm --version');
+  assert.ok(steps.indexOf(corepack) < steps.indexOf(shipped));
   assert.equal(shipped.if, "matrix.task == 'test' || matrix.task == 'test:cli'");
   assert.match(shipped.run, /kb-devkit run \$\{\{ matrix\.task \}\} --lane shipped --no-cache/);
   assert.equal(broad.if, "matrix.task == 'lint' || matrix.task == 'type-check'");
