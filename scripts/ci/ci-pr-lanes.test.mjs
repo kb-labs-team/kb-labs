@@ -117,7 +117,12 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   const qa = ciPr.jobs['affected-tests'].steps.find((step) => /qa cases validate/.test(step.run));
   assert.match(qa.run, /--packages @kb-labs\/cli-bin/);
   assert.match(qa.run, /pnpm --filter @kb-labs\/qa build:cli/);
+  assert.match(qa.run, /export KB_HOME=/);
+  assert.doesNotMatch(qa.run, /GITHUB_ENV/, 'the temporary QA project home must not leak into later test processes');
   assert.match(qa.run, /pnpm kb project add/);
+  const toolInstall = ciPr.jobs['affected-tests'].steps.find((step) => step.name === 'Install Go tools');
+  assert.match(toolInstall.run, /cp tools-bin\/kb-dev tools\/kb-dev\/kb-dev/,
+    'shared testing helpers need the kb-dev executable in addition to kb-devkit');
   const adapterConfig = readFileSync(join(root, '.kb/kb.config.jsonc'), 'utf8');
   const adapterSection = adapterConfig.match(/"adapters"\s*:\s*\{([^}]+)\}/s)?.[1];
   assert.ok(adapterSection, 'the workspace platform adapter config must be readable');

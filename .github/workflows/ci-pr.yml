@@ -540,6 +540,7 @@ jobs:
         run: |
           chmod +x tools-bin/*
           cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+          cp tools-bin/kb-dev tools/kb-dev/kb-dev
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: dist
@@ -550,7 +551,6 @@ jobs:
           ./tools/kb-devkit/kb-devkit run build --packages @kb-labs/cli-bin,@kb-labs/adapters-fs,@kb-labs/adapters-state-broker,@kb-labs/adapters-eventbus-cache,@kb-labs/adapters-sqlite,@kb-labs/adapters-pino,@kb-labs/adapters-log-ringbuffer,@kb-labs/adapters-log-document,@kb-labs/adapters-analytics-sqlite,@kb-labs/adapters-service-transport-http,@kb-labs/adapters-openai --no-cache
           pnpm --filter @kb-labs/qa build:cli
           export KB_HOME="${RUNNER_TEMP}/kb-home"
-          echo "KB_HOME=$KB_HOME" >> "$GITHUB_ENV"
           pnpm kb project add "$GITHUB_WORKSPACE"
           pnpm kb qa cases validate
           pnpm kb workflow lint --path .kb/workflows --strict
