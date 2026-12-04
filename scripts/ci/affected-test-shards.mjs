@@ -5,6 +5,9 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 const validSha = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+const DEFERRED_TEST_PACKAGES = new Map([
+  ['kb-create', 'Full kb-create test suite runs on master CI and nightly full-workspace checks; launcher-v2-contracts remains required for launcher changes.'],
+]);
 const uniqueStrings = (value, label) => {
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || entry.length === 0) || new Set(value).size !== value.length) {
     throw new Error(`${label} must be a unique string array.`);
@@ -37,7 +40,12 @@ export function createAffectedTestPlan({ sha, baseSha, changedPaths, selection, 
   if (changedPaths.length === 0 && selected.packages.length > 0) {
     throw new Error('Affected selection returned packages for an empty diff; refusing inconsistent test scope.');
   }
-  const packages = [...new Set([...selected.testPackages, ...selected.testCliPackages])].sort();
+  const deferredTestPackages = selected.testPackages.filter((name) => DEFERRED_TEST_PACKAGES.has(name));
+  if (selected.testCliPackages.some((name) => deferredTestPackages.includes(name))) {
+    throw new Error('A deferred unit-test package also has CLI tests; shard tasks must be separated before selecting it.');
+  }
+  const testPackages = selected.testPackages.filter((name) => !DEFERRED_TEST_PACKAGES.has(name));
+  const packages = [...new Set([...testPackages, ...selected.testCliPackages])].sort();
   const count = Math.min(shardLimit, Math.max(1, packages.length));
   const shards = Array.from({ length: count }, (_, index) => ({ shard: index + 1, packages: [] }));
   packages.forEach((name, index) => shards[index % count].packages.push(name));
@@ -46,23 +54,50 @@ export function createAffectedTestPlan({ sha, baseSha, changedPaths, selection, 
     throw new Error('Affected test shard plan does not partition the selected package set exactly once.');
   }
   return {
-    version: 1,
+    version: 2,
     sha,
     baseSha,
     changedPathCount: changedPaths.length,
     selectionReason: selected.selectionReason,
-    testPackages: selected.testPackages,
+    selectedTestPackages: selected.testPackages,
+    selectedTestCliPackages: selected.testCliPackages,
+    testPackages,
     testCliPackages: selected.testCliPackages,
+    deferredTestPackages,
+    deferredTestReason: deferredTestPackages.length ? DEFERRED_TEST_PACKAGES.get(deferredTestPackages[0]) : null,
     packages,
     empty: packages.length === 0,
     shards,
   };
 }
 
-export function verifyAffectedTestArtifacts({ plan, shardResults }) {
-  if (!plan || plan.version !== 1 || !validSha(plan.sha) || !validSha(plan.baseSha)) throw new Error('Affected test plan is malformed.');
+function validatePlannedTaskScope(plan) {
+  const selectedTestPackages = uniqueStrings(plan.selectedTestPackages, 'selected unit test packages');
+  const selectedTestCliPackages = uniqueStrings(plan.selectedTestCliPackages, 'selected test:cli packages');
+  const deferredTestPackages = uniqueStrings(plan.deferredTestPackages, 'deferred unit test packages');
   const testPackages = uniqueStrings(plan.testPackages, 'planned unit test packages');
   const testCliPackages = uniqueStrings(plan.testCliPackages, 'planned test:cli packages');
+  const expectedDeferred = selectedTestPackages.filter((name) => DEFERRED_TEST_PACKAGES.has(name));
+  if (selectedTestCliPackages.some((name) => expectedDeferred.includes(name))) {
+    throw new Error('A deferred unit-test package also has CLI tests; shard tasks must be separated before selecting it.');
+  }
+  if (JSON.stringify(deferredTestPackages) !== JSON.stringify(expectedDeferred)) {
+    throw new Error('Affected test plan deferral scope does not match the selected test tasks.');
+  }
+  if (JSON.stringify(testPackages) !== JSON.stringify(selectedTestPackages.filter((name) => !DEFERRED_TEST_PACKAGES.has(name)))
+      || JSON.stringify(testCliPackages) !== JSON.stringify(selectedTestCliPackages)) {
+    throw new Error('Affected test plan planned test tasks differ from the selected task scope.');
+  }
+  const expectedReason = deferredTestPackages.length ? DEFERRED_TEST_PACKAGES.get(deferredTestPackages[0]) : null;
+  if (plan.deferredTestReason !== expectedReason) {
+    throw new Error('Affected test plan deferral reason is missing or inconsistent.');
+  }
+  return { testPackages, testCliPackages };
+}
+
+export function verifyAffectedTestArtifacts({ plan, shardResults }) {
+  if (!plan || plan.version !== 2 || !validSha(plan.sha) || !validSha(plan.baseSha)) throw new Error('Affected test plan is malformed.');
+  const { testPackages, testCliPackages } = validatePlannedTaskScope(plan);
   const packages = uniqueStrings(plan.packages, 'planned test package union');
   const expectedPackages = [...new Set([...testPackages, ...testCliPackages])].sort();
   if (JSON.stringify(packages) !== JSON.stringify(expectedPackages)) throw new Error('Affected test plan package union differs from its unit/CLI task selections.');
@@ -107,7 +142,8 @@ function saveShardResult(plan, shard, status) {
 }
 
 export function verifyShardResult({ plan, shardNumber, resultEnvelope, exitCode }) {
-  if (!plan || plan.version !== 1 || !validSha(plan.sha) || !validSha(plan.baseSha)) throw new Error('Affected test plan is malformed.');
+  if (!plan || plan.version !== 2 || !validSha(plan.sha) || !validSha(plan.baseSha)) throw new Error('Affected test plan is malformed.');
+  validatePlannedTaskScope(plan);
   const shard = plan.shards?.find((item) => item.shard === shardNumber);
   if (!shard || !Array.isArray(shard.packages) || new Set(shard.packages).size !== shard.packages.length) throw new Error(`Shard ${shardNumber} is missing or malformed in the plan.`);
   if (plan.empty) {
@@ -142,7 +178,10 @@ function main() {
     writeFileSync(outputPath, `${JSON.stringify(plan)}\n`);
     const matrix = { include: plan.shards.map((shard) => ({ shard: shard.shard, packages: shard.packages, empty: plan.empty })) };
     appendFileSync(process.env.GITHUB_OUTPUT, `test_matrix=${JSON.stringify(matrix)}\nselected_test_packages=${plan.packages.length}\n`);
-    process.stdout.write(`Planned ${plan.shards.length} shard(s) across ${plan.packages.length} affected unit/CLI package(s).\n`);
+    const deferred = plan.deferredTestPackages.length
+      ? ` Deferred full suites: ${plan.deferredTestPackages.join(', ')} (${plan.deferredTestReason})`
+      : '';
+    process.stdout.write(`Planned ${plan.shards.length} shard(s) across ${plan.packages.length} affected unit/CLI package(s).${deferred}\n`);
     return;
   }
   if (mode === 'run') {

@@ -10,7 +10,9 @@ and applicable launcher contracts. Affected build, type-check, unit/CLI tests,
 and internal-tool tests run for `full-ci` PRs and merge groups. Selected platform
 E2E and release preflight run for `full-ci` PRs; merge groups do not wait for
 those suites. Unit and CLI tests use up to four exact package shards derived
-from the tested base-to-head diff. Full Journey and workspace verification
+from the tested base-to-head diff; the full `kb-create:test` suite is deferred
+to master and nightly, with launcher contracts retained before merge. Full Journey
+and workspace verification
 remain on master, nightly, and release paths. A successful gate is not
 invalidated solely because the base branch advances after the tested merge SHA.
 Integration differences are detected by post-merge master CI and integration

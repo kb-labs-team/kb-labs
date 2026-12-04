@@ -417,6 +417,24 @@ test('affected unit and CLI shards run only for full execution and preserve exac
   assert.ok(ciPr.jobs['ci-evidence'].needs.includes('affected-cli-qa'));
   assert.match(ciPr.jobs['affected-gate'].steps.find((step) => /Verify complete affected test shard coverage/.test(step.name)).run, /affected-test-shards\.mjs verify/);
   assert.match(ciPr.jobs['affected-gate'].steps.find((step) => /Verify tested SHA/.test(step.name)).env.FULL_EXECUTION, /merge_group/);
+  const shardPlanner = readFileSync(join(root, 'scripts/ci/affected-test-shards.mjs'), 'utf8');
+  assert.match(shardPlanner, /DEFERRED_TEST_PACKAGES/);
+  assert.match(shardPlanner, /kb-create/);
+  assert.match(shardPlanner, /master CI and nightly full-workspace checks/);
+  const master = load(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8'));
+  const masterUnit = master.jobs.checks.steps.find((step) => step.name === 'Run ${{ matrix.task }} (shipped lane)');
+  assert.match(masterUnit.run, /run \$\{\{ matrix\.task \}\} --lane shipped --no-cache/,
+    'master CI runs the complete shipped kb-create test task');
+  assert.ok(devkit.workspace.categories['go-binary'].match.includes('tools/kb-create'));
+  assert.equal(devkit.tasks.test.find((task) => task.categories?.includes('go-binary')).command, 'make test',
+    'the complete Go suite remains registered for kb-create on master and nightly');
+  const nightly = load(readFileSync(join(root, '.github/workflows/reusable-nightly-workspace.yml'), 'utf8'));
+  assert.match(nightly.jobs['full-workspace'].steps.find((step) => step.name === 'Run workspace unit tests').run, /run test --no-cache/,
+    'nightly retains the full workspace test task');
+  const launcherContracts = ciPr.jobs['launcher-v2-contracts'];
+  assert.equal(launcherContracts.if, "needs.e2e-test-plan.outputs.launcher_changed == 'true' || needs.e2e-test-plan.outputs.has_launcher == 'true'");
+  assert.equal(launcherContracts.strategy.matrix.include.length, 5,
+    'the fast V2 contract shards remain in the PR gate when launcher sources change');
 });
 
 // case: S-262.22

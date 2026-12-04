@@ -22,6 +22,57 @@ test('affected unit and CLI shards partition the exact planned package union', (
 });
 
 // case: S-262.28
+test('affected plan defers only kb-create:test with an auditable full-suite owner', () => {
+  const plan = createAffectedTestPlan({ sha, baseSha, changedPaths: ['tools/kb-create/v2/cmd/status.go'], selection: {
+    packages: ['kb-create', '@p/plugin'],
+    testPackages: ['kb-create', '@p/plugin'],
+    testCliPackages: ['@p/plugin'],
+    selectionReason: 'direct change',
+  } });
+  assert.deepEqual(plan.selectedTestPackages, ['kb-create', '@p/plugin']);
+  assert.deepEqual(plan.testPackages, ['@p/plugin']);
+  assert.deepEqual(plan.testCliPackages, ['@p/plugin']);
+  assert.deepEqual(plan.deferredTestPackages, ['kb-create']);
+  assert.equal(plan.deferredTestReason, 'Full kb-create test suite runs on master CI and nightly full-workspace checks; launcher-v2-contracts remains required for launcher changes.');
+  assert.deepEqual(plan.packages, ['@p/plugin']);
+
+  const shard = plan.shards[0];
+  const resultEnvelope = { ok: true, data: { summary: { scheduled: 2, failed: 0, blocked: 0 }, results: [
+    { Package: '@p/plugin', Task: 'test', OK: true },
+    { Package: '@p/plugin', Task: 'test:cli', OK: true },
+  ] } };
+  assert.match(verifyShardResult({ plan, shardNumber: shard.shard, resultEnvelope, exitCode: 0 }), /verified/);
+  const shardResults = plan.shards.map((item) => ({
+    version: 1, sha, baseSha, shard: item.shard, packages: item.packages, status: 'success',
+  }));
+  assert.match(verifyAffectedTestArtifacts({ plan, shardResults }), /1 affected unit\/CLI package/);
+  assert.throws(() => verifyAffectedTestArtifacts({ plan: { ...plan, deferredTestPackages: [] }, shardResults }), /deferral scope/);
+  assert.throws(() => verifyAffectedTestArtifacts({ plan: { ...plan, deferredTestReason: null }, shardResults }), /deferral reason/);
+  assert.throws(() => verifyAffectedTestArtifacts({ plan: { ...plan, selectedTestPackages: ['@p/plugin'] }, shardResults }), /deferral scope/);
+  assert.throws(() => verifyAffectedTestArtifacts({ plan: { ...plan, testPackages: ['kb-create', '@p/plugin'] }, shardResults }), /planned test tasks/);
+});
+
+// case: S-262.28
+test('kb-create-only affected test selection creates an explicit deferred empty plan', () => {
+  const plan = createAffectedTestPlan({ sha, baseSha, changedPaths: ['tools/kb-create/go.mod'], selection: {
+    packages: ['kb-create'], testPackages: ['kb-create'], testCliPackages: [], selectionReason: 'direct change',
+  } });
+  assert.equal(plan.empty, true);
+  assert.deepEqual(plan.packages, []);
+  assert.deepEqual(plan.deferredTestPackages, ['kb-create']);
+  assert.match(verifyShardResult({ plan, shardNumber: 1, exitCode: 0 }), /No affected/);
+  assert.match(verifyAffectedTestArtifacts({ plan, shardResults: [{
+    version: 1, sha, baseSha, shard: 1, packages: [], status: 'no-tests',
+  }] }), /0 affected unit\/CLI package/);
+});
+
+test('a deferred package cannot silently re-enter through the CLI shard', () => {
+  assert.throws(() => createAffectedTestPlan({ sha, baseSha, changedPaths: ['tools/kb-create/go.mod'], selection: {
+    packages: ['kb-create'], testPackages: ['kb-create'], testCliPackages: ['kb-create'], selectionReason: 'direct change',
+  } }), /shard tasks must be separated/);
+});
+
+// case: S-262.28
 test('affected selection requires the explicit test:cli package list and rejects malformed scope', () => {
   const envelope = { ok: true, data: {
     packages: ['@p/plugin', '@p/lib'], testPackages: ['@p/plugin', '@p/lib'],
