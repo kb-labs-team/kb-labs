@@ -430,8 +430,7 @@ jobs:
           pnpm kb workflow lint --path .kb/workflows --strict
       - name: Run affected unit and CLI tests
         run: |
-          ./tools/kb-devkit/kb-devkit run test --affected --diff-only --no-cache
-          ./tools/kb-devkit/kb-devkit run test:cli --affected --diff-only --no-cache
+          ./tools/kb-devkit/kb-devkit run test test:cli --affected --diff-only --no-cache
       - name: Upload devkit task logs
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
