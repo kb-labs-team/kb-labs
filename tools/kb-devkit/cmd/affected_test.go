@@ -135,3 +135,39 @@ func TestAffectedJSONReportsUnitAndCLIPackageLists(t *testing.T) {
 		t.Fatalf("testCliPackages = %v, want %v", got, want)
 	}
 }
+
+// case: S-262.28
+func TestAffectedJSONReportsExactPackageTaskScopesAndTaskDependencies(t *testing.T) {
+	ws := &workspace.Workspace{}
+	packages := []workspace.Package{
+		{Name: "@fixture/core", RelPath: "core/runtime", Category: "core-runtime", ReleaseLane: "", Language: "typescript"},
+		{Name: "github.com/kb-labs/kb-devkit", RelPath: "tools/kb-devkit", Category: "go-binary", ReleaseLane: "internal-tool", Language: "go"},
+	}
+	cfg := &config.DevkitConfig{Tasks: map[string]config.TaskConfig{
+		"build": {{Categories: []string{"core-runtime"}, Command: "pnpm build"}},
+		"lint": {{Categories: []string{"core-runtime"}, Command: "pnpm lint"}},
+		"type-check": {{Categories: []string{"core-runtime"}, Command: "pnpm type-check", Deps: []string{"^build"}}},
+		"test": {{Categories: []string{"core-runtime"}, Command: "pnpm test", Deps: []string{"build"}}, {Categories: []string{"go-binary"}, Command: "make test"}},
+		"test:cli": {{Categories: []string{"core-runtime"}, Command: "pnpm test:cli"}},
+	}}
+	data := affectedSelectionJSON(ws, cfg, engine.AffectedSelection{Packages: packages})
+	metadata, ok := data["packageMetadata"].([]map[string]any)
+	if !ok || len(metadata) != 2 || metadata[0]["path"] != "core/runtime" || metadata[0]["category"] != "core-runtime" {
+		t.Fatalf("packageMetadata = %#v, want exact path/category for both packages", data["packageMetadata"])
+	}
+	tasks, ok := data["taskPackages"].(map[string][]string)
+	if !ok {
+		t.Fatalf("taskPackages = %#v, want task-to-package map", data["taskPackages"])
+	}
+	wantTasks := map[string][]string{
+		"build": {"@fixture/core"}, "lint": {"@fixture/core"}, "type-check": {"@fixture/core"},
+		"test": {"@fixture/core", "github.com/kb-labs/kb-devkit"}, "test:cli": {"@fixture/core"},
+	}
+	if !reflect.DeepEqual(tasks, wantTasks) {
+		t.Fatalf("taskPackages = %#v, want %#v", tasks, wantTasks)
+	}
+	deps, ok := data["taskDependencies"].(map[string]map[string][]string)
+	if !ok || !reflect.DeepEqual(deps["type-check"]["@fixture/core"], []string{"^build"}) || !reflect.DeepEqual(deps["test"]["@fixture/core"], []string{"build"}) {
+		t.Fatalf("taskDependencies = %#v, want declared per-package dependencies", data["taskDependencies"])
+	}
+}
