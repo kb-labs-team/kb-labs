@@ -37,13 +37,6 @@ test('workspace package tests run the declared test script for plugin-entry pack
   assert.notEqual(pluginTest.command, 'pnpm run test:cli');
 });
 
-test('full unit and CLI tests gate the shipped lane only', () => {
-  const full = ciPr.jobs['full-unit-tests'];
-  const steps = devkitTestRuns(full);
-  assert.ok(steps.length >= 2, 'full tests still run unit and CLI handler tests');
-  for (const step of steps) assert.match(step.run, /--lane shipped\b/, `${step.name} must be limited to the shipped lane`);
-});
-
 // case: S-262.7
 test('master unit tests use the shipped lane while lint and type-check stay workspace-wide', () => {
   const ci = load(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8'));
@@ -58,21 +51,23 @@ test('master unit tests use the shipped lane while lint and type-check stay work
   assert.doesNotMatch(broad.run, /--lane/);
 });
 
-test('full workspace dist is built once and shared by full tests and Devkit checks', () => {
-  const producerId = 'full-dist-for-devkit-build';
-  const producer = ciPr.jobs[producerId];
-  const consumers = [ciPr.jobs['full-unit-tests'], ciPr.jobs['devkit-checks']];
-
-  assert.ok(producer, 'the shared full-dist producer must exist');
-  assert.equal(producer.steps.filter((step) => /kb-devkit run build\b/.test(step.run ?? '')).length, 1);
-  assert.equal(producer.steps.find((step) => /kb-devkit run build\b/.test(step.run ?? '')).run, './tools/kb-devkit/kb-devkit run build');
-  assert.ok(producer.steps.some((step) => step.with?.name === 'full-dist-for-devkit-checks'));
-  for (const consumer of consumers) {
-    assert.ok(consumer.needs.includes(producerId), 'both consumers must depend on the producer');
-    assert.ok(consumer.steps.some((step) => step.with?.name === 'full-dist-for-devkit-checks'));
+test('PR CI omits broad shadow jobs while preserving base, affected, and evidence checks', () => {
+  for (const removed of ['release-build-preflight', 'full-dist-for-devkit-build', 'full-unit-tests', 'devkit-checks']) {
+    assert.equal(ciPr.jobs[removed], undefined, `${removed} must not run in PR CI`);
   }
-  assert.ok(!ciPr.jobs['devkit-checks'].needs.includes('full-unit-tests'), 'Devkit checks can run alongside full tests');
-  assert.ok(ciPr.jobs['ci-evidence'].needs.includes(producerId));
+
+  for (const retained of ['preflight', 'build-tools', 'build', 'checks', 'affected-tests', 'internal-tool-tests',
+    'e2e-test-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
+    assert.ok(ciPr.jobs[retained], `${retained} remains part of PR CI`);
+  }
+
+  const evidenceNeeds = ciPr.jobs['ci-evidence'].needs;
+  for (const id of ['preflight', 'build', 'checks', 'affected-tests', 'internal-tool-tests', 'affected-release-preflight', 'affected-gate']) {
+    assert.ok(evidenceNeeds.includes(id), `${id} must be represented in CI evidence`);
+  }
+  for (const removed of ['release-build-preflight', 'full-dist-for-devkit-build', 'full-unit-tests', 'devkit-checks']) {
+    assert.ok(!evidenceNeeds.includes(removed), `${removed} must not remain a CI evidence dependency`);
+  }
 });
 
 // case: S-262.25
@@ -81,6 +76,7 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.ok(gate, 'the required-check candidate must have a stable job id');
   assert.equal(gate.name, 'PR gate / Affected');
   assert.equal(gate.if, 'always()');
+  assert.ok(ciPr.jobs['ci-evidence'].needs.includes('affected-gate'), 'the required gate stays in CI evidence');
   assert.deepEqual(gate.needs, [
     'preflight', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'internal-tool-tests', 'e2e-test-plan',
     'affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth',
@@ -222,12 +218,11 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
 
   for (const pipeline of [ci, ciPr]) {
     assert.equal(pipeline.jobs['build-tools'].name, 'Build');
-    assert.equal(pipeline.jobs['devkit-checks'].name, 'Quality / Workspace checks');
     assert.equal(pipeline.jobs.checks.name, '${{ matrix.label }}');
   }
+  assert.equal(ci.jobs['devkit-checks'].name, 'Quality / Workspace checks');
   assert.equal(workflow('build-go-tools.yml').jobs.build.name, 'Go tools');
   assert.equal(ci.jobs.coverage.name, 'Quality / TypeScript coverage');
-  assert.equal(ciPr.jobs['full-unit-tests'].name, 'Tests / Unit and CLI');
   assert.equal(security.jobs['audit-npm'].name, 'Dependency audit');
   assert.deepEqual(ci.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check', 'test', 'test:cli']);
   assert.deepEqual(ciPr.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check']);
@@ -250,32 +245,28 @@ test('internal tools run in their own visible job on their own affected inputs',
   assert.ok(ciPr.jobs['ci-evidence'].needs.includes(id), 'the lane is part of the CI evidence');
 });
 
-// case: S-262.22
-test('CI (PR) validates QA cases from the restored CLI dist before repository checks', () => {
-  const job = ciPr.jobs['devkit-checks'];
+// case: S-262.25
+test('CI (PR) validates QA cases from the affected lane CLI build', () => {
+  const job = ciPr.jobs['affected-tests'];
   const steps = job.steps ?? [];
-  const find = (name) => steps.findIndex((step) => step.name === name);
-  const validatorIndex = find('Validate QA cases and test claims');
-  const validator = steps[validatorIndex];
+  const validator = steps.find((step) => step.name === 'Build CLI and validate QA cases');
   const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const installerSteps = runs(installerJourney.jobs.prepare);
   const installerValidator = installerSteps.find((step) => step.name === 'Validate QA cases and test claims');
 
-  assert.equal(validator.run, 'pnpm kb qa cases validate');
+  assert.match(validator.run, /pnpm kb qa cases validate/);
   assert.equal(packageJson.scripts.kb, 'node ./cli/bin/dist/bin.js',
-    'the validator uses the built CLI bundled by the dist artifact');
-  assert.ok(job.steps.some((step) => step.with?.name === 'full-dist-for-devkit-checks'));
-  assert.ok(find('Install dependencies and provision pinned pnpm for clean Go tests') < validatorIndex);
-  assert.ok(find('Register checkout for project-scoped CLI checks') < validatorIndex);
-  assert.ok(find('Lint workflow definitions') > validatorIndex);
-  assert.ok(find('Devkit workspace checks (structure, dependencies, boundaries)') > validatorIndex);
+    'the validator uses the CLI built in the affected lane');
+  assert.ok(validator.run.indexOf('pnpm --filter @kb-labs/qa build:cli') < validator.run.indexOf('pnpm kb qa cases validate'));
+  assert.ok(validator.run.indexOf('pnpm kb project add') < validator.run.indexOf('pnpm kb qa cases validate'));
+  assert.ok(validator.run.includes('pnpm kb workflow lint --path .kb/workflows --strict'));
   assert.equal(installerValidator.run, 'pnpm kb qa cases validate',
     'release candidate preparation keeps its existing validation step');
 });
 
 test('every devkit test job uploads its task logs when it fails', () => {
   const testJobs = jobs.filter(([, job]) => devkitTestRuns(job).length > 0);
-  assert.equal(testJobs.length, 3);
+  assert.equal(testJobs.length, 2);
   for (const [id, job] of testJobs) {
     const upload = (job.steps ?? []).find((s) => String(s.uses ?? '').startsWith('actions/upload-artifact@') && s.if === 'failure()');
     assert.ok(upload, `${id} must upload .kb/devkit/logs with if: failure()`);
