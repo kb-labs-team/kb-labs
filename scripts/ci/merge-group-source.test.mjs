@@ -27,10 +27,11 @@ test('a two-entry merge group verifies the full range and rejects incorrect even
   const sha = commit('unrelated.ts');
   const helper = fileURLToPath(new URL('./affected-ci-source.mjs', import.meta.url));
   const payloadPath = join(cwd, 'event.json');
-  function source(mergeGroup, range = `${base}...${sha}`, eventName = 'merge_group', pr, testedSha = sha) {
+  function source(mergeGroup, range, eventName = 'merge_group', pr, testedSha = sha) {
+    range ??= eventName === 'merge_group' ? `${mergeGroup?.base_sha}...${testedSha}` : `${testedSha}^1...${testedSha}`;
     writeFileSync(payloadPath, JSON.stringify({ merge_group: mergeGroup, pull_request: pr, number: 12 }));
     return spawnSync(process.execPath, [helper], { cwd, encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: eventName,
-      GITHUB_EVENT_PATH: payloadPath, GITHUB_SHA: testedSha, GITHUB_RUN_ID: '99', KB_DEVKIT_BASE_REF: range } });
+      GITHUB_EVENT_PATH: payloadPath, GITHUB_SHA: testedSha, GITHUB_RUN_ID: '99', GITHUB_OUTPUT: '', KB_DEVKIT_BASE_REF: range } });
   }
   const group = { base_sha: base, head_sha: sha, base_ref: 'refs/heads/master' };
   const result = source(group);
@@ -46,14 +47,32 @@ test('a two-entry merge group verifies the full range and rejects incorrect even
   assert.notEqual(source({ ...group, base_sha: '' }).status, 0, 'missing base');
   const unrelated = git('commit-tree', 'HEAD^{tree}', '-m', 'unrelated history');
   assert.notEqual(source({ ...group, base_sha: unrelated }, `${unrelated}...${sha}`).status, 0, 'unrelated base');
-  assert.notEqual(source(null, `${base}...${sha}`, 'pull_request', { base: { sha: base }, head: { sha: first } }).status, 0, 'PR base must still be first parent');
+  assert.notEqual(source(null, undefined, 'pull_request', { base: { sha: base }, head: { sha: first } }).status, 0, 'wrong PR head parent');
   const prMergeSha = git('commit-tree', 'HEAD^{tree}', '-p', base, '-p', sha, '-m', 'test merge');
   git('checkout', '--quiet', '--detach', prMergeSha);
   assert.notEqual(source(group).status, 0, 'checkout differs from the event SHA');
   const pr = { base: { sha: base }, head: { sha } };
   const pullRequest = source(null, `${base}...${prMergeSha}`, 'pull_request', pr, prMergeSha);
-  assert.equal(pullRequest.status, 0, pullRequest.stderr);
-  assert.deepEqual(JSON.parse(pullRequest.stdout), {
+  assert.notEqual(pullRequest.status, 0, 'range must use the tested merge first parent');
+  const validPullRequest = source(null, undefined, 'pull_request', pr, prMergeSha);
+  assert.equal(validPullRequest.status, 0, validPullRequest.stderr);
+  assert.deepEqual(JSON.parse(validPullRequest.stdout), {
     sha: prMergeSha, base, head: sha, run: '99', pr: '12', event: 'pull_request',
   });
+  assert.deepEqual(git('diff', '--name-only', `${prMergeSha}^1...${prMergeSha}`).split('\n').sort(),
+    ['tools/kb-create/main.go', 'unrelated.ts'], 'the first-parent range syntax resolves to the complete tested merge diff');
+
+  const advancedBase = git('commit-tree', `${base}^{tree}`, '-p', base, '-m', 'advanced base');
+  const refreshedMergeSha = git('commit-tree', `${advancedBase}^{tree}`, '-p', advancedBase, '-p', sha, '-m', 'refreshed merge');
+  git('checkout', '--quiet', '--detach', refreshedMergeSha);
+  const stalePayloadBase = { base: { sha: base }, head: { sha } };
+  const refreshedPullRequest = source(null, undefined, 'pull_request', stalePayloadBase, refreshedMergeSha);
+  assert.equal(refreshedPullRequest.status, 0, refreshedPullRequest.stderr);
+  assert.equal(JSON.parse(refreshedPullRequest.stdout).base, advancedBase);
+
+  const unrelatedEventBase = git('commit-tree', 'HEAD^{tree}', '-m', 'unrelated event base');
+  assert.notEqual(source(null, undefined, 'pull_request', { base: { sha: unrelatedEventBase }, head: { sha } }, refreshedMergeSha).status, 0,
+    'reject a stale event base outside the effective merge base history');
+  assert.notEqual(source(null, undefined, 'pull_request', { base: { sha: base }, head: { sha: first } }, refreshedMergeSha).status, 0,
+    'reject payload PR head that differs from the merge second parent');
 });

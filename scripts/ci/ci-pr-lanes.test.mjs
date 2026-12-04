@@ -86,11 +86,11 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
     assert.ok(!gate.needs.includes(shadow), `${shadow} stays outside the independent gate`);
   }
   assert.equal(ciPr.env.KB_DEVKIT_BASE_REF,
-    '${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}...${{ github.sha }}',
-    'affected selection uses immutable base and tested merge SHAs');
+    "${{ github.event_name == 'merge_group' && format('{0}...{1}', github.event.merge_group.base_sha, github.sha) || format('{0}^1...{0}', github.sha) }}",
+    'PR affected selection uses the tested merge first parent; merge groups use their immutable queue base');
   const verify = gate.steps.find((step) => step.name === 'Verify tested SHA and summarize affected scope');
   assert.equal(verify.env.EXPECTED_SHA, '${{ github.sha }}');
-  assert.equal(verify.env.EXPECTED_BASE_SHA, '${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}');
+  assert.equal(verify.env.EXPECTED_BASE_SHA, '${{ needs.e2e-test-plan.outputs.effective_base }}');
   assert.match(verify.run, /affected-pr-gate\.mjs/);
   const gateScript = readFileSync(join(root, 'scripts/ci/affected-pr-gate.mjs'), 'utf8');
   assert.match(gateScript, /SHA mismatch/);
@@ -99,6 +99,8 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.deepEqual(ciPr.on.merge_group.types, ['checks_requested']);
   assert.equal(gate.steps[0].with['fetch-depth'], 0, 'a grouped base may precede the immediate parent');
   const planner = ciPr.jobs['e2e-test-plan'];
+  assert.equal(planner.outputs.effective_base, '${{ steps.source.outputs.effective_base }}');
+  assert.equal(planner.steps.find(step => step.name === 'Record tested E2E source').id, 'source');
   assert.equal(planner.steps.find(step => step.id === 'resolve-zones').env?.KB_DEVKIT_BASE_REF, undefined,
     'the E2E plan must use the same complete range as affected build and tests');
   assert.deepEqual(planner.permissions, { contents: 'read' });
