@@ -393,6 +393,12 @@ test('affected unit and CLI shards run only for full execution and preserve exac
   assert.deepEqual(shards.needs, ['build-tools', 'build', 'affected-test-plan']);
   assert.equal(shards.strategy['fail-fast'], false);
   assert.equal(shards.strategy.matrix, '${{ fromJSON(needs.affected-test-plan.outputs.test_matrix) }}');
+  const corepackWarmup = shards.steps.find((step) => step.name === 'Prepare pinned Corepack pnpm cache');
+  assert.equal(corepackWarmup.run, 'corepack pnpm --version', 'affected tests must seed the pinned packageManager in Corepack cache');
+  const packageManager = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).packageManager;
+  assert.match(packageManager, /^pnpm@\d+\.\d+\.\d+$/, 'the Corepack target must come from the pinned root packageManager');
+  assert.ok(shards.steps.indexOf(corepackWarmup) < shards.steps.findIndex((step) => step.run === 'pnpm install --frozen-lockfile'));
+  assert.ok(shards.steps.indexOf(corepackWarmup) < shards.steps.findIndex((step) => /affected-test-shards\.mjs run/.test(step.run ?? '')));
   assert.match(plan.outputs.test_matrix, /steps.plan.outputs.test_matrix/);
   const planUpload = plan.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@') && step.with.name === 'affected-test-plan');
   assert.equal(planUpload.with['include-hidden-files'], true, 'affected plan artifact must include its .ci files');
