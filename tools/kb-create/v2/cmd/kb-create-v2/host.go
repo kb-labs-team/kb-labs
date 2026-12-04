@@ -26,15 +26,17 @@ import (
 // hostCommand carries everything a host lifecycle command needs; nothing is
 // read from package state.
 type hostCommand struct {
-	PlatformRoot          string
-	Foreground            bool
-	Executable            string // launcher binary re-executed by `start` to run `supervise`
-	Version               string
-	Err                   io.Writer
-	identityReader        func(int) (string, error)
-	testSupervisorHealthy func(context.Context, host.State) bool
-	testBackstopGrace     time.Duration
-	Interrupt             bool
+	PlatformRoot             string
+	Foreground               bool
+	Executable               string // launcher binary re-executed by `start` to run `supervise`
+	Version                  string
+	Err                      io.Writer
+	identityReader           func(int) (string, error)
+	testBeforeSupervisorWait func(int)
+	testBeforeSupervisorKill func(int)
+	testSupervisorHealthy    func(context.Context, host.State) bool
+	testBackstopGrace        time.Duration
+	Interrupt                bool
 }
 
 type hostCommandResult map[string]any
@@ -186,7 +188,13 @@ func (c hostCommand) spawnSupervisorUntil(ctx context.Context, process *host.Pro
 	}
 	exited := make(chan struct{})
 	waitErr := make(chan error, 1)
-	go func() { waitErr <- cmd.Wait(); close(exited) }()
+	go func() {
+		if c.testBeforeSupervisorWait != nil {
+			c.testBeforeSupervisorWait(cmd.Process.Pid)
+		}
+		waitErr <- cmd.Wait()
+		close(exited)
+	}()
 	identityStatus := host.WaitForProcessIdentityWithReader(cmd.Process.Pid, identityToken, exited, backstopDeadline, c.identityReader)
 	switch identityStatus {
 	case host.ProcessIdentityMatch:
