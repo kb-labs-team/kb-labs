@@ -392,9 +392,21 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
     'internal Go tool tests remain enabled on ordinary PRs');
   assert.equal(ciPr.jobs['internal-tool-tests'].needs, 'build-tools');
   assert.equal(ciPr.jobs['affected-check-zone-plan'].outputs.quality_matrix, '${{ steps.plan.outputs.quality_matrix }}');
-  assert.equal(ciPr.jobs['affected-check-zone-plan'].steps.find(step => /Create fail-closed affected zone plan/.test(step.name)).run.includes('affected-check-zones.mjs plan'), true);
+  const zonePlanJob = ciPr.jobs['affected-check-zone-plan'];
+  assert.equal(zonePlanJob.steps.find(step => /Create fail-closed affected zone plan/.test(step.name)).run.includes('affected-check-zones.mjs plan'), true);
+  assert.equal(zonePlanJob.steps.find(step => step.uses?.includes('upload-artifact')).with['if-no-files-found'], 'ignore',
+    'a failed planner should not add an artifact-upload error when it produced no plan');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('affected-check-zone-plan'));
   assert.match(ciPr.jobs['affected-gate'].steps.find(step => /Verify complete affected check zone/.test(step.name)).run, /affected-check-zones\.mjs verify/);
+  const zoneGateSteps = ciPr.jobs['affected-gate'].steps;
+  const plannerFailure = zoneGateSteps.find(step => step.name === 'Report affected zone planner failure');
+  assert.match(plannerFailure.if, /always\(\).*needs\.affected-check-zone-plan\.result != 'success'/);
+  assert.match(plannerFailure.run, /Quality \/ Affected zone plan/);
+  assert.match(plannerFailure.env.RUN_URL, /actions\/runs\/\$\{\{ github\.run_id \}\}/);
+  for (const name of ['Download affected check zone plan', 'Download affected check zone results', 'Verify complete affected check zone results']) {
+    assert.match(zoneGateSteps.find(step => step.name === name).if, /always\(\).*needs\.affected-check-zone-plan\.result == 'success'/,
+      `${name} must not create secondary artifact errors after planner failure`);
+  }
   assert.equal(ciPr.jobs['checks'].needs.includes('build'), true, 'full zone lint/type-check waits for shared build');
   const fastLint = ciPr.jobs['affected-lint'];
   assert.deepEqual(fastLint.needs, ['build-tools', 'affected-check-zone-plan']);

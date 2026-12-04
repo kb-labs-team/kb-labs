@@ -193,3 +193,25 @@ func TestAffectedJSONRetainsManualTaskScopeAndDependencies(t *testing.T) {
 		t.Fatalf("manual test:cli dependencies = %#v, want build", dependencies["test:cli"][pkg.Name])
 	}
 }
+
+// case: S-262.28
+func TestAffectedJSONRetainsManualLintTaskScopeAndDependencies(t *testing.T) {
+	ws := &workspace.Workspace{}
+	pkg := workspace.Package{Name: "github.com/kb-labs/kb-runner", RelPath: "tools/kb-runner", Category: "internal-tool"}
+	cfg := &config.DevkitConfig{Tasks: map[string]config.TaskConfig{
+		"lint": {{Categories: []string{"internal-tool"}, Command: "go vet ./...", ManualOnly: true, Deps: []string{"build"}}},
+	}}
+	data := affectedSelectionJSON(ws, cfg, engine.AffectedSelection{Packages: []workspace.Package{pkg}})
+	tasks := data["taskPackages"].(map[string][]string)
+	if got := tasks["lint"]; len(got) != 0 {
+		t.Fatalf("automatic lint scope = %#v, want no automatic tasks", got)
+	}
+	skipped, ok := data["skippedManualTasks"].([]skippedManualTask)
+	if !ok || !reflect.DeepEqual(skipped, []skippedManualTask{{Package: pkg.Name, Task: "lint", Reason: "manual-only; run explicitly with --packages"}}) {
+		t.Fatalf("manual lint scopes = %#v, want exact package/task/reason", data["skippedManualTasks"])
+	}
+	dependencies := data["taskDependencies"].(map[string]map[string][]string)
+	if !reflect.DeepEqual(dependencies["lint"][pkg.Name], []string{"build"}) {
+		t.Fatalf("manual lint dependencies = %#v, want build", dependencies["lint"])
+	}
+}
