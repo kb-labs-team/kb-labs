@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createReadStream, existsSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 
 const packagesDirectory = resolve(process.argv[2] ?? '');
 const candidateDirectory = resolve(process.argv[3] ?? '');
@@ -115,9 +115,46 @@ const server = createServer(async (request, response) => {
     response.end();
     return;
   }
-  const artifact = !entry.tarball
-    ? join(candidateDirectory, basename(requestedPath))
-    : packagesByDigest.get(entry.sha256);
+  let artifact;
+  if (!entry.tarball) {
+    const artifactURL = new URL(entry.url);
+    let pathSegments;
+    try {
+      pathSegments = decodeURIComponent(artifactURL.pathname).split('/').filter(Boolean);
+    } catch {
+      response.writeHead(404).end();
+      return;
+    }
+    const tail = pathSegments.slice(-3);
+    const safeRouteSegment = value => typeof value === 'string'
+      && /^[A-Za-z0-9][A-Za-z0-9.+_-]*$/.test(value);
+    let relativePath = basename(requestedPath);
+    if (tail[0] === 'binaries' || tail[0] === 'checksum-corrupt') {
+      if (!safeRouteSegment(entry.version) || !safeRouteSegment(entry.filename)
+          || basename(entry.filename) !== entry.filename) {
+        response.writeHead(404).end();
+        return;
+      }
+      if (tail[0] === 'binaries'
+          && tail[1] === entry.version && tail[2] === entry.filename) {
+        relativePath = join('binaries', entry.version, entry.filename);
+      } else if (tail[0] === 'checksum-corrupt'
+          && tail[1] === `${entry.version}-bad-checksum` && tail[2] === entry.filename) {
+        relativePath = join('checksum-corrupt', tail[1], entry.filename);
+      } else {
+        response.writeHead(404).end();
+        return;
+      }
+    }
+    const candidatePath = resolve(candidateDirectory, relativePath);
+    if (candidatePath === candidateDirectory || !candidatePath.startsWith(`${candidateDirectory}${sep}`)) {
+      response.writeHead(404).end();
+      return;
+    }
+    artifact = candidatePath;
+  } else {
+    artifact = packagesByDigest.get(entry.sha256);
+  }
   if (!artifact || !existsSync(artifact)) {
     response.writeHead(404).end();
     return;
