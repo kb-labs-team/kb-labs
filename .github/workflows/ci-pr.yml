@@ -337,7 +337,7 @@ jobs:
             .ci/affected-check-zones.json
             .ci/affected-check-zones.md
           include-hidden-files: true
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 1
 
   # ── 0b. kb-create V2 contract matrix — no registry, Docker or shared HOME ─
@@ -1139,21 +1139,30 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Report affected zone planner failure
+        if: always() && needs.affected-check-zone-plan.result != 'success'
+        env:
+          PLANNER_RESULT: ${{ needs.affected-check-zone-plan.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          echo "::error title=Affected zone planner failed::Quality / Affected zone plan returned $PLANNER_RESULT. See [$RUN_URL]($RUN_URL), job ‘Quality / Affected zone plan’."
+          echo "❌ Affected zone planner failed ($PLANNER_RESULT). Open [Quality / Affected zone plan]($RUN_URL) in this run for the primary error." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Download affected check zone plan
-        if: always()
+        if: always() && needs.affected-check-zone-plan.result == 'success'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: affected-check-zone-plan
           path: .ci/affected-check-zone-plan
       - name: Download affected check zone results
-        if: always()
+        if: always() && needs.affected-check-zone-plan.result == 'success'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           pattern: affected-check-zone-result-*
           path: .ci/affected-check-zone-results
           merge-multiple: true
       - name: Verify complete affected check zone results
-        if: always()
+        if: always() && needs.affected-check-zone-plan.result == 'success'
         env:
           GITHUB_SHA: ${{ github.sha }}
           EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}

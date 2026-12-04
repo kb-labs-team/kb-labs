@@ -65,10 +65,10 @@ func affectedSelectionJSON(ws *workspace.Workspace, cfg *config.DevkitConfig, se
 	packages := make([]string, 0, len(selection.Packages))
 	packageMetadata := make([]map[string]any, 0, len(selection.Packages))
 	internalToolPackages := make([]string, 0)
-	buildPackages, skippedBuildTasks := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "build")
-	testPackages, skippedTestTasks := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "test")
-	testCliPackages, skippedCliTasks := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "test:cli")
-	skippedManualTasks := append(append(skippedBuildTasks, skippedTestTasks...), skippedCliTasks...)
+	buildPackages, _ := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "build")
+	testPackages, _ := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "test")
+	testCliPackages, _ := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "test:cli")
+	var skippedManualTasks []skippedManualTask
 	automaticTestPackages := make(map[string]bool, len(testPackages))
 	for _, name := range testPackages {
 		automaticTestPackages[name] = true
@@ -87,9 +87,20 @@ func affectedSelectionJSON(ws *workspace.Workspace, cfg *config.DevkitConfig, se
 	for _, taskName := range []string{"build", "lint", "type-check", "test", "test:cli"} {
 		taskPackages[taskName] = []string{}
 		taskDependencies[taskName] = make(map[string][]string)
-		selected, _ := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, taskName)
+		selected, skipped := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, taskName)
 		taskPackages[taskName] = selected
+		skippedManualTasks = append(skippedManualTasks, skipped...)
+		scopedPackages := make(map[string]bool, len(selected)+len(skipped))
+		for _, name := range selected {
+			scopedPackages[name] = true
+		}
+		for _, item := range skipped {
+			scopedPackages[item.Package] = true
+		}
 		for _, pkg := range selection.Packages {
+			if !scopedPackages[pkg.Name] {
+				continue
+			}
 			def := engine.ResolvePackageTaskDef(ws, cfg, taskName, pkg)
 			if def == nil {
 				continue
