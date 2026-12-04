@@ -268,6 +268,73 @@ class ContainerOutcomeTests(unittest.TestCase):
                     self.assertFalse(DockerCommandError(argv, 128, error_detail)
                                      .is_exec_teardown_race_for(FULL_CONTAINER_ID))
 
+    def test_namespace_path_rc127_is_reconciled_only_after_confirming_stopped_container(self):
+        detail = (
+            "namespace path: lstat /proc/733150/ns/ipc: no such file or directory"
+        )
+        exact = DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 127, detail)
+        self.assertTrue(exact.is_exec_teardown_race_for(FULL_CONTAINER_ID))
+        self.assertFalse(exact.is_exec_teardown_race_for("another-container"))
+        for error in (
+            DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 126, detail),
+            DockerCommandError(("run", FULL_CONTAINER_ID, "sh"), 127, detail),
+            DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 127,
+                               detail.replace("/ns/ipc", "/ns/mnt")),
+            DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 127,
+                               detail.replace("no such file or directory", "permission denied")),
+            DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 127,
+                               "prefix: " + detail),
+        ):
+            self.assertFalse(error.is_exec_teardown_race_for(FULL_CONTAINER_ID))
+
+        class Backend:
+            def __init__(self, confirmation):
+                self.states = iter((True, confirmation))
+
+            def inspect(self, _container_id):
+                return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
+                        "State": {"Running": True, "ExitCode": 0}}
+
+            def inspect_for_monitor(self, _container_id, *, timeout):
+                running = next(self.states, True)
+                return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
+                        "State": {"Running": running, "ExitCode": 0}}
+
+            def logs(self, _container_id):
+                return {"stdout": "", "stderr": ""}
+
+            def events(self, _since):
+                return []
+
+            def metrics(self, container_id):
+                raise DockerCommandError(("exec", container_id, "sh"), 127, detail)
+
+            def metrics_for_monitor(self, container_id):
+                return self.metrics(container_id)
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
+            captured = collect_container_outcomes(
+                Backend(False), [FULL_CONTAINER_ID], directory, since="now"
+            )
+        self.assertFalse(captured[0]["state"]["Running"])
+
+        for confirmation, expected in ((True, "container remained running"),
+                                       (None, "did not return a boolean")):
+            with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
+                with self.assertRaisesRegex(RuntimeError, expected):
+                    collect_container_outcomes(
+                        Backend(confirmation), [FULL_CONTAINER_ID], directory, since="now"
+                    )
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+            monitor_container(Backend(False), "runner", directory)
+
+        for confirmation, expected in ((True, "container remained running"),
+                                       (None, "did not return a boolean")):
+            with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+                with self.assertRaisesRegex(RuntimeError, expected):
+                    monitor_container(Backend(confirmation), "runner", directory)
+
     def test_stopped_container_rc128_is_reconciled_by_both_monitor_paths(self):
         class Backend:
             def __init__(self, confirmation, detail):
