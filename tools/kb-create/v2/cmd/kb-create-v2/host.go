@@ -230,8 +230,8 @@ func (c hostCommand) spawnSupervisorUntil(ctx context.Context, process *host.Pro
 		case <-exited:
 			return host.Info{}, c.supervisorExited(state, process, <-waitErr, time.Since(started))
 		default:
-			return host.Info{}, c.supervisorHung(state, process, cmd.Process, exited, waitErr, started)
 		}
+		return host.Info{}, c.supervisorHung(state, process, cmd, exited, waitErr, started)
 	default:
 		return host.Info{}, host.StartFailure(state, errors.New("started supervisor process identity result is invalid"), map[string]string{"supervisorLog": state.SupervisorLog(), "nextCommand": contracts.ShellCommand("kb-create", "start", "--platform-root", c.PlatformRoot)})
 	}
@@ -250,9 +250,9 @@ func (c hostCommand) spawnSupervisorUntil(ctx context.Context, process *host.Pro
 		case <-exited:
 			return host.Info{}, c.supervisorExited(state, process, <-waitErr, time.Since(started))
 		case <-deadline.C:
-			return host.Info{}, c.supervisorHung(state, process, cmd.Process, exited, waitErr, started)
+			return host.Info{}, c.supervisorHung(state, process, cmd, exited, waitErr, started)
 		case <-ctx.Done():
-			return host.Info{}, c.supervisorHung(state, process, cmd.Process, exited, waitErr, started)
+			return host.Info{}, c.supervisorHung(state, process, cmd, exited, waitErr, started)
 		case <-ticker.C:
 		}
 	}
@@ -283,9 +283,15 @@ func (c hostCommand) supervisorExited(state host.State, process *host.ProcessRun
 	return failure
 }
 
-func (c hostCommand) supervisorHung(state host.State, process *host.ProcessRunner, child *os.Process, exited <-chan struct{}, waitErr <-chan error, started time.Time) error {
-	killErr := host.TerminateAndReapLaunchedProcess(child, exited)
+func (c hostCommand) supervisorHung(state host.State, process *host.ProcessRunner, command *exec.Cmd, exited <-chan struct{}, waitErr <-chan error, started time.Time) error {
+	if c.testBeforeSupervisorKill != nil && command.Process != nil {
+		c.testBeforeSupervisorKill(command.Process.Pid)
+	}
+	killErr := host.TerminateAndReapLaunchedProcess(command.Process, exited)
 	if errors.Is(killErr, os.ErrProcessDone) {
+		return c.supervisorExited(state, process, <-waitErr, time.Since(started))
+	}
+	if killErr == nil && !supervisorProcessWasKilled(command.ProcessState) {
 		return c.supervisorExited(state, process, <-waitErr, time.Since(started))
 	}
 	_, cleanupErr := halt(context.Background(), process, state)
