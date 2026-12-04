@@ -14,13 +14,13 @@ const readYaml = (file) => load(readFileSync(path.join(root, file), 'utf8'));
 
 test('project-scoped workflow lint registers the checkout in a job-local KB_HOME first', () => {
   const workflow = readYaml('.github/workflows/ci-pr.yml');
-  const job = workflow.jobs['devkit-checks'];
-  const configureIndex = job.steps.findIndex((step) => step.name === 'Configure job-local project registry');
-  const registerIndex = job.steps.findIndex((step) => step.name === 'Register checkout for project-scoped CLI checks');
-  const lintIndex = job.steps.findIndex((step) => step.name === 'Lint workflow definitions');
-  assert.equal(job.steps[configureIndex]?.run, 'echo "KB_HOME=${RUNNER_TEMP}/kb-home" >> "$GITHUB_ENV"');
+  const job = workflow.jobs['affected-tests'];
+  const run = job.steps.find((step) => step.name === 'Build CLI and validate QA cases').run;
+  const configureIndex = run.indexOf('export KB_HOME="${RUNNER_TEMP}/kb-home"');
+  const registerIndex = run.indexOf('pnpm kb project add "$GITHUB_WORKSPACE"');
+  const lintIndex = run.indexOf('pnpm kb workflow lint');
   assert.ok(configureIndex >= 0 && registerIndex > configureIndex && lintIndex > registerIndex, 'temporary registry configuration and checkout registration run before workflow lint');
-  assert.equal(job.steps[registerIndex].run, 'pnpm kb project add "$GITHUB_WORKSPACE"');
+  assert.doesNotMatch(run, /GITHUB_ENV/, 'the project registry does not leak into later tests');
 });
 // case: S-262.7
 test('remote verification builds once and fans out independent and artifact-dependent test matrices', () => {

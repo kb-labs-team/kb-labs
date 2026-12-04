@@ -1,5 +1,16 @@
 # Product decisions log
 
+## 2026-12-04
+
+### The affected PR gate replaces broad PR verification without freshness revalidation
+
+`PR gate / Affected` is the required pull-request check. PR verification selects
+build, quality, tests, and E2E from the change scope; full Journey and workspace
+verification remain on master, nightly, and release paths. A successful gate is
+not invalidated solely because the base branch advances after the tested merge
+SHA. Integration differences are detected by post-merge master CI and integration
+smoke. Cases: S-262.21–S-262.25.
+
 ## 2026-12-02
 
 ### Workflow task worktrees survive daemon restarts
