@@ -182,6 +182,10 @@ class Journey:
         self.memory = parent.memory if parent is not None else JourneyMemory({})
         self._instances.append(self)
 
+    def filter_selected_claims(self, candidates: Iterable[str]) -> list[str]:
+        """Project claim IDs through the resolved completion-owner selection."""
+        return [claim for claim in candidates if claim in self.selected_runner_claims]
+
     def step(self, name: str, capability: str, check: Callable[[], str | None], cases: Iterable[str] = (),
              details: Callable[[], dict[str, Any]] | None = None, *,
              requires: Iterable[str] = (), provides: Iterable[str] = (), role: str = "step",

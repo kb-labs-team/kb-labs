@@ -37,6 +37,28 @@ the step ID before Docker work begins. To restrict execution, `KB_JOURNEY_ONLY`
 filters the resolved runner set; it can contain comma-separated registered
 runner selectors. If the filter omits an owner, the refusal names the missing
 claims and the exact runner command.
+
+For repeated local targeted runs on an isolated Compose project, you can record
+the candidate packages once and strictly reuse them on later runs. This avoids
+republishing while retaining package and registry checks. It is supported only
+by the container lane and requires the candidate tarballs to be prepared first:
+
+```bash
+COMPOSE_PROJECT_NAME=kbjourney-local KB_JOURNEY_NETWORK=kbjourney-local-net \
+  KB_JOURNEY_CASES="S-042" KB_JOURNEY_REUSE_REGISTRY=record e2e/journey/run.sh --no-build
+COMPOSE_PROJECT_NAME=kbjourney-local KB_JOURNEY_NETWORK=kbjourney-local-net \
+  KB_JOURNEY_CASES="S-042" KB_JOURNEY_REUSE_REGISTRY=1 e2e/journey/run.sh --no-build
+```
+
+`record` mode clears only candidate package metadata while Verdaccio is stopped,
+then uses the normal publisher and saves a receipt in the Journey Compose
+project's proof volume after verifying the published bytes. `1` mode never
+clears or publishes: it fails if the receipt is absent or if the candidate
+tarballs, registry versions, dist-tags, integrity metadata, or served bytes have
+changed. Use the same Compose project for both commands. When candidate
+tarballs change, run record mode again; do not use this option in CI or for a
+full case selection. The regular path remains the default.
+
 Prerequisite steps declared by a selected step run first and are reported as
 prerequisites; a failed prerequisite blocks the selected claim with its own
 diagnosis. Unselected named steps appear as `SKIPPED (not selected)` in the

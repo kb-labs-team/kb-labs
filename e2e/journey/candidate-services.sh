@@ -8,6 +8,7 @@ JOURNEY_HOST_STATE=""
 JOURNEY_HOSTS_ADDED=0
 JOURNEY_PUBLISHER_ID=""
 JOURNEY_REGISTRY_HOST_URL=""
+JOURNEY_REGISTRY_STARTED=0
 JOURNEY_NATIVE_REGISTRY_PID=""
 JOURNEY_NATIVE_REGISTRY_STATE=""
 # Same Verdaccio major as the `verdaccio` image in e2e/docker-compose.yml
@@ -75,6 +76,10 @@ journey_stop_native_registry() {
 
 journey_start_registry() {
   if [[ "$JOURNEY_LANE_CONTAINER_RUNTIME" == "none" ]]; then
+    if [[ "${KB_JOURNEY_REUSE_REGISTRY:-0}" != "0" ]]; then
+      echo "Registry reuse is supported only by the container Journey lane." >&2
+      return 2
+    fi
     journey_start_native_registry
     return
   fi
@@ -82,11 +87,16 @@ journey_start_registry() {
     echo "Journey registry needs Docker Compose. Next: install Docker Compose and call e2e/journey/run.sh." >&2
     return 2
   fi
-  # The Verdaccio volume owns immutable third-party tarballs. Clear only
-  # candidate package metadata before the service starts for this run.
-  journey_compose run --rm --no-deps --entrypoint sh verdaccio -s -- /verdaccio/storage \
-    < e2e/verdaccio/clear-candidates.sh
-  journey_compose up -d --wait verdaccio
+  if (( ! JOURNEY_REGISTRY_STARTED )); then
+    if [[ "${KB_JOURNEY_REUSE_REGISTRY:-0}" != "1" ]]; then
+      # Default and explicit record mode clear candidate metadata offline.
+      # Third-party tarballs stay cached in the Verdaccio volume.
+      journey_compose run --rm --no-deps --entrypoint sh verdaccio -s -- /verdaccio/storage \
+        < e2e/verdaccio/clear-candidates.sh
+    fi
+    journey_compose up -d --wait verdaccio
+    JOURNEY_REGISTRY_STARTED=1
+  fi
   local published_port host_port
   published_port=$(journey_compose port verdaccio 4873)
   host_port="${published_port##*:}"
@@ -126,7 +136,11 @@ journey_stop_registry() {
     return
   fi
   (( ! COMPOSE_AVAILABLE )) && return 0
-  journey_compose stop verdaccio >/dev/null
+  if journey_compose stop verdaccio >/dev/null; then
+    JOURNEY_REGISTRY_STARTED=0
+  else
+    return 1
+  fi
 }
 
 journey_start_candidate_registry() {
@@ -163,6 +177,7 @@ journey_start_candidate_registry() {
 }
 
 journey_start_container_services() {
+  local registry_mode=default
   if (( ! COMPOSE_AVAILABLE )); then
     echo "Journey container services need Docker Compose. Next: install Docker Compose and call e2e/journey/run.sh." >&2
     return 2
@@ -172,7 +187,12 @@ journey_start_container_services() {
   if [[ ",${COMPOSE_PROFILES:-}," == *",marketplace-registry,"* ]]; then
     journey_compose up -d --wait marketplace-state marketplace-registry marketplace-tamper
   fi
+  case "${KB_JOURNEY_REUSE_REGISTRY:-0}" in
+    record) registry_mode=record ;;
+    1) registry_mode=reuse ;;
+  esac
   JOURNEY_PUBLISHER_ID=$(journey_compose run -d --name "journey-publisher-$$" \
+    -e "PUBLISH_REGISTRY_MODE=$registry_mode" \
     -e "PUBLISHER_DIAGNOSTIC_NEXT=${JOURNEY_COMPOSE[*]} logs verdaccio" publisher)
 }
 

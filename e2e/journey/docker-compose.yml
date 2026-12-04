@@ -1,6 +1,10 @@
 services:
   publisher:
     networks: [journey]
+    environment:
+      PUBLISH_REUSE_PROOF_PATH: /journey-registry-proof/proof.json
+    volumes:
+      - journey-registry-proof:/journey-registry-proof
 
   origin:
     image: python:3.12-alpine
@@ -112,3 +116,6 @@ networks:
   journey:
     name: ${KB_JOURNEY_NETWORK:-kb-installer-journey}
     internal: ${KB_JOURNEY_NETWORK_INTERNAL:-false}
+
+volumes:
+  journey-registry-proof:
