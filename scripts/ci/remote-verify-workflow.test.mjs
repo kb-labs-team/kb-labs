@@ -10,6 +10,7 @@ import { parseAffectedSelection } from './remote-verify-plan.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const profile = JSON.parse(readFileSync(new URL('./verification-profile.json', import.meta.url), 'utf8'));
+const FIXTURE_BASE_SHA = 'f'.repeat(40);
 const readYaml = (file) => load(readFileSync(path.join(root, file), 'utf8'));
 
 test('project-scoped workflow lint registers the checkout in a job-local KB_HOME first', () => {
@@ -483,7 +484,7 @@ test('verify stream selects affected packages against the pinned master SHA', ()
   try {
     const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
     mkdirSync(gitShim);
-    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/plugin-contracts/src/color-policy.mjs'; exit 0; fi\nexec '${realGit}' "$@"\n`);
+    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then printf '%s\\n' '${FIXTURE_BASE_SHA}'; exit 0; fi\nif [ "$1" = "cat-file" ] && [ "$2" = "-t" ]; then printf '%s\\n' 'commit'; exit 0; fi\nif [ "$1" = "merge-base" ]; then printf '%s\\n' "$2"; exit 0; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/plugin-contracts/src/color-policy.mjs'; exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
     writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
     chmodSync(fakeDevkit, 0o755);
@@ -607,7 +608,7 @@ test('candidate remains full and verify stream uses the pinned master commit', (
   try {
     const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
     mkdirSync(gitShim);
-    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
+    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then printf '%s\\n' '${FIXTURE_BASE_SHA}'; exit 0; fi\nif [ "$1" = "cat-file" ] && [ "$2" = "-t" ]; then printf '%s\\n' 'commit'; exit 0; fi\nif [ "$1" = "merge-base" ]; then printf '%s\\n' "$2"; exit 0; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
     writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
     chmodSync(fakeDevkit, 0o755);
@@ -645,7 +646,7 @@ test('verify stream converts an empty diff to a full selection with a reason', (
   try {
     const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
     mkdirSync(gitShim);
-    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then exit 0; fi\nexec '${realGit}' "$@"\n`);
+    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then printf '%s\\n' '${FIXTURE_BASE_SHA}'; exit 0; fi\nif [ "$1" = "cat-file" ] && [ "$2" = "-t" ]; then printf '%s\\n' 'commit'; exit 0; fi\nif [ "$1" = "merge-base" ]; then printf '%s\\n' "$2"; exit 0; fi\nif [ "$1" = "diff" ]; then exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
     writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
     chmodSync(fakeDevkit, 0o755);
@@ -672,7 +673,7 @@ test('verify stream retries an empty result for a non-empty diff using the compl
   try {
     const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
     mkdirSync(gitShim);
-    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
+    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then printf '%s\\n' '${FIXTURE_BASE_SHA}'; exit 0; fi\nif [ "$1" = "cat-file" ] && [ "$2" = "-t" ]; then printf '%s\\n' 'commit'; exit 0; fi\nif [ "$1" = "merge-base" ]; then printf '%s\\n' "$2"; exit 0; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
     writeFileSync(fakeDevkit, `#!/bin/sh\ncalls=0\n[ ! -f "$REMOTE_SELECTION_CALLS" ] || calls=$(cat "$REMOTE_SELECTION_CALLS")\ncalls=$((calls + 1))\nprintf '%s' "$calls" > "$REMOTE_SELECTION_CALLS"\nif [ "$calls" -eq 1 ]; then printf '%s\\n' '{"ok":true,"data":{"packages":[],"buildPackages":[],"testPackages":[],"internalToolPackages":[],"selectionReason":"affected"}}'; else printf '%s\\n' '{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"full: complete workspace"}}'; fi\n`);
     chmodSync(fakeDevkit, 0o755);
@@ -749,7 +750,7 @@ test('verify stream retries a malformed affected selection against the full work
   try {
     const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
     mkdirSync(gitShim);
-    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
+    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then printf '%s\\n' '${FIXTURE_BASE_SHA}'; exit 0; fi\nif [ "$1" = "cat-file" ] && [ "$2" = "-t" ]; then printf '%s\\n' 'commit'; exit 0; fi\nif [ "$1" = "merge-base" ]; then printf '%s\\n' "$2"; exit 0; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
     writeFileSync(fakeDevkit, `#!/bin/sh\ncalls=0\n[ ! -f "$REMOTE_SELECTION_CALLS" ] || calls=$(cat "$REMOTE_SELECTION_CALLS")\ncalls=$((calls + 1))\nprintf '%s' "$calls" > "$REMOTE_SELECTION_CALLS"\nif [ "$calls" -eq 1 ]; then printf 'not-json\n'; else printf '%s\n' '{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}'; fi\n`);
     chmodSync(fakeDevkit, 0o755);
