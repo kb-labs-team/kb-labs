@@ -410,11 +410,15 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
   assert.equal(ciPr.jobs['checks'].needs.includes('build'), true, 'full zone lint/type-check waits for shared build');
   const fastLint = ciPr.jobs['affected-lint'];
   assert.deepEqual(fastLint.needs, ['build-tools', 'affected-check-zone-plan']);
+  assert.match(fastLint.if, /^always\(\).*needs\.build-tools\.result == 'success'.*needs\.affected-check-zone-plan\.result == 'success'/,
+    'ordinary PR lint must run even though its unrelated test-plan ancestor is skipped');
   assert.match(fastLint.if, /pull_request/);
   assert.match(fastLint.if, /full-ci/);
   assert.ok(!fastLint.needs.includes('build'), 'affected lint must run before and without the TypeScript build');
   assert.equal(fastLint.strategy.matrix, '${{ fromJSON(needs.affected-check-zone-plan.outputs.lint_matrix) }}');
   assert.equal(ciPr.jobs.checks.strategy.matrix, '${{ fromJSON(needs.affected-check-zone-plan.outputs.quality_matrix) }}');
+  assert.match(ciPr.jobs.checks.if, /^always\(\).*needs\.build-tools\.result == 'success'.*needs\.build\.result == 'success'.*needs\.affected-check-zone-plan\.result == 'success'/,
+    'full quality must bypass skipped unrelated ancestors while still requiring its build and plan');
   assert.equal(fastLint.strategy['max-parallel'], 3);
   assert.equal(ciPr.jobs.checks.strategy['max-parallel'], 3);
   const fastLintStep = fastLint.steps.find(step => /Run zone lint/.test(step.name));
