@@ -76,6 +76,141 @@ test('full workspace dist is built once and shared by full tests and Devkit chec
 });
 
 // case: S-262.25
+test('PR affected gate is an always-running SHA-bound check independent of shadow jobs', () => {
+  const gate = ciPr.jobs['affected-gate'];
+  assert.ok(gate, 'the required-check candidate must have a stable job id');
+  assert.equal(gate.name, 'PR gate / Affected');
+  assert.equal(gate.if, 'always()');
+  assert.deepEqual(gate.needs, [
+    'preflight', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'internal-tool-tests', 'e2e-test-plan',
+    'affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth',
+    'launcher-v2-contracts', 'launcher-e2e',
+  ]);
+  for (const shadow of ['full-unit-tests', 'full-dist-for-devkit-build', 'devkit-checks', 'baseline-delta']) {
+    assert.ok(!gate.needs.includes(shadow), `${shadow} stays outside the independent gate`);
+  }
+  assert.equal(ciPr.env.KB_DEVKIT_BASE_REF,
+    '${{ github.event.pull_request.base.sha }}...${{ github.sha }}',
+    'affected selection uses immutable base and tested merge SHAs');
+  const verify = gate.steps.find((step) => step.name === 'Verify tested SHA and summarize affected scope');
+  assert.equal(verify.env.EXPECTED_SHA, '${{ github.sha }}');
+  assert.equal(verify.env.EXPECTED_BASE_SHA, '${{ github.event.pull_request.base.sha }}');
+  assert.match(verify.run, /affected-pr-gate\.mjs/);
+  const gateScript = readFileSync(join(root, 'scripts/ci/affected-pr-gate.mjs'), 'utf8');
+  assert.match(gateScript, /SHA mismatch/);
+  assert.match(gateScript, /missing/);
+  assert.match(gateScript, /skipped/);
+  assert.match(gateScript, /rev-parse', 'HEAD'/);
+  assert.match(gateScript, /rev-parse', 'HEAD\^1'/);
+  assert.equal(workflow('journey-pr.yml').jobs['baseline-delta'].name, 'Journey baseline delta',
+    'the existing required Journey check remains active during rollout');
+  assert.equal(gate.steps[0].with['fetch-depth'], 2, 'the merge parent must be available to verify the PR base');
+  assert.ok(!gate.needs.includes('release-build-preflight'),
+    'the gate must not wait for the unconditional shadow preflight');
+  const release = ciPr.jobs['affected-release-preflight'];
+  assert.equal(release.needs, 'e2e-test-plan');
+  assert.equal(release.if, "needs.e2e-test-plan.outputs.release_preflight_required == 'true'");
+  assert.equal(release.steps.find((step) => step.uses?.includes('release-build-preflight')).with['commit-sha'], '${{ github.sha }}');
+  assert.deepEqual(ciPr.jobs['affected-tests'].needs, ['build-tools', 'build']);
+  assert.ok(!ciPr.jobs['affected-tests'].needs.includes('full-dist-for-devkit-build'));
+  assert.ok(ciPr.jobs['affected-tests'].steps.some((step) => /qa cases validate/.test(step.run ?? '')));
+  const qa = ciPr.jobs['affected-tests'].steps.find((step) => /qa cases validate/.test(step.run));
+  assert.match(qa.run, /--packages @kb-labs\/cli-bin/);
+  assert.match(qa.run, /pnpm --filter @kb-labs\/qa build:cli/);
+  assert.match(qa.run, /pnpm kb project add/);
+  const adapterConfig = readFileSync(join(root, '.kb/kb.config.jsonc'), 'utf8');
+  const adapterSection = adapterConfig.match(/"adapters"\s*:\s*\{([^}]+)\}/s)?.[1];
+  assert.ok(adapterSection, 'the workspace platform adapter config must be readable');
+  const configuredPackages = [...adapterSection.matchAll(/"[^\"]+"\s*:\s*"(@kb-labs\/[^\"]+)"/g)]
+    .map(([, packagePath]) => packagePath.split('/').slice(0, 2).join('/'));
+  const cliBuild = qa.run.split('\n')[0];
+  for (const packageName of new Set(configuredPackages)) {
+    assert.ok(cliBuild.includes(packageName), `${packageName} must be built before project registration`);
+  }
+  assert.ok(cliBuild.includes('@kb-labs/adapters-openai'),
+    'OpenAI provides the manifest-discovered local embeddings default used by the root workspace');
+});
+
+// case: S-262.25
+test('PR affected E2E runs selected suites in the same workflow run as the gate', () => {
+  const plan = ciPr.jobs['e2e-test-plan'];
+  assert.ok(plan.outputs?.generic && plan.outputs?.has_auth && plan.outputs?.has_oauth && plan.outputs?.has_launcher && plan.outputs?.release_preflight_required,
+    'the validated plan exposes its selected E2E scope');
+  for (const id of ['affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth']) {
+    const job = ciPr.jobs[id];
+    assert.ok(job, `${id} must be part of the PR run`);
+    assert.ok(!String(job.if ?? '').includes("github.event_name == 'workflow_run'"));
+  }
+  assert.equal(ciPr.jobs['affected-e2e-prepare'].with['checkout-ref'], '${{ github.sha }}');
+  assert.equal(ciPr.jobs['affected-e2e-prepare'].with['cache-mode'], 'off');
+  assert.match(ciPr.jobs['affected-e2e-prepare'].if, /has_oauth/);
+  assert.equal(ciPr.jobs['affected-e2e-oauth'].if, "needs.e2e-test-plan.outputs.has_auth == 'true' || needs.e2e-test-plan.outputs.has_oauth == 'true'");
+  assert.match(ciPr.jobs['launcher-e2e'].if, /has_launcher/);
+  const launcherGate = ciPr.jobs['launcher-e2e'].steps.find((step) => step.name === 'Apply E2E zone gate');
+  assert.equal(launcherGate.env.LAUNCHER_CHANGED, '${{ needs.e2e-test-plan.outputs.launcher_changed }}');
+  assert.match(launcherGate.run, /LAUNCHER_CHANGED === "true" \|\| selected/);
+  assert.match(launcherGate.run, /Invalid launcher change selector/);
+});
+
+// case: S-262.25
+test('PR affected selector rejects malformed plans and retains auth, OAuth and launcher scope', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'pr-e2e-plan-'));
+  try {
+    mkdirSync(join(dir, '.ci'));
+    symlinkSync(join(root, 'e2e'), join(dir, 'e2e'));
+    const output = join(dir, 'output');
+    const script = ciPr.jobs['e2e-test-plan'].steps.find((step) => step.name === 'Create same-run E2E selection').run;
+    const run = (selected, changes = []) => {
+      writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes }));
+      writeFileSync(output, '');
+      return spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, GITHUB_OUTPUT: output }, encoding: 'utf8' });
+    };
+    assert.equal(run([]).status, 0);
+    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nrelease_preflight_required=false/);
+    assert.equal(run([{ runner: 'docker', suites: ['e2e-auth', 'e2e-oauth'] }]).status, 0);
+    assert.match(readFileSync(output, 'utf8'), /has_auth=true\nhas_oauth=true/);
+    assert.equal(run([{ runner: 'launcher', suites: ['e2e-kb-create'] }]).status, 0);
+    assert.match(readFileSync(output, 'utf8'), /has_launcher=true/);
+    const launcherGate = ciPr.jobs['launcher-e2e'].steps.find((step) => step.name === 'Apply E2E zone gate');
+    const runLauncherGate = (selected, launcherChanged) => {
+      writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes: [] }));
+      writeFileSync(output, '');
+      return spawnSync('bash', ['-e', '-c', launcherGate.run], {
+        cwd: dir,
+        env: { ...process.env, GITHUB_OUTPUT: output, LAUNCHER_CHANGED: String(launcherChanged) },
+        encoding: 'utf8',
+      });
+    };
+    assert.equal(runLauncherGate([], false).status, 0);
+    assert.equal(readFileSync(output, 'utf8'), 'run=false\n');
+    assert.equal(runLauncherGate([], true).status, 0);
+    assert.equal(readFileSync(output, 'utf8'), 'run=true\n', 'launcher path changes must run the full launcher suite');
+    assert.equal(runLauncherGate([{ runner: 'launcher' }], false).status, 0);
+    assert.equal(readFileSync(output, 'utf8'), 'run=true\n', 'a selected launcher zone must run the full launcher suite');
+    assert.notEqual(runLauncherGate(null, false).status, 0, 'malformed plan must fail instead of passing an empty job');
+    assert.equal(run([], [{ paths: ['plugins/example/src/index.ts'] }]).status, 0);
+    assert.match(readFileSync(output, 'utf8'), /release_preflight_required=false/);
+    for (const path of [
+      'plugins/example/package.json', 'pnpm-lock.yaml', 'e2e/auth/spec.ts', 'scripts/release/build.mjs',
+      'plugins/release/scripts/candidate-payload.mjs', 'scripts/release-candidate-post-build.sh',
+      'scripts/prepare-candidate-binaries.sh', '.goreleaser.yaml', '.github/actions/release-build-preflight/action.yml',
+      '.github/workflows/release-build-candidate.yml',
+    ]) {
+      assert.equal(run([], [{ paths: [path] }]).status, 0, `${path} should select release preflight`);
+      assert.match(readFileSync(output, 'utf8'), /release_preflight_required=true/);
+    }
+    assert.notEqual(run([{ runner: 'docker', suites: ['e2e-unknown'] }]).status, 0);
+    assert.equal(readFileSync(output, 'utf8'), '');
+    assert.notEqual(run([{}]).status, 0);
+    assert.notEqual(run([], [{}]).status, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// case: S-262.25
 test('checks show their purpose while the E2E sources and tested tasks stay the same', () => {
   const ci = workflow('ci.yml');
   const security = workflow('security.yml');
@@ -135,7 +270,7 @@ test('CI (PR) validates QA cases from the restored CLI dist before repository ch
 
 test('every devkit test job uploads its task logs when it fails', () => {
   const testJobs = jobs.filter(([, job]) => devkitTestRuns(job).length > 0);
-  assert.equal(testJobs.length, 2);
+  assert.equal(testJobs.length, 3);
   for (const [id, job] of testJobs) {
     const upload = (job.steps ?? []).find((s) => String(s.uses ?? '').startsWith('actions/upload-artifact@') && s.if === 'failure()');
     assert.ok(upload, `${id} must upload .kb/devkit/logs with if: failure()`);

@@ -15,10 +15,9 @@ concurrency:
   group: ci-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-# Diff base: PR base branch (e.g. origin/main...HEAD)
+# Diff base: immutable PR base SHA to the tested merge SHA.
 env:
-  KB_DEVKIT_BASE_REF: >-
-    ${{ format('origin/{0}...HEAD', github.event.pull_request.base.ref) }}
+  KB_DEVKIT_BASE_REF: ${{ github.event.pull_request.base.sha }}...${{ github.sha }}
 
 jobs:
   # ── 0. Preflight — gates everything else (~30s) ────────────────────────────
@@ -61,6 +60,35 @@ jobs:
           channel: canary
           mode: preflight
 
+  # Conditional copy of the exact release preflight used by the aggregate.
+  # The unconditionally running job above remains in shadow; the affected gate
+  # must not wait for it on ordinary PRs.
+  affected-release-preflight:
+    name: Packaging / Release preflight (selected)
+    runs-on: ubuntu-latest
+    needs: e2e-test-plan
+    if: needs.e2e-test-plan.outputs.release_preflight_required == 'true'
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Build platform release flow
+        uses: ./.github/actions/release-build-preflight
+        with:
+          commit-sha: ${{ github.sha }}
+          flow: platform
+          channel: canary
+          mode: preflight
+
   # ── 0a. Resolve E2E ownership from the complete PR diff ──────────────────
   # The same JSON plan drives the selective E2E jobs below.
   e2e-test-plan:
@@ -69,6 +97,11 @@ jobs:
     needs: preflight
     outputs:
       launcher_changed: ${{ steps.resolve-zones.outputs.launcher_changed }}
+      generic: ${{ steps.matrix.outputs.generic }}
+      has_auth: ${{ steps.matrix.outputs.has_auth }}
+      has_oauth: ${{ steps.matrix.outputs.has_oauth }}
+      has_launcher: ${{ steps.matrix.outputs.has_launcher }}
+      release_preflight_required: ${{ steps.matrix.outputs.release_preflight_required }}
     permissions:
       contents: read
       pull-requests: write
@@ -93,6 +126,55 @@ jobs:
           else
             echo "launcher_changed=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Create same-run E2E selection
+        id: matrix
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const plan = JSON.parse(fs.readFileSync('.ci/e2e-test-plan.json', 'utf8'));
+          if (!plan || !Array.isArray(plan.selected) || !Array.isArray(plan.changes)) throw new Error('Invalid E2E plan');
+          const known = new Set();
+          for (const dir of fs.readdirSync('e2e', { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
+            const file = `e2e/${dir.name}/ci.zone.json`;
+            if (fs.existsSync(file)) for (const suite of JSON.parse(fs.readFileSync(file, 'utf8')).suites ?? []) known.add(suite);
+          }
+          const generic = new Set();
+          let auth = false;
+          let oauth = false;
+          let launcher = false;
+          let releasePreflight = false;
+          const releaseSensitive = [
+            /(^|\/)package\.json$/,
+            /^pnpm-lock\.yaml$/,
+            /^pnpm-workspace\.yaml$/,
+            /^devkit\.yaml$/,
+            /^e2e\//,
+            /^plugins\/release\//,
+            /^scripts\/release\//,
+            /^scripts\/(release-candidate-post-build|prepare-candidate-binaries)\.sh$/,
+            /^scripts\/ci\/verification-profile\.json$/,
+            /^tools\/(kb-create|kb-dev|kb-devkit)\//,
+            /^\.goreleaser(?:[.-].*|\/.*)?$/,
+            /^\.github\/actions\/[^/]*release[^/]*(?:\/|$)/,
+            /^\.github\/workflows\/(release-[^/]+\.yml|reusable-installer-journey\.yml|build-go-tools\.yml)$/,
+          ];
+          for (const change of plan.changes) {
+            if (!change || !Array.isArray(change.paths) || change.paths.some((file) => typeof file !== 'string')) throw new Error('Invalid E2E plan change entry');
+            if (change.paths.some((file) => releaseSensitive.some((pattern) => pattern.test(file)))) releasePreflight = true;
+          }
+          for (const zone of plan.selected) {
+            if (!zone || !['docker', 'launcher'].includes(zone.runner) || !Array.isArray(zone.suites) || zone.suites.length === 0) throw new Error('Invalid E2E zone');
+            for (const suite of zone.suites) {
+              if (typeof suite !== 'string' || !/^e2e-[a-z][a-z0-9-]*$/.test(suite) || !known.has(suite)) throw new Error('Invalid or unowned E2E suite');
+              if (suite === 'e2e-auth') auth = true;
+              if (suite === 'e2e-oauth') oauth = true;
+              if (zone.runner === 'launcher') launcher = true;
+              if (zone.runner === 'launcher' && suite !== 'e2e-kb-create') throw new Error('Invalid launcher suite');
+              if (zone.runner === 'docker' && !['e2e-auth', 'e2e-oauth'].includes(suite)) generic.add(suite.slice(4));
+            }
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `generic=${JSON.stringify([...generic])}\nhas_auth=${auth}\nhas_oauth=${oauth}\nhas_launcher=${launcher}\nrelease_preflight_required=${releasePreflight}\n`);
+          NODE
       - name: Record tested E2E source
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -137,7 +219,7 @@ jobs:
     name: Tests / kb-create contracts / ${{ matrix.shard }}
     runs-on: ubuntu-latest
     needs: e2e-test-plan
-    if: needs.e2e-test-plan.outputs.launcher_changed == 'true'
+    if: needs.e2e-test-plan.outputs.launcher_changed == 'true' || needs.e2e-test-plan.outputs.has_launcher == 'true'
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -160,6 +242,9 @@ jobs:
         working-directory: tools/kb-create
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.11'
@@ -191,7 +276,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
@@ -412,6 +504,188 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # ── Shadow replacement candidate: affected checks and selected E2E ────────
+  # These jobs form a self-contained PR gate. The full workspace lanes above
+  # remain active during the branch-protection migration, but are deliberately
+  # not dependencies of the candidate gate. Journey baseline delta stays a
+  # separate required check until repository rules are explicitly switched;
+  # cross-workflow results are not inferred here.
+  affected-tests:
+    name: Tests / Affected unit and CLI
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [build-tools, build]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.11'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install Go tools
+        run: |
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: dist
+      - run: tar xf dist-artifacts.tar
+      - run: pnpm install --frozen-lockfile
+      - name: Build CLI and validate QA cases
+        run: |
+          ./tools/kb-devkit/kb-devkit run build --packages @kb-labs/cli-bin,@kb-labs/adapters-fs,@kb-labs/adapters-state-broker,@kb-labs/adapters-eventbus-cache,@kb-labs/adapters-sqlite,@kb-labs/adapters-pino,@kb-labs/adapters-log-ringbuffer,@kb-labs/adapters-log-document,@kb-labs/adapters-analytics-sqlite,@kb-labs/adapters-service-transport-http,@kb-labs/adapters-openai --no-cache
+          pnpm --filter @kb-labs/qa build:cli
+          export KB_HOME="${RUNNER_TEMP}/kb-home"
+          echo "KB_HOME=$KB_HOME" >> "$GITHUB_ENV"
+          pnpm kb project add "$GITHUB_WORKSPACE"
+          pnpm kb qa cases validate
+          pnpm kb workflow lint --path .kb/workflows --strict
+      - name: Run affected unit and CLI tests
+        run: |
+          ./tools/kb-devkit/kb-devkit run test --affected --diff-only --no-cache
+          ./tools/kb-devkit/kb-devkit run test:cli --affected --diff-only --no-cache
+      - name: Upload devkit task logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: devkit-logs-affected-tests
+          path: .kb/devkit/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  affected-e2e-prepare:
+    name: E2E / Affected prepare
+    needs: e2e-test-plan
+    if: needs.e2e-test-plan.outputs.generic != '[]' || needs.e2e-test-plan.outputs.has_auth == 'true' || needs.e2e-test-plan.outputs.has_oauth == 'true'
+    uses: ./.github/workflows/reusable-e2e-platform-build.yml
+    with:
+      artifact-name: pr-affected-e2e-${{ github.run_id }}
+      checkout-ref: ${{ github.sha }}
+      cache-mode: off
+    permissions:
+      contents: read
+
+  affected-e2e-docker:
+    name: E2E / Affected / ${{ matrix.suite }}
+    needs: [e2e-test-plan, affected-e2e-prepare]
+    if: needs.e2e-test-plan.outputs.generic != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.e2e-test-plan.outputs.generic) }}
+    uses: ./.github/workflows/reusable-e2e-docker.yml
+    with:
+      suite: ${{ matrix.suite }}
+      checkout-ref: ${{ github.sha }}
+      cache-mode: off
+      prebuilt-artifact: pr-affected-e2e-${{ github.run_id }}
+      e2e-package: "@kb-labs/e2e-${{ matrix.suite }}"
+      health-url: http://localhost:4000/ready
+      health-steps: 60
+      playwright-dir: e2e/plugins
+      compose-project: pr-affected-${{ matrix.suite }}
+      artifact-prefix: pr-affected
+    permissions:
+      contents: read
+
+  affected-e2e-auth:
+    name: E2E / Affected / auth
+    needs: [e2e-test-plan, affected-e2e-prepare]
+    if: needs.e2e-test-plan.outputs.has_auth == 'true'
+    uses: ./.github/workflows/reusable-e2e-playwright.yml
+    with:
+      suite: auth
+      checkout-ref: ${{ github.sha }}
+      cache-mode: off
+      prebuilt-artifact: pr-affected-e2e-${{ github.run_id }}
+      compose-files: e2e/docker-compose.yml:e2e/docker-compose.ci.yml:e2e/docker-compose.auth-ci.yml
+      compose-project: pr-affected-auth
+      run-command: cd e2e/auth && pnpm e2e
+      report-dir: e2e/auth/report
+      artifact-prefix: pr-affected-auth
+      studio: true
+      studio-https: false
+      idp: false
+    permissions:
+      contents: read
+
+  affected-e2e-oauth:
+    name: E2E / Affected / oauth
+    needs: [e2e-test-plan, affected-e2e-prepare]
+    if: needs.e2e-test-plan.outputs.has_auth == 'true' || needs.e2e-test-plan.outputs.has_oauth == 'true'
+    uses: ./.github/workflows/reusable-e2e-playwright.yml
+    with:
+      suite: oauth
+      checkout-ref: ${{ github.sha }}
+      cache-mode: off
+      prebuilt-artifact: pr-affected-e2e-${{ github.run_id }}
+      compose-files: e2e/docker-compose.yml:e2e/docker-compose.ci.yml:e2e/docker-compose.auth-ci.yml:e2e/docker-compose.oauth-ci.yml
+      compose-project: pr-affected-oauth
+      run-command: cd e2e/auth && pnpm e2e:oauth
+      report-dir: e2e/auth/report-oauth
+      artifact-prefix: pr-affected-oauth
+      studio: true
+      studio-https: true
+      idp: true
+      hosts-entry: "127.0.0.1 kb-cloud.kblabs.ru"
+    permissions:
+      contents: read
+
+  affected-gate:
+    name: PR gate / Affected
+    runs-on: ubuntu-latest
+    needs: [preflight, affected-release-preflight, build, checks, affected-tests, internal-tool-tests, e2e-test-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, launcher-v2-contracts, launcher-e2e]
+    if: always()
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify tested SHA and summarize affected scope
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          RELEASE_PREFLIGHT_RESULT: ${{ needs.affected-release-preflight.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          TESTS_RESULT: ${{ needs.affected-tests.result }}
+          INTERNAL_TESTS_RESULT: ${{ needs.internal-tool-tests.result }}
+          LAUNCHER_CONTRACTS_RESULT: ${{ needs.launcher-v2-contracts.result }}
+          LAUNCHER_E2E_RESULT: ${{ needs.launcher-e2e.result }}
+          PLAN_RESULT: ${{ needs.e2e-test-plan.result }}
+          E2E_PREPARE_RESULT: ${{ needs.affected-e2e-prepare.result }}
+          E2E_DOCKER_RESULT: ${{ needs.affected-e2e-docker.result }}
+          E2E_AUTH_RESULT: ${{ needs.affected-e2e-auth.result }}
+          E2E_OAUTH_RESULT: ${{ needs.affected-e2e-oauth.result }}
+          SELECTED_DOCKER: ${{ needs.e2e-test-plan.outputs.generic }}
+          SELECTED_AUTH: ${{ needs.e2e-test-plan.outputs.has_auth }}
+          SELECTED_OAUTH: ${{ needs.e2e-test-plan.outputs.has_oauth }}
+          SELECTED_LAUNCHER: ${{ needs.e2e-test-plan.outputs.has_launcher }}
+          LAUNCHER_CHANGED: ${{ needs.e2e-test-plan.outputs.launcher_changed }}
+          RELEASE_PREFLIGHT_REQUIRED: ${{ needs.e2e-test-plan.outputs.release_preflight_required }}
+        run: |
+          set -euo pipefail
+          node scripts/ci/affected-pr-gate.mjs 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
   # ── 4. Workspace checks — devkit structure, deps and boundaries ────────────
   devkit-checks:
     name: Quality / Workspace checks
@@ -422,8 +696,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          # KB_DEVKIT_BASE_REF (origin/<base>...HEAD) must resolve: the affected-aware
-          # manifest-command-naming lint diffs against it.
+          # KB_DEVKIT_BASE_REF uses the immutable PR base and tested merge SHAs
+          # for affected-aware manifest-command-naming lint.
           fetch-depth: 0
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
@@ -465,7 +739,7 @@ jobs:
 
   ci-evidence:
     name: CI evidence
-    needs: [preflight, e2e-test-plan, launcher-v2-contracts, build-tools, build, checks, full-dist-for-devkit-build, full-unit-tests, internal-tool-tests, devkit-checks, launcher-e2e]
+    needs: [preflight, release-build-preflight, affected-release-preflight, e2e-test-plan, launcher-v2-contracts, build-tools, build, checks, full-dist-for-devkit-build, full-unit-tests, internal-tool-tests, devkit-checks, launcher-e2e, affected-tests, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, affected-gate]
     if: always()
     uses: ./.github/workflows/reusable-ci-evidence.yml
     permissions:
@@ -491,7 +765,7 @@ jobs:
     name: E2E / kb-create / ${{ matrix.shard }}
     runs-on: ubuntu-latest
     needs: [build-tools, build, e2e-test-plan]
-    if: needs.e2e-test-plan.outputs.launcher_changed == 'true'
+    if: needs.e2e-test-plan.outputs.launcher_changed == 'true' || needs.e2e-test-plan.outputs.has_launcher == 'true'
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -514,7 +788,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
 
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
@@ -547,16 +828,22 @@ jobs:
 
       - name: Apply E2E zone gate
         id: gate-result
+        env:
+          LAUNCHER_CHANGED: ${{ needs.e2e-test-plan.outputs.launcher_changed }}
         run: |
           set -euo pipefail
-          if node -e '
+          run=$(node -e '
             const plan = require("./.ci/e2e-test-plan.json");
-            process.exit(plan.selected.some((zone) => zone.runner === "launcher") ? 0 : 1);
-          '; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
+            if (!plan || !Array.isArray(plan.selected)) throw new Error("Invalid E2E test plan");
+            if (!["true", "false"].includes(process.env.LAUNCHER_CHANGED)) throw new Error("Invalid launcher change selector");
+            const selected = plan.selected.some((zone) => zone && zone.runner === "launcher");
+            process.stdout.write(String(process.env.LAUNCHER_CHANGED === "true" || selected));
+          ')
+          if [[ "$run" != true && "$run" != false ]]; then
+            echo "Launcher selector returned an invalid result: $run" >&2
+            exit 1
           fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
 
       # All steps below are gated — skip the expensive Verdaccio setup when
       # neither kb-create nor kb-dev sources changed.

@@ -7,12 +7,34 @@ The repository rules show which checks are required for merging.
 
 [CI (PR)](../.github/workflows/ci-pr.yml) runs preflight, affected build, lint and type
 checks, shipped unit and CLI handler tests, and workspace standards checks. The
-`kb-create` checks run when the launcher or its selected E2E zones change.
+`kb-create` checks run when the launcher or its selected E2E zones change. It also
+runs the shadow `PR gate / Affected` lane: affected unit and CLI tests, plus E2E
+suites selected from the complete pull request diff.
 
-The E2E test plan in that run selects [zones](../e2e/CI-ZONES.md) from the full pull
-request diff. [Affected E2E](../.github/workflows/e2e-affected.yml) starts after
-successful PR CI and uses the saved plan and tested merge SHA from that run.
-Its run lists the source and the outcome of each job.
+The E2E test plan selects [zones](../e2e/CI-ZONES.md) from the full pull request
+diff. `PR gate / Affected` checks the tested merge SHA and PR base SHA, then fails
+if a required result is missing, unsuccessful, or for another revision. Its selected
+E2E jobs may be skipped only when the saved plan selects no corresponding suite.
+Changes to release tooling, installer and E2E infrastructure, workspace manifests,
+lockfiles, or the relevant CI definitions also require release build preflight in
+the affected gate. Documentation-only changes can skip E2E, but still share the
+build and quality jobs during this rollout; they do not have a dedicated fast path.
+[Affected E2E](../.github/workflows/e2e-affected.yml) remains a separate
+asynchronous follow-up after successful PR CI and uses the plan and tested merge
+SHA saved by that run.
+
+This is a shadow rollout: `PR gate / Affected` is informational and is not yet a
+required branch-protection check. Existing required checks and the full workspace
+PR lanes remain active; keep the existing `Journey baseline delta` and other
+required statuses in place while comparing the new gate's evidence.
+For cutover, confirm that `PR gate / Affected` has completed successfully on the
+current tested SHA of each PR intended to merge, and review post-merge smoke,
+nightly, and release-candidate evidence. Then add the new status alongside the
+existing required checks. A PR without that status on its current SHA will wait
+until its new run finishes; roll back the added requirement if an unexpected
+missing or failing status blocks the queue. Retire an older required check only
+after the overlap has been observed. The workflow does not change repository
+branch-protection settings.
 
 [Journey baseline delta](../.github/workflows/journey-pr.yml) compares the selected
 installed Journey cases on the base SHA and tested merge SHA. Each SHA has one
@@ -37,6 +59,8 @@ checks alongside the regular jobs. PR description lint and Docs Bot run separate
    unchanged failure with matching evidence remains known debt. A new failure, a
    different failure reason, or missing required evidence blocks the merge. A PR
    in the selected product scope must also show a recovery during stabilization.
+   During the shadow period, inspect `PR gate / Affected` as additional evidence;
+   it does not replace the checks currently required by branch protection.
 4. Merge after checks on the current revision pass. Remove resolved entries from
    the [DevKit baseline](../scripts/ci/devkit-baseline.json) in the fixing PR.
    Retain the full Journey report from the exact release candidate for release
@@ -48,17 +72,30 @@ checks alongside the regular jobs. PR description lint and Docs Bot run separate
 | Workflow | When it runs |
 |---|---|
 | [CI](../.github/workflows/ci.yml) | Pushes to `master` that match its path filters, or manual dispatch. |
-| [Platform E2E](../.github/workflows/e2e-platform.yml) | After successful master CI, on its Monday schedule, by manual dispatch, or for a PR with `full-ci`. |
-| [Nightly user journeys](../.github/workflows/nightly-user-journey.yml) | Daily at 21:00 UTC and by manual dispatch. |
+| [Master integration smoke](../.github/workflows/master-smoke.yml) | Every push to `master`, or manual dispatch from `master`. Each run checks out its triggering commit SHA, runs the local installed smoke, and retains that run's evidence; it does not cancel an earlier SHA's run. |
+| [Platform E2E](../.github/workflows/e2e-platform.yml) | After successful master CI, on its Monday schedule, by manual dispatch, for a PR with `full-ci`, and when called by Nightly or release-candidate verification. |
+| [Nightly user journeys](../.github/workflows/nightly-user-journey.yml) | Daily at 21:00 UTC and by manual dispatch. Pins the triggering SHA across installer journeys, full platform E2E, and full workspace checks; the nightly report combines their outcomes. |
 | [Journey batch](../.github/workflows/journey-batch.yml) | Pushes to `batch/**` and manual dispatch. The workflow retains full installed runs and targeted diagnostics. |
 | [Installer journey](../.github/workflows/installer-journey.yml) | Manual dispatch. Releases and Nightly call the reusable installer workflow. |
 | [Security scan](../.github/workflows/security.yml) and [Deploy](../.github/workflows/deploy.yml) | Their respective schedules, deployment paths, and manual triggers are in the workflow files. |
 
-[Release build](../.github/workflows/release-build-candidate.yml) verifies the exact
-candidate commit with strict workspace checks and the installer Journey required
-by its release policy. [Release delivery](../.github/workflows/release-deliver-candidate.yml)
-verifies and delivers the immutable bundle. The run summaries show the source
-revision, candidate ID, and bundle digest.
+`Master integration smoke` is post-merge feedback during this shadow period; it is
+not a merge requirement. Every master push has its own uncancelled run, so a newer
+push does not discard an earlier commit's smoke result. It runs only the local
+installed smoke for PC-001.2, PC-002.3, and PC-002.8; it is not the secured smoke
+or the full Journey. Nightly owns the full installer, platform E2E, and workspace
+coverage.
+
+[Release build](../.github/workflows/release-build-candidate.yml) verifies its
+`commit_sha` input with candidate workspace and platform E2E checks, and runs the
+installer Journey when the release policy requires it. Each gate checks out that
+exact SHA. The gates retain their own workflow artifacts and reports; they
+independently build verification inputs from the source checkout and are not the
+same files or binaries as the final release bundle. The build summary records the
+source revision, candidate ID, and bundle digest. [Release delivery](../.github/workflows/release-deliver-candidate.yml)
+verifies and delivers that immutable bundle. Use the RC gates as source-revision
+evidence, and inspect the bundle's own digest and release metadata for the artifact
+that will be delivered.
 
 ## Inspect runs
 
@@ -68,6 +105,8 @@ Run these commands from the repository with an authenticated GitHub CLI. Replace
 ```bash
 gh run list --branch master --limit 20
 gh run list --workflow ci-pr.yml --limit 20
+gh run list --workflow master-smoke.yml --limit 20
+gh run list --workflow nightly-user-journey.yml --limit 20
 gh run view 123456789
 gh run view 123456789 --log-failed
 gh run view 123456789 --json jobs --jq '.jobs[] | [.name, .conclusion, .startedAt, .completedAt] | @tsv'

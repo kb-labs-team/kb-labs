@@ -49,6 +49,25 @@ class NightlyReportTests(unittest.TestCase):
         self.assertIn("if: always()\n        with:\n          name: installer-case-coverage", producer)
         self.assertIn("jq -e '.releasePassed == true'", producer)
 
+    # case: S-262.25
+    def test_nightly_report_consumes_platform_e2e_job_result(self):
+        root = Path(__file__).resolve().parents[2]
+        nightly = (root / ".github/workflows/nightly-user-journey.yml").read_text()
+        self.assertIn("platform-e2e-result.json", nightly)
+        self.assertIn("needs.platform-e2e.result", nightly)
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "platform-e2e-result.json").write_text(
+                '{"steps":[{"capability":"platform-e2e","mode":"nightly",'
+                '"name":"full platform E2E","status":"FAIL","message":"GitHub job result: failure"}]}'
+            )
+            Path(directory, "full-workspace-result.json").write_text(
+                '{"steps":[{"capability":"full-workspace","mode":"nightly",'
+                '"name":"full workspace checks","status":"FAIL","message":"GitHub job result: failure"}]}'
+            )
+            results = load_results(directory)
+            self.assertEqual({result["steps"][0]["capability"] for result in results}, {"platform-e2e", "full-workspace"})
+            self.assertEqual(aggregate(results)["status"], "FAIL")
+
     def test_aggregate_compares_previous_status_and_uses_stable_fingerprint(self):
         bad = {"capability": "workflow", "mode": "local", "name": "run", "status": "FAIL",
                "message": "HTTP 404 at host A", "duration_seconds": 1}

@@ -31,11 +31,11 @@
  * @param {Record<string, string>} results map of shard name → GitHub job result
  * @returns {{ ok: boolean, reason: string }}
  */
-export function evaluate(results) {
+export function evaluate(results, { expected = Object.keys(results), allowSkipped = true } = {}) {
   const PASS = new Set(['success', 'skipped']);
-  const entries = Object.entries(results);
+  const entries = expected.map((name) => [name, Object.hasOwn(results, name) ? results[name] : '<missing>']);
 
-  const bad = entries.filter(([, r]) => !PASS.has(r));
+  const bad = entries.filter(([, r]) => r !== 'success' && !(allowSkipped && PASS.has(r)));
   if (bad.length > 0) {
     const detail = bad.map(([name, r]) => `${name}=${r || '<none>'}`).join(', ');
     return {
@@ -58,11 +58,14 @@ export function evaluate(results) {
   return { ok: true, reason: `All E2E shards passed (${summary}).` };
 }
 
-// CLI: `aggregate-e2e-result.mjs <e2e-result> <mcp-result>`
+// CLI: `aggregate-e2e-result.mjs [--require-all] <name=result>...`
 // Kept positional + named so it is trivial to call from the workflow.
 function main(argv) {
-  const [e2e, mcp] = argv;
-  const { ok, reason } = evaluate({ e2e, mcp });
+  const requireAll = argv.includes('--require-all');
+  const pairs = argv.filter((arg) => arg !== '--require-all').map((arg) => arg.split('=', 2));
+  const results = Object.fromEntries(pairs.filter(([name, result]) => name && result));
+  const expected = requireAll ? ['e2e', 'mcp', 'auth', 'oauth'] : Object.keys(results);
+  const { ok, reason } = evaluate(results, { expected, allowSkipped: !requireAll });
   if (ok) {
     console.log(reason);
     process.exit(0);
