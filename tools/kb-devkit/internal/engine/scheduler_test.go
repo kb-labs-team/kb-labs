@@ -22,6 +22,39 @@ func writePkgJSON(t *testing.T, dir, content string) {
 	}
 }
 
+// case: S-262.28
+func TestCombinedUnitAndCLITestsWaitForEveryBuildNode(t *testing.T) {
+	buildA := nodeKey{pkg: "@p/a", task: "build"}
+	buildB := nodeKey{pkg: "@p/b", task: "build"}
+	testA := nodeKey{pkg: "@p/a", task: "test"}
+	cliB := nodeKey{pkg: "@p/b", task: "test:cli"}
+	nodes := map[nodeKey]dagNode{
+		buildA: {},
+		buildB: {},
+		testA:  {deps: []taskDependencyEdge{{from: testA, to: buildA, kind: TaskDependencyKind}}},
+		cliB:   {deps: []taskDependencyEdge{{from: cliB, to: buildB, kind: TaskDependencyKind}}},
+	}
+
+	addBuildBeforeTestBarrier(nodes, []string{"test", "test:cli"})
+	if err := validateTaskGraph(nodes); err != nil {
+		t.Fatalf("build barrier introduced a task graph cycle: %v", err)
+	}
+	for _, testKey := range []nodeKey{testA, cliB} {
+		for _, buildKey := range []nodeKey{buildA, buildB} {
+			found := false
+			for _, dep := range nodes[testKey].deps {
+				if dep.to == buildKey {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("%s is not ordered after build node %s", testKey.task, buildKey.pkg)
+			}
+		}
+	}
+}
+
 // case: S-179.19, S-179.37
 func TestWorkspaceBuildGraphOrdersEveryDeclaredWorkspaceDependency(t *testing.T) {
 	_, sourceFile, _, ok := runtime.Caller(0)

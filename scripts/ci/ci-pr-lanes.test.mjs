@@ -71,6 +71,14 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   }
 });
 
+test('PR preflight runs the targeted CI workflow regression suite', () => {
+  const preflight = ciPr.jobs.preflight;
+  const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
+  assert.equal(regression.run,
+    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
+  assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
+});
+
 // case: S-262.25
 test('PR affected gate is an always-running SHA-bound check independent of shadow jobs', () => {
   const gate = ciPr.jobs['affected-gate'];
@@ -133,7 +141,11 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
     assert.ok(cache, `${id} must restore the shared devkit CAS`);
     assert.equal(cache.with.namespace, 'pr-affected-${{ github.run_id }}-${{ github.run_attempt }}');
     assert.equal(cache.with.mode, id === 'build' ? 'read-write' : 'read-only');
-    assert.equal(cache.with['restore-trusted-master'], 'false', 'this run-local CAS must not import cached test results');
+    assert.equal(
+      cache.with['restore-trusted-master'],
+      id === 'build' ? "${{ github.event_name == 'merge_group' && 'true' || 'false' }}" : 'false',
+      id === 'build' ? 'only merge-group build may restore the trusted seed' : 'test jobs must not import trusted cached test results',
+    );
   }
   assert.ok(ciPr.jobs['affected-cli-qa'].steps.some((step) => /qa cases validate/.test(step.run ?? '')));
   const qa = ciPr.jobs['affected-cli-qa'].steps.find((step) => /qa cases validate/.test(step.run));
@@ -168,6 +180,8 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
     'affected --json exposes the registered CLI task package selection');
   assert.match(readFileSync(join(root, '.devkit/affected.sh'), 'utf8'), /git diff --name-only --no-renames/,
     'build and run selectors preserve both sides of renames from the same tested diff');
+  assert.match(readFileSync(join(root, '.devkit/affected.sh'), 'utf8'), /filter-ci-only-affected-paths\.mjs/,
+    'the selector must filter only explicitly classified CI/docs-only paths');
   for (const packageName of new Set(configuredPackages)) {
     assert.ok(cliBuild.includes(packageName), `${packageName} must be built before project registration`);
   }
@@ -402,7 +416,10 @@ test('affected unit and CLI shards run only for full execution and preserve exac
   assert.match(plan.outputs.test_matrix, /steps.plan.outputs.test_matrix/);
   const planUpload = plan.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@') && step.with.name === 'affected-test-plan');
   assert.equal(planUpload.with['include-hidden-files'], true, 'affected plan artifact must include its .ci files');
-  assert.match(plan.steps.find((step) => /Resolve package selection/.test(step.name)).run, /--changed-files-file/);
+  const packageSelection = plan.steps.find((step) => /Resolve package selection/.test(step.name)).run;
+  assert.match(packageSelection, /filter-ci-only-affected-paths\.mjs --json/);
+  assert.match(packageSelection, /--changed-files-file \.ci\/affected-selection-paths\.json/);
+  assert.match(plan.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@') && step.with.name === 'affected-test-plan').with.path, /affected-selection-paths\.json/);
   assert.ok(!shards.steps.some((step) => /Build CLI and validate QA cases/.test(step.name)), 'CLI build/QA must not serialize test shard 1');
   assert.equal(ciPr.jobs['affected-cli-qa'].if, shards.if);
   assert.deepEqual(ciPr.jobs['affected-cli-qa'].needs, ['build-tools', 'build']);

@@ -42,6 +42,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check Single Version Policy (versions + format)
         run: pnpm deps:lint
+      - name: Run CI workflow and affected-selection regression tests
+        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/remote-verify-workflow.test.mjs
 
   # Run release preflight only when changed inputs can affect packaging.
   affected-release-preflight:
@@ -241,7 +243,8 @@ jobs:
           fs.mkdirSync('.ci', { recursive: true });
           fs.writeFileSync('.ci/affected-changed-paths.json', `${JSON.stringify(paths)}\n`);
           NODE
-          ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/affected-changed-paths.json --json > .ci/affected-selection.json
+          node scripts/ci/filter-ci-only-affected-paths.mjs --json .ci/affected-changed-paths.json .ci/affected-selection-paths.json
+          ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/affected-selection-paths.json --json > .ci/affected-selection.json
       - name: Create exact four-way affected test plan
         id: plan
         env:
@@ -259,6 +262,7 @@ jobs:
           path: |
             .ci/e2e-source.json
             .ci/affected-changed-paths.json
+            .ci/affected-selection-paths.json
             .ci/affected-selection.json
             .ci/affected-test-shards.json
           include-hidden-files: true
@@ -351,7 +355,7 @@ jobs:
         with:
           mode: read-write
           namespace: pr-affected-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-trusted-master: 'false'
+          restore-trusted-master: ${{ github.event_name == 'merge_group' && 'true' || 'false' }}
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools

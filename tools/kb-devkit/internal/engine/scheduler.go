@@ -233,6 +233,7 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 	if err != nil {
 		return RunResult{}, err
 	}
+	addBuildBeforeTestBarrier(nodes, opts.Tasks)
 	if err := validateTaskGraph(nodes); err != nil {
 		return RunResult{}, err
 	}
@@ -634,6 +635,56 @@ func formatTaskCycleEdge(edge TaskCycleEdge) string {
 // initial selection. Such a pair still runs when a selected task declares it as
 // a prerequisite.
 type seedFilter func(pkg workspace.Package, task string) bool
+
+// addBuildBeforeTestBarrier keeps shared build outputs stable while unit and CLI
+// tests run. A combined run can otherwise start one package's test as soon as its
+// own build finishes while another selected package is still rebuilding a
+// workspace dependency that the first test imports.
+func addBuildBeforeTestBarrier(nodes map[nodeKey]dagNode, requestedTasks []string) {
+	var tests []nodeKey
+	for _, task := range requestedTasks {
+		if task != "test" && task != "test:cli" {
+			continue
+		}
+		for key := range nodes {
+			if key.task == task {
+				tests = append(tests, key)
+			}
+		}
+	}
+	if len(tests) == 0 {
+		return
+	}
+	sort.Slice(tests, func(i, j int) bool {
+		if tests[i].pkg == tests[j].pkg {
+			return tests[i].task < tests[j].task
+		}
+		return tests[i].pkg < tests[j].pkg
+	})
+	var builds []nodeKey
+	for key := range nodes {
+		if key.task == "build" {
+			builds = append(builds, key)
+		}
+	}
+	sort.Slice(builds, func(i, j int) bool { return builds[i].pkg < builds[j].pkg })
+	for _, buildKey := range builds {
+		for _, testKey := range tests {
+			node := nodes[testKey]
+			found := false
+			for _, dep := range node.deps {
+				if dep.to == buildKey {
+					found = true
+					break
+				}
+			}
+			if !found {
+				node.deps = append(node.deps, taskDependencyEdge{from: testKey, to: buildKey, kind: TaskDependencyKind})
+				nodes[testKey] = node
+			}
+		}
+	}
+}
 
 func buildDAG(
 	pkgs []workspace.Package,

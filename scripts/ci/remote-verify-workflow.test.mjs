@@ -14,7 +14,7 @@ const readYaml = (file) => load(readFileSync(path.join(root, file), 'utf8'));
 
 test('project-scoped workflow lint registers the checkout in a job-local KB_HOME first', () => {
   const workflow = readYaml('.github/workflows/ci-pr.yml');
-  const job = workflow.jobs['affected-tests'];
+  const job = workflow.jobs['affected-cli-qa'];
   const run = job.steps.find((step) => step.name === 'Build CLI and validate QA cases').run;
   const configureIndex = run.indexOf('export KB_HOME="${RUNNER_TEMP}/kb-home"');
   const registerIndex = run.indexOf('pnpm kb project add "$GITHUB_WORKSPACE"');
@@ -202,7 +202,7 @@ test('remote verification reuses the existing lockfile, Go module, and kb-devkit
   assert.doesNotMatch(cacheWriter.with.key, /hashFiles\(/);
   const expectedRestoreKeys = [
     'devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-${{ inputs.namespace }}-',
-    "${{ inputs.restore-trusted-master == 'true' && format('devkit-cas-{0}-{1}-{2}-trusted-master-', runner.os, runner.arch, steps.toolchain.outputs.partition) || '' }}",
+    "${{ inputs.restore-trusted-master == 'true' && format('devkit-cas-{0}-{1}-{2}-trusted-master-build-only-v1-', runner.os, runner.arch, steps.toolchain.outputs.partition) || '' }}",
   ].join('\n');
   assert.equal(cacheWriter.with['restore-keys'].trim(), expectedRestoreKeys);
   assert.equal(cacheReader.with.key, cacheWriter.with.key);
@@ -251,11 +251,20 @@ test('trusted master cache seed is manual, master-only, and builds through the s
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.ok(steps.indexOf(cas) < steps.indexOf(build));
   assert.equal(cas.uses, './.github/actions/devkit-cas');
-  assert.equal(cas.with.namespace, 'trusted-master');
+  assert.equal(cas.with.namespace, 'trusted-master-build-only-v1');
   assert.equal(cas.with.mode, 'read-write');
   assert.equal(build.env.DEVKIT_CAS_STORE_PATH, '${{ steps.devkit-cas.outputs.store-path }}');
   assert.match(build.run, /kb-devkit" run build --json/);
   assert.doesNotMatch(JSON.stringify(workflow), /\$\{\{\s*secrets\./);
+  const toolchain = steps.find((step) => step.uses === 'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020');
+  const go = steps.find((step) => step.uses === 'actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e');
+  assert.equal(toolchain.with['node-version'], 24);
+  assert.equal(go.with['go-version'], '1.26.11');
+  const filter = steps.find((step) => step.name === 'Retain build-only trusted cache entries');
+  assert.match(filter.run, /devkit-cas-build-only\.mjs/);
+  assert.equal(filter.env.DEVKIT_CAS_STORE_PATH, '${{ steps.devkit-cas.outputs.store-path }}');
+  assert.ok(steps.indexOf(filter) > steps.indexOf(build), 'trusted cache must be pruned after build manifests are produced');
+  assert.match(readFileSync(path.join(root, 'scripts/ci/devkit-cas-build-only.mjs'), 'utf8'), /new Set\(\['build', 'docs:generate'\]\)/);
 
   const devkitConfig = load(readFileSync(path.join(root, 'devkit.yaml'), 'utf8'));
   const goBuildTask = devkitConfig.tasks.build.find((definition) => definition.categories.includes('go-binary'));
@@ -284,13 +293,14 @@ test('CAS roles isolate the sole master writer from concurrent fast-lane jobs', 
   assert.ok(writer.with.mode.includes("'read-write'"));
   assert.equal(readers.length, 3);
   assert.ok(readers.every((step) => step.with.namespace === 'verify' && step.with.mode.includes("'read-only'")));
-  assert.equal(seed.with.namespace, 'trusted-master');
+  assert.equal(seed.with.namespace, 'trusted-master-build-only-v1');
   assert.equal(batch.with.namespace, 'journey');
   assert.equal(action.inputs.namespace.required, true);
   assert.equal(action.inputs['restore-trusted-master'].default, 'true');
   assert.equal(action.runs.steps.find((step) => step.id === 'restore-only').uses, 'actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
   assert.match(guard.run, /refs\/heads\/master/);
   assert.match(guard.run, /workflow_dispatch/);
+  assert.match(guard.run, /trusted-master-build-only-v1/);
   assert.match(guard.run, /Seed DevKit CAS from trusted master/);
 });
 
