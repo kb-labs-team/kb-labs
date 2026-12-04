@@ -263,7 +263,7 @@ test('trusted master cache seed is manual, master-only, and builds through the s
   const authoritativeE2E = readYaml('.github/workflows/e2e-platform.yml');
   const authoritativeBuild = authoritativeE2E.jobs.prepare;
   assert.match(authoritativeBuild.with['cache-mode'], /workflow_call.*read-write.*off/);
-  assert.equal(authoritativeBuild.with['cache-mode'], "${{ github.event_name == 'workflow_call' && 'read-write' || 'off' }}");
+  assert.equal(authoritativeBuild.with['cache-mode'], "${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}");
 });
 
 test('CAS roles isolate the sole master writer from concurrent fast-lane jobs', () => {
