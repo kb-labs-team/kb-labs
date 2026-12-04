@@ -154,7 +154,7 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
-    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
+    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
 });
 
@@ -478,6 +478,52 @@ test('internal tools run in their own visible job on their own affected inputs',
   assert.match(step.run, /--affected --diff-only/, 'runs only when the tools inputs changed');
   assert.ok((job.steps ?? []).some((s) => String(s.uses ?? '').startsWith('actions/setup-go@')), 'same Go toolchain setup');
   assert.ok(ciPr.jobs['ci-evidence'].needs.includes(id), 'the lane is part of the CI evidence');
+});
+
+// case: S-262.29
+test('ordinary PR advisory quality checks consume only the optional warm build and stay outside the required gate', () => {
+  const warm = ciPr.jobs['warm-build'];
+  const plan = ciPr.jobs['advisory-test-plan'];
+  const checks = ciPr.jobs['advisory-checks'];
+  const summary = ciPr.jobs['advisory-feedback'];
+  const gate = ciPr.jobs['affected-gate'];
+  assert.ok(warm && plan && checks && summary, 'advisory lane reuses warm build, then runs exact plan, checks, and summary');
+  for (const [id, job] of Object.entries({ 'advisory-test-plan': plan, 'advisory-checks': checks, 'advisory-feedback': summary })) {
+    assert.match(job.if ?? '', /pull_request/, `${id} runs only for PRs`);
+    assert.ok(!gate.needs.includes(id), `${id} cannot delay or fail the required gate`);
+    assert.ok(!ciPr.jobs['ci-evidence'].needs.includes(id), `${id} remains advisory evidence`);
+  }
+  assert.match(warm.if, /pull_request/);
+  assert.ok(!gate.needs.includes('warm-build'), 'the optional producer must not delay the PR gate');
+  assert.ok(!ciPr.jobs['ci-evidence'].needs.includes('warm-build'), 'the optional producer must not become required evidence');
+  assert.equal(warm.outputs.build_available, '${{ steps.identity.outputs.has_build }}');
+  assert.equal(warm.outputs.artifact_name, '${{ steps.identity.outputs.key }}');
+  assert.ok(warm.steps.some(step => step.uses?.startsWith('actions/upload-artifact@') && step.with.name === '${{ steps.identity.outputs.key }}'));
+  assert.ok(plan.needs.includes('e2e-test-plan'));
+  assert.ok(plan.steps.some(step => /affected-test-shards\.mjs plan/.test(step.run ?? '')));
+  assert.match(plan.outputs.checks_matrix, /steps\.lanes\.outputs\.checks_matrix/);
+  assert.ok(plan.steps.some(step => /Partition advisory work across at most two consumers/.test(step.name)));
+  assert.ok(checks.needs.includes('warm-build') && checks.needs.includes('advisory-test-plan'));
+  assert.match(checks.if, /build_available == 'true'/);
+  assert.equal(checks.strategy['fail-fast'], false);
+  assert.equal(checks.strategy.matrix, '${{ fromJSON(needs.advisory-test-plan.outputs.checks_matrix) }}');
+  assert.ok(checks.steps.some(step => step.uses?.startsWith('actions/download-artifact@') && step.with.name === '${{ needs.warm-build.outputs.artifact_name }}'),
+    'consumer downloads the exact warm artifact from this workflow run');
+  assert.ok(checks.steps.some(step => /import-warm-build\.mjs/.test(step.run ?? '')),
+    'consumer verifies and safely imports the matching build output');
+  assert.ok(!runs(checks).some(step => /run build\b/.test(step.run)), 'advisory consumer must not rebuild');
+  assert.ok(checks.steps.some(step => /run-affected-advisory\.mjs/.test(step.run)));
+  assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.RUN_TYPE_CHECK, '${{ matrix.run_type_check }}');
+  assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.ADVISORY_LANE, '${{ matrix.lane }}');
+  assert.match(checks.steps.find(step => step.with?.name?.startsWith('advisory-test-results-')).with.name, /matrix\.lane/);
+  assert.match(checks.steps.find(step => step.name === 'Upload advisory DevKit logs').with.name, /matrix\.lane/);
+  assert.match(summary.if, /^always\(\)/);
+  assert.match(summary.steps.find(step => /Summarize advisory/.test(step.name)).run, /NOT RUN/);
+  assert.match(summary.steps.find(step => /Summarize advisory/.test(step.name)).run, /warm build/);
+  for (const id of ['build', 'checks', 'affected-tests']) {
+    assert.match(ciPr.jobs[id].if, /merge_group/);
+    assert.ok(gate.needs.includes(id), `${id} remains required for merge groups`);
+  }
 });
 
 // case: S-262.25
