@@ -377,6 +377,49 @@ func TestExpandBuildDependencyClosureAddsUpstreamPackages(t *testing.T) {
 	}
 }
 
+// case: S-262.28
+func TestSharedBuildClosureFeedsTypeCheckPackageWithoutBuildTask(t *testing.T) {
+	root := t.TempDir()
+	coreDir := filepath.Join(root, "core")
+	writePkgJSON(t, coreDir, `{"name":"@fixture/core"}`)
+	consumerDir := filepath.Join(root, "consumer")
+	writePkgJSON(t, consumerDir, `{"name":"@fixture/consumer","dependencies":{"@fixture/core":"workspace:*"}}`)
+	core := workspace.Package{Name: "@fixture/core", Dir: coreDir, Category: "buildable"}
+	consumer := workspace.Package{Name: "@fixture/consumer", Dir: consumerDir, Category: "type-only"}
+	all := []workspace.Package{core, consumer}
+	ws := &workspace.Workspace{Root: root, Packages: all}
+	cfg := &config.DevkitConfig{Tasks: map[string]config.TaskConfig{
+		"build":      {{Categories: []string{"buildable"}, Command: "true"}},
+		"type-check": {{Categories: []string{"type-only"}, Command: "true", Deps: []string{"^build"}}},
+	}}
+
+	buildClosure, err := expandBuildDependencyClosure([]workspace.Package{consumer}, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildNodes, err := buildDAG(buildClosure, []string{"build"}, cfg, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := buildNodes[nodeKey{pkg: "@fixture/core", task: "build"}]; !ok {
+		t.Fatal("shared build closure omitted the workspace dependency required by a package with type-check but no build task")
+	}
+	if _, ok := buildNodes[nodeKey{pkg: "@fixture/consumer", task: "build"}]; ok {
+		t.Fatal("shared build scheduled a task absent from the consumer package")
+	}
+
+	zoneTypeCheckNodes, err := buildDAG([]workspace.Package{consumer}, []string{"type-check"}, cfg, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := zoneTypeCheckNodes[nodeKey{pkg: "@fixture/core", task: "build"}]; ok {
+		t.Fatal("zone type-check unexpectedly owns the cross-zone dependency build task; it must consume the shared build artifact")
+	}
+	if _, ok := zoneTypeCheckNodes[nodeKey{pkg: "@fixture/consumer", task: "type-check"}]; !ok {
+		t.Fatal("zone type-check omitted its selected package")
+	}
+}
+
 func TestBuildDAGSelfDepDoesNotCreateCycle(t *testing.T) {
 	root := t.TempDir()
 

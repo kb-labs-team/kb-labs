@@ -171,3 +171,25 @@ func TestAffectedJSONReportsExactPackageTaskScopesAndTaskDependencies(t *testing
 		t.Fatalf("taskDependencies = %#v, want declared per-package dependencies", data["taskDependencies"])
 	}
 }
+
+// case: S-262.28
+func TestAffectedJSONRetainsManualTaskScopeAndDependencies(t *testing.T) {
+	ws := &workspace.Workspace{}
+	pkg := workspace.Package{Name: "@fixture/manual-plugin", RelPath: "plugins/manual", Category: "plugin-entry"}
+	cfg := &config.DevkitConfig{Tasks: map[string]config.TaskConfig{
+		"build":    {{Categories: []string{"plugin-entry"}, Command: "pnpm build"}},
+		"test:cli": {{Categories: []string{"plugin-entry"}, Command: "pnpm test:cli", ManualOnly: true, Deps: []string{"build"}}},
+	}}
+	data := affectedSelectionJSON(ws, cfg, engine.AffectedSelection{Packages: []workspace.Package{pkg}})
+	if got, want := data["testCliPackages"], []string{}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("automatic test:cli scope = %#v, want no automatic tasks", got)
+	}
+	skipped, ok := data["skippedManualTasks"].([]skippedManualTask)
+	if !ok || !reflect.DeepEqual(skipped, []skippedManualTask{{Package: pkg.Name, Task: "test:cli", Reason: "manual-only; run explicitly with --packages"}}) {
+		t.Fatalf("manual test:cli scopes = %#v, want exact package/task/reason", data["skippedManualTasks"])
+	}
+	dependencies := data["taskDependencies"].(map[string]map[string][]string)
+	if !reflect.DeepEqual(dependencies["test:cli"][pkg.Name], []string{"build"}) {
+		t.Fatalf("manual test:cli dependencies = %#v, want build", dependencies["test:cli"][pkg.Name])
+	}
+}

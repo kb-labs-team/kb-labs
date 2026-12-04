@@ -41,11 +41,11 @@ function selectionFixture() {
     packageMetadata,
     selectionReason: '',
     taskPackages,
-    taskDependencies: Object.fromEntries(Object.entries(taskPackages).map(([task, names]) => [task, Object.fromEntries(names.map((name) => [name, []]))])),
+    taskDependencies: Object.fromEntries(Object.entries(taskPackages).map(([task, names]) => [task, Object.fromEntries([...names, ...(task === 'test:cli' ? ['@p/site'] : [])].map((name) => [name, []]))])),
+    skippedManualTasks: [{ package: '@p/site', task: 'test:cli', reason: 'manual-only; run explicitly with --packages' }],
     ciZones,
     testPackages: ['@p/core', '@p/api', '@p/plugin', '@p/e2e'],
     testCliPackages: ['@p/plugin'],
-    skippedManualTasks: [],
   };
 }
 
@@ -73,6 +73,7 @@ test('zone plan preserves every affected task, labels test shard numbers, and li
   assert.deepEqual(plan.zones.find(({ id }) => id === 'plugins').tasks['test:cli'], ['@p/plugin']);
   assert.deepEqual(plan.zones.find(({ id }) => id === 'plugins').testShardByPackage, { '@p/plugin': 4 });
   assert.deepEqual(plan.zones.find(({ id }) => id === 'e2e-quality').testShardByPackage, { '@p/e2e': 3 });
+  assert.deepEqual(plan.zones.find(({ id }) => id === 'sites').manualTasks, [{ package: '@p/site', task: 'test:cli', reason: 'manual-only; run explicitly with --packages' }]);
   assert.deepEqual(plan.zones.find(({ id }) => id === 'unclassified').tasks.build, ['@p/new-owner']);
   assert.equal(plan.unclassifiedFallback, true);
   assert.deepEqual(plan.qualityMatrix.map(({ zone }) => zone), [
@@ -87,7 +88,17 @@ test('zone plan preserves every affected task, labels test shard numbers, and li
   const zoneResults = plan.qualityMatrix.map(({ zone }) => createAffectedCheckZoneResult({ plan, zone, sha, baseSha }));
   assert.match(verifyAffectedCheckZoneResults(plan, zoneResults), /all 6 quality zone/);
   assert.throws(() => verifyAffectedCheckZoneResults(plan, zoneResults.slice(1)), /Expected 6 zone result artifacts/);
-  assert.throws(() => verifyAffectedCheckZoneResults(plan, zoneResults.map((item) => item.zone === 'plugins' ? { ...item, sha: baseSha } : item)), /SHA\/base differs/);
+  assert.throws(() => verifyAffectedCheckZoneResults(plan, zoneResults.map((item) => item.zone === 'plugins' ? { ...item, sha: baseSha } : item)), /SHA\/base mismatch/);
+  assert.throws(() => verifyAffectedCheckZoneResults(plan, zoneResults.map((item) => item.zone === 'plugins' ? { ...item, status: 'failure' } : item), true), /zone=plugins; packages=@p\/plugin;.*logs artifact=devkit-logs-checks-plugins; retry=.*run lint --packages/);
+  const fastPlan = createAffectedCheckZonePlan({
+    sha, baseSha, changedPaths: ['core/runtime/src/index.ts', 'services/rest-api/core/src/index.ts'],
+    selection, testShards: [
+      { shard: 1, packages: ['@p/api'] }, { shard: 2, packages: ['@p/core'] },
+      { shard: 3, packages: ['@p/e2e'] }, { shard: 4, packages: ['@p/plugin'] },
+    ], fullExecution: false,
+  });
+  const lintOnlyResults = fastPlan.lintMatrix.map(({ zone }) => createAffectedCheckZoneResult({ plan: fastPlan, zone, sha, baseSha, fullExecution: false }));
+  assert.match(verifyAffectedCheckZoneResults(fastPlan, lintOnlyResults, false), /all 6 quality zone/);
 });
 
 // case: S-262.28
@@ -129,9 +140,13 @@ test('zone plan fails closed on missing package ownership, task scope, shard cov
   const plan = createAffectedCheckZonePlan(input);
 
   assert.throws(() => createAffectedCheckZonePlan({ ...input, selection: { ...selection, packageMetadata: selection.packageMetadata.slice(1) } }), /metadata.*match.*packages/i);
+  assert.throws(() => createAffectedCheckZonePlan({ ...input, selection: { ...selection, ciZones: selection.ciZones.slice(0, -1) } }), /include.*unclassified/i);
+  assert.throws(() => createAffectedCheckZonePlan({ ...input, selection: { ...selection, ciZones: selection.ciZones.map((zone, index) => index === 1 ? { ...zone, id: selection.ciZones[0].id } : zone) } }), /unique valid IDs/i);
   assert.throws(() => createAffectedCheckZonePlan({ ...input, selection: { ...selection, taskPackages: { ...selection.taskPackages, lint: ['@p/unknown'] } } }), /subset.*affected/i);
   assert.throws(() => verifyAffectedCheckZonePlan({ ...plan, zones: plan.zones.slice(1) }, selection), /zone coverage/i);
   assert.throws(() => verifyAffectedCheckZonePlan({ ...plan, zones: plan.zones.map((zone) => zone.id === 'plugins' ? { ...zone, tasks: { ...zone.tasks, 'test:cli': [] } } : zone) }, selection), /task.*coverage/i);
+  assert.throws(() => verifyAffectedCheckZonePlan({ ...plan, zones: plan.zones.map((zone) => zone.id === 'core-sdk-shared' ? { ...zone, dependencies: { ...zone.dependencies, lint: { ...zone.dependencies.lint, '@p/core': ['bogus'] } } } : zone) }, selection), /dependencies.*differ/i);
+  assert.throws(() => verifyAffectedCheckZonePlan({ ...plan, qualityMatrix: plan.qualityMatrix.map((item) => item.zone === 'plugins' ? { ...item, lintPackages: [] } : item) }, selection), /matrix task scope/i);
   assert.throws(() => createAffectedCheckZonePlan({ ...input, sha: baseSha }), /distinct.*SHA/i);
   assert.throws(() => createAffectedCheckZonePlan({ ...input, testShards: [{ shard: 1, packages: ['@p/core'] }] }), /test.*shard.*coverage/i);
 });
@@ -143,6 +158,7 @@ test('zone quality matrix includes only nonempty selected zones and emits one se
   selection.packageMetadata = [];
   selection.taskPackages = { build: [], lint: [], 'type-check': [], test: [], 'test:cli': [] };
   selection.taskDependencies = { build: {}, lint: {}, 'type-check': {}, test: {}, 'test:cli': {} };
+  selection.skippedManualTasks = [];
   selection.testPackages = [];
   selection.testCliPackages = [];
   const plan = createAffectedCheckZonePlan({ sha, baseSha, changedPaths: [], selection });
@@ -151,4 +167,37 @@ test('zone quality matrix includes only nonempty selected zones and emits one se
   assert.equal(plan.qualityMatrix[0].empty, true);
   assert.equal(plan.zones.length, 9);
   assert.ok(plan.zones.every((zone) => zone.packages.length === 0));
+});
+
+// case: S-262.28
+test('deferred unit suites stay visible in their owner zone and outside shards', () => {
+  const selection = selectionFixture();
+  selection.packages.push('kb-create');
+  selection.packageMetadata.push({ name: 'kb-create', path: 'tools/kb-create', category: 'go-binary', releaseLane: 'internal-tool' });
+  selection.taskPackages.test.push('kb-create');
+  selection.taskDependencies.build['kb-create'] = ['^build'];
+  selection.taskDependencies.test['kb-create'] = ['build'];
+  const plan = createAffectedCheckZonePlan({
+    sha, baseSha, changedPaths: ['tools/kb-create/v2/main.go'], selection,
+  });
+  assert.deepEqual(plan.deferredTestPackages, ['kb-create']);
+  assert.deepEqual(plan.zones.find(({ id }) => id === 'go-tools').deferredTasks, [{
+    package: 'kb-create', task: 'test', reason: plan.deferredTestReason,
+  }]);
+  assert.equal(plan.zones.find(({ id }) => id === 'go-tools').testShardByPackage['kb-create'], undefined);
+  assert.match(renderAffectedCheckZoneSummary(plan), /kb-create:test \(deferred;/);
+  assert.match(verifyAffectedCheckZonePlan(plan, selection), /Verified/);
+});
+
+// case: S-262.28
+test('ordinary PR matrix excludes type-check-only zones while full matrix retains them', () => {
+  const selection = selectionFixture();
+  selection.taskPackages.lint = selection.taskPackages.lint.filter((name) => name !== '@p/site');
+  delete selection.taskDependencies.lint['@p/site'];
+  const plan = createAffectedCheckZonePlan({
+    sha, baseSha, changedPaths: ['sites/web/apps/web/src/index.ts'], selection,
+  });
+  assert.ok(plan.qualityMatrix.some(({ zone }) => zone === 'sites'));
+  assert.ok(!plan.lintMatrix.some(({ zone }) => zone === 'sites'));
+  assert.match(verifyAffectedCheckZonePlan(plan, selection), /Verified/);
 });

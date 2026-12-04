@@ -323,6 +323,7 @@ func TestCIZonesRejectDuplicateIDsAndUnsafePaths(t *testing.T) {
 	for _, input := range []string{
 		"ciZones:\n  - id: core\n    label: Core\n    paths: [core]\n  - id: core\n    label: Duplicate\n    paths: [other]\n",
 		"ciZones:\n  - id: core\n    label: Core\n    paths: [../outside]\n  - id: unclassified\n    label: Unclassified\n",
+		"ciZones:\n  - id: core\n    label: Core\n    paths: [packages]\n  - id: services\n    label: Services\n    paths: [packages/service]\n  - id: unclassified\n    label: Unclassified\n",
 	} {
 		if _, err := parseYAMLBytes([]byte(input)); err == nil {
 			t.Fatalf("accepted invalid ciZones config: %s", input)

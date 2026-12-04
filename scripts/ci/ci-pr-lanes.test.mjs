@@ -388,6 +388,9 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
   assert.equal(security.jobs['audit-npm'].name, 'Dependency audit');
   assert.deepEqual(ci.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check', 'test', 'test:cli']);
   assert.equal(ciPr.jobs.checks.strategy.matrix, '${{ fromJSON(needs.affected-check-zone-plan.outputs.quality_matrix) }}');
+  assert.equal(ciPr.jobs['internal-tool-tests'].if, undefined,
+    'internal Go tool tests remain enabled on ordinary PRs');
+  assert.equal(ciPr.jobs['internal-tool-tests'].needs, 'build-tools');
   assert.equal(ciPr.jobs['affected-check-zone-plan'].outputs.quality_matrix, '${{ steps.plan.outputs.quality_matrix }}');
   assert.equal(ciPr.jobs['affected-check-zone-plan'].steps.find(step => /Create fail-closed affected zone plan/.test(step.name)).run.includes('affected-check-zones.mjs plan'), true);
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('affected-check-zone-plan'));
@@ -398,7 +401,10 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
   assert.match(fastLint.if, /pull_request/);
   assert.match(fastLint.if, /full-ci/);
   assert.ok(!fastLint.needs.includes('build'), 'affected lint must run before and without the TypeScript build');
-  assert.equal(fastLint.strategy.matrix, '${{ fromJSON(needs.affected-check-zone-plan.outputs.quality_matrix) }}');
+  assert.equal(fastLint.strategy.matrix, '${{ fromJSON(needs.affected-check-zone-plan.outputs.lint_matrix) }}');
+  assert.equal(ciPr.jobs.checks.strategy.matrix, '${{ fromJSON(needs.affected-check-zone-plan.outputs.quality_matrix) }}');
+  assert.equal(fastLint.strategy['max-parallel'], 3);
+  assert.equal(ciPr.jobs.checks.strategy['max-parallel'], 3);
   const fastLintStep = fastLint.steps.find(step => /Run zone lint/.test(step.name));
   assert.match(fastLintStep.run, /--packages/);
   assert.match(fastLintStep.run, /--no-cache/);
@@ -406,6 +412,14 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
   const fullLintStep = ciPr.jobs.checks.steps.find(step => /Run zone lint and type-check/.test(step.name));
   assert.match(fullLintStep.run, /type-check/);
   assert.equal(fullLintStep.env.KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES, undefined, 'full lint does not disable the exported-parameter rule');
+  assert.ok(fastLint.steps.filter(step => step.if === 'matrix.empty != true').length >= 5,
+    'the one empty sentinel skips expensive tool setup and dependency install');
+  const fastLogs = fastLint.steps.find(step => step.name === 'Upload DevKit logs for the affected lint zone');
+  assert.equal(fastLogs.with.name, 'devkit-logs-affected-lint-${{ matrix.zone }}');
+  assert.equal(fastLogs.with['include-hidden-files'], true);
+  const fullLogs = ciPr.jobs.checks.steps.find(step => step.name === 'Upload DevKit logs for the quality zone');
+  assert.equal(fullLogs.with.name, 'devkit-logs-checks-${{ matrix.zone }}');
+  assert.equal(fullLogs.with['include-hidden-files'], true);
 
   const configUrl = new URL('../../infra/devkit/eslint/node.js', import.meta.url).href;
   const inspectRule = (fast) => {
