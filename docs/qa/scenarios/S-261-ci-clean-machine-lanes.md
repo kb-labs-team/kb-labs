@@ -30,6 +30,7 @@ As a KB Labs maintainer, I can rely on local build tooling and CI to catch regre
 | S-261.10 | Run `node scripts/ci/delivery-metrics.mjs --since <date> --baseline scripts/ci/delivery-metrics.baseline-2026-11-12.json` against the repository | The tool reads only GitHub (`gh api` GET requests) and prints JSON followed by a Markdown table for the window: PR lead time (created → merged, and first commit → merged) for `agent/` PRs with p50, p90 and n; merged agent PRs and master commits per day; each open stream PR with its age; for `CI (PR)` runs the queue, run and total wall time (p50, p90), the five slowest jobs by p50, and the red rate; the builds per run with devkit's own `cached`/`scheduled` totals and hit rate parsed from job logs; and the share of runs that queued over 5 minutes. Every baseline value carries a `source` citing the audit file and section, and the table shows the delta against it. A log GitHub no longer serves is counted as unavailable in the output, never skipped silently. An unknown flag or an unparseable `--since` exits non-zero with a message naming it. |
 
 | S-261.11 | Run `kb-dev start gateway --config <temporary-devservices.yaml> --net-offset 0 --json` when an isolated Node service fails before readiness; inspect the structured error envelope | The command exits non-zero with `KB_RUNTIME_COMMAND_FAILED` and includes a structured `data` result containing `ok: false`, the failed service action, an allowlisted error code, and the local log path. Arbitrary action error text and log contents are absent from JSON. Human output retains its existing diagnostic details. |
+| S-261.12 | Push a commit to `master`, then inspect its partial CI result and the next nightly report | The master push runs dependency hygiene immediately. Full workspace build, lint, type-check, tests, CLI tests, workspace checks, and coverage run in the nightly workflow against its exact recorded source SHA; that nightly result is visible in the report and artifact and fails closed if a required job is missing or unsuccessful. CI remains runnable in full with `workflow_dispatch`. Checks without equivalent nightly coverage remain enabled on each master push. |
 
 ## Evidence
 
@@ -54,3 +55,7 @@ When a TMPDIR variant cannot fit the measured TSX socket path, its diagnostic in
 ## Round 7
 
 The `child` package owns its process group, not descendants that leave it with `setsid` or `setpgid`; cancellation, identity-observation failure, and group confirmation all return within the caller's context plus one teardown grace.
+
+## Round 8
+
+The master partial-CI and nightly full-workspace workflow contract test covers S-261.12; it asserts the exact SHA input, required nightly report dependencies, manual full CI path, and that checks without equivalent nightly coverage remain on master push.
