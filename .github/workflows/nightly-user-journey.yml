@@ -17,13 +17,31 @@ jobs:
   installer:
     name: Fresh install journeys
     uses: ./.github/workflows/reusable-installer-journey.yml
+    with:
+      ref: ${{ github.sha }}
+    permissions:
+      contents: read
+
+  platform-e2e:
+    name: Full platform E2E
+    uses: ./.github/workflows/e2e-platform.yml
+    with:
+      checkout-ref: ${{ github.sha }}
+    permissions:
+      contents: read
+
+  full-workspace:
+    name: Full workspace checks
+    uses: ./.github/workflows/reusable-nightly-workspace.yml
+    with:
+      checkout-ref: ${{ github.sha }}
     permissions:
       contents: read
 
   report:
     name: Nightly report and issue sync
     if: always()
-    needs: [installer]
+    needs: [installer, platform-e2e, full-workspace]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -47,14 +65,22 @@ jobs:
       - name: Collect reusable workflow results
         env:
           INSTALLER_RESULT: ${{ needs.installer.result }}
+          PLATFORM_RESULT: ${{ needs.platform-e2e.result }}
+          FULL_WORKSPACE_RESULT: ${{ needs.full-workspace.result }}
         run: |
           mkdir -p .journey/nightly-results
-          RESULT="$INSTALLER_RESULT" python3 - <<'PY'
+          INSTALLER_RESULT="$INSTALLER_RESULT" PLATFORM_RESULT="$PLATFORM_RESULT" FULL_WORKSPACE_RESULT="$FULL_WORKSPACE_RESULT" python3 - <<'PY'
           import json, os
           from pathlib import Path
-          result = os.environ['RESULT']
-          status = 'PASS' if result == 'success' else 'FAIL' if result == 'failure' else 'BLOCKED'
-          Path('.journey/nightly-results/installer-job-result.json').write_text(json.dumps({'schema':'kb.service-journey/v1', 'steps':[{'name': 'installer journey jobs', 'capability':'installer-journeys', 'mode':'nightly', 'status':status, 'duration_seconds':0.0, 'message':'passed' if status == 'PASS' else f'GitHub job result: {result}'}]}) + '\n')
+          for env_name, filename, name, capability in [
+              ('INSTALLER_RESULT', 'installer-job-result.json', 'installer journey jobs', 'installer-journeys'),
+              ('PLATFORM_RESULT', 'platform-e2e-result.json', 'full platform E2E', 'platform-e2e'),
+              ('FULL_WORKSPACE_RESULT', 'full-workspace-result.json', 'full workspace checks', 'full-workspace'),
+          ]:
+              result = os.environ[env_name]
+              status = 'PASS' if result == 'success' else 'FAIL' if result == 'failure' else 'BLOCKED'
+              evidence = {'schema':'kb.service-journey/v1', 'steps':[{'name': name, 'capability':capability, 'mode':'nightly', 'status':status, 'duration_seconds':0.0, 'message':'passed' if status == 'PASS' else f'GitHub job result: {result}'}]}
+              Path('.journey/nightly-results', filename).write_text(json.dumps(evidence) + '\n')
           PY
       - name: Run report and issue-sync unit tests
         run: python3 -m unittest discover -s e2e/journey -p 'test_nightly_report.py' -v
@@ -102,4 +128,10 @@ jobs:
           if-no-files-found: error
       - name: Fail when required capability checks failed
         if: always()
-        run: python3 -c "import json,sys; r=json.load(open('.journey/nightly-results/report.json')); print(r['status']); sys.exit(0 if r['status']=='PASS' else 1)"
+        env:
+          PLATFORM_RESULT: ${{ needs.platform-e2e.result }}
+          FULL_WORKSPACE_RESULT: ${{ needs.full-workspace.result }}
+        run: |
+          python3 -c "import json,sys; r=json.load(open('.journey/nightly-results/report.json')); print(r['status']); sys.exit(0 if r['status']=='PASS' else 1)"
+          test "$PLATFORM_RESULT" = success
+          test "$FULL_WORKSPACE_RESULT" = success

@@ -1,0 +1,102 @@
+#!/usr/bin/env node
+
+import { readAffectedSource } from './affected-ci-source.mjs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const allowedUnselected = new Set(['success', 'skipped']);
+const shaPattern = /^[0-9a-f]{40}$/;
+
+export function evaluateAffectedPrGate(input) {
+  const { expectedSha, actualSha, expectedBaseSha, actualBaseSha } = input;
+  if (!shaPattern.test(expectedSha ?? '') || actualSha !== expectedSha) {
+    throw new Error(`tested merge SHA mismatch: expected ${expectedSha || '(missing)'}, checked out ${actualSha || '(missing)'}`);
+  }
+  if (!shaPattern.test(expectedBaseSha ?? '') || actualBaseSha !== expectedBaseSha) {
+    throw new Error(`tested base SHA mismatch: expected ${expectedBaseSha || '(missing)'}, verified base ${actualBaseSha || '(missing)'}`);
+  }
+
+  const required = ['preflight', 'build', 'checks', 'tests', 'internalTests', 'plan'];
+  for (const name of required) {
+    if (input.results?.[name] !== 'success') {
+      throw new Error(`required result ${name} is ${input.results?.[name] || 'missing'}, expected success`);
+    }
+  }
+
+  if (!Array.isArray(input.selectedDocker) || input.selectedDocker.some((suite) => typeof suite !== 'string' || !/^[a-z][a-z0-9-]*$/.test(suite))) {
+    throw new Error('selected Docker suite output is missing or malformed');
+  }
+  for (const name of ['selectedAuth', 'selectedOauth', 'selectedLauncher', 'launcherChanged', 'releasePreflightRequired']) {
+    if (typeof input[name] !== 'boolean') throw new Error(`selector output ${name} is missing or malformed`);
+  }
+
+  const { results } = input;
+  const e2eSelected = input.selectedDocker.length > 0 || input.selectedAuth || input.selectedOauth;
+  requireSelectedResult('E2E preparation', results.e2ePrepare, e2eSelected);
+  requireSelectedResult('Docker E2E', results.e2eDocker, input.selectedDocker.length > 0);
+  requireSelectedResult('Auth E2E', results.e2eAuth, input.selectedAuth);
+  requireSelectedResult('OAuth E2E', results.e2eOauth, input.selectedOauth);
+  requireSelectedResult('release build preflight', results.releasePreflight, input.releasePreflightRequired);
+
+  const launcherSelected = input.launcherChanged || input.selectedLauncher;
+  requireSelectedResult('launcher contracts', results.launcherContracts, launcherSelected);
+  requireSelectedResult('launcher E2E', results.launcherE2e, launcherSelected);
+
+  return [
+    `Tested merge SHA: ${actualSha}`,
+    `Tested base SHA: ${actualBaseSha}`,
+    `Selected Docker suites: ${JSON.stringify(input.selectedDocker)}`,
+    `Selected auth: ${input.selectedAuth}`,
+    `Selected OAuth: ${input.selectedOauth}`,
+    `Selected launcher: ${input.selectedLauncher || input.launcherChanged}`,
+    `Release preflight required: ${input.releasePreflightRequired}`,
+    `Affected PR gate passed for ${actualSha}.`,
+  ].join('\n');
+}
+
+function requireSelectedResult(label, result, selected) {
+  if (selected) {
+    if (result !== 'success') throw new Error(`${label} is ${result || 'missing'}, expected success for selected scope`);
+  } else if (!allowedUnselected.has(result)) {
+    throw new Error(`${label} is ${result || 'missing'} for unselected scope`);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    const { sha: actualSha, base: actualBaseSha } = readAffectedSource();
+    const selectedDocker = JSON.parse(process.env.SELECTED_DOCKER ?? 'null');
+    const flag = (name) => process.env[name] === 'true' ? true : process.env[name] === 'false' ? false : null;
+    const summary = evaluateAffectedPrGate({
+      expectedSha: process.env.EXPECTED_SHA,
+      expectedBaseSha: process.env.EXPECTED_BASE_SHA,
+      actualSha,
+      actualBaseSha,
+      selectedDocker,
+      selectedAuth: flag('SELECTED_AUTH'),
+      selectedOauth: flag('SELECTED_OAUTH'),
+      selectedLauncher: flag('SELECTED_LAUNCHER'),
+      launcherChanged: flag('LAUNCHER_CHANGED'),
+      releasePreflightRequired: flag('RELEASE_PREFLIGHT_REQUIRED'),
+      results: {
+        preflight: process.env.PREFLIGHT_RESULT,
+        releasePreflight: process.env.RELEASE_PREFLIGHT_RESULT,
+        build: process.env.BUILD_RESULT,
+        checks: process.env.CHECKS_RESULT,
+        tests: process.env.TESTS_RESULT,
+        internalTests: process.env.INTERNAL_TESTS_RESULT,
+        plan: process.env.PLAN_RESULT,
+        e2ePrepare: process.env.E2E_PREPARE_RESULT,
+        e2eDocker: process.env.E2E_DOCKER_RESULT,
+        e2eAuth: process.env.E2E_AUTH_RESULT,
+        e2eOauth: process.env.E2E_OAUTH_RESULT,
+        launcherContracts: process.env.LAUNCHER_CONTRACTS_RESULT,
+        launcherE2e: process.env.LAUNCHER_E2E_RESULT,
+      },
+    });
+    process.stdout.write(`${summary}\n`);
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
+  }
+}

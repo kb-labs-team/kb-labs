@@ -339,13 +339,16 @@ test('reusable installer journey checks out the exact candidate SHA in every job
   assert.equal(releaseCaller.jobs['journey-gate'].with.ref, '${{ inputs.commit_sha }}');
   const ordinaryCallers = [
     '.github/workflows/installer-journey.yml',
-    '.github/workflows/nightly-user-journey.yml',
   ].map((file) => load(readFileSync(path.join(root, file), 'utf8')));
   for (const caller of ordinaryCallers) {
     const job = Object.values(caller.jobs).find((candidate) => candidate.uses === './.github/workflows/reusable-installer-journey.yml');
     assert.ok(job, 'ordinary caller invokes the reusable installer journey');
     assert.equal(job.with?.ref, undefined, 'ordinary callers retain the workflow run SHA default');
   }
+  const nightly = load(readFileSync(path.join(root, '.github/workflows/nightly-user-journey.yml'), 'utf8'));
+  const nightlyJob = Object.values(nightly.jobs).find((candidate) => candidate.uses === './.github/workflows/reusable-installer-journey.yml');
+  assert.ok(nightlyJob, 'nightly caller invokes the reusable installer journey');
+  assert.equal(nightlyJob.with?.ref, '${{ github.sha }}', 'nightly caller pins installer verification to its triggering SHA');
 });
 
 // case: S-261.2

@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { evaluateAffectedPrGate } from './affected-pr-gate.mjs';
+
+const sha = 'a'.repeat(40);
+const baseInput = () => ({
+  expectedSha: sha,
+  actualSha: sha,
+  expectedBaseSha: 'b'.repeat(40),
+  actualBaseSha: 'b'.repeat(40),
+  selectedDocker: [],
+  selectedAuth: false,
+  selectedOauth: false,
+  selectedLauncher: false,
+  launcherChanged: false,
+  releasePreflightRequired: false,
+  results: {
+    preflight: 'success', releasePreflight: 'success', build: 'success', checks: 'success', tests: 'success',
+    internalTests: 'success', plan: 'success', e2ePrepare: 'skipped', e2eDocker: 'skipped',
+    e2eAuth: 'skipped', e2eOauth: 'skipped', launcherContracts: 'skipped', launcherE2e: 'skipped',
+  },
+});
+
+// case: S-262.25
+test('PR affected gate accepts a valid docs-only plan and records exact SHAs', () => {
+  const result = evaluateAffectedPrGate(baseInput());
+  assert.match(result, /Tested merge SHA: a{40}/);
+  assert.match(result, /Tested base SHA: b{40}/);
+  assert.match(result, /Selected Docker suites: \[\]/);
+});
+
+// case: S-262.25
+test('PR affected gate fails closed for missing results and SHA mismatches', () => {
+  const missing = baseInput();
+  delete missing.results.checks;
+  assert.throws(() => evaluateAffectedPrGate(missing), /checks is missing/);
+  const wrongMerge = baseInput();
+  wrongMerge.actualSha = 'c'.repeat(40);
+  assert.throws(() => evaluateAffectedPrGate(wrongMerge), /merge SHA mismatch/);
+  const wrongBase = baseInput();
+  wrongBase.actualBaseSha = 'c'.repeat(40);
+  assert.throws(() => evaluateAffectedPrGate(wrongBase), /base SHA mismatch/);
+});
+
+// case: S-262.25
+test('PR affected gate requires every selected E2E result, including OAuth alone', () => {
+  const selected = baseInput();
+  selected.selectedOauth = true;
+  selected.results.e2ePrepare = 'success';
+  selected.results.e2eOauth = 'skipped';
+  assert.throws(() => evaluateAffectedPrGate(selected), /OAuth E2E is skipped/);
+  selected.results.e2eOauth = 'success';
+  assert.doesNotThrow(() => evaluateAffectedPrGate(selected));
+
+  const selectedDocker = baseInput();
+  selectedDocker.selectedDocker = ['gateway'];
+  selectedDocker.results.e2ePrepare = 'success';
+  selectedDocker.results.e2eDocker = 'skipped';
+  assert.throws(() => evaluateAffectedPrGate(selectedDocker), /Docker E2E is skipped/);
+});
+
+// case: S-262.25
+test('PR affected gate requires launcher contracts and Journey when selector or files require them', () => {
+  const selected = baseInput();
+  selected.selectedLauncher = true;
+  selected.results.launcherContracts = 'success';
+  assert.throws(() => evaluateAffectedPrGate(selected), /launcher E2E is skipped/);
+  selected.results.launcherE2e = 'success';
+  assert.doesNotThrow(() => evaluateAffectedPrGate(selected));
+
+  const changed = baseInput();
+  changed.launcherChanged = true;
+  changed.results.launcherContracts = 'success';
+  changed.results.launcherE2e = 'success';
+  assert.doesNotThrow(() => evaluateAffectedPrGate(changed));
+});
+
+// case: S-262.25
+test('PR affected gate requires release preflight for selected packaging paths', () => {
+  const selected = baseInput();
+  selected.releasePreflightRequired = true;
+  selected.results.releasePreflight = 'skipped';
+  assert.throws(() => evaluateAffectedPrGate(selected), /release build preflight is skipped/);
+  selected.results.releasePreflight = 'failure';
+  assert.throws(() => evaluateAffectedPrGate(selected), /release build preflight is failure/);
+  selected.results.releasePreflight = 'success';
+  assert.doesNotThrow(() => evaluateAffectedPrGate(selected));
+
+  const missingSelector = baseInput();
+  missingSelector.releasePreflightRequired = null;
+  assert.throws(() => evaluateAffectedPrGate(missingSelector), /releasePreflightRequired is missing/);
+});
+
+// case: S-262.25
+test('PR affected gate rejects missing and malformed selector outputs', () => {
+  const missing = baseInput();
+  missing.selectedOauth = null;
+  assert.throws(() => evaluateAffectedPrGate(missing), /selectedOauth is missing/);
+  const malformed = baseInput();
+  malformed.selectedDocker = 'gateway';
+  assert.throws(() => evaluateAffectedPrGate(malformed), /Docker suite output is missing or malformed/);
+});
