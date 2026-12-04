@@ -86,19 +86,22 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
     assert.ok(!gate.needs.includes(shadow), `${shadow} stays outside the independent gate`);
   }
   assert.equal(ciPr.env.KB_DEVKIT_BASE_REF,
-    '${{ github.event.pull_request.base.sha }}...${{ github.sha }}',
+    '${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}...${{ github.sha }}',
     'affected selection uses immutable base and tested merge SHAs');
   const verify = gate.steps.find((step) => step.name === 'Verify tested SHA and summarize affected scope');
   assert.equal(verify.env.EXPECTED_SHA, '${{ github.sha }}');
-  assert.equal(verify.env.EXPECTED_BASE_SHA, '${{ github.event.pull_request.base.sha }}');
+  assert.equal(verify.env.EXPECTED_BASE_SHA, '${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}');
   assert.match(verify.run, /affected-pr-gate\.mjs/);
   const gateScript = readFileSync(join(root, 'scripts/ci/affected-pr-gate.mjs'), 'utf8');
   assert.match(gateScript, /SHA mismatch/);
   assert.match(gateScript, /missing/);
   assert.match(gateScript, /skipped/);
-  assert.match(gateScript, /rev-parse', 'HEAD'/);
-  assert.match(gateScript, /rev-parse', 'HEAD\^1'/);
-  assert.equal(gate.steps[0].with['fetch-depth'], 2, 'the merge parent must be available to verify the PR base');
+  assert.deepEqual(ciPr.on.merge_group.types, ['checks_requested']);
+  assert.equal(gate.steps[0].with['fetch-depth'], 0, 'a grouped base may precede the immediate parent');
+  const planner = ciPr.jobs['e2e-test-plan'];
+  assert.equal(planner.steps.find(step => step.id === 'resolve-zones').env?.KB_DEVKIT_BASE_REF, undefined,
+    'the E2E plan must use the same complete range as affected build and tests');
+  assert.match(planner.steps.find(step => step.name === 'Update PR test-plan comment').if, /github.event_name == 'pull_request'/);
   assert.ok(!gate.needs.includes('release-build-preflight'),
     'the gate must not wait for the unconditional shadow preflight');
   const release = ciPr.jobs['affected-release-preflight'];

@@ -8,7 +8,7 @@ test('affected E2E only runs on request and pins every consumer to validated sou
   const ci = workflow('ci-pr'); const affected = workflow('e2e-affected');
   assert.equal(affected.on.workflow_run, undefined); assert.ok(affected.on.workflow_dispatch); assert.ok(affected.on.pull_request);
   const source = ci.jobs['e2e-test-plan'].steps.find((step) => step.name === 'Record tested E2E source');
-  assert.match(source.run, /git rev-parse HEAD/);
+  assert.match(source.run, /affected-ci-source\.mjs/);
   const d = affected.jobs.discover;
   assert.ok(d.steps.some((step) => step.name === 'Resolve pull request refs'));
   assert.ok(d.steps.some((step) => /git rev-parse HEAD/.test(step.run ?? '')));
