@@ -43,7 +43,7 @@ jobs:
       - name: Check Single Version Policy (versions + format)
         run: pnpm deps:lint
       - name: Run CI workflow and affected-selection regression tests
-        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/remote-verify-workflow.test.mjs
+        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs
 
   # Run release preflight only when changed inputs can affect packaging.
   affected-release-preflight:
@@ -340,6 +340,190 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
+  # This plan is separate from the required merge-group/full-ci plan so
+  # advisory work never becomes a dependency of PR gate / Affected.
+  advisory-test-plan:
+    name: Advisory / Affected test plan
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: [build-tools, e2e-test-plan]
+    outputs:
+      effective_base: ${{ needs.e2e-test-plan.outputs.effective_base }}
+      checks_matrix: ${{ steps.lanes.outputs.checks_matrix || '{"include":[{"lane":"a","run_type_check":true}]}' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with: { name: e2e-test-plan, path: .ci }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with: { name: go-tools, path: tools-bin/ }
+      - name: Install kb-devkit selector
+        run: |
+          chmod +x tools-bin/kb-devkit
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+      - name: Resolve affected package selection
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          if (!process.env.KB_DEVKIT_BASE_REF) throw new Error('KB_DEVKIT_BASE_REF is required');
+          const paths = execFileSync('git', ['diff', '--name-only', '--no-renames', process.env.KB_DEVKIT_BASE_REF], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+          fs.mkdirSync('.ci', { recursive: true });
+          fs.writeFileSync('.ci/affected-changed-paths.json', `${JSON.stringify(paths)}\n`);
+          NODE
+          node scripts/ci/filter-ci-only-affected-paths.mjs --json .ci/affected-changed-paths.json .ci/affected-selection-paths.json
+          ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/affected-selection-paths.json --json > .ci/affected-selection.json
+      - name: Create exact affected unit and CLI shards
+        env:
+          EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
+        run: |
+          node scripts/ci/affected-test-shards.mjs plan .ci/affected-selection.json .ci/affected-changed-paths.json .ci/e2e-source.json .ci/affected-test-shards.json
+          cat .ci/affected-test-shards.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Partition advisory work across at most two consumers
+        id: lanes
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const plan = JSON.parse(fs.readFileSync('.ci/affected-test-shards.json', 'utf8'));
+          const include = plan.shards.length > 1
+            ? [{ lane: 'a', run_type_check: true }, { lane: 'b', run_type_check: false }]
+            : [{ lane: 'a', run_type_check: true }];
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `checks_matrix=${JSON.stringify({ include })}\n`);
+          NODE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: advisory-test-plan
+          path: |
+            .ci/e2e-source.json
+            .ci/affected-changed-paths.json
+            .ci/affected-selection-paths.json
+            .ci/affected-selection.json
+            .ci/affected-test-shards.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  advisory-checks:
+    name: Advisory / Affected checks (${{ matrix.lane }})
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.warm-build.outputs.build_available == 'true'
+    needs: [build-tools, warm-build, advisory-test-plan]
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.advisory-test-plan.outputs.checks_matrix) }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with: { node-version: 24, cache: pnpm }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: { go-version: '1.26.11' }
+      - name: Resolve local CAS path without rebuilding
+        id: cas
+        uses: ./.github/actions/devkit-cas
+        with:
+          mode: off
+          namespace: pr-warm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ needs.warm-build.outputs.artifact_name }}
+          path: .ci/warm-candidate
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with: { name: advisory-test-plan, path: .ci/advisory-plan }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with: { name: go-tools, path: tools-bin/ }
+      - name: Install Go tools and dependencies
+        run: |
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+          cp tools-bin/kb-dev    tools/kb-dev/kb-dev
+          pnpm install --frozen-lockfile
+      - name: Verify and import exact warm build artifacts
+        env:
+          CAS_STORE: ${{ steps.cas.outputs.store-path }}
+          EXPECTED_BASE_SHA: ${{ needs.advisory-test-plan.outputs.effective_base }}
+          WARM_BUILD_DIST: .ci/warm-candidate/dist-artifacts.tar
+          WARM_BUILD_CAS: .ci/warm-candidate/build-cas.tar
+        run: >-
+          node scripts/ci/import-warm-build.mjs
+          .ci/advisory-plan/affected-selection.json
+          .ci/advisory-plan/affected-selection-paths.json
+          .ci/advisory-plan/e2e-source.json
+          .ci/warm-candidate/warm-manifest.json
+          .ci/warm-candidate/dist-artifacts.tar
+          .ci/warm-candidate/build-cas.tar
+      - name: Run type-check and every exact unit/CLI shard
+        env:
+          EXPECTED_BASE_SHA: ${{ needs.advisory-test-plan.outputs.effective_base }}
+          TEST_PLAN: .ci/advisory-plan/affected-test-shards.json
+          AFFECTED_SELECTION: .ci/advisory-plan/affected-selection.json
+          ADVISORY_RESULT_DIR: .ci/advisory-results
+          ADVISORY_LANE: ${{ matrix.lane }}
+          RUN_TYPE_CHECK: ${{ matrix.run_type_check }}
+        run: node scripts/ci/run-affected-advisory.mjs
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: advisory-test-results-${{ matrix.lane }}
+          path: .ci/advisory-results/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Upload advisory DevKit logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: advisory-devkit-logs-${{ matrix.lane }}
+          path: .kb/devkit/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  advisory-feedback:
+    name: Advisory / Feedback summary
+    runs-on: ubuntu-latest
+    if: always() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: [warm-build, advisory-test-plan, advisory-checks]
+    permissions:
+      contents: read
+    steps:
+      - name: Summarize advisory results
+        env:
+          BUILD_RESULT: ${{ needs.warm-build.result }}
+          BUILD_AVAILABLE: ${{ needs.warm-build.outputs.build_available }}
+          PLAN_RESULT: ${{ needs.advisory-test-plan.result }}
+          CHECKS_RESULT: ${{ needs.advisory-checks.result }}
+        run: |
+          {
+            echo '## Optional affected feedback'
+            if [ "$BUILD_RESULT" != success ] || [ "$BUILD_AVAILABLE" != true ]; then
+              echo "- Type-check and unit/CLI tests: **NOT RUN** (warm build result: $BUILD_RESULT; affected build available: ${BUILD_AVAILABLE:-false})."
+            elif [ "$PLAN_RESULT" != success ]; then
+              echo "- Type-check and unit/CLI tests: **NOT RUN** (affected test plan: $PLAN_RESULT)."
+            else
+              echo "- Warm affected build: **$BUILD_RESULT**."
+              echo "- Affected type-check and unit/CLI tests: **$CHECKS_RESULT**."
+            fi
+            echo '- These checks are advisory and are not dependencies of the required PR gate.'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   # ── 0b. kb-create V2 contract matrix — no registry, Docker or shared HOME ─
   # These are the public launcher contract shards. Each shard
   # owns one V2 contract and only deterministic fixtures, making configuration
@@ -400,6 +584,9 @@ jobs:
     name: Build / Warm TypeScript
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      build_available: ${{ steps.identity.outputs.has_build }}
+      artifact_name: ${{ steps.identity.outputs.key }}
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: build-tools
     permissions:
@@ -485,6 +672,15 @@ jobs:
             .ci/build-cas.tar
           retention-days: 2
           compression-level: 3
+      - name: Upload warm build task logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: warm-build-logs
+          path: .kb/devkit/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
 
   # ── 2. Build TS packages in the complete PR diff closure ───────────────────
   build:
