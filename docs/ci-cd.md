@@ -6,26 +6,26 @@ The repository rules show which checks are required for merging.
 ## Pull requests
 
 [CI (PR)](../.github/workflows/ci-pr.yml) exposes the required `PR gate / Affected`
-check. The gate binds results to the tested merge SHA and PR base SHA. It requires
-dependency preflight, affected TypeScript build, lint and type-check, affected unit
-and CLI tests, affected internal-tool tests, QA case validation, and E2E suites
-selected from the complete PR diff. Launcher contracts and launcher E2E run when
-launcher inputs change. Release-sensitive changes also require release build
-preflight. A selected E2E job may be skipped only when the saved plan selects no
-corresponding suite.
+check. Every run verifies the tested merge SHA and its base. An ordinary PR runs
+workspace dependency policy, affected lint, internal-tool tests, and launcher
+contracts when selected. The fast lint profile defers the exported-parameter rule
+until declarations are available.
 
-The gate covers Docker and browser E2E zones selected by the PR diff, plus the
-launcher suites when selected. It does not run the full installer Journey, full
-workspace unit and CLI suite, full workspace build, or full DevKit standards check.
-Those broad checks run on master, nightly, or release verification. There is no
-shadow period: `PR gate / Affected` is the required PR check, and the retired
-`Journey baseline delta` check is no longer a PR requirement. Branch protection is
-configured separately from the workflow files.
+The merge queue checks the combined revision with an affected TypeScript build,
+full lint and type-check, unit and CLI test shards, and QA case validation. The
+long-running `kb-create:test` suite is recorded as deferred; launcher changes
+still run the launcher contract matrix before merge. The complete `kb-create:test`
+suite runs on master CI and in the nightly full-workspace lane.
 
-[Affected E2E](../.github/workflows/e2e-affected.yml) can be started by a label or
-manual dispatch to run selected platform suites for a PR snapshot. The automatic
-`workflow_run` follow-up is disabled because it repeated suites already run by the
-required gate. The manual and labeled routes identify their own PR snapshot.
+Apply the `full-ci` label to request affected build, tests, selected E2E and
+release preflight on the PR. Selected E2E and release preflight otherwise run in
+nightly or release verification, outside the merge gate. Full installer Journey
+and workspace checks also run on master, nightly, or release verification. Branch
+protection is configured separately from the workflow files.
+
+[Affected E2E](../.github/workflows/e2e-affected.yml) can also be started by a
+label or manual dispatch for a PR snapshot. Its automatic `workflow_run`
+follow-up is disabled; manual and labeled runs identify their own PR snapshot.
 
 The workspace DevKit standards check compares inherited findings with the committed
 baseline on master CI. The ordinary PR gate does
@@ -45,11 +45,11 @@ description lint and Docs Bot run separately.
    PRs, and verify against `master` again after they land. Run the affected checks
    locally before starting hosted verification.
 3. Confirm that `PR gate / Affected` passed for the current PR head. Review its
-   selected scope and any separately requested affected E2E run for its PR head
-   snapshot. A newer `master` commit does not require the gate to rerun: master
-   smoke and full checks provide post-merge integration feedback. The full installer
-   Journey remains part of nightly and policy-selected release verification.
-4. Merge after required checks on the current revision pass. Remove resolved
+   reported fast scope and any separately requested affected E2E run for its PR
+   snapshot. The merge queue then checks the combined revision against the current
+   base. The full installer Journey remains part of nightly and policy-selected
+   release verification.
+4. Merge after the queue's required check passes on the combined revision. Remove resolved
    entries from the [DevKit baseline](../scripts/ci/devkit-baseline.json) in the
    fixing PR. Retain the full Journey report from the exact release candidate for
    release acceptance. Use [the QA strategy](qa/TESTING-STRATEGY.md) to choose the

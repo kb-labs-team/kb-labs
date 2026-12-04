@@ -9,6 +9,10 @@ inputs:
   namespace:
     description: Cache role namespace, isolated from other concurrent writers.
     required: true
+  restore-trusted-master:
+    description: Whether cache readers may fall back to the build-only trusted master seed.
+    required: false
+    default: 'true'
 
 outputs:
   cache-hit:
@@ -46,9 +50,9 @@ runs:
           *) echo "unsupported DevKit CAS mode: $CACHE_MODE" >&2; exit 2 ;;
         esac
         [[ "$CACHE_NAMESPACE" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "invalid DevKit CAS namespace" >&2; exit 2; }
-        if [[ "$CACHE_NAMESPACE" == trusted-master ]]; then
+        if [[ "$CACHE_NAMESPACE" == trusted-master-build-only-v1 ]]; then
           [[ "$WORKFLOW_REF" == refs/heads/master && "$WORKFLOW_EVENT" == workflow_dispatch && "$WORKFLOW_NAME" == "Seed DevKit CAS from trusted master" ]] || {
-            echo "trusted-master CAS writes are restricted to the manual master seed workflow" >&2
+          echo "trusted build-only CAS writes are restricted to the manual master seed workflow" >&2
             exit 2
           }
           [[ "$CACHE_MODE" == read-write ]] || { echo "trusted-master CAS seed must be read-write" >&2; exit 2; }
@@ -76,7 +80,7 @@ runs:
         key: devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-${{ inputs.namespace }}-${{ steps.resolve-store.outputs.sha }}
         restore-keys: |
           devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-${{ inputs.namespace }}-
-          devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-trusted-master-
+          ${{ inputs.restore-trusted-master == 'true' && format('devkit-cas-{0}-{1}-{2}-trusted-master-build-only-v1-', runner.os, runner.arch, steps.toolchain.outputs.partition) || '' }}
     - name: Restore kb-devkit CAS without saving
       if: inputs.mode == 'read-only'
       id: restore-only
@@ -88,4 +92,4 @@ runs:
         key: devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-${{ inputs.namespace }}-${{ steps.resolve-store.outputs.sha }}
         restore-keys: |
           devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-${{ inputs.namespace }}-
-          devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-trusted-master-
+          ${{ inputs.restore-trusted-master == 'true' && format('devkit-cas-{0}-{1}-{2}-trusted-master-build-only-v1-', runner.os, runner.arch, steps.toolchain.outputs.partition) || '' }}

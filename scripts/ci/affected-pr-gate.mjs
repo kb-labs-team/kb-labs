@@ -16,40 +16,76 @@ export function evaluateAffectedPrGate(input) {
     throw new Error(`tested base SHA mismatch: expected ${expectedBaseSha || '(missing)'}, verified base ${actualBaseSha || '(missing)'}`);
   }
 
-  const required = ['preflight', 'build', 'checks', 'tests', 'internalTests', 'plan'];
+  const required = ['preflight', 'buildTools', 'internalTests', 'plan'];
   for (const name of required) {
     if (input.results?.[name] !== 'success') {
       throw new Error(`required result ${name} is ${input.results?.[name] || 'missing'}, expected success`);
+    }
+  }
+  if (typeof input.fullExecution !== 'boolean') throw new Error('fullExecution is missing or malformed');
+  if (input.fullCi && !input.fullExecution) throw new Error('full-ci requires the full affected build and test gate');
+  const expectedTestPlan = input.fullExecution ? 'success' : 'skipped';
+  if (input.results?.testPlan !== expectedTestPlan) {
+    throw new Error(`affected test plan result is ${input.results?.testPlan || 'missing'}, expected ${expectedTestPlan}`);
+  }
+  const expectedCliQa = input.fullExecution ? 'success' : 'skipped';
+  if (input.results?.cliQa !== expectedCliQa) {
+    throw new Error(`affected CLI build and QA result is ${input.results?.cliQa || 'missing'}, expected ${expectedCliQa}`);
+  }
+  const expectedLintResult = input.fullExecution ? 'skipped' : 'success';
+  if (input.results?.lint !== expectedLintResult) {
+    throw new Error(`fast affected lint result is ${input.results?.lint || 'missing'}, expected ${expectedLintResult}`);
+  }
+  for (const name of ['build', 'checks', 'tests']) {
+    const expected = input.fullExecution ? 'success' : 'skipped';
+    if (input.results?.[name] !== expected) {
+      throw new Error(`affected ${name} result is ${input.results?.[name] || 'missing'}, expected ${expected}`);
     }
   }
 
   if (!Array.isArray(input.selectedDocker) || input.selectedDocker.some((suite) => typeof suite !== 'string' || !/^[a-z][a-z0-9-]*$/.test(suite))) {
     throw new Error('selected Docker suite output is missing or malformed');
   }
+  if (typeof input.fullCi !== 'boolean') throw new Error('fullCi is missing or malformed');
   for (const name of ['selectedAuth', 'selectedOauth', 'selectedLauncher', 'launcherChanged', 'releasePreflightRequired']) {
     if (typeof input[name] !== 'boolean') throw new Error(`selector output ${name} is missing or malformed`);
   }
 
   const { results } = input;
-  const e2eSelected = input.selectedDocker.length > 0 || input.selectedAuth || input.selectedOauth;
-  requireSelectedResult('E2E preparation', results.e2ePrepare, e2eSelected);
-  requireSelectedResult('Docker E2E', results.e2eDocker, input.selectedDocker.length > 0);
-  requireSelectedResult('Auth E2E', results.e2eAuth, input.selectedAuth);
-  requireSelectedResult('OAuth E2E', results.e2eOauth, input.selectedOauth);
-  requireSelectedResult('release build preflight', results.releasePreflight, input.releasePreflightRequired);
+  if (input.fullCi) {
+    const e2eSelected = input.selectedDocker.length > 0 || input.selectedAuth || input.selectedOauth;
+    requireSelectedResult('E2E preparation', results.e2ePrepare, e2eSelected);
+    requireSelectedResult('Docker E2E', results.e2eDocker, input.selectedDocker.length > 0);
+    requireSelectedResult('Auth E2E', results.e2eAuth, input.selectedAuth);
+    requireSelectedResult('OAuth E2E', results.e2eOauth, input.selectedOauth);
+    requireSelectedResult('release build preflight', results.releasePreflight, input.releasePreflightRequired);
+  } else {
+    for (const [label, result] of [
+      ['E2E preparation', results.e2ePrepare],
+      ['Docker E2E', results.e2eDocker],
+      ['Auth E2E', results.e2eAuth],
+      ['OAuth E2E', results.e2eOauth],
+      ['release build preflight', results.releasePreflight],
+      ['launcher E2E', results.launcherE2e],
+    ]) requireSelectedResult(label, result, false);
+  }
 
   const launcherSelected = input.launcherChanged || input.selectedLauncher;
   requireSelectedResult('launcher contracts', results.launcherContracts, launcherSelected);
-  requireSelectedResult('launcher E2E', results.launcherE2e, launcherSelected);
+  if (input.fullCi) requireSelectedResult('launcher E2E', results.launcherE2e, launcherSelected);
 
+  const scope = input.fullExecution
+    ? `Full affected checks (build, complete lint, type-check, unit/CLI, and CLI build/QA validation)${input.fullCi ? ', plus selected E2E/release checks' : '; selected E2E/release checks remain deferred'}`
+    : 'Fast PR checks (affected lint except exported-parameter rule pending cross-package declarations, dependency policy, Go control-plane tests, selector and SHA); full lint, affected build/type-check/unit/CLI and selected E2E/release checks are deferred';
   return [
     `Tested merge SHA: ${actualSha}`,
     `Tested base SHA: ${actualBaseSha}`,
+    `Gate scope: ${scope}`,
     `Selected Docker suites: ${JSON.stringify(input.selectedDocker)}`,
     `Selected auth: ${input.selectedAuth}`,
     `Selected OAuth: ${input.selectedOauth}`,
     `Selected launcher: ${input.selectedLauncher || input.launcherChanged}`,
-    `Release preflight required: ${input.releasePreflightRequired}`,
+    `Heavy PR validation: ${input.fullCi ? 'enabled' : 'deferred to nightly/release (use full-ci to opt in)'}`,
     `Affected PR gate passed for ${actualSha}.`,
   ].join('\n');
 }
@@ -70,6 +106,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const summary = evaluateAffectedPrGate({
       expectedSha: process.env.EXPECTED_SHA,
       expectedBaseSha: process.env.EXPECTED_BASE_SHA,
+      fullCi: flag('FULL_CI'),
+      fullExecution: flag('FULL_EXECUTION'),
       actualSha,
       actualBaseSha,
       selectedDocker,
@@ -80,12 +118,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       releasePreflightRequired: flag('RELEASE_PREFLIGHT_REQUIRED'),
       results: {
         preflight: process.env.PREFLIGHT_RESULT,
+        buildTools: process.env.BUILD_TOOLS_RESULT,
+        lint: process.env.LINT_RESULT,
         releasePreflight: process.env.RELEASE_PREFLIGHT_RESULT,
         build: process.env.BUILD_RESULT,
         checks: process.env.CHECKS_RESULT,
         tests: process.env.TESTS_RESULT,
         internalTests: process.env.INTERNAL_TESTS_RESULT,
         plan: process.env.PLAN_RESULT,
+        testPlan: process.env.TEST_PLAN_RESULT,
+        cliQa: process.env.CLI_QA_RESULT,
         e2ePrepare: process.env.E2E_PREPARE_RESULT,
         e2eDocker: process.env.E2E_DOCKER_RESULT,
         e2eAuth: process.env.E2E_AUTH_RESULT,

@@ -1,0 +1,222 @@
+#!/usr/bin/env node
+import { appendFileSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+
+const validSha = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+const DEFERRED_TEST_PACKAGES = new Map([
+  ['kb-create', 'Full kb-create test suite runs on master CI and nightly full-workspace checks; launcher-v2-contracts remains required for launcher changes.'],
+]);
+const uniqueStrings = (value, label) => {
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || entry.length === 0) || new Set(value).size !== value.length) {
+    throw new Error(`${label} must be a unique string array.`);
+  }
+  return value;
+};
+
+export function parseAffectedTestSelection(output) {
+  let envelope;
+  try { envelope = JSON.parse(output); } catch (error) { throw new Error(`kb-devkit affected output is invalid JSON: ${error.message}`); }
+  const data = envelope?.data;
+  if (envelope?.ok !== true || !data || typeof data !== 'object') throw new Error('kb-devkit affected returned an unsuccessful or missing data envelope.');
+  const packages = uniqueStrings(data.packages, 'affected packages');
+  const testPackages = uniqueStrings(data.testPackages, 'affected test packages');
+  const testCliPackages = uniqueStrings(data.testCliPackages, 'affected test:cli packages');
+  for (const [label, selected] of [['test', testPackages], ['test:cli', testCliPackages]]) {
+    if (selected.some((name) => !packages.includes(name))) throw new Error(`affected ${label} packages must be a subset of the affected package closure.`);
+  }
+  if (typeof data.selectionReason !== 'string') throw new Error('kb-devkit affected returned no selection reason.');
+  return { packages, testPackages, testCliPackages, selectionReason: data.selectionReason };
+}
+
+export function createAffectedTestPlan({ sha, baseSha, changedPaths, selection, shardLimit = 4 }) {
+  if (!validSha(sha) || !validSha(baseSha) || sha === baseSha) throw new Error('Affected test plan requires distinct immutable 40-character tested and base SHAs.');
+  if (!Array.isArray(changedPaths) || changedPaths.some((file) => typeof file !== 'string' || !file) || new Set(changedPaths).size !== changedPaths.length) {
+    throw new Error('Changed-path manifest must be a unique string array.');
+  }
+  if (!Number.isSafeInteger(shardLimit) || shardLimit !== 4) throw new Error('Affected PR test plan requires exactly four maximum shards.');
+  const selected = parseAffectedTestSelection(JSON.stringify({ ok: true, data: selection }));
+  if (changedPaths.length === 0 && selected.packages.length > 0) {
+    throw new Error('Affected selection returned packages for an empty diff; refusing inconsistent test scope.');
+  }
+  const deferredTestPackages = selected.testPackages.filter((name) => DEFERRED_TEST_PACKAGES.has(name));
+  if (selected.testCliPackages.some((name) => deferredTestPackages.includes(name))) {
+    throw new Error('A deferred unit-test package also has CLI tests; shard tasks must be separated before selecting it.');
+  }
+  const testPackages = selected.testPackages.filter((name) => !DEFERRED_TEST_PACKAGES.has(name));
+  const packages = [...new Set([...testPackages, ...selected.testCliPackages])].sort();
+  const count = Math.min(shardLimit, Math.max(1, packages.length));
+  const shards = Array.from({ length: count }, (_, index) => ({ shard: index + 1, packages: [] }));
+  packages.forEach((name, index) => shards[index % count].packages.push(name));
+  const union = shards.flatMap((shard) => shard.packages);
+  if (union.length !== packages.length || new Set(union).size !== union.length || packages.some((name) => !union.includes(name))) {
+    throw new Error('Affected test shard plan does not partition the selected package set exactly once.');
+  }
+  return {
+    version: 2,
+    sha,
+    baseSha,
+    changedPathCount: changedPaths.length,
+    selectionReason: selected.selectionReason,
+    selectedTestPackages: selected.testPackages,
+    selectedTestCliPackages: selected.testCliPackages,
+    testPackages,
+    testCliPackages: selected.testCliPackages,
+    deferredTestPackages,
+    deferredTestReason: deferredTestPackages.length ? DEFERRED_TEST_PACKAGES.get(deferredTestPackages[0]) : null,
+    packages,
+    empty: packages.length === 0,
+    shards,
+  };
+}
+
+function validatePlannedTaskScope(plan) {
+  const selectedTestPackages = uniqueStrings(plan.selectedTestPackages, 'selected unit test packages');
+  const selectedTestCliPackages = uniqueStrings(plan.selectedTestCliPackages, 'selected test:cli packages');
+  const deferredTestPackages = uniqueStrings(plan.deferredTestPackages, 'deferred unit test packages');
+  const testPackages = uniqueStrings(plan.testPackages, 'planned unit test packages');
+  const testCliPackages = uniqueStrings(plan.testCliPackages, 'planned test:cli packages');
+  const expectedDeferred = selectedTestPackages.filter((name) => DEFERRED_TEST_PACKAGES.has(name));
+  if (selectedTestCliPackages.some((name) => expectedDeferred.includes(name))) {
+    throw new Error('A deferred unit-test package also has CLI tests; shard tasks must be separated before selecting it.');
+  }
+  if (JSON.stringify(deferredTestPackages) !== JSON.stringify(expectedDeferred)) {
+    throw new Error('Affected test plan deferral scope does not match the selected test tasks.');
+  }
+  if (JSON.stringify(testPackages) !== JSON.stringify(selectedTestPackages.filter((name) => !DEFERRED_TEST_PACKAGES.has(name)))
+      || JSON.stringify(testCliPackages) !== JSON.stringify(selectedTestCliPackages)) {
+    throw new Error('Affected test plan planned test tasks differ from the selected task scope.');
+  }
+  const expectedReason = deferredTestPackages.length ? DEFERRED_TEST_PACKAGES.get(deferredTestPackages[0]) : null;
+  if (plan.deferredTestReason !== expectedReason) {
+    throw new Error('Affected test plan deferral reason is missing or inconsistent.');
+  }
+  return { testPackages, testCliPackages };
+}
+
+export function verifyAffectedTestArtifacts({ plan, shardResults }) {
+  if (!plan || plan.version !== 2 || !validSha(plan.sha) || !validSha(plan.baseSha)) throw new Error('Affected test plan is malformed.');
+  const { testPackages, testCliPackages } = validatePlannedTaskScope(plan);
+  const packages = uniqueStrings(plan.packages, 'planned test package union');
+  const expectedPackages = [...new Set([...testPackages, ...testCliPackages])].sort();
+  if (JSON.stringify(packages) !== JSON.stringify(expectedPackages)) throw new Error('Affected test plan package union differs from its unit/CLI task selections.');
+  if (!Array.isArray(plan.shards) || plan.shards.length < 1 || plan.shards.length > 4) throw new Error('Affected test plan must contain between one and four shards.');
+  const seenShards = new Set();
+  const planned = [];
+  for (const shard of plan.shards) {
+    if (!Number.isSafeInteger(shard?.shard) || shard.shard < 1 || seenShards.has(shard.shard)) throw new Error('Affected test plan contains a missing or duplicate shard number.');
+    seenShards.add(shard.shard);
+    const shardPackages = uniqueStrings(shard.packages, `shard ${shard.shard} packages`);
+    if (shardPackages.some((name) => !packages.includes(name))) throw new Error(`Shard ${shard.shard} contains an unselected package.`);
+    planned.push(...shardPackages);
+  }
+  if (planned.length !== packages.length || new Set(planned).size !== planned.length || packages.some((name) => !planned.includes(name))) {
+    throw new Error('Affected test shards do not cover the planned package union exactly once.');
+  }
+  if (plan.empty !== (packages.length === 0)) throw new Error('Affected test plan empty marker is inconsistent with its package selection.');
+  if (!Array.isArray(shardResults)) throw new Error('Affected test shard results are missing.');
+  if (shardResults.length !== plan.shards.length) throw new Error(`Expected ${plan.shards.length} shard result artifacts, found ${shardResults.length}.`);
+  const resultByShard = new Map();
+  for (const result of shardResults) {
+    if (!result || !Number.isSafeInteger(result.shard) || resultByShard.has(result.shard)) throw new Error('Shard result artifacts contain a malformed or duplicate shard number.');
+    resultByShard.set(result.shard, result);
+  }
+  for (const shard of plan.shards) {
+    const result = resultByShard.get(shard.shard);
+    if (!result) throw new Error(`Missing result artifact for shard ${shard.shard}.`);
+    if (result.sha !== plan.sha || result.baseSha !== plan.baseSha) throw new Error(`Shard ${shard.shard} result SHA/base does not match the plan.`);
+    if (JSON.stringify(uniqueStrings(result.packages, `shard ${shard.shard} result packages`)) !== JSON.stringify(shard.packages)) {
+      throw new Error(`Shard ${shard.shard} result package list does not match the plan.`);
+    }
+    const expectedStatus = plan.empty ? 'no-tests' : 'success';
+    if (result.status !== expectedStatus) throw new Error(`Shard ${shard.shard} status is ${result.status || 'missing'}, expected ${expectedStatus}.`);
+  }
+  return `Verified all ${plan.shards.length} shard result(s); ${packages.length} affected unit/CLI package(s) are covered exactly once.`;
+}
+
+function saveShardResult(plan, shard, status) {
+  const resultPath = process.env.SHARD_RESULT_PATH;
+  if (!resultPath) throw new Error('SHARD_RESULT_PATH is required to record shard completion.');
+  writeFileSync(resultPath, `${JSON.stringify({ version: 1, sha: plan.sha, baseSha: plan.baseSha, shard: shard.shard, packages: shard.packages, status })}\n`);
+}
+
+export function verifyShardResult({ plan, shardNumber, resultEnvelope, exitCode }) {
+  if (!plan || plan.version !== 2 || !validSha(plan.sha) || !validSha(plan.baseSha)) throw new Error('Affected test plan is malformed.');
+  validatePlannedTaskScope(plan);
+  const shard = plan.shards?.find((item) => item.shard === shardNumber);
+  if (!shard || !Array.isArray(shard.packages) || new Set(shard.packages).size !== shard.packages.length) throw new Error(`Shard ${shardNumber} is missing or malformed in the plan.`);
+  if (plan.empty) {
+    if (plan.packages.length !== 0 || plan.testPackages.length !== 0 || plan.testCliPackages.length !== 0 || shard.packages.length !== 0) throw new Error('Empty test plan contains selected packages.');
+    return 'No affected unit or CLI test tasks were selected by the validated diff.';
+  }
+  if (shard.packages.length === 0) throw new Error(`Shard ${shardNumber} has no packages.`);
+  if (exitCode !== 0) throw new Error(`kb-devkit test shard exited with status ${exitCode}.`);
+  if (!resultEnvelope || resultEnvelope.ok !== true || !resultEnvelope.data || !Array.isArray(resultEnvelope.data.results) || !resultEnvelope.data.summary) throw new Error('kb-devkit test shard returned malformed JSON results.');
+  const summary = resultEnvelope.data.summary;
+  if (!Number.isSafeInteger(summary.scheduled) || summary.scheduled < 1) throw new Error(`Shard ${shardNumber} scheduled no tasks.`);
+  if (summary.failed !== 0 || summary.blocked !== 0) throw new Error(`Shard ${shardNumber} reports failed or blocked tasks.`);
+  const testExpected = plan.testPackages.filter((name) => shard.packages.includes(name));
+  const cliExpected = plan.testCliPackages.filter((name) => shard.packages.includes(name));
+  const testActual = new Set(resultEnvelope.data.results.filter((item) => item?.Task === 'test' && item.OK === true).map((item) => item.Package));
+  const cliActual = new Set(resultEnvelope.data.results.filter((item) => item?.Task === 'test:cli' && item.OK === true).map((item) => item.Package));
+  for (const name of testExpected) if (!testActual.has(name)) throw new Error(`Shard ${shardNumber} omitted successful test task for ${name}.`);
+  for (const name of cliExpected) if (!cliActual.has(name)) throw new Error(`Shard ${shardNumber} omitted successful test:cli task for ${name}.`);
+  return `Shard ${shardNumber}: verified ${testExpected.length} unit and ${cliExpected.length} CLI package task(s).`;
+}
+
+function main() {
+  const [mode, ...args] = process.argv.slice(2);
+  if (mode === 'plan') {
+    const [selectionPath, changedPath, sourcePath, outputPath] = args;
+    if (!selectionPath || !changedPath || !sourcePath || !outputPath || !process.env.GITHUB_OUTPUT) throw new Error('Usage: affected-test-shards.mjs plan <selection-json> <changed-paths-json> <source-json> <plan-json> with GITHUB_OUTPUT.');
+    const selection = parseAffectedTestSelection(readFileSync(selectionPath, 'utf8'));
+    const changedPaths = JSON.parse(readFileSync(changedPath, 'utf8'));
+    const source = JSON.parse(readFileSync(sourcePath, 'utf8'));
+    if (!validSha(source.sha) || !validSha(source.base) || source.sha !== process.env.GITHUB_SHA || source.base !== process.env.EXPECTED_BASE_SHA) throw new Error('Affected test plan source SHA/base does not match the verified workflow source.');
+    const plan = createAffectedTestPlan({ sha: source.sha, baseSha: source.base, changedPaths, selection });
+    writeFileSync(outputPath, `${JSON.stringify(plan)}\n`);
+    const matrix = { include: plan.shards.map((shard) => ({ shard: shard.shard, packages: shard.packages, empty: plan.empty })) };
+    appendFileSync(process.env.GITHUB_OUTPUT, `test_matrix=${JSON.stringify(matrix)}\nselected_test_packages=${plan.packages.length}\n`);
+    const deferred = plan.deferredTestPackages.length
+      ? ` Deferred full suites: ${plan.deferredTestPackages.join(', ')} (${plan.deferredTestReason})`
+      : '';
+    process.stdout.write(`Planned ${plan.shards.length} shard(s) across ${plan.packages.length} affected unit/CLI package(s).${deferred}\n`);
+    return;
+  }
+  if (mode === 'run') {
+    const [planPath] = args;
+    const plan = JSON.parse(readFileSync(planPath, 'utf8'));
+    if (process.env.GITHUB_SHA !== plan.sha || process.env.EXPECTED_BASE_SHA !== plan.baseSha) throw new Error('Shard checkout SHA/base differs from the planned affected source.');
+    const shardNumber = Number(process.env.SHARD_NUMBER);
+    const shard = plan.shards?.find((item) => item.shard === shardNumber);
+    if (!shard) throw new Error(`Shard ${shardNumber} is absent from the plan.`);
+    if (plan.empty) {
+      process.stdout.write(verifyShardResult({ plan, shardNumber, exitCode: 0 }));
+      saveShardResult(plan, shard, 'no-tests');
+      return;
+    }
+    if (!Array.isArray(shard.packages) || shard.packages.length === 0) throw new Error(`Shard ${shardNumber} has no selected packages.`);
+    const execution = spawnSync('./tools/kb-devkit/kb-devkit', ['run', 'test', 'test:cli', '--packages', shard.packages.join(','), '--concurrency', '2', '--json'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (execution.error) throw execution.error;
+    let envelope;
+    try { envelope = JSON.parse(execution.stdout); } catch (error) { throw new Error(`kb-devkit test shard returned invalid JSON: ${error.message}\n${execution.stderr}`); }
+    process.stdout.write(`${execution.stdout}\n`);
+    process.stdout.write(`${verifyShardResult({ plan, shardNumber, resultEnvelope: envelope, exitCode: execution.status })}\n`);
+    saveShardResult(plan, shard, 'success');
+    if (execution.status !== 0) process.exitCode = execution.status || 1;
+    return;
+  }
+  if (mode === 'verify') {
+    const [planPath, resultsDir] = args;
+    if (!planPath || !resultsDir) throw new Error('Usage: affected-test-shards.mjs verify <plan-json> <shard-results-directory>.');
+    const shardResults = readdirSync(resultsDir).filter((name) => name.endsWith('.json')).map((name) => JSON.parse(readFileSync(path.join(resultsDir, name), 'utf8')));
+    process.stdout.write(`${verifyAffectedTestArtifacts({ plan: JSON.parse(readFileSync(planPath, 'utf8')), shardResults })}\n`);
+    return;
+  }
+  throw new Error('Use mode "plan" or "run".');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  try { main(); } catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 1; }
+}

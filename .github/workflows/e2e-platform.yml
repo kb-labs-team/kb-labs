@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [services, platform, plugins, gateway, workflows, studio, marketplace, marketplace-registry]
+        suite: [services, platform, plugins, gateway, workflows, studio, marketplace, marketplace-registry, mind, rest-api]
     uses: ./.github/workflows/reusable-e2e-docker.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref }}
