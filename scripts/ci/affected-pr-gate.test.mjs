@@ -18,7 +18,7 @@ const baseInput = () => ({
   releasePreflightRequired: false,
   results: {
     preflight: 'success', buildTools: 'success', lint: 'success', releasePreflight: 'skipped', build: 'skipped', checks: 'skipped', tests: 'skipped',
-    internalTests: 'success', plan: 'success', testPlan: 'skipped', e2ePrepare: 'skipped', e2eDocker: 'skipped',
+    internalTests: 'success', plan: 'success', testPlan: 'skipped', cliQa: 'skipped', e2ePrepare: 'skipped', e2eDocker: 'skipped',
     e2eAuth: 'skipped', e2eOauth: 'skipped', launcherContracts: 'skipped', launcherE2e: 'skipped',
   },
 });
@@ -49,6 +49,7 @@ test('PR affected gate requires every selected E2E result, including OAuth alone
   const selected = baseInput();
   selected.fullCi = true;
   selected.fullExecution = true;
+  selected.results.cliQa = 'success';
   selected.results.testPlan = 'success';
   selected.results.lint = 'skipped';
   selected.results.build = 'success';
@@ -64,6 +65,7 @@ test('PR affected gate requires every selected E2E result, including OAuth alone
   const selectedDocker = baseInput();
   selectedDocker.fullCi = true;
   selectedDocker.fullExecution = true;
+  selectedDocker.results.cliQa = 'success';
   selectedDocker.results.testPlan = 'success';
   selectedDocker.results.lint = 'skipped';
   selectedDocker.results.build = 'success';
@@ -80,6 +82,7 @@ test('PR affected gate requires launcher contracts and Journey when selector or 
   const selected = baseInput();
   selected.fullCi = true;
   selected.fullExecution = true;
+  selected.results.cliQa = 'success';
   selected.results.testPlan = 'success';
   selected.results.lint = 'skipped';
   selected.results.build = 'success';
@@ -94,6 +97,7 @@ test('PR affected gate requires launcher contracts and Journey when selector or 
   const changed = baseInput();
   changed.fullCi = true;
   changed.fullExecution = true;
+  changed.results.cliQa = 'success';
   changed.results.testPlan = 'success';
   changed.results.lint = 'skipped';
   changed.results.build = 'success';
@@ -110,6 +114,7 @@ test('PR affected gate requires release preflight for selected packaging paths',
   const selected = baseInput();
   selected.fullCi = true;
   selected.fullExecution = true;
+  selected.results.cliQa = 'success';
   selected.results.testPlan = 'success';
   selected.results.lint = 'skipped';
   selected.results.build = 'success';
@@ -153,23 +158,29 @@ test('affected lint is required in both fast PR and full merge-group gates, and 
 
   const full = baseInput();
   full.fullExecution = true;
+  full.results.cliQa = 'success';
   full.results.testPlan = 'success';
   full.results.lint = 'skipped';
   full.results.build = 'success';
   full.results.checks = 'success';
   full.results.tests = 'success';
-  assert.match(evaluateAffectedPrGate(full), /Full affected checks \(build, complete lint, type-check, unit\/CLI\)/);
+  assert.match(evaluateAffectedPrGate(full), /Full affected checks \(build, complete lint, type-check, unit\/CLI, and CLI build\/QA validation\)/);
 });
 
 test('merge-group gate requires full affected build, checks, and tests', () => {
   const full = baseInput();
   full.fullExecution = true;
+  full.results.cliQa = 'success';
   full.results.testPlan = 'success';
   full.results.lint = 'skipped';
   full.results.build = 'success';
   full.results.checks = 'success';
   full.results.tests = 'success';
   assert.doesNotThrow(() => evaluateAffectedPrGate(full));
+
+  full.results.cliQa = 'skipped';
+  assert.throws(() => evaluateAffectedPrGate(full), /affected CLI build and QA result is skipped, expected success/);
+  full.results.cliQa = 'success';
 
   full.results.tests = 'skipped';
   assert.throws(() => evaluateAffectedPrGate(full), /affected tests result is skipped, expected success/);
@@ -183,6 +194,7 @@ test('ordinary PR skips the test plan while full execution requires its successf
 
   const full = baseInput();
   full.fullExecution = true;
+  full.results.cliQa = 'success';
   full.results.lint = 'skipped';
   full.results.build = 'success';
   full.results.checks = 'success';

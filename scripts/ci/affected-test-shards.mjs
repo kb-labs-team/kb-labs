@@ -158,7 +158,7 @@ function main() {
       return;
     }
     if (!Array.isArray(shard.packages) || shard.packages.length === 0) throw new Error(`Shard ${shardNumber} has no selected packages.`);
-    const execution = spawnSync('./tools/kb-devkit/kb-devkit', ['run', 'test', 'test:cli', '--packages', shard.packages.join(','), '--concurrency', '1', '--json'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const execution = spawnSync('./tools/kb-devkit/kb-devkit', ['run', 'test', 'test:cli', '--packages', shard.packages.join(','), '--concurrency', '2', '--json'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     if (execution.error) throw execution.error;
     let envelope;
     try { envelope = JSON.parse(execution.stdout); } catch (error) { throw new Error(`kb-devkit test shard returned invalid JSON: ${error.message}\n${execution.stderr}`); }

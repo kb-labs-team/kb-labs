@@ -566,15 +566,6 @@ jobs:
           name: affected-test-plan
           path: .ci
       - run: pnpm install --frozen-lockfile
-      - name: Build CLI and validate QA cases
-        if: matrix.shard == 1
-        run: |
-          ./tools/kb-devkit/kb-devkit run build --packages @kb-labs/cli-bin,@kb-labs/adapters-fs,@kb-labs/adapters-state-broker,@kb-labs/adapters-eventbus-cache,@kb-labs/adapters-sqlite,@kb-labs/adapters-pino,@kb-labs/adapters-log-ringbuffer,@kb-labs/adapters-log-document,@kb-labs/adapters-analytics-sqlite,@kb-labs/adapters-service-transport-http,@kb-labs/adapters-openai
-          pnpm --filter @kb-labs/qa build:cli
-          export KB_HOME="${RUNNER_TEMP}/kb-home"
-          pnpm kb project add "$GITHUB_WORKSPACE"
-          pnpm kb qa cases validate
-          pnpm kb workflow lint --path .kb/workflows --strict
       - name: Run affected unit and CLI tests
         env:
           EXPECTED_BASE_SHA: ${{ needs.affected-test-plan.outputs.effective_base }}
@@ -594,6 +585,71 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: devkit-logs-affected-tests-shard-${{ matrix.shard }}
+          path: .kb/devkit/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Keep the CLI build and workspace QA checks parallel with affected test shards.
+  affected-cli-qa:
+    name: Tests / CLI build and QA validation
+    runs-on: ubuntu-latest
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: [build-tools, build]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.11'
+      - name: Restore kb-devkit build cache
+        uses: ./.github/actions/devkit-cas
+        with:
+          mode: read-only
+          namespace: pr-affected-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-trusted-master: 'false'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install Go tools
+        run: |
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+          cp tools-bin/kb-dev    tools/kb-dev/kb-dev
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: dist
+      - run: tar xf dist-artifacts.tar
+      - run: pnpm install --frozen-lockfile
+      - name: Build CLI and validate QA cases
+        run: |
+          ./tools/kb-devkit/kb-devkit run build --packages @kb-labs/cli-bin,@kb-labs/adapters-fs,@kb-labs/adapters-state-broker,@kb-labs/adapters-eventbus-cache,@kb-labs/adapters-sqlite,@kb-labs/adapters-pino,@kb-labs/adapters-log-ringbuffer,@kb-labs/adapters-log-document,@kb-labs/adapters-analytics-sqlite,@kb-labs/adapters-service-transport-http,@kb-labs/adapters-openai
+          pnpm --filter @kb-labs/qa build:cli
+          export KB_HOME="${RUNNER_TEMP}/kb-home"
+          pnpm kb project add "$GITHUB_WORKSPACE"
+          pnpm kb qa cases validate
+          pnpm kb workflow lint --path .kb/workflows --strict
+      - name: Upload devkit task logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: devkit-logs-affected-cli-qa
           path: .kb/devkit/logs/
           include-hidden-files: true
           if-no-files-found: ignore
@@ -680,7 +736,7 @@ jobs:
   affected-gate:
     name: PR gate / Affected
     runs-on: ubuntu-latest
-    needs: [preflight, build-tools, affected-lint, affected-release-preflight, build, checks, affected-tests, internal-tool-tests, e2e-test-plan, affected-test-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, launcher-v2-contracts, launcher-e2e]
+    needs: [preflight, build-tools, affected-lint, affected-release-preflight, build, checks, affected-tests, affected-cli-qa, internal-tool-tests, e2e-test-plan, affected-test-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, launcher-v2-contracts, launcher-e2e]
     if: always()
     permissions:
       contents: read
@@ -717,6 +773,7 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           CHECKS_RESULT: ${{ needs.checks.result }}
           TESTS_RESULT: ${{ needs.affected-tests.result }}
+          CLI_QA_RESULT: ${{ needs.affected-cli-qa.result }}
           TEST_PLAN_RESULT: ${{ needs.affected-test-plan.result }}
           INTERNAL_TESTS_RESULT: ${{ needs.internal-tool-tests.result }}
           LAUNCHER_CONTRACTS_RESULT: ${{ needs.launcher-v2-contracts.result }}
@@ -740,7 +797,7 @@ jobs:
 
   ci-evidence:
     name: CI evidence
-    needs: [preflight, affected-release-preflight, e2e-test-plan, affected-test-plan, launcher-v2-contracts, build-tools, affected-lint, build, checks, internal-tool-tests, launcher-e2e, affected-tests, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, affected-gate]
+    needs: [preflight, affected-release-preflight, e2e-test-plan, affected-test-plan, launcher-v2-contracts, build-tools, affected-lint, build, checks, internal-tool-tests, launcher-e2e, affected-tests, affected-cli-qa, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, affected-gate]
     if: always()
     uses: ./.github/workflows/reusable-ci-evidence.yml
     permissions:

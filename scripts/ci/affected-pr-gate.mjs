@@ -28,6 +28,10 @@ export function evaluateAffectedPrGate(input) {
   if (input.results?.testPlan !== expectedTestPlan) {
     throw new Error(`affected test plan result is ${input.results?.testPlan || 'missing'}, expected ${expectedTestPlan}`);
   }
+  const expectedCliQa = input.fullExecution ? 'success' : 'skipped';
+  if (input.results?.cliQa !== expectedCliQa) {
+    throw new Error(`affected CLI build and QA result is ${input.results?.cliQa || 'missing'}, expected ${expectedCliQa}`);
+  }
   const expectedLintResult = input.fullExecution ? 'skipped' : 'success';
   if (input.results?.lint !== expectedLintResult) {
     throw new Error(`fast affected lint result is ${input.results?.lint || 'missing'}, expected ${expectedLintResult}`);
@@ -71,7 +75,7 @@ export function evaluateAffectedPrGate(input) {
   if (input.fullCi) requireSelectedResult('launcher E2E', results.launcherE2e, launcherSelected);
 
   const scope = input.fullExecution
-    ? `Full affected checks (build, complete lint, type-check, unit/CLI)${input.fullCi ? ', plus selected E2E/release checks' : '; selected E2E/release checks remain deferred'}`
+    ? `Full affected checks (build, complete lint, type-check, unit/CLI, and CLI build/QA validation)${input.fullCi ? ', plus selected E2E/release checks' : '; selected E2E/release checks remain deferred'}`
     : 'Fast PR checks (affected lint except exported-parameter rule pending cross-package declarations, dependency policy, Go control-plane tests, selector and SHA); full lint, affected build/type-check/unit/CLI and selected E2E/release checks are deferred';
   return [
     `Tested merge SHA: ${actualSha}`,
@@ -123,6 +127,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         internalTests: process.env.INTERNAL_TESTS_RESULT,
         plan: process.env.PLAN_RESULT,
         testPlan: process.env.TEST_PLAN_RESULT,
+        cliQa: process.env.CLI_QA_RESULT,
         e2ePrepare: process.env.E2E_PREPARE_RESULT,
         e2eDocker: process.env.E2E_DOCKER_RESULT,
         e2eAuth: process.env.E2E_AUTH_RESULT,
