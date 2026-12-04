@@ -16,10 +16,18 @@ export function evaluateAffectedPrGate(input) {
     throw new Error(`tested base SHA mismatch: expected ${expectedBaseSha || '(missing)'}, verified base ${actualBaseSha || '(missing)'}`);
   }
 
-  const required = ['preflight', 'build', 'checks', 'tests', 'internalTests', 'plan'];
+  const required = ['preflight', 'buildTools', 'lint', 'internalTests', 'plan'];
   for (const name of required) {
     if (input.results?.[name] !== 'success') {
       throw new Error(`required result ${name} is ${input.results?.[name] || 'missing'}, expected success`);
+    }
+  }
+  if (typeof input.fullExecution !== 'boolean') throw new Error('fullExecution is missing or malformed');
+  if (input.fullCi && !input.fullExecution) throw new Error('full-ci requires the full affected build and test gate');
+  for (const name of ['build', 'checks', 'tests']) {
+    const expected = input.fullExecution ? 'success' : 'skipped';
+    if (input.results?.[name] !== expected) {
+      throw new Error(`affected ${name} result is ${input.results?.[name] || 'missing'}, expected ${expected}`);
     }
   }
 
@@ -54,9 +62,13 @@ export function evaluateAffectedPrGate(input) {
   requireSelectedResult('launcher contracts', results.launcherContracts, launcherSelected);
   if (input.fullCi) requireSelectedResult('launcher E2E', results.launcherE2e, launcherSelected);
 
+  const scope = input.fullExecution
+    ? `Full affected checks (build, lint, type-check, unit/CLI)${input.fullCi ? ', plus selected E2E/release checks' : '; selected E2E/release checks remain deferred'}`
+    : 'Fast PR checks (affected lint, dependency policy, Go control-plane tests, selector and SHA); affected build/type-check/unit/CLI and selected E2E/release checks are deferred';
   return [
     `Tested merge SHA: ${actualSha}`,
     `Tested base SHA: ${actualBaseSha}`,
+    `Gate scope: ${scope}`,
     `Selected Docker suites: ${JSON.stringify(input.selectedDocker)}`,
     `Selected auth: ${input.selectedAuth}`,
     `Selected OAuth: ${input.selectedOauth}`,
@@ -83,6 +95,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       expectedSha: process.env.EXPECTED_SHA,
       expectedBaseSha: process.env.EXPECTED_BASE_SHA,
       fullCi: flag('FULL_CI'),
+      fullExecution: flag('FULL_EXECUTION'),
       actualSha,
       actualBaseSha,
       selectedDocker,
@@ -93,6 +106,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       releasePreflightRequired: flag('RELEASE_PREFLIGHT_REQUIRED'),
       results: {
         preflight: process.env.PREFLIGHT_RESULT,
+        buildTools: process.env.BUILD_TOOLS_RESULT,
+        lint: process.env.LINT_RESULT,
         releasePreflight: process.env.RELEASE_PREFLIGHT_RESULT,
         build: process.env.BUILD_RESULT,
         checks: process.env.CHECKS_RESULT,

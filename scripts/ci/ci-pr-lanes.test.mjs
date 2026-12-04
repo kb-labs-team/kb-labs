@@ -57,12 +57,12 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   }
 
   for (const retained of ['preflight', 'build-tools', 'build', 'checks', 'affected-tests', 'internal-tool-tests',
-    'e2e-test-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
+    'affected-lint', 'e2e-test-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
     assert.ok(ciPr.jobs[retained], `${retained} remains part of PR CI`);
   }
 
   const evidenceNeeds = ciPr.jobs['ci-evidence'].needs;
-  for (const id of ['preflight', 'build', 'checks', 'affected-tests', 'internal-tool-tests', 'affected-release-preflight', 'affected-gate']) {
+  for (const id of ['preflight', 'build', 'checks', 'affected-tests', 'internal-tool-tests', 'affected-lint', 'affected-release-preflight', 'affected-gate']) {
     assert.ok(evidenceNeeds.includes(id), `${id} must be represented in CI evidence`);
   }
   for (const removed of ['release-build-preflight', 'full-dist-for-devkit-build', 'full-unit-tests', 'devkit-checks']) {
@@ -78,7 +78,7 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.equal(gate.if, 'always()');
   assert.ok(ciPr.jobs['ci-evidence'].needs.includes('affected-gate'), 'the required gate stays in CI evidence');
   assert.deepEqual(gate.needs, [
-    'preflight', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'internal-tool-tests', 'e2e-test-plan',
+    'preflight', 'build-tools', 'affected-lint', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'internal-tool-tests', 'e2e-test-plan',
     'affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth',
     'launcher-v2-contracts', 'launcher-e2e',
   ]);
@@ -126,7 +126,7 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   for (const id of ['build', 'affected-tests']) {
     const cache = ciPr.jobs[id].steps.find((step) => step.uses === './.github/actions/devkit-cas');
     assert.ok(cache, `${id} must restore the shared devkit CAS`);
-    assert.equal(cache.with.namespace, 'pr-affected-${{ github.run_id }}');
+    assert.equal(cache.with.namespace, 'pr-affected-${{ github.run_id }}-${{ github.run_attempt }}');
     assert.equal(cache.with.mode, id === 'build' ? 'read-write' : 'read-only');
     assert.equal(cache.with['restore-trusted-master'], 'false', 'this run-local CAS must not import cached test results');
   }
@@ -162,6 +162,14 @@ test('PR heavy suites are opt-in and nightly E2E retains uncovered affected suit
     assert.match(ciPr.jobs[id].if, /full-ci/, `${id} must not consume runners in ordinary PR or merge-group runs`);
   }
   assert.match(ciPr.jobs['affected-gate'].steps.find(step => /Verify tested SHA/.test(step.name)).env.FULL_CI, /full-ci/);
+  const gateEnv = ciPr.jobs['affected-gate'].steps.find(step => /Verify tested SHA/.test(step.name)).env;
+  assert.match(gateEnv.FULL_EXECUTION, /merge_group/);
+  assert.match(gateEnv.BUILD_TOOLS_RESULT, /needs.build-tools.result/);
+  assert.match(gateEnv.LINT_RESULT, /needs.affected-lint.result/);
+  for (const id of ['build', 'checks', 'affected-tests']) {
+    assert.match(ciPr.jobs[id].if, /merge_group/);
+    assert.match(ciPr.jobs[id].if, /full-ci/);
+  }
 
   const nightly = workflow('e2e-platform.yml');
   const suites = nightly.jobs.e2e.strategy.matrix.suite;
@@ -266,7 +274,12 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
   assert.equal(ci.jobs.coverage.name, 'Quality / TypeScript coverage');
   assert.equal(security.jobs['audit-npm'].name, 'Dependency audit');
   assert.deepEqual(ci.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check', 'test', 'test:cli']);
-  assert.deepEqual(ciPr.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check']);
+  assert.deepEqual(ciPr.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['type-check']);
+  const fastLint = ciPr.jobs['affected-lint'];
+  assert.deepEqual(fastLint.needs, ['build-tools', 'e2e-test-plan']);
+  assert.ok(!fastLint.needs.includes('build'), 'affected lint must run before and without the TypeScript build');
+  assert.match(fastLint.steps.find(step => /Run affected lint/.test(step.name)).run, /run lint --affected --diff-only/);
+  assert.doesNotMatch(fastLint.steps.find(step => /Run affected lint/.test(step.name)).run, /--no-cache/);
 
   assert.equal(ci.name, 'CI');
   assert.equal(ciPr.name, 'CI (PR)');

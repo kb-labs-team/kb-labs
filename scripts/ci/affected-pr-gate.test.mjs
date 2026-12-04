@@ -9,6 +9,7 @@ const baseInput = () => ({
   expectedBaseSha: 'b'.repeat(40),
   actualBaseSha: 'b'.repeat(40),
   fullCi: false,
+  fullExecution: false,
   selectedDocker: [],
   selectedAuth: false,
   selectedOauth: false,
@@ -16,7 +17,7 @@ const baseInput = () => ({
   launcherChanged: false,
   releasePreflightRequired: false,
   results: {
-    preflight: 'success', releasePreflight: 'success', build: 'success', checks: 'success', tests: 'success',
+    preflight: 'success', buildTools: 'success', lint: 'success', releasePreflight: 'skipped', build: 'skipped', checks: 'skipped', tests: 'skipped',
     internalTests: 'success', plan: 'success', e2ePrepare: 'skipped', e2eDocker: 'skipped',
     e2eAuth: 'skipped', e2eOauth: 'skipped', launcherContracts: 'skipped', launcherE2e: 'skipped',
   },
@@ -33,8 +34,8 @@ test('PR affected gate accepts a valid docs-only plan and records exact SHAs', (
 // case: S-262.25
 test('PR affected gate fails closed for missing results and SHA mismatches', () => {
   const missing = baseInput();
-  delete missing.results.checks;
-  assert.throws(() => evaluateAffectedPrGate(missing), /checks is missing/);
+  delete missing.results.lint;
+  assert.throws(() => evaluateAffectedPrGate(missing), /required result lint is missing/);
   const wrongMerge = baseInput();
   wrongMerge.actualSha = 'c'.repeat(40);
   assert.throws(() => evaluateAffectedPrGate(wrongMerge), /merge SHA mismatch/);
@@ -47,6 +48,10 @@ test('PR affected gate fails closed for missing results and SHA mismatches', () 
 test('PR affected gate requires every selected E2E result, including OAuth alone', () => {
   const selected = baseInput();
   selected.fullCi = true;
+  selected.fullExecution = true;
+  selected.results.build = 'success';
+  selected.results.checks = 'success';
+  selected.results.tests = 'success';
   selected.selectedOauth = true;
   selected.results.e2ePrepare = 'success';
   selected.results.e2eOauth = 'skipped';
@@ -56,6 +61,10 @@ test('PR affected gate requires every selected E2E result, including OAuth alone
 
   const selectedDocker = baseInput();
   selectedDocker.fullCi = true;
+  selectedDocker.fullExecution = true;
+  selectedDocker.results.build = 'success';
+  selectedDocker.results.checks = 'success';
+  selectedDocker.results.tests = 'success';
   selectedDocker.selectedDocker = ['gateway'];
   selectedDocker.results.e2ePrepare = 'success';
   selectedDocker.results.e2eDocker = 'skipped';
@@ -66,6 +75,10 @@ test('PR affected gate requires every selected E2E result, including OAuth alone
 test('PR affected gate requires launcher contracts and Journey when selector or files require them', () => {
   const selected = baseInput();
   selected.fullCi = true;
+  selected.fullExecution = true;
+  selected.results.build = 'success';
+  selected.results.checks = 'success';
+  selected.results.tests = 'success';
   selected.selectedLauncher = true;
   selected.results.launcherContracts = 'success';
   assert.throws(() => evaluateAffectedPrGate(selected), /launcher E2E is skipped/);
@@ -74,6 +87,10 @@ test('PR affected gate requires launcher contracts and Journey when selector or 
 
   const changed = baseInput();
   changed.fullCi = true;
+  changed.fullExecution = true;
+  changed.results.build = 'success';
+  changed.results.checks = 'success';
+  changed.results.tests = 'success';
   changed.launcherChanged = true;
   changed.results.launcherContracts = 'success';
   changed.results.launcherE2e = 'success';
@@ -84,6 +101,10 @@ test('PR affected gate requires launcher contracts and Journey when selector or 
 test('PR affected gate requires release preflight for selected packaging paths', () => {
   const selected = baseInput();
   selected.fullCi = true;
+  selected.fullExecution = true;
+  selected.results.build = 'success';
+  selected.results.checks = 'success';
+  selected.results.tests = 'success';
   selected.releasePreflightRequired = true;
   selected.results.releasePreflight = 'skipped';
   assert.throws(() => evaluateAffectedPrGate(selected), /release build preflight is skipped/);
@@ -111,6 +132,33 @@ test('ordinary PR gate defers selected E2E and release work while retaining laun
 
   selected.results.e2eDocker = 'failure';
   assert.throws(() => evaluateAffectedPrGate(selected), /Docker E2E is failure/);
+});
+
+test('affected lint is required in both fast PR and full merge-group gates, and scope is explicit', () => {
+  const fast = baseInput();
+  const summary = evaluateAffectedPrGate(fast);
+  assert.match(summary, /Fast PR checks \(affected lint/);
+  fast.results.lint = 'failure';
+  assert.throws(() => evaluateAffectedPrGate(fast), /required result lint is failure/);
+
+  const full = baseInput();
+  full.fullExecution = true;
+  full.results.build = 'success';
+  full.results.checks = 'success';
+  full.results.tests = 'success';
+  assert.match(evaluateAffectedPrGate(full), /Full affected checks \(build, lint, type-check, unit\/CLI\)/);
+});
+
+test('merge-group gate requires full affected build, checks, and tests', () => {
+  const full = baseInput();
+  full.fullExecution = true;
+  full.results.build = 'success';
+  full.results.checks = 'success';
+  full.results.tests = 'success';
+  assert.doesNotThrow(() => evaluateAffectedPrGate(full));
+
+  full.results.tests = 'skipped';
+  assert.throws(() => evaluateAffectedPrGate(full), /affected tests result is skipped, expected success/);
 });
 
 // case: S-262.25

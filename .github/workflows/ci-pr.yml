@@ -75,7 +75,6 @@ jobs:
   e2e-test-plan:
     name: E2E / Test plan
     runs-on: ubuntu-latest
-    needs: preflight
     outputs:
       effective_base: ${{ steps.source.outputs.effective_base }}
       launcher_changed: ${{ steps.matrix.outputs.launcher_changed }}
@@ -247,7 +246,6 @@ jobs:
   # ── 1. Build Go tools ──────────────────────────────────────────────────────
   build-tools:
     name: Build
-    needs: preflight
     uses: ./.github/workflows/build-go-tools.yml
     permissions:
       contents: read
@@ -256,7 +254,8 @@ jobs:
   build:
     name: Build / TypeScript (affected)
     runs-on: ubuntu-latest
-    needs: [preflight, build-tools]
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: build-tools
     permissions:
       contents: read
     steps:
@@ -283,7 +282,7 @@ jobs:
         uses: ./.github/actions/devkit-cas
         with:
           mode: read-write
-          namespace: pr-affected-${{ github.run_id }}
+          namespace: pr-affected-${{ github.run_id }}-${{ github.run_attempt }}
           restore-trusted-master: 'false'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -311,9 +310,47 @@ jobs:
           compression-level: 3
 
   # ── 3. Lint / Type-check — affected packages only ──────────────────────────
+  affected-lint:
+    name: Quality / Lint (affected)
+    runs-on: ubuntu-latest
+    needs: [build-tools, e2e-test-plan]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.11'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install Go tools
+        run: |
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+      - run: pnpm install --frozen-lockfile
+      - name: Run affected lint without building packages
+        run: ./tools/kb-devkit/kb-devkit run lint --affected --diff-only
+
   checks:
     name: ${{ matrix.label }}
     runs-on: ubuntu-latest
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: build
     permissions:
       contents: read
@@ -321,8 +358,6 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - task: lint
-            label: Quality / Lint (affected)
           - task: type-check
             label: Quality / Type checking (affected)
     steps:
@@ -342,7 +377,7 @@ jobs:
         uses: ./.github/actions/devkit-cas
         with:
           mode: read-only
-          namespace: pr-affected-${{ github.run_id }}
+          namespace: pr-affected-${{ github.run_id }}-${{ github.run_attempt }}
           restore-trusted-master: 'false'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -407,6 +442,7 @@ jobs:
   affected-tests:
     name: Tests / Affected unit and CLI
     runs-on: ubuntu-latest
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     timeout-minutes: 45
     needs: [build-tools, build]
     permissions:
@@ -430,7 +466,7 @@ jobs:
         uses: ./.github/actions/devkit-cas
         with:
           mode: read-only
-          namespace: pr-affected-${{ github.run_id }}
+          namespace: pr-affected-${{ github.run_id }}-${{ github.run_attempt }}
           restore-trusted-master: 'false'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -548,7 +584,7 @@ jobs:
   affected-gate:
     name: PR gate / Affected
     runs-on: ubuntu-latest
-    needs: [preflight, affected-release-preflight, build, checks, affected-tests, internal-tool-tests, e2e-test-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, launcher-v2-contracts, launcher-e2e]
+    needs: [preflight, build-tools, affected-lint, affected-release-preflight, build, checks, affected-tests, internal-tool-tests, e2e-test-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, launcher-v2-contracts, launcher-e2e]
     if: always()
     permissions:
       contents: read
@@ -563,6 +599,8 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
           EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          BUILD_TOOLS_RESULT: ${{ needs.build-tools.result }}
+          LINT_RESULT: ${{ needs.affected-lint.result }}
           RELEASE_PREFLIGHT_RESULT: ${{ needs.affected-release-preflight.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           CHECKS_RESULT: ${{ needs.checks.result }}
@@ -571,6 +609,7 @@ jobs:
           LAUNCHER_CONTRACTS_RESULT: ${{ needs.launcher-v2-contracts.result }}
           LAUNCHER_E2E_RESULT: ${{ needs.launcher-e2e.result }}
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          FULL_EXECUTION: ${{ github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           PLAN_RESULT: ${{ needs.e2e-test-plan.result }}
           E2E_PREPARE_RESULT: ${{ needs.affected-e2e-prepare.result }}
           E2E_DOCKER_RESULT: ${{ needs.affected-e2e-docker.result }}
@@ -588,7 +627,7 @@ jobs:
 
   ci-evidence:
     name: CI evidence
-    needs: [preflight, affected-release-preflight, e2e-test-plan, launcher-v2-contracts, build-tools, build, checks, internal-tool-tests, launcher-e2e, affected-tests, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, affected-gate]
+    needs: [preflight, affected-release-preflight, e2e-test-plan, launcher-v2-contracts, build-tools, affected-lint, build, checks, internal-tool-tests, launcher-e2e, affected-tests, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, affected-gate]
     if: always()
     uses: ./.github/workflows/reusable-ci-evidence.yml
     permissions:
