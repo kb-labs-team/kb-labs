@@ -5,16 +5,16 @@
 ### The affected PR gate replaces broad PR verification without freshness revalidation
 
 `PR gate / Affected` is the required pull-request check. Ordinary PRs run the
-fast affected lint, dependency policy, Go control-plane tests, source selection,
-and applicable launcher contracts. Affected build, type-check, unit/CLI tests,
-and internal-tool tests run for `full-ci` PRs and merge groups. Selected platform
+fast affected lint, dependency policy, affected internal-tool tests, source
+selection, and applicable launcher contracts. Affected build, type-check, and
+unit/CLI tests run for `full-ci` PRs and merge groups. Selected platform
 E2E and release preflight run for `full-ci` PRs; merge groups do not wait for
 those suites. Unit and CLI tests use up to four exact package shards derived
 from the tested base-to-head diff; the full `kb-create:test` suite is deferred
 to master and nightly, with launcher contracts retained before merge. Full Journey
-and workspace verification
-remain on master, nightly, and release paths. A successful gate is not
-invalidated solely because the base branch advances after the tested merge SHA.
+and workspace verification remain on master, nightly, and release paths. A
+successful gate is not invalidated solely because the base branch advances after
+the tested merge SHA.
 Integration differences are detected by post-merge master CI and integration
 smoke. Cases: S-262.21–S-262.25 and S-262.28.
 

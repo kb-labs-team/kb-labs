@@ -339,7 +339,7 @@ pnpm kb workflow:run --workflow-id=dev-done
 | Гейт | Когда | Что проверяет |
 |-------|-------|---------------|
 | `pnpm done` | Завершение задачи | QA regressions |
-| PR merge | Мерж в main | CI checks (build, types, lint) |
+| PR merge | Мерж в `master` | Быстрый PR gate и проверки объединённого состояния в очереди; состав описан в [CI/CD reference](ci-cd.md#pull-requests) |
 | pre-push hook | `git push` в workspace | QA regressions (страховка) |
 
 ### В агентном режиме (дополнительно)
