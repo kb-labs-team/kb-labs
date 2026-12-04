@@ -118,16 +118,34 @@ const server = createServer(async (request, response) => {
   let artifact;
   if (!entry.tarball) {
     const artifactURL = new URL(entry.url);
-    const pathSegments = decodeURIComponent(artifactURL.pathname).split('/').filter(Boolean);
-    const versionedBinaryStart = pathSegments.length - 3;
-    const isVersionedBinary = versionedBinaryStart >= 0
-      && pathSegments[versionedBinaryStart] === 'binaries'
-      && pathSegments[versionedBinaryStart + 1] === entry.version
-      && pathSegments[versionedBinaryStart + 2] === entry.filename;
-    const corruptionIndex = pathSegments.lastIndexOf('checksum-corrupt');
-    const relativePath = isVersionedBinary
-      ? join(...(corruptionIndex >= 0 ? ['checksum-corrupt'] : []), ...pathSegments.slice(-3))
-      : basename(requestedPath);
+    let pathSegments;
+    try {
+      pathSegments = decodeURIComponent(artifactURL.pathname).split('/').filter(Boolean);
+    } catch {
+      response.writeHead(404).end();
+      return;
+    }
+    const tail = pathSegments.slice(-3);
+    const safeRouteSegment = value => typeof value === 'string'
+      && /^[A-Za-z0-9][A-Za-z0-9.+_-]*$/.test(value);
+    let relativePath = basename(requestedPath);
+    if (tail[0] === 'binaries' || tail[0] === 'checksum-corrupt') {
+      if (!safeRouteSegment(entry.version) || !safeRouteSegment(entry.filename)
+          || basename(entry.filename) !== entry.filename) {
+        response.writeHead(404).end();
+        return;
+      }
+      if (tail[0] === 'binaries'
+          && tail[1] === entry.version && tail[2] === entry.filename) {
+        relativePath = join('binaries', entry.version, entry.filename);
+      } else if (tail[0] === 'checksum-corrupt'
+          && tail[1] === `${entry.version}-bad-checksum` && tail[2] === entry.filename) {
+        relativePath = join('checksum-corrupt', tail[1], entry.filename);
+      } else {
+        response.writeHead(404).end();
+        return;
+      }
+    }
     const candidatePath = resolve(candidateDirectory, relativePath);
     if (candidatePath === candidateDirectory || !candidatePath.startsWith(`${candidateDirectory}${sep}`)) {
       response.writeHead(404).end();

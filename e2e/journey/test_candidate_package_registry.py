@@ -404,7 +404,8 @@ class CandidatePackageRegistryTests(unittest.TestCase):
             nested_binary = candidate / "binaries" / version / "kb-create-linux-amd64"
             nested_binary.parent.mkdir(parents=True)
             nested_binary.write_bytes(b"versioned journey binary")
-            corrupt_binary = candidate / "checksum-corrupt" / "binaries" / version / nested_binary.name
+            corrupt_route_version = f"{version}-bad-checksum"
+            corrupt_binary = candidate / "checksum-corrupt" / corrupt_route_version / nested_binary.name
             corrupt_binary.parent.mkdir(parents=True)
             corrupt_binary.write_bytes(b"corrupt journey binary")
             (candidate / "release-index.json").write_text(json.dumps({
@@ -419,7 +420,7 @@ class CandidatePackageRegistryTests(unittest.TestCase):
                         "id": "kb-create", "version": version, "os": "linux", "arch": "amd64",
                         "filename": nested_binary.name,
                         "sha256": "fixture-corrupt-sha256",
-                        "url": f"http://origin:8080/journey-candidate/checksum-corrupt/binaries/{version}/{nested_binary.name}",
+                        "url": f"http://origin:8080/journey-candidate/checksum-corrupt/{corrupt_route_version}/{nested_binary.name}",
                     },
                 ],
             }), encoding="utf-8")
@@ -457,7 +458,7 @@ class CandidatePackageRegistryTests(unittest.TestCase):
                     registry_url, f"/journey-candidate/binaries/{version}/{nested_binary.name}"),
                     b"versioned journey binary")
                 self.assertEqual(self._get(
-                    registry_url, f"/journey-candidate/checksum-corrupt/binaries/{version}/{nested_binary.name}"),
+                    registry_url, f"/journey-candidate/checksum-corrupt/{corrupt_route_version}/{nested_binary.name}"),
                     b"corrupt journey binary")
                 self.assertEqual(self._get_json(registry_url, "/third-party"),
                                  {"name": "third-party", "servedBy": "cache"})
