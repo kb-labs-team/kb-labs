@@ -1,6 +1,36 @@
 # Product decisions log
 
+## 2026-12-04
+
+### The affected PR gate replaces broad PR verification without freshness revalidation
+
+`PR gate / Affected` is the required pull-request check. PR verification selects
+build, quality, tests, and E2E from the change scope; full Journey and workspace
+verification remain on master, nightly, and release paths. A successful gate is
+not invalidated solely because the base branch advances after the tested merge
+SHA. Integration differences are detected by post-merge master CI and integration
+smoke. Cases: S-262.21–S-262.25.
+
+### The merge queue requires a passing affected check on the combined revision
+
+When the merge queue is enabled for `master`, each merge group must pass
+`PR gate / Affected` on its exact head SHA before merging. GitHub supplies the
+base and head for that group. Their full diff determines which packages, E2E
+suites, launcher checks and release preflight run, including changes from
+earlier entries. If GitHub rebuilds a group with a new head, that revision
+needs its own passing result. Case S-262.27.
+
 ## 2026-12-02
+
+### Workflow task worktrees survive daemon restarts
+
+The workflow daemon preserves existing Git worktrees at startup because a clean
+worktree does not establish that no active or resumable workflow or developer
+still owns it. Startup logs each retained workspace ID, absolute path, and
+reason. If provisioning fails after creating a worktree, the path remains
+available for recovery and the error identifies it. Explicit workspace
+destruction remains the operation that ends the worktree lifetime. Case:
+S-198.8.
 
 ### Dependency Review reports vulnerabilities introduced by a PR
 

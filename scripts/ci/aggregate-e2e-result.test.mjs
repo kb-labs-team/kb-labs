@@ -43,3 +43,21 @@ test('unknown/empty result is treated defensively as red', () => {
   assert.equal(evaluate({ e2e: '', mcp: 'success' }).ok, false);
   assert.equal(evaluate({ e2e: 'success', mcp: undefined }).ok, false);
 });
+
+test('pinned full-suite caller treats a missing or skipped shard as red', () => {
+  const { ok, reason } = evaluate(
+    { e2e: 'success', mcp: 'success', auth: 'success', oauth: 'skipped' },
+    { allowSkipped: false },
+  );
+  assert.equal(ok, false);
+  assert.match(reason, /oauth=skipped/);
+});
+
+test('pinned full-suite caller requires every expected shard result', () => {
+  const { ok, reason } = evaluate(
+    { e2e: 'success', mcp: 'success', auth: 'success' },
+    { expected: ['e2e', 'mcp', 'auth', 'oauth'], allowSkipped: false },
+  );
+  assert.equal(ok, false);
+  assert.match(reason, /oauth=<missing>/);
+});

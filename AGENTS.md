@@ -12,6 +12,10 @@
 
 ## Work safely
 
+- Use `codex/<short-task-name>` for ordinary development and PR branches. A push to this namespace requires explicit user permission.
+- Reserve `verify/<short-task-name>` for hosted verification that intentionally runs remote verification on push. Follow the generated ref names when using the remote verification tool. `verify-candidate/*` is a separate namespace and needs explicit push permission.
+- Reserve `batch/<tag>` for an intentional full Journey batch. Use `batch/<tag>/cases/<base64url-case-ids>` or `batch/<tag>/areas/<area>` only when deliberately requesting that partial Journey selection. Never use `batch/*` for ordinary PRs: every push triggers the Journey batch workflow.
+- Creating a branch or naming a verification ref does not grant permission to push it. Never push directly to `master` or `develop`; follow the user's explicit and standing permissions.
 - Search before changing unfamiliar code. Prefer `rg`; use `pnpm kb mind ask --text "…" --agent` when semantic discovery is useful, but do not make it a mandatory gate for a small, well-scoped edit.
 - Build in dependency order: `kb-devkit run build` (or `pnpm build`). For incremental verification use `kb-devkit run build --affected`. Never use `pnpm -r run build`.
 - Start local services through `kb-dev`; do not invoke service entry points with `node`. The repository hook requires `--config <path>` and `--net-offset <N>` for `start`, `restart`, and `ensure`. Runtime config under `.kb/` is machine-local and may be absent in a fresh checkout.

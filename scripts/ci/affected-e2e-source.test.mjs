@@ -4,14 +4,14 @@ import test from 'node:test';
 import { load } from 'js-yaml';
 const workflow = (name) => load(readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8'));
 // case: S-262.23
-test('affected E2E preserves asynchronous triggers and pins every consumer to validated source', () => {
+test('affected E2E only runs on request and pins every consumer to validated source', () => {
   const ci = workflow('ci-pr'); const affected = workflow('e2e-affected');
-  assert.ok(affected.on.workflow_run); assert.ok(affected.on.workflow_dispatch); assert.ok(affected.on.pull_request);
+  assert.equal(affected.on.workflow_run, undefined); assert.ok(affected.on.workflow_dispatch); assert.ok(affected.on.pull_request);
   const source = ci.jobs['e2e-test-plan'].steps.find((step) => step.name === 'Record tested E2E source');
-  assert.match(source.run, /git rev-parse HEAD/);
+  assert.match(source.run, /affected-ci-source\.mjs/);
   const d = affected.jobs.discover;
-  assert.ok(d.steps.some((step) => step.with?.['run-id'] === '${{ github.event.workflow_run.id }}'));
-  assert.ok(d.steps.some((step) => /HEAD\^2/.test(step.run ?? '')));
+  assert.ok(d.steps.some((step) => step.name === 'Resolve pull request refs'));
+  assert.ok(d.steps.some((step) => /git rev-parse HEAD/.test(step.run ?? '')));
   const producer = affected.jobs.prepare;
   assert.equal(producer.with['checkout-ref'], '${{ needs.discover.outputs.checkout-ref }}');
   assert.equal(producer.with['cache-mode'], 'off');

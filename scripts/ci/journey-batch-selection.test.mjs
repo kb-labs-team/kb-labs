@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,27 +58,17 @@ test('full journey runs use independent concurrency groups without a PR trigger'
 });
 
 // case: S-262.21
-test('ordinary PRs run only affected Journey and release keeps the installer matrix', () => {
-  const pullRequest = load(readFileSync(resolve(root, '.github/workflows/journey-pr.yml'), 'utf8'));
+test('PRs do not run Journey delta while nightly, manual, and release journeys remain', () => {
+  const nightly = load(readFileSync(resolve(root, '.github/workflows/nightly-user-journey.yml'), 'utf8'));
+  const batch = load(readFileSync(resolve(root, '.github/workflows/journey-batch.yml'), 'utf8'));
   const installer = load(readFileSync(resolve(root, '.github/workflows/installer-journey.yml'), 'utf8'));
   const release = load(readFileSync(resolve(root, '.github/workflows/release-build-candidate.yml'), 'utf8'));
-  assert.deepEqual(pullRequest.on.pull_request, { branches: ['master'] });
-  assert.equal(pullRequest.defaults.run.shell, 'bash');
-  assert.equal(pullRequest.jobs['baseline-delta'].name, 'Journey baseline delta');
-  assert.equal(pullRequest.jobs['baseline-delta'].if, 'always()');
-  const prepare = pullRequest.jobs.prepare;
-  assert.equal(prepare.if, "needs.plan.outputs.claims != ''");
-  assert.deepEqual(prepare.strategy.matrix, { side: ['base', 'candidate'] });
-  const journey = pullRequest.jobs.journey;
-  assert.deepEqual(journey.needs, ['plan', 'prepare']);
-  assert.deepEqual(journey.strategy.matrix, { side: ['base', 'candidate'], mode: ['local', 'secured'] });
-  assert.equal(journey.env.CLAIMS, '${{ needs.plan.outputs.claims }}');
-  assert.equal(journey.env.COMPOSE_PROJECT_NAME, 'kb-journey-pr-${{ matrix.mode }}');
-  assert.equal(journey.env.KB_JOURNEY_NETWORK, 'kb-journey-pr-${{ matrix.mode }}');
-  const producer = 'journey-pr-candidate-${{ matrix.side }}';
-  assert.ok(prepare.steps.some((step) => step.uses?.startsWith('actions/upload-artifact@') && step.with.name === producer));
-  assert.ok(journey.steps.some((step) => step.uses?.startsWith('actions/download-artifact@') && step.with.name === producer));
-  assert.match(journey.steps.find((step) => step.name === 'Run selected Journey cases').run, /--cases "\$CLAIMS"/);
+  assert.equal(existsSync(resolve(root, '.github/workflows/journey-pr.yml')), false,
+    'the expensive PR baseline delta workflow is retired');
+  assert.ok(nightly.on.schedule?.length, 'nightly Journey workflow keeps its schedule');
+  assert.equal(nightly.jobs.installer.uses, './.github/workflows/reusable-installer-journey.yml');
+  assert.equal(batch.on.workflow_dispatch !== undefined, true,
+    'the full Journey batch remains manually runnable');
   assert.deepEqual(Object.keys(installer.on), ['workflow_dispatch']);
   assert.equal(release.jobs['journey-gate'].uses, './.github/workflows/reusable-installer-journey.yml');
 });
