@@ -14,9 +14,14 @@ from the tested base-to-head diff; the full `kb-create:test` suite is deferred
 to master and nightly, with launcher contracts retained before merge. Full Journey
 and workspace verification remain on master, nightly, and release paths. A
 successful gate is not invalidated solely because the base branch advances after
-the tested merge SHA.
+the tested merge SHA. Same-repository ordinary PRs also run an optional warm
+affected build; when it completes with an affected build artifact, separate
+advisory type-check and unit/CLI checks provide earlier feedback. Those checks
+are not required for merging, are not dependencies of the PR gate, and report
+`NOT RUN` when no successful warm build is available. The required merge-group
+checks remain authoritative.
 Integration differences are detected by post-merge master CI and integration
-smoke. Cases: S-262.21–S-262.25 and S-262.28.
+smoke. Cases: S-262.21–S-262.25 and S-262.28–S-262.29.
 
 ### The merge queue requires a passing affected check on the combined revision
 
