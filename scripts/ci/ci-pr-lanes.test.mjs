@@ -58,12 +58,12 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   }
 
   for (const retained of ['preflight', 'build-tools', 'build', 'checks', 'affected-tests', 'internal-tool-tests',
-    'affected-lint', 'e2e-test-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
+    'affected-lint', 'e2e-test-plan', 'affected-test-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
     assert.ok(ciPr.jobs[retained], `${retained} remains part of PR CI`);
   }
 
   const evidenceNeeds = ciPr.jobs['ci-evidence'].needs;
-  for (const id of ['preflight', 'build', 'checks', 'affected-tests', 'internal-tool-tests', 'affected-lint', 'affected-release-preflight', 'affected-gate']) {
+  for (const id of ['preflight', 'build', 'checks', 'affected-tests', 'affected-test-plan', 'internal-tool-tests', 'affected-lint', 'affected-release-preflight', 'affected-gate']) {
     assert.ok(evidenceNeeds.includes(id), `${id} must be represented in CI evidence`);
   }
   for (const removed of ['release-build-preflight', 'full-dist-for-devkit-build', 'full-unit-tests', 'devkit-checks']) {
@@ -80,6 +80,7 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.ok(ciPr.jobs['ci-evidence'].needs.includes('affected-gate'), 'the required gate stays in CI evidence');
   assert.deepEqual(gate.needs, [
     'preflight', 'build-tools', 'affected-lint', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'internal-tool-tests', 'e2e-test-plan',
+    'affected-test-plan',
     'affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth',
     'launcher-v2-contracts', 'launcher-e2e',
   ]);
@@ -122,7 +123,10 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.match(release.if, /full-ci/);
   assert.match(release.if, /release_preflight_required == 'true'/);
   assert.equal(release.steps.find((step) => step.uses?.includes('release-build-preflight')).with['commit-sha'], '${{ github.sha }}');
-  assert.deepEqual(ciPr.jobs['affected-tests'].needs, ['build-tools', 'build']);
+  assert.deepEqual(ciPr.jobs['affected-tests'].needs, ['build-tools', 'build', 'affected-test-plan']);
+  assert.equal(ciPr.jobs['affected-tests'].if, "github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')");
+  assert.equal(ciPr.jobs['affected-tests'].strategy['fail-fast'], false);
+  assert.equal(ciPr.jobs['affected-tests'].strategy.matrix, '${{ fromJSON(needs.affected-test-plan.outputs.test_matrix) }}');
   assert.ok(!ciPr.jobs['affected-tests'].needs.includes('full-dist-for-devkit-build'));
   for (const id of ['build', 'affected-tests']) {
     const cache = ciPr.jobs[id].steps.find((step) => step.uses === './.github/actions/devkit-cas');
@@ -149,8 +153,18 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   const cliBuild = qa.run.split('\n')[0];
   assert.doesNotMatch(cliBuild, /--no-cache/, 'CLI build reuses verified CAS outputs');
   const affectedRun = ciPr.jobs['affected-tests'].steps.find((step) => /Run affected unit and CLI tests/.test(step.name));
-  assert.match(affectedRun.run, /--affected --diff-only/);
+  assert.match(affectedRun.run, /affected-test-shards\.mjs run/);
   assert.doesNotMatch(affectedRun.run, /--no-cache/, 'affected tests reuse the build job CAS');
+  const planJob = ciPr.jobs['affected-test-plan'];
+  assert.equal(planJob.if, "github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')");
+  assert.deepEqual(planJob.needs, ['build-tools', 'e2e-test-plan']);
+  assert.equal(ciPr.jobs['affected-tests'].if, planJob.if, 'ordinary PRs must not queue test shard jobs');
+  assert.equal(gate.steps.find(step => /Verify tested SHA/.test(step.name)).env.TEST_PLAN_RESULT, '${{ needs.affected-test-plan.result }}');
+  assert.match(readFileSync(join(root, 'scripts/ci/affected-test-shards.mjs'), 'utf8'), /testCliPackages/);
+  assert.match(readFileSync(join(root, 'tools/kb-devkit/cmd/affected.go'), 'utf8'), /"testCliPackages": testCliPackages/,
+    'affected --json exposes the registered CLI task package selection');
+  assert.match(readFileSync(join(root, '.devkit/affected.sh'), 'utf8'), /git diff --name-only --no-renames/,
+    'build and run selectors preserve both sides of renames from the same tested diff');
   for (const packageName of new Set(configuredPackages)) {
     assert.ok(cliBuild.includes(packageName), `${packageName} must be built before project registration`);
   }
@@ -171,6 +185,7 @@ test('PR heavy suites are opt-in and nightly E2E retains uncovered affected suit
     assert.match(ciPr.jobs[id].if, /merge_group/);
     assert.match(ciPr.jobs[id].if, /full-ci/);
   }
+  assert.match(ciPr.jobs['affected-test-plan'].if, /merge_group/);
 
   const nightly = workflow('e2e-platform.yml');
   const suites = nightly.jobs.e2e.strategy.matrix.suite;
@@ -352,7 +367,7 @@ test('CI (PR) validates QA cases from the affected lane CLI build', () => {
 });
 
 test('every devkit test job uploads its task logs when it fails', () => {
-  const testJobs = jobs.filter(([, job]) => devkitTestRuns(job).length > 0);
+  const testJobs = jobs.filter(([id, job]) => devkitTestRuns(job).length > 0 || id === 'affected-tests');
   assert.equal(testJobs.length, 2);
   for (const [id, job] of testJobs) {
     const upload = (job.steps ?? []).find((s) => String(s.uses ?? '').startsWith('actions/upload-artifact@') && s.if === 'failure()');
@@ -360,6 +375,33 @@ test('every devkit test job uploads its task logs when it fails', () => {
     assert.equal(upload.with.path, '.kb/devkit/logs/');
     assert.match(upload.with.name, new RegExp(id));
   }
+});
+
+// case: S-262.28
+test('affected unit and CLI shards run only for full execution and preserve exact task coverage', () => {
+  const plan = ciPr.jobs['affected-test-plan'];
+  const shards = ciPr.jobs['affected-tests'];
+  assert.equal(plan.if, "github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')");
+  assert.equal(shards.if, plan.if);
+  assert.equal(shards.name, 'Tests / Affected unit and CLI shard ${{ matrix.shard }}');
+  assert.deepEqual(plan.needs, ['build-tools', 'e2e-test-plan']);
+  assert.equal(plan.outputs.effective_base, '${{ needs.e2e-test-plan.outputs.effective_base }}');
+  assert.ok(!ciPr.jobs['affected-lint'].needs.includes('affected-test-plan'), 'fast PR lint must not wait for the full test selector');
+  assert.deepEqual(shards.needs, ['build-tools', 'build', 'affected-test-plan']);
+  assert.equal(shards.strategy['fail-fast'], false);
+  assert.equal(shards.strategy.matrix, '${{ fromJSON(needs.affected-test-plan.outputs.test_matrix) }}');
+  assert.match(plan.outputs.test_matrix, /steps.plan.outputs.test_matrix/);
+  const planUpload = plan.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@') && step.with.name === 'affected-test-plan');
+  assert.equal(planUpload.with['include-hidden-files'], true, 'affected plan artifact must include its .ci files');
+  assert.match(plan.steps.find((step) => /Resolve package selection/.test(step.name)).run, /--changed-files-file/);
+  assert.equal(shards.steps.find((step) => /Build CLI and validate QA cases/.test(step.name)).if, 'matrix.shard == 1');
+  assert.match(shards.steps.find((step) => /Run affected unit and CLI tests/.test(step.name)).run, /affected-test-shards\.mjs run/);
+  const shardResultUpload = shards.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@') && step.if === 'always()' && step.with.name === 'affected-test-shard-result-${{ matrix.shard }}');
+  assert.equal(shardResultUpload.with['include-hidden-files'], true, 'shard result artifact must include its .ci file');
+  assert.ok(ciPr.jobs['affected-gate'].needs.includes('affected-test-plan'));
+  assert.ok(ciPr.jobs['ci-evidence'].needs.includes('affected-test-plan'));
+  assert.match(ciPr.jobs['affected-gate'].steps.find((step) => /Verify complete affected test shard coverage/.test(step.name)).run, /affected-test-shards\.mjs verify/);
+  assert.match(ciPr.jobs['affected-gate'].steps.find((step) => /Verify tested SHA/.test(step.name)).env.FULL_EXECUTION, /merge_group/);
 });
 
 // case: S-262.22

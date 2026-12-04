@@ -24,6 +24,10 @@ export function evaluateAffectedPrGate(input) {
   }
   if (typeof input.fullExecution !== 'boolean') throw new Error('fullExecution is missing or malformed');
   if (input.fullCi && !input.fullExecution) throw new Error('full-ci requires the full affected build and test gate');
+  const expectedTestPlan = input.fullExecution ? 'success' : 'skipped';
+  if (input.results?.testPlan !== expectedTestPlan) {
+    throw new Error(`affected test plan result is ${input.results?.testPlan || 'missing'}, expected ${expectedTestPlan}`);
+  }
   const expectedLintResult = input.fullExecution ? 'skipped' : 'success';
   if (input.results?.lint !== expectedLintResult) {
     throw new Error(`fast affected lint result is ${input.results?.lint || 'missing'}, expected ${expectedLintResult}`);
@@ -118,6 +122,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         tests: process.env.TESTS_RESULT,
         internalTests: process.env.INTERNAL_TESTS_RESULT,
         plan: process.env.PLAN_RESULT,
+        testPlan: process.env.TEST_PLAN_RESULT,
         e2ePrepare: process.env.E2E_PREPARE_RESULT,
         e2eDocker: process.env.E2E_DOCKER_RESULT,
         e2eAuth: process.env.E2E_AUTH_RESULT,

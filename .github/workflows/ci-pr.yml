@@ -196,6 +196,75 @@ jobs:
               await github.rest.issues.createComment({ owner, repo, issue_number, body });
             }
 
+  # Resolve the comparatively expensive test package plan only for merge groups
+  # and explicitly opted-in PRs. Ordinary PR feedback stays on affected lint.
+  affected-test-plan:
+    name: Tests / Affected unit and CLI plan
+    runs-on: ubuntu-latest
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: [build-tools, e2e-test-plan]
+    outputs:
+      test_matrix: ${{ steps.plan.outputs.test_matrix }}
+      selected_test_packages: ${{ steps.plan.outputs.selected_test_packages }}
+      effective_base: ${{ needs.e2e-test-plan.outputs.effective_base }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: e2e-test-plan
+          path: .ci
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install kb-devkit selector
+        run: |
+          chmod +x tools-bin/kb-devkit
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+      - name: Resolve package selection from the tested base-to-head diff
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          if (!process.env.KB_DEVKIT_BASE_REF) throw new Error('KB_DEVKIT_BASE_REF is required for affected test planning');
+          const paths = execFileSync('git', ['diff', '--name-only', '--no-renames', process.env.KB_DEVKIT_BASE_REF], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+          fs.mkdirSync('.ci', { recursive: true });
+          fs.writeFileSync('.ci/affected-changed-paths.json', `${JSON.stringify(paths)}\n`);
+          NODE
+          ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/affected-changed-paths.json --json > .ci/affected-selection.json
+      - name: Create exact four-way affected test plan
+        id: plan
+        env:
+          EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
+        run: |
+          node scripts/ci/affected-test-shards.mjs plan \
+            .ci/affected-selection.json \
+            .ci/affected-changed-paths.json \
+            .ci/e2e-source.json \
+            .ci/affected-test-shards.json
+          cat .ci/affected-test-shards.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: affected-test-plan
+          path: |
+            .ci/e2e-source.json
+            .ci/affected-changed-paths.json
+            .ci/affected-selection.json
+            .ci/affected-test-shards.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
   # ── 0b. kb-create V2 contract matrix — no registry, Docker or shared HOME ─
   # These are the public launcher contract shards. Each shard
   # owns one V2 contract and only deterministic fixtures, making configuration
@@ -264,7 +333,6 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-
       - name: Verify tested merge SHA
         env:
           EXPECTED_SHA: ${{ github.sha }}
@@ -445,11 +513,14 @@ jobs:
   # Selected E2E and release preflight require the full-ci opt-in label; nightly
   # and release workflows keep the authoritative broad integration coverage.
   affected-tests:
-    name: Tests / Affected unit and CLI
+    name: Tests / Affected unit and CLI shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     timeout-minutes: 45
-    needs: [build-tools, build]
+    needs: [build-tools, build, affected-test-plan]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.affected-test-plan.outputs.test_matrix) }}
     permissions:
       contents: read
     steps:
@@ -458,6 +529,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
@@ -486,8 +561,13 @@ jobs:
         with:
           name: dist
       - run: tar xf dist-artifacts.tar
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: affected-test-plan
+          path: .ci
       - run: pnpm install --frozen-lockfile
       - name: Build CLI and validate QA cases
+        if: matrix.shard == 1
         run: |
           ./tools/kb-devkit/kb-devkit run build --packages @kb-labs/cli-bin,@kb-labs/adapters-fs,@kb-labs/adapters-state-broker,@kb-labs/adapters-eventbus-cache,@kb-labs/adapters-sqlite,@kb-labs/adapters-pino,@kb-labs/adapters-log-ringbuffer,@kb-labs/adapters-log-document,@kb-labs/adapters-analytics-sqlite,@kb-labs/adapters-service-transport-http,@kb-labs/adapters-openai
           pnpm --filter @kb-labs/qa build:cli
@@ -496,13 +576,24 @@ jobs:
           pnpm kb qa cases validate
           pnpm kb workflow lint --path .kb/workflows --strict
       - name: Run affected unit and CLI tests
-        run: |
-          ./tools/kb-devkit/kb-devkit run test test:cli --affected --diff-only
+        env:
+          EXPECTED_BASE_SHA: ${{ needs.affected-test-plan.outputs.effective_base }}
+          SHARD_NUMBER: ${{ matrix.shard }}
+          SHARD_RESULT_PATH: .ci/affected-test-shard-${{ matrix.shard }}.json
+        run: node scripts/ci/affected-test-shards.mjs run .ci/affected-test-shards.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: affected-test-shard-result-${{ matrix.shard }}
+          path: .ci/affected-test-shard-${{ matrix.shard }}.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Upload devkit task logs
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: devkit-logs-affected-tests
+          name: devkit-logs-affected-tests-shard-${{ matrix.shard }}
           path: .kb/devkit/logs/
           include-hidden-files: true
           if-no-files-found: ignore
@@ -589,7 +680,7 @@ jobs:
   affected-gate:
     name: PR gate / Affected
     runs-on: ubuntu-latest
-    needs: [preflight, build-tools, affected-lint, affected-release-preflight, build, checks, affected-tests, internal-tool-tests, e2e-test-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, launcher-v2-contracts, launcher-e2e]
+    needs: [preflight, build-tools, affected-lint, affected-release-preflight, build, checks, affected-tests, internal-tool-tests, e2e-test-plan, affected-test-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, launcher-v2-contracts, launcher-e2e]
     if: always()
     permissions:
       contents: read
@@ -599,6 +690,22 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Download affected test plan
+        if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: affected-test-plan
+          path: .ci/affected-test-plan
+      - name: Download affected test shard results
+        if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: affected-test-shard-result-*
+          path: .ci/affected-test-shard-results
+          merge-multiple: true
+      - name: Verify complete affected test shard coverage
+        if: always() && (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
+        run: node scripts/ci/affected-test-shards.mjs verify .ci/affected-test-plan/affected-test-shards.json .ci/affected-test-shard-results
       - name: Verify tested SHA and summarize affected scope
         env:
           EXPECTED_SHA: ${{ github.sha }}
@@ -610,6 +717,7 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           CHECKS_RESULT: ${{ needs.checks.result }}
           TESTS_RESULT: ${{ needs.affected-tests.result }}
+          TEST_PLAN_RESULT: ${{ needs.affected-test-plan.result }}
           INTERNAL_TESTS_RESULT: ${{ needs.internal-tool-tests.result }}
           LAUNCHER_CONTRACTS_RESULT: ${{ needs.launcher-v2-contracts.result }}
           LAUNCHER_E2E_RESULT: ${{ needs.launcher-e2e.result }}
@@ -632,7 +740,7 @@ jobs:
 
   ci-evidence:
     name: CI evidence
-    needs: [preflight, affected-release-preflight, e2e-test-plan, launcher-v2-contracts, build-tools, affected-lint, build, checks, internal-tool-tests, launcher-e2e, affected-tests, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, affected-gate]
+    needs: [preflight, affected-release-preflight, e2e-test-plan, affected-test-plan, launcher-v2-contracts, build-tools, affected-lint, build, checks, internal-tool-tests, launcher-e2e, affected-tests, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, affected-gate]
     if: always()
     uses: ./.github/workflows/reusable-ci-evidence.yml
     permissions:

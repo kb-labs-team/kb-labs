@@ -4,21 +4,28 @@
 
 ### The affected PR gate replaces broad PR verification without freshness revalidation
 
-`PR gate / Affected` is the required pull-request check. PR verification selects
-build, quality, tests, and E2E from the change scope; full Journey and workspace
-verification remain on master, nightly, and release paths. A successful gate is
-not invalidated solely because the base branch advances after the tested merge
-SHA. Integration differences are detected by post-merge master CI and integration
-smoke. Cases: S-262.21–S-262.25.
+`PR gate / Affected` is the required pull-request check. Ordinary PRs run the
+fast affected lint, dependency policy, Go control-plane tests, source selection,
+and applicable launcher contracts. Affected build, type-check, unit/CLI tests,
+and internal-tool tests run for `full-ci` PRs and merge groups. Selected platform
+E2E and release preflight run for `full-ci` PRs; merge groups do not wait for
+those suites. Unit and CLI tests use up to four exact package shards derived
+from the tested base-to-head diff. Full Journey and workspace verification
+remain on master, nightly, and release paths. A successful gate is not
+invalidated solely because the base branch advances after the tested merge SHA.
+Integration differences are detected by post-merge master CI and integration
+smoke. Cases: S-262.21–S-262.25 and S-262.28.
 
 ### The merge queue requires a passing affected check on the combined revision
 
 When the merge queue is enabled for `master`, each merge group must pass
 `PR gate / Affected` on its exact head SHA before merging. GitHub supplies the
-base and head for that group. Their full diff determines which packages, E2E
-suites, launcher checks and release preflight run, including changes from
-earlier entries. If GitHub rebuilds a group with a new head, that revision
-needs its own passing result. Case S-262.27.
+base and head for that group. Their full diff determines affected packages and
+applicable launcher contracts, including changes from earlier entries. Merge
+groups run affected build, checks, unit/CLI shards, and internal-tool tests;
+selected platform E2E and release preflight remain `full-ci` PR checks. If
+GitHub rebuilds a group with a new head, that revision needs its own passing
+result. Case S-262.27.
 
 ## 2026-12-02
 

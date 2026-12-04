@@ -10,8 +10,8 @@
 set -euo pipefail
 
 if [ -n "${KB_DEVKIT_BASE_REF:-}" ]; then
-  git diff --name-only "${KB_DEVKIT_BASE_REF}"
+  git diff --name-only --no-renames "${KB_DEVKIT_BASE_REF}"
 else
   # Uncommitted + staged (same surface as the built-in git strategy).
-  { git diff --name-only HEAD; git diff --name-only --cached; } | sort -u
+  { git diff --name-only --no-renames HEAD; git diff --name-only --no-renames --cached; } | sort -u
 fi

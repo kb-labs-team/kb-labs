@@ -18,7 +18,7 @@ const baseInput = () => ({
   releasePreflightRequired: false,
   results: {
     preflight: 'success', buildTools: 'success', lint: 'success', releasePreflight: 'skipped', build: 'skipped', checks: 'skipped', tests: 'skipped',
-    internalTests: 'success', plan: 'success', e2ePrepare: 'skipped', e2eDocker: 'skipped',
+    internalTests: 'success', plan: 'success', testPlan: 'skipped', e2ePrepare: 'skipped', e2eDocker: 'skipped',
     e2eAuth: 'skipped', e2eOauth: 'skipped', launcherContracts: 'skipped', launcherE2e: 'skipped',
   },
 });
@@ -49,6 +49,7 @@ test('PR affected gate requires every selected E2E result, including OAuth alone
   const selected = baseInput();
   selected.fullCi = true;
   selected.fullExecution = true;
+  selected.results.testPlan = 'success';
   selected.results.lint = 'skipped';
   selected.results.build = 'success';
   selected.results.checks = 'success';
@@ -63,6 +64,7 @@ test('PR affected gate requires every selected E2E result, including OAuth alone
   const selectedDocker = baseInput();
   selectedDocker.fullCi = true;
   selectedDocker.fullExecution = true;
+  selectedDocker.results.testPlan = 'success';
   selectedDocker.results.lint = 'skipped';
   selectedDocker.results.build = 'success';
   selectedDocker.results.checks = 'success';
@@ -78,6 +80,7 @@ test('PR affected gate requires launcher contracts and Journey when selector or 
   const selected = baseInput();
   selected.fullCi = true;
   selected.fullExecution = true;
+  selected.results.testPlan = 'success';
   selected.results.lint = 'skipped';
   selected.results.build = 'success';
   selected.results.checks = 'success';
@@ -91,6 +94,7 @@ test('PR affected gate requires launcher contracts and Journey when selector or 
   const changed = baseInput();
   changed.fullCi = true;
   changed.fullExecution = true;
+  changed.results.testPlan = 'success';
   changed.results.lint = 'skipped';
   changed.results.build = 'success';
   changed.results.checks = 'success';
@@ -106,6 +110,7 @@ test('PR affected gate requires release preflight for selected packaging paths',
   const selected = baseInput();
   selected.fullCi = true;
   selected.fullExecution = true;
+  selected.results.testPlan = 'success';
   selected.results.lint = 'skipped';
   selected.results.build = 'success';
   selected.results.checks = 'success';
@@ -148,6 +153,7 @@ test('affected lint is required in both fast PR and full merge-group gates, and 
 
   const full = baseInput();
   full.fullExecution = true;
+  full.results.testPlan = 'success';
   full.results.lint = 'skipped';
   full.results.build = 'success';
   full.results.checks = 'success';
@@ -158,6 +164,7 @@ test('affected lint is required in both fast PR and full merge-group gates, and 
 test('merge-group gate requires full affected build, checks, and tests', () => {
   const full = baseInput();
   full.fullExecution = true;
+  full.results.testPlan = 'success';
   full.results.lint = 'skipped';
   full.results.build = 'success';
   full.results.checks = 'success';
@@ -166,6 +173,26 @@ test('merge-group gate requires full affected build, checks, and tests', () => {
 
   full.results.tests = 'skipped';
   assert.throws(() => evaluateAffectedPrGate(full), /affected tests result is skipped, expected success/);
+});
+
+// case: S-262.28
+test('ordinary PR skips the test plan while full execution requires its successful plan', () => {
+  const fast = baseInput();
+  assert.equal(fast.results.testPlan, 'skipped');
+  assert.doesNotThrow(() => evaluateAffectedPrGate(fast));
+
+  const full = baseInput();
+  full.fullExecution = true;
+  full.results.lint = 'skipped';
+  full.results.build = 'success';
+  full.results.checks = 'success';
+  full.results.tests = 'success';
+  full.results.testPlan = 'skipped';
+  assert.throws(() => evaluateAffectedPrGate(full), /affected test plan result is skipped, expected success/);
+  delete full.results.testPlan;
+  assert.throws(() => evaluateAffectedPrGate(full), /affected test plan result is missing, expected success/);
+  full.results.testPlan = 'success';
+  assert.doesNotThrow(() => evaluateAffectedPrGate(full));
 });
 
 // case: S-262.25

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/kb-labs/devkit/internal/config"
+	"github.com/kb-labs/devkit/internal/engine"
 	"github.com/kb-labs/devkit/internal/workspace"
 )
 
@@ -90,5 +91,47 @@ func TestAffectedAutomaticBuildSelectionSkipsManualOnlyRunnerButKeepsOtherPackag
 	wantTestSkip := []skippedManualTask{{Package: "github.com/kb-labs/kb-runner", Task: "test", Reason: "manual-only; run explicitly with --packages"}}
 	if !reflect.DeepEqual(skippedBuild, wantBuildSkip) || !reflect.DeepEqual(skippedTest, wantTestSkip) {
 		t.Fatalf("manual skips build=%+v test=%+v, want build=%+v test=%+v", skippedBuild, skippedTest, wantBuildSkip, wantTestSkip)
+	}
+}
+
+// case: S-262.28
+func TestAffectedTestCLIPackageSelectionKeepsPluginEntryScope(t *testing.T) {
+	ws := &workspace.Workspace{}
+	packages := []workspace.Package{
+		{Name: "@fixture/plugin", Category: "plugin-entry"},
+		{Name: "@fixture/library", Category: "library"},
+	}
+	cfg := &config.DevkitConfig{Tasks: map[string]config.TaskConfig{
+		"test:cli": {{Categories: []string{"plugin-entry"}, Command: "pnpm run --if-present test:cli"}},
+	}}
+	got, skipped := packageNamesWithTaskPolicy(ws, cfg, packages, "test:cli")
+	if want := []string{"@fixture/plugin"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("packages with test:cli task = %v, want %v", got, want)
+	}
+	if len(skipped) != 0 {
+		t.Fatalf("unexpected skipped test:cli tasks: %+v", skipped)
+	}
+}
+
+// case: S-310.1
+func TestAffectedJSONReportsUnitAndCLIPackageLists(t *testing.T) {
+	ws := &workspace.Workspace{}
+	packages := []workspace.Package{
+		{Name: "@fixture/plugin", Category: "plugin-entry"},
+		{Name: "@fixture/library", Category: "library"},
+	}
+	cfg := &config.DevkitConfig{Tasks: map[string]config.TaskConfig{
+		"test": {
+			{Categories: []string{"plugin-entry"}, Command: "pnpm test"},
+			{Categories: []string{"library"}, Command: "pnpm test"},
+		},
+		"test:cli": {{Categories: []string{"plugin-entry"}, Command: "pnpm test:cli"}},
+	}}
+	data := affectedSelectionJSON(ws, cfg, engine.AffectedSelection{Packages: packages})
+	if got, want := data["testPackages"], []string{"@fixture/plugin", "@fixture/library"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("testPackages = %v, want %v", got, want)
+	}
+	if got, want := data["testCliPackages"], []string{"@fixture/plugin"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("testCliPackages = %v, want %v", got, want)
 	}
 }
