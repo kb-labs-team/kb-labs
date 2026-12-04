@@ -86,10 +86,59 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
     assert.equal(ciPr.jobs[removed], undefined, `${removed} must not run in PR CI`);
   }
 
-  for (const retained of ['preflight', 'build-tools', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'internal-tool-tests',
+  for (const retained of ['preflight', 'build-tools', 'build', 'warm-build', 'checks', 'affected-tests', 'affected-cli-qa', 'internal-tool-tests',
     'affected-lint', 'e2e-test-plan', 'affected-test-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
     assert.ok(ciPr.jobs[retained], `${retained} remains part of PR CI`);
   }
+  const warm = ciPr.jobs['warm-build'];
+  assert.match(warm.if, /github.event_name == 'pull_request'/);
+  assert.match(warm.if, /head.repo.full_name == github.repository/);
+  assert.ok(!warm.needs || ![].concat(warm.needs).includes('affected-gate'));
+  assert.ok(!ciPr.jobs['affected-gate'].needs.includes('warm-build'), 'the optional producer must not delay the PR gate');
+  assert.ok(!ciPr.jobs['ci-evidence'].needs.includes('warm-build'), 'the optional producer must not become required evidence');
+  const warmUpload = warm.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+  assert.equal(warmUpload.with['include-hidden-files'], true);
+  assert.equal(warmUpload.with.name, '${{ steps.identity.outputs.key }}');
+  assert.equal(warmUpload.with['retention-days'], 2);
+  assert.ok(warm.steps.some(step => step.name === 'Integration test affected JSON selection with kb-devkit'
+    && step.run.includes('affected-selection-cli.integration.test.mjs')));
+  const warmCas = warm.steps.find(step => step.uses === './.github/actions/devkit-cas');
+  assert.equal(warmCas.with.mode, 'off');
+  assert.match(readFileSync(join(root, '.github/actions/devkit-cas/resolve-shared-root.sh'), 'utf8'), /mkdir -p "\$store_path"/,
+    'mode=off still resolves and creates the CAS directory needed by the producer');
+  for (const step of [...warm.steps, ...ciPr.jobs.build.steps].filter(step => typeof step.run === 'string'
+    && step.run.includes('affected --changed-files-file'))) {
+    assert.match(step.run, /changed-paths\.json/);
+    assert.doesNotMatch(step.run, /changed-paths\.txt/);
+  }
+  const warmLookup = ciPr.jobs.build.steps.find(step => step.name === 'Find a completed same-repository PR build artifact');
+  assert.match(warmLookup.if, /merge_group/);
+  assert.match(warmLookup.with.script, /run\.event !== 'pull_request'/);
+  assert.match(warmLookup.with.script, /workflow_id !== current\.workflow_id/);
+  assert.match(warmLookup.with.script, /head_repository\?\.full_name/);
+  assert.match(warmLookup.with.script, /source\?\.repository_id !== context\.payload\.repository\?\.id/);
+  assert.match(warmLookup.with.script, /source\?\.head_repository_id !== context\.payload\.repository\?\.id/);
+  assert.match(warmLookup.with.script, /github\.rest\.git\.getCommit/);
+  assert.match(warmLookup.with.script, /producer\.tree\.sha === expected\.tree/);
+  assert.match(warmLookup.with.script, /producer\.parents\?\.\[0\]\?\.sha === expected\.base/);
+  assert.match(warmLookup.with.script, /producer\.parents\?\.\[1\]\?\.sha === run\.head_sha/);
+  assert.match(warmLookup.with.script, /if \(compatible\.size === 0\) return/);
+  assert.match(warmLookup.with.script, /Date\.now\(\) \+ 180_000/);
+  assert.match(warmLookup.with.script, /workflow_id: current\.workflow_id, event: 'pull_request', status/);
+  assert.match(warmLookup.with.script, /Build \/ Warm TypeScript/);
+  const sourceProof = ciPr.jobs.build.steps.find(step => step.name === 'Verify warm artifact producer commit');
+  assert.match(sourceProof.if, /warm-lookup.outputs.found == 'true'/);
+  assert.match(sourceProof.with.script, /manifest\.producerSha/);
+  assert.match(sourceProof.with.script, /commit\.parents\?\.\[1\]\?\.sha === process\.env\.EXPECTED_HEAD/);
+  const importWarm = ciPr.jobs.build.steps.find(step => step.name === 'Validate and import warm build artifacts');
+  assert.equal(importWarm.if, "steps.warm-proof.outputs.trusted == 'true'");
+  assert.equal(importWarm['continue-on-error'], true, 'bad artifacts must fall back to a cold build');
+  assert.match(importWarm.run, /warm-build-artifact\.mjs verify/);
+  assert.match(importWarm.run, /tarfile\.open/);
+  assert.match(importWarm.run, /member\.isfile\(\)/);
+  assert.equal(ciPr.jobs.build.steps.find(step => step.name === 'Build (affected dependency closure)').if,
+    "always() && steps.warm-validate.outputs.valid != 'true'");
+  assert.deepEqual(ciPr.jobs.build.permissions, { contents: 'read', actions: 'read', 'pull-requests': 'read' });
 
   const evidenceNeeds = ciPr.jobs['ci-evidence'].needs;
   for (const id of ['preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'affected-test-plan', 'internal-tool-tests', 'affected-lint', 'affected-release-preflight', 'affected-gate']) {
@@ -104,7 +153,7 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
-    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
+    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
 });
 

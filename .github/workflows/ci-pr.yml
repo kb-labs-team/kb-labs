@@ -43,7 +43,7 @@ jobs:
       - name: Check Single Version Policy (versions + format)
         run: pnpm deps:lint
       - name: Run CI workflow and affected-selection regression tests
-        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/remote-verify-workflow.test.mjs
+        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/remote-verify-workflow.test.mjs
 
   # Run release preflight only when changed inputs can affect packaging.
   affected-release-preflight:
@@ -323,6 +323,98 @@ jobs:
     permissions:
       contents: read
 
+  # This producer is deliberately optional and never gates a PR. Merge queue
+  # may consume its build-only artifact when the exact tested tree is available.
+  warm-build:
+    name: Build / Warm TypeScript
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: build-tools
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with: { node-version: 24, cache: pnpm }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: { go-version: '1.26.11' }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with: { name: go-tools, path: tools-bin/ }
+      - name: Install Go tools and dependencies
+        run: |
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+          cp tools-bin/kb-dev tools/kb-dev/kb-dev
+          pnpm install --frozen-lockfile
+      - name: Integration test affected JSON selection with kb-devkit
+        env:
+          KB_DEVKIT_BIN: tools/kb-devkit/kb-devkit
+        run: node --test scripts/ci/affected-selection-cli.integration.test.mjs
+      - name: Resolve exact warm build identity
+        id: identity
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p .ci
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node scripts/ci/affected-ci-source.mjs > .ci/warm-source.json
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const paths = execFileSync('git', ['diff', '--name-only', '--no-renames', process.env.KB_DEVKIT_BASE_REF], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+          fs.mkdirSync('.ci', { recursive: true });
+          fs.writeFileSync('.ci/warm-changed-paths.json', `${JSON.stringify(paths)}\n`);
+          NODE
+          node scripts/ci/filter-ci-only-affected-paths.mjs --json .ci/warm-changed-paths.json .ci/changed-paths.json
+          ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/changed-paths.json --json > .ci/affected-selection.json
+          node -e "const p=require('./.ci/affected-selection.json')?.data?.buildPackages;if(!Array.isArray(p))throw Error('missing build selection');require('fs').appendFileSync(process.env.GITHUB_OUTPUT,'has_build='+(p.length?'true':'false')+'\\n')"
+          if [ "$(node -p "require('./.ci/affected-selection.json').data.buildPackages.length")" -gt 0 ]; then
+            node -e "const fs=require('fs'),cp=require('child_process'),e=x=>cp.execFileSync(x[0],x.slice(1),{encoding:'utf8'}).trim();fs.writeFileSync('.ci/warm-input.json',JSON.stringify({base:JSON.parse(fs.readFileSync('.ci/warm-source.json')).base,tree:e(['git','rev-parse','HEAD^{tree}']),node:e(['node','--version']),go:e(['go','version']),pnpm:e(['pnpm','--version']),os:process.env.RUNNER_OS,arch:process.env.RUNNER_ARCH,imageOS:process.env.ImageOS,imageVersion:process.env.ImageVersion,pathsFile:'.ci/changed-paths.json',selectionFile:'.ci/affected-selection.json'}))"
+            node scripts/ci/warm-build-artifact.mjs prepare .ci/warm-input.json .ci/warm-identity.json
+            node -e "const fs=require('fs'),i=JSON.parse(fs.readFileSync('.ci/warm-identity.json'));fs.appendFileSync(process.env.GITHUB_OUTPUT,'key='+i.key+'\\n')"
+          fi
+      - uses: ./.github/actions/devkit-cas
+        id: cas
+        with:
+          mode: off
+          namespace: pr-warm-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Build affected packages
+        if: steps.identity.outputs.has_build == 'true'
+        run: ./tools/kb-devkit/kb-devkit run build --affected --diff-only
+      - name: Pack build outputs and build-only CAS
+        if: steps.identity.outputs.has_build == 'true'
+        env:
+          CAS_STORE: ${{ steps.cas.outputs.store-path }}
+          PRODUCER_SHA: ${{ github.sha }}
+        run: |
+          find . -path '*/dist' -not -path '*/node_modules/*' -type d | tar cf .ci/dist-artifacts.tar -T -
+          mkdir -p .ci/cas-seed
+          mkdir -p "$CAS_STORE/objects" "$CAS_STORE/tasks"
+          cp -a "$CAS_STORE/objects" "$CAS_STORE/tasks" .ci/cas-seed/
+          node scripts/ci/devkit-cas-build-only.mjs .ci/cas-seed
+          tar cf .ci/build-cas.tar -C .ci cas-seed
+          WARM_BUILD_DIST=.ci/dist-artifacts.tar WARM_BUILD_CAS=.ci/build-cas.tar WARM_BUILD_SOURCE_SHA="$PRODUCER_SHA" node scripts/ci/warm-build-artifact.mjs finalize .ci/warm-identity.json .ci/warm-manifest.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.identity.outputs.has_build == 'true'
+        with:
+          name: ${{ steps.identity.outputs.key }}
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            .ci/warm-identity.json
+            .ci/warm-manifest.json
+            .ci/dist-artifacts.tar
+            .ci/build-cas.tar
+          retention-days: 2
+          compression-level: 3
+
   # ── 2. Build TS packages in the complete PR diff closure ───────────────────
   build:
     name: Build / TypeScript (affected)
@@ -331,6 +423,8 @@ jobs:
     needs: build-tools
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -351,6 +445,7 @@ jobs:
         with:
           go-version: '1.26.11'
       - name: Restore kb-devkit build cache
+        id: cas
         uses: ./.github/actions/devkit-cas
         with:
           mode: read-write
@@ -367,7 +462,168 @@ jobs:
           cp tools-bin/kb-dev    tools/kb-dev/kb-dev
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Resolve merge-group warm build identity
+        id: warm-identity
+        if: github.event_name == 'merge_group'
+        run: |
+          mkdir -p .ci
+          node scripts/ci/affected-ci-source.mjs > .ci/warm-source.json
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const paths = execFileSync('git', ['diff', '--name-only', '--no-renames', process.env.KB_DEVKIT_BASE_REF], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+          fs.mkdirSync('.ci', { recursive: true });
+          fs.writeFileSync('.ci/warm-changed-paths.json', `${JSON.stringify(paths)}\n`);
+          NODE
+          node scripts/ci/filter-ci-only-affected-paths.mjs --json .ci/warm-changed-paths.json .ci/changed-paths.json
+          ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/changed-paths.json --json > .ci/affected-selection.json
+          node -e "const p=require('./.ci/affected-selection.json')?.data?.buildPackages;if(!Array.isArray(p))throw Error('missing build selection');const fs=require('fs');fs.appendFileSync(process.env.GITHUB_OUTPUT,'has_build='+(p.length?'true':'false')+'\\n');if(p.length){const cp=require('child_process'),e=x=>cp.execFileSync(x[0],x.slice(1),{encoding:'utf8'}).trim();fs.writeFileSync('.ci/warm-input.json',JSON.stringify({base:JSON.parse(fs.readFileSync('.ci/warm-source.json')).base,tree:e(['git','rev-parse','HEAD^{tree}']),node:e(['node','--version']),go:e(['go','version']),pnpm:e(['pnpm','--version']),os:process.env.RUNNER_OS,arch:process.env.RUNNER_ARCH,imageOS:process.env.ImageOS,imageVersion:process.env.ImageVersion,pathsFile:'.ci/changed-paths.json',selectionFile:'.ci/affected-selection.json'}));cp.execFileSync('node',['scripts/ci/warm-build-artifact.mjs','prepare','.ci/warm-input.json','.ci/warm-identity.json']);const i=JSON.parse(fs.readFileSync('.ci/warm-identity.json'));for(const [k,v] of Object.entries({key:i.key,tree:i.tree,base:i.base}))fs.appendFileSync(process.env.GITHUB_OUTPUT,k+'='+v+'\\n')}"
+      - name: Find a completed same-repository PR build artifact
+        id: warm-lookup
+        if: github.event_name == 'merge_group' && steps.warm-identity.outputs.has_build == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        timeout-minutes: 4
+        env:
+          ARTIFACT_NAME: ${{ steps.warm-identity.outputs.key }}
+        with:
+          script: |
+            const fs = require('fs');
+            const write = (key, value) => fs.appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
+            write('found', 'false');
+            try {
+              const repo = `${context.repo.owner}/${context.repo.repo}`;
+              const current = (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId })).data;
+              const expected = JSON.parse(fs.readFileSync('.ci/warm-identity.json', 'utf8'));
+              const isCompatible = async run => {
+                if (run.event !== 'pull_request' || run.workflow_id !== current.workflow_id || run.head_repository?.full_name !== repo) return false;
+                const prNumber = run.pull_requests?.[0]?.number;
+                if (!prNumber) return false;
+                const pr = (await github.rest.pulls.get({ ...context.repo, pull_number: prNumber })).data;
+                if (!pr.merge_commit_sha) return false;
+                const producer = (await github.rest.git.getCommit({ ...context.repo, commit_sha: pr.merge_commit_sha })).data;
+                return producer.tree.sha === expected.tree && producer.parents?.[0]?.sha === expected.base
+                  && producer.parents?.[1]?.sha === run.head_sha;
+              };
+              const findArtifact = async allowedRunIds => {
+                const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, { ...context.repo, name: process.env.ARTIFACT_NAME, per_page: 100 });
+                for (const artifact of artifacts) {
+                  const source = artifact.workflow_run;
+                  if (artifact.expired || artifact.name !== process.env.ARTIFACT_NAME || source?.repository_id !== context.payload.repository?.id || source?.head_repository_id !== context.payload.repository?.id
+                    || (allowedRunIds && !allowedRunIds.has(source.id))) continue;
+                  const run = (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: source.id })).data;
+                if (!(await isCompatible(run))) continue;
+                  const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: run.id, per_page: 100 });
+                  if (!jobs.some(job => job.name === 'Build / Warm TypeScript' && job.conclusion === 'success')) continue;
+                  return { run, artifact };
+                }
+                return null;
+              };
+              const publish = candidate => {
+                write('found', 'true'); write('run_id', candidate.run.id);
+                write('name', candidate.artifact.name); write('head_sha', candidate.run.head_sha);
+              };
+              let candidate = await findArtifact();
+              if (candidate) { publish(candidate); return; }
+
+              // Only wait if a producer is already running and its actual PR
+              // synthetic merge commit proves the exact base/tree/head tuple.
+              const compatible = new Set();
+              for (const status of ['queued', 'in_progress']) {
+                const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+                  ...context.repo, workflow_id: current.workflow_id, event: 'pull_request', status, per_page: 100,
+                });
+                for (const run of runs) {
+                  if (run.id === context.runId || run.head_repository?.full_name !== repo) continue;
+                  const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: run.id, per_page: 100 });
+                  if (!jobs.some(job => job.name === 'Build / Warm TypeScript' && ['queued', 'in_progress'].includes(job.status))) continue;
+                  if (await isCompatible(run)) compatible.add(run.id);
+                }
+              }
+              if (compatible.size === 0) return;
+              const deadline = Date.now() + 180_000;
+              while (Date.now() < deadline && compatible.size > 0) {
+                candidate = await findArtifact(compatible);
+                if (candidate) { publish(candidate); return; }
+                for (const runId of [...compatible]) {
+                  const run = (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: runId })).data;
+                  const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: runId, per_page: 100 });
+                  if (run.status !== 'in_progress' && run.status !== 'queued'
+                    || !jobs.some(job => job.name === 'Build / Warm TypeScript' && ['queued', 'in_progress'].includes(job.status))) compatible.delete(runId);
+                }
+                if (compatible.size) await new Promise(resolve => setTimeout(resolve, Math.min(15_000, deadline - Date.now())));
+              }
+            } catch (error) { core.warning(`Warm artifact unavailable; cold build remains enabled: ${error.message}`); }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.warm-lookup.outputs.found == 'true'
+        continue-on-error: true
+        with:
+          name: ${{ steps.warm-lookup.outputs.name }}
+          run-id: ${{ steps.warm-lookup.outputs.run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          path: .ci/warm-candidate
+      - name: Verify warm artifact producer commit
+        id: warm-proof
+        if: steps.warm-lookup.outputs.found == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          EXPECTED_TREE: ${{ steps.warm-identity.outputs.tree }}
+          EXPECTED_BASE: ${{ steps.warm-identity.outputs.base }}
+          EXPECTED_HEAD: ${{ steps.warm-lookup.outputs.head_sha }}
+        with:
+          script: |
+            const fs = require('fs');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'trusted=false\n');
+            try {
+              const manifest = JSON.parse(fs.readFileSync('.ci/warm-candidate/warm-manifest.json', 'utf8'));
+              if (!/^[a-f0-9]{40}$/.test(manifest.producerSha || '')) return;
+              const commit = (await github.rest.git.getCommit({ ...context.repo, commit_sha: manifest.producerSha })).data;
+              if (commit.tree.sha === process.env.EXPECTED_TREE && commit.parents?.[0]?.sha === process.env.EXPECTED_BASE && commit.parents?.[1]?.sha === process.env.EXPECTED_HEAD) {
+                fs.appendFileSync(process.env.GITHUB_OUTPUT, 'trusted=true\n');
+              }
+            } catch (error) { core.warning(`Producer proof unavailable; cold build remains enabled: ${error.message}`); }
+      - name: Validate and import warm build artifacts
+        id: warm-validate
+        if: steps.warm-proof.outputs.trusted == 'true'
+        continue-on-error: true
+        env:
+          CAS_STORE: ${{ steps.cas.outputs.store-path }}
+        run: |
+          echo 'valid=false' >> "$GITHUB_OUTPUT"
+          WARM_BUILD_DIST=.ci/warm-candidate/dist-artifacts.tar WARM_BUILD_CAS=.ci/warm-candidate/build-cas.tar node scripts/ci/warm-build-artifact.mjs verify .ci/warm-identity.json .ci/warm-candidate/warm-manifest.json || exit 0
+          safe_tar() {
+            python3 - "$1" "$2" <<'PY'
+          import sys, tarfile
+          archive, prefix = sys.argv[1:]
+          with tarfile.open(archive, 'r:') as tar:
+              members = tar.getmembers()
+              if not members:
+                  raise SystemExit('empty warm-build archive')
+              for member in members:
+                  normalized = member.name.removeprefix('./').rstrip('/')
+                  parts = normalized.split('/')
+                  if member.name.startswith('/') or any(part in ('', '.', '..') for part in parts):
+                      raise SystemExit('unsafe archive path')
+                  if prefix and normalized != prefix and not normalized.startswith(prefix + '/'):
+                      raise SystemExit('unexpected archive root')
+                  if not (member.isdir() or member.isfile()):
+                      raise SystemExit('archive contains a link or special file')
+          PY
+          }
+          safe_tar .ci/warm-candidate/dist-artifacts.tar '' || exit 0
+          safe_tar .ci/warm-candidate/build-cas.tar 'cas-seed' || exit 0
+          tar xf .ci/warm-candidate/dist-artifacts.tar
+          mkdir -p .ci/warm-extract
+          tar xf .ci/warm-candidate/build-cas.tar -C .ci/warm-extract
+          test -d .ci/warm-extract/cas-seed/tasks && test -d .ci/warm-extract/cas-seed/objects || exit 0
+          cp -a .ci/warm-extract/cas-seed/tasks/. "$CAS_STORE/tasks/"
+          cp -a .ci/warm-extract/cas-seed/objects/. "$CAS_STORE/objects/"
+          echo 'valid=true' >> "$GITHUB_OUTPUT"
+      - name: Discard partial warm dist after import failure
+        if: steps.warm-validate.outcome == 'failure'
+        run: find . -path '*/node_modules' -prune -o -type d -name dist -prune -exec rm -rf {} +
       - name: Build (affected dependency closure)
+        if: always() && steps.warm-validate.outputs.valid != 'true'
         # GitHub runners start with an empty .kb/devkit state. Without
         # --diff-only every package is classified as "dirty", defeating the
         # affected graph and rebuilding the full workspace on every PR.

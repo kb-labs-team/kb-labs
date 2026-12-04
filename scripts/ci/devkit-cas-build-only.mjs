@@ -45,7 +45,7 @@ export function retainBuildOnlyDevkitCas(storeRoot) {
           throw new Error(`inconsistent or unsuccessful build manifest: ${path.join(taskPath, entry.name)}`);
         }
         for (const output of manifest.outputs) {
-          if (typeof output?.path !== 'string' || !OBJECT_ID.test(output.object ?? '')) {
+          if (typeof output?.path !== 'string' || output.path.length === 0 || output.path.includes('\0') || /^(?:[A-Za-z]:|\\|\/)/.test(output.path) || output.path.split(/[\\/]/).includes('..') || !OBJECT_ID.test(output.object ?? '')) {
             throw new Error(`invalid build output reference in ${path.join(taskPath, entry.name)}`);
           }
           referencedObjects.add(output.object);
