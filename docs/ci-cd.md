@@ -11,6 +11,28 @@ workspace dependency policy, affected lint, internal-tool tests, and launcher
 contracts when selected. The fast lint profile defers the exported-parameter rule
 until declarations are available.
 
+Same-repository ordinary PRs also start an optional warm affected build. When
+that build and its exact artifact are available, a separate advisory check runs
+affected type-check and unit/CLI tests from the same base-to-head plan. It does
+not rebuild packages and is not a dependency of `PR gate / Affected`. Fork PRs,
+empty build selections, and failed warm builds report `NOT RUN` in the advisory
+summary. Full-ci PRs and merge groups use their existing authoritative build,
+quality, and test lanes.
+
+To reproduce the affected feedback locally after fetching `origin/master`:
+
+```bash
+export KB_DEVKIT_BASE_REF="$(git merge-base origin/master HEAD)...HEAD"
+kb-devkit run build --affected --diff-only
+kb-devkit run type-check --affected --diff-only
+kb-devkit run test test:cli --affected --diff-only
+```
+
+The build produces the outputs used by the following commands. The GitHub
+advisory job uses the canonical affected test plan and runs at most four exact
+package shards across two consumers; the required merge-group lane keeps its
+own complete affected test gate.
+
 The merge queue checks the combined revision with an affected TypeScript build,
 full lint and type-check, unit and CLI test shards, and QA case validation. The
 long-running `kb-create:test` suite is recorded as deferred; launcher changes

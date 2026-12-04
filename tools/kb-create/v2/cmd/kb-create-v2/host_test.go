@@ -1318,8 +1318,52 @@ func TestDetachedStartSupervisorCrashReportsExitAndCleansUp(t *testing.T) {
 	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nprintf 'supervisor-crash-marker\\n' >&2\nexit 23\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	command := hostCommand{PlatformRoot: inst.root, Executable: launcher, testBackstopGrace: time.Second}
+	// Hold the Wait goroutine after the child exits. This reproduces the race
+	// where identity probing sees a dead process before cmd.Wait publishes exit.
+	waitStarted := make(chan struct{})
+	releaseWait := make(chan struct{})
+	killAttempted := make(chan struct{})
+	var releaseOnce sync.Once
+	fallbackRelease := time.AfterFunc(3*time.Second, func() { releaseOnce.Do(func() { close(releaseWait) }) })
+	defer fallbackRelease.Stop()
+	command := hostCommand{
+		PlatformRoot: inst.root, Executable: launcher, testBackstopGrace: time.Second,
+		testBeforeSupervisorWait: func(int) {
+			close(waitStarted)
+			<-releaseWait
+		},
+		identityReader: func(pid int) (string, error) {
+			select {
+			case <-waitStarted:
+			case <-time.After(time.Second):
+				return "", errors.New("wait goroutine did not start")
+			}
+			deadline := time.Now().Add(time.Second)
+			for host.ProcessAlive(pid) && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			if host.ProcessAlive(pid) {
+				return "", errors.New("supervisor did not exit")
+			}
+			return "", errors.New("process exited before identity was readable")
+		},
+		testBeforeSupervisorKill: func(pid int) {
+			close(killAttempted)
+			if host.ProcessAlive(pid) {
+				t.Errorf("supervisor unexpectedly alive before kill race: pid %d", pid)
+			}
+			// Keep the naturally exited child unreaped while Kill is issued.
+			// This recreates the check-to-kill race without relying on scheduling.
+			time.AfterFunc(100*time.Millisecond, func() { releaseOnce.Do(func() { close(releaseWait) }) })
+		},
+	}
+	defer releaseOnce.Do(func() { close(releaseWait) })
 	_, err = command.spawnSupervisorUntil(context.Background(), runner, state, time.Now().Add(5*time.Second))
+	select {
+	case <-killAttempted:
+	default:
+		t.Fatal("expected the cleanup path to attempt Kill after the child exited")
+	}
 	var typed *diag.Diag
 	if !errors.As(err, &typed) || typed.Code != "KB_HOST_START_FAILED" ||
 		typed.Meta["supervisorExit"] != "exit status 23" ||

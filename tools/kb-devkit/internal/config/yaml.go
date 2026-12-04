@@ -65,6 +65,7 @@ type yamlConfig struct {
 	Run           yamlRun               `yaml:"run"`
 	Tasks         map[string]yamlTask   `yaml:"tasks"`
 	Affected      yamlAffected          `yaml:"affected"`
+	CIZones       []CIZone              `yaml:"ciZones"`
 	Presets       map[string]yamlPreset `yaml:"presets"`
 	Checks        yamlChecks            `yaml:"checks"`
 	Fix           yamlFix               `yaml:"fix"`
@@ -363,7 +364,39 @@ func parseYAMLBytes(data []byte) (*DevkitConfig, error) {
 			}
 		}
 	}
+	if err := validateCIZones(cfg.CIZones); err != nil {
+		return nil, err
+	}
 	return cfg, nil
+}
+
+func validateCIZones(zones []CIZone) error {
+	seen := make(map[string]bool, len(zones))
+	owners := make(map[string]string)
+	for _, zone := range zones {
+		if zone.ID == "" || zone.Label == "" || (zone.ID != "unclassified" && len(zone.Paths) == 0) {
+			return fmt.Errorf("ciZones entries require id, label, and paths (except the reserved unclassified zone)")
+		}
+		if seen[zone.ID] {
+			return fmt.Errorf("ciZones contains duplicate id %q", zone.ID)
+		}
+		seen[zone.ID] = true
+		for _, path := range zone.Paths {
+			if path == "" || strings.HasPrefix(path, "/") || strings.Contains(path, "..") {
+				return fmt.Errorf("ciZones %q has invalid workspace path %q", zone.ID, path)
+			}
+			for existing, owner := range owners {
+				if path == existing || strings.HasPrefix(path, existing+"/") || strings.HasPrefix(existing, path+"/") {
+					return fmt.Errorf("ciZones paths %q (%s) and %q (%s) overlap", existing, owner, path, zone.ID)
+				}
+			}
+			owners[path] = zone.ID
+		}
+	}
+	if len(zones) > 0 && !seen["unclassified"] {
+		return fmt.Errorf("ciZones must reserve an unclassified zone")
+	}
+	return nil
 }
 
 func mapYAML(raw yamlConfig) *DevkitConfig {
@@ -387,6 +420,7 @@ func mapYAML(raw yamlConfig) *DevkitConfig {
 			Command:    raw.Affected.Command,
 			FullInputs: raw.Affected.FullInputs,
 		},
+		CIZones: raw.CIZones,
 		Fix: FixConfig{
 			DefaultMode: raw.Fix.DefaultMode,
 		},

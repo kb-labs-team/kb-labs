@@ -1,5 +1,16 @@
 # Product decisions log
 
+## 2026-12-05
+
+### Ordinary PRs get non-required affected quality feedback from warm builds
+
+Same-repository ordinary PRs may run an optional warm affected build. When it
+completes with an affected build artifact, separate advisory type-check and
+unit/CLI checks provide earlier feedback. These checks are not required for
+merging and are not dependencies of the PR gate. They report `NOT RUN` when no
+successful affected warm build is available. The required merge-group checks
+remain authoritative. Case: S-262.29.
+
 ## 2026-12-04
 
 ### The affected PR gate replaces broad PR verification without freshness revalidation

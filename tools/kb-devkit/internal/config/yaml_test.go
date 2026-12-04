@@ -303,3 +303,30 @@ func TestWorkspaceAffectedFullInputs(t *testing.T) {
 		t.Fatalf("workspace affected full inputs = %v", cfg.Affected.FullInputs)
 	}
 }
+
+func TestWorkspaceCIZonesAreLoadedAndReserveUnclassified(t *testing.T) {
+	_, sourceFile, _, _ := runtime.Caller(0)
+	root := filepath.Clean(filepath.Join(filepath.Dir(sourceFile), "../../../.."))
+	cfg, err := LoadFile(filepath.Join(root, "devkit.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.CIZones) != 9 || cfg.CIZones[0].ID != "devkit-ci" || cfg.CIZones[len(cfg.CIZones)-1].ID != "unclassified" {
+		t.Fatalf("workspace CI zones = %+v, want the nine ordered zones including unclassified", cfg.CIZones)
+	}
+	if len(cfg.CIZones[0].Paths) == 0 || cfg.CIZones[0].Paths[0] != ".github" {
+		t.Fatalf("DevKit/CI paths = %v, want config-driven path ownership", cfg.CIZones[0].Paths)
+	}
+}
+
+func TestCIZonesRejectDuplicateIDsAndUnsafePaths(t *testing.T) {
+	for _, input := range []string{
+		"ciZones:\n  - id: core\n    label: Core\n    paths: [core]\n  - id: core\n    label: Duplicate\n    paths: [other]\n",
+		"ciZones:\n  - id: core\n    label: Core\n    paths: [../outside]\n  - id: unclassified\n    label: Unclassified\n",
+		"ciZones:\n  - id: core\n    label: Core\n    paths: [packages]\n  - id: services\n    label: Services\n    paths: [packages/service]\n  - id: unclassified\n    label: Unclassified\n",
+	} {
+		if _, err := parseYAMLBytes([]byte(input)); err == nil {
+			t.Fatalf("accepted invalid ciZones config: %s", input)
+		}
+	}
+}

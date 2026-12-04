@@ -41,11 +41,15 @@ export function retainBuildOnlyDevkitCas(storeRoot) {
         let manifest;
         try { manifest = JSON.parse(readFileSync(path.join(taskPath, entry.name), 'utf8')); }
         catch (error) { throw new Error(`invalid task manifest ${path.join(taskPath, entry.name)}: ${error.message}`); }
-        if (manifest?.inputHash !== inputHash || manifest.exitCode !== 0 || !Array.isArray(manifest.outputs)) {
+        // The Go CAS manifest serializes a nil Outputs slice as JSON null when
+        // a successful task declares outputs but no files match them (common
+        // for site-config packages). Treat that as an empty output set.
+        if (manifest?.inputHash !== inputHash || manifest.exitCode !== 0
+          || (manifest.outputs !== null && !Array.isArray(manifest.outputs))) {
           throw new Error(`inconsistent or unsuccessful build manifest: ${path.join(taskPath, entry.name)}`);
         }
-        for (const output of manifest.outputs) {
-          if (typeof output?.path !== 'string' || !OBJECT_ID.test(output.object ?? '')) {
+        for (const output of manifest.outputs ?? []) {
+          if (typeof output?.path !== 'string' || output.path.length === 0 || output.path.includes('\0') || /^(?:[A-Za-z]:|\\|\/)/.test(output.path) || output.path.split(/[\\/]/).includes('..') || !OBJECT_ID.test(output.object ?? '')) {
             throw new Error(`invalid build output reference in ${path.join(taskPath, entry.name)}`);
           }
           referencedObjects.add(output.object);

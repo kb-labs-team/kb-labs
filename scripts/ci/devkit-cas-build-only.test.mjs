@@ -65,3 +65,39 @@ test('trusted CAS filter fails on malformed build manifests instead of seeding p
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('trusted CAS filter preserves successful build manifests with null outputs', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'devkit-cas-build-only-null-outputs-'));
+  try {
+    mkdirSync(path.join(root, 'objects'));
+    const manifestDir = path.join(root, 'tasks', 'kb-labs__web-config', 'build');
+    mkdirSync(manifestDir, { recursive: true });
+    const inputHash = '6'.repeat(64);
+    const manifestPath = path.join(manifestDir, `${inputHash}.json`);
+    const manifest = { inputHash, exitCode: 0, elapsed: '1ms', outputs: null };
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+
+    const result = retainBuildOnlyDevkitCas(root);
+    assert.deepEqual(result, { retainedManifests: 1, retainedObjects: 0, removedObjects: 0 });
+    assert.deepEqual(JSON.parse(readFileSync(manifestPath, 'utf8')), manifest);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('trusted build-only CAS rejects absolute and parent-traversing output paths', () => {
+  for (const unsafePath of ['/tmp/out', 'C:\\temp\\out', '../outside', 'dist/../../outside']) {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'devkit-cas-build-only-path-'));
+    try {
+      mkdirSync(path.join(root, 'objects'));
+      const object = putObject(root, 'output');
+      putManifest(root, 'kb__core-platform', 'build', '5'.repeat(64), [object]);
+      const manifestPath = path.join(root, 'tasks', 'kb__core-platform', 'build', `${'5'.repeat(64)}.json`);
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      manifest.outputs[0].path = unsafePath;
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      assert.throws(() => retainBuildOnlyDevkitCas(root), /invalid build output reference/);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
+});

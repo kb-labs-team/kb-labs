@@ -44,7 +44,11 @@ test('master unit tests use the shipped lane while lint and type-check stay work
   const steps = ci.jobs.checks.steps;
   const shipped = steps.find((step) => step.name === 'Run ${{ matrix.task }} (shipped lane)');
   const broad = steps.find((step) => step.name === 'Run ${{ matrix.task }} (lint / type-check)');
+  const corepack = steps.find((step) => step.name === 'Prepare pinned Corepack pnpm cache');
 
+  assert.equal(corepack.if, "matrix.task == 'test' || matrix.task == 'test:cli'");
+  assert.equal(corepack.run, 'corepack pnpm --version');
+  assert.ok(steps.indexOf(corepack) < steps.indexOf(shipped));
   assert.equal(shipped.if, "matrix.task == 'test' || matrix.task == 'test:cli'");
   assert.match(shipped.run, /kb-devkit run \$\{\{ matrix\.task \}\} --lane shipped --no-cache/);
   assert.equal(broad.if, "matrix.task == 'lint' || matrix.task == 'type-check'");
@@ -52,18 +56,93 @@ test('master unit tests use the shipped lane while lint and type-check stay work
   assert.doesNotMatch(broad.run, /--lane/);
 });
 
+// case: S-262.7
+test('bootstrap reuses reproducible kb-devkit by source and ABI, with a safe build fallback', () => {
+  const steps = workflow('build-go-tools.yml').jobs.build.steps;
+  const cache = steps.find((step) => step.id === 'kb-devkit-cache');
+  const collect = steps.find((step) => step.name === 'Build and collect the host Go tools');
+  const buildScript = readFileSync(join(root, 'scripts/ci/build-kb-devkit-bootstrap.sh'), 'utf8');
+
+  assert.equal(cache.uses, 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+  assert.equal(cache.with.path, 'go-tools-cache/kb-devkit');
+  assert.match(cache.with.key, /runner\.os.*runner\.arch.*go1\.26\.11.*hashFiles/);
+  assert.doesNotMatch(cache.with.key, /github\.sha/);
+  for (const source of ['tools/kb-devkit/**/*', 'tools/clikit/**/*', 'scripts/ci/build-kb-devkit-bootstrap.sh', 'go.work', 'go.work.sum']) {
+    assert.ok(cache.with.key.includes(source), `cache key must include ${source}`);
+  }
+  assert.match(collect.run, /if \[ -x go-tools-cache\/kb-devkit \]/);
+  assert.match(collect.run, /cached_version.*!=.*expected_version/);
+  assert.match(collect.run, /kb-devkit ci-bootstrap \(commit none, built unknown\)/);
+  assert.match(collect.run, /bash scripts\/ci\/build-kb-devkit-bootstrap\.sh/);
+  assert.match(collect.run, /cp go-tools-cache\/kb-devkit tools\/kb-devkit\/kb-devkit/);
+  assert.match(collect.run, /cp go-tools-cache\/kb-devkit go-tools\/kb-devkit/);
+  assert.match(collect.run, /for tool in kb-dev kb-create kb-deploy kb-monitor/);
+  assert.match(buildScript, /go build -trimpath -buildvcs=false/);
+  assert.match(buildScript, /main\.version=ci-bootstrap -X main\.commit=none -X main\.date=unknown/);
+});
+
 test('PR CI omits broad shadow jobs while preserving base, affected, and evidence checks', () => {
   for (const removed of ['release-build-preflight', 'full-dist-for-devkit-build', 'full-unit-tests', 'devkit-checks']) {
     assert.equal(ciPr.jobs[removed], undefined, `${removed} must not run in PR CI`);
   }
 
-  for (const retained of ['preflight', 'build-tools', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'internal-tool-tests',
-    'affected-lint', 'e2e-test-plan', 'affected-test-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
+  for (const retained of ['preflight', 'build-tools', 'build', 'warm-build', 'checks', 'affected-tests', 'affected-cli-qa', 'internal-tool-tests',
+    'affected-lint', 'e2e-test-plan', 'affected-test-plan', 'affected-check-zone-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
     assert.ok(ciPr.jobs[retained], `${retained} remains part of PR CI`);
   }
+  const warm = ciPr.jobs['warm-build'];
+  assert.match(warm.if, /github.event_name == 'pull_request'/);
+  assert.match(warm.if, /head.repo.full_name == github.repository/);
+  assert.ok(!warm.needs || ![].concat(warm.needs).includes('affected-gate'));
+  assert.ok(!ciPr.jobs['affected-gate'].needs.includes('warm-build'), 'the optional producer must not delay the PR gate');
+  assert.ok(!ciPr.jobs['ci-evidence'].needs.includes('warm-build'), 'the optional producer must not become required evidence');
+  const warmUpload = warm.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+  assert.equal(warmUpload.with['include-hidden-files'], true);
+  assert.equal(warmUpload.with.name, '${{ steps.identity.outputs.key }}');
+  assert.equal(warmUpload.with['retention-days'], 2);
+  assert.ok(warm.steps.some(step => step.name === 'Integration test affected JSON selection with kb-devkit'
+    && step.run.includes('affected-selection-cli.integration.test.mjs')));
+  const warmCas = warm.steps.find(step => step.uses === './.github/actions/devkit-cas');
+  assert.equal(warmCas.with.mode, 'off');
+  assert.match(readFileSync(join(root, '.github/actions/devkit-cas/resolve-shared-root.sh'), 'utf8'), /mkdir -p "\$store_path"/,
+    'mode=off still resolves and creates the CAS directory needed by the producer');
+  for (const step of [...warm.steps, ...ciPr.jobs.build.steps].filter(step => typeof step.run === 'string'
+    && step.run.includes('affected --changed-files-file'))) {
+    assert.match(step.run, /changed-paths\.json/);
+    assert.doesNotMatch(step.run, /changed-paths\.txt/);
+  }
+  const warmLookup = ciPr.jobs.build.steps.find(step => step.name === 'Find a completed same-repository PR build artifact');
+  assert.match(warmLookup.if, /merge_group/);
+  assert.equal(warmLookup['timeout-minutes'], 4);
+  assert.match(warmLookup.with.script, /findWarmBuildCandidate/);
+  assert.match(warmLookup.with.script, /github\.rest\.actions\.listArtifactsForRepo/);
+  const warmLookupModule = readFileSync(join(root, 'scripts/ci/warm-build-lookup.cjs'), 'utf8');
+  assert.match(warmLookupModule, /source\?\.repository_id !== repoId/);
+  assert.match(warmLookupModule, /source\?\.head_repository_id !== repoId/);
+  assert.match(warmLookupModule, /run\.event !== 'pull_request'/);
+  assert.match(warmLookupModule, /run\.head_repository\?\.full_name/);
+  assert.match(warmLookupModule, /commit\?\.tree\?\.sha === expected\.tree/);
+  assert.match(warmLookupModule, /commit\?\.parents\?\.\[0\]\?\.sha === expected\.base/);
+  assert.match(warmLookupModule, /commit\?\.parents\?\.\[1\]\?\.sha === run\.head_sha/);
+  assert.match(warmLookupModule, /if \(compatibleRunIds\.size === 0\) return null/);
+  assert.match(warmLookupModule, /DEFAULT_WAIT_MS = 180_000/);
+  assert.match(warmLookupModule, /Build \/ Warm TypeScript/);
+  const sourceProof = ciPr.jobs.build.steps.find(step => step.name === 'Verify warm artifact producer commit');
+  assert.match(sourceProof.if, /warm-lookup.outputs.found == 'true'/);
+  assert.match(sourceProof.with.script, /manifest\.producerSha/);
+  assert.match(sourceProof.with.script, /commit\.parents\?\.\[1\]\?\.sha === process\.env\.EXPECTED_HEAD/);
+  const importWarm = ciPr.jobs.build.steps.find(step => step.name === 'Validate and import warm build artifacts');
+  assert.equal(importWarm.if, "steps.warm-proof.outputs.trusted == 'true'");
+  assert.equal(importWarm['continue-on-error'], true, 'bad artifacts must fall back to a cold build');
+  assert.match(importWarm.run, /warm-build-artifact\.mjs verify/);
+  assert.match(importWarm.run, /tarfile\.open/);
+  assert.match(importWarm.run, /member\.isfile\(\)/);
+  assert.equal(ciPr.jobs.build.steps.find(step => step.name === 'Build (affected dependency closure)').if,
+    "steps.warm-validate.outputs.valid != 'true'");
+  assert.deepEqual(ciPr.jobs.build.permissions, { contents: 'read', actions: 'read', 'pull-requests': 'read' });
 
   const evidenceNeeds = ciPr.jobs['ci-evidence'].needs;
-  for (const id of ['preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'affected-test-plan', 'internal-tool-tests', 'affected-lint', 'affected-release-preflight', 'affected-gate']) {
+  for (const id of ['preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'affected-test-plan', 'affected-check-zone-plan', 'internal-tool-tests', 'affected-lint', 'affected-release-preflight', 'affected-gate']) {
     assert.ok(evidenceNeeds.includes(id), `${id} must be represented in CI evidence`);
   }
   for (const removed of ['release-build-preflight', 'full-dist-for-devkit-build', 'full-unit-tests', 'devkit-checks']) {
@@ -75,7 +154,7 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
-    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
+    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
 });
 
@@ -89,6 +168,7 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.deepEqual(gate.needs, [
     'preflight', 'build-tools', 'affected-lint', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'internal-tool-tests', 'e2e-test-plan',
     'affected-test-plan',
+    'affected-check-zone-plan',
     'affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth',
     'launcher-v2-contracts', 'launcher-e2e',
   ]);
@@ -300,26 +380,62 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
 
   for (const pipeline of [ci, ciPr]) {
     assert.equal(pipeline.jobs['build-tools'].name, 'Build');
-    assert.equal(pipeline.jobs.checks.name, '${{ matrix.label }}');
+    assert.equal(pipeline.jobs.checks.name, pipeline === ciPr ? 'Quality / ${{ matrix.zone }}' : '${{ matrix.label }}');
   }
   assert.equal(ci.jobs['devkit-checks'].name, 'Quality / Workspace checks');
   assert.equal(workflow('build-go-tools.yml').jobs.build.name, 'Go tools');
   assert.equal(ci.jobs.coverage.name, 'Quality / TypeScript coverage');
   assert.equal(security.jobs['audit-npm'].name, 'Dependency audit');
   assert.deepEqual(ci.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check', 'test', 'test:cli']);
-  assert.deepEqual(ciPr.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check']);
+  assert.equal(ciPr.jobs.checks.strategy.matrix, '${{ fromJSON(needs.affected-check-zone-plan.outputs.quality_matrix) }}');
+  assert.equal(ciPr.jobs['internal-tool-tests'].if, undefined,
+    'internal Go tool tests remain enabled on ordinary PRs');
+  assert.equal(ciPr.jobs['internal-tool-tests'].needs, 'build-tools');
+  assert.equal(ciPr.jobs['affected-check-zone-plan'].outputs.quality_matrix, '${{ steps.plan.outputs.quality_matrix }}');
+  const zonePlanJob = ciPr.jobs['affected-check-zone-plan'];
+  assert.equal(zonePlanJob.steps.find(step => /Create fail-closed affected zone plan/.test(step.name)).run.includes('affected-check-zones.mjs plan'), true);
+  assert.equal(zonePlanJob.steps.find(step => step.uses?.includes('upload-artifact')).with['if-no-files-found'], 'ignore',
+    'a failed planner should not add an artifact-upload error when it produced no plan');
+  assert.ok(ciPr.jobs['affected-gate'].needs.includes('affected-check-zone-plan'));
+  assert.match(ciPr.jobs['affected-gate'].steps.find(step => /Verify complete affected check zone/.test(step.name)).run, /affected-check-zones\.mjs verify/);
+  const zoneGateSteps = ciPr.jobs['affected-gate'].steps;
+  const plannerFailure = zoneGateSteps.find(step => step.name === 'Report affected zone planner failure');
+  assert.match(plannerFailure.if, /always\(\).*needs\.affected-check-zone-plan\.result != 'success'/);
+  assert.match(plannerFailure.run, /Quality \/ Affected zone plan/);
+  assert.match(plannerFailure.env.RUN_URL, /actions\/runs\/\$\{\{ github\.run_id \}\}/);
+  for (const name of ['Download affected check zone plan', 'Download affected check zone results', 'Verify complete affected check zone results']) {
+    assert.match(zoneGateSteps.find(step => step.name === name).if, /always\(\).*needs\.affected-check-zone-plan\.result == 'success'/,
+      `${name} must not create secondary artifact errors after planner failure`);
+  }
+  assert.equal(ciPr.jobs['checks'].needs.includes('build'), true, 'full zone lint/type-check waits for shared build');
   const fastLint = ciPr.jobs['affected-lint'];
-  assert.deepEqual(fastLint.needs, ['build-tools', 'e2e-test-plan']);
+  assert.deepEqual(fastLint.needs, ['build-tools', 'affected-check-zone-plan']);
+  assert.match(fastLint.if, /^always\(\).*needs\.build-tools\.result == 'success'.*needs\.affected-check-zone-plan\.result == 'success'/,
+    'ordinary PR lint must run even though its unrelated test-plan ancestor is skipped');
   assert.match(fastLint.if, /pull_request/);
   assert.match(fastLint.if, /full-ci/);
   assert.ok(!fastLint.needs.includes('build'), 'affected lint must run before and without the TypeScript build');
-  const fastLintStep = fastLint.steps.find(step => /Run affected lint/.test(step.name));
-  assert.match(fastLintStep.run, /run lint --affected --diff-only/);
-  assert.doesNotMatch(fastLintStep.run, /--no-cache/);
-  assert.deepEqual(fastLintStep.env, { KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES: '1' });
-  assert.equal(ciPr.jobs.checks.needs, 'build', 'full lint runs after the workspace build has produced dependency declarations');
-  const fullLintStep = ciPr.jobs.checks.steps.find(step => /Run \$\{\{ matrix.task \}\} on affected packages/.test(step.name));
-  assert.equal(fullLintStep.env, undefined, 'full lint does not disable the exported-parameter rule');
+  assert.equal(fastLint.strategy.matrix, '${{ fromJSON(needs.affected-check-zone-plan.outputs.lint_matrix) }}');
+  assert.equal(ciPr.jobs.checks.strategy.matrix, '${{ fromJSON(needs.affected-check-zone-plan.outputs.quality_matrix) }}');
+  assert.match(ciPr.jobs.checks.if, /^always\(\).*needs\.build-tools\.result == 'success'.*needs\.build\.result == 'success'.*needs\.affected-check-zone-plan\.result == 'success'/,
+    'full quality must bypass skipped unrelated ancestors while still requiring its build and plan');
+  assert.equal(fastLint.strategy['max-parallel'], 3);
+  assert.equal(ciPr.jobs.checks.strategy['max-parallel'], 3);
+  const fastLintStep = fastLint.steps.find(step => /Run zone lint/.test(step.name));
+  assert.match(fastLintStep.run, /--packages/);
+  assert.match(fastLintStep.run, /--no-cache/);
+  assert.equal(fastLintStep.env.KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES, '1');
+  const fullLintStep = ciPr.jobs.checks.steps.find(step => /Run zone lint and type-check/.test(step.name));
+  assert.match(fullLintStep.run, /type-check/);
+  assert.equal(fullLintStep.env.KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES, undefined, 'full lint does not disable the exported-parameter rule');
+  assert.ok(fastLint.steps.filter(step => step.if === 'matrix.empty != true').length >= 5,
+    'the one empty sentinel skips expensive tool setup and dependency install');
+  const fastLogs = fastLint.steps.find(step => step.name === 'Upload DevKit logs for the affected lint zone');
+  assert.equal(fastLogs.with.name, 'devkit-logs-affected-lint-${{ matrix.zone }}');
+  assert.equal(fastLogs.with['include-hidden-files'], true);
+  const fullLogs = ciPr.jobs.checks.steps.find(step => step.name === 'Upload DevKit logs for the quality zone');
+  assert.equal(fullLogs.with.name, 'devkit-logs-checks-${{ matrix.zone }}');
+  assert.equal(fullLogs.with['include-hidden-files'], true);
 
   const configUrl = new URL('../../infra/devkit/eslint/node.js', import.meta.url).href;
   const inspectRule = (fast) => {
@@ -362,6 +478,57 @@ test('internal tools run in their own visible job on their own affected inputs',
   assert.match(step.run, /--affected --diff-only/, 'runs only when the tools inputs changed');
   assert.ok((job.steps ?? []).some((s) => String(s.uses ?? '').startsWith('actions/setup-go@')), 'same Go toolchain setup');
   assert.ok(ciPr.jobs['ci-evidence'].needs.includes(id), 'the lane is part of the CI evidence');
+});
+
+// case: S-262.29
+test('ordinary PR advisory quality checks consume only the optional warm build and stay outside the required gate', () => {
+  const warm = ciPr.jobs['warm-build'];
+  const plan = ciPr.jobs['advisory-test-plan'];
+  const checks = ciPr.jobs['advisory-checks'];
+  const summary = ciPr.jobs['advisory-feedback'];
+  const gate = ciPr.jobs['affected-gate'];
+  assert.ok(warm && plan && checks && summary, 'advisory lane reuses warm build, then runs exact plan, checks, and summary');
+  for (const [id, job] of Object.entries({ 'advisory-test-plan': plan, 'advisory-checks': checks, 'advisory-feedback': summary })) {
+    assert.match(job.if ?? '', /pull_request/, `${id} runs only for PRs`);
+    assert.ok(!gate.needs.includes(id), `${id} cannot delay or fail the required gate`);
+    assert.ok(!ciPr.jobs['ci-evidence'].needs.includes(id), `${id} remains advisory evidence`);
+  }
+  assert.match(warm.if, /pull_request/);
+  assert.ok(!gate.needs.includes('warm-build'), 'the optional producer must not delay the PR gate');
+  assert.ok(!ciPr.jobs['ci-evidence'].needs.includes('warm-build'), 'the optional producer must not become required evidence');
+  assert.equal(warm.outputs.build_available, '${{ steps.identity.outputs.has_build }}');
+  assert.equal(warm.outputs.artifact_name, '${{ steps.identity.outputs.key }}');
+  assert.ok(warm.steps.some(step => step.uses?.startsWith('actions/upload-artifact@') && step.with.name === '${{ steps.identity.outputs.key }}'));
+  assert.ok(plan.needs.includes('e2e-test-plan'));
+  assert.ok(plan.steps.some(step => /affected-test-shards\.mjs plan/.test(step.run ?? '')));
+  assert.match(plan.outputs.checks_matrix, /steps\.lanes\.outputs\.checks_matrix/);
+  assert.ok(plan.steps.some(step => /Partition advisory work across at most two consumers/.test(step.name)));
+  assert.ok(checks.needs.includes('warm-build') && checks.needs.includes('advisory-test-plan'));
+  assert.match(checks.if, /build_available == 'true'/);
+  assert.equal(checks.strategy['fail-fast'], false);
+  assert.equal(checks.strategy.matrix, '${{ fromJSON(needs.advisory-test-plan.outputs.checks_matrix) }}');
+  assert.ok(checks.steps.some(step => step.uses?.startsWith('actions/download-artifact@') && step.with.name === '${{ needs.warm-build.outputs.artifact_name }}'),
+    'consumer downloads the exact warm artifact from this workflow run');
+  assert.ok(checks.steps.some(step => /import-warm-build\.mjs/.test(step.run ?? '')),
+    'consumer verifies and safely imports the matching build output');
+  assert.ok(!runs(checks).some(step => /run build\b/.test(step.run)), 'advisory consumer must not rebuild');
+  assert.ok(checks.steps.some(step => /run-affected-advisory\.mjs/.test(step.run)));
+  assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.RUN_TYPE_CHECK, '${{ matrix.run_type_check }}');
+  assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.ADVISORY_LANE, '${{ matrix.lane }}');
+  const corepackWarmup = checks.steps.find(step => step.name === 'Prepare pinned Corepack pnpm cache');
+  const advisoryTasks = checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run));
+  assert.equal(corepackWarmup.run, 'corepack pnpm --version');
+  assert.ok(checks.steps.indexOf(corepackWarmup) < checks.steps.indexOf(advisoryTasks),
+    'the advisory consumer seeds the same pinned Corepack pnpm cache before tests');
+  assert.match(checks.steps.find(step => step.with?.name?.startsWith('advisory-test-results-')).with.name, /matrix\.lane/);
+  assert.match(checks.steps.find(step => step.name === 'Upload advisory DevKit logs').with.name, /matrix\.lane/);
+  assert.match(summary.if, /^always\(\)/);
+  assert.match(summary.steps.find(step => /Summarize advisory/.test(step.name)).run, /NOT RUN/);
+  assert.match(summary.steps.find(step => /Summarize advisory/.test(step.name)).run, /warm build/);
+  for (const id of ['build', 'checks', 'affected-tests']) {
+    assert.match(ciPr.jobs[id].if, /merge_group/);
+    assert.ok(gate.needs.includes(id), `${id} remains required for merge groups`);
+  }
 });
 
 // case: S-262.25

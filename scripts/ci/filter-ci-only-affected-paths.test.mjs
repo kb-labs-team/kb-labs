@@ -11,6 +11,8 @@ test('known CI and non-case documentation paths do not expand affected package b
     '.devkit/affected.sh',
     'scripts/ci/affected-pr-gate.mjs',
     'scripts/ci/affected-pr-gate.test.mjs',
+    'scripts/ci/affected-check-zones.mjs',
+    'scripts/ci/affected-check-zones.test.mjs',
     'scripts/ci/affected-test-shards.mjs',
     'scripts/ci/affected-test-shards.test.mjs',
     'scripts/ci/ci-pr-lanes.test.mjs',

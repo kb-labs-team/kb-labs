@@ -13,11 +13,20 @@ type DevkitConfig struct {
 	Run           RunConfig             `yaml:"run"`
 	Tasks         map[string]TaskConfig `yaml:"tasks"`
 	Affected      AffectedConfig        `yaml:"affected"`
+	CIZones       []CIZone              `yaml:"ciZones"`
 	Presets       map[string]Preset     `yaml:"presets"`
 	Checks        ChecksConfig          `yaml:"checks"`
 	Fix           FixConfig             `yaml:"fix"`
 	Reporting     ReportingConfig       `yaml:"reporting"`
 	Custom        []CustomCheck         `yaml:"custom_checks"`
+}
+
+// CIZone assigns workspace paths to an observable affected-check ownership zone.
+// Paths match either the exact workspace-relative path or descendants of it.
+type CIZone struct {
+	ID    string   `yaml:"id" json:"id"`
+	Label string   `yaml:"label" json:"label"`
+	Paths []string `yaml:"paths" json:"paths"`
 }
 
 // AffectedConfig controls how changed packages are detected.
