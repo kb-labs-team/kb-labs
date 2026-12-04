@@ -11,6 +11,15 @@ not invalidated solely because the base branch advances after the tested merge
 SHA. Integration differences are detected by post-merge master CI and integration
 smoke. Cases: S-262.21–S-262.25.
 
+### The merge queue requires a passing affected check on the combined revision
+
+When the merge queue is enabled for `master`, each merge group must pass
+`PR gate / Affected` on its exact head SHA before merging. GitHub supplies the
+base and head for that group. Their full diff determines which packages, E2E
+suites, launcher checks and release preflight run, including changes from
+earlier entries. If GitHub rebuilds a group with a new head, that revision
+needs its own passing result. Case S-262.27.
+
 ## 2026-12-02
 
 ### Workflow task worktrees survive daemon restarts
