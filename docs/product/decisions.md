@@ -1,5 +1,16 @@
 # Product decisions log
 
+## 2026-12-05
+
+### Ordinary PRs get non-required affected quality feedback from warm builds
+
+Same-repository ordinary PRs may run an optional warm affected build. When it
+completes with an affected build artifact, separate advisory type-check and
+unit/CLI checks provide earlier feedback. These checks are not required for
+merging and are not dependencies of the PR gate. They report `NOT RUN` when no
+successful affected warm build is available. The required merge-group checks
+remain authoritative. Case: S-262.29.
+
 ## 2026-12-04
 
 ### The affected PR gate replaces broad PR verification without freshness revalidation
@@ -14,14 +25,9 @@ from the tested base-to-head diff; the full `kb-create:test` suite is deferred
 to master and nightly, with launcher contracts retained before merge. Full Journey
 and workspace verification remain on master, nightly, and release paths. A
 successful gate is not invalidated solely because the base branch advances after
-the tested merge SHA. Same-repository ordinary PRs also run an optional warm
-affected build; when it completes with an affected build artifact, separate
-advisory type-check and unit/CLI checks provide earlier feedback. Those checks
-are not required for merging, are not dependencies of the PR gate, and report
-`NOT RUN` when no successful warm build is available. The required merge-group
-checks remain authoritative.
+the tested merge SHA.
 Integration differences are detected by post-merge master CI and integration
-smoke. Cases: S-262.21–S-262.25 and S-262.28–S-262.29.
+smoke. Cases: S-262.21–S-262.25 and S-262.28.
 
 ### The merge queue requires a passing affected check on the combined revision
 
