@@ -87,7 +87,7 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   }
 
   for (const retained of ['preflight', 'build-tools', 'build', 'warm-build', 'checks', 'affected-tests', 'affected-cli-qa', 'internal-tool-tests',
-    'affected-lint', 'e2e-test-plan', 'affected-test-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
+    'affected-lint', 'e2e-test-plan', 'affected-test-plan', 'affected-check-zone-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
     assert.ok(ciPr.jobs[retained], `${retained} remains part of PR CI`);
   }
   const warm = ciPr.jobs['warm-build'];
@@ -142,7 +142,7 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   assert.deepEqual(ciPr.jobs.build.permissions, { contents: 'read', actions: 'read', 'pull-requests': 'read' });
 
   const evidenceNeeds = ciPr.jobs['ci-evidence'].needs;
-  for (const id of ['preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'affected-test-plan', 'internal-tool-tests', 'affected-lint', 'affected-release-preflight', 'affected-gate']) {
+  for (const id of ['preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'affected-test-plan', 'affected-check-zone-plan', 'internal-tool-tests', 'affected-lint', 'affected-release-preflight', 'affected-gate']) {
     assert.ok(evidenceNeeds.includes(id), `${id} must be represented in CI evidence`);
   }
   for (const removed of ['release-build-preflight', 'full-dist-for-devkit-build', 'full-unit-tests', 'devkit-checks']) {
@@ -154,7 +154,7 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
-    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
+    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
 });
 
@@ -168,6 +168,7 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.deepEqual(gate.needs, [
     'preflight', 'build-tools', 'affected-lint', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'internal-tool-tests', 'e2e-test-plan',
     'affected-test-plan',
+    'affected-check-zone-plan',
     'affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth',
     'launcher-v2-contracts', 'launcher-e2e',
   ]);
@@ -379,26 +380,32 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
 
   for (const pipeline of [ci, ciPr]) {
     assert.equal(pipeline.jobs['build-tools'].name, 'Build');
-    assert.equal(pipeline.jobs.checks.name, '${{ matrix.label }}');
+    assert.equal(pipeline.jobs.checks.name, pipeline === ciPr ? 'Quality / ${{ matrix.zone }}' : '${{ matrix.label }}');
   }
   assert.equal(ci.jobs['devkit-checks'].name, 'Quality / Workspace checks');
   assert.equal(workflow('build-go-tools.yml').jobs.build.name, 'Go tools');
   assert.equal(ci.jobs.coverage.name, 'Quality / TypeScript coverage');
   assert.equal(security.jobs['audit-npm'].name, 'Dependency audit');
   assert.deepEqual(ci.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check', 'test', 'test:cli']);
-  assert.deepEqual(ciPr.jobs.checks.strategy.matrix.include.map(({ task }) => task), ['lint', 'type-check']);
+  assert.equal(ciPr.jobs.checks.strategy.matrix, '${{ fromJSON(needs.affected-check-zone-plan.outputs.quality_matrix) }}');
+  assert.equal(ciPr.jobs['affected-check-zone-plan'].outputs.quality_matrix, '${{ steps.plan.outputs.quality_matrix }}');
+  assert.equal(ciPr.jobs['affected-check-zone-plan'].steps.find(step => /Create fail-closed affected zone plan/.test(step.name)).run.includes('affected-check-zones.mjs plan'), true);
+  assert.ok(ciPr.jobs['affected-gate'].needs.includes('affected-check-zone-plan'));
+  assert.match(ciPr.jobs['affected-gate'].steps.find(step => /Verify complete affected check zone/.test(step.name)).run, /affected-check-zones\.mjs verify/);
+  assert.equal(ciPr.jobs['checks'].needs.includes('build'), true, 'full zone lint/type-check waits for shared build');
   const fastLint = ciPr.jobs['affected-lint'];
-  assert.deepEqual(fastLint.needs, ['build-tools', 'e2e-test-plan']);
+  assert.deepEqual(fastLint.needs, ['build-tools', 'affected-check-zone-plan']);
   assert.match(fastLint.if, /pull_request/);
   assert.match(fastLint.if, /full-ci/);
   assert.ok(!fastLint.needs.includes('build'), 'affected lint must run before and without the TypeScript build');
-  const fastLintStep = fastLint.steps.find(step => /Run affected lint/.test(step.name));
-  assert.match(fastLintStep.run, /run lint --affected --diff-only/);
-  assert.doesNotMatch(fastLintStep.run, /--no-cache/);
-  assert.deepEqual(fastLintStep.env, { KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES: '1' });
-  assert.equal(ciPr.jobs.checks.needs, 'build', 'full lint runs after the workspace build has produced dependency declarations');
-  const fullLintStep = ciPr.jobs.checks.steps.find(step => /Run \$\{\{ matrix.task \}\} on affected packages/.test(step.name));
-  assert.equal(fullLintStep.env, undefined, 'full lint does not disable the exported-parameter rule');
+  assert.equal(fastLint.strategy.matrix, '${{ fromJSON(needs.affected-check-zone-plan.outputs.quality_matrix) }}');
+  const fastLintStep = fastLint.steps.find(step => /Run zone lint/.test(step.name));
+  assert.match(fastLintStep.run, /--packages/);
+  assert.match(fastLintStep.run, /--no-cache/);
+  assert.equal(fastLintStep.env.KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES, '1');
+  const fullLintStep = ciPr.jobs.checks.steps.find(step => /Run zone lint and type-check/.test(step.name));
+  assert.match(fullLintStep.run, /type-check/);
+  assert.equal(fullLintStep.env.KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES, undefined, 'full lint does not disable the exported-parameter rule');
 
   const configUrl = new URL('../../infra/devkit/eslint/node.js', import.meta.url).href;
   const inspectRule = (fast) => {

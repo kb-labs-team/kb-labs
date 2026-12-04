@@ -144,11 +144,11 @@ func TestAffectedJSONReportsExactPackageTaskScopesAndTaskDependencies(t *testing
 		{Name: "github.com/kb-labs/kb-devkit", RelPath: "tools/kb-devkit", Category: "go-binary", ReleaseLane: "internal-tool", Language: "go"},
 	}
 	cfg := &config.DevkitConfig{Tasks: map[string]config.TaskConfig{
-		"build": {{Categories: []string{"core-runtime"}, Command: "pnpm build"}},
-		"lint": {{Categories: []string{"core-runtime"}, Command: "pnpm lint"}},
+		"build":      {{Categories: []string{"core-runtime"}, Command: "pnpm build"}},
+		"lint":       {{Categories: []string{"core-runtime"}, Command: "pnpm lint"}},
 		"type-check": {{Categories: []string{"core-runtime"}, Command: "pnpm type-check", Deps: []string{"^build"}}},
-		"test": {{Categories: []string{"core-runtime"}, Command: "pnpm test", Deps: []string{"build"}}, {Categories: []string{"go-binary"}, Command: "make test"}},
-		"test:cli": {{Categories: []string{"core-runtime"}, Command: "pnpm test:cli"}},
+		"test":       {{Categories: []string{"core-runtime"}, Command: "pnpm test", Deps: []string{"build"}}, {Categories: []string{"go-binary"}, Command: "make test"}},
+		"test:cli":   {{Categories: []string{"core-runtime"}, Command: "pnpm test:cli"}},
 	}}
 	data := affectedSelectionJSON(ws, cfg, engine.AffectedSelection{Packages: packages})
 	metadata, ok := data["packageMetadata"].([]map[string]any)
