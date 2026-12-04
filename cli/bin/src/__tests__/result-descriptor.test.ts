@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +48,24 @@ describe('CLI result descriptor boundary', () => {
     expect(result.status, result.stderr || result.stdout).toBe(0);
     expectOneJsonEnvelope(result.stdout, { ok: true });
     expect(result.stderr).toContain('0 plugins (0 enabled, 0 disabled)');
+  });
+
+  // case: S-179.32
+  it('adds a workspace plugin through the public CLI JSON path without a human success line', async () => {
+    fixture = await createCliFixture('local');
+    const result = await runCli(fixture, [
+      'marketplace', 'plugins', 'add', '--link', '.kb/plugins/my-plugin', '--json',
+    ]);
+
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+    expectOneJsonEnvelope(result.stdout, { ok: true, data: { id: 'my-plugin', scope: 'project' } });
+    expect(result.stdout).not.toContain('Added my-plugin');
+    expect(fixture.gatewayRequest).toMatchObject({
+      path: '.kb/plugins/my-plugin',
+      scope: 'project',
+      projectRoot: await realpath(fixture.projectRoot),
+    });
+    expect(result.stderr).not.toContain('Added my-plugin');
   });
 
   // case: S-256.4
@@ -300,6 +318,13 @@ async function createCliFixture(
       response.writeHead(200, { 'content-type': 'application/x-ndjson' });
       for (const event of state.gatewayEvents) {response.write(`${JSON.stringify(event)}\n`);}
       response.end();
+      return;
+    }
+    if (request.url === '/api/v1/marketplace/packages/link') {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) {chunks.push(Buffer.from(chunk));}
+      state.gatewayRequest = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+      sendJson(response, 200, { id: 'my-plugin', scope: 'project' });
       return;
     }
     if (request.url?.startsWith('/api/v1/marketplace/packages')) {
