@@ -43,7 +43,7 @@ jobs:
       - name: Check Single Version Policy (versions + format)
         run: pnpm deps:lint
       - name: Run CI workflow and affected-selection regression tests
-        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/remote-verify-workflow.test.mjs
+        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/remote-verify-workflow.test.mjs
 
   # Run release preflight only when changed inputs can affect packaging.
   affected-release-preflight:
@@ -488,71 +488,32 @@ jobs:
         with:
           script: |
             const fs = require('fs');
+            const { findWarmBuildCandidate } = require('./scripts/ci/warm-build-lookup.cjs');
             const write = (key, value) => fs.appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
             write('found', 'false');
-            try {
-              const repo = `${context.repo.owner}/${context.repo.repo}`;
-              const current = (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId })).data;
-              const expected = JSON.parse(fs.readFileSync('.ci/warm-identity.json', 'utf8'));
-              const isCompatible = async run => {
-                if (run.event !== 'pull_request' || run.workflow_id !== current.workflow_id || run.head_repository?.full_name !== repo) return false;
-                const prNumber = run.pull_requests?.[0]?.number;
-                if (!prNumber) return false;
-                const pr = (await github.rest.pulls.get({ ...context.repo, pull_number: prNumber })).data;
-                if (!pr.merge_commit_sha) return false;
-                const producer = (await github.rest.git.getCommit({ ...context.repo, commit_sha: pr.merge_commit_sha })).data;
-                return producer.tree.sha === expected.tree && producer.parents?.[0]?.sha === expected.base
-                  && producer.parents?.[1]?.sha === run.head_sha;
-              };
-              const findArtifact = async allowedRunIds => {
-                const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, { ...context.repo, name: process.env.ARTIFACT_NAME, per_page: 100 });
-                for (const artifact of artifacts) {
-                  const source = artifact.workflow_run;
-                  if (artifact.expired || artifact.name !== process.env.ARTIFACT_NAME || source?.repository_id !== context.payload.repository?.id || source?.head_repository_id !== context.payload.repository?.id
-                    || (allowedRunIds && !allowedRunIds.has(source.id))) continue;
-                  const run = (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: source.id })).data;
-                if (!(await isCompatible(run))) continue;
-                  const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: run.id, per_page: 100 });
-                  if (!jobs.some(job => job.name === 'Build / Warm TypeScript' && job.conclusion === 'success')) continue;
-                  return { run, artifact };
-                }
-                return null;
-              };
-              const publish = candidate => {
-                write('found', 'true'); write('run_id', candidate.run.id);
-                write('name', candidate.artifact.name); write('head_sha', candidate.run.head_sha);
-              };
-              let candidate = await findArtifact();
-              if (candidate) { publish(candidate); return; }
-
-              // Only wait if a producer is already running and its actual PR
-              // synthetic merge commit proves the exact base/tree/head tuple.
-              const compatible = new Set();
-              for (const status of ['queued', 'in_progress']) {
-                const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
-                  ...context.repo, workflow_id: current.workflow_id, event: 'pull_request', status, per_page: 100,
-                });
-                for (const run of runs) {
-                  if (run.id === context.runId || run.head_repository?.full_name !== repo) continue;
-                  const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: run.id, per_page: 100 });
-                  if (!jobs.some(job => job.name === 'Build / Warm TypeScript' && ['queued', 'in_progress'].includes(job.status))) continue;
-                  if (await isCompatible(run)) compatible.add(run.id);
-                }
-              }
-              if (compatible.size === 0) return;
-              const deadline = Date.now() + 180_000;
-              while (Date.now() < deadline && compatible.size > 0) {
-                candidate = await findArtifact(compatible);
-                if (candidate) { publish(candidate); return; }
-                for (const runId of [...compatible]) {
-                  const run = (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: runId })).data;
-                  const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: runId, per_page: 100 });
-                  if (run.status !== 'in_progress' && run.status !== 'queued'
-                    || !jobs.some(job => job.name === 'Build / Warm TypeScript' && ['queued', 'in_progress'].includes(job.status))) compatible.delete(runId);
-                }
-                if (compatible.size) await new Promise(resolve => setTimeout(resolve, Math.min(15_000, deadline - Date.now())));
-              }
-            } catch (error) { core.warning(`Warm artifact unavailable; cold build remains enabled: ${error.message}`); }
+            const api = {
+              listArtifacts: async name => github.paginate(github.rest.actions.listArtifactsForRepo, { ...context.repo, name, per_page: 100 }),
+              getRun: async runId => (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: runId })).data,
+              getJobs: async runId => github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: runId, per_page: 100 }),
+              listRuns: async ({ workflowId, event, status }) => github.paginate(github.rest.actions.listWorkflowRuns, {
+                ...context.repo, workflow_id: workflowId, event, status, per_page: 100,
+              }),
+              getPullRequest: async pullNumber => (await github.rest.pulls.get({ ...context.repo, pull_number: pullNumber })).data,
+              getCommit: async sha => (await github.rest.git.getCommit({ ...context.repo, commit_sha: sha })).data,
+            };
+            const candidate = await findWarmBuildCandidate({
+              api,
+              repoFullName: `${context.repo.owner}/${context.repo.repo}`,
+              repoId: context.payload.repository?.id,
+              currentRunId: context.runId,
+              expected: JSON.parse(fs.readFileSync('.ci/warm-identity.json', 'utf8')),
+              artifactName: process.env.ARTIFACT_NAME,
+              onError: error => core.warning(`Warm artifact lookup failed; cold build remains enabled: ${error.message}`),
+            });
+            if (candidate) {
+              write('found', 'true'); write('run_id', candidate.runId);
+              write('name', candidate.name); write('head_sha', candidate.headSha);
+            }
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         if: steps.warm-lookup.outputs.found == 'true'
         continue-on-error: true

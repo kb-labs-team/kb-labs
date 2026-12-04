@@ -113,19 +113,20 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   }
   const warmLookup = ciPr.jobs.build.steps.find(step => step.name === 'Find a completed same-repository PR build artifact');
   assert.match(warmLookup.if, /merge_group/);
-  assert.match(warmLookup.with.script, /run\.event !== 'pull_request'/);
-  assert.match(warmLookup.with.script, /workflow_id !== current\.workflow_id/);
-  assert.match(warmLookup.with.script, /head_repository\?\.full_name/);
-  assert.match(warmLookup.with.script, /source\?\.repository_id !== context\.payload\.repository\?\.id/);
-  assert.match(warmLookup.with.script, /source\?\.head_repository_id !== context\.payload\.repository\?\.id/);
-  assert.match(warmLookup.with.script, /github\.rest\.git\.getCommit/);
-  assert.match(warmLookup.with.script, /producer\.tree\.sha === expected\.tree/);
-  assert.match(warmLookup.with.script, /producer\.parents\?\.\[0\]\?\.sha === expected\.base/);
-  assert.match(warmLookup.with.script, /producer\.parents\?\.\[1\]\?\.sha === run\.head_sha/);
-  assert.match(warmLookup.with.script, /if \(compatible\.size === 0\) return/);
-  assert.match(warmLookup.with.script, /Date\.now\(\) \+ 180_000/);
-  assert.match(warmLookup.with.script, /workflow_id: current\.workflow_id, event: 'pull_request', status/);
-  assert.match(warmLookup.with.script, /Build \/ Warm TypeScript/);
+  assert.equal(warmLookup['timeout-minutes'], 4);
+  assert.match(warmLookup.with.script, /findWarmBuildCandidate/);
+  assert.match(warmLookup.with.script, /github\.rest\.actions\.listArtifactsForRepo/);
+  const warmLookupModule = readFileSync(join(root, 'scripts/ci/warm-build-lookup.cjs'), 'utf8');
+  assert.match(warmLookupModule, /source\?\.repository_id !== repoId/);
+  assert.match(warmLookupModule, /source\?\.head_repository_id !== repoId/);
+  assert.match(warmLookupModule, /run\.event !== 'pull_request'/);
+  assert.match(warmLookupModule, /run\.head_repository\?\.full_name/);
+  assert.match(warmLookupModule, /commit\?\.tree\?\.sha === expected\.tree/);
+  assert.match(warmLookupModule, /commit\?\.parents\?\.\[0\]\?\.sha === expected\.base/);
+  assert.match(warmLookupModule, /commit\?\.parents\?\.\[1\]\?\.sha === run\.head_sha/);
+  assert.match(warmLookupModule, /if \(compatibleRunIds\.size === 0\) return null/);
+  assert.match(warmLookupModule, /DEFAULT_WAIT_MS = 180_000/);
+  assert.match(warmLookupModule, /Build \/ Warm TypeScript/);
   const sourceProof = ciPr.jobs.build.steps.find(step => step.name === 'Verify warm artifact producer commit');
   assert.match(sourceProof.if, /warm-lookup.outputs.found == 'true'/);
   assert.match(sourceProof.with.script, /manifest\.producerSha/);
@@ -153,7 +154,7 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
-    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
+    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
 });
 
