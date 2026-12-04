@@ -9,6 +9,10 @@ inputs:
   namespace:
     description: Cache role namespace, isolated from other concurrent writers.
     required: true
+  restore-trusted-master:
+    description: Whether cache readers may fall back to the trusted master seed.
+    required: false
+    default: 'true'
 
 outputs:
   cache-hit:
@@ -76,7 +80,7 @@ runs:
         key: devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-${{ inputs.namespace }}-${{ steps.resolve-store.outputs.sha }}
         restore-keys: |
           devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-${{ inputs.namespace }}-
-          devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-trusted-master-
+          ${{ inputs.restore-trusted-master == 'true' && format('devkit-cas-{0}-{1}-{2}-trusted-master-', runner.os, runner.arch, steps.toolchain.outputs.partition) || '' }}
     - name: Restore kb-devkit CAS without saving
       if: inputs.mode == 'read-only'
       id: restore-only
@@ -88,4 +92,4 @@ runs:
         key: devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-${{ inputs.namespace }}-${{ steps.resolve-store.outputs.sha }}
         restore-keys: |
           devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-${{ inputs.namespace }}-
-          devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-trusted-master-
+          ${{ inputs.restore-trusted-master == 'true' && format('devkit-cas-{0}-{1}-{2}-trusted-master-', runner.os, runner.arch, steps.toolchain.outputs.partition) || '' }}

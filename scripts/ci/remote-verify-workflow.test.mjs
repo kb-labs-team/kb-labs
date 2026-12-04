@@ -202,7 +202,7 @@ test('remote verification reuses the existing lockfile, Go module, and kb-devkit
   assert.doesNotMatch(cacheWriter.with.key, /hashFiles\(/);
   const expectedRestoreKeys = [
     'devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-${{ inputs.namespace }}-',
-    'devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-trusted-master-',
+    "${{ inputs.restore-trusted-master == 'true' && format('devkit-cas-{0}-{1}-{2}-trusted-master-', runner.os, runner.arch, steps.toolchain.outputs.partition) || '' }}",
   ].join('\n');
   assert.equal(cacheWriter.with['restore-keys'].trim(), expectedRestoreKeys);
   assert.equal(cacheReader.with.key, cacheWriter.with.key);
@@ -214,6 +214,7 @@ test('remote verification reuses the existing lockfile, Go module, and kb-devkit
   assert.equal(cas.outputs['store-path'].value, '${{ steps.resolve-store.outputs.path }}');
   assert.equal(cas.outputs['cache-mode'].value, '${{ inputs.mode }}');
   assert.equal(cas.outputs['checkout-sha'].value, '${{ steps.resolve-store.outputs.sha }}');
+  assert.equal(cas.inputs['restore-trusted-master'].default, 'true');
   assert.ok(cas.runs.steps.some((step) => step.id === 'resolve-store' && step.run.includes('resolve-shared-root.sh')));
   const buildCache = workflow.jobs.build.steps.find((step) => step.uses === './.github/actions/devkit-cas');
   const shardCacheSteps = [
@@ -286,6 +287,7 @@ test('CAS roles isolate the sole master writer from concurrent fast-lane jobs', 
   assert.equal(seed.with.namespace, 'trusted-master');
   assert.equal(batch.with.namespace, 'journey');
   assert.equal(action.inputs.namespace.required, true);
+  assert.equal(action.inputs['restore-trusted-master'].default, 'true');
   assert.equal(action.runs.steps.find((step) => step.id === 'restore-only').uses, 'actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
   assert.match(guard.run, /refs\/heads\/master/);
   assert.match(guard.run, /workflow_dispatch/);

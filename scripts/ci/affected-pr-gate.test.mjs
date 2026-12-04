@@ -8,6 +8,7 @@ const baseInput = () => ({
   actualSha: sha,
   expectedBaseSha: 'b'.repeat(40),
   actualBaseSha: 'b'.repeat(40),
+  fullCi: false,
   selectedDocker: [],
   selectedAuth: false,
   selectedOauth: false,
@@ -45,6 +46,7 @@ test('PR affected gate fails closed for missing results and SHA mismatches', () 
 // case: S-262.25
 test('PR affected gate requires every selected E2E result, including OAuth alone', () => {
   const selected = baseInput();
+  selected.fullCi = true;
   selected.selectedOauth = true;
   selected.results.e2ePrepare = 'success';
   selected.results.e2eOauth = 'skipped';
@@ -53,6 +55,7 @@ test('PR affected gate requires every selected E2E result, including OAuth alone
   assert.doesNotThrow(() => evaluateAffectedPrGate(selected));
 
   const selectedDocker = baseInput();
+  selectedDocker.fullCi = true;
   selectedDocker.selectedDocker = ['gateway'];
   selectedDocker.results.e2ePrepare = 'success';
   selectedDocker.results.e2eDocker = 'skipped';
@@ -62,6 +65,7 @@ test('PR affected gate requires every selected E2E result, including OAuth alone
 // case: S-262.25
 test('PR affected gate requires launcher contracts and Journey when selector or files require them', () => {
   const selected = baseInput();
+  selected.fullCi = true;
   selected.selectedLauncher = true;
   selected.results.launcherContracts = 'success';
   assert.throws(() => evaluateAffectedPrGate(selected), /launcher E2E is skipped/);
@@ -69,6 +73,7 @@ test('PR affected gate requires launcher contracts and Journey when selector or 
   assert.doesNotThrow(() => evaluateAffectedPrGate(selected));
 
   const changed = baseInput();
+  changed.fullCi = true;
   changed.launcherChanged = true;
   changed.results.launcherContracts = 'success';
   changed.results.launcherE2e = 'success';
@@ -78,6 +83,7 @@ test('PR affected gate requires launcher contracts and Journey when selector or 
 // case: S-262.25
 test('PR affected gate requires release preflight for selected packaging paths', () => {
   const selected = baseInput();
+  selected.fullCi = true;
   selected.releasePreflightRequired = true;
   selected.results.releasePreflight = 'skipped';
   assert.throws(() => evaluateAffectedPrGate(selected), /release build preflight is skipped/);
@@ -89,6 +95,22 @@ test('PR affected gate requires release preflight for selected packaging paths',
   const missingSelector = baseInput();
   missingSelector.releasePreflightRequired = null;
   assert.throws(() => evaluateAffectedPrGate(missingSelector), /releasePreflightRequired is missing/);
+});
+
+// case: S-262.25
+test('ordinary PR gate defers selected E2E and release work while retaining launcher contracts', () => {
+  const selected = baseInput();
+  selected.selectedDocker = ['gateway'];
+  selected.selectedAuth = true;
+  selected.selectedOauth = true;
+  selected.selectedLauncher = true;
+  selected.launcherChanged = true;
+  selected.releasePreflightRequired = true;
+  selected.results.launcherContracts = 'success';
+  assert.doesNotThrow(() => evaluateAffectedPrGate(selected));
+
+  selected.results.e2eDocker = 'failure';
+  assert.throws(() => evaluateAffectedPrGate(selected), /Docker E2E is failure/);
 });
 
 // case: S-262.25

@@ -48,7 +48,7 @@ jobs:
     name: Packaging / Release preflight (selected)
     runs-on: ubuntu-latest
     needs: e2e-test-plan
-    if: needs.e2e-test-plan.outputs.release_preflight_required == 'true'
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.e2e-test-plan.outputs.release_preflight_required == 'true'
     timeout-minutes: 120
     permissions:
       contents: read
@@ -276,6 +276,15 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.11'
+      - name: Restore kb-devkit build cache
+        uses: ./.github/actions/devkit-cas
+        with:
+          mode: read-write
+          namespace: pr-affected-${{ github.run_id }}
+          restore-trusted-master: 'false'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
@@ -329,6 +338,12 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.11'
+      - name: Restore kb-devkit build cache
+        uses: ./.github/actions/devkit-cas
+        with:
+          mode: read-only
+          namespace: pr-affected-${{ github.run_id }}
+          restore-trusted-master: 'false'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
@@ -386,8 +401,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # ── Required PR gate: affected checks and selected E2E ────────────────────
-  # These jobs form a self-contained PR gate bound to the tested merge SHA.
+  # ── Required PR gate: fast affected checks ───────────────────────────────
+  # Selected E2E and release preflight require the full-ci opt-in label; nightly
+  # and release workflows keep the authoritative broad integration coverage.
   affected-tests:
     name: Tests / Affected unit and CLI
     runs-on: ubuntu-latest
@@ -410,6 +426,12 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.11'
+      - name: Restore kb-devkit build cache
+        uses: ./.github/actions/devkit-cas
+        with:
+          mode: read-only
+          namespace: pr-affected-${{ github.run_id }}
+          restore-trusted-master: 'false'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
@@ -426,7 +448,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build CLI and validate QA cases
         run: |
-          ./tools/kb-devkit/kb-devkit run build --packages @kb-labs/cli-bin,@kb-labs/adapters-fs,@kb-labs/adapters-state-broker,@kb-labs/adapters-eventbus-cache,@kb-labs/adapters-sqlite,@kb-labs/adapters-pino,@kb-labs/adapters-log-ringbuffer,@kb-labs/adapters-log-document,@kb-labs/adapters-analytics-sqlite,@kb-labs/adapters-service-transport-http,@kb-labs/adapters-openai --no-cache
+          ./tools/kb-devkit/kb-devkit run build --packages @kb-labs/cli-bin,@kb-labs/adapters-fs,@kb-labs/adapters-state-broker,@kb-labs/adapters-eventbus-cache,@kb-labs/adapters-sqlite,@kb-labs/adapters-pino,@kb-labs/adapters-log-ringbuffer,@kb-labs/adapters-log-document,@kb-labs/adapters-analytics-sqlite,@kb-labs/adapters-service-transport-http,@kb-labs/adapters-openai
           pnpm --filter @kb-labs/qa build:cli
           export KB_HOME="${RUNNER_TEMP}/kb-home"
           pnpm kb project add "$GITHUB_WORKSPACE"
@@ -434,7 +456,7 @@ jobs:
           pnpm kb workflow lint --path .kb/workflows --strict
       - name: Run affected unit and CLI tests
         run: |
-          ./tools/kb-devkit/kb-devkit run test test:cli --affected --diff-only --no-cache
+          ./tools/kb-devkit/kb-devkit run test test:cli --affected --diff-only
       - name: Upload devkit task logs
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -448,7 +470,7 @@ jobs:
   affected-e2e-prepare:
     name: E2E / Affected prepare
     needs: e2e-test-plan
-    if: needs.e2e-test-plan.outputs.generic != '[]' || needs.e2e-test-plan.outputs.has_auth == 'true' || needs.e2e-test-plan.outputs.has_oauth == 'true'
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && (needs.e2e-test-plan.outputs.generic != '[]' || needs.e2e-test-plan.outputs.has_auth == 'true' || needs.e2e-test-plan.outputs.has_oauth == 'true')
     uses: ./.github/workflows/reusable-e2e-platform-build.yml
     with:
       artifact-name: pr-affected-e2e-${{ github.run_id }}
@@ -460,7 +482,7 @@ jobs:
   affected-e2e-docker:
     name: E2E / Affected / ${{ matrix.suite }}
     needs: [e2e-test-plan, affected-e2e-prepare]
-    if: needs.e2e-test-plan.outputs.generic != '[]'
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.e2e-test-plan.outputs.generic != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -483,7 +505,7 @@ jobs:
   affected-e2e-auth:
     name: E2E / Affected / auth
     needs: [e2e-test-plan, affected-e2e-prepare]
-    if: needs.e2e-test-plan.outputs.has_auth == 'true'
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.e2e-test-plan.outputs.has_auth == 'true'
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
       suite: auth
@@ -504,7 +526,7 @@ jobs:
   affected-e2e-oauth:
     name: E2E / Affected / oauth
     needs: [e2e-test-plan, affected-e2e-prepare]
-    if: needs.e2e-test-plan.outputs.has_auth == 'true' || needs.e2e-test-plan.outputs.has_oauth == 'true'
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && (needs.e2e-test-plan.outputs.has_auth == 'true' || needs.e2e-test-plan.outputs.has_oauth == 'true')
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
       suite: oauth
@@ -548,6 +570,7 @@ jobs:
           INTERNAL_TESTS_RESULT: ${{ needs.internal-tool-tests.result }}
           LAUNCHER_CONTRACTS_RESULT: ${{ needs.launcher-v2-contracts.result }}
           LAUNCHER_E2E_RESULT: ${{ needs.launcher-e2e.result }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           PLAN_RESULT: ${{ needs.e2e-test-plan.result }}
           E2E_PREPARE_RESULT: ${{ needs.affected-e2e-prepare.result }}
           E2E_DOCKER_RESULT: ${{ needs.affected-e2e-docker.result }}
@@ -591,7 +614,7 @@ jobs:
     name: E2E / kb-create / ${{ matrix.shard }}
     runs-on: ubuntu-latest
     needs: [build-tools, build, e2e-test-plan]
-    if: needs.e2e-test-plan.outputs.launcher_changed == 'true' || needs.e2e-test-plan.outputs.has_launcher == 'true'
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && (needs.e2e-test-plan.outputs.launcher_changed == 'true' || needs.e2e-test-plan.outputs.has_launcher == 'true')
     timeout-minutes: 60
     strategy:
       fail-fast: false

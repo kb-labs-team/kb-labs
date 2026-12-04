@@ -118,10 +118,18 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
     'the gate must not wait for the unconditional shadow preflight');
   const release = ciPr.jobs['affected-release-preflight'];
   assert.equal(release.needs, 'e2e-test-plan');
-  assert.equal(release.if, "needs.e2e-test-plan.outputs.release_preflight_required == 'true'");
+  assert.match(release.if, /full-ci/);
+  assert.match(release.if, /release_preflight_required == 'true'/);
   assert.equal(release.steps.find((step) => step.uses?.includes('release-build-preflight')).with['commit-sha'], '${{ github.sha }}');
   assert.deepEqual(ciPr.jobs['affected-tests'].needs, ['build-tools', 'build']);
   assert.ok(!ciPr.jobs['affected-tests'].needs.includes('full-dist-for-devkit-build'));
+  for (const id of ['build', 'affected-tests']) {
+    const cache = ciPr.jobs[id].steps.find((step) => step.uses === './.github/actions/devkit-cas');
+    assert.ok(cache, `${id} must restore the shared devkit CAS`);
+    assert.equal(cache.with.namespace, 'pr-affected-${{ github.run_id }}');
+    assert.equal(cache.with.mode, id === 'build' ? 'read-write' : 'read-only');
+    assert.equal(cache.with['restore-trusted-master'], 'false', 'this run-local CAS must not import cached test results');
+  }
   assert.ok(ciPr.jobs['affected-tests'].steps.some((step) => /qa cases validate/.test(step.run ?? '')));
   const qa = ciPr.jobs['affected-tests'].steps.find((step) => /qa cases validate/.test(step.run));
   assert.match(qa.run, /--packages @kb-labs\/cli-bin/);
@@ -138,6 +146,10 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   const configuredPackages = [...adapterSection.matchAll(/"[^\"]+"\s*:\s*"(@kb-labs\/[^\"]+)"/g)]
     .map(([, packagePath]) => packagePath.split('/').slice(0, 2).join('/'));
   const cliBuild = qa.run.split('\n')[0];
+  assert.doesNotMatch(cliBuild, /--no-cache/, 'CLI build reuses verified CAS outputs');
+  const affectedRun = ciPr.jobs['affected-tests'].steps.find((step) => /Run affected unit and CLI tests/.test(step.name));
+  assert.match(affectedRun.run, /--affected --diff-only/);
+  assert.doesNotMatch(affectedRun.run, /--no-cache/, 'affected tests reuse the build job CAS');
   for (const packageName of new Set(configuredPackages)) {
     assert.ok(cliBuild.includes(packageName), `${packageName} must be built before project registration`);
   }
@@ -145,8 +157,22 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
     'OpenAI provides the manifest-discovered local embeddings default used by the root workspace');
 });
 
+test('PR heavy suites are opt-in and nightly E2E retains uncovered affected suites', () => {
+  for (const id of ['affected-release-preflight', 'affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth', 'launcher-e2e']) {
+    assert.match(ciPr.jobs[id].if, /full-ci/, `${id} must not consume runners in ordinary PR or merge-group runs`);
+  }
+  assert.match(ciPr.jobs['affected-gate'].steps.find(step => /Verify tested SHA/.test(step.name)).env.FULL_CI, /full-ci/);
+
+  const nightly = workflow('e2e-platform.yml');
+  const suites = nightly.jobs.e2e.strategy.matrix.suite;
+  assert.ok(suites.includes('mind'), 'nightly retains mind integration coverage moved from the affected PR lane');
+  assert.ok(suites.includes('rest-api'), 'nightly retains REST API integration coverage moved from the affected PR lane');
+  const master = workflow('ci.yml');
+  assert.ok(master.jobs['launcher-e2e'], 'kb-create Verdaccio Go shards run in main CI after merge');
+});
+
 // case: S-262.25
-test('PR affected E2E runs selected suites in the same workflow run as the gate', () => {
+test('PR affected E2E stays available behind full-ci opt-in', () => {
   const plan = ciPr.jobs['e2e-test-plan'];
   assert.ok(plan.outputs?.generic && plan.outputs?.has_auth && plan.outputs?.has_oauth && plan.outputs?.has_launcher && plan.outputs?.release_preflight_required,
     'the validated plan exposes its selected E2E scope');
@@ -158,7 +184,7 @@ test('PR affected E2E runs selected suites in the same workflow run as the gate'
   assert.equal(ciPr.jobs['affected-e2e-prepare'].with['checkout-ref'], '${{ github.sha }}');
   assert.equal(ciPr.jobs['affected-e2e-prepare'].with['cache-mode'], 'off');
   assert.match(ciPr.jobs['affected-e2e-prepare'].if, /has_oauth/);
-  assert.equal(ciPr.jobs['affected-e2e-oauth'].if, "needs.e2e-test-plan.outputs.has_auth == 'true' || needs.e2e-test-plan.outputs.has_oauth == 'true'");
+  assert.match(ciPr.jobs['affected-e2e-oauth'].if, /full-ci/);
   assert.match(ciPr.jobs['launcher-e2e'].if, /has_launcher/);
   const launcherGate = ciPr.jobs['launcher-e2e'].steps.find((step) => step.name === 'Apply E2E zone gate');
   assert.equal(launcherGate.env.LAUNCHER_CHANGED, '${{ needs.e2e-test-plan.outputs.launcher_changed }}');

@@ -26,21 +26,33 @@ export function evaluateAffectedPrGate(input) {
   if (!Array.isArray(input.selectedDocker) || input.selectedDocker.some((suite) => typeof suite !== 'string' || !/^[a-z][a-z0-9-]*$/.test(suite))) {
     throw new Error('selected Docker suite output is missing or malformed');
   }
+  if (typeof input.fullCi !== 'boolean') throw new Error('fullCi is missing or malformed');
   for (const name of ['selectedAuth', 'selectedOauth', 'selectedLauncher', 'launcherChanged', 'releasePreflightRequired']) {
     if (typeof input[name] !== 'boolean') throw new Error(`selector output ${name} is missing or malformed`);
   }
 
   const { results } = input;
-  const e2eSelected = input.selectedDocker.length > 0 || input.selectedAuth || input.selectedOauth;
-  requireSelectedResult('E2E preparation', results.e2ePrepare, e2eSelected);
-  requireSelectedResult('Docker E2E', results.e2eDocker, input.selectedDocker.length > 0);
-  requireSelectedResult('Auth E2E', results.e2eAuth, input.selectedAuth);
-  requireSelectedResult('OAuth E2E', results.e2eOauth, input.selectedOauth);
-  requireSelectedResult('release build preflight', results.releasePreflight, input.releasePreflightRequired);
+  if (input.fullCi) {
+    const e2eSelected = input.selectedDocker.length > 0 || input.selectedAuth || input.selectedOauth;
+    requireSelectedResult('E2E preparation', results.e2ePrepare, e2eSelected);
+    requireSelectedResult('Docker E2E', results.e2eDocker, input.selectedDocker.length > 0);
+    requireSelectedResult('Auth E2E', results.e2eAuth, input.selectedAuth);
+    requireSelectedResult('OAuth E2E', results.e2eOauth, input.selectedOauth);
+    requireSelectedResult('release build preflight', results.releasePreflight, input.releasePreflightRequired);
+  } else {
+    for (const [label, result] of [
+      ['E2E preparation', results.e2ePrepare],
+      ['Docker E2E', results.e2eDocker],
+      ['Auth E2E', results.e2eAuth],
+      ['OAuth E2E', results.e2eOauth],
+      ['release build preflight', results.releasePreflight],
+      ['launcher E2E', results.launcherE2e],
+    ]) requireSelectedResult(label, result, false);
+  }
 
   const launcherSelected = input.launcherChanged || input.selectedLauncher;
   requireSelectedResult('launcher contracts', results.launcherContracts, launcherSelected);
-  requireSelectedResult('launcher E2E', results.launcherE2e, launcherSelected);
+  if (input.fullCi) requireSelectedResult('launcher E2E', results.launcherE2e, launcherSelected);
 
   return [
     `Tested merge SHA: ${actualSha}`,
@@ -49,7 +61,7 @@ export function evaluateAffectedPrGate(input) {
     `Selected auth: ${input.selectedAuth}`,
     `Selected OAuth: ${input.selectedOauth}`,
     `Selected launcher: ${input.selectedLauncher || input.launcherChanged}`,
-    `Release preflight required: ${input.releasePreflightRequired}`,
+    `Heavy PR validation: ${input.fullCi ? 'enabled' : 'deferred to nightly/release (use full-ci to opt in)'}`,
     `Affected PR gate passed for ${actualSha}.`,
   ].join('\n');
 }
@@ -70,6 +82,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const summary = evaluateAffectedPrGate({
       expectedSha: process.env.EXPECTED_SHA,
       expectedBaseSha: process.env.EXPECTED_BASE_SHA,
+      fullCi: flag('FULL_CI'),
       actualSha,
       actualBaseSha,
       selectedDocker,
