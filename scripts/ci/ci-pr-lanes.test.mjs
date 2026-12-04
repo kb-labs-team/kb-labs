@@ -98,8 +98,6 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.match(gateScript, /skipped/);
   assert.match(gateScript, /rev-parse', 'HEAD'/);
   assert.match(gateScript, /rev-parse', 'HEAD\^1'/);
-  assert.equal(workflow('journey-pr.yml').jobs['baseline-delta'].name, 'Journey baseline delta',
-    'the existing required Journey check remains active during rollout');
   assert.equal(gate.steps[0].with['fetch-depth'], 2, 'the merge parent must be available to verify the PR base');
   assert.ok(!gate.needs.includes('release-build-preflight'),
     'the gate must not wait for the unconditional shadow preflight');
@@ -230,7 +228,8 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
   assert.equal(ci.name, 'CI');
   assert.equal(ciPr.name, 'CI (PR)');
   assert.deepEqual(workflow('e2e-platform.yml').on.workflow_run.workflows, [ci.name, 'Release Binaries']);
-  assert.deepEqual(workflow('e2e-affected.yml').on.workflow_run.workflows, [ciPr.name]);
+  assert.equal(workflow('e2e-affected.yml').on.workflow_run, undefined,
+    'affected E2E is on-demand and does not repeat the PR gate asynchronously');
 });
 
 test('internal tools run in their own visible job on their own affected inputs', () => {
