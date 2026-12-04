@@ -137,7 +137,7 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   assert.match(importWarm.run, /tarfile\.open/);
   assert.match(importWarm.run, /member\.isfile\(\)/);
   assert.equal(ciPr.jobs.build.steps.find(step => step.name === 'Build (affected dependency closure)').if,
-    "always() && steps.warm-validate.outputs.valid != 'true'");
+    "steps.warm-validate.outputs.valid != 'true'");
   assert.deepEqual(ciPr.jobs.build.permissions, { contents: 'read', actions: 'read', 'pull-requests': 'read' });
 
   const evidenceNeeds = ciPr.jobs['ci-evidence'].needs;

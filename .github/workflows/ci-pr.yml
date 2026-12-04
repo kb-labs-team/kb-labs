@@ -623,7 +623,7 @@ jobs:
         if: steps.warm-validate.outcome == 'failure'
         run: find . -path '*/node_modules' -prune -o -type d -name dist -prune -exec rm -rf {} +
       - name: Build (affected dependency closure)
-        if: always() && steps.warm-validate.outputs.valid != 'true'
+        if: steps.warm-validate.outputs.valid != 'true'
         # GitHub runners start with an empty .kb/devkit state. Without
         # --diff-only every package is classified as "dirty", defeating the
         # affected graph and rebuilding the full workspace on every PR.
