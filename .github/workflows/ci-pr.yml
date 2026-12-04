@@ -673,7 +673,7 @@ jobs:
   affected-lint:
     name: Quality / Lint / ${{ matrix.zone }}
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+    if: always() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.build-tools.result == 'success' && needs.affected-check-zone-plan.result == 'success'
     needs: [build-tools, affected-check-zone-plan]
     strategy:
       fail-fast: false
@@ -762,7 +762,7 @@ jobs:
   checks:
     name: Quality / ${{ matrix.zone }}
     runs-on: ubuntu-latest
-    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    if: always() && (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && needs.build-tools.result == 'success' && needs.build.result == 'success' && needs.affected-check-zone-plan.result == 'success'
     needs: [build-tools, build, affected-check-zone-plan]
     permissions:
       contents: read
