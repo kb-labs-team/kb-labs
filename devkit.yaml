@@ -1321,3 +1321,5 @@ coverage:
     adapter: null
 
     skip:    null
+
+# Temporary hosted advisory benchmark: exercise global affected scope.
