@@ -101,7 +101,17 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   const planner = ciPr.jobs['e2e-test-plan'];
   assert.equal(planner.steps.find(step => step.id === 'resolve-zones').env?.KB_DEVKIT_BASE_REF, undefined,
     'the E2E plan must use the same complete range as affected build and tests');
-  assert.match(planner.steps.find(step => step.name === 'Update PR test-plan comment').if, /github.event_name == 'pull_request'/);
+  assert.deepEqual(planner.permissions, { contents: 'read' });
+  assert.match(planner.steps.find(step => step.uses?.startsWith('actions/upload-artifact@')).with.path, /e2e-test-plan\.md/);
+  const comment = ciPr.jobs['pr-test-plan-comment'];
+  assert.equal(comment.needs, 'e2e-test-plan');
+  assert.equal(comment.if, "github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false");
+  assert.deepEqual(comment.permissions, { 'pull-requests': 'write' });
+  assert.equal(comment.steps.length, 2);
+  assert.match(comment.steps[0].uses, /^actions\/download-artifact@/);
+  assert.deepEqual(comment.steps[0].with, { name: 'e2e-test-plan', path: '.ci' });
+  assert.match(comment.steps[1].uses, /^actions\/github-script@/);
+  assert.match(comment.steps[1].with.script, /readFileSync\('\.ci\/e2e-test-plan\.md'/);
   assert.ok(!gate.needs.includes('release-build-preflight'),
     'the gate must not wait for the unconditional shadow preflight');
   const release = ciPr.jobs['affected-release-preflight'];

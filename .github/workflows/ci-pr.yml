@@ -83,7 +83,6 @@ jobs:
       release_preflight_required: ${{ steps.matrix.outputs.release_preflight_required }}
     permissions:
       contents: read
-      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -152,10 +151,30 @@ jobs:
           }
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `generic=${JSON.stringify([...generic])}\nhas_auth=${auth}\nhas_oauth=${oauth}\nhas_launcher=${launcher}\nlauncher_changed=${launcherChanged}\nrelease_preflight_required=${releasePreflight}\n`);
           NODE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: e2e-test-plan
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            .ci/e2e-test-plan.json
+            .ci/e2e-test-plan.md
+            .ci/e2e-source.json
+          retention-days: 14
+
+  pr-test-plan-comment:
+    name: E2E / PR test-plan comment
+    needs: e2e-test-plan
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: e2e-test-plan
+          path: .ci
       - name: Update PR test-plan comment
-        # Fork PR tokens cannot write comments; their plan remains available in
-        # the job summary and artifact.
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |
@@ -173,13 +192,6 @@ jobs:
             } else {
               await github.rest.issues.createComment({ owner, repo, issue_number, body });
             }
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: e2e-test-plan
-          path: |
-            .ci/e2e-test-plan.json
-            .ci/e2e-source.json
-          retention-days: 14
 
   # ── 0b. kb-create V2 contract matrix — no registry, Docker or shared HOME ─
   # These are the public launcher contract shards. Each shard
