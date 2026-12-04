@@ -515,6 +515,11 @@ test('ordinary PR advisory quality checks consume only the optional warm build a
   assert.ok(checks.steps.some(step => /run-affected-advisory\.mjs/.test(step.run)));
   assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.RUN_TYPE_CHECK, '${{ matrix.run_type_check }}');
   assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.ADVISORY_LANE, '${{ matrix.lane }}');
+  const corepackWarmup = checks.steps.find(step => step.name === 'Prepare pinned Corepack pnpm cache');
+  const advisoryTasks = checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run));
+  assert.equal(corepackWarmup.run, 'corepack pnpm --version');
+  assert.ok(checks.steps.indexOf(corepackWarmup) < checks.steps.indexOf(advisoryTasks),
+    'the advisory consumer seeds the same pinned Corepack pnpm cache before tests');
   assert.match(checks.steps.find(step => step.with?.name?.startsWith('advisory-test-results-')).with.name, /matrix\.lane/);
   assert.match(checks.steps.find(step => step.name === 'Upload advisory DevKit logs').with.name, /matrix\.lane/);
   assert.match(summary.if, /^always\(\)/);
