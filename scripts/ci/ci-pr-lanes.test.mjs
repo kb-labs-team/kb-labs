@@ -56,6 +56,31 @@ test('master unit tests use the shipped lane while lint and type-check stay work
   assert.doesNotMatch(broad.run, /--lane/);
 });
 
+// case: S-262.7
+test('bootstrap reuses reproducible kb-devkit by source and ABI, with a safe build fallback', () => {
+  const steps = workflow('build-go-tools.yml').jobs.build.steps;
+  const cache = steps.find((step) => step.id === 'kb-devkit-cache');
+  const collect = steps.find((step) => step.name === 'Build and collect the host Go tools');
+  const buildScript = readFileSync(join(root, 'scripts/ci/build-kb-devkit-bootstrap.sh'), 'utf8');
+
+  assert.equal(cache.uses, 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+  assert.equal(cache.with.path, 'go-tools-cache/kb-devkit');
+  assert.match(cache.with.key, /runner\.os.*runner\.arch.*go1\.26\.11.*hashFiles/);
+  assert.doesNotMatch(cache.with.key, /github\.sha/);
+  for (const source of ['tools/kb-devkit/**/*', 'tools/clikit/**/*', 'scripts/ci/build-kb-devkit-bootstrap.sh', 'go.work', 'go.work.sum']) {
+    assert.ok(cache.with.key.includes(source), `cache key must include ${source}`);
+  }
+  assert.match(collect.run, /if \[ -x go-tools-cache\/kb-devkit \]/);
+  assert.match(collect.run, /cached_version.*!=.*expected_version/);
+  assert.match(collect.run, /kb-devkit ci-bootstrap \(commit none, built unknown\)/);
+  assert.match(collect.run, /bash scripts\/ci\/build-kb-devkit-bootstrap\.sh/);
+  assert.match(collect.run, /cp go-tools-cache\/kb-devkit tools\/kb-devkit\/kb-devkit/);
+  assert.match(collect.run, /cp go-tools-cache\/kb-devkit go-tools\/kb-devkit/);
+  assert.match(collect.run, /for tool in kb-dev kb-create kb-deploy kb-monitor/);
+  assert.match(buildScript, /go build -trimpath -buildvcs=false/);
+  assert.match(buildScript, /main\.version=ci-bootstrap -X main\.commit=none -X main\.date=unknown/);
+});
+
 test('PR CI omits broad shadow jobs while preserving base, affected, and evidence checks', () => {
   for (const removed of ['release-build-preflight', 'full-dist-for-devkit-build', 'full-unit-tests', 'devkit-checks']) {
     assert.equal(ciPr.jobs[removed], undefined, `${removed} must not run in PR CI`);
