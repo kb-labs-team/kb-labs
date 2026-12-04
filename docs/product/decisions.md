@@ -2,6 +2,16 @@
 
 ## 2026-12-02
 
+### Workflow task worktrees survive daemon restarts
+
+The workflow daemon preserves existing Git worktrees at startup because a clean
+worktree does not establish that no active or resumable workflow or developer
+still owns it. Startup logs each retained workspace ID, absolute path, and
+reason. If provisioning fails after creating a worktree, the path remains
+available for recovery and the error identifies it. Explicit workspace
+destruction remains the operation that ends the worktree lifetime. Case:
+S-198.8.
+
 ### Dependency Review reports vulnerabilities introduced by a PR
 
 Dependency Review runs on pull requests targeting `master` when an npm, pnpm,

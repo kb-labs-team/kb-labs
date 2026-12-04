@@ -43,9 +43,14 @@ export interface ActiveWorkflowWork {
   jobs: string[];
 }
 
+// Within a workflow daemon, requests and workers share a storage adapter. Keep
+// each record's reads and writes ordered until the adapter actually finishes I/O.
+const recordQueues = new WeakMap<IStorage, Map<string, Promise<void>>>()
+
 export class StateStore {
   private readonly cache: ICache
   private readonly storage: IStorage
+  private readonly pendingRecords: Map<string, Promise<void>>
 
   constructor(
     cache: ICache,
@@ -54,12 +59,30 @@ export class StateStore {
   ) {
     this.cache = cache
     this.storage = storage
+    this.pendingRecords = recordQueues.get(storage) ?? new Map()
+    recordQueues.set(storage, this.pendingRecords)
+  }
+
+  private async accessRecord<T>(path: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.pendingRecords.get(path) ?? Promise.resolve()
+    const result = previous.then(operation)
+    // A failed operation rejects its caller, while subsequent operations still run.
+    const tail = result.then(() => undefined, () => undefined)
+    this.pendingRecords.set(path, tail)
+    try {
+      return await result
+    } finally {
+      if (this.pendingRecords.get(path) === tail) {
+        this.pendingRecords.delete(path)
+      }
+    }
   }
 
   async saveRun(run: WorkflowRun): Promise<void> {
     const path = runRecordPath(run.id)
     this.logger.debug('Persisting workflow run', { runId: run.id, path })
-    await this.storage.write(path, Buffer.from(JSON.stringify(run), 'utf8'))
+    const data = Buffer.from(JSON.stringify(run), 'utf8')
+    await this.accessRecord(path, () => this.storage.write(path, data))
     try {
       await this.cache.zadd('workflow:runs:index', new Date(run.createdAt).getTime(), run.id)
     } catch (error) {
@@ -71,7 +94,8 @@ export class StateStore {
   }
 
   async getRun(runId: string): Promise<WorkflowRun | null> {
-    const payload = await this.storage.read(runRecordPath(runId))
+    const path = runRecordPath(runId)
+    const payload = await this.accessRecord(path, () => this.storage.read(path))
     if (!payload) {
       return null
     }
@@ -92,7 +116,8 @@ export class StateStore {
   }
 
   async deleteRun(runId: string): Promise<void> {
-    await this.storage.delete(runRecordPath(runId))
+    const path = runRecordPath(runId)
+    await this.accessRecord(path, () => this.storage.delete(path))
     try {
       await this.cache.zrem('workflow:runs:index', runId)
     } catch (error) {
@@ -124,7 +149,7 @@ export class StateStore {
     const records = await Promise.all(paths.flatMap((path) => {
       const match = /^workflows\/([^/]+)\.json$/.exec(path)
       if (!match?.[1]) { return [] }
-      return [this.storage.read(path).then((payload) => {
+      return [this.accessRecord(path, () => this.storage.read(path)).then((payload) => {
         if (!payload) { return null }
         try {
           const run: unknown = JSON.parse(payload.toString('utf8'))
