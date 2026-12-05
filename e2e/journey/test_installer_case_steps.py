@@ -4,9 +4,11 @@ import ast
 import base64
 import fnmatch
 import hashlib
+import io
 import subprocess
 import shlex
 import tempfile
+import tarfile
 import unittest
 import json
 import os
@@ -322,6 +324,41 @@ def journey_layout_path_violations(journey_root: Path, layout: dict, owner_modul
 
 
 class InstallerCaseStepsTest(unittest.TestCase):
+    def test_workspace_package_can_complete_provenance_without_an_index_record(self):
+        package = "@kb-labs/cli-commands"
+        version = "2.120.1"
+        with tempfile.TemporaryDirectory(prefix="journey-provenance-package-") as temporary:
+            packages = Path(temporary)
+            tarball = packages / "kb-labs-cli-commands-2.120.1.tgz"
+            manifest = json.dumps({"name": package, "version": version}).encode()
+            with tarfile.open(tarball, "w:gz") as archive:
+                member = tarfile.TarInfo("package/package.json")
+                member.size = len(manifest)
+                archive.addfile(member, io.BytesIO(manifest))
+            integrity = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode()
+
+            resolved = installer_case_steps._workspace_provenance_tarball(
+                packages, package, version, integrity)
+            self.assertEqual(resolved, tarball)
+            with self.assertRaisesRegex(RuntimeError, "integrity disagrees"):
+                installer_case_steps._workspace_provenance_tarball(
+                    packages, package, version, "sha512-wrong")
+
+            wrong_identity = json.dumps({"name": "@kb-labs/other-package", "version": version}).encode()
+            with tarfile.open(tarball, "w:gz") as archive:
+                member = tarfile.TarInfo("package/package.json")
+                member.size = len(wrong_identity)
+                archive.addfile(member, io.BytesIO(wrong_identity))
+            wrong_integrity = "sha512-" + base64.b64encode(
+                hashlib.sha512(tarball.read_bytes()).digest()).decode()
+            with self.assertRaisesRegex(RuntimeError, "identity disagrees"):
+                installer_case_steps._workspace_provenance_tarball(
+                    packages, package, version, wrong_integrity)
+
+            with self.assertRaisesRegex(RuntimeError, "no indexed record or workspace package"):
+                installer_case_steps._workspace_provenance_tarball(
+                    packages, package, "9.9.9", "sha512-missing")
+
     def test_secondary_install_request_preserves_config_and_changes_only_root_inputs(self):
         with tempfile.TemporaryDirectory(prefix="journey-secondary-request-") as temp:
             root = Path(temp)
