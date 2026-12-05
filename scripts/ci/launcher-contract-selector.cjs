@@ -3,13 +3,15 @@
 const relevantPatterns = [
   /^tools\/(?:kb-create|kb-dev|clikit|kb-devkit)\//,
   /^core\/platform\//,
-  /^adapters\/openai\//,
+  /^core\/config\//,
+  /^adapters\/(?:openai|vibeproxy)\//,
   /^(?:go\.work(?:\.sum)?|\.go-version|\.tool-versions)$/,
   /^(?:devkit\.yaml|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/,
   /^\.github\/(?:workflows\/|actions\/kb-create-install\/)/,
+  /^\.goreleaser(?:[.-].*|\/.*)?$/,
   /^scripts\/ci\//,
   /^\.kb\/(?:compatibility\.json|release\/)/,
-  /^e2e\/(?:kb-create|install-flow|_global|shared|scripts|platform|publisher|delivery|deploy)\//,
+  /^e2e\/(?:kb-create|install-flow|_global|shared|scripts|platform|journey|publisher|delivery|deploy)\//,
   /^e2e\/docker-compose(?:\.[^/]+)?\.yml$/,
 ];
 
