@@ -461,7 +461,7 @@ describe('shellHandler — execution-boundary cancellation', () => {
   })
 
   // case: S-008.1
-  it.skipIf(process.platform !== 'linux')('stops the shell when process identity capture fails', async () => {
+  it('stops the shell when process identity capture fails', { skip: process.platform !== 'linux' }, async () => {
     const { ctx, cleanup } = makeShellTestContext()
     const register = vi.fn()
     Object.defineProperty(ctx, 'onProcessStarted', { value: register })

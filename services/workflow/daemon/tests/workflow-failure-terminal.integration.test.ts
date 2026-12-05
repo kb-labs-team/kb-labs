@@ -130,7 +130,6 @@ describe('live workflow failure terminalization', () => {
   });
 
   // case: S-243.5
-  // case: S-008.2
   it.each(['timeout', 'cancel'] as const)('stops a real shell child on %s and terminalizes the run', async (termination) => {
     const workspaceRoot = await mkdtemp(join(tmpdir(), 'workflow-live-timeout-'));
     roots.push(workspaceRoot);
