@@ -128,6 +128,7 @@ describe('QA case claim scanning', () => {
       "test('unknown step is diagnosed @S-328.9', async () => {})",
       "test('malformed step is diagnosed @S-328', async () => {})",
       "test('untagged title S-328.1 is not a claim', async () => {})",
+      "test('punctuated valid tag stays valid @S-328.1.', async () => {})",
     ].join('\n'));
     const tests = join(directory, 'tests');
     mkdirSync(tests, { recursive: true });
@@ -150,6 +151,7 @@ describe('QA case claim scanning', () => {
       expect.objectContaining({ id: 'S-328.1', kind: 'e2e', source: expect.stringContaining('adapter.spec.mjs'), line: 1 }),
       expect.objectContaining({ id: 'S-999.1', kind: 'e2e', source: expect.stringContaining('adapter.spec.mjs'), line: 2 }),
       expect.objectContaining({ id: 'S-328.9', kind: 'e2e', source: expect.stringContaining('adapter.spec.mjs'), line: 3 }),
+      expect.objectContaining({ id: 'S-328.1', kind: 'e2e', source: expect.stringContaining('adapter.spec.mjs'), line: 6 }),
       expect.objectContaining({ id: 'S-328.3', kind: 'unit', source: expect.stringContaining('claims.go'), line: 2, testName: 'TestCommaSeparatedCaseClaims' }),
       expect.objectContaining({ id: 'S-328.4', kind: 'unit', source: expect.stringContaining('claims.go'), line: 2, testName: 'TestCommaSeparatedCaseClaims' }),
       expect.objectContaining({ id: 'S-328.1', kind: 'unit', source: expect.stringContaining('descriptive.test.ts'), line: 2, testName: 'keeps the existing descriptive case annotation' }),
