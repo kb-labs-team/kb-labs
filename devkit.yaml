@@ -555,7 +555,7 @@ ciZones:
     paths: [tools]
   - id: e2e-quality
     label: E2E / quality
-    paths: [e2e]
+    paths: [e2e, docs/qa/scenarios]
   - id: unclassified
     label: Unclassified
     paths: []

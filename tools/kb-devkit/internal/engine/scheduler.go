@@ -1471,6 +1471,7 @@ func AffectedPackagesFromFiles(ws *workspace.Workspace, files []string, fullInpu
 func selectAffectedPackages(ws *workspace.Workspace, changedFiles []string, fullInputs []string) (AffectedSelection, error) {
 	directlyChanged := make(map[string]bool)
 	unowned := make([]string, 0)
+	validationInputs := make([]string, 0)
 	fullInputSet := make(map[string]struct{}, len(fullInputs))
 	for _, input := range fullInputs {
 		fullInputSet[filepath.ToSlash(filepath.Clean(input))] = struct{}{}
@@ -1484,6 +1485,10 @@ func selectAffectedPackages(ws *workspace.Workspace, changedFiles []string, full
 		relative = filepath.ToSlash(relative)
 		if _, ok := fullInputSet[relative]; ok {
 			sharedChanges = append(sharedChanges, relative)
+		}
+		if isKnownQACasePath(relative) {
+			validationInputs = append(validationInputs, relative)
+			continue
 		}
 		if pkg, ok := ws.PackageByPath(absFile); ok {
 			directlyChanged[pkg.Name] = true
@@ -1501,6 +1506,10 @@ func selectAffectedPackages(ws *workspace.Workspace, changedFiles []string, full
 	}
 
 	if len(directlyChanged) == 0 {
+		if len(validationInputs) > 0 {
+			sort.Strings(validationInputs)
+			return AffectedSelection{Reason: "validation-only: QA case path " + validationInputs[0]}, nil
+		}
 		return AffectedSelection{}, nil
 	}
 
@@ -1514,7 +1523,51 @@ func selectAffectedPackages(ws *workspace.Workspace, changedFiles []string, full
 	if err != nil {
 		return AffectedSelection{}, err
 	}
-	return AffectedSelection{Packages: packages}, nil
+	reason := ""
+	if len(validationInputs) > 0 {
+		sort.Strings(validationInputs)
+		reason = "includes QA case path " + validationInputs[0]
+	}
+	return AffectedSelection{Packages: packages, Reason: reason}, nil
+}
+
+func isKnownQACasePath(relative string) bool {
+	const pathPrefix = "docs/qa/scenarios/"
+	if !strings.HasPrefix(relative, pathPrefix) {
+		return false
+	}
+	name := strings.TrimPrefix(relative, pathPrefix)
+	if strings.Contains(name, "/") || !strings.HasSuffix(name, ".md") {
+		return false
+	}
+	stem := strings.TrimSuffix(name, ".md")
+	for _, kind := range []string{"S", "PC"} {
+		casePrefix := kind + "-"
+		if !strings.HasPrefix(stem, casePrefix) {
+			continue
+		}
+		remainder := strings.TrimPrefix(stem, casePrefix)
+		digits := 0
+		for digits < len(remainder) && remainder[digits] >= '0' && remainder[digits] <= '9' {
+			digits++
+		}
+		if digits == 0 {
+			return false
+		}
+		if digits == len(remainder) {
+			return true
+		}
+		if remainder[digits] != '-' || digits+1 == len(remainder) {
+			return false
+		}
+		for _, char := range remainder[digits+1:] {
+			if !(char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '-') {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func packagesAndDependents(ws *workspace.Workspace, direct []workspace.Package) ([]workspace.Package, error) {

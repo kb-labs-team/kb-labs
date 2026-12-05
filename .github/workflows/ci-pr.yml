@@ -79,6 +79,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       effective_base: ${{ steps.source.outputs.effective_base }}
+      qa_cases_changed: ${{ steps.matrix.outputs.qa_cases_changed }}
       launcher_changed: ${{ steps.matrix.outputs.launcher_changed }}
       generic: ${{ steps.matrix.outputs.generic }}
       has_auth: ${{ steps.matrix.outputs.has_auth }}
@@ -125,6 +126,7 @@ jobs:
           let launcher = false;
           let launcherChanged = false;
           let releasePreflight = false;
+          let qaCasesChanged = false;
           const launcherContractsRequired = selectLauncherContracts(plan);
           const releaseSensitive = [
             /(^|\/)package\.json$/,
@@ -144,6 +146,7 @@ jobs:
           for (const change of plan.changes) {
             if (!change || !Array.isArray(change.paths) || change.paths.some((file) => typeof file !== 'string')) throw new Error('Invalid E2E plan change entry');
             if (change.paths.some((file) => /^(tools\/kb-create\/|tools\/kb-dev\/)/.test(file))) launcherChanged = true;
+            if (change.paths.some((file) => /^docs\/qa\/scenarios\/(?:S|PC)-\d+(?:-[a-z0-9][a-z0-9-]*)?\.md$/.test(file))) qaCasesChanged = true;
             if (change.paths.some((file) => releaseSensitive.some((pattern) => pattern.test(file)))) releasePreflight = true;
           }
           for (const zone of plan.selected) {
@@ -157,7 +160,7 @@ jobs:
               if (zone.runner === 'docker' && !['e2e-auth', 'e2e-oauth'].includes(suite)) generic.add(suite.slice(4));
             }
           }
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `generic=${JSON.stringify([...generic])}\nhas_auth=${auth}\nhas_oauth=${oauth}\nhas_launcher=${launcher}\nlauncher_changed=${launcherChanged}\nlauncher_contracts_required=${launcherContractsRequired}\nrelease_preflight_required=${releasePreflight}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `generic=${JSON.stringify([...generic])}\nhas_auth=${auth}\nhas_oauth=${oauth}\nhas_launcher=${launcher}\nlauncher_changed=${launcherChanged}\nqa_cases_changed=${qaCasesChanged}\nlauncher_contracts_required=${launcherContractsRequired}\nrelease_preflight_required=${releasePreflight}\n`);
           NODE
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -685,8 +688,8 @@ jobs:
   build:
     name: Build / TypeScript (affected)
     runs-on: ubuntu-latest
-    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
-    needs: build-tools
+    needs: [build-tools, e2e-test-plan]
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.e2e-test-plan.outputs.qa_cases_changed == 'true'
     permissions:
       contents: read
       actions: read
@@ -1183,8 +1186,8 @@ jobs:
   affected-cli-qa:
     name: Tests / CLI build and QA validation
     runs-on: ubuntu-latest
-    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
-    needs: [build-tools, build]
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.e2e-test-plan.outputs.qa_cases_changed == 'true'
+    needs: [build-tools, build, e2e-test-plan]
     permissions:
       contents: read
     steps:
@@ -1408,6 +1411,7 @@ jobs:
           SELECTED_OAUTH: ${{ needs.e2e-test-plan.outputs.has_oauth }}
           SELECTED_LAUNCHER: ${{ needs.e2e-test-plan.outputs.has_launcher }}
           LAUNCHER_CHANGED: ${{ needs.e2e-test-plan.outputs.launcher_changed }}
+          QA_CASES_CHANGED: ${{ needs.e2e-test-plan.outputs.qa_cases_changed }}
           SELECTED_LAUNCHER_CONTRACTS: ${{ needs.e2e-test-plan.outputs.launcher_contracts_required }}
           RELEASE_PREFLIGHT_REQUIRED: ${{ needs.e2e-test-plan.outputs.release_preflight_required }}
         run: |
