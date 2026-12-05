@@ -1669,7 +1669,7 @@ exec "$REAL_TAR" "$@"
         self.assertFalse((self.root / "out/local").exists())
         self.assertFalse((self.root / "out/secured").exists())
 
-    # case: S-262.2, S-262.29
+    # case: S-262.2, S-262.30
     def test_workflow_splits_shared_producer_and_parallel_mode_consumers(self):
         workflow = REPO / ".github/workflows/journey-batch.yml"
         parsed = subprocess.run(

@@ -23,7 +23,7 @@ test('project-scoped workflow lint registers the checkout in a job-local KB_HOME
   assert.ok(configureIndex >= 0 && registerIndex > configureIndex && lintIndex > registerIndex, 'temporary registry configuration and checkout registration run before workflow lint');
   assert.doesNotMatch(run, /GITHUB_ENV/, 'the project registry does not leak into later tests');
 });
-// case: S-262.29
+// case: S-262.30
 test('working verify refs cancel older pushes while SHA-bound refs and reruns stay independent', () => {
   const workflow = readYaml('.github/workflows/remote-verify.yml');
   const rollingPush = [
