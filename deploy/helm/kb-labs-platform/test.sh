@@ -55,7 +55,7 @@ case "$OUT" in
 esac
 
 # ── workflow.replicas cannot exceed 1 ───────────────────────────────────
-OUT="$(helm template t . --set image.tag=1.0.0 --set internalSecretSecretName=internal-secret --set services.workflow.replicas=3 2>&1)" || true
+OUT="$(helm template t . --set image.tag=1.0.0 --set internalSecretSecretName=internal-secret --set services.workflow.replicas=2 2>&1)" || true
 case "$OUT" in
   *"must stay 1"*) pass "workflow.replicas>1 fails the render"; echo "[CLAIM] S-267.5 PASS" ;;
   *) fail "workflow.replicas>1 fails the render" "got: $OUT" ;;
