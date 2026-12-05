@@ -319,6 +319,7 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   assert.equal(nightly.jobs['master-ci'].with['checkout-ref'], '${{ github.sha }}');
   assert.equal(nightly.jobs['master-ci'].with['run-full'], true);
   assert.equal(nightly.jobs['master-smoke'].uses, './.github/workflows/master-smoke.yml');
+  assert.equal(nightly.jobs['master-smoke'].with['checkout-ref'], '${{ github.sha }}');
   for (const id of ['installer', 'platform-e2e', 'master-ci', 'master-smoke']) {
     assert.ok(nightly.jobs.report.needs.includes(id), `nightly report must fail closed on ${id}`);
   }

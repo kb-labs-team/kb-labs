@@ -15,6 +15,7 @@ test('master smoke runs from nightly and on demand without replacing master CI',
 
   assert.equal(smoke.on.push, undefined);
   assert.ok(Object.hasOwn(smoke.on, 'workflow_call'));
+  assert.equal(smoke.on.workflow_call.inputs['checkout-ref'].required, true);
   assert.ok(Object.hasOwn(smoke.on, 'workflow_dispatch'));
   assert.equal(smoke.name, 'Master integration smoke');
   assert.equal(smoke.concurrency['cancel-in-progress'], false);
@@ -22,7 +23,8 @@ test('master smoke runs from nightly and on demand without replacing master CI',
   assert.equal(smoke.jobs.smoke.name, 'Integration smoke');
   assert.equal(smoke.jobs.smoke.if, "github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master'");
   assert.equal(smoke.jobs.smoke.permissions.contents, 'read');
-  assert.equal(smoke.jobs.smoke.steps.find((step) => step.uses?.startsWith('actions/checkout@')).with.ref, '${{ github.sha }}');
+  assert.equal(smoke.jobs.smoke.steps.find((step) => step.uses?.startsWith('actions/checkout@')).with.ref,
+    '${{ inputs.checkout-ref || github.sha }}');
 
   assert.equal(ci.name, 'CI');
   assert.deepEqual(ci.on.push.branches, ['master']);
@@ -43,7 +45,7 @@ test('master smoke pins checkout provenance and fails when the selected local jo
   const candidate = steps.find((step) => step.name === 'Prepare installed candidate');
   const goreleaser = steps.findIndex((step) => step.uses === './.github/actions/install-goreleaser');
 
-  assert.equal(sourceCheck.env.SOURCE_SHA, '${{ github.sha }}');
+  assert.equal(sourceCheck.env.SOURCE_SHA, '${{ inputs.checkout-ref || github.sha }}');
   assert.match(sourceCheck.run, /\^\[0-9a-fA-F\]\{40\}\$/);
   assert.match(sourceCheck.run, /git rev-parse HEAD/);
   assert.equal(local.run, 'e2e/journey/smoke.sh local --no-build');
