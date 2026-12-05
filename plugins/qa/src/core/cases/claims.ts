@@ -140,6 +140,15 @@ function validateClaim(claim: QACaseClaim, cases: QACase[], file: string, line: 
   if (!testCase.steps.some(step => step.id === claim.id)) {diagnostics.push({ file, line, message: `claim references unknown step ${claim.id}` });}
 }
 
+
+function parseCommentCaseIds(value: string): { ids: string[]; invalid: boolean; descriptive: boolean } {
+  const description = value.match(/^(.*?)\s+—\s+.+$/);
+  const claimValue = description?.[1] ?? value;
+  const tokens = claimValue.split(',').map(item => item.trim());
+  const ids = tokens.filter(item => CLAIM_ID.test(item));
+  return { ids, invalid: tokens.length === 0 || ids.length !== tokens.length, descriptive: description !== null };
+}
+
 function parsePythonCaseIds(value: string, cases: QACase[]): { ids: string[]; invalid: boolean } {
   const ids: string[] = [];
   for (const item of value.split(',').map(part => part.trim())) {
@@ -180,7 +189,7 @@ export function scanQACaseClaims(root: string, cases: QACase[]): { claims: QACas
       && !sourcePath.split('/').at(-1)!.startsWith('test_');
     const isNativeMacOSJourneySource = sourcePath === 'e2e/journey/native-macos-install.mjs';
     const isJourneySource = isPythonJourneySource || isNativeMacOSJourneySource;
-    const isPlaywrightSource = sourcePath.startsWith('e2e/') && filePath.endsWith('.spec.ts');
+    const isPlaywrightSource = sourcePath.startsWith('e2e/') && /\.spec\.(?:ts|mjs)$/.test(filePath);
     const add = (stepId: string, kind: QACaseClaimKind, claimLine: number, testName?: string) => {
       if (!CLAIM_ID.test(stepId)) { diagnostics.push({ file, line: claimLine, message: `invalid case step claim ${stepId}` }); return; }
       const claim = { id: stepId, stepId, kind, source: file, line: claimLine, ...(testName ? { testName } : {}) };
@@ -268,25 +277,52 @@ export function scanQACaseClaims(root: string, cases: QACase[]): { claims: QACas
         index = commentIndex - 1;
         continue;
       }
-      // Playwright titles carry tags at the title or describe block boundary.
+      // Playwright spec titles carry direct tags on the test/it declaration line.
       if (isPlaywrightSource && /\b(?:test|it)\s*\(/.test(line)) {
         const name = line.match(/\b(?:test|it)\s*\(\s*["'`]([^"'`]+)/)?.[1];
-        for (const match of line.matchAll(/@((?:S|PC)-\d{3}\.\d+)/g)) {add(match[1]!, 'e2e', index + 1, name);}
+        for (const match of line.matchAll(/@((?:S|PC)-[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)/g)) {add(match[1]!, 'e2e', index + 1, name);}
       }
-      // A unit test claim must sit immediately above a test declaration.
-      const caseComment = line.match(/^\s*\/\/\s*case:\s*((?:S|PC)-\d{3}\.\d+)\s*$/);
-      if (caseComment && filePath.endsWith('.go')) {
-        const next = lines[index + 1] ?? '';
-        const testLine = next.match(/^\s*func\s+(Test\w+)/);
-        if (!testLine) {diagnostics.push({ file, line: index + 1, message: '// case: must be directly above a Go test function' });}
-        else {add(caseComment[1]!, 'unit', index + 1, testLine[1]!);}
-      } else if (caseComment) {
-        const next = lines[index + 1] ?? '';
-        const testLine = next.match(/\b(?:test|it)(?:\.each\([^)]*\))?\s*\(\s*(?:["'`]([^"'`]+)|\([^)]*\)\s*=>)/);
-        const multilineParameterizedTest = next.match(/^\s*(?:test|it)\.each\s*\(/);
-        if (!testLine && !multilineParameterizedTest) {diagnostics.push({ file, line: index + 1, message: '// case: must be directly above a test declaration' });}
-        else {add(caseComment[1]!, 'unit', index + 1, testLine?.[1] ?? 'parameterized test');}
+      // Consecutive case comments directly above one test jointly declare its unit claims.
+      const caseComment = line.match(/^\s*\/\/\s*case:\s*(.*?)\s*$/);
+      if (!caseComment) {continue;}
+      const commentValues = [caseComment[1] ?? ''];
+      let lastCommentIndex = index;
+      while (lastCommentIndex + 1 < lines.length) {
+        const nextComment = (lines[lastCommentIndex + 1] ?? '').match(/^\s*\/\/\s*case:\s*(.*?)\s*$/);
+        if (!nextComment) {break;}
+        commentValues.push(nextComment[1] ?? '');
+        lastCommentIndex += 1;
       }
+      const next = lines[lastCommentIndex + 1] ?? '';
+      const isGoTest = filePath.endsWith('.go')
+        ? next.match(/^\s*func\s+(Test\w+)/)
+        : undefined;
+      const isJsTest = filePath.endsWith('.go') ? undefined
+        : next.match(/\b(?:test|it)(?:\.each\([^)]*\))?\s*\(\s*(?:["'`]([^"'`]+)|\([^)]*\)\s*=>)/);
+      const multilineParameterizedTest = !filePath.endsWith('.go') && /^\s*(?:test|it)\.each\s*\(/.test(next);
+      const testName = isGoTest?.[1] ?? isJsTest?.[1] ?? (multilineParameterizedTest ? 'parameterized test' : undefined);
+      if (!testName) {
+        const parsed = parseCommentCaseIds(caseComment[1] ?? '');
+        // An exact claim annotation still needs to sit directly above its test.
+        // Descriptive comments inside a test body (e.g. "// case: S-123.4 — setup") are ignored.
+        if (!parsed.invalid && !parsed.descriptive && parsed.ids.length > 0) {
+          diagnostics.push({ file, line: index + 1, message: '// case: must be directly above a test declaration' });
+        }
+        continue;
+      }
+      const parsedComments = commentValues.map(parseCommentCaseIds);
+      if (parsedComments.some(item => item.invalid)) {
+        for (let offset = 0; offset < commentValues.length; offset += 1) {
+          if (parsedComments[offset]?.invalid) {
+            diagnostics.push({ file, line: index + offset + 1, message: '// case: expected comma-separated case-step IDs' });
+          }
+        }
+      } else {
+        for (const item of parsedComments) {
+          for (const stepId of item.ids) {add(stepId, 'unit', lastCommentIndex + 2, testName);}
+        }
+      }
+      index = lastCommentIndex;
     }
   }
   return { claims, diagnostics };
