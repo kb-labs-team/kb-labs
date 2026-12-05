@@ -30,6 +30,7 @@ import type {
 } from "@kb-labs/workflow-contracts";
 import type { ExecutionBackend } from "@kb-labs/plugin-execution";
 import { createContextLogger, registerProcessSensitiveValues } from "@kb-labs/core-platform";
+import path from 'node:path';
 import {
   buildShellSafeCommand,
   interpolateObject,
@@ -43,7 +44,10 @@ import {
   projectStepEnvironment,
   SandboxRunner,
   summarizeWorkflowInput,
+  createFileSystemArtifactClient,
+  type StepExecutionResult,
 } from "@kb-labs/workflow-runtime";
+import { writeWorkspacePatchArtifact } from './workspace-patch-artifact.js';
 
 const LIVE_LOG_PUBLICATION_DRAIN_TIMEOUT_MS = 2_000;
 const MAX_QUEUED_LIVE_LOG_PUBLICATIONS = 256;
@@ -452,6 +456,9 @@ export async function createWorkflowWorker(
         return true;
       }
     }
+
+    const executionWorkspaceId = provisionedWorkspaceId
+      ?? (typeof workspaceMetadata?.workspaceId === 'string' ? workspaceMetadata.workspaceId : undefined);
 
     // Create job execution promise for graceful shutdown tracking
 
@@ -967,12 +974,51 @@ export async function createWorkflowWorker(
 
           // Delegate execution to the execution plane.
           // The platform handles provisioning (workspace, environment, cleanup) transparently.
+          let result: StepExecutionResult;
+          if (interpolatedSpec.uses === 'builtin:workspace-patch') {
+            const patchStartedAt = Date.now();
+            const patchTimeoutMs = step.spec.timeoutMs ?? defaultTimeout ?? 120_000;
+            const patchDeadline = patchStartedAt + patchTimeoutMs;
+            const patchController = new AbortController();
+            const patchTimer = setTimeout(() => patchController.abort(new Error('Workspace patch step timed out')), patchTimeoutMs);
+            try {
+              const exportPatch = wsProvider && executionWorkspaceId
+                ? (wsProvider as IWorkspaceProvider).exportPatch
+                : undefined;
+              if (!exportPatch || !executionWorkspaceId) {
+                throw new Error('Workspace patch export capability is unavailable');
+              }
+              const ownerRunId = typeof run.metadata?.['workspaceOwnerRunId'] === 'string'
+                ? run.metadata['workspaceOwnerRunId'] : run.id;
+              const exported = await exportPatch.call(wsProvider, {
+                workspaceId: executionWorkspaceId, projectRoot, ownerRunId, workspaceRoot: runWorkspace,
+                signal: patchController.signal,
+              });
+              const artifacts = createFileSystemArtifactClient(path.join(projectRoot, '.kb/run-artifacts'), { trustedRoot: projectRoot });
+              const encodedId = (value: string) => Buffer.from(value).toString('base64url');
+              const artifactKey = `workflow-runs/${encodedId(run.id)}/${encodedId(job.id)}/${encodedId(step.id)}/workspace.patch`;
+              const saved = await writeWorkspacePatchArtifact({
+                source: exported, artifacts, artifactKey, signal: patchController.signal,
+                timeoutMs: Math.max(1, patchDeadline - Date.now()),
+              });
+              result = { status: 'success', outputs: {
+                status: saved.status, artifactKey: `.kb/run-artifacts/${artifactKey}`,
+                baseCommit: exported.baseCommit, changedFiles: exported.changedFiles,
+                sizeBytes: saved.sizeBytes, sha256: saved.sha256,
+              } };
+            } catch {
+              result = { status: 'failed', error: {
+                code: 'KB_RUNTIME_COMMAND_FAILED',
+                message: 'The task worktree patch could not be exported or stored.',
+                hint: 'Keep the task worktree for debugging, verify the workspace provider and artifact storage, then rerun the workflow.',
+              } };
+            } finally { clearTimeout(patchTimer); }
+          } else {
           const localShell = interpolatedSpec.uses === "builtin:shell"
             && executionBackend.executionMode === "in-process"
             && !target?.environmentId
             && (!target?.type || target.type === "platform");
           const execution = localShell ? await engine.trackLocalShellExecution(run.id) : undefined;
-          let result: Awaited<ReturnType<typeof runner.execute>>;
           try {
             result = await runner.execute({
               signal: execution?.signal,
@@ -1056,6 +1102,7 @@ export async function createWorkflowWorker(
                 timeoutMs: LIVE_LOG_PUBLICATION_DRAIN_TIMEOUT_MS,
               });
             }
+          }
           }
 
           if (result.status === "failed") {

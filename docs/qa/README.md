@@ -117,6 +117,7 @@ Each case uses `id`, `title`, `persona`, `area`, `priority` (`P0`/`P1`/`P2`), `s
 | [S-318](scenarios/S-318-platform-rollback-rebuilds-extension-graph.md) | Platform — rollback rebuilds the Marketplace extension graph | solo-developer | P1 | planned | true | [local, secured] | [cli] | — |
 | [S-319](scenarios/S-319-cli-large-json-result-backpressure.md) | CLI — preserve large JSON results through stdout backpressure | developer | P1 | planned | false | [local] | [cli] | — |
 | [S-320](scenarios/S-320-installed-cli-resolves-platform-sdk-peers.md) | CLI — resolve installed plugins’ SDK peers without shell setup | solo-developer | P1 | planned | true | [local] | [cli] | — |
+| [S-329](scenarios/S-329-native-agent-qa-dogfood.md) | Workflow — run an agent task and QA in one task workspace | solo-developer | P1 | planned | false | [local] | [cli] | — |
 | [S-326](scenarios/S-326-qa-run-devkit-envelope.md) | QA — preserve DevKit results and failures | developer | P1 | active | false | [local] | [cli] | — |
 | [S-328](scenarios/S-328-qa-source-claim-inventory.md) | QA — inventory source claims across supported test annotations | platform-team | P1 | active | false | [local] | [cli] | — |
 ## Manual run records
