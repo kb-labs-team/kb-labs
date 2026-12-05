@@ -49,7 +49,7 @@ test('master unit tests use the shipped lane while lint and type-check stay work
   assert.equal(corepack.if, "matrix.task == 'test' || matrix.task == 'test:cli'");
   assert.equal(corepack.run, 'corepack pnpm --version');
   assert.ok(steps.indexOf(corepack) < steps.indexOf(shipped));
-  assert.equal(shipped.if, "matrix.task == 'test' || matrix.task == 'test:cli'");
+  assert.equal(shipped.if, "github.event_name == 'workflow_dispatch' && inputs.run-full != true && (matrix.task == 'test' || matrix.task == 'test:cli')");
   assert.match(shipped.run, /kb-devkit run \$\{\{ matrix\.task \}\} --lane shipped --no-cache/);
   assert.equal(broad.if, "matrix.task == 'lint' || matrix.task == 'type-check'");
   assert.match(broad.run, /kb-devkit run \$\{\{ matrix\.task \}\} --no-cache/);
@@ -171,7 +171,7 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
-    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
+    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
 });
 
@@ -323,14 +323,124 @@ test('PR heavy suites are opt-in and nightly E2E retains uncovered affected suit
   assert.ok(suites.includes('mind'), 'nightly retains mind integration coverage moved from the affected PR lane');
   assert.ok(suites.includes('rest-api'), 'nightly retains REST API integration coverage moved from the affected PR lane');
   const master = workflow('ci.yml');
-  assert.ok(master.jobs['launcher-e2e'], 'kb-create Verdaccio Go shards run in main CI after merge');
+  assert.ok(master.jobs['launcher-e2e'], 'kb-create Verdaccio Go shards remain available in manually requested full CI');
+});
+
+// case: S-261.12
+test('master push defers only checks that nightly runs on the same recorded SHA', () => {
+  const master = workflow('ci.yml');
+  const nightly = workflow('nightly-user-journey.yml');
+
+  for (const id of ['release-build-preflight', 'helm-chart-static', 'launcher-v2-contracts', 'build-tools', 'build', 'checks', 'devkit-checks', 'coverage', 'launcher-e2e']) {
+    assert.equal(master.jobs[id].if, "github.event_name == 'workflow_dispatch' || inputs.run-full == true", `${id} must remain available to manual full CI and explicit nightly calls`);
+  }
+  assert.equal(master.jobs.deps.if, undefined, 'dependency hygiene still runs on master push');
+  assert.ok(master.on.workflow_call, 'the same full CI contract must be reusable by nightly');
+  assert.equal(master.on.workflow_call.inputs['checkout-ref'].type, 'string');
+  assert.equal(master.on.workflow_call.inputs['checkout-ref'].required, true);
+  assert.equal(master.on.workflow_call.inputs['run-full'].type, 'boolean');
+  assert.equal(master.on.workflow_call.inputs['run-full'].required, true);
+  assert.equal(master.env.CI_SOURCE_SHA, '${{ inputs.checkout-ref || github.sha }}');
+  assert.equal(master.jobs['build-tools'].with['checkout-ref'], '${{ inputs.checkout-ref || github.sha }}');
+  assert.equal(master.jobs['launcher-e2e'].with['checkout-ref'], '${{ inputs.checkout-ref || github.sha }}');
+  const launcher = workflow('reusable-master-launcher-e2e.yml');
+  assert.equal(master.jobs['launcher-e2e'].uses, './.github/workflows/reusable-master-launcher-e2e.yml');
+  assert.equal(master.jobs['launcher-e2e'].needs.length, 2, 'the source-built shards must use this run’s dist and Go-tool artifacts');
+  assert.equal(launcher.on.workflow_call.inputs['checkout-ref'].type, 'string');
+  assert.equal(launcher.on.workflow_call.inputs['checkout-ref'].required, true);
+  const launcherJob = launcher.jobs['launcher-e2e'];
+  assert.equal(launcherJob['timeout-minutes'], 60);
+  assert.deepEqual(launcherJob.strategy.matrix.shard, ['core-a', 'core-b', 'journeys', 'lifecycle']);
+  assert.equal(launcherJob.env.KB_CREATE_OFFLINE, '1');
+  assert.equal(launcherJob.steps.find((step) => step.uses?.startsWith('actions/checkout@')).with.ref, '${{ inputs.checkout-ref }}');
+  assert.equal(launcherJob.steps.find((step) => step.uses?.startsWith('actions/download-artifact@')
+    && step.with?.name === 'go-tools').with.path, 'tools-bin/');
+  assert.ok(launcherJob.steps.some((step) => step.uses?.startsWith('actions/download-artifact@')
+    && step.with?.name === 'dist'), 'launcher shards consume the already-built workspace artifact');
+  assert.ok(!launcherJob.steps.some((step) => /kb-devkit run build/.test(step.run ?? '')),
+    'launcher shards must not rebuild the workspace');
+  assert.equal(launcherJob.steps.find((step) => step.name === 'Run kb-create e2e via devkit').env.NPM_CONFIG_REGISTRY,
+    'http://localhost:4873');
+  assert.equal(launcherJob.steps.find((step) => step.name === 'Run kb-create e2e via devkit').env.KB_REGISTRY_URL,
+    'http://localhost:4873');
+  assert.equal(launcherJob.steps.find((step) => step.name === 'Test curl installer entrypoint').run,
+    'bash tools/kb-create/install_test.sh');
+  assert.match(launcherJob.steps.find((step) => step.name === 'Run kb-create e2e via devkit').run,
+    /go test -v -race -count=1 -run "\$E2E_RUN" \.\/v2\/e2e\/\.\.\. \.\/v2\/journey\/\.\.\./);
+  const shardSelectors = launcherJob.steps.find((step) => step.name === 'Run kb-create e2e via devkit').env.E2E_RUN;
+  for (const selector of ['^TestV2(CompatibilityFailureIsRejectedBeforeArtifactExecution|NetworkFailureIsReportedBeforePnpmMutation)$',
+    '^TestV2ToolchainFailureIsActionableForNodeAndPnpm$',
+    '^Test(OfflineApplyCompletesPluginAndWorkflowReadyPath|TransportMatrixUsesOneResolvedPluginWorkflowPath)$',
+    '^TestOffline(LifecycleUsesReceiptSnapshotsForUpdateRollbackAndUninstall|UpdateFailureRestoresPreviousReceiptAndPackageState)$']) {
+    assert.ok(shardSelectors.includes(selector), `launcher shards retain ${selector}`);
+  }
+  const checks = master.jobs.checks;
+  const shipped = checks.steps.find((step) => step.name === 'Run ${{ matrix.task }} (shipped lane)');
+  const fullNightly = checks.steps.find((step) => step.name === 'Run ${{ matrix.task }} (full nightly scope)');
+  assert.equal(shipped.if, "github.event_name == 'workflow_dispatch' && inputs.run-full != true && (matrix.task == 'test' || matrix.task == 'test:cli')");
+  assert.equal(shipped.run, './tools/kb-devkit/kb-devkit run ${{ matrix.task }} --lane shipped --no-cache');
+  assert.equal(fullNightly.if, "inputs.run-full == true && (matrix.task == 'test' || matrix.task == 'test:cli')");
+  assert.equal(fullNightly.run, './tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache');
+  assert.doesNotMatch(fullNightly.run, /--lane/);
+  assert.ok(devkit.tasks.test.some((task) => task.categories?.includes('internal-tool')),
+    'the complete test task scope includes internal-tool packages');
+  assert.equal(nightly.jobs['master-ci'].uses, './.github/workflows/ci.yml');
+  assert.equal(nightly.jobs['master-ci'].with['checkout-ref'], '${{ github.sha }}');
+  assert.equal(nightly.jobs['master-ci'].with['run-full'], true);
+  assert.equal(nightly.jobs['master-smoke'].uses, './.github/workflows/master-smoke.yml');
+  assert.equal(nightly.jobs['master-smoke'].with['checkout-ref'], '${{ github.sha }}');
+  for (const id of ['installer', 'platform-e2e', 'master-ci', 'master-smoke']) {
+    assert.ok(nightly.jobs.report.needs.includes(id), `nightly report must fail closed on ${id}`);
+  }
+  const reportSteps = nightly.jobs.report.steps;
+  const collect = reportSteps.find((step) => step.name === 'Collect reusable workflow results');
+  assert.equal(collect.env.MASTER_CI_RESULT, '${{ needs.master-ci.result }}');
+  assert.match(collect.run, /master-ci-result\.json/);
+  assert.match(collect.run, /source-sha\.txt/);
+  const reportArtifact = reportSteps.find((step) => step.uses?.startsWith('actions/upload-artifact@')
+    && step.with?.name === 'nightly-user-journey-${{ github.run_id }}');
+  assert.equal(reportArtifact.with['include-hidden-files'], true, 'the .journey report and evidence files must be archived');
+  assert.equal(reportSteps.find((step) => step.uses?.startsWith('actions/download-artifact@')
+    && step.with?.name === 'master-smoke-${{ github.run_id }}').with.path,
+  '.journey/nightly-results/master-smoke-evidence');
+  const smokeEvidence = reportSteps.find((step) => step.id === 'master-smoke-evidence');
+  assert.equal(smokeEvidence['continue-on-error'], true, 'missing smoke evidence must be recorded without skipping the report');
+  assert.match(collect.run, /smoke job passed but its evidence artifact is unavailable/);
+  assert.equal(reportSteps.find((step) => step.name === 'Fail when required capability checks failed').env.MASTER_CI_RESULT,
+    '${{ needs.master-ci.result }}');
+  assert.equal(nightly.on.push, undefined);
+  const smoke = workflow('master-smoke.yml');
+  assert.equal(smoke.on.push, undefined, 'the full local smoke is scheduled from nightly after its coverage is transferred');
+  assert.ok(Object.hasOwn(smoke.on, 'workflow_call') && Object.hasOwn(smoke.on, 'workflow_dispatch'));
+});
+
+// case: S-261.12
+test('verification-branch nightly creates evidence without writing GitHub issues', () => {
+  const nightly = workflow('nightly-user-journey.yml');
+  const reportSteps = nightly.jobs.report.steps;
+  const aggregate = reportSteps.find((step) => step.name === 'Aggregate nightly report');
+  const sync = reportSteps.find((step) => step.name === 'Sync nightly issues on production master');
+
+  assert.ok(aggregate, 'report generation still runs for a verification branch');
+  assert.doesNotMatch(aggregate.run, /sync_issues|GITHUB_TOKEN/);
+  assert.equal(sync.if, "github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')");
+  assert.match(sync.run, /sync_issues/);
+  assert.ok(sync.env.GITHUB_TOKEN);
+  assert.equal(nightly.jobs.report.permissions.issues, 'write');
 });
 
 // case: S-262.25
 test('PR affected E2E stays available behind full-ci opt-in', () => {
   const plan = ciPr.jobs['e2e-test-plan'];
-  assert.ok(plan.outputs?.generic && plan.outputs?.has_auth && plan.outputs?.has_oauth && plan.outputs?.has_launcher && plan.outputs?.release_preflight_required,
+  assert.ok(plan.outputs?.generic && plan.outputs?.has_auth && plan.outputs?.has_oauth && plan.outputs?.has_launcher && plan.outputs?.launcher_contracts_required && plan.outputs?.release_preflight_required,
     'the validated plan exposes its selected E2E scope');
+  const launcherContracts = ciPr.jobs['launcher-v2-contracts'];
+  assert.equal(launcherContracts.if, "needs.e2e-test-plan.outputs.launcher_contracts_required == 'true'");
+  const matrixSelector = plan.steps.find(step => step.name === 'Create same-run E2E selection');
+  assert.match(matrixSelector.run, /selectLauncherContracts\(plan\)/);
+  assert.match(matrixSelector.run, /launcher_contracts_required=/);
+  assert.equal(ciPr.jobs['affected-gate'].steps.find(step => step.name === 'Verify tested SHA and summarize affected scope').env.SELECTED_LAUNCHER_CONTRACTS,
+    '${{ needs.e2e-test-plan.outputs.launcher_contracts_required }}');
   for (const id of ['affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth']) {
     const job = ciPr.jobs[id];
     assert.ok(job, `${id} must be part of the PR run`);
@@ -357,24 +467,26 @@ test('PR affected selector rejects malformed plans and retains auth, OAuth and l
   try {
     mkdirSync(join(dir, '.ci'));
     symlinkSync(join(root, 'e2e'), join(dir, 'e2e'));
+    symlinkSync(join(root, 'scripts'), join(dir, 'scripts'));
     const output = join(dir, 'output');
     const script = ciPr.jobs['e2e-test-plan'].steps.find((step) => step.name === 'Create same-run E2E selection').run;
     const run = (selected, changes = []) => {
-      writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes }));
+      writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes, warnings: [] }));
       writeFileSync(output, '');
       return spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, GITHUB_OUTPUT: output }, encoding: 'utf8' });
     };
     assert.equal(run([]).status, 0);
-    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nlauncher_changed=false\nrelease_preflight_required=false/);
+    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nlauncher_changed=false\nlauncher_contracts_required=false\nrelease_preflight_required=false/);
     assert.equal(run([{ runner: 'docker', suites: ['e2e-auth', 'e2e-oauth'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /has_auth=true\nhas_oauth=true/);
     assert.equal(run([{ runner: 'launcher', suites: ['e2e-kb-create'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /has_launcher=true/);
     assert.equal(run([], [{ paths: ['tools/kb-dev/moved.go', 'elsewhere/moved.go'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /launcher_changed=true/);
+    assert.match(readFileSync(output, 'utf8'), /launcher_contracts_required=true/);
     const launcherGate = ciPr.jobs['launcher-e2e'].steps.find((step) => step.name === 'Apply E2E zone gate');
     const runLauncherGate = (selected, launcherChanged) => {
-      writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes: [] }));
+      writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes: [], warnings: [] }));
       writeFileSync(output, '');
       return spawnSync('bash', ['-e', '-c', launcherGate.run], {
         cwd: dir,
@@ -497,7 +609,7 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
 
   assert.equal(ci.name, 'CI');
   assert.equal(ciPr.name, 'CI (PR)');
-  assert.deepEqual(workflow('e2e-platform.yml').on.workflow_run.workflows, [ci.name, 'Release Binaries']);
+  assert.deepEqual(workflow('e2e-platform.yml').on.workflow_run.workflows, ['Release Binaries']);
   assert.equal(workflow('e2e-affected.yml').on.workflow_run, undefined,
     'affected E2E is on-demand and does not repeat the PR gate asynchronously');
 });
@@ -645,12 +757,15 @@ test('affected unit and CLI shards run only for full execution and preserve exac
     'master CI runs the complete shipped kb-create test task');
   assert.ok(devkit.workspace.categories['go-binary'].match.includes('tools/kb-create'));
   assert.equal(devkit.tasks.test.find((task) => task.categories?.includes('go-binary')).command, 'make test',
-    'the complete Go suite remains registered for kb-create on master and nightly');
-  const nightly = load(readFileSync(join(root, '.github/workflows/reusable-nightly-workspace.yml'), 'utf8'));
-  assert.match(nightly.jobs['full-workspace'].steps.find((step) => step.name === 'Run workspace unit tests').run, /run test --no-cache/,
-    'nightly retains the full workspace test task');
+    'the complete Go suite remains registered for kb-create');
+  const nightlyTests = master.jobs.checks.steps.find((step) => step.name === 'Run ${{ matrix.task }} (full nightly scope)');
+  assert.match(nightlyTests.run, /run \$\{\{ matrix\.task \}\} --no-cache/,
+    'nightly retains every package in the full workspace test task');
+  assert.doesNotMatch(nightlyTests.run, /--lane/);
+  assert.ok(devkit.tasks.test.some((task) => task.categories?.includes('internal-tool')),
+    'the unfiltered task includes internal-tool checks');
   const launcherContracts = ciPr.jobs['launcher-v2-contracts'];
-  assert.equal(launcherContracts.if, "needs.e2e-test-plan.outputs.launcher_changed == 'true' || needs.e2e-test-plan.outputs.has_launcher == 'true'");
+  assert.equal(launcherContracts.needs, 'e2e-test-plan');
   assert.equal(launcherContracts.strategy.matrix.include.length, 5,
     'the fast V2 contract shards remain in the PR gate when launcher sources change');
 });
@@ -662,10 +777,14 @@ test('master checks its own snapshot and release candidate keeps strict workspac
   const steps = runs(ci.jobs['devkit-checks']);
   const compare = steps.find((step) => step.run.includes('scripts/ci/devkit-baseline.mjs'));
 
-  assert.equal(compare.if, "github.ref == 'refs/heads/master'");
+  assert.equal(compare.if, "github.ref == 'refs/heads/master' || inputs.run-full == true");
   assert.equal(compare.shell, 'bash');
-  assert.match(compare.run, /devkit-baseline\.mjs "\$report" "\$GITHUB_SHA"/);
-  assert.ok(steps.some((step) => step.if === "github.ref != 'refs/heads/master'" &&
+  assert.match(compare.run, /devkit-baseline\.mjs "\$report" "\$CI_SOURCE_SHA"/);
+  const sourceProof = steps.find((step) => step.name === 'Verify workspace check source SHA');
+  assert.equal(sourceProof.env.EXPECTED_SHA, '${{ env.CI_SOURCE_SHA }}');
+  assert.match(sourceProof.run, /\^\[0-9a-fA-F\]\{40\}\$/);
+  assert.match(sourceProof.run, /git rev-parse HEAD.*EXPECTED_SHA/s);
+  assert.ok(steps.some((step) => step.if === "github.ref != 'refs/heads/master' && inputs.run-full != true" &&
     step.run === './tools/kb-devkit/kb-devkit check'));
   assert.deepEqual(profile.stages['kb-devkit-check'].args, ['check']);
   assert.ok(profile.buildDependentTestStages.candidate.includes('kb-devkit-check'));

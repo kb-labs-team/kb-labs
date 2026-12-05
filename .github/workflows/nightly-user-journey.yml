@@ -30,9 +30,18 @@ jobs:
     permissions:
       contents: read
 
-  full-workspace:
-    name: Full workspace checks
-    uses: ./.github/workflows/reusable-nightly-workspace.yml
+  master-ci:
+    name: Full master CI checks
+    uses: ./.github/workflows/ci.yml
+    with:
+      checkout-ref: ${{ github.sha }}
+      run-full: true
+    permissions:
+      contents: read
+
+  master-smoke:
+    name: Master installed smoke
+    uses: ./.github/workflows/master-smoke.yml
     with:
       checkout-ref: ${{ github.sha }}
     permissions:
@@ -41,7 +50,7 @@ jobs:
   report:
     name: Nightly report and issue sync
     if: always()
-    needs: [installer, platform-e2e, full-workspace]
+    needs: [installer, platform-e2e, master-ci, master-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -62,24 +71,44 @@ jobs:
         with:
           name: installer-case-coverage
           path: .journey/nightly-results
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        id: master-smoke-evidence
+        continue-on-error: true
+        with:
+          name: master-smoke-${{ github.run_id }}
+          path: .journey/nightly-results/master-smoke-evidence
       - name: Collect reusable workflow results
         env:
+          SOURCE_SHA: ${{ github.sha }}
           INSTALLER_RESULT: ${{ needs.installer.result }}
           PLATFORM_RESULT: ${{ needs.platform-e2e.result }}
-          FULL_WORKSPACE_RESULT: ${{ needs.full-workspace.result }}
+          MASTER_CI_RESULT: ${{ needs.master-ci.result }}
+          MASTER_SMOKE_RESULT: ${{ needs.master-smoke.result }}
+          MASTER_SMOKE_EVIDENCE_RESULT: ${{ steps.master-smoke-evidence.outcome }}
         run: |
           mkdir -p .journey/nightly-results
-          INSTALLER_RESULT="$INSTALLER_RESULT" PLATFORM_RESULT="$PLATFORM_RESULT" FULL_WORKSPACE_RESULT="$FULL_WORKSPACE_RESULT" python3 - <<'PY'
+          if ! [[ "$SOURCE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo 'Nightly source SHA must be a full 40-character commit.' >&2
+            exit 1
+          fi
+          printf '%s\n' "$SOURCE_SHA" > .journey/nightly-results/source-sha.txt
+          printf '\n- Tested source SHA: %s\n' "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+          INSTALLER_RESULT="$INSTALLER_RESULT" PLATFORM_RESULT="$PLATFORM_RESULT" MASTER_CI_RESULT="$MASTER_CI_RESULT" MASTER_SMOKE_RESULT="$MASTER_SMOKE_RESULT" python3 - <<'PY'
           import json, os
           from pathlib import Path
           for env_name, filename, name, capability in [
               ('INSTALLER_RESULT', 'installer-job-result.json', 'installer journey jobs', 'installer-journeys'),
               ('PLATFORM_RESULT', 'platform-e2e-result.json', 'full platform E2E', 'platform-e2e'),
-              ('FULL_WORKSPACE_RESULT', 'full-workspace-result.json', 'full workspace checks', 'full-workspace'),
+              ('MASTER_CI_RESULT', 'master-ci-result.json', 'full master CI checks', 'master-ci'),
+              ('MASTER_SMOKE_RESULT', 'master-smoke-result.json', 'master installed smoke', 'master-smoke'),
           ]:
               result = os.environ[env_name]
               status = 'PASS' if result == 'success' else 'FAIL' if result == 'failure' else 'BLOCKED'
-              evidence = {'schema':'kb.service-journey/v1', 'steps':[{'name': name, 'capability':capability, 'mode':'nightly', 'status':status, 'duration_seconds':0.0, 'message':'passed' if status == 'PASS' else f'GitHub job result: {result}'}]}
+              message = 'passed' if status == 'PASS' else 'GitHub job result: ' + result
+              if env_name == 'MASTER_SMOKE_RESULT' and result == 'success' and os.environ['MASTER_SMOKE_EVIDENCE_RESULT'] != 'success':
+                  status = 'BLOCKED'
+                  message = 'smoke job passed but its evidence artifact is unavailable'
+              evidence = {'schema':'kb.service-journey/v1', 'steps':[{'name': name, 'capability':capability, 'mode':'nightly', 'status':status, 'duration_seconds':0.0, 'message':message}]}
               Path('.journey/nightly-results', filename).write_text(json.dumps(evidence) + '\n')
           PY
       - name: Run report and issue-sync unit tests
@@ -89,23 +118,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          previous_run=$(gh run list --workflow nightly-user-journey.yml --status completed --limit 10 --json databaseId --jq '.[0].databaseId // empty')
+          previous_run=$(gh run list --workflow nightly-user-journey.yml --status completed --branch master --limit 10 --json databaseId --jq '.[0].databaseId // empty')
           if [ -n "$previous_run" ]; then
             gh run download "$previous_run" --name "nightly-user-journey-$previous_run" --dir .journey/previous || true
           fi
           find .journey/nightly-results/service-details -type f -name '*.json' -exec cp {} .journey/nightly-results/ \; 2>/dev/null || true
-      - name: Aggregate matrix, compare yesterday, and sync issues
-        env:
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          NIGHTLY_STATUS_ISSUE: '0'
+      - name: Aggregate nightly report
         run: |
           if [ -f .journey/previous/report.json ]; then
             python3 e2e/journey/nightly_report.py --results .journey/nightly-results --previous .journey/previous --case-coverage .journey/nightly-results/case-coverage-local.json --case-coverage .journey/nightly-results/case-coverage-secured.json --json .journey/nightly-results/report.json --summary .journey/nightly-results/report.md || true
           else
             python3 e2e/journey/nightly_report.py --results .journey/nightly-results --case-coverage .journey/nightly-results/case-coverage-local.json --case-coverage .journey/nightly-results/case-coverage-secured.json --json .journey/nightly-results/report.json --summary .journey/nightly-results/report.md || true
           fi
+      - name: Sync nightly issues on production master
+        if: github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NIGHTLY_STATUS_ISSUE: '0'
+        run: |
           python3 - <<'PY'
           import os, sys
           sys.path.insert(0, 'e2e/journey')
@@ -124,14 +156,17 @@ jobs:
         with:
           name: nightly-user-journey-${{ github.run_id }}
           path: .journey/nightly-results/
+          include-hidden-files: true
           retention-days: 90
           if-no-files-found: error
       - name: Fail when required capability checks failed
         if: always()
         env:
           PLATFORM_RESULT: ${{ needs.platform-e2e.result }}
-          FULL_WORKSPACE_RESULT: ${{ needs.full-workspace.result }}
+          MASTER_CI_RESULT: ${{ needs.master-ci.result }}
+          MASTER_SMOKE_RESULT: ${{ needs.master-smoke.result }}
         run: |
           python3 -c "import json,sys; r=json.load(open('.journey/nightly-results/report.json')); print(r['status']); sys.exit(0 if r['status']=='PASS' else 1)"
           test "$PLATFORM_RESULT" = success
-          test "$FULL_WORKSPACE_RESULT" = success
+          test "$MASTER_CI_RESULT" = success
+          test "$MASTER_SMOKE_RESULT" = success
