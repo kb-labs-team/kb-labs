@@ -81,21 +81,21 @@ test('waits only for a compatible active producer and stops at the configured ti
   assert.deepEqual(f.calls.sleeps, [10_000, 10_000, 10_000]);
 });
 
-test('uses a 210-second absolute producer deadline', async () => {
+test('uses a 240-second absolute producer deadline', async () => {
   const activeRun = { id: 21, event: 'pull_request', workflow_id: workflowId, head_sha: headSha,
     head_repository: { full_name: 'kb-labs-team/kb-labs' }, pull_requests: [{ number: 12 }], status: 'in_progress' };
   const f = fixture({ runs: [activeRun], jobs: [{ name: 'Build / Warm TypeScript', status: 'in_progress' }], runStatus: 'in_progress' });
   assert.equal(await f.call(), null);
-  assert.equal(f.calls.now(), 210_000);
-  assert.equal(f.calls.sleeps.reduce((sum, ms) => sum + ms, 0), 210_000);
+  assert.equal(f.calls.now(), 240_000);
+  assert.equal(f.calls.sleeps.reduce((sum, ms) => sum + ms, 0), 240_000);
 });
 
 test('keeps a successful producer through the bounded artifact-indexing window', async () => {
   const activeRun = { id: 21, event: 'pull_request', workflow_id: workflowId, head_sha: headSha,
     head_repository: { full_name: 'kb-labs-team/kb-labs' }, pull_requests: [{ number: 12 }], status: 'in_progress' };
   const f = fixture({ runs: [activeRun], jobs: [{ name: 'Build / Warm TypeScript', status: 'in_progress' }], runStatus: 'in_progress' });
-  const producerFinishesAt = 210_000;
-  const artifactIndexedAt = 225_000;
+  const producerFinishesAt = 225_000;
+  const artifactIndexedAt = 240_000;
   f.api.listArtifacts = async () => f.calls.now() >= artifactIndexedAt ? [artifact()] : [];
   f.api.getRun = async id => id === currentRunId ? { id, workflow_id: workflowId } : {
     ...f.run, status: f.calls.now() >= producerFinishesAt ? 'completed' : 'in_progress', conclusion: 'success',
@@ -106,6 +106,24 @@ test('keeps a successful producer through the bounded artifact-indexing window',
 
   assert.deepEqual(await f.call(), { runId: 21, name: 'warm-key', headSha });
   assert.equal(f.calls.now(), artifactIndexedAt);
+});
+
+test('caps the combined producer wait and indexing grace at 260 seconds', async () => {
+  const activeRun = { id: 21, event: 'pull_request', workflow_id: workflowId, head_sha: headSha,
+    head_repository: { full_name: 'kb-labs-team/kb-labs' }, pull_requests: [{ number: 12 }], status: 'in_progress' };
+  const f = fixture({ runs: [activeRun], jobs: [{ name: 'Build / Warm TypeScript', status: 'in_progress' }], runStatus: 'in_progress' });
+  const producerFinishesAt = 235_000;
+  const artifactIndexedTooLateAt = 261_000;
+  f.api.listArtifacts = async () => f.calls.now() >= artifactIndexedTooLateAt ? [artifact()] : [];
+  f.api.getRun = async id => id === currentRunId ? { id, workflow_id: workflowId } : {
+    ...f.run, status: f.calls.now() >= producerFinishesAt ? 'completed' : 'in_progress', conclusion: 'success',
+  };
+  f.api.getJobs = async () => [{ name: 'Build / Warm TypeScript',
+    status: f.calls.now() >= producerFinishesAt ? 'completed' : 'in_progress',
+    conclusion: f.calls.now() >= producerFinishesAt ? 'success' : null }];
+
+  assert.equal(await f.call(), null);
+  assert.equal(f.calls.now(), 260_000);
 });
 
 test('allows an active PR workflow to publish its successful warm job artifact', async () => {
@@ -123,8 +141,8 @@ test('abandons an unindexed artifact after the 20-second success grace', async (
   const activeRun = { id: 21, event: 'pull_request', workflow_id: workflowId, head_sha: headSha,
     head_repository: { full_name: 'kb-labs-team/kb-labs' }, pull_requests: [{ number: 12 }], status: 'in_progress' };
   const f = fixture({ runs: [activeRun], jobs: [{ name: 'Build / Warm TypeScript', status: 'in_progress' }], runStatus: 'in_progress' });
-  const producerFinishesAt = 210_000;
-  const artifactIndexedTooLateAt = 231_000;
+  const producerFinishesAt = 225_000;
+  const artifactIndexedTooLateAt = 246_000;
   f.api.listArtifacts = async () => f.calls.now() >= artifactIndexedTooLateAt ? [artifact()] : [];
   f.api.getRun = async id => id === currentRunId ? { id, workflow_id: workflowId } : {
     ...f.run, status: f.calls.now() >= producerFinishesAt ? 'completed' : 'in_progress', conclusion: 'success',
@@ -134,7 +152,7 @@ test('abandons an unindexed artifact after the 20-second success grace', async (
     conclusion: f.calls.now() >= producerFinishesAt ? 'success' : null }];
 
   assert.equal(await f.call(), null);
-  assert.equal(f.calls.now(), 230_000);
+  assert.equal(f.calls.now(), 245_000);
 });
 
 test('cancelled producers fall back immediately without artifact-index waiting', async () => {

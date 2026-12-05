@@ -113,7 +113,7 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   }
   const warmLookup = ciPr.jobs.build.steps.find(step => step.name === 'Find a completed same-repository PR build artifact');
   assert.match(warmLookup.if, /merge_group/);
-  assert.equal(warmLookup['timeout-minutes'], 5);
+  assert.equal(warmLookup['timeout-minutes'], 6);
   assert.equal(warmLookup['continue-on-error'], true, 'lookup timeout must continue to the required cold build');
   assert.match(warmLookup.with.script, /findWarmBuildCandidate/);
   assert.match(warmLookup.with.script, /github\.rest\.actions\.listArtifactsForRepo/);
@@ -126,7 +126,7 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   assert.match(warmLookupModule, /commit\?\.parents\?\.\[0\]\?\.sha === expected\.base/);
   assert.match(warmLookupModule, /commit\?\.parents\?\.\[1\]\?\.sha === run\.head_sha/);
   assert.match(warmLookupModule, /if \(compatibleRunIds\.size === 0 && artifactPendingUntil\.size === 0\) return null/);
-  assert.match(warmLookupModule, /DEFAULT_WAIT_MS = 210_000/);
+  assert.match(warmLookupModule, /DEFAULT_WAIT_MS = 240_000/);
   assert.match(warmLookupModule, /ARTIFACT_INDEX_GRACE_MS = 20_000/);
   assert.match(warmLookupModule, /Build \/ Warm TypeScript/);
   const sourceProof = ciPr.jobs.build.steps.find(step => step.name === 'Verify warm artifact producer commit');
