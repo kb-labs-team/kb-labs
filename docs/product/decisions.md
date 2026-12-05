@@ -2,6 +2,10 @@
 
 ## 2026-12-05
 
+### Workflow captures the agent patch before QA runs
+
+Native workflow agent-to-QA runs export a binary-safe patch from the owned task worktree immediately after agent success and before QA. The artifact records its base commit, changed paths, size, and SHA-256; QA failures and timeouts preserve that artifact and the worktree for diagnosis. Export is restricted to the owning project, run, and workspace, excludes ignored content, and fails closed for unverifiable ownership or unsupported nested repositories. Case: S-329.
+
 ### Master push runs the fast lane; nightly owns repeated full workspace verification
 
 Master pushes that match `ci.yml` path filters keep dependency hygiene; documentation-only paths ignored by the workflow do not start a run. The full master CI workflow,
