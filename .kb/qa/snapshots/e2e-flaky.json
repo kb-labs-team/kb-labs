@@ -125253,5 +125253,5728 @@
         }
       }
     ]
+  },
+  {
+    "id": "b7a3142f-5d59-4f79-978b-4d92517b43eb",
+    "timestamp": "2026-12-05T00:30:56.115Z",
+    "durationMs": 0,
+    "git": {
+      "commit": "2ca16d6",
+      "branch": "HEAD",
+      "message": "perf(ci): accelerate affected verification and merge queue (#812)"
+    },
+    "kind": "e2e-flaky",
+    "cases": [
+      {
+        "suite": "gateway",
+        "spec": "../gateway/scenarios/pressure/cases/pressure-control.spec.ts",
+        "testId": "GW-PC-01",
+        "title": "per-service limit returns 429 once the RPS budget is exhausted",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 407
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430334138-pressure",
+          "path": "report/diagnostics/pressure",
+          "summaryPath": "report/diagnostics/pressure/summary.json",
+          "manifestPath": "report/diagnostics/pressure/manifest.json"
+        }
+      },
+      {
+        "suite": "gateway",
+        "spec": "../gateway/scenarios/pressure/cases/pressure-control.spec.ts",
+        "testId": "GW-PC-02",
+        "title": "RPS window recovers within ~1 second",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1694
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430334138-pressure",
+          "path": "report/diagnostics/pressure",
+          "summaryPath": "report/diagnostics/pressure/summary.json",
+          "manifestPath": "report/diagnostics/pressure/manifest.json"
+        }
+      },
+      {
+        "suite": "gateway",
+        "spec": "../gateway/scenarios/pressure/cases/pressure-control.spec.ts",
+        "testId": "GW-PC-03",
+        "title": "per-route override applies before per-service",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 34
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430334138-pressure",
+          "path": "report/diagnostics/pressure",
+          "summaryPath": "report/diagnostics/pressure/summary.json",
+          "manifestPath": "report/diagnostics/pressure/manifest.json"
+        }
+      },
+      {
+        "suite": "gateway",
+        "spec": "../gateway/scenarios/pressure/cases/pressure-control.spec.ts",
+        "testId": "GW-PC-04",
+        "title": "per-tenant limit isolates namespaces",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 2220
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430334138-pressure",
+          "path": "report/diagnostics/pressure",
+          "summaryPath": "report/diagnostics/pressure/summary.json",
+          "manifestPath": "report/diagnostics/pressure/manifest.json"
+        }
+      },
+      {
+        "suite": "gateway",
+        "spec": "../gateway/scenarios/pressure/cases/pressure-control.spec.ts",
+        "testId": "GW-PC-05",
+        "title": "Retry-After header reflects actual wait window",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 2272
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430334138-pressure",
+          "path": "report/diagnostics/pressure",
+          "summaryPath": "report/diagnostics/pressure/summary.json",
+          "manifestPath": "report/diagnostics/pressure/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/adapter-seam.spec.mjs",
+        "testId": " > default/cases/adapter-seam.spec.mjs > VibeProxy install, projected config, and host adapter loading @S-292.1 @S-293.1 @S-293.2 @S-293.3",
+        "title": "VibeProxy install, projected config, and host adapter loading @S-292.1 @S-293.1 @S-293.2 @S-293.3",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1061
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/errors.spec.ts",
+        "testId": "ME-01",
+        "title": "POST /packages/install with empty specs array returns 4xx",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 25
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/errors.spec.ts",
+        "testId": "ME-02",
+        "title": "POST /packages/install without specs field returns 400",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 11
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/errors.spec.ts",
+        "testId": "ME-03",
+        "title": "POST /packages/install error response is JSON with message or error info",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 27
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/errors.spec.ts",
+        "testId": "ME-04",
+        "title": "POST /packages/disable for non-installed package returns 4xx",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 9
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/errors.spec.ts",
+        "testId": "ME-05",
+        "title": "POST /packages/enable for non-installed package returns 4xx",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 8
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/errors.spec.ts",
+        "testId": "ME-06",
+        "title": "POST /packages/uninstall for non-installed package responds gracefully",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 13
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/errors.spec.ts",
+        "testId": "ME-07",
+        "title": "POST /packages/update for non-installed package responds gracefully",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 9
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/lifecycle.spec.ts",
+        "testId": "ML-01",
+        "title": "install package → appears in GET /packages",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 899
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/lifecycle.spec.ts",
+        "testId": "ML-02",
+        "title": "disable package → disabled flag set in listing",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 30
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/lifecycle.spec.ts",
+        "testId": "ML-03",
+        "title": "enable package → enabled flag restored in listing",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 30
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/lifecycle.spec.ts",
+        "testId": "ML-04",
+        "title": "update to the installed version is refused with a typed diagnostic",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 42
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/lifecycle.spec.ts",
+        "testId": "ML-05",
+        "title": "uninstall package → gone from GET /packages",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 532
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/link.spec.ts",
+        "testId": "MLK-01",
+        "title": "POST /packages/link without required path field returns 400",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 8
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/link.spec.ts",
+        "testId": "MLK-02",
+        "title": "POST /packages/unlink without required packageId returns 400",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 7
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/link.spec.ts",
+        "testId": "MLK-03",
+        "title": "POST /packages/link with non-existent path returns 4xx",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 7
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/link.spec.ts",
+        "testId": "MLK-04",
+        "title": "POST /packages/unlink for non-linked package returns 4xx",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 6
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/link.spec.ts",
+        "testId": "MLK-05",
+        "title": "POST /packages/link returns JSON response",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 5
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/packages.spec.ts",
+        "testId": "MKT-01",
+        "title": "marketplace lists installed packages",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 6
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/packages.spec.ts",
+        "testId": "MKT-02",
+        "title": "marketplace diagnostics — lock file OK, no errors",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 14
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/packages.spec.ts",
+        "testId": "MKT-03",
+        "title": "install a test package and verify it appears in listing",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 19
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/packages.spec.ts",
+        "testId": "MKT-04",
+        "title": "install entity from remote registry",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/packages.spec.ts",
+        "testId": "MKT-05",
+        "title": "disable package → commands disappear from CLI",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/registry-install.spec.ts",
+        "testId": "MI-01",
+        "title": "install a newly published public Registry package",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1074
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/registry-install.spec.ts",
+        "testId": "MI-02",
+        "title": "deny a separate consumer access to a private Registry package",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 587
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/registry-install.spec.ts",
+        "testId": "MI-03",
+        "title": "a different consumer installs a private package with its share token",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1074
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/registry-install.spec.ts",
+        "testId": " > default/cases/registry-install.spec.ts > MI-04 @S-268.24: reject unsupported kb: prefix before source resolution",
+        "title": "MI-04 @S-268.24: reject unsupported kb: prefix before source resolution",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 16
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/sync.spec.ts",
+        "testId": "MS-01",
+        "title": "POST /workspace/sync — returns structured response",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 11
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/sync.spec.ts",
+        "testId": "MS-02",
+        "title": "POST /workspace/sync — idempotent (second call ≤ first)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 11
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace",
+        "spec": "../marketplace/scenarios/default/cases/sync.spec.ts",
+        "testId": "MS-03",
+        "title": "sync with autoEnable=true — packages appear in listing",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 9
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430365922-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-A01",
+        "title": "GET /api/v1/packages returns array without auth",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 41
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-A02",
+        "title": "GET /api/v1/my/packages returns 401 without auth",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 178
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-A03",
+        "title": "POST /api/v1/packages/publish returns 401 without auth",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 76
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-A04",
+        "title": "POST /publish returns 400 when X-Author-Handle missing",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 332
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/health.spec.ts",
+        "testId": "RG-H01",
+        "title": "/health returns 200 with status ok",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 661
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/health.spec.ts",
+        "testId": "RG-H02",
+        "title": "/ready returns 200 with ready true",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 658
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-P01",
+        "title": "publish public package → appears in public listing",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 662
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/health.spec.ts",
+        "testId": "RG-H03",
+        "title": "/metrics returns Prometheus text format",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 699
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-P02",
+        "title": "publish private package → NOT in public listing",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 708
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/health.spec.ts",
+        "testId": "RG-H04",
+        "title": "/docs is available in non-production mode",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 651
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-P03",
+        "title": "publish same version twice → 409 Conflict",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 642
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-P04",
+        "title": "download published tarball → binary content",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 718
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/share.spec.ts",
+        "testId": "RG-S01",
+        "title": "POST share/allowlist → 204 adds namespace to allowlist",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 725
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/share.spec.ts",
+        "testId": "RG-S02",
+        "title": "POST share/allowlist without auth → 401",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 763
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-P05",
+        "title": "yank version → tarball download returns 403",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 778
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-P06",
+        "title": "yank without auth → 401",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 663
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/share.spec.ts",
+        "testId": "RG-S03",
+        "title": "POST share/token → 201 with token string",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 665
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/share.spec.ts",
+        "testId": "RG-S04",
+        "title": "POST share/token without auth → 401",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 597
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-P07",
+        "title": "deprecate package → removed from public listing",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 626
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-P08",
+        "title": "GET /my/packages includes own private packages",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 666
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/share.spec.ts",
+        "testId": "RG-S05",
+        "title": "download private tarball with X-Share-Token header → 200",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 680
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/share.spec.ts",
+        "testId": "RG-S06",
+        "title": "download private tarball with ?token= query param → 200",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 709
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-P10",
+        "title": "PATCH /meta → updates description without new tarball",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1026
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/share.spec.ts",
+        "testId": "RG-S07",
+        "title": "download private tarball with invalid token → 404",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 315
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-P11",
+        "title": "PATCH /meta without auth → 401",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 683
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/share.spec.ts",
+        "testId": "RG-S08",
+        "title": "GET package metadata with valid share token → 200",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 669
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-P09",
+        "title": "stats.installs increments after tarball download",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 894
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/share.spec.ts",
+        "testId": "RG-S09",
+        "title": "namespaceId added to allowlist can download private tarball",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1351
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-Q01",
+        "title": "GET /packages?q= matches by package name",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 463
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-Q02",
+        "title": "GET /packages?q= matches by keyword",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 815
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-Q03",
+        "title": "GET /packages?q= does not return private packages",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 466
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-Q04",
+        "title": "GET /packages?q= with no matches returns empty array",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 8
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/registry.spec.ts",
+        "testId": "RG-Q05",
+        "title": "GET /packages without q returns full public listing",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 105
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "marketplace-registry",
+        "spec": "../marketplace-registry/scenarios/default/cases/version-visibility.spec.ts",
+        "testId": "RG-V01",
+        "title": "version visibility survives publish, resolve and sharing",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1536
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430395388-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/auth.spec.ts",
+        "testId": "A-01",
+        "title": "no token → 401",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 32
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/auth.spec.ts",
+        "testId": "A-02",
+        "title": "invalid token → 401",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 8
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/observability.spec.ts",
+        "testId": "O-01",
+        "title": "/health returns a valid observability contract payload",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1173
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/auth.spec.ts",
+        "testId": "A-03",
+        "title": "valid token → non-empty catalog",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1120
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/observability.spec.ts",
+        "testId": "O-02",
+        "title": "/health checks include registry and execution entries",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 19
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/observability.spec.ts",
+        "testId": "O-03",
+        "title": "/observability/describe returns service identity and capabilities",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 268
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/observability.spec.ts",
+        "testId": "O-04",
+        "title": "/observability/health returns a full snapshot with checks",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 14
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/tools-call.spec.ts",
+        "testId": "M-10",
+        "title": "calling a known tool returns text content",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 336
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/observability.spec.ts",
+        "testId": "O-05",
+        "title": "/metrics returns Prometheus text format with required families",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 18
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/tools-call.spec.ts",
+        "testId": "M-11",
+        "title": "calling an unknown tool reports isError",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 574
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/tools-list.spec.ts",
+        "testId": "M-01",
+        "title": "anonymous tools/list returns 401",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 10
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/observability.spec.ts",
+        "testId": "O-06",
+        "title": "/metrics reflects mcp.tools.list operations after tool listing",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 596
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/tools-list.spec.ts",
+        "testId": "M-02",
+        "title": "authenticated tools/list returns a non-empty catalog",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 288
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/tools-list.spec.ts",
+        "testId": "M-03",
+        "title": "every tool has name, description and an object input schema",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 312
+          }
+        ]
+      },
+      {
+        "suite": "mcp",
+        "spec": "../mcp/specs/http/tools-list.spec.ts",
+        "testId": "M-04",
+        "title": "tool names are pluginId-namespaced (collision-safe)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 296
+          }
+        ]
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/plugins.spec.ts",
+        "testId": "PL-01",
+        "title": "plugin registry is populated after startup",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 2056
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/config.spec.ts",
+        "testId": "CFG-01",
+        "title": "platform config endpoint responds",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 2059
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/plugins.spec.ts",
+        "testId": "PL-02",
+        "title": "plugin registry health — no validation errors",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 672
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/config.spec.ts",
+        "testId": "CFG-02",
+        "title": "platform config has adapters section (no empty config)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 671
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/config.spec.ts",
+        "testId": "CFG-03",
+        "title": "LLM adapter is configured (not placeholder)",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/config.spec.ts",
+        "testId": "CFG-04",
+        "title": "storage adapter is configured",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/plugins.spec.ts",
+        "testId": "PL-03",
+        "title": "studio plugin registry loaded (MF pages)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 635
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/plugins.spec.ts",
+        "testId": "PL-04",
+        "title": "commit plugin is registered and has expected commands",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/roots.spec.ts",
+        "testId": "ROOT-01",
+        "title": "platform config endpoint is reachable and schema is valid",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 600
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/plugins.spec.ts",
+        "testId": "PL-05",
+        "title": "scaffold plugin is registered and has expected templates",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/roots.spec.ts",
+        "testId": "ROOT-03",
+        "title": "project-local plugin overrides the platform Marketplace copy",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 2583
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/roots.spec.ts",
+        "testId": "ROOT-04",
+        "title": "start with custom projectRoot env var → config reflects that root",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/roots.spec.ts",
+        "testId": "ROOT-05",
+        "title": "workflow daemon discovers .kb/workflows from projectRoot not platformRoot",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "platform",
+        "spec": "../platform/scenarios/default/cases/roots.spec.ts",
+        "testId": "ROOT-06",
+        "title": "marketplace lock file is read from projectRoot/.kb/marketplace.lock",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430391515-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/adapters.spec.ts",
+        "testId": "A-01",
+        "title": "LLM adapter registered in REST API",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 2275
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/commit.spec.ts",
+        "testId": "CM-01",
+        "title": "commit plugin registered in platform",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 2333
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/adapters.spec.ts",
+        "testId": "A-02",
+        "title": "storage analytics route is retired",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 702
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/commit.spec.ts",
+        "testId": "CM-02",
+        "title": "commit plugin manifest has commit command",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 659
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/adapters.spec.ts",
+        "testId": "A-03",
+        "title": "LLM adapter responds to a real completion request",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/discovery.spec.ts",
+        "testId": "P-01",
+        "title": "platform plugin registry contains expected plugins after boot",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 905
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/discovery.spec.ts",
+        "testId": "P-02",
+        "title": "rest-api /api/v1/routes lists registered routes",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 371
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/discovery.spec.ts",
+        "testId": "P-03",
+        "title": "unknown gateway API route returns 404 without auth",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 9
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/discovery.spec.ts",
+        "testId": " > default/cases/discovery.spec.ts > P-03b: unknown gateway API route returns 404 with valid auth",
+        "title": "P-03b: unknown gateway API route returns 404 with valid auth",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 387
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/quality.spec.ts",
+        "testId": "QL-01",
+        "title": "GET /health returns score and grade",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 2066
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/discovery.spec.ts",
+        "testId": "P-04",
+        "title": "plugin commands appear in registered routes",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 362
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/quality.spec.ts",
+        "testId": "QL-02",
+        "title": "GET /stats returns package count and LOC",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 683
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/discovery.spec.ts",
+        "testId": "P-05",
+        "title": "plugin manifest loads without errors",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 664
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/review.spec.ts",
+        "testId": "RV-01",
+        "title": "review plugin is registered in platform",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 667
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/review.spec.ts",
+        "testId": "RV-02",
+        "title": "review heuristic command registered",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 417
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/quality.spec.ts",
+        "testId": "QL-03",
+        "title": "GET /dependencies returns duplicate/unused/missing arrays with totalIssues",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1140
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/review.spec.ts",
+        "testId": "RV-03",
+        "title": "review plugin manifest loads correctly",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 654
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/quality.spec.ts",
+        "testId": "QL-04",
+        "title": "GET /build-order returns sorted list and layer info",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 634
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/quality.spec.ts",
+        "testId": "QL-05",
+        "title": "GET /cycles returns cycles array with count and hasCircular",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 375
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/quality.spec.ts",
+        "testId": "QL-06",
+        "title": "GET /layers returns violations with totalViolations",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 345
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "plugins",
+        "spec": "../plugins/scenarios/default/cases/quality.spec.ts",
+        "testId": "QL-07",
+        "title": "GET /coupling returns packages with instability metrics",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 347
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430335571-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/peer-deps.spec.ts",
+        "testId": "PD-01",
+        "title": "gateway health reports consistent version",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 44
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/health.spec.ts",
+        "testId": "S-01",
+        "title": "gateway is healthy",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 47
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/peer-deps.spec.ts",
+        "testId": "PD-02",
+        "title": "gateway and rest-api report consistent platform version",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1528
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/health.spec.ts",
+        "testId": "S-02",
+        "title": "rest-api is healthy",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1509
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/health.spec.ts",
+        "testId": "S-04",
+        "title": "workflow is healthy",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 35
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/rest-api.spec.ts",
+        "testId": "RA-06",
+        "title": "GET /analytics/stats returns stats or 501 with error code",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 68
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/health.spec.ts",
+        "testId": "S-05",
+        "title": "state-daemon is healthy",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 34
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/state.spec.ts",
+        "testId": "SD-01",
+        "title": "PUT then GET returns stored value",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 19
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/rest-api.spec.ts",
+        "testId": "RA-08",
+        "title": "GET /adapters/llm/usage returns usage stats or 501",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 49
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/state.spec.ts",
+        "testId": "SD-02",
+        "title": "DELETE removes the key (GET returns 404 after)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 23
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/rest-api.spec.ts",
+        "testId": "RA-09",
+        "title": "GET /adapters/embeddings/usage returns stats or 501",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 45
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/state.spec.ts",
+        "testId": "SD-03",
+        "title": "GET on missing key returns 404",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 16
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/state.spec.ts",
+        "testId": "SD-04",
+        "title": "stored value can be overwritten",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 21
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/rest-api.spec.ts",
+        "testId": "RA-10",
+        "title": "retired storage analytics endpoint is not registered",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 33
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/rest-api.spec.ts",
+        "testId": "RA-11",
+        "title": "retired cache analytics endpoint is not registered",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 19
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/rest-api.spec.ts",
+        "testId": "RA-12",
+        "title": "retired vector-store analytics endpoint is not registered",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 18
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/state.spec.ts",
+        "testId": "SD-05",
+        "title": "TTL expires entry (1s TTL, checked after 1.5s)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1527
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/state.spec.ts",
+        "testId": "SD-06",
+        "title": "stats reflect stored entries",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 13
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "services",
+        "spec": "../services/scenarios/default/cases/state.spec.ts",
+        "testId": "SD-07",
+        "title": "clear with pattern removes matching keys",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 33
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430350925-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/admin-users.spec.ts",
+        "testId": " > default/cases/admin-users.spec.ts > tenant admin manages users, roles, and invites @S-106.1 @S-106.2 @S-106.3 @S-106.4 @S-106.5 @S-106.6 @S-107.1 @S-107.2 @S-107.3 @S-107.4",
+        "title": "tenant admin manages users, roles, and invites @S-106.1 @S-106.2 @S-106.3 @S-106.4 @S-106.5 @S-106.6 @S-107.1 @S-107.2 @S-107.3 @S-107.4",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/app.spec.ts",
+        "testId": "SA-01",
+        "title": "gateway / — returns HTML with <html> tag",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 29
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/app.spec.ts",
+        "testId": "SA-02",
+        "title": "MF manifest — valid JSON with remotes map",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 14
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/analytics.spec.ts",
+        "testId": " > default/cases/analytics.spec.ts > Analytics stats unsupported shows catalog guidance @S-121.8",
+        "title": "Analytics stats unsupported shows catalog guidance @S-121.8",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 55
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/app.spec.ts",
+        "testId": "SA-03",
+        "title": "built-in workflow runs page loads",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1406
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/analytics.spec.ts",
+        "testId": " > default/cases/analytics.spec.ts > Analytics overview excludes raw adapter telemetry and retired pages stay absent @S-121.1 @S-121.7",
+        "title": "Analytics overview excludes raw adapter telemetry and retired pages stay absent @S-121.1 @S-121.7",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 2275
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/auth.spec.ts",
+        "testId": " > default/cases/auth.spec.ts > configured identity providers are discoverable @S-109.1",
+        "title": "configured identity providers are discoverable @S-109.1",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/auth.spec.ts",
+        "testId": " > default/cases/auth.spec.ts > configured identity provider starts a stateful redirect @S-109.2",
+        "title": "configured identity provider starts a stateful redirect @S-109.2",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/auth.spec.ts",
+        "testId": " > default/cases/auth.spec.ts > corp authenticates an existing tenant user @S-109.3",
+        "title": "corp authenticates an existing tenant user @S-109.3",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/auth.spec.ts",
+        "testId": " > default/cases/auth.spec.ts > callback without a matching state does not authenticate @S-109.4",
+        "title": "callback without a matching state does not authenticate @S-109.4",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > registered project exposes its Commit plugin",
+        "title": "registered project exposes its Commit plugin",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 47
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > local Studio opens Dashboard @S-020.1 @S-125.1",
+        "title": "local Studio opens Dashboard @S-020.1 @S-125.1",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 51
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > secured anonymous browser receives 401 and login form @S-020.2",
+        "title": "secured anonymous browser receives 401 and login form @S-020.2",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 58
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > secured login has no human signup and registration stays machine-authenticated @S-104.6",
+        "title": "secured login has no human signup and registration stays machine-authenticated @S-104.6",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 56
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > secured admin login opens Dashboard @S-020.3 @S-125.3",
+        "title": "secured admin login opens Dashboard @S-020.3 @S-125.3",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 41
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > incorrect secured password keeps login visible @S-020.4",
+        "title": "incorrect secured password keeps login visible @S-020.4",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 34
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > secured refresh restores the dashboard session @S-020.5",
+        "title": "secured refresh restores the dashboard session @S-020.5",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 40
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > Studio navigation opens first-tier pages @S-020.6 @S-125.2",
+        "title": "Studio navigation opens first-tier pages @S-020.6 @S-125.2",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 31
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > fresh-host analytics uses durable default history @S-121.6",
+        "title": "fresh-host analytics uses durable default history @S-121.6",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 59
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/app.spec.ts",
+        "testId": "SA-04",
+        "title": "the project REST health endpoint responds",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1536
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/app.spec.ts",
+        "testId": "SA-05",
+        "title": "static assets have caching headers",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 10
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > secured logout returns to login @S-020.7",
+        "title": "secured logout returns to login @S-020.7",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 41
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > member lacks user administration navigation @S-108.1",
+        "title": "member lacks user administration navigation @S-108.1",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > member cannot open user or invite administration @S-108.2",
+        "title": "member cannot open user or invite administration @S-108.2",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > member retains project access @S-108.3",
+        "title": "member retains project access @S-108.3",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/marketplace.spec.ts",
+        "testId": " > default/cases/marketplace.spec.ts > find Commit in the Studio Marketplace @S-182.1",
+        "title": "find Commit in the Studio Marketplace @S-182.1",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 39
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > local selected project keeps dashboard platform scoped @S-120.2",
+        "title": "local selected project keeps dashboard platform scoped @S-120.2",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 42
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/marketplace.spec.ts",
+        "testId": " > default/cases/marketplace.spec.ts > inspect Commit details before installation @S-182.2",
+        "title": "inspect Commit details before installation @S-182.2",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 42
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > secured selected project keeps dashboard platform scoped @S-120.4",
+        "title": "secured selected project keeps dashboard platform scoped @S-120.4",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 42
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/marketplace.spec.ts",
+        "testId": " > default/cases/marketplace.spec.ts > install Commit into project A from its Marketplace detail @S-182.3",
+        "title": "install Commit into project A from its Marketplace detail @S-182.3",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 51
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > dashboard explains degraded and not-ready gateway states @S-120.5",
+        "title": "dashboard explains degraded and not-ready gateway states @S-120.5",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 52
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/marketplace.spec.ts",
+        "testId": " > default/cases/marketplace.spec.ts > keep project B unchanged after selecting it @S-182.4",
+        "title": "keep project B unchanged after selecting it @S-182.4",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 42
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > notifications show empty and error log states @S-120.6",
+        "title": "notifications show empty and error log states @S-120.6",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 41
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/marketplace.spec.ts",
+        "testId": " > default/cases/marketplace.spec.ts > show actionable error when installing an unknown package @S-182.5",
+        "title": "show actionable error when installing an unknown package @S-182.5",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 72
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3",
+        "title": "project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 35
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-loading.spec.ts",
+        "testId": "ST-01",
+        "title": "gateway serves studio app",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 7
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-loading.spec.ts",
+        "testId": "ST-02",
+        "title": "gateway serves MF manifest JSON",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 6
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > greet run form identifies required name @S-022.1",
+        "title": "greet run form identifies required name @S-022.1",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 40
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > greet run submits Ada and opens a run @S-022.2",
+        "title": "greet run submits Ada and opens a run @S-022.2",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 30
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > greet details show Ada input and successful output @S-022.3",
+        "title": "greet details show Ada input and successful output @S-022.3",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 40
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > greet keeps form open and creates no run with empty name @S-022.4",
+        "title": "greet keeps form open and creates no run with empty name @S-022.4",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 30
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > Studio schedules @S-055.1 shows user and read-only plugin crons",
+        "title": "Studio schedules @S-055.1 shows user and read-only plugin crons",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 33
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > Studio schedules @S-055.2 toggles a project cron",
+        "title": "Studio schedules @S-055.2 toggles a project cron",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 36
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > Studio schedules @S-055.3 reflects a CLI disable",
+        "title": "Studio schedules @S-055.3 reflects a CLI disable",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 36
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/fresh-host.spec.ts",
+        "testId": " > default/cases/fresh-host.spec.ts > Studio schedules @S-055.4 isolates schedules by project",
+        "title": "Studio schedules @S-055.4 isolates schedules by project",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 32
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-proxy.spec.ts",
+        "testId": "MF-01",
+        "title": "MF manifest is served with correct Content-Type",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 9
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-loading.spec.ts",
+        "testId": "ST-03",
+        "title": "all MF chunks load without 404",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 337
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-proxy.spec.ts",
+        "testId": "MF-02",
+        "title": "remoteEntry.js served as JavaScript (not HTML/text)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 286
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-proxy.spec.ts",
+        "testId": "MF-03",
+        "title": "the same-origin Studio manifest does not grant cross-origin access",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 5
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-proxy.spec.ts",
+        "testId": "MF-04",
+        "title": "JS chunks return 200 not redirect (proxy rewrite must not double-prefix)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 4
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-proxy.spec.ts",
+        "testId": "MF-05",
+        "title": "unknown studio asset returns 404 not 500",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 5
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-proxy.spec.ts",
+        "testId": "MF-06",
+        "title": "all remote entry URLs in the Studio registry resolve to 200",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 283
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-loading.spec.ts",
+        "testId": "ST-04",
+        "title": "studio app renders without JS console errors",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 871
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-widgets.spec.ts",
+        "testId": "MW-01",
+        "title": "the installed Studio registry returns plugins",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 280
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-proxy.spec.ts",
+        "testId": "MF-07",
+        "title": "studio app boots in browser without JS errors",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 596
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/realtime.spec.ts",
+        "testId": "RT-01",
+        "title": "WebSocket upgrade succeeds through gateway (/hosts/connect)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 229
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-widgets.spec.ts",
+        "testId": "MW-02",
+        "title": "every remoteEntryUrl resolves to application/javascript (not HTML)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 284
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/realtime.spec.ts",
+        "testId": "RT-02",
+        "title": "SSE endpoint streams events (not buffered by proxy)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 594
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/realtime.spec.ts",
+        "testId": "RT-03",
+        "title": "gateway accepts the host WebSocket upgrade before enforcing machine auth",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 680
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/realtime.spec.ts",
+        "testId": "RT-04",
+        "title": "workflow status updates delivered over WS in real-time",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/realtime.spec.ts",
+        "testId": "RT-05",
+        "title": "SSE reconnects after gateway restart within 5s",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 0
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-widgets.spec.ts",
+        "testId": "MW-03",
+        "title": "built-in workflow runs page loads",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1329
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/studio-first-tier.spec.ts",
+        "testId": " > default/cases/studio-first-tier.spec.ts > dashboard opens on a fresh host with an empty project registry @S-120.1",
+        "title": "dashboard opens on a fresh host with an empty project registry @S-120.1",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 44
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/studio-first-tier.spec.ts",
+        "testId": " > default/cases/studio-first-tier.spec.ts > dashboard frame and Gateway health response @S-120.8 @S-020.6",
+        "title": "dashboard frame and Gateway health response @S-120.8 @S-020.6",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 31
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/studio-first-tier.spec.ts",
+        "testId": " > default/cases/studio-first-tier.spec.ts > Marketplace distinguishes an unavailable catalog from an empty one @S-120.9",
+        "title": "Marketplace distinguishes an unavailable catalog from an empty one @S-120.9",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 35
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/studio-first-tier.spec.ts",
+        "testId": " > default/cases/studio-first-tier.spec.ts > inspect, register, and safely unregister a project @S-046.4 @S-124.7",
+        "title": "inspect, register, and safely unregister a project @S-046.4 @S-124.7",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 39
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/studio-first-tier.spec.ts",
+        "testId": " > default/cases/studio-first-tier.spec.ts > unregister an initialized project without deleting files or runtime state @S-046.5 @S-046.6",
+        "title": "unregister an initialized project without deleting files or runtime state @S-046.5 @S-046.6",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 34
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/studio-first-tier.spec.ts",
+        "testId": " > default/cases/studio-first-tier.spec.ts > S-121.1: analytics overview summarizes events and adapter usage",
+        "title": "S-121.1: analytics overview summarizes events and adapter usage",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 30
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/studio-first-tier.spec.ts",
+        "testId": " > default/cases/studio-first-tier.spec.ts > unavailable analytics service names its source and recovery command @S-125.5",
+        "title": "unavailable analytics service names its source and recovery command @S-125.5",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 31
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/studio-first-tier.spec.ts",
+        "testId": " > default/cases/studio-first-tier.spec.ts > unavailable gateway keeps Dashboard visible with recovery commands @S-120.7 @S-125.4",
+        "title": "unavailable gateway keeps Dashboard visible with recovery commands @S-120.7 @S-125.4",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 30
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-widgets.spec.ts",
+        "testId": "MW-05",
+        "title": "remoteEntry.js has short Cache-Control (must-revalidate)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 316
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/studio-first-tier.spec.ts",
+        "testId": " > default/cases/studio-first-tier.spec.ts > S-122.2 and S-122.3: failed workflow detail carries its project and run to Logs",
+        "title": "S-122.2 and S-122.3: failed workflow detail carries its project and run to Logs",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 33
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/studio-first-tier.spec.ts",
+        "testId": " > default/cases/studio-first-tier.spec.ts > S-122.5: unavailable observability logs name the source and doctor command",
+        "title": "S-122.5: unavailable observability logs name the source and doctor command",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 35
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/studio-first-tier.spec.ts",
+        "testId": " > default/cases/studio-first-tier.spec.ts > install Commit, inspect real changes, generate a plan, and uninstall it @S-123.1 @S-123.2 @S-123.3 @S-123.4 @S-123.5 @S-123.6 @S-251.1",
+        "title": "install Commit, inspect real changes, generate a plan, and uninstall it @S-123.1 @S-123.2 @S-123.3 @S-123.4 @S-123.5 @S-123.6 @S-251.1",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 34
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/studio-first-tier.spec.ts",
+        "testId": " > default/cases/studio-first-tier.spec.ts > S-121.2-.5: filter real analytics events and inspect LLM usage by date and model",
+        "title": "S-121.2-.5: filter real analytics events and inspect LLM usage by date and model",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 34
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-widgets.spec.ts",
+        "testId": "MW-06",
+        "title": "the Gateway serves the remote’s JavaScript chunks with cache headers",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 567
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/mf-widgets.spec.ts",
+        "testId": "MW-07",
+        "title": "the same-origin remote entry does not grant cross-origin access",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 273
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/workflow-pages.spec.ts",
+        "testId": "SW-01",
+        "title": "built-in Studio serves the workflow runs page",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1056
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/workflow-pages.spec.ts",
+        "testId": "SW-02",
+        "title": "Studio SPA shell responds for /workflows route",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 7
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/workflow-pages.spec.ts",
+        "testId": "SW-03",
+        "title": "Studio SPA shell responds for /workflows/runs route",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 6
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/workflow-pages.spec.ts",
+        "testId": "SW-04",
+        "title": "Workflow daemon API — /api/v1/runs used by runs list page",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 280
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/workflow-pages.spec.ts",
+        "testId": "SW-05",
+        "title": "Workflow daemon API — /api/v1/workflows used by definitions page",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 286
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/workflow-pages.spec.ts",
+        "testId": "SW-06",
+        "title": "Workflow daemon API — /api/v1/cron used by cron jobs page",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 273
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/workflow-pages.spec.ts",
+        "testId": " > default/cases/workflow-pages.spec.ts > selected project workflow history shows its successful and failed runs @S-021.1",
+        "title": "selected project workflow history shows its successful and failed runs @S-021.1",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 29
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/workflow-pages.spec.ts",
+        "testId": " > default/cases/workflow-pages.spec.ts > workflow run details expose terminal status and captured step logs @S-021.2 @S-021.3 @S-021.4",
+        "title": "workflow run details expose terminal status and captured step logs @S-021.2 @S-021.3 @S-021.4",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 30
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "studio",
+        "spec": "../studio/scenarios/default/cases/workflow-pages.spec.ts",
+        "testId": " > default/cases/workflow-pages.spec.ts > workflow history stays scoped when another selected project has no runs @S-021.5",
+        "title": "workflow history stays scoped when another selected project has no runs @S-021.5",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 29
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430377094-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/basic.spec.ts",
+        "testId": "W-01",
+        "title": "create workflow run returns run ID",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1856
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/basic.spec.ts",
+        "testId": "W-02",
+        "title": "GET /runs/:id returns a valid initial status",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 66
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/approvals.spec.ts",
+        "testId": "WA-01",
+        "title": "approval run pauses at waiting_approval, approve resumes to success",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 4456
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/basic.spec.ts",
+        "testId": "W-03",
+        "title": "e2e-hello workflow reaches completed within 30s",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 3189
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/basic.spec.ts",
+        "testId": "W-04",
+        "title": "e2e-fail workflow reaches failed status within 30s",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1136
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/cancellation.spec.ts",
+        "testId": "WC-01",
+        "title": "cancel a running run — run transitions to cancelled or was already terminal",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 85
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/approvals.spec.ts",
+        "testId": "WA-02",
+        "title": "approval run pauses, reject transitions run to failed/completed",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 2644
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/approvals.spec.ts",
+        "testId": "WA-03",
+        "title": "GET approvals for run with no pending steps returns empty array",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 46
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/approvals.spec.ts",
+        "testId": "WA-04",
+        "title": "GET approvals for unknown run returns 404",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 23
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/approvals.spec.ts",
+        "testId": "WA-05",
+        "title": "resolve approval for unknown run returns 404",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 55
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/approvals.spec.ts",
+        "testId": "WA-06",
+        "title": "resolve approval with invalid action returns 400",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 105
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/cancellation.spec.ts",
+        "testId": "WC-02",
+        "title": "cancel already-finished run returns graceful response (not 5xx)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1157
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/cancellation.spec.ts",
+        "testId": "WC-03",
+        "title": "SSE stream terminates after run is cancelled",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 526
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/approvals.spec.ts",
+        "testId": "WA-07",
+        "title": "resolve already-resolved approval returns 409",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 742
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/discovery.spec.ts",
+        "testId": "WFD-01",
+        "title": "workflow catalog endpoint is accessible",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 39
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/discovery.spec.ts",
+        "testId": "WFD-02",
+        "title": "cron catalog is populated from .kb/workflows",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 57
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/engine.spec.ts",
+        "testId": "WF-01",
+        "title": "workflow stats endpoint responds with counts",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 78
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/engine.spec.ts",
+        "testId": "WF-02",
+        "title": "workflow catalog is populated (e2e-hello is present)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 40
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/discovery.spec.ts",
+        "testId": "WFD-03",
+        "title": "workflow refresh rescans .kb/workflows without restart",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 170
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/discovery.spec.ts",
+        "testId": "WFD-04",
+        "title": "workflow found by name from .kb/workflows is runnable",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 114
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/discovery.spec.ts",
+        "testId": "WFD-05",
+        "title": "workflow defined in projectRoot/.kb/workflows overrides platformRoot definition",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 2
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/discovery.spec.ts",
+        "testId": "WFD-06",
+        "title": "invalid workflow YAML in .kb/workflows is reported in /ready diagnostics",
+        "outcome": "skipped",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/jobs.spec.ts",
+        "testId": "WJ-01",
+        "title": "GET /api/v1/jobs returns an array",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 45
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/jobs.spec.ts",
+        "testId": "WJ-02",
+        "title": "POST /api/v1/jobs submits a job and returns a jobId",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 70
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/jobs.spec.ts",
+        "testId": "WJ-03",
+        "title": "GET /api/v1/jobs/:jobId returns job detail",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 53
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/jobs.spec.ts",
+        "testId": "WJ-04",
+        "title": "GET /api/v1/jobs/:jobId/logs returns log entries array",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 74
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/observability.spec.ts",
+        "testId": "OBS-E2E-01",
+        "title": "GET /runs/:prefix — 8-char prefix resolves to full run",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 85
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/engine.spec.ts",
+        "testId": "WF-03",
+        "title": "e2e-hello run reaches terminal state within 30s",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1183
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/engine.spec.ts",
+        "testId": "WF-04",
+        "title": "runs list is accessible and includes recent run",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 81
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/engine.spec.ts",
+        "testId": "WF-05",
+        "title": "stats running count increases during active run",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 144
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/engine.spec.ts",
+        "testId": "WF-06",
+        "title": "e2e-fail workflow ends with failed status",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1121
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/engine.spec.ts",
+        "testId": "WF-07",
+        "title": "cron catalog endpoint is accessible",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 29
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/plugin-templates.spec.ts",
+        "testId": " > default/cases/plugin-templates.spec.ts > WFD-P01 @S-322.1: plugin workflow templates appear in catalog",
+        "title": "WFD-P01 @S-322.1: plugin workflow templates appear in catalog",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 21
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/plugin-templates.spec.ts",
+        "testId": " > default/cases/plugin-templates.spec.ts > WFD-P02 @S-322.1: plugin workflow template has source=plugin",
+        "title": "WFD-P02 @S-322.1: plugin workflow template has source=plugin",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 43
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/plugin-templates.spec.ts",
+        "testId": " > default/cases/plugin-templates.spec.ts > WFD-P03 @S-322.1: plugin workflow template has description",
+        "title": "WFD-P03 @S-322.1: plugin workflow template has description",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 19
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/observability.spec.ts",
+        "testId": "OBS-E2E-02",
+        "title": "GET /runs/:prefix/logs — resolves short ID",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 2053
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/plugin-templates.spec.ts",
+        "testId": " > default/cases/plugin-templates.spec.ts > WFD-P04 @S-322.2: plugin template is resolvable by ID",
+        "title": "WFD-P04 @S-322.2: plugin template is resolvable by ID",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 23
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/runs.spec.ts",
+        "testId": "WR-01",
+        "title": "GET /runs — returns a runs array",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 24
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/observability.spec.ts",
+        "testId": "OBS-E2E-03",
+        "title": "POST /runs/:prefix/cancel — resolves short ID",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 65
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/runs.spec.ts",
+        "testId": "WR-02",
+        "title": "GET /runs?status=success — returns only success runs",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 28
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/observability.spec.ts",
+        "testId": "OBS-E2E-04",
+        "title": "GET /runs — hasPendingApproval field present on each run",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 51
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/runs.spec.ts",
+        "testId": "WR-03",
+        "title": "POST /workflows/:id/runs — returns a valid runId",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 43
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/observability.spec.ts",
+        "testId": "OBS-E2E-05",
+        "title": "hasPendingApproval is false for e2e-hello run",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 85
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/runs.spec.ts",
+        "testId": "WR-04",
+        "title": "GET /runs/:runId — returns run detail",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 94
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/observability.spec.ts",
+        "testId": "OBS-E2E-06",
+        "title": "hasPendingApproval is true when run is waiting for approval",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 645
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/observability.spec.ts",
+        "testId": "OBS-E2E-07",
+        "title": "GET /runs/:nonexistent — returns 404",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 25
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/runs.spec.ts",
+        "testId": "WR-05",
+        "title": "run reaches terminal state within 30s",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1130
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/runs.spec.ts",
+        "testId": "WR-06",
+        "title": "POST cancel — accepted for a running or pending run",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 111
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/runs.spec.ts",
+        "testId": "WR-07",
+        "title": "GET /jobs — returns a jobs array",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 18
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/runs.spec.ts",
+        "testId": "WR-08",
+        "title": "built-in workflow route GET /runs responds 200",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 17
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/runs.spec.ts",
+        "testId": "WR-09",
+        "title": "built-in workflow route POST /workflows/:id/runs returns runId",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 39
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/runs.spec.ts",
+        "testId": "WR-10",
+        "title": "GET /runs?limit=1 — returns at most one run",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 19
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/runs.spec.ts",
+        "testId": "WR-11",
+        "title": "GET /runs?limit=1 — returns latest run after a new one is started",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 62
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/sse/backpressure.spec.ts",
+        "testId": "SE-B01",
+        "title": "burst — all events received in order without loss",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1498
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/observability.spec.ts",
+        "testId": "OBS-E2E-08",
+        "title": "GET /runs/:id/logs — shell step stdout is durably queryable after the run finishes",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 3271
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/sse/backpressure.spec.ts",
+        "testId": "SE-B02",
+        "title": "no duplicate events even after burst",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1452
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/sse/backpressure.spec.ts",
+        "testId": "SE-B03",
+        "title": "stream does not hang after terminal event",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1537
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/sse/runs-events.spec.ts",
+        "testId": "SE-01",
+        "title": "run.snapshot arrives first, terminal event closes stream",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1738
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/sse/runs-events.spec.ts",
+        "testId": "SE-02",
+        "title": "no duplicate events in the stream",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1453
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/sse/runs-events.spec.ts",
+        "testId": "SE-03",
+        "title": "already-terminal run closes stream immediately (< 3s)",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1418
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/sse/runs-events.spec.ts",
+        "testId": "SE-04",
+        "title": "invalid runId returns 404, not an SSE stream",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 29
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/sse/runs-events.spec.ts",
+        "testId": " > default/cases/sse/runs-events.spec.ts > SE-06 @S-027.7: a connected subscriber receives stdout from the step after approval",
+        "title": "SE-06 @S-027.7: a connected subscriber receives stdout from the step after approval",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1777
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/sse/runs-events.spec.ts",
+        "testId": "SE-05",
+        "title": "multiple simultaneous subscribers receive same events",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1809
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/sse/reconnect.spec.ts",
+        "testId": "SE-R01",
+        "title": "reconnect does not duplicate live events",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 10853
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/sse/reconnect.spec.ts",
+        "testId": "SE-R02",
+        "title": "run.finished is not missed on reconnect to already-terminal run",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 1448
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      },
+      {
+        "suite": "workflows",
+        "spec": "../workflows/scenarios/default/cases/sse/reconnect.spec.ts",
+        "testId": "SE-R03",
+        "title": "rapid reconnect delivers run.finished without data loss",
+        "outcome": "passed",
+        "attempts": [
+          {
+            "status": "passed",
+            "retry": 0,
+            "durationMs": 11325
+          }
+        ],
+        "evidence": {
+          "runId": "e2e-1796430320786-default",
+          "path": "report/diagnostics/default",
+          "summaryPath": "report/diagnostics/default/summary.json",
+          "manifestPath": "report/diagnostics/default/manifest.json"
+        }
+      }
+    ]
   }
 ]
