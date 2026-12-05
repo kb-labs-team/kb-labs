@@ -117,7 +117,7 @@ describe('NpmPackageSource', () => {
 
   // case: S-220.1
   it('captures the add and offline repair stderr causes and removes registry credentials', async () => {
-    const { root, home } = await createInstallRoot();
+    const { root } = await createInstallRoot();
     const binDirectory = path.join(root, 'bin');
     await fs.mkdir(binDirectory, { recursive: true });
     const callsPath = path.join(root, 'pnpm-calls.txt');
