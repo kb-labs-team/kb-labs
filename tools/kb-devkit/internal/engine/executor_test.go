@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,126 @@ import (
 	"github.com/kb-labs/devkit/internal/cache"
 	"github.com/kb-labs/devkit/internal/workspace"
 )
+
+// case: S-261.12
+func TestExecutorCASTraceReportsMissThenHitWithoutFilesystemPaths(t *testing.T) {
+	root := t.TempDir()
+	cacheRoot := filepath.Join(root, "cas")
+	store, err := cache.NewLocalStore(cacheRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trace bytes.Buffer
+	exec := &Executor{
+		objects: store, manifests: cache.NewManifestStore(cacheRoot), states: cache.NewStateStore(cacheRoot),
+		wsRoot: root, logRoot: filepath.Join(cacheRoot, "logs"), runtimeFingerprint: "fixture-toolchain", casTrace: &trace,
+	}
+	pkgDir := filepath.Join(root, "pkg")
+	writeFile(t, filepath.Join(pkgDir, "input.ts"), "export const value = 1\n")
+	pkg := workspace.Package{Name: "@fixture/pkg", Dir: pkgDir}
+	def := TaskDef{Name: "build", Command: "true", Inputs: []string{"input.ts"}, Cache: true}
+
+	first := exec.Run(pkg, def, false, nil)
+	if !first.OK || first.Cached {
+		t.Fatalf("first run = %+v, want executed success", first)
+	}
+	second := exec.Run(pkg, def, false, nil)
+	if !second.OK || !second.Cached {
+		t.Fatalf("second run = %+v, want cache hit", second)
+	}
+
+	lines := strings.Split(strings.TrimSpace(trace.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("trace lines = %d, want miss + hit: %q", len(lines), trace.String())
+	}
+	var events []casTraceEvent
+	for _, line := range lines {
+		const prefix = "devkit-cas-trace "
+		if !strings.HasPrefix(line, prefix) {
+			t.Fatalf("trace line lacks prefix: %q", line)
+		}
+		var event casTraceEvent
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, prefix)), &event); err != nil {
+			t.Fatalf("decode trace: %v", err)
+		}
+		events = append(events, event)
+	}
+	if events[0].Outcome != "manifest_unavailable" || events[1].Outcome != "hit" {
+		t.Fatalf("trace outcomes = %q, %q, want manifest_unavailable, hit", events[0].Outcome, events[1].Outcome)
+	}
+	if events[0].ManifestCandidates == nil || *events[0].ManifestCandidates != 0 {
+		t.Fatalf("miss manifestCandidates = %v, want 0", events[0].ManifestCandidates)
+	}
+	for _, event := range events {
+		if event.Package != pkg.Name || event.Task != def.Name || len(event.InputHash) != 64 {
+			t.Fatalf("trace identity incomplete: %+v", event)
+		}
+	}
+	if strings.Contains(trace.String(), root) {
+		t.Fatalf("trace leaked filesystem path: %q", trace.String())
+	}
+}
+
+// case: S-261.12
+func TestCASTraceRequiresExplicitGitHubActionsFlag(t *testing.T) {
+	t.Setenv("GITHUB_ACTIONS", "false")
+	t.Setenv("KB_DEVKIT_CAS_TRACE", "1")
+	if casTraceEnabled() {
+		t.Fatal("CAS tracing enabled outside GitHub Actions")
+	}
+	t.Setenv("GITHUB_ACTIONS", "true")
+	t.Setenv("KB_DEVKIT_CAS_TRACE", "0")
+	if casTraceEnabled() {
+		t.Fatal("CAS tracing enabled without explicit opt-in")
+	}
+	t.Setenv("KB_DEVKIT_CAS_TRACE", "1")
+	if !casTraceEnabled() {
+		t.Fatal("CAS tracing not enabled with GitHub Actions and explicit opt-in")
+	}
+}
+
+// case: S-261.12
+func TestExecutorCASTraceReportsMissingObjectRestore(t *testing.T) {
+	root := t.TempDir()
+	cacheRoot := filepath.Join(root, "cas")
+	store, err := cache.NewLocalStore(cacheRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trace bytes.Buffer
+	exec := &Executor{
+		objects: store, manifests: cache.NewManifestStore(cacheRoot), states: cache.NewStateStore(cacheRoot),
+		wsRoot: root, logRoot: filepath.Join(cacheRoot, "logs"), runtimeFingerprint: "fixture-toolchain", casTrace: &trace,
+	}
+	pkgDir := filepath.Join(root, "pkg")
+	writeFile(t, filepath.Join(pkgDir, "input.ts"), "export const value = 2\n")
+	pkg := workspace.Package{Name: "@fixture/missing-object", Dir: pkgDir}
+	mode := uint32(0o644)
+	def := TaskDef{Name: "build", Command: "true", Inputs: []string{"input.ts"}, Outputs: []string{"dist/**"}, Cache: true}
+	inputHash, err := hashTaskInputs(pkg, def, nil, exec.runtimeFingerprint, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingObject := strings.Repeat("a", 64)
+	if err := exec.manifests.Put(pkg.Name, def.Name, &cache.Manifest{
+		InputHash: inputHash,
+		ExitCode:  0,
+		Outputs:   []cache.OutputRef{{Path: "dist/index.js", Object: missingObject, Mode: &mode}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	result := exec.Run(pkg, def, false, nil)
+	if !result.OK || result.Cached {
+		t.Fatalf("run = %+v, want successful execution after restore miss", result)
+	}
+	if !strings.Contains(trace.String(), `"outcome":"restore_failed_missing_object"`) {
+		t.Fatalf("trace = %q, want missing-object restore reason", trace.String())
+	}
+	if strings.Contains(trace.String(), root) {
+		t.Fatalf("trace leaked filesystem path: %q", trace.String())
+	}
+}
 
 func TestExpandOutputFilesAndSplitCommand(t *testing.T) {
 	root := t.TempDir()
