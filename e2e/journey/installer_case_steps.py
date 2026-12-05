@@ -118,6 +118,31 @@ def _candidate_package_records(index: dict) -> list[dict]:
                                                 for field in ("package", "version", "tarball", "sha256"))]
 
 
+def _workspace_provenance_tarball(packages_directory: Path, package: str,
+                                  version: str, expected_integrity: str) -> Path:
+    """Find and verify a packed workspace dependency absent from index records."""
+    filename_prefix = package.removeprefix("@").replace("/", "-")
+    if not filename_prefix or not re.fullmatch(r"[A-Za-z0-9._-]+", filename_prefix):
+        raise RuntimeError(f"candidate provenance has an unsafe package name: {package}")
+    if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9.+_-]+", version):
+        raise RuntimeError(f"candidate provenance has an unsafe package version for {package}")
+    tarball = Path(packages_directory) / f"{filename_prefix}-{version}.tgz"
+    if not tarball.is_file():
+        raise RuntimeError(f"candidate provenance has no indexed record or workspace package for {package}@{version}")
+    try:
+        with tarfile.open(tarball, "r:gz") as archive:
+            member = archive.extractfile("package/package.json")
+            manifest = json.load(member) if member is not None else None
+    except (OSError, tarfile.TarError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"candidate workspace package is unreadable for {package}@{version}") from error
+    if not isinstance(manifest, dict) or (manifest.get("name"), manifest.get("version")) != (package, version):
+        raise RuntimeError(f"candidate workspace package identity disagrees with provenance for {package}@{version}")
+    integrity = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode()
+    if integrity != expected_integrity:
+        raise RuntimeError(f"candidate workspace package integrity disagrees with provenance for {package}@{version}")
+    return tarball
+
+
 def commit_marketplace_install_record(receipt: dict) -> dict | None:
     """Return the resolved Marketplace record for the requested Commit scenario plugin."""
     installs = receipt.get("marketplaceInstalls", [])
@@ -312,7 +337,9 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
         key = item["package"], item["version"]
         source_tarball = source_tarballs.get(key)
         if source_tarball is None:
-            raise RuntimeError(f"candidate provenance has no package record for {key[0]}@{key[1]}")
+            source_tarball = _workspace_provenance_tarball(
+                workspace_resource("e2e", "packages"), key[0], key[1], item.get("integrity", ""))
+            source_tarballs[key] = source_tarball
         filename = f"candidate-{position}.tgz"
         copy = original_set / filename
         shutil.copyfile(source_tarball, copy)
