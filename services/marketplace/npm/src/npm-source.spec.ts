@@ -115,17 +115,20 @@ describe('NpmPackageSource', () => {
     expect(source.dependencyRegistryUrl).toBe('https://npm.fixture.example/path');
   });
 
-  // case: S-220.1
+  // case: S-220.12
   it('captures the add and offline repair stderr causes and removes registry credentials', async () => {
     const { root } = await createInstallRoot();
     const binDirectory = path.join(root, 'bin');
     await fs.mkdir(binDirectory, { recursive: true });
     const callsPath = path.join(root, 'pnpm-calls.txt');
+    const packageFile = path.join(root, 'package.json');
+    const originalPackage = await fs.readFile(packageFile);
     const pnpmShim = path.join(binDirectory, 'pnpm');
     await fs.writeFile(pnpmShim, [
       '#!/bin/sh',
       'printf "%s\\n" "$1" >> "$PNPM_CALLS"',
       'if [ "$1" = "add" ]; then',
+      `${JSON.stringify(process.execPath)} -e 'const fs=require("node:fs"); const p=${JSON.stringify(packageFile)}; const x=JSON.parse(fs.readFileSync(p,"utf8")); x.description="partial install mutation"; fs.writeFileSync(p,JSON.stringify(x));'`,
       '  printf "%s\\n" "ERR_PNPM_NO_MATURE_MATCHING_VERSION: direct package is too fresh" "registry=https://user:registry-password@npm.fixture.example/path?token=query-secret" >&2',
       '  printf "%s\\n" "ERR_PNPM_FAKE_CANARY_123"',
       'else',
@@ -157,6 +160,8 @@ describe('NpmPackageSource', () => {
     expect(await fs.readFile(callsPath, 'utf8')).toBe('add\ninstall\n');
     expect(failure).toMatchObject({
       code: 'INSTALL_FAILED',
+      primaryFailureCode: 'RELEASE_TOO_FRESH',
+      recoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED',
       packageManagerDiagnostics: [
         { operation: 'pnpm.add', stream: 'stderr', output: expect.stringContaining('ERR_PNPM_NO_MATURE_MATCHING_VERSION') },
         { operation: 'pnpm.add', stream: 'stdout', output: 'No recognized pnpm error code' },
@@ -175,7 +180,10 @@ describe('NpmPackageSource', () => {
     expect(causeMessages).not.toContain('registry-password');
     expect(causeMessages).not.toContain('query-secret');
     expect(causeMessages).not.toContain('environment-token');
-    expect((failure as Error).message).toContain('could not restore package-manager state');
+    expect((failure as Error).message).toContain('RELEASE_TOO_FRESH');
+    expect((failure as Error).message).toContain('PNPM_OFFLINE_RECONCILE_FAILED');
+    expect((failure as Error).message).not.toContain(root);
+    expect(await fs.readFile(packageFile)).toEqual(originalPackage);
   });
 
   it('redacts secrets before truncating output and handles quoted JSON credentials', async () => {
@@ -432,6 +440,7 @@ describe('NpmPackageSource', () => {
       const cacheRoot = path.join(root, 'pnpm-store', 'sealed-cache');
       await fs.mkdir(cacheRoot, { recursive: true });
       await fs.symlink(cacheRoot, path.join(root, '.kb', 'v2', 'cache'), 'dir');
+      const canonicalCacheRoot = await fs.realpath(cacheRoot);
       const receipt = JSON.stringify({ plan: { artifacts: [
         { package: sealedPackage, sha256: sealedDigest, tarball: 'registry/sealed-runtime.tgz', kind: 'sdk' },
       ] } }) + '\n';
@@ -439,7 +448,7 @@ describe('NpmPackageSource', () => {
       const workspacePath = path.join(root, 'pnpm-workspace.yaml');
       const workspace = (await fs.readFile(workspacePath, 'utf8')).replace(
         'overrides:\n  unrelated-package: 1.0.0',
-        `overrides:\n  "${sealedPackage}": "file:${path.join(cacheRoot, 'packages', `${sealedDigest}.tgz`).replaceAll('\\', '/')}"\n  unrelated-package: 1.0.0`,
+        `overrides:\n  "${sealedPackage}": "file:${path.join(canonicalCacheRoot, 'packages', `${sealedDigest}.tgz`).replaceAll('\\', '/')}"\n  unrelated-package: 1.0.0`,
       );
       await fs.writeFile(workspacePath, workspace);
       const sealedInstalledPackage = path.join(root, 'node_modules', ...sealedPackage.split('/'), 'package.json');
@@ -601,6 +610,7 @@ describe('NpmPackageSource', () => {
       await fs.mkdir(path.join(root, '.kb', 'v2'), { recursive: true });
       cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-shared-cache-'));
       await fs.symlink(cacheRoot, path.join(root, '.kb', 'v2', 'cache'), 'dir');
+      const canonicalCacheRoot = await fs.realpath(cacheRoot);
       await fs.writeFile(path.join(root, '.kb', 'v2', 'receipt.json'), JSON.stringify({
         id: 'sealed-platform',
         plan: { artifacts: [
@@ -631,8 +641,8 @@ describe('NpmPackageSource', () => {
       expect(JSON.parse(await fs.readFile(packageFile, 'utf8')).dependencies).toEqual({});
       await fs.writeFile(workspaceFile, [
         'overrides:',
-        `  "@kb-labs/workflow-daemon": file:${path.join(cacheRoot, 'packages', 'abc123.tgz').replaceAll('\\', '/')}`,
-        `  "@kb-labs/gateway-app": file:${path.join(cacheRoot, 'packages', 'def456.tgz').replaceAll('\\', '/')}`,
+        `  "@kb-labs/workflow-daemon": file:${path.join(canonicalCacheRoot, 'packages', 'abc123.tgz').replaceAll('\\', '/')}`,
+        `  "@kb-labs/gateway-app": file:${path.join(canonicalCacheRoot, 'packages', 'def456.tgz').replaceAll('\\', '/')}`,
         '',
       ].join('\n'));
       await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-analytics-file', '2.120.1'))
