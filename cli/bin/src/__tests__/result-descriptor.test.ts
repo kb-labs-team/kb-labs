@@ -22,8 +22,10 @@ interface CliFixture {
   gatewayUrl: string;
   env: NodeJS.ProcessEnv;
   server: Server;
+  marketplaceServer?: Server;
   marketplaceStatus: number;
   gatewayEvents: unknown[];
+  marketplaceRequests?: string[];
   gatewayRequest?: Record<string, unknown>;
   releaseHold?: () => void;
 }
@@ -33,6 +35,9 @@ describe('CLI result descriptor boundary', () => {
 
   afterEach(async () => {
     fixture?.releaseHold?.();
+    if (fixture?.marketplaceServer?.listening) {
+      await new Promise<void>((resolve, reject) => { fixture!.marketplaceServer!.close((error) => error ? reject(error) : resolve()); });
+    }
     if (fixture?.server.listening) {
       await new Promise<void>((resolve, reject) => { fixture!.server.close((error) => error ? reject(error) : resolve()); });
     }
@@ -48,6 +53,86 @@ describe('CLI result descriptor boundary', () => {
     expect(result.status, result.stderr || result.stdout).toBe(0);
     expectOneJsonEnvelope(result.stdout, { ok: true });
     expect(result.stderr).toContain('0 plugins (0 enabled, 0 disabled)');
+  });
+
+  // case: S-182.8
+  it('returns an actionable service error when Registry search fails through the real CLI', async () => {
+    fixture = await createCliFixture('local');
+    fixture.marketplaceStatus = 503;
+
+    const result = await runCli(fixture, ['marketplace', 'plugins', 'search', 'commit', '--json']);
+
+    expect(fixture.marketplaceRequests).toContain('/api/v1/marketplace/catalog?q=commit&kind=plugin');
+    expect(result.status, result.stderr || result.stdout).toBe(1);
+    expectOneJsonEnvelope(result.stdout, {
+      ok: false,
+      error: { code: 'KB_SERVICE_UNAVAILABLE', message: expect.stringContaining('Marketplace catalog') },
+    });
+    expect(result.stdout).toContain('Check the Marketplace service address and status, then retry the command.');
+  });
+
+  // case: S-182.8
+  it('uses the configured Marketplace host and preserves gateway credential origin checks', async () => {
+    fixture = await createCliFixture('local');
+    await saveSession(fixture);
+    let marketplaceRequests = 0;
+    const marketplace = createServer((_request, response) => {
+      marketplaceRequests++;
+      sendJson(response, 503, { ok: false, error: createErrorEnvelope('KB_RUNTIME_UNEXPECTED') });
+    });
+    await new Promise<void>((resolve) => { marketplace.listen(0, '127.0.0.1', resolve); });
+    const address = marketplace.address();
+    if (!address || typeof address === 'string') { throw new Error('Configured Marketplace fixture did not bind'); }
+    fixture.marketplaceServer = marketplace;
+    fixture.env.KB_MARKETPLACE_URL = `http://127.0.0.1:${address.port}`;
+
+    const result = await runCli(fixture, ['marketplace', 'plugins', 'search', 'commit', '--json']);
+
+    expect(marketplaceRequests).toBe(0);
+    expect(result.status).toBe(1);
+    expectOneJsonEnvelope(result.stdout, {
+      ok: false,
+      error: { code: 'KB_AUTH_REQUIRED', message: expect.any(String) },
+    });
+  });
+
+  // case: S-182.8
+  it('sends unauthenticated local search to the configured Marketplace host', async () => {
+    fixture = await createCliFixture('local');
+    let marketplaceRequests = 0;
+    const marketplace = createServer((_request, response) => {
+      marketplaceRequests++;
+      sendJson(response, 503, { ok: false, error: createErrorEnvelope('KB_RUNTIME_UNEXPECTED') });
+    });
+    await new Promise<void>((resolve) => { marketplace.listen(0, '127.0.0.1', resolve); });
+    const address = marketplace.address();
+    if (!address || typeof address === 'string') { throw new Error('Configured Marketplace fixture did not bind'); }
+    fixture.marketplaceServer = marketplace;
+    fixture.env.KB_MARKETPLACE_URL = `http://127.0.0.1:${address.port}`;
+
+    const result = await runCli(fixture, ['marketplace', 'plugins', 'search', 'commit', '--json']);
+
+    expect(marketplaceRequests).toBe(1);
+    expect(result.status).toBe(1);
+    expectOneJsonEnvelope(result.stdout, {
+      ok: false,
+      error: { code: 'KB_SERVICE_UNAVAILABLE', message: expect.stringContaining('Marketplace catalog') },
+    });
+  });
+
+  // case: S-182.8
+  it('reports an actionable error when fetch fails before receiving a Marketplace response', async () => {
+    fixture = await createCliFixture('local');
+    fixture.env.KB_MARKETPLACE_URL = 'http://127.0.0.1:9';
+
+    const result = await runCli(fixture, ['marketplace', 'plugins', 'search', 'commit', '--json']);
+
+    expect(result.status).toBe(1);
+    expectOneJsonEnvelope(result.stdout, {
+      ok: false,
+      error: { code: 'KB_SERVICE_UNAVAILABLE', message: expect.stringContaining('Marketplace catalog') },
+    });
+    expect(result.stdout).toContain('Check the Marketplace service address and status, then retry the command.');
   });
 
   // case: S-179.32
@@ -294,6 +379,7 @@ async function createCliFixture(
     projectRoot,
     marketplaceStatus: 200,
     gatewayEvents: [],
+    marketplaceRequests: [],
   };
   const server = createServer(async (request, response) => {
     if (request.url === '/auth/me') {
@@ -327,7 +413,8 @@ async function createCliFixture(
       sendJson(response, 200, { id: 'my-plugin', scope: 'project' });
       return;
     }
-    if (request.url?.startsWith('/api/v1/marketplace/packages')) {
+    if (request.url?.startsWith('/api/v1/marketplace/')) {
+      state.marketplaceRequests?.push(request.url);
       if (state.marketplaceStatus !== 200) {
         sendJson(response, state.marketplaceStatus, {
           ok: false,
