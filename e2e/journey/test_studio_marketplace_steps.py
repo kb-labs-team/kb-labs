@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -42,6 +43,7 @@ class MarketplaceJourneyHarnessTests(unittest.TestCase):
         if args[:2] == ["project", "add"]:
             self.assertEqual(args[2], str(cwd))
             self.assertEqual(args[3:], ["--name", cwd.name, "--json"])
+            self.assertRegex(args[4], r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
             project_id = f"prj_test_{len(self.projects)}"
             self.projects[project_id] = cwd
             data = {"project": {"id": project_id, "path": str(cwd), "name": cwd.name}}
@@ -66,7 +68,7 @@ class MarketplaceJourneyHarnessTests(unittest.TestCase):
             data = {"entries": [row], "total": 1}
             self.events.append(f"list {cwd.name} {gateway}")
         elif args[:2] == ["marketplace", "install"]:
-            self.assertEqual(cwd.name, "Marketplace Project B")
+            self.assertEqual(cwd.name, "marketplace-project-b")
             self.assertEqual(gateway, "http://localhost:4400")
             self.assertEqual(args[2:], [f"{COMMIT}@2.0.1", "--json"])
             self.install_count += 1
@@ -119,9 +121,9 @@ class MarketplaceJourneyHarnessTests(unittest.TestCase):
         self.assertEqual(self.install_count, 1)
         self.assertEqual(self.events, [
             "publish", "browser http://localhost:4000", "search no-journey-plugin-by-this-name http://localhost:4000",
-            "search commit http://localhost:4000", "list Marketplace Project A http://localhost:4000",
-            "restart", "search commit http://localhost:4400", "list Marketplace Project A http://localhost:4400",
-            "browser http://localhost:4400", "list Marketplace Project B http://localhost:4400",
+            "search commit http://localhost:4000", "list marketplace-project-a http://localhost:4000",
+            "restart", "search commit http://localhost:4400", "list marketplace-project-a http://localhost:4400",
+            "browser http://localhost:4400", "list marketplace-project-b http://localhost:4400",
         ])
 
     def test_cleans_both_projects_and_preserves_a_browser_error(self):
