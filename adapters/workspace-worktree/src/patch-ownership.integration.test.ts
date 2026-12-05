@@ -34,7 +34,7 @@ afterEach(async () => {
 });
 
 describe('workspace patch ownership', () => {
-  // case: S-325.4
+  // case: S-329.4
   it('recovers only the exact project, workspace, and owner run after restart', async () => {
     const projectRoot = await makeRepository();
     const workspaceId = 'wt_owner_test';
@@ -66,7 +66,7 @@ describe('workspace patch ownership', () => {
     })).rejects.toMatchObject({ code: 'KB_WORKSPACE_PATCH_ROOT_MISMATCH' });
   });
 
-  // case: S-325.4
+  // case: S-329.4
   it('rejects a workspace path supplied from another project', async () => {
     const projectRoot = await makeRepository();
     const otherProjectRoot = await makeRepository();
@@ -82,7 +82,7 @@ describe('workspace patch ownership', () => {
     })).rejects.toMatchObject({ code: 'KB_WORKSPACE_PATCH_ROOT_MISMATCH' });
   });
 
-  // case: S-325.4
+  // case: S-329.4
   it('keeps a legacy worktree without owner proof available for manual recovery', async () => {
     const projectRoot = await makeRepository();
     const workspaceId = 'wt_legacy_owner';

@@ -93,7 +93,7 @@ describe('WorktreeWorkspaceAdapter.exportPatch', () => {
     expect(materialized.rootPath).toBe(workspaceRoot);
   }, 20_000);
 
-  // case: S-325.4
+  // case: S-329.4
   it('exports original bytes independently of repository filters and respects private Git excludes', async () => {
     const projectRoot = await makeRepository();
     const workspaceId = 'wt_filter_patch';
@@ -111,7 +111,7 @@ describe('WorktreeWorkspaceAdapter.exportPatch', () => {
     expect((await collect(exported.patch)).toString()).toContain('GIT binary patch');
   });
 
-  // case: S-325.4
+  // case: S-329.4
   it('fails capture for embedded repositories whose changes a single patch cannot transport', async () => {
     const projectRoot = await makeRepository();
     const workspaceId = 'wt_nested';
