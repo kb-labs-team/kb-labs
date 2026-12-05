@@ -276,7 +276,7 @@ jobs:
         if: matrix.task == 'lint' || matrix.task == 'type-check'
         run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache
       - name: Run ${{ matrix.task }} (shipped lane)
-        if: github.event_name == 'workflow_dispatch' && (matrix.task == 'test' || matrix.task == 'test:cli')
+        if: github.event_name == 'workflow_dispatch' && inputs.run-full != true && (matrix.task == 'test' || matrix.task == 'test:cli')
         run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --lane shipped --no-cache
       - name: Run ${{ matrix.task }} (full nightly scope)
         if: inputs.run-full == true && (matrix.task == 'test' || matrix.task == 'test:cli')
