@@ -298,11 +298,14 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   const nightly = workflow('nightly-user-journey.yml');
 
   for (const id of ['release-build-preflight', 'helm-chart-static', 'launcher-v2-contracts', 'build-tools', 'build', 'checks', 'devkit-checks', 'coverage', 'launcher-e2e']) {
-    assert.equal(master.jobs[id].if, "github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call'", `${id} must remain available to manual full CI and nightly workflow calls`);
+    assert.equal(master.jobs[id].if, "github.event_name == 'workflow_dispatch' || inputs.run-full == true", `${id} must remain available to manual full CI and explicit nightly calls`);
   }
   assert.equal(master.jobs.deps.if, undefined, 'dependency hygiene still runs on master push');
   assert.ok(master.on.workflow_call, 'the same full CI contract must be reusable by nightly');
   assert.equal(master.on.workflow_call.inputs['checkout-ref'].type, 'string');
+  assert.equal(master.on.workflow_call.inputs['checkout-ref'].required, true);
+  assert.equal(master.on.workflow_call.inputs['run-full'].type, 'boolean');
+  assert.equal(master.on.workflow_call.inputs['run-full'].required, true);
   assert.equal(master.env.CI_SOURCE_SHA, '${{ inputs.checkout-ref || github.sha }}');
   assert.equal(master.jobs['build-tools'].with['checkout-ref'], '${{ inputs.checkout-ref || github.sha }}');
   assert.equal(master.jobs['launcher-e2e'].with['checkout-ref'], '${{ inputs.checkout-ref || github.sha }}');
@@ -314,6 +317,7 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
     '${{ inputs.checkout-ref || github.sha }}');
   assert.equal(nightly.jobs['master-ci'].uses, './.github/workflows/ci.yml');
   assert.equal(nightly.jobs['master-ci'].with['checkout-ref'], '${{ github.sha }}');
+  assert.equal(nightly.jobs['master-ci'].with['run-full'], true);
   assert.equal(nightly.jobs['master-smoke'].uses, './.github/workflows/master-smoke.yml');
   for (const id of ['installer', 'platform-e2e', 'master-ci', 'master-smoke']) {
     assert.ok(nightly.jobs.report.needs.includes(id), `nightly report must fail closed on ${id}`);
