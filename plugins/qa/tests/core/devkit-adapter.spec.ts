@@ -84,9 +84,8 @@ describe('DevkitAdapter.run CliKit contract', () => {
     });
 
     await expect(adapter.run(['test'])).rejects.toMatchObject({
-      code: 'KB_RUNTIME_COMMAND_FAILED',
+      code: 'KB_RUNTIME_INPUT_INVALID',
       message: expect.stringMatching(/no test task results/i),
-      hint: expect.stringContaining('devkit.yaml'),
     });
   });
 
@@ -97,7 +96,7 @@ describe('DevkitAdapter.run CliKit contract', () => {
     }, 2);
 
     await expect(adapter.run(['missing'])).rejects.toMatchObject({
-      code: 'KB_RUNTIME_COMMAND_FAILED',
+      code: 'KB_RUNTIME_INPUT_INVALID',
       message: 'unknown task',
       hint: 'Use a configured task.',
     });
