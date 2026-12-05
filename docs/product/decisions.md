@@ -4,7 +4,7 @@
 
 ### Master push runs the fast lane; nightly owns repeated full workspace verification
 
-Every master push keeps dependency hygiene. The full master CI workflow,
+Master pushes that match `ci.yml` path filters keep dependency hygiene; documentation-only paths ignored by the workflow do not start a run. The full master CI workflow,
 including the TypeScript workspace build, lint, type-check, unit tests, CLI
 tests, DevKit workspace checks, coverage, release preflight, Helm topology,
 launcher contracts, and source-built E2E, runs in nightly against its
@@ -34,8 +34,7 @@ unit/CLI tests run for `full-ci` PRs and merge groups. Selected platform
 E2E and release preflight run for `full-ci` PRs; merge groups do not wait for
 those suites. Unit and CLI tests use up to four exact package shards derived
 from the tested base-to-head diff; the full `kb-create:test` suite is deferred
-to master and nightly, with launcher contracts retained before merge. Full Journey
-and workspace verification remain on master, nightly, and release paths. A
+to master and nightly, with launcher contracts retained before merge. This 2026-12-04 rollout description was superseded by the 2026-12-05 decision above, which moved full master CI and its complete workspace suites to Nightly. A
 successful gate is not invalidated solely because the base branch advances after
 the tested merge SHA.
 Integration differences are detected by post-merge master CI and integration

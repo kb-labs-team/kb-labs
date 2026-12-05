@@ -76,7 +76,7 @@ plugins/kb-labs-impact/
    - `@kb-labs/*-cli` → `CLI-REFERENCE.md` (автогенерируемый, напомнить regenerate)
    - Любой новый пакет → обновить документацию о структуре workspace по необходимости
    - `@kb-labs/mind-*` → Mind RAG reindex
-   - Workflow файлы → `DEVELOPMENT-PROCESS.md`
+   - CI workflow файлы → `docs/ci-cd.md`
 2. Проверить дату последнего изменения документа vs дату изменения кода
 3. Сгенерировать рекомендации
 

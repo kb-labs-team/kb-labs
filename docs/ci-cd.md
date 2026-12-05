@@ -8,16 +8,20 @@ The repository rules show which checks are required for merging.
 [CI (PR)](../.github/workflows/ci-pr.yml) exposes the required `PR gate / Affected`
 check. Every run verifies the tested merge SHA and its base. An ordinary PR runs
 workspace dependency policy, affected lint, internal-tool tests, and launcher
-contracts when selected. The fast lint profile defers the exported-parameter rule
+contracts when selected. When a PR changes QA case markdown, a separate required
+case-and-claims validation job runs as part of the gate; it does not require the
+full affected test lane. The fast lint profile defers the exported-parameter rule
 until declarations are available.
 
 Same-repository ordinary PRs also start an optional warm affected build. When
-that build and its exact artifact are available, a separate advisory check runs
-affected type-check and unit/CLI tests from the same base-to-head plan. It does
-not rebuild packages and is not a dependency of `PR gate / Affected`. Fork PRs,
-empty build selections, and failed warm builds report `NOT RUN` in the advisory
-summary. Full-ci PRs and merge groups use their existing authoritative build,
-quality, and test lanes.
+that build and its exact artifact are available, a separate advisory check
+validates and imports the producer's `dist` and CAS outputs before running
+affected type-check and unit/CLI tasks from the same base-to-head plan. Tasks
+whose outputs are reusable from CAS restore them; cache misses and non-cacheable
+tasks run their required builds or commands normally. The advisory check is not
+a dependency of `PR gate / Affected`. Fork PRs, empty build selections, and failed
+warm builds report `NOT RUN` in the advisory summary. Full-ci PRs and merge groups
+use their existing authoritative build, quality, and test lanes.
 
 To reproduce the affected feedback locally after fetching `origin/master`:
 
@@ -37,23 +41,30 @@ The merge queue checks the combined revision with an affected TypeScript build,
 full lint and type-check, unit and CLI test shards, and QA case validation. The
 long-running `kb-create:test` suite is recorded as deferred; launcher changes
 still run the launcher contract matrix before merge. The complete `kb-create:test`
-suite runs on master CI and in the nightly full-workspace lane.
+suite runs in Nightly's full-workspace lane. A push to `master` starts only the
+partial push CI; the complete suite is not part of that push run.
 
 Apply the `full-ci` label to request affected build, tests, selected E2E and
-release preflight on the PR. Selected E2E and release preflight otherwise run in
-nightly or release verification, outside the merge gate. Full installer Journey
-and workspace checks also run on master, nightly, or release verification. Branch
-protection is configured separately from the workflow files.
+release preflight on the PR; release preflight is selected only when the change
+plan requires it. Selected E2E otherwise runs in Nightly or release verification,
+outside the merge gate. The full installer Journey runs in Nightly and when
+release policy requires it. Full workspace checks run in Nightly, release
+verification, and manual full CI dispatches. Branch protection is configured
+separately from the workflow files.
 
 [Affected E2E](../.github/workflows/e2e-affected.yml) can also be started by a
 label or manual dispatch for a PR snapshot. Its automatic `workflow_run`
 follow-up is disabled; manual and labeled runs identify their own PR snapshot.
 
-The workspace DevKit standards check compares inherited findings with the committed
-baseline on master CI. The ordinary PR gate does
-not run this full workspace check. A PR that fixes an inherited finding should
-remove the corresponding entry from the [DevKit baseline](../scripts/ci/devkit-baseline.json)
-in the fixing change; master CI verifies the resulting snapshot.
+The workspace DevKit standards check runs in Nightly and manual full CI dispatches;
+it is not part of the ordinary PR gate or the partial master-push run. Runs on
+`master`, and any workflow call with `run-full=true`, compare findings with the
+committed [DevKit baseline](../scripts/ci/devkit-baseline.json), regardless of
+the caller ref. Before checking, the job verifies that its checkout matches the
+full source SHA supplied to the run. A direct non-full `workflow_dispatch` from
+a non-master ref runs the strict check without baseline comparison. A PR that
+fixes an inherited finding should remove its baseline entry in the fixing change;
+the next full master or Nightly check verifies the resulting snapshot.
 
 Apply `candidate` to request the candidate profile of remote verification. PR
 description lint and Docs Bot run separately.
@@ -81,18 +92,20 @@ description lint and Docs Bot run separately.
 
 | Workflow | When it runs |
 |---|---|
-| [CI](../.github/workflows/ci.yml) | Pushes to `master` that match its path filters, or manual dispatch. Runs the full shipped unit and CLI suites and workspace checks. |
-| [Master integration smoke](../.github/workflows/master-smoke.yml) | Every push to `master`, or manual dispatch from `master`. Each run checks out its triggering commit SHA, runs the local installed smoke, and retains that run's evidence; it does not cancel an earlier SHA's run. |
-| [Platform E2E](../.github/workflows/e2e-platform.yml) | After successful master CI, on its Monday schedule, by manual dispatch, and when called by Nightly or release-candidate verification. |
-| [Nightly user journeys](../.github/workflows/nightly-user-journey.yml) | Daily at 21:00 UTC and by manual dispatch. Pins the triggering SHA across installer journeys, full platform E2E, and full workspace checks; the nightly report combines their outcomes. |
+| [CI](../.github/workflows/ci.yml) | Matching pushes to `master` run partial CI, including dependency policy checks. Manual dispatch runs the workspace build, lint, type-check, standards checks, and shipped test lane. Nightly calls the workflow with `run-full=true` and a pinned source SHA to run the full suites. |
+| [Master integration smoke](../.github/workflows/master-smoke.yml) | Called by Nightly at its pinned SHA, or manually at the selected revision. It is not triggered by every master push. Each run retains its own installed-smoke evidence. |
+| [Platform E2E](../.github/workflows/e2e-platform.yml) | Weekly on Monday, by manual dispatch, after the `Release Binaries` workflow, and when called by Nightly or release-candidate verification. |
+| [Nightly user journeys](../.github/workflows/nightly-user-journey.yml) | Daily at 21:00 UTC and by manual dispatch. Pins the triggering SHA across installer journeys, full platform E2E, master installed smoke, and full workspace checks; the report records each lane's actual outcome. |
 | [Journey batch](../.github/workflows/journey-batch.yml) | Pushes to `batch/**` and manual dispatch. The workflow retains full installed runs and targeted diagnostics. |
 | [Installer journey](../.github/workflows/installer-journey.yml) | Manual dispatch. Releases and Nightly call the reusable installer workflow. |
 | [Security scan](../.github/workflows/security.yml) and [Deploy](../.github/workflows/deploy.yml) | Their respective schedules, deployment paths, and manual triggers are in the workflow files. |
 
 `Master integration smoke` runs the local installed smoke for PC-001.2, PC-002.3,
-and PC-002.8 against each triggering master commit; it is not the secured smoke or
-the full Journey. Nightly owns the full installer, platform E2E, and workspace
-coverage.
+and PC-002.8 against its pinned source revision; it is not the secured smoke or
+the full Journey. Nightly owns the full installer Journey, platform E2E, master
+installed smoke, and workspace checks. Nightly reports can fail when any lane
+fails; inspect the run's report and evidence rather than treating workflow
+selection as evidence of a passing result.
 
 [Release build](../.github/workflows/release-build-candidate.yml) verifies its
 `commit_sha` input with candidate workspace and platform E2E checks, and runs the

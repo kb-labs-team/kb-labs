@@ -10,7 +10,7 @@
     "featuresTitle": "The details that matter.",
     "commandsEyebrow": "Commands",
     "commandsFootnote": "All commands support --json for scripts and CI",
-    "configLead2": "Supports pnpm, npm, yarn workspaces. Inside KB Labs it manages the build of 125+ packages.",
+    "configLead2": "Supports pnpm, npm, yarn workspaces. Inside KB Labs it runs configured tasks across the monorepo workspace.",
     "commandsTitle": "Everything is scriptable.",
     "configLead1": "Drop devkit.yaml in the repo root. kb-devkit finds all packages automatically and runs tasks in the right order, respecting inter-package dependencies.",
     "heroDescription": "Content-addressable cache, parallel execution, and affected package detection. kb-devkit runs only what actually changed.",
@@ -57,7 +57,7 @@
       },
       {
         "title": "Knows what actually changed",
-        "detail": "git diff inside each submodule, BFS through the reverse dependency graph. --affected targets only what needs to run."
+        "detail": "One workspace-level git diff, then BFS through the reverse dependency graph. --affected targets changed packages and their downstream dependents."
       }
     ]
   }

@@ -232,7 +232,7 @@
         { "slug": "services/mcp",             "type": "manual", "owners": ["services/mcp/app/**", "services/project-runtime/app/**", "cli/commands/src/commands/system/mcp/**"] },
         { "slug": "services/cli",             "type": "hybrid", "owners": ["cli/**"] },
         { "slug": "services/kb-dev",          "type": "manual", "owners": ["tools/kb-dev/**"] },
-        { "slug": "services/kb-devkit",       "type": "manual", "owners": ["infra/devkit/**", "tools/kb-devkit/**"] },
+        { "slug": "services/kb-devkit",       "type": "manual", "owners": ["infra/devkit/**", "tools/kb-devkit/**", "devkit.yaml", "pnpm-workspace.yaml", ".github/workflows/ci-pr.yml", ".github/workflows/ci.yml", ".github/workflows/nightly-user-journey.yml"] },
         { "slug": "services/kb-deploy",       "type": "manual", "owners": ["tools/kb-deploy/**"] },
         { "slug": "services/kb-monitor",      "type": "manual", "owners": ["tools/kb-monitor/**"] },
         { "slug": "services/marketplace",     "type": "manual", "owners": ["services/marketplace/**", "cli/commands/src/commands/system/marketplace/**", "core/extension-store/**", "core/discovery/src/marketplace-lock.ts", "cli/commands/src/commands/system/adapter/**", "core/runtime/src/platform-data-root.ts", "adapters/fs/src/manifest.ts"] },
