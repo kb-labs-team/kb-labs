@@ -51,10 +51,10 @@ describe('live workflow failure terminalization', () => {
     const workspaceRoot = await mkdtemp(join(tmpdir(), 'workflow-live-failure-'));
     roots.push(workspaceRoot);
     const logger = mockLogger();
-    let deadLetterKey: string | undefined;
+    const deadLetter = { key: undefined as string | undefined };
     const projectId = 'prj_0000000000000001';
     const cache = new FaultInjectingCache(new InMemoryCache(), (operation) =>
-      operation.name === 'set' && operation.key === deadLetterKey
+      operation.name === 'set' && operation.key === deadLetter.key
         ? new Error('dead-letter cache unavailable')
         : undefined,
     );
@@ -72,7 +72,7 @@ describe('live workflow failure terminalization', () => {
       trigger: { type: 'manual' }, metadata: { workflowId: 'terminal-failure' },
     });
     const failedJobId = run.jobs[0]!.id;
-    deadLetterKey = workflowProjectCacheKey(projectId, workflowDeadLetterCacheKey(run.id, failedJobId));
+    deadLetter.key = workflowProjectCacheKey(projectId, workflowDeadLetterCacheKey(run.id, failedJobId));
     const registry = await openCatalog({ platformRoot: workspaceRoot, projectRoot: workspaceRoot }, { resolvePlatformVersion: async () => 'test' });
     let executionCount = 0;
     const backend = createNormalizedExecutionBackend({
@@ -130,7 +130,7 @@ describe('live workflow failure terminalization', () => {
   });
 
   // case: S-243.5
-  it('expires a real shell step at its declared timeout and terminalizes the run with the catalogue error', async () => {
+  it.each(['timeout', 'cancel'] as const)('stops a real shell child on %s and terminalizes the run', async (termination) => {
     const workspaceRoot = await mkdtemp(join(tmpdir(), 'workflow-live-timeout-'));
     roots.push(workspaceRoot);
     const pidFile = join(workspaceRoot, 'sleep.pid');
@@ -152,7 +152,7 @@ describe('live workflow failure terminalization', () => {
             steps: [{
               name: 'Timed shell',
               uses: 'builtin:shell',
-              timeoutMs: 1500,
+              timeoutMs: termination === 'timeout' ? 1500 : 5000,
               with: { command: `sleep 30 & echo $! > '${pidFile}'; wait`, throwOnError: true },
             }],
           },
@@ -192,6 +192,13 @@ describe('live workflow failure terminalization', () => {
         childPid = Number(pidContents);
         expect(childPid).toBeGreaterThan(1);
       }, { timeout: 4000 });
+      if (termination === 'cancel') {
+        expect(isProcessAlive(childPid!)).toBe(true);
+        await engine.cancelRun(run.id);
+        expect(isProcessAlive(childPid!)).toBe(false);
+        await expect(engine.getRun(run.id)).resolves.toMatchObject({ status: 'cancelled' });
+        return;
+      }
       await vi.waitFor(async () => {
         const current = await engine.getRun(run.id);
         expect(current?.status).toBe('failed');
@@ -259,7 +266,9 @@ describe('live workflow failure terminalization', () => {
     const startedMessage = waitForChildMessage(child, 'step-started');
     await startedMessage;
     child.kill('SIGKILL');
-    await new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    await new Promise<void>((resolve) => {
+      child.once('exit', () => resolve());
+    });
 
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
@@ -333,7 +342,9 @@ describe('live workflow failure terminalization', () => {
 
       // The daemon dies without any chance to clean up; its shell child lives in its own process group.
       daemon.kill('SIGKILL');
-      await new Promise<void>((resolve) => daemon.once('exit', () => resolve()));
+      await new Promise<void>((resolve) => {
+        daemon.once('exit', () => resolve());
+      });
       expect(isProcessAlive(childPid!)).toBe(true);
       expect((await engine.getRun(run.id))?.status).toBe('running');
 
