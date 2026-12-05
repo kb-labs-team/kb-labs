@@ -290,7 +290,9 @@ describe('WorkflowEngine', () => {
       const run = await engine.createRun({ spec, trigger: { type: 'manual' } });
       const first = await engine.trackLocalShellExecution(run.id);
       const second = await engine.trackLocalShellExecution(run.id);
-      const aborted = new Promise<void>((resolve) => first.signal.addEventListener('abort', () => resolve(), { once: true }));
+      const aborted = new Promise<void>((resolve) => {
+        first.signal.addEventListener('abort', () => resolve(), { once: true });
+      });
       const cancellation = engine.cancelRun(run.id);
       try {
         await aborted;
@@ -341,7 +343,9 @@ describe('WorkflowEngine', () => {
       await engine.markStepWaitingChild(child.id, childJob.id, childJob.steps[0]!.id, grandchild.id);
 
       const execution = await engine.trackLocalShellExecution(grandchild.id);
-      const abort = new Promise<void>((resolve) => execution.signal.addEventListener('abort', () => resolve(), { once: true }));
+      const abort = new Promise<void>((resolve) => {
+        execution.signal.addEventListener('abort', () => resolve(), { once: true });
+      });
       const childCancellation = childFirst ? engine.cancelRun(child.id) : undefined;
       if (childFirst) { await abort; }
       const parentCancellation = engine.cancelRun(parent.id);
@@ -349,7 +353,9 @@ describe('WorkflowEngine', () => {
         await abort;
         await expect(Promise.race([
           parentCancellation.then(() => 'confirmed'),
-          new Promise<string>((resolve) => setImmediate(() => resolve('pending'))),
+          new Promise<string>((resolve) => {
+            setImmediate(() => resolve('pending'));
+          }),
         ])).resolves.toBe('pending');
       } finally {
         execution.finish();
