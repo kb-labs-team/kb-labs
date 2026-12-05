@@ -324,6 +324,38 @@ def journey_layout_path_violations(journey_root: Path, layout: dict, owner_modul
 
 
 class InstallerCaseStepsTest(unittest.TestCase):
+    def test_candidate_release_manifests_recreate_the_sealed_catalog_projection(self):
+        index = {
+            "platforms": [{
+                "id": "platform", "package": "@kb-labs/core-runtime", "version": "2.120.1",
+                "tarball": "platform.tgz", "sha256": "platform-sha",
+                "config": [{"id": "platform.adapters", "path": "/platform/adapters",
+                            "default": '{"storage":"@kb-labs/adapters-fs"}'}],
+                "members": [{"id": "host-app", "package": "@kb-labs/host-app", "version": "2.120.1",
+                             "tarball": "host.tgz", "sha256": "host-sha", "config": []}],
+            }],
+            "sdks": [{"id": "sdk", "package": "@kb-labs/sdk", "version": "2.120.1",
+                      "tarball": "sdk.tgz", "sha256": "sdk-sha", "config": []}],
+            "plugins": [], "adapters": [],
+        }
+        with tempfile.TemporaryDirectory(prefix="journey-release-manifests-") as temporary:
+            root = Path(temporary)
+            installer_case_steps._stage_candidate_release_manifests(index, root)
+            platform_manifest = json.loads((root / "node_modules/@kb-labs/core-runtime/kb-create.manifest.json").read_text())
+            host_manifest = json.loads((root / "node_modules/@kb-labs/host-app/kb-create.manifest.json").read_text())
+            self.assertEqual(platform_manifest["schema"], "kb.create.artifact-manifest/v2")
+            self.assertEqual(platform_manifest["id"], "platform")
+            self.assertEqual(platform_manifest["package"], "@kb-labs/core-runtime")
+            self.assertEqual(platform_manifest["requirements"][0]["default"], {"storage": "@kb-labs/adapters-fs"})
+            self.assertEqual(host_manifest["version"], "2.120.1")
+            self.assertEqual(host_manifest["requirements"], [])
+
+        with tempfile.TemporaryDirectory(prefix="journey-release-manifests-unsafe-") as temporary:
+            with self.assertRaisesRegex(RuntimeError, "unsafe package name"):
+                installer_case_steps._stage_candidate_release_manifests({"plugins": [{
+                    "id": "bad", "package": "../bad", "version": "1", "tarball": "x", "sha256": "y",
+                }]}, Path(temporary))
+
     def test_workspace_package_can_complete_provenance_without_an_index_record(self):
         package = "@kb-labs/cli-commands"
         version = "2.120.1"

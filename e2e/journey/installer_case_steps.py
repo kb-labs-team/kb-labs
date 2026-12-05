@@ -159,6 +159,37 @@ def _candidate_provenance_source_tarball(item: dict, source_tarballs: dict[tuple
     return source_tarball
 
 
+def _stage_candidate_release_manifests(index: dict, manifest_root: Path) -> None:
+    """Recreate the release prep's generated artifact manifests for sealing."""
+    for item in _candidate_package_records(index):
+        package = item["package"]
+        if not isinstance(item.get("id"), str) or not item["id"]:
+            raise RuntimeError(f"candidate release index has no artifact ID for {package}")
+        package_path = PurePosixPath(package)
+        if package_path.is_absolute() or ".." in package_path.parts or not package_path.parts:
+            raise RuntimeError(f"candidate release index has an unsafe package name: {package}")
+        package_root = manifest_root / "node_modules" / Path(*package_path.parts)
+        package_root.mkdir(parents=True, exist_ok=True)
+        requirements = []
+        for config in item.get("config", []):
+            requirement = dict(config)
+            default = requirement.get("default")
+            if default:
+                try:
+                    requirement["default"] = json.loads(default)
+                except (TypeError, json.JSONDecodeError) as error:
+                    raise RuntimeError(f"candidate release index has an invalid default for {package}") from error
+            requirements.append(requirement)
+        manifest = {
+            "schema": "kb.create.artifact-manifest/v2",
+            "id": item["id"],
+            "package": package,
+            "version": item["version"],
+            "requirements": requirements,
+        }
+        (package_root / "kb-create.manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
 def commit_marketplace_install_record(receipt: dict) -> dict | None:
     """Return the resolved Marketplace record for the requested Commit scenario plugin."""
     installs = receipt.get("marketplaceInstalls", [])
@@ -379,6 +410,7 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
     mutated_index = directory / "release-index-provenance-mismatch.json"
     candidate_input = directory / "candidate-index.json"
     candidate_input.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+    _stage_candidate_release_manifests(index, manifest_root)
     result = evidence_run_command([sealer, "--input", str(candidate_input), "--manifest-root", str(manifest_root),
                                    "--output", str(mutated_index)], timeout=300)
     if result.returncode != 0:
