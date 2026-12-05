@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -374,6 +375,76 @@ func TestExpandBuildDependencyClosureAddsUpstreamPackages(t *testing.T) {
 
 	if len(closure) != 2 || closure[0].Name != "@kb/core" || closure[1].Name != "@kb/app" {
 		t.Fatalf("closure = %v, want [@kb/core @kb/app]", closure)
+	}
+}
+
+func TestExpandBuildDependencyClosureTerminatesOnWorkspaceCycles(t *testing.T) {
+	root := t.TempDir()
+	aDir := filepath.Join(root, "packages", "a")
+	bDir := filepath.Join(root, "packages", "b")
+	writePkgJSON(t, aDir, `{"name":"@fixture/a","dependencies":{"@fixture/b":"workspace:*"}}`)
+	writePkgJSON(t, bDir, `{"name":"@fixture/b","dependencies":{"@fixture/a":"workspace:*"}}`)
+	a := workspace.Package{Name: "@fixture/a", Dir: aDir}
+	b := workspace.Package{Name: "@fixture/b", Dir: bDir}
+	closure, err := expandBuildDependencyClosure([]workspace.Package{a}, []workspace.Package{a, b})
+	if err != nil {
+		t.Fatalf("expand cyclic workspace closure: %v", err)
+	}
+	if len(closure) != 2 || closure[0].Name != a.Name || closure[1].Name != b.Name {
+		t.Fatalf("closure = %v, want workspace-ordered [@fixture/a @fixture/b]", closure)
+	}
+}
+
+func TestTargetedTestsOrderEveryUpstreamBuildBeforeManifestLoading(t *testing.T) {
+	root := t.TempDir()
+	makePackage := func(rel, name, category, dependencies, prerequisite, marker string) workspace.Package {
+		dir := filepath.Join(root, rel)
+		writePkgJSON(t, dir, `{"name":"`+name+`","scripts":{"build":"true","test":"true"},"dependencies":`+dependencies+`}`)
+		command := "touch " + filepath.Join(root, marker)
+		if prerequisite != "" {
+			command = "test -f " + filepath.Join(root, prerequisite) + " && touch " + filepath.Join(root, marker)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "build.sh"), []byte(command+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return workspace.Package{Name: name, Dir: dir, Category: category}
+	}
+	ipc := makePackage("core/ipc", "@fixture/ipc", "ts-lib", `{}`, "", "ipc-built")
+	runtime := makePackage("core/runtime", "@fixture/runtime", "ts-lib", `{"@fixture/ipc":"workspace:*"}`, "ipc-built", "runtime-built")
+	sdk := makePackage("sdk", "@fixture/sdk", "ts-lib", `{"@fixture/runtime":"workspace:*"}`, "runtime-built", "sdk-built")
+	agents := makePackage("plugins/agents", "@fixture/agents", "plugin-entry", `{"@fixture/sdk":"workspace:*"}`, "sdk-built", "agents-built")
+	all := []workspace.Package{ipc, runtime, sdk, agents}
+	ws := &workspace.Workspace{Root: root, Packages: all}
+	if output, err := exec.Command("git", "-C", root, "init", "--quiet").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, output)
+	}
+	if output, err := exec.Command("git", "-C", root, "add", "--all").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v: %s", err, output)
+	}
+	cfg := &config.DevkitConfig{Tasks: map[string]config.TaskConfig{
+		"build": {{Categories: []string{"ts-lib", "plugin-entry"}, Command: "sh build.sh", Deps: []string{"^build"}}},
+		"test":  {{Categories: []string{"ts-lib", "plugin-entry"}, Command: "true", Deps: []string{"build"}}},
+	}}
+	selected := []workspace.Package{ipc, agents}
+	result, err := Run(ws, cfg, RunOptions{
+		Tasks: []string{"test"}, Packages: selected, NoCache: true, Concurrency: 4,
+		WSRoot: root, CacheRoot: filepath.Join(root, ".kb", "devkit"),
+	})
+	if err != nil {
+		t.Fatalf("run targeted tests: %v", err)
+	}
+	if !result.OK {
+		t.Fatalf("targeted test build closure failed: %+v", result.Results)
+	}
+	for _, marker := range []string{"ipc-built", "runtime-built", "sdk-built", "agents-built"} {
+		if _, err := os.Stat(filepath.Join(root, marker)); err != nil {
+			t.Errorf("targeted test run did not produce prerequisite marker %s: %v", marker, err)
+		}
+	}
+	for _, task := range result.Results {
+		if task.Task == "test" && task.Package != "@fixture/agents" && task.Package != "@fixture/ipc" {
+			t.Errorf("targeted test run expanded test coverage to upstream package %s", task.Package)
+		}
 	}
 }
 

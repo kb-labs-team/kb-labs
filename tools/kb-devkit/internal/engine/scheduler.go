@@ -229,7 +229,20 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 			return def != nil && def.ManualOnly
 		}
 	}
-	nodes, err := buildDAGSeeded(pkgs, opts.Tasks, cfg, ws, seed)
+	var nodes map[nodeKey]dagNode
+	var err error
+	if containsTask(opts.Tasks, "test") || containsTask(opts.Tasks, "test:cli") {
+		// A targeted test run still needs every upstream build artifact. Keep
+		// test nodes limited to the requested packages, while letting their
+		// build prerequisites traverse the full workspace dependency closure.
+		buildPackages, closureErr := expandBuildDependencyClosure(pkgs, ws.Packages)
+		if closureErr != nil {
+			return RunResult{}, closureErr
+		}
+		nodes, err = buildDAGSeededWithDependencies(pkgs, buildPackages, opts.Tasks, cfg, ws, seed)
+	} else {
+		nodes, err = buildDAGSeeded(pkgs, opts.Tasks, cfg, ws, seed)
+	}
 	if err != nil {
 		return RunResult{}, err
 	}
@@ -521,6 +534,10 @@ func expandBuildDependencyClosure(selected, all []workspace.Package) ([]workspac
 	for _, pkg := range all {
 		byName[pkg.Name] = pkg
 	}
+	reader, err := NewWorkspaceDependencyReader(byName)
+	if err != nil {
+		return nil, err
+	}
 
 	seen := make(map[string]bool, len(selected))
 	queue := make([]workspace.Package, 0, len(selected))
@@ -534,7 +551,7 @@ func expandBuildDependencyClosure(selected, all []workspace.Package) ([]workspac
 	for len(queue) > 0 {
 		pkg := queue[0]
 		queue = queue[1:]
-		depNames, err := WorkspaceDeps(pkg.Dir, byName)
+		depNames, err := reader.WorkspaceDeps(pkg.Dir)
 		if err != nil {
 			return nil, err
 		}
@@ -702,14 +719,25 @@ func buildDAGSeeded(
 	ws *workspace.Workspace,
 	omit seedFilter,
 ) (map[nodeKey]dagNode, error) {
+	return buildDAGSeededWithDependencies(pkgs, pkgs, taskNames, cfg, ws, omit)
+}
+
+func buildDAGSeededWithDependencies(
+	pkgs []workspace.Package,
+	dependencyPackages []workspace.Package,
+	taskNames []string,
+	cfg *config.DevkitConfig,
+	ws *workspace.Workspace,
+	omit seedFilter,
+) (map[nodeKey]dagNode, error) {
 	// Build package name → Package map.
-	pkgByName := make(map[string]workspace.Package, len(pkgs))
-	for _, p := range pkgs {
+	pkgByName := make(map[string]workspace.Package, len(dependencyPackages))
+	for _, p := range dependencyPackages {
 		pkgByName[p.Name] = p
 	}
 
 	// Build dep map: package name → all direct workspace dependencies with their manifest kind.
-	pkgDeps, err := buildPkgDepMap(pkgs, pkgByName)
+	pkgDeps, err := buildPkgDepMap(dependencyPackages, pkgByName)
 	if err != nil {
 		return nil, err
 	}
