@@ -154,7 +154,7 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
-    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
+    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
 });
 
@@ -714,10 +714,13 @@ test('affected unit and CLI shards run only for full execution and preserve exac
     'master CI runs the complete shipped kb-create test task');
   assert.ok(devkit.workspace.categories['go-binary'].match.includes('tools/kb-create'));
   assert.equal(devkit.tasks.test.find((task) => task.categories?.includes('go-binary')).command, 'make test',
-    'the complete Go suite remains registered for kb-create on master and nightly');
-  const nightly = load(readFileSync(join(root, '.github/workflows/reusable-nightly-workspace.yml'), 'utf8'));
-  assert.match(nightly.jobs['full-workspace'].steps.find((step) => step.name === 'Run workspace unit tests').run, /run test --no-cache/,
-    'nightly retains the full workspace test task');
+    'the complete Go suite remains registered for kb-create');
+  const nightlyTests = master.jobs.checks.steps.find((step) => step.name === 'Run ${{ matrix.task }} (full nightly scope)');
+  assert.match(nightlyTests.run, /run \$\{\{ matrix\.task \}\} --no-cache/,
+    'nightly retains every package in the full workspace test task');
+  assert.doesNotMatch(nightlyTests.run, /--lane/);
+  assert.ok(devkit.tasks.test.some((task) => task.categories?.includes('internal-tool')),
+    'the unfiltered task includes internal-tool checks');
   const launcherContracts = ciPr.jobs['launcher-v2-contracts'];
   assert.equal(launcherContracts.if, "needs.e2e-test-plan.outputs.launcher_changed == 'true' || needs.e2e-test-plan.outputs.has_launcher == 'true'");
   assert.equal(launcherContracts.strategy.matrix.include.length, 5,
