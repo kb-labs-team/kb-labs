@@ -440,6 +440,7 @@ describe('NpmPackageSource', () => {
       const cacheRoot = path.join(root, 'pnpm-store', 'sealed-cache');
       await fs.mkdir(cacheRoot, { recursive: true });
       await fs.symlink(cacheRoot, path.join(root, '.kb', 'v2', 'cache'), 'dir');
+      const canonicalCacheRoot = await fs.realpath(cacheRoot);
       const receipt = JSON.stringify({ plan: { artifacts: [
         { package: sealedPackage, sha256: sealedDigest, tarball: 'registry/sealed-runtime.tgz', kind: 'sdk' },
       ] } }) + '\n';
@@ -447,7 +448,7 @@ describe('NpmPackageSource', () => {
       const workspacePath = path.join(root, 'pnpm-workspace.yaml');
       const workspace = (await fs.readFile(workspacePath, 'utf8')).replace(
         'overrides:\n  unrelated-package: 1.0.0',
-        `overrides:\n  "${sealedPackage}": "file:${path.join(cacheRoot, 'packages', `${sealedDigest}.tgz`).replaceAll('\\', '/')}"\n  unrelated-package: 1.0.0`,
+        `overrides:\n  "${sealedPackage}": "file:${path.join(canonicalCacheRoot, 'packages', `${sealedDigest}.tgz`).replaceAll('\\', '/')}"\n  unrelated-package: 1.0.0`,
       );
       await fs.writeFile(workspacePath, workspace);
       const sealedInstalledPackage = path.join(root, 'node_modules', ...sealedPackage.split('/'), 'package.json');
@@ -609,6 +610,7 @@ describe('NpmPackageSource', () => {
       await fs.mkdir(path.join(root, '.kb', 'v2'), { recursive: true });
       cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-shared-cache-'));
       await fs.symlink(cacheRoot, path.join(root, '.kb', 'v2', 'cache'), 'dir');
+      const canonicalCacheRoot = await fs.realpath(cacheRoot);
       await fs.writeFile(path.join(root, '.kb', 'v2', 'receipt.json'), JSON.stringify({
         id: 'sealed-platform',
         plan: { artifacts: [
@@ -639,8 +641,8 @@ describe('NpmPackageSource', () => {
       expect(JSON.parse(await fs.readFile(packageFile, 'utf8')).dependencies).toEqual({});
       await fs.writeFile(workspaceFile, [
         'overrides:',
-        `  "@kb-labs/workflow-daemon": file:${path.join(cacheRoot, 'packages', 'abc123.tgz').replaceAll('\\', '/')}`,
-        `  "@kb-labs/gateway-app": file:${path.join(cacheRoot, 'packages', 'def456.tgz').replaceAll('\\', '/')}`,
+        `  "@kb-labs/workflow-daemon": file:${path.join(canonicalCacheRoot, 'packages', 'abc123.tgz').replaceAll('\\', '/')}`,
+        `  "@kb-labs/gateway-app": file:${path.join(canonicalCacheRoot, 'packages', 'def456.tgz').replaceAll('\\', '/')}`,
         '',
       ].join('\n'));
       await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-analytics-file', '2.120.1'))
