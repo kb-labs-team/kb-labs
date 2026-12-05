@@ -267,6 +267,11 @@ OUTER_GROUP_DEPENDENCIES = {
     "update-variants": ("host-running", "platform-version-known", "project-registered", "fixtures-installed"),
     "project": ("host-running", "platform-version-known"),
     "marketplace": ("host-running", "project-registered"),
+    # A targeted Registry lane claim is declared as `marketplace.registry`,
+    # while the shared service runner owns the `marketplace-registry` group.
+    # Keep the outer state graph aligned so a partial batch still establishes
+    # the host, project and CLI session required by the Registry journey.
+    "marketplace-registry": ("host-running", "project-registered", "session"),
     "marketplace-fixtures": ("host-running", "project-registered", "marketplace-available"),
     "adapters": ("host-running", "project-registered"),
     "plugin-author": ("host-running", "project-registered", "fixtures-installed", "session"),
@@ -407,6 +412,9 @@ def outer_selection_groups() -> dict[str, dict]:
         spec["capabilities"] = set(spec.get("capabilities", ())) | {group}
         spec["depends_on"] = tuple(dict.fromkeys((*spec.get("depends_on", ()), *dependencies)))
         groups[group] = spec
+    registry_group = groups.get("marketplace-registry")
+    if registry_group is not None:
+        registry_group["capabilities"] = set(registry_group.get("capabilities", ())) | {"marketplace.registry"}
     empty_project_spec = dict(groups.get("studio-empty-project", {}))
     empty_project_spec["capabilities"] = set(empty_project_spec.get("capabilities", ())) | {"studio-empty-project"}
     empty_project_spec["depends_on"] = OUTER_GROUP_DEPENDENCIES["studio-empty-project"]

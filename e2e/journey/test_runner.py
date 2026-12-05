@@ -94,6 +94,35 @@ class HealthyWorkflowRunLookupTests(unittest.TestCase):
 
 
 class WorkflowHostStateBoundaryTests(unittest.TestCase):
+    # case: S-010.9
+    def test_selected_registry_marketplace_claim_selects_its_outer_state_prerequisites(self):
+        selection = JourneySelection(
+            requested=("S-010.9",), claims=frozenset({"S-010.9"}), owning_steps={},
+            prerequisite_steps=frozenset(), prerequisite_flows=frozenset(),
+            capabilities=frozenset({"marketplace.registry"}),
+            runner_selector="service-marketplace-registry:secured", requested_runners="",
+        )
+        journey = Journey("secured", "selected-marketplace-registry-state", selection=selection)
+        groups = runner.outer_selection_groups()
+        graph = FlowGraph(journey, runner.OUTER_GROUP_DEPENDENCIES, groups=groups)
+
+        self.assertIn("marketplace-registry", graph.selected_groups)
+        self.assertTrue({"platform-installed", "host-running", "project-registered", "session"}
+                        .issubset(graph.needed_states))
+
+        # If a required state producer has not run, the selected journey must
+        # be blocked rather than silently reporting a passing empty flow.
+        calls = []
+        outcome = graph.flow(
+            "Studio and CLI use the signed Marketplace Registry across a host restart",
+            "marketplace-registry", "marketplace.registry",
+            lambda: calls.append("journey") or None,
+            cases=["S-010.9"],
+        )
+        self.assertEqual(outcome, "BLOCKED")
+        self.assertEqual(calls, [])
+        self.assertIn("state host-running", journey.steps[-1].message)
+
     # case: S-120.1
     def test_empty_project_studio_claim_selects_a_host_only_group(self):
         groups = runner.outer_selection_groups()
