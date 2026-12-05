@@ -113,7 +113,8 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   }
   const warmLookup = ciPr.jobs.build.steps.find(step => step.name === 'Find a completed same-repository PR build artifact');
   assert.match(warmLookup.if, /merge_group/);
-  assert.equal(warmLookup['timeout-minutes'], 4);
+  assert.equal(warmLookup['timeout-minutes'], 5);
+  assert.equal(warmLookup['continue-on-error'], true, 'lookup timeout must continue to the required cold build');
   assert.match(warmLookup.with.script, /findWarmBuildCandidate/);
   assert.match(warmLookup.with.script, /github\.rest\.actions\.listArtifactsForRepo/);
   const warmLookupModule = readFileSync(join(root, 'scripts/ci/warm-build-lookup.cjs'), 'utf8');
@@ -124,8 +125,9 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   assert.match(warmLookupModule, /commit\?\.tree\?\.sha === expected\.tree/);
   assert.match(warmLookupModule, /commit\?\.parents\?\.\[0\]\?\.sha === expected\.base/);
   assert.match(warmLookupModule, /commit\?\.parents\?\.\[1\]\?\.sha === run\.head_sha/);
-  assert.match(warmLookupModule, /if \(compatibleRunIds\.size === 0\) return null/);
-  assert.match(warmLookupModule, /DEFAULT_WAIT_MS = 180_000/);
+  assert.match(warmLookupModule, /if \(compatibleRunIds\.size === 0 && artifactPendingUntil\.size === 0\) return null/);
+  assert.match(warmLookupModule, /DEFAULT_WAIT_MS = 210_000/);
+  assert.match(warmLookupModule, /ARTIFACT_INDEX_GRACE_MS = 20_000/);
   assert.match(warmLookupModule, /Build \/ Warm TypeScript/);
   const sourceProof = ciPr.jobs.build.steps.find(step => step.name === 'Verify warm artifact producer commit');
   assert.match(sourceProof.if, /warm-lookup.outputs.found == 'true'/);
@@ -148,6 +150,21 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   for (const removed of ['release-build-preflight', 'full-dist-for-devkit-build', 'full-unit-tests', 'devkit-checks']) {
     assert.ok(!evidenceNeeds.includes(removed), `${removed} must not remain a CI evidence dependency`);
   }
+});
+
+test('warm lookup errors and timeouts cannot skip the authoritative cold build', () => {
+  const steps = ciPr.jobs.build.steps;
+  const lookup = steps.find(step => step.name === 'Find a completed same-repository PR build artifact');
+  const download = steps.find(step => step.uses?.startsWith('actions/download-artifact@') && step.if?.includes('warm-lookup.outputs.found'));
+  const validate = steps.find(step => step.name === 'Validate and import warm build artifacts');
+  const coldBuild = steps.find(step => step.name === 'Build (affected dependency closure)');
+
+  assert.equal(lookup['continue-on-error'], true, 'a lookup timeout must not make the required build job stop');
+  assert.match(lookup.with.script, /write\('found', 'false'\)/, 'missing output remains a cold-build fallback');
+  assert.equal(download['continue-on-error'], true, 'a partial or unavailable artifact download must reach validation fallback');
+  assert.equal(validate['continue-on-error'], true, 'an invalid or incomplete artifact must reach the cold build');
+  assert.equal(coldBuild.if, "steps.warm-validate.outputs.valid != 'true'");
+  assert.doesNotMatch(coldBuild.if, /warm-lookup/, 'cold-build scheduling depends only on validated import success');
 });
 
 test('PR preflight runs the targeted CI workflow regression suite', () => {
