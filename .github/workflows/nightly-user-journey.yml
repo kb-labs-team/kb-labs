@@ -118,7 +118,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          previous_run=$(gh run list --workflow nightly-user-journey.yml --status completed --limit 10 --json databaseId --jq '.[0].databaseId // empty')
+          previous_run=$(gh run list --workflow nightly-user-journey.yml --status completed --branch master --limit 10 --json databaseId --jq '.[0].databaseId // empty')
           if [ -n "$previous_run" ]; then
             gh run download "$previous_run" --name "nightly-user-journey-$previous_run" --dir .journey/previous || true
           fi
