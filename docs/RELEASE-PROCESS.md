@@ -15,10 +15,12 @@ only gate.
 
 ## Candidate gates
 
-`release-build-candidate.yml` first runs the installer and user-scenario
-journey contract. The candidate cannot build while any declared scenario is
-marked NOT COVERED or while a journey fails. The contract and current gaps are
-listed in the [release journey coverage page](/guides/release-journey-coverage).
+`release-build-candidate.yml` resolves the release gate policy before building.
+It runs the installer and user-scenario Journey when that policy requires it; a
+required Journey must cover the declared scenarios and pass before the candidate
+can build. The contract and current gaps are listed in the [release journey
+coverage page](/guides/release-journey-coverage). Workspace unit verification and
+platform E2E also run against the exact candidate SHA.
 
 The workflow engine creates a release intent and dispatches the candidate
 builder. The candidate workflow creates the immutable bundle; the delivery
@@ -46,8 +48,8 @@ path. The workflow engine invokes delivery for `canary` or `stable` only after
 the candidate identity and smoke evidence are valid.
 
 The delivery workflow's post-publish smoke remains a bounded
-installer/package/config/workflow check. Before candidate build, the release
-journey gate above exercises the declared user scenarios, including service
+installer/package/config/workflow check. When release policy selects the
+pre-build Journey, it exercises the declared user scenarios, including service
 startup; a green post-publish smoke does not replace that matrix.
 
 The first release records exact staged platform, SDK and binary versions and
