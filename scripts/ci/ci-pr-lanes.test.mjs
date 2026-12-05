@@ -328,6 +328,9 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   assert.equal(collect.env.MASTER_CI_RESULT, '${{ needs.master-ci.result }}');
   assert.match(collect.run, /master-ci-result\.json/);
   assert.match(collect.run, /source-sha\.txt/);
+  const reportArtifact = reportSteps.find((step) => step.uses?.startsWith('actions/upload-artifact@')
+    && step.with?.name === 'nightly-user-journey-${{ github.run_id }}');
+  assert.equal(reportArtifact.with['include-hidden-files'], true, 'the .journey report and evidence files must be archived');
   assert.equal(reportSteps.find((step) => step.uses?.startsWith('actions/download-artifact@')
     && step.with?.name === 'master-smoke-${{ github.run_id }}').with.path,
   '.journey/nightly-results/master-smoke-evidence');
