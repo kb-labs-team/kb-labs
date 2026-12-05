@@ -12,7 +12,7 @@ import (
 	"github.com/kb-labs/devkit/internal/workspace"
 )
 
-// case: S-261.12
+// case: S-261.13
 func TestExecutorCASTraceReportsMissThenHitWithoutFilesystemPaths(t *testing.T) {
 	root := t.TempDir()
 	cacheRoot := filepath.Join(root, "cas")
@@ -71,7 +71,7 @@ func TestExecutorCASTraceReportsMissThenHitWithoutFilesystemPaths(t *testing.T) 
 	}
 }
 
-// case: S-261.12
+// case: S-261.13
 func TestCASTraceRequiresExplicitGitHubActionsFlag(t *testing.T) {
 	t.Setenv("GITHUB_ACTIONS", "false")
 	t.Setenv("KB_DEVKIT_CAS_TRACE", "1")
@@ -89,8 +89,35 @@ func TestCASTraceRequiresExplicitGitHubActionsFlag(t *testing.T) {
 	}
 }
 
-// case: S-261.12
-func TestExecutorCASTraceReportsMissingObjectRestore(t *testing.T) {
+// case: S-261.13
+func TestExecutorCASTraceDistinguishesSkippedLookups(t *testing.T) {
+	root := t.TempDir()
+	cacheRoot := filepath.Join(root, "cas")
+	store, err := cache.NewLocalStore(cacheRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trace bytes.Buffer
+	exec := &Executor{
+		objects: store, manifests: cache.NewManifestStore(cacheRoot), states: cache.NewStateStore(cacheRoot),
+		wsRoot: root, logRoot: filepath.Join(cacheRoot, "logs"), runtimeFingerprint: "fixture-toolchain", casTrace: &trace,
+	}
+	pkgDir := filepath.Join(root, "pkg")
+	writeFile(t, filepath.Join(pkgDir, "input.ts"), "export const value = 3\n")
+	pkg := workspace.Package{Name: "@fixture/skipped", Dir: pkgDir}
+
+	cacheDisabled := exec.Run(pkg, TaskDef{Name: "uncached", Command: "true", Cache: false}, false, nil)
+	noCacheRequested := exec.Run(pkg, TaskDef{Name: "build", Command: "true", Cache: true}, true, nil)
+	if !cacheDisabled.OK || !noCacheRequested.OK {
+		t.Fatalf("uncached runs = %+v, %+v", cacheDisabled, noCacheRequested)
+	}
+	if !strings.Contains(trace.String(), `"outcome":"cache_disabled"`) || !strings.Contains(trace.String(), `"outcome":"no_cache_requested"`) {
+		t.Fatalf("trace = %q, want both skipped-lookup outcomes", trace.String())
+	}
+}
+
+// case: S-261.13
+func TestExecutorCASTraceReportsGenericRestoreFailureForMissingObject(t *testing.T) {
 	root := t.TempDir()
 	cacheRoot := filepath.Join(root, "cas")
 	store, err := cache.NewLocalStore(cacheRoot)
@@ -124,11 +151,106 @@ func TestExecutorCASTraceReportsMissingObjectRestore(t *testing.T) {
 	if !result.OK || result.Cached {
 		t.Fatalf("run = %+v, want successful execution after restore miss", result)
 	}
-	if !strings.Contains(trace.String(), `"outcome":"restore_failed_missing_object"`) {
-		t.Fatalf("trace = %q, want missing-object restore reason", trace.String())
+	if !strings.Contains(trace.String(), `"outcome":"restore_failed"`) {
+		t.Fatalf("trace = %q, want generic restore failure", trace.String())
 	}
 	if strings.Contains(trace.String(), root) {
 		t.Fatalf("trace leaked filesystem path: %q", trace.String())
+	}
+}
+
+// case: S-261.13
+func TestExecutorCASTraceDoesNotMislabelLaterMissingModeAfterOtherRestoreFailure(t *testing.T) {
+	root := t.TempDir()
+	cacheRoot := filepath.Join(root, "cas")
+	store, err := cache.NewLocalStore(cacheRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trace bytes.Buffer
+	exec := &Executor{
+		objects: store, manifests: cache.NewManifestStore(cacheRoot), states: cache.NewStateStore(cacheRoot),
+		wsRoot: root, logRoot: filepath.Join(cacheRoot, "logs"), runtimeFingerprint: "fixture-toolchain", casTrace: &trace,
+	}
+	pkgDir := filepath.Join(root, "pkg")
+	writeFile(t, filepath.Join(pkgDir, "input.ts"), "export const value = 4\n")
+	pkg := workspace.Package{Name: "@fixture/other-restore-failure", Dir: pkgDir}
+	occupiedDir := filepath.Join(pkgDir, "dist", "occupied.js")
+	if err := os.MkdirAll(occupiedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mode := uint32(0o644)
+	objectHash, err := store.Put(strings.NewReader("cached output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := TaskDef{Name: "build", Command: "true", Inputs: []string{"input.ts"}, Outputs: []string{"dist/**"}, Cache: true}
+	inputHash, err := hashTaskInputs(pkg, def, nil, exec.runtimeFingerprint, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.manifests.Put(pkg.Name, def.Name, &cache.Manifest{
+		InputHash: inputHash,
+		ExitCode:  0,
+		Outputs: []cache.OutputRef{
+			{Path: "dist/occupied.js", Object: objectHash, Mode: &mode},
+			{Path: "dist/later.js", Object: objectHash},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	result := exec.Run(pkg, def, false, nil)
+	if !result.OK || result.Cached {
+		t.Fatalf("run = %+v, want successful execution after restore failure", result)
+	}
+	if !strings.Contains(trace.String(), `"outcome":"restore_failed"`) {
+		t.Fatalf("trace = %q, want generic restore failure", trace.String())
+	}
+	if strings.Contains(trace.String(), `"outcome":"restore_failed_missing_mode"`) {
+		t.Fatalf("trace falsely classified later missing mode: %q", trace.String())
+	}
+}
+
+// case: S-261.13
+func TestExecutorCASTraceReportsMissingOutputModePrecisely(t *testing.T) {
+	root := t.TempDir()
+	cacheRoot := filepath.Join(root, "cas")
+	store, err := cache.NewLocalStore(cacheRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trace bytes.Buffer
+	exec := &Executor{
+		objects: store, manifests: cache.NewManifestStore(cacheRoot), states: cache.NewStateStore(cacheRoot),
+		wsRoot: root, logRoot: filepath.Join(cacheRoot, "logs"), runtimeFingerprint: "fixture-toolchain", casTrace: &trace,
+	}
+	pkgDir := filepath.Join(root, "pkg")
+	writeFile(t, filepath.Join(pkgDir, "input.ts"), "export const value = 5\n")
+	pkg := workspace.Package{Name: "@fixture/missing-mode", Dir: pkgDir}
+	objectHash, err := store.Put(strings.NewReader("cached output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := TaskDef{Name: "build", Command: "true", Inputs: []string{"input.ts"}, Outputs: []string{"dist/**"}, Cache: true}
+	inputHash, err := hashTaskInputs(pkg, def, nil, exec.runtimeFingerprint, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.manifests.Put(pkg.Name, def.Name, &cache.Manifest{
+		InputHash: inputHash,
+		ExitCode:  0,
+		Outputs:   []cache.OutputRef{{Path: "dist/legacy.js", Object: objectHash}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	result := exec.Run(pkg, def, false, nil)
+	if !result.OK || result.Cached {
+		t.Fatalf("run = %+v, want successful execution after restore failure", result)
+	}
+	if !strings.Contains(trace.String(), `"outcome":"restore_failed_missing_mode"`) {
+		t.Fatalf("trace = %q, want precise missing-mode outcome", trace.String())
 	}
 }
 

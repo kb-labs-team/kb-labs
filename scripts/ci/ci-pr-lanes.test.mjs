@@ -192,6 +192,15 @@ test('optional advisory lanes split exact type-check scope across existing shard
   assert.ok(!ciPr.jobs['affected-gate'].needs.includes('advisory-checks'), 'advisory feedback remains outside the required gate');
 });
 
+// case: S-261.13
+test('CAS trace is enabled only for the temporary verification PR branch', () => {
+  const checks = ciPr.jobs['advisory-checks'];
+  const traceStep = checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run ?? ''));
+  assert.ok(traceStep, 'the advisory consumer runs the trace-capable command');
+  assert.equal(traceStep.env.KB_DEVKIT_CAS_TRACE,
+    "${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'verify/cas-trace-post-822-20261205' && '1' || '0' }}");
+});
+
 // case: S-262.25
 test('PR affected gate is an always-running SHA-bound check independent of shadow jobs', () => {
   const gate = ciPr.jobs['affected-gate'];
