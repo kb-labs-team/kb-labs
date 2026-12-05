@@ -978,7 +978,9 @@ export async function createWorkflowWorker(
               const exportPatch = wsProvider && executionWorkspaceId
                 ? (wsProvider as IWorkspaceProvider).exportPatch
                 : undefined;
-              if (!exportPatch || !executionWorkspaceId) throw new Error('Workspace patch export capability is unavailable');
+              if (!exportPatch || !executionWorkspaceId) {
+                throw new Error('Workspace patch export capability is unavailable');
+              }
               const ownerRunId = typeof run.metadata?.['workspaceOwnerRunId'] === 'string'
                 ? run.metadata['workspaceOwnerRunId'] : run.id;
               const exported = await exportPatch.call(wsProvider, {
