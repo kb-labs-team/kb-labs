@@ -4,7 +4,7 @@ title: QA — exclude isolated worktrees from source claim scans
 persona: platform-team
 area: quality
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

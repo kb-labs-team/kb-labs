@@ -4,7 +4,7 @@ title: QA — scope workflow checks to selected workspace packages
 persona: developer
 area: quality
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

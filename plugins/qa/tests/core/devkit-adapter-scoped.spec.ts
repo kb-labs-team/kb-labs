@@ -6,7 +6,10 @@ describe('DevkitAdapter scoped runs', () => {
   it('passes selected package names to kb-devkit without changing the unscoped default', async () => {
     const exec = vi.fn().mockResolvedValue({
       code: 0,
-      stdout: JSON.stringify({ ok: true, results: [] }),
+      stdout: JSON.stringify({ ok: true, data: {
+        elapsed: '0s', results: [{ Package: 'kb-create', Task: 'test', OK: true }],
+        summary: { scheduled: 1, passed: 1, failed: 0, cached: 0, blocked: 0, notAffected: 0, skippedManual: 0, blockedTasks: [] },
+      } }),
       stderr: '',
     });
     const adapter = new DevkitAdapter({
