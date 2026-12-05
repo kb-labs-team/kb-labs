@@ -685,6 +685,7 @@ test('fails closed on a malformed requirements file rather than shipping the pac
   }
 });
 
+// case: S-214.6
 test('the sealer rejects a secret requirement that cannot reach a service', () => {
   const { result, text } = prepareWithGateway({ 'kb-create.requirements.json': requirementsFile([{ id: 'gateway.jwt', secret: true }]) });
   assert.notEqual(result.status, 0);
@@ -700,6 +701,7 @@ test('the sealer rejects a secret requirement that cannot reach a service', () =
   assert.match(failure.hint, /env.*services.*release-index preparation/i);
 });
 
+// case: S-214.7
 test('the sealer gives a secret default rule its own remediation hint', () => {
   const { result, text } = prepareWithGateway({ 'kb-create.requirements.json': requirementsFile([{
     id: 'gateway.jwt', secret: true, env: 'GATEWAY_JWT', services: ['gateway'], default: '"unsafe"',
