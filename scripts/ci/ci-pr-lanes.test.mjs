@@ -169,6 +169,7 @@ test('warm lookup errors and timeouts cannot skip the authoritative cold build',
 
 test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
+  const docsBot = workflow('docs-bot.yml');
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
     'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
@@ -185,7 +186,7 @@ test('docs-only draft route skips only workspace setup and optional warm build',
   assert.match(route.run, /scripts\/ci\/draft-pr-route\.mjs/);
   assert.match(route.env.FORCE_CODE_CI, /full-ci/);
   assert.match(route.env.FORCE_CODE_CI, /candidate/);
-  assert.equal(route.env.PR_HEAD_SHA, '${{ github.event.pull_request.head.sha }}');
+  assert.equal(route.env.PR_HEAD_SHA, "${{ github.event.pull_request.head.sha || '' }}");
 
   const routeTest = preflight.steps.find(step => step.name === 'Test draft route before workspace setup');
   const pnpmSetup = preflight.steps.find(step => step.uses?.startsWith('pnpm/action-setup@'));
@@ -205,9 +206,10 @@ test('docs-only draft route skips only workspace setup and optional warm build',
   assert.ok(!ciPr.jobs['affected-gate'].needs.includes('warm-build'), 'the warm build stays outside the required gate');
   assert.ok(!ciPr.jobs['ci-evidence'].needs.includes('warm-build'), 'the warm build stays outside required evidence');
 
-  for (const job of ['preflight', 'build-tools', 'e2e-test-plan', 'affected-check-zone-plan', 'affected-lint', 'affected-gate', 'ci-evidence']) {
+  for (const job of ['preflight', 'build-tools', 'e2e-test-plan', 'pr-test-plan-comment', 'affected-check-zone-plan', 'affected-lint', 'affected-gate', 'ci-evidence']) {
     assert.ok(ciPr.jobs[job], `${job} remains present for docs-only changes`);
   }
+  assert.ok(docsBot.on.pull_request, 'Docs Bot remains an independent pull-request workflow');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'));
   assert.ok(ciPr.jobs['ci-evidence'].needs.includes('affected-gate'));
   assert.ok(ciPr.on.merge_group, 'merge-group runs remain configured');
