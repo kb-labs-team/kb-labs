@@ -143,6 +143,18 @@ def _workspace_provenance_tarball(packages_directory: Path, package: str,
     return tarball
 
 
+def _candidate_provenance_source_tarball(item: dict, source_tarballs: dict[tuple[str, str], Path],
+                                         packages_directory: Path) -> Path:
+    """Resolve a provenance tarball from index records or packed workspace packages."""
+    key = item["package"], item["version"]
+    source_tarball = source_tarballs.get(key)
+    if source_tarball is None:
+        source_tarball = _workspace_provenance_tarball(
+            packages_directory, key[0], key[1], item.get("integrity", ""))
+        source_tarballs[key] = source_tarball
+    return source_tarball
+
+
 def commit_marketplace_install_record(receipt: dict) -> dict | None:
     """Return the resolved Marketplace record for the requested Commit scenario plugin."""
     installs = receipt.get("marketplaceInstalls", [])
@@ -335,11 +347,8 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
         package_set.mkdir()
     for position, item in enumerate(index.get("provenance", [])):
         key = item["package"], item["version"]
-        source_tarball = source_tarballs.get(key)
-        if source_tarball is None:
-            source_tarball = _workspace_provenance_tarball(
-                workspace_resource("e2e", "packages"), key[0], key[1], item.get("integrity", ""))
-            source_tarballs[key] = source_tarball
+        source_tarball = _candidate_provenance_source_tarball(
+            item, source_tarballs, workspace_resource("e2e", "packages"))
         filename = f"candidate-{position}.tgz"
         copy = original_set / filename
         shutil.copyfile(source_tarball, copy)

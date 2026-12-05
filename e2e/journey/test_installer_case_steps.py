@@ -337,9 +337,15 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 archive.addfile(member, io.BytesIO(manifest))
             integrity = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode()
 
-            resolved = installer_case_steps._workspace_provenance_tarball(
-                packages, package, version, integrity)
+            source_tarballs = {}
+            resolved = installer_case_steps._candidate_provenance_source_tarball(
+                {"package": package, "version": version, "integrity": integrity},
+                source_tarballs, packages)
             self.assertEqual(resolved, tarball)
+            self.assertEqual(source_tarballs[(package, version)], tarball)
+            self.assertEqual(installer_case_steps._candidate_provenance_source_tarball(
+                {"package": package, "version": version, "integrity": integrity},
+                source_tarballs, packages), tarball)
             with self.assertRaisesRegex(RuntimeError, "integrity disagrees"):
                 installer_case_steps._workspace_provenance_tarball(
                     packages, package, version, "sha512-wrong")
