@@ -16,7 +16,6 @@ import { EnvSecretProvider, WorkflowEngine, workflowDeadLetterCacheKey, workflow
 import { createExecutionBackend, createNormalizedExecutionBackend } from '@kb-labs/plugin-execution-factory/construct';
 import { createWorkflowWorker } from '../src/worker.js';
 
-// case: S-029.2, S-029.4, S-009.4
 describe('live workflow failure terminalization', () => {
   let roots: string[] = [];
   let children: ChildProcess[] = [];
@@ -41,6 +40,7 @@ describe('live workflow failure terminalization', () => {
     diagnostics: [{ code: 'FIXTURE_COMMAND_FAILED', severity: 'error', message: 'A task failed' }],
   };
 
+  // case: S-029.2, S-029.4
   it.each([
     ['handler throws', 'builtin:shell', { command: 'throw-handler' }, 'failed unexpectedly'],
     ['plugin is missing', 'plugin:@kb-labs/missing/handle', {}, 'Plugin not found'],

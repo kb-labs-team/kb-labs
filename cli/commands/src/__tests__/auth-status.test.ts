@@ -57,7 +57,6 @@ beforeEach(() => {
     machineExpired: false, sessionExpired: false }));
 });
 
-// case: S-041.5, S-041.6, S-041.8, S-100.1
 describe('kb auth status', () => {
   // case: S-216.2
   it('lists every Gateway session without exposing tokens', async () => {

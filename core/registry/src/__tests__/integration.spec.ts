@@ -245,7 +245,7 @@ describe('Registry Integration', () => {
     await registry.dispose();
   });
 
-  // case: S-282.1 S-282.2
+  // case: S-282.1, S-282.2
   it('refreshes workspace CLI commands when matched package membership changes', async () => {
     const platformRoot = path.join(root, 'workspace-platform');
     const projectRoot = path.join(root, 'workspace-project');
