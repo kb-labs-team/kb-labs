@@ -1,9 +1,39 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createAffectedTestPlan, parseAffectedTestSelection, verifyAffectedTestArtifacts, verifyShardResult } from './affected-test-shards.mjs';
+import { buildPrerequisitesForTestPackages, createAffectedTestPlan, parseAffectedTestSelection, verifyAffectedTestArtifacts, verifyShardResult } from './affected-test-shards.mjs';
 
 const sha = '1'.repeat(40);
 const baseSha = '2'.repeat(40);
+
+test('host app integration tests build their adapter and Marketplace plugin fixtures', () => {
+  assert.deepEqual(buildPrerequisitesForTestPackages(['@kb-labs/host-app']), [
+    '@kb-labs/adapters-analytics-sqlite',
+    '@kb-labs/adapters-eventbus-cache',
+    '@kb-labs/adapters-fs',
+    '@kb-labs/adapters-log-document',
+    '@kb-labs/adapters-log-ringbuffer',
+    '@kb-labs/adapters-openai',
+    '@kb-labs/adapters-pino',
+    '@kb-labs/adapters-service-transport-http',
+    '@kb-labs/adapters-sqlite',
+    '@kb-labs/adapters-state-broker',
+    '@kb-labs/commit',
+  ]);
+  assert.deepEqual(buildPrerequisitesForTestPackages(['@kb-labs/marketplace-api']), []);
+  assert.deepEqual(buildPrerequisitesForTestPackages(['@kb-labs/host-app', '@kb-labs/host-app']), [
+    '@kb-labs/adapters-analytics-sqlite',
+    '@kb-labs/adapters-eventbus-cache',
+    '@kb-labs/adapters-fs',
+    '@kb-labs/adapters-log-document',
+    '@kb-labs/adapters-log-ringbuffer',
+    '@kb-labs/adapters-openai',
+    '@kb-labs/adapters-pino',
+    '@kb-labs/adapters-service-transport-http',
+    '@kb-labs/adapters-sqlite',
+    '@kb-labs/adapters-state-broker',
+    '@kb-labs/commit',
+  ]);
+});
 
 // case: S-262.28
 test('affected unit and CLI shards partition the exact planned package union', () => {
