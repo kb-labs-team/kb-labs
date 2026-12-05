@@ -230,6 +230,8 @@ func TestAffectedPackagesSelectsFullGraphForUnownedPaths(t *testing.T) {
 		for _, relative := range []string{
 			"docs/qa/scenarios/S-262-journey-batch-on-github.md",
 			"docs/qa/scenarios/PC-001-clean-install.md",
+			"docs/qa/scenarios/new-case.md",
+			"docs/qa/scenarios/README.md",
 		} {
 			t.Run(relative, func(t *testing.T) {
 				selection, err := selectAffectedPackages(ws, []string{filepath.Join(root, filepath.FromSlash(relative))}, cfg.Affected.FullInputs)
@@ -243,7 +245,7 @@ func TestAffectedPackagesSelectsFullGraphForUnownedPaths(t *testing.T) {
 		}
 	})
 	t.Run("package edits keep their closure when a QA case also changes", func(t *testing.T) {
-		casePath := "docs/qa/scenarios/S-262-journey-batch-on-github.md"
+		casePath := "docs/qa/scenarios/new-case.md"
 		selection, err := selectAffectedPackages(ws, []string{
 			filepath.Join(core.Dir, "src", "index.ts"), filepath.Join(root, filepath.FromSlash(casePath)),
 		}, cfg.Affected.FullInputs)
@@ -255,13 +257,13 @@ func TestAffectedPackagesSelectsFullGraphForUnownedPaths(t *testing.T) {
 		}
 	})
 	t.Run("unknown QA directory files retain the full fallback", func(t *testing.T) {
-		relative := "docs/qa/scenarios/README.md"
+		relative := "docs/qa/scenarios/nested/new-case.md"
 		selection, err := selectAffectedPackages(ws, []string{filepath.Join(root, filepath.FromSlash(relative))}, cfg.Affected.FullInputs)
 		if err != nil {
 			t.Fatalf("AffectedPackages error: %v", err)
 		}
 		if len(selection.Packages) != len(ws.Packages) || selection.Reason != "full: unowned path "+relative {
-			t.Fatalf("selection = (%v, %q), want full graph for unknown QA directory file", packageNames(selection.Packages), selection.Reason)
+			t.Fatalf("selection = (%v, %q), want full graph for nested, unparsed QA markdown", packageNames(selection.Packages), selection.Reason)
 		}
 	})
 

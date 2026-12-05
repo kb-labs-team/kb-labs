@@ -106,7 +106,7 @@ test('QA case paths are validated in the quality zone without package build scop
   const selection = selectionFixture();
   selection.packages = [];
   selection.packageMetadata = [];
-  selection.selectionReason = 'validation-only: QA case path docs/qa/scenarios/S-262-journey-batch-on-github.md';
+  selection.selectionReason = 'validation-only: QA case path docs/qa/scenarios/new-case.md';
   for (const task of Object.keys(selection.taskPackages)) {
     selection.taskPackages[task] = [];
     selection.taskDependencies[task] = {};
@@ -114,7 +114,7 @@ test('QA case paths are validated in the quality zone without package build scop
   selection.skippedManualTasks = [];
   selection.testPackages = [];
   selection.testCliPackages = [];
-  const casePath = 'docs/qa/scenarios/S-262-journey-batch-on-github.md';
+  const casePath = 'docs/qa/scenarios/new-case.md';
   const plan = createAffectedCheckZonePlan({ sha, baseSha, changedPaths: [casePath], selection });
   assert.deepEqual(plan.zones.find(({ id }) => id === 'e2e-quality').changedPaths, [casePath]);
   assert.deepEqual(plan.zones.find(({ id }) => id === 'unclassified').changedPaths, []);

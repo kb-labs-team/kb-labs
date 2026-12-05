@@ -146,7 +146,7 @@ jobs:
           for (const change of plan.changes) {
             if (!change || !Array.isArray(change.paths) || change.paths.some((file) => typeof file !== 'string')) throw new Error('Invalid E2E plan change entry');
             if (change.paths.some((file) => /^(tools\/kb-create\/|tools\/kb-dev\/)/.test(file))) launcherChanged = true;
-            if (change.paths.some((file) => /^docs\/qa\/scenarios\/(?:S|PC)-\d+(?:-[a-z0-9][a-z0-9-]*)?\.md$/.test(file))) qaCasesChanged = true;
+            if (change.paths.some((file) => /^docs\/qa\/scenarios\/[^/]+\.md$/.test(file))) qaCasesChanged = true;
             if (change.paths.some((file) => releaseSensitive.some((pattern) => pattern.test(file)))) releasePreflight = true;
           }
           for (const zone of plan.selected) {
@@ -688,8 +688,8 @@ jobs:
   build:
     name: Build / TypeScript (affected)
     runs-on: ubuntu-latest
-    needs: [build-tools, e2e-test-plan]
-    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.e2e-test-plan.outputs.qa_cases_changed == 'true'
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: build-tools
     permissions:
       contents: read
       actions: read
@@ -1186,8 +1186,8 @@ jobs:
   affected-cli-qa:
     name: Tests / CLI build and QA validation
     runs-on: ubuntu-latest
-    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.e2e-test-plan.outputs.qa_cases_changed == 'true'
-    needs: [build-tools, build, e2e-test-plan]
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: [build-tools, build]
     permissions:
       contents: read
     steps:
@@ -1246,6 +1246,31 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
+
+  # Ordinary case-first PRs validate the real QA core without building the
+  # platform CLI or adapter graph. Full-ci and merge-group runs use affected-cli-qa.
+  qa-case-validation:
+    name: Tests / QA case and claims validation
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.e2e-test-plan.outputs.qa_cases_changed == 'true'
+    needs: [e2e-test-plan]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify tested SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - name: Validate QA cases and test claims
+        run: node scripts/ci/qa-case-validation.mjs | tee -a "$GITHUB_STEP_SUMMARY"
 
   affected-e2e-prepare:
     name: E2E / Affected prepare
@@ -1328,7 +1353,7 @@ jobs:
   affected-gate:
     name: PR gate / Affected
     runs-on: ubuntu-latest
-    needs: [preflight, build-tools, affected-lint, affected-release-preflight, build, checks, affected-tests, affected-cli-qa, internal-tool-tests, e2e-test-plan, affected-test-plan, affected-check-zone-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, launcher-v2-contracts, launcher-e2e]
+    needs: [preflight, build-tools, affected-lint, affected-release-preflight, build, checks, affected-tests, affected-cli-qa, qa-case-validation, internal-tool-tests, e2e-test-plan, affected-test-plan, affected-check-zone-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, launcher-v2-contracts, launcher-e2e]
     if: always()
     permissions:
       contents: read
@@ -1395,6 +1420,7 @@ jobs:
           CHECKS_RESULT: ${{ needs.checks.result }}
           TESTS_RESULT: ${{ needs.affected-tests.result }}
           CLI_QA_RESULT: ${{ needs.affected-cli-qa.result }}
+          QA_CASE_VALIDATION_RESULT: ${{ needs.qa-case-validation.result }}
           TEST_PLAN_RESULT: ${{ needs.affected-test-plan.result }}
           INTERNAL_TESTS_RESULT: ${{ needs.internal-tool-tests.result }}
           LAUNCHER_CONTRACTS_RESULT: ${{ needs.launcher-v2-contracts.result }}
@@ -1420,7 +1446,7 @@ jobs:
 
   ci-evidence:
     name: CI evidence
-    needs: [preflight, affected-release-preflight, e2e-test-plan, affected-test-plan, affected-check-zone-plan, launcher-v2-contracts, build-tools, affected-lint, build, checks, internal-tool-tests, launcher-e2e, affected-tests, affected-cli-qa, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, affected-gate]
+    needs: [preflight, affected-release-preflight, e2e-test-plan, affected-test-plan, affected-check-zone-plan, launcher-v2-contracts, build-tools, affected-lint, build, checks, internal-tool-tests, launcher-e2e, affected-tests, affected-cli-qa, qa-case-validation, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, affected-gate]
     if: always()
     uses: ./.github/workflows/reusable-ci-evidence.yml
     permissions:

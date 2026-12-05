@@ -1537,37 +1537,7 @@ func isKnownQACasePath(relative string) bool {
 		return false
 	}
 	name := strings.TrimPrefix(relative, pathPrefix)
-	if strings.Contains(name, "/") || !strings.HasSuffix(name, ".md") {
-		return false
-	}
-	stem := strings.TrimSuffix(name, ".md")
-	for _, kind := range []string{"S", "PC"} {
-		casePrefix := kind + "-"
-		if !strings.HasPrefix(stem, casePrefix) {
-			continue
-		}
-		remainder := strings.TrimPrefix(stem, casePrefix)
-		digits := 0
-		for digits < len(remainder) && remainder[digits] >= '0' && remainder[digits] <= '9' {
-			digits++
-		}
-		if digits == 0 {
-			return false
-		}
-		if digits == len(remainder) {
-			return true
-		}
-		if remainder[digits] != '-' || digits+1 == len(remainder) {
-			return false
-		}
-		for _, char := range remainder[digits+1:] {
-			if !(char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '-') {
-				return false
-			}
-		}
-		return true
-	}
-	return false
+	return name != "" && !strings.Contains(name, "/") && strings.HasSuffix(name, ".md")
 }
 
 func packagesAndDependents(ws *workspace.Workspace, direct []workspace.Package) ([]workspace.Package, error) {

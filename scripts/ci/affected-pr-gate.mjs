@@ -29,16 +29,20 @@ export function evaluateAffectedPrGate(input) {
   if (input.results?.testPlan !== expectedTestPlan) {
     throw new Error(`affected test plan result is ${input.results?.testPlan || 'missing'}, expected ${expectedTestPlan}`);
   }
-  const expectedCliQa = input.fullExecution || input.qaCasesChanged ? 'success' : 'skipped';
+  const expectedCliQa = input.fullExecution ? 'success' : 'skipped';
   if (input.results?.cliQa !== expectedCliQa) {
     throw new Error(`affected CLI build and QA result is ${input.results?.cliQa || 'missing'}, expected ${expectedCliQa}`);
+  }
+  const expectedCaseValidation = input.qaCasesChanged && !input.fullExecution ? 'success' : 'skipped';
+  if (input.results?.qaCaseValidation !== expectedCaseValidation) {
+    throw new Error(`QA case and claims validation result is ${input.results?.qaCaseValidation || 'missing'}, expected ${expectedCaseValidation}`);
   }
   const expectedLintResult = input.fullExecution ? 'skipped' : 'success';
   if (input.results?.lint !== expectedLintResult) {
     throw new Error(`fast affected lint result is ${input.results?.lint || 'missing'}, expected ${expectedLintResult}`);
   }
   for (const name of ['build', 'checks', 'tests']) {
-    const expected = (input.fullExecution || (name === 'build' && input.qaCasesChanged)) ? 'success' : 'skipped';
+    const expected = input.fullExecution ? 'success' : 'skipped';
     if (input.results?.[name] !== expected) {
       throw new Error(`affected ${name} result is ${input.results?.[name] || 'missing'}, expected ${expected}`);
     }
@@ -77,7 +81,7 @@ export function evaluateAffectedPrGate(input) {
 
   const scope = input.fullExecution
     ? `Full affected checks (build, complete lint, type-check, unit/CLI, and CLI build/QA validation)${input.fullCi ? ', plus selected E2E/release checks' : '; selected E2E/release checks remain deferred'}`
-    : `Fast PR checks (affected lint except exported-parameter rule pending cross-package declarations, dependency policy, Go control-plane tests, selector and SHA); full lint, affected build/type-check/unit/CLI and selected E2E/release checks are deferred${input.qaCasesChanged ? '; the bounded CLI and QA case/claims validation lane runs for changed product cases' : ''}`;
+    : `Fast PR checks (affected lint except exported-parameter rule pending cross-package declarations, dependency policy, Go control-plane tests, selector and SHA); full lint, affected build/type-check/unit/CLI and selected E2E/release checks are deferred${input.qaCasesChanged ? '; the lightweight QA case/claims validator runs for changed product cases' : ''}`;
   return [
     `Tested merge SHA: ${actualSha}`,
     `Tested base SHA: ${actualBaseSha}`,
@@ -131,6 +135,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         plan: process.env.PLAN_RESULT,
         testPlan: process.env.TEST_PLAN_RESULT,
         cliQa: process.env.CLI_QA_RESULT,
+        qaCaseValidation: process.env.QA_CASE_VALIDATION_RESULT,
         e2ePrepare: process.env.E2E_PREPARE_RESULT,
         e2eDocker: process.env.E2E_DOCKER_RESULT,
         e2eAuth: process.env.E2E_AUTH_RESULT,
