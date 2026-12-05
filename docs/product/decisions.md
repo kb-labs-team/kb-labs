@@ -4,14 +4,13 @@
 
 ### Master push runs the fast lane; nightly owns repeated full workspace verification
 
-Every master push keeps dependency hygiene and checks with no exact nightly
-equivalent. The full TypeScript workspace build, lint, type-check, unit tests,
-CLI tests, DevKit workspace checks, and coverage run in nightly against its
-recorded source SHA; that workflow reports missing or failed required jobs as
-failed or blocked. The existing CI workflow remains available with
-`workflow_dispatch`. Master smoke and release checks stay on push until nightly
-executes and reports those same contracts at the same source revision. Case:
-S-261.12.
+Every master push keeps dependency hygiene. The full master CI workflow,
+including the TypeScript workspace build, lint, type-check, unit tests, CLI
+tests, DevKit workspace checks, coverage, release preflight, Helm topology,
+launcher contracts, and source-built E2E, runs in nightly against its
+triggering SHA through the same reusable workflow. The nightly report fails
+closed for missing or failed jobs and retains the installed smoke artifact.
+The CI workflow remains available with `workflow_dispatch`. Case: S-261.12.
 
 ### Ordinary PRs get non-required affected quality feedback from warm builds
 
