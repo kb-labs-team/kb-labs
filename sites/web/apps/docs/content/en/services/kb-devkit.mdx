@@ -1,13 +1,13 @@
 ---
 title: "kb-devkit"
 description: "Workspace orchestrator for large monorepos — content-addressable task caching, category-aware task variants, affected-package detection, quality checks, and Docker build context pruning via devkit.yaml."
-updatedAt: "2026-07-26"
+updatedAt: "2026-12-05"
 order: 9
 ---
 
 `kb-devkit` is a standalone Go binary for workspace orchestration in large monorepos. It has two planes: a **quality plane** that checks packages against rules declared in `devkit.yaml` and reusable YAML packs, and an **execution plane** that runs arbitrary tasks (build, lint, test, deploy, or custom) with content-addressable caching and parallel scheduling.
 
-It works with any TypeScript/Node.js/Go monorepo. Inside KB Labs it drives all builds, type checks, and linting across 125+ packages in 18 submodules.
+It works with TypeScript/Node.js/Go monorepos. In the KB Labs monorepo, it runs configured build, type-check, lint, test, and workspace-quality tasks.
 
 ## Install
 
@@ -516,20 +516,20 @@ The cache is local by default. Remote cache backends (S3, GCS) are on the roadma
 
 ## KB Labs integration
 
-Inside the KB Labs workspace, `kb-devkit` is the build system for all 125+ packages across 18 submodules. The `devkit.yaml` at the workspace root defines category-aware tasks — `tsup` for ts-lib/ts-app, `make build` for Go binaries, `pnpm build` for Next.js sites.
+Inside the KB Labs monorepo, `kb-devkit` schedules workspace package tasks from the root `devkit.yaml`. That file defines category-aware commands — `tsup` for TypeScript libraries and apps, `make build` for Go binaries, and `pnpm build` for Next.js sites.
 
 ```bash
 # Build everything (incremental — only what changed)
 kb-devkit run build
 
-# Full quality gate used by CI
+# Full workspace quality task set for a local run
 kb-devkit run build lint type-check test
 
 # Affected-only run after editing a single package
 kb-devkit run build --affected
 ```
 
-The `submodules` affected strategy is used because KB Labs packages live in separate git submodules — a workspace-level `git diff` cannot see changes inside them.
+KB Labs uses a single Git repository and the default `git` affected strategy. It finds workspace changes from the root Git diff and expands selection through the package dependency graph; it does not inspect Git submodules.
 
 ## bundle — Docker build context pruning
 

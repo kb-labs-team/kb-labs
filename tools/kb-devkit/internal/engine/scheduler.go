@@ -229,10 +229,24 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 			return def != nil && def.ManualOnly
 		}
 	}
-	nodes, err := buildDAGSeeded(pkgs, opts.Tasks, cfg, ws, seed)
+	var nodes map[nodeKey]dagNode
+	var err error
+	if containsTask(opts.Tasks, "test") || containsTask(opts.Tasks, "test:cli") {
+		// A targeted test run still needs every upstream build artifact. Keep
+		// test nodes limited to the requested packages, while letting their
+		// build prerequisites traverse the full workspace dependency closure.
+		buildPackages, closureErr := expandBuildDependencyClosure(pkgs, ws.Packages)
+		if closureErr != nil {
+			return RunResult{}, closureErr
+		}
+		nodes, err = buildDAGSeededWithDependencies(pkgs, buildPackages, opts.Tasks, cfg, ws, seed)
+	} else {
+		nodes, err = buildDAGSeeded(pkgs, opts.Tasks, cfg, ws, seed)
+	}
 	if err != nil {
 		return RunResult{}, err
 	}
+	addBuildBeforeTestBarrier(nodes, opts.Tasks)
 	if err := validateTaskGraph(nodes); err != nil {
 		return RunResult{}, err
 	}
@@ -312,33 +326,39 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 	executor.dependencyDigests = dependencyDigests
 	executor.onHeartbeat = opts.OnHeartbeat
 
-	// Precompute direct workspace dep directories for each package in the run.
-	// Used by HashInputs to resolve "^"-prefixed input patterns (e.g. "^dist/**").
-	// We index the full workspace (not just pkgs) so that deps outside the current
-	// filtered set are also resolved correctly.
+	// Precompute direct workspace dep directories for every scheduled task node.
+	// Implicit build prerequisites may belong to packages outside the selected
+	// test roots; their "^"-prefixed inputs (e.g. "^dist/**") still participate
+	// in the same cache key as a standalone build of that package.
 	allPkgByName := make(map[string]workspace.Package, len(ws.Packages))
 	for _, p := range ws.Packages {
 		allPkgByName[p.Name] = p
 	}
+	dependencyReader, err := NewWorkspaceDependencyReader(allPkgByName)
+	if err != nil {
+		return RunResult{}, err
+	}
 	pkgDepDirs := make(map[nodeKey][]string, len(nodes))
-	for _, p := range pkgs {
-		for _, taskName := range opts.Tasks {
-			def := ResolveTaskDef(cfg, taskName, p.Category)
-			if def == nil {
-				continue
-			}
-			depNames, err := WorkspaceDeps(p.Dir, allPkgByName)
+	pkgDepDirsByName := make(map[string][]string, len(nodes))
+	for key, node := range nodes {
+		if ResolvePackageTaskDef(ws, cfg, key.task, node.pkg) == nil {
+			continue
+		}
+		dirs, exists := pkgDepDirsByName[node.pkg.Name]
+		if !exists {
+			depNames, err := dependencyReader.WorkspaceDeps(node.pkg.Dir)
 			if err != nil {
 				return RunResult{}, err
 			}
-			dirs := make([]string, 0, len(depNames))
+			dirs = make([]string, 0, len(depNames))
 			for _, name := range depNames {
 				if dep, ok := allPkgByName[name]; ok {
 					dirs = append(dirs, dep.Dir)
 				}
 			}
-			pkgDepDirs[nodeKey{pkg: p.Name, task: taskName}] = dirs
+			pkgDepDirsByName[node.pkg.Name] = dirs
 		}
+		pkgDepDirs[key] = dirs
 	}
 
 	// Concurrency is an upper bound, never a promise: --concurrency flag >
@@ -520,6 +540,10 @@ func expandBuildDependencyClosure(selected, all []workspace.Package) ([]workspac
 	for _, pkg := range all {
 		byName[pkg.Name] = pkg
 	}
+	reader, err := NewWorkspaceDependencyReader(byName)
+	if err != nil {
+		return nil, err
+	}
 
 	seen := make(map[string]bool, len(selected))
 	queue := make([]workspace.Package, 0, len(selected))
@@ -533,7 +557,7 @@ func expandBuildDependencyClosure(selected, all []workspace.Package) ([]workspac
 	for len(queue) > 0 {
 		pkg := queue[0]
 		queue = queue[1:]
-		depNames, err := WorkspaceDeps(pkg.Dir, byName)
+		depNames, err := reader.WorkspaceDeps(pkg.Dir)
 		if err != nil {
 			return nil, err
 		}
@@ -635,6 +659,56 @@ func formatTaskCycleEdge(edge TaskCycleEdge) string {
 // a prerequisite.
 type seedFilter func(pkg workspace.Package, task string) bool
 
+// addBuildBeforeTestBarrier keeps shared build outputs stable while unit and CLI
+// tests run. A combined run can otherwise start one package's test as soon as its
+// own build finishes while another selected package is still rebuilding a
+// workspace dependency that the first test imports.
+func addBuildBeforeTestBarrier(nodes map[nodeKey]dagNode, requestedTasks []string) {
+	var tests []nodeKey
+	for _, task := range requestedTasks {
+		if task != "test" && task != "test:cli" {
+			continue
+		}
+		for key := range nodes {
+			if key.task == task {
+				tests = append(tests, key)
+			}
+		}
+	}
+	if len(tests) == 0 {
+		return
+	}
+	sort.Slice(tests, func(i, j int) bool {
+		if tests[i].pkg == tests[j].pkg {
+			return tests[i].task < tests[j].task
+		}
+		return tests[i].pkg < tests[j].pkg
+	})
+	var builds []nodeKey
+	for key := range nodes {
+		if key.task == "build" {
+			builds = append(builds, key)
+		}
+	}
+	sort.Slice(builds, func(i, j int) bool { return builds[i].pkg < builds[j].pkg })
+	for _, buildKey := range builds {
+		for _, testKey := range tests {
+			node := nodes[testKey]
+			found := false
+			for _, dep := range node.deps {
+				if dep.to == buildKey {
+					found = true
+					break
+				}
+			}
+			if !found {
+				node.deps = append(node.deps, taskDependencyEdge{from: testKey, to: buildKey, kind: TaskDependencyKind})
+				nodes[testKey] = node
+			}
+		}
+	}
+}
+
 func buildDAG(
 	pkgs []workspace.Package,
 	taskNames []string,
@@ -651,14 +725,25 @@ func buildDAGSeeded(
 	ws *workspace.Workspace,
 	omit seedFilter,
 ) (map[nodeKey]dagNode, error) {
+	return buildDAGSeededWithDependencies(pkgs, pkgs, taskNames, cfg, ws, omit)
+}
+
+func buildDAGSeededWithDependencies(
+	pkgs []workspace.Package,
+	dependencyPackages []workspace.Package,
+	taskNames []string,
+	cfg *config.DevkitConfig,
+	ws *workspace.Workspace,
+	omit seedFilter,
+) (map[nodeKey]dagNode, error) {
 	// Build package name → Package map.
-	pkgByName := make(map[string]workspace.Package, len(pkgs))
-	for _, p := range pkgs {
+	pkgByName := make(map[string]workspace.Package, len(dependencyPackages))
+	for _, p := range dependencyPackages {
 		pkgByName[p.Name] = p
 	}
 
 	// Build dep map: package name → all direct workspace dependencies with their manifest kind.
-	pkgDeps, err := buildPkgDepMap(pkgs, pkgByName)
+	pkgDeps, err := buildPkgDepMap(dependencyPackages, pkgByName)
 	if err != nil {
 		return nil, err
 	}
@@ -1386,6 +1471,7 @@ func AffectedPackagesFromFiles(ws *workspace.Workspace, files []string, fullInpu
 func selectAffectedPackages(ws *workspace.Workspace, changedFiles []string, fullInputs []string) (AffectedSelection, error) {
 	directlyChanged := make(map[string]bool)
 	unowned := make([]string, 0)
+	validationInputs := make([]string, 0)
 	fullInputSet := make(map[string]struct{}, len(fullInputs))
 	for _, input := range fullInputs {
 		fullInputSet[filepath.ToSlash(filepath.Clean(input))] = struct{}{}
@@ -1399,6 +1485,10 @@ func selectAffectedPackages(ws *workspace.Workspace, changedFiles []string, full
 		relative = filepath.ToSlash(relative)
 		if _, ok := fullInputSet[relative]; ok {
 			sharedChanges = append(sharedChanges, relative)
+		}
+		if isKnownQACasePath(relative) {
+			validationInputs = append(validationInputs, relative)
+			continue
 		}
 		if pkg, ok := ws.PackageByPath(absFile); ok {
 			directlyChanged[pkg.Name] = true
@@ -1416,6 +1506,10 @@ func selectAffectedPackages(ws *workspace.Workspace, changedFiles []string, full
 	}
 
 	if len(directlyChanged) == 0 {
+		if len(validationInputs) > 0 {
+			sort.Strings(validationInputs)
+			return AffectedSelection{Reason: "validation-only: QA case path " + validationInputs[0]}, nil
+		}
 		return AffectedSelection{}, nil
 	}
 
@@ -1429,7 +1523,21 @@ func selectAffectedPackages(ws *workspace.Workspace, changedFiles []string, full
 	if err != nil {
 		return AffectedSelection{}, err
 	}
-	return AffectedSelection{Packages: packages}, nil
+	reason := ""
+	if len(validationInputs) > 0 {
+		sort.Strings(validationInputs)
+		reason = "includes QA case path " + validationInputs[0]
+	}
+	return AffectedSelection{Packages: packages, Reason: reason}, nil
+}
+
+func isKnownQACasePath(relative string) bool {
+	const pathPrefix = "docs/qa/scenarios/"
+	if !strings.HasPrefix(relative, pathPrefix) {
+		return false
+	}
+	name := strings.TrimPrefix(relative, pathPrefix)
+	return name != "" && !strings.Contains(name, "/") && strings.HasSuffix(name, ".md")
 }
 
 func packagesAndDependents(ws *workspace.Workspace, direct []workspace.Package) ([]workspace.Package, error) {

@@ -529,6 +529,37 @@ affected:
     - core/platform/src/error-envelope/errors.catalog.json
     - core/plugin-contracts/src/color-policy.mjs
 
+# Ownership for the affected CI task plan. Paths are workspace-relative roots;
+# unknown package and changed paths are retained in the unclassified fallback.
+ciZones:
+  - id: devkit-ci
+    label: DevKit / CI
+    paths: [.github, scripts/ci, infra/devkit, devkit.yaml, pnpm-workspace.yaml, package.json, pnpm-lock.yaml]
+  - id: core-sdk-shared
+    label: Core / SDK / shared
+    paths: [core, sdk, shared, contracts]
+  - id: services-cli-adapters
+    label: Services / CLI / adapters
+    paths: [services, cli, adapters]
+  - id: plugins
+    label: Plugins
+    paths: [plugins]
+  - id: studio
+    label: Studio
+    paths: [studio]
+  - id: sites
+    label: Sites
+    paths: [sites]
+  - id: go-tools
+    label: Go tools
+    paths: [tools]
+  - id: e2e-quality
+    label: E2E / quality
+    paths: [e2e, docs/qa/scenarios]
+  - id: unclassified
+    label: Unclassified
+    paths: []
+
 # ──────────────────────────────────────────────────────────────────────────────
 # BUILD
 # ──────────────────────────────────────────────────────────────────────────────

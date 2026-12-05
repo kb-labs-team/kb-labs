@@ -50,6 +50,9 @@ func mergeConfigs(base, child *DevkitConfig) *DevkitConfig {
 	if len(child.Affected.FullInputs) > 0 {
 		out.Affected.FullInputs = append(out.Affected.FullInputs, child.Affected.FullInputs...)
 	}
+	if len(child.CIZones) > 0 {
+		out.CIZones = append([]CIZone(nil), child.CIZones...)
+	}
 	if child.Fix.DefaultMode != "" {
 		out.Fix.DefaultMode = child.Fix.DefaultMode
 	}

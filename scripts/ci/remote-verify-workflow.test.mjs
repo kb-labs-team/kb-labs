@@ -10,17 +10,18 @@ import { parseAffectedSelection } from './remote-verify-plan.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const profile = JSON.parse(readFileSync(new URL('./verification-profile.json', import.meta.url), 'utf8'));
+const FIXTURE_BASE_SHA = 'f'.repeat(40);
 const readYaml = (file) => load(readFileSync(path.join(root, file), 'utf8'));
 
 test('project-scoped workflow lint registers the checkout in a job-local KB_HOME first', () => {
   const workflow = readYaml('.github/workflows/ci-pr.yml');
-  const job = workflow.jobs['devkit-checks'];
-  const configureIndex = job.steps.findIndex((step) => step.name === 'Configure job-local project registry');
-  const registerIndex = job.steps.findIndex((step) => step.name === 'Register checkout for project-scoped CLI checks');
-  const lintIndex = job.steps.findIndex((step) => step.name === 'Lint workflow definitions');
-  assert.equal(job.steps[configureIndex]?.run, 'echo "KB_HOME=${RUNNER_TEMP}/kb-home" >> "$GITHUB_ENV"');
+  const job = workflow.jobs['affected-cli-qa'];
+  const run = job.steps.find((step) => step.name === 'Build CLI and validate QA cases').run;
+  const configureIndex = run.indexOf('export KB_HOME="${RUNNER_TEMP}/kb-home"');
+  const registerIndex = run.indexOf('pnpm kb project add "$GITHUB_WORKSPACE"');
+  const lintIndex = run.indexOf('pnpm kb workflow lint');
   assert.ok(configureIndex >= 0 && registerIndex > configureIndex && lintIndex > registerIndex, 'temporary registry configuration and checkout registration run before workflow lint');
-  assert.equal(job.steps[registerIndex].run, 'pnpm kb project add "$GITHUB_WORKSPACE"');
+  assert.doesNotMatch(run, /GITHUB_ENV/, 'the project registry does not leak into later tests');
 });
 // case: S-262.7
 test('remote verification builds once and fans out independent and artifact-dependent test matrices', () => {
@@ -114,7 +115,7 @@ test('candidate PR label runs full verification for the exact head without secre
   const candidate = pr.jobs['candidate-verification'];
   assert.deepEqual(pr.on.pull_request.types, ['opened', 'synchronize', 'reopened', 'labeled', 'unlabeled']);
   assert.equal(pr.concurrency['cancel-in-progress'], true);
-  assert.equal(pr.concurrency.group, 'ci-pr-${{ github.event.pull_request.number }}');
+  assert.equal(pr.concurrency.group, 'ci-pr-${{ github.event.pull_request.number || github.sha }}');
   assert.equal(candidate.if, "contains(github.event.pull_request.labels.*.name, 'candidate')");
   assert.equal(candidate.needs, undefined);
   assert.equal(candidate.name, 'Full candidate verification (${{ github.event.pull_request.head.sha }})');
@@ -202,7 +203,7 @@ test('remote verification reuses the existing lockfile, Go module, and kb-devkit
   assert.doesNotMatch(cacheWriter.with.key, /hashFiles\(/);
   const expectedRestoreKeys = [
     'devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-${{ inputs.namespace }}-',
-    'devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.partition }}-trusted-master-',
+    "${{ inputs.restore-trusted-master == 'true' && format('devkit-cas-{0}-{1}-{2}-trusted-master-build-only-v1-', runner.os, runner.arch, steps.toolchain.outputs.partition) || '' }}",
   ].join('\n');
   assert.equal(cacheWriter.with['restore-keys'].trim(), expectedRestoreKeys);
   assert.equal(cacheReader.with.key, cacheWriter.with.key);
@@ -214,6 +215,7 @@ test('remote verification reuses the existing lockfile, Go module, and kb-devkit
   assert.equal(cas.outputs['store-path'].value, '${{ steps.resolve-store.outputs.path }}');
   assert.equal(cas.outputs['cache-mode'].value, '${{ inputs.mode }}');
   assert.equal(cas.outputs['checkout-sha'].value, '${{ steps.resolve-store.outputs.sha }}');
+  assert.equal(cas.inputs['restore-trusted-master'].default, 'true');
   assert.ok(cas.runs.steps.some((step) => step.id === 'resolve-store' && step.run.includes('resolve-shared-root.sh')));
   const buildCache = workflow.jobs.build.steps.find((step) => step.uses === './.github/actions/devkit-cas');
   const shardCacheSteps = [
@@ -250,11 +252,20 @@ test('trusted master cache seed is manual, master-only, and builds through the s
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.ok(steps.indexOf(cas) < steps.indexOf(build));
   assert.equal(cas.uses, './.github/actions/devkit-cas');
-  assert.equal(cas.with.namespace, 'trusted-master');
+  assert.equal(cas.with.namespace, 'trusted-master-build-only-v1');
   assert.equal(cas.with.mode, 'read-write');
   assert.equal(build.env.DEVKIT_CAS_STORE_PATH, '${{ steps.devkit-cas.outputs.store-path }}');
   assert.match(build.run, /kb-devkit" run build --json/);
   assert.doesNotMatch(JSON.stringify(workflow), /\$\{\{\s*secrets\./);
+  const toolchain = steps.find((step) => step.uses === 'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020');
+  const go = steps.find((step) => step.uses === 'actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e');
+  assert.equal(toolchain.with['node-version'], 24);
+  assert.equal(go.with['go-version'], '1.26.11');
+  const filter = steps.find((step) => step.name === 'Retain build-only trusted cache entries');
+  assert.match(filter.run, /devkit-cas-build-only\.mjs/);
+  assert.equal(filter.env.DEVKIT_CAS_STORE_PATH, '${{ steps.devkit-cas.outputs.store-path }}');
+  assert.ok(steps.indexOf(filter) > steps.indexOf(build), 'trusted cache must be pruned after build manifests are produced');
+  assert.match(readFileSync(path.join(root, 'scripts/ci/devkit-cas-build-only.mjs'), 'utf8'), /new Set\(\['build', 'docs:generate'\]\)/);
 
   const devkitConfig = load(readFileSync(path.join(root, 'devkit.yaml'), 'utf8'));
   const goBuildTask = devkitConfig.tasks.build.find((definition) => definition.categories.includes('go-binary'));
@@ -263,7 +274,7 @@ test('trusted master cache seed is manual, master-only, and builds through the s
   const authoritativeE2E = readYaml('.github/workflows/e2e-platform.yml');
   const authoritativeBuild = authoritativeE2E.jobs.prepare;
   assert.match(authoritativeBuild.with['cache-mode'], /workflow_call.*read-write.*off/);
-  assert.equal(authoritativeBuild.with['cache-mode'], "${{ github.event_name == 'workflow_call' && 'read-write' || 'off' }}");
+  assert.equal(authoritativeBuild.with['cache-mode'], "${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}");
 });
 
 test('CAS roles isolate the sole master writer from concurrent fast-lane jobs', () => {
@@ -283,12 +294,14 @@ test('CAS roles isolate the sole master writer from concurrent fast-lane jobs', 
   assert.ok(writer.with.mode.includes("'read-write'"));
   assert.equal(readers.length, 3);
   assert.ok(readers.every((step) => step.with.namespace === 'verify' && step.with.mode.includes("'read-only'")));
-  assert.equal(seed.with.namespace, 'trusted-master');
+  assert.equal(seed.with.namespace, 'trusted-master-build-only-v1');
   assert.equal(batch.with.namespace, 'journey');
   assert.equal(action.inputs.namespace.required, true);
+  assert.equal(action.inputs['restore-trusted-master'].default, 'true');
   assert.equal(action.runs.steps.find((step) => step.id === 'restore-only').uses, 'actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
   assert.match(guard.run, /refs\/heads\/master/);
   assert.match(guard.run, /workflow_dispatch/);
+  assert.match(guard.run, /trusted-master-build-only-v1/);
   assert.match(guard.run, /Seed DevKit CAS from trusted master/);
 });
 
@@ -471,7 +484,7 @@ test('verify stream selects affected packages against the pinned master SHA', ()
   try {
     const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
     mkdirSync(gitShim);
-    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/plugin-contracts/src/color-policy.mjs'; exit 0; fi\nexec '${realGit}' "$@"\n`);
+    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then printf '%s\\n' '${FIXTURE_BASE_SHA}'; exit 0; fi\nif [ "$1" = "cat-file" ] && [ "$2" = "-t" ]; then printf '%s\\n' 'commit'; exit 0; fi\nif [ "$1" = "merge-base" ]; then printf '%s\\n' "$2"; exit 0; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/plugin-contracts/src/color-policy.mjs'; exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
     writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
     chmodSync(fakeDevkit, 0o755);
@@ -595,7 +608,7 @@ test('candidate remains full and verify stream uses the pinned master commit', (
   try {
     const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
     mkdirSync(gitShim);
-    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
+    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then printf '%s\\n' '${FIXTURE_BASE_SHA}'; exit 0; fi\nif [ "$1" = "cat-file" ] && [ "$2" = "-t" ]; then printf '%s\\n' 'commit'; exit 0; fi\nif [ "$1" = "merge-base" ]; then printf '%s\\n' "$2"; exit 0; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
     writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
     chmodSync(fakeDevkit, 0o755);
@@ -633,7 +646,7 @@ test('verify stream converts an empty diff to a full selection with a reason', (
   try {
     const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
     mkdirSync(gitShim);
-    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then exit 0; fi\nexec '${realGit}' "$@"\n`);
+    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then printf '%s\\n' '${FIXTURE_BASE_SHA}'; exit 0; fi\nif [ "$1" = "cat-file" ] && [ "$2" = "-t" ]; then printf '%s\\n' 'commit'; exit 0; fi\nif [ "$1" = "merge-base" ]; then printf '%s\\n' "$2"; exit 0; fi\nif [ "$1" = "diff" ]; then exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
     writeFileSync(fakeDevkit, '#!/bin/sh\nprintf \'%s\\n\' \'{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}\'\n');
     chmodSync(fakeDevkit, 0o755);
@@ -660,7 +673,7 @@ test('verify stream retries an empty result for a non-empty diff using the compl
   try {
     const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
     mkdirSync(gitShim);
-    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
+    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then printf '%s\\n' '${FIXTURE_BASE_SHA}'; exit 0; fi\nif [ "$1" = "cat-file" ] && [ "$2" = "-t" ]; then printf '%s\\n' 'commit'; exit 0; fi\nif [ "$1" = "merge-base" ]; then printf '%s\\n' "$2"; exit 0; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
     writeFileSync(fakeDevkit, `#!/bin/sh\ncalls=0\n[ ! -f "$REMOTE_SELECTION_CALLS" ] || calls=$(cat "$REMOTE_SELECTION_CALLS")\ncalls=$((calls + 1))\nprintf '%s' "$calls" > "$REMOTE_SELECTION_CALLS"\nif [ "$calls" -eq 1 ]; then printf '%s\\n' '{"ok":true,"data":{"packages":[],"buildPackages":[],"testPackages":[],"internalToolPackages":[],"selectionReason":"affected"}}'; else printf '%s\\n' '{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"full: complete workspace"}}'; fi\n`);
     chmodSync(fakeDevkit, 0o755);
@@ -737,7 +750,7 @@ test('verify stream retries a malformed affected selection against the full work
   try {
     const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
     mkdirSync(gitShim);
-    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then exec '${realGit}' rev-parse HEAD^; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
+    writeFileSync(path.join(gitShim, 'git'), `#!/bin/sh\nif [ "$1" = "show-ref" ] && [ "$4" = "refs/remotes/origin/master" ]; then printf '%s\\n' '${FIXTURE_BASE_SHA}'; exit 0; fi\nif [ "$1" = "cat-file" ] && [ "$2" = "-t" ]; then printf '%s\\n' 'commit'; exit 0; fi\nif [ "$1" = "merge-base" ]; then printf '%s\\n' "$2"; exit 0; fi\nif [ "$1" = "diff" ]; then printf '%s\\n' 'core/platform/src/index.ts'; exit 0; fi\nexec '${realGit}' "$@"\n`);
     chmodSync(path.join(gitShim, 'git'), 0o755);
     writeFileSync(fakeDevkit, `#!/bin/sh\ncalls=0\n[ ! -f "$REMOTE_SELECTION_CALLS" ] || calls=$(cat "$REMOTE_SELECTION_CALLS")\ncalls=$((calls + 1))\nprintf '%s' "$calls" > "$REMOTE_SELECTION_CALLS"\nif [ "$calls" -eq 1 ]; then printf 'not-json\n'; else printf '%s\n' '{"ok":true,"data":{"packages":["@kb-labs/core-platform"],"buildPackages":["@kb-labs/core-platform"],"testPackages":["@kb-labs/core-platform"],"internalToolPackages":[],"selectionReason":"affected"}}'; fi\n`);
     chmodSync(fakeDevkit, 0o755);

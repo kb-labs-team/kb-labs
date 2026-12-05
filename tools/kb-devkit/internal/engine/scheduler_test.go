@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -19,6 +20,39 @@ func writePkgJSON(t *testing.T, dir, content string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// case: S-262.28
+func TestCombinedUnitAndCLITestsWaitForEveryBuildNode(t *testing.T) {
+	buildA := nodeKey{pkg: "@p/a", task: "build"}
+	buildB := nodeKey{pkg: "@p/b", task: "build"}
+	testA := nodeKey{pkg: "@p/a", task: "test"}
+	cliB := nodeKey{pkg: "@p/b", task: "test:cli"}
+	nodes := map[nodeKey]dagNode{
+		buildA: {},
+		buildB: {},
+		testA:  {deps: []taskDependencyEdge{{from: testA, to: buildA, kind: TaskDependencyKind}}},
+		cliB:   {deps: []taskDependencyEdge{{from: cliB, to: buildB, kind: TaskDependencyKind}}},
+	}
+
+	addBuildBeforeTestBarrier(nodes, []string{"test", "test:cli"})
+	if err := validateTaskGraph(nodes); err != nil {
+		t.Fatalf("build barrier introduced a task graph cycle: %v", err)
+	}
+	for _, testKey := range []nodeKey{testA, cliB} {
+		for _, buildKey := range []nodeKey{buildA, buildB} {
+			found := false
+			for _, dep := range nodes[testKey].deps {
+				if dep.to == buildKey {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("%s is not ordered after build node %s", testKey.task, buildKey.pkg)
+			}
+		}
 	}
 }
 
@@ -192,6 +226,47 @@ func TestAffectedPackagesSelectsFullGraphForUnownedPaths(t *testing.T) {
 		}
 	})
 
+	t.Run("QA case files request validation without package builds", func(t *testing.T) {
+		for _, relative := range []string{
+			"docs/qa/scenarios/S-262-journey-batch-on-github.md",
+			"docs/qa/scenarios/PC-001-clean-install.md",
+			"docs/qa/scenarios/new-case.md",
+			"docs/qa/scenarios/README.md",
+		} {
+			t.Run(relative, func(t *testing.T) {
+				selection, err := selectAffectedPackages(ws, []string{filepath.Join(root, filepath.FromSlash(relative))}, cfg.Affected.FullInputs)
+				if err != nil {
+					t.Fatalf("AffectedPackages error: %v", err)
+				}
+				if len(selection.Packages) != 0 || selection.Reason != "validation-only: QA case path "+relative {
+					t.Fatalf("selection = (%v, %q), want empty package set with QA validation reason", packageNames(selection.Packages), selection.Reason)
+				}
+			})
+		}
+	})
+	t.Run("package edits keep their closure when a QA case also changes", func(t *testing.T) {
+		casePath := "docs/qa/scenarios/new-case.md"
+		selection, err := selectAffectedPackages(ws, []string{
+			filepath.Join(core.Dir, "src", "index.ts"), filepath.Join(root, filepath.FromSlash(casePath)),
+		}, cfg.Affected.FullInputs)
+		if err != nil {
+			t.Fatalf("AffectedPackages error: %v", err)
+		}
+		if len(selection.Packages) != 2 || selection.Reason != "includes QA case path "+casePath {
+			t.Fatalf("selection = (%v, %q), want core and dependent plus QA case reason", packageNames(selection.Packages), selection.Reason)
+		}
+	})
+	t.Run("unknown QA directory files retain the full fallback", func(t *testing.T) {
+		relative := "docs/qa/scenarios/nested/new-case.md"
+		selection, err := selectAffectedPackages(ws, []string{filepath.Join(root, filepath.FromSlash(relative))}, cfg.Affected.FullInputs)
+		if err != nil {
+			t.Fatalf("AffectedPackages error: %v", err)
+		}
+		if len(selection.Packages) != len(ws.Packages) || selection.Reason != "full: unowned path "+relative {
+			t.Fatalf("selection = (%v, %q), want full graph for nested, unparsed QA markdown", packageNames(selection.Packages), selection.Reason)
+		}
+	})
+
 	t.Run("package only", func(t *testing.T) {
 		selection, err := selectAffectedPackages(ws, []string{filepath.Join(core.Dir, "src", "index.ts")}, cfg.Affected.FullInputs)
 		if err != nil {
@@ -341,6 +416,119 @@ func TestExpandBuildDependencyClosureAddsUpstreamPackages(t *testing.T) {
 
 	if len(closure) != 2 || closure[0].Name != "@kb/core" || closure[1].Name != "@kb/app" {
 		t.Fatalf("closure = %v, want [@kb/core @kb/app]", closure)
+	}
+}
+
+func TestExpandBuildDependencyClosureTerminatesOnWorkspaceCycles(t *testing.T) {
+	root := t.TempDir()
+	aDir := filepath.Join(root, "packages", "a")
+	bDir := filepath.Join(root, "packages", "b")
+	writePkgJSON(t, aDir, `{"name":"@fixture/a","dependencies":{"@fixture/b":"workspace:*"}}`)
+	writePkgJSON(t, bDir, `{"name":"@fixture/b","dependencies":{"@fixture/a":"workspace:*"}}`)
+	a := workspace.Package{Name: "@fixture/a", Dir: aDir}
+	b := workspace.Package{Name: "@fixture/b", Dir: bDir}
+	closure, err := expandBuildDependencyClosure([]workspace.Package{a}, []workspace.Package{a, b})
+	if err != nil {
+		t.Fatalf("expand cyclic workspace closure: %v", err)
+	}
+	if len(closure) != 2 || closure[0].Name != a.Name || closure[1].Name != b.Name {
+		t.Fatalf("closure = %v, want workspace-ordered [@fixture/a @fixture/b]", closure)
+	}
+}
+
+func TestTargetedTestsOrderEveryUpstreamBuildBeforeManifestLoading(t *testing.T) {
+	root := t.TempDir()
+	makePackage := func(rel, name, category, dependencies, prerequisite, marker string) workspace.Package {
+		dir := filepath.Join(root, rel)
+		writePkgJSON(t, dir, `{"name":"`+name+`","scripts":{"build":"true","test":"true"},"dependencies":`+dependencies+`}`)
+		command := "touch " + filepath.Join(root, marker)
+		if prerequisite != "" {
+			command = "test -f " + filepath.Join(root, prerequisite) + " && touch " + filepath.Join(root, marker)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "build.sh"), []byte(command+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return workspace.Package{Name: name, Dir: dir, Category: category}
+	}
+	ipc := makePackage("core/ipc", "@fixture/ipc", "ts-lib", `{}`, "", "ipc-built")
+	runtime := makePackage("core/runtime", "@fixture/runtime", "ts-lib", `{"@fixture/ipc":"workspace:*"}`, "ipc-built", "runtime-built")
+	sdk := makePackage("sdk", "@fixture/sdk", "ts-lib", `{"@fixture/runtime":"workspace:*"}`, "runtime-built", "sdk-built")
+	agents := makePackage("plugins/agents", "@fixture/agents", "plugin-entry", `{"@fixture/sdk":"workspace:*"}`, "sdk-built", "agents-built")
+	all := []workspace.Package{ipc, runtime, sdk, agents}
+	ws := &workspace.Workspace{Root: root, Packages: all}
+	if output, err := exec.Command("git", "-C", root, "init", "--quiet").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, output)
+	}
+	if output, err := exec.Command("git", "-C", root, "add", "--all").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v: %s", err, output)
+	}
+	cfg := &config.DevkitConfig{Tasks: map[string]config.TaskConfig{
+		"build": {{Categories: []string{"ts-lib", "plugin-entry"}, Command: "sh build.sh", Deps: []string{"^build"}}},
+		"test":  {{Categories: []string{"ts-lib", "plugin-entry"}, Command: "true", Deps: []string{"build"}}},
+	}}
+	selected := []workspace.Package{ipc, agents}
+	result, err := Run(ws, cfg, RunOptions{
+		Tasks: []string{"test"}, Packages: selected, NoCache: true, Concurrency: 4,
+		WSRoot: root, CacheRoot: filepath.Join(root, ".kb", "devkit"),
+	})
+	if err != nil {
+		t.Fatalf("run targeted tests: %v", err)
+	}
+	if !result.OK {
+		t.Fatalf("targeted test build closure failed: %+v", result.Results)
+	}
+	for _, marker := range []string{"ipc-built", "runtime-built", "sdk-built", "agents-built"} {
+		if _, err := os.Stat(filepath.Join(root, marker)); err != nil {
+			t.Errorf("targeted test run did not produce prerequisite marker %s: %v", marker, err)
+		}
+	}
+	for _, task := range result.Results {
+		if task.Task == "test" && task.Package != "@fixture/agents" && task.Package != "@fixture/ipc" {
+			t.Errorf("targeted test run expanded test coverage to upstream package %s", task.Package)
+		}
+	}
+}
+
+// case: S-262.28
+func TestSharedBuildClosureFeedsTypeCheckPackageWithoutBuildTask(t *testing.T) {
+	root := t.TempDir()
+	coreDir := filepath.Join(root, "core")
+	writePkgJSON(t, coreDir, `{"name":"@fixture/core"}`)
+	consumerDir := filepath.Join(root, "consumer")
+	writePkgJSON(t, consumerDir, `{"name":"@fixture/consumer","dependencies":{"@fixture/core":"workspace:*"}}`)
+	core := workspace.Package{Name: "@fixture/core", Dir: coreDir, Category: "buildable"}
+	consumer := workspace.Package{Name: "@fixture/consumer", Dir: consumerDir, Category: "type-only"}
+	all := []workspace.Package{core, consumer}
+	ws := &workspace.Workspace{Root: root, Packages: all}
+	cfg := &config.DevkitConfig{Tasks: map[string]config.TaskConfig{
+		"build":      {{Categories: []string{"buildable"}, Command: "true"}},
+		"type-check": {{Categories: []string{"type-only"}, Command: "true", Deps: []string{"^build"}}},
+	}}
+
+	buildClosure, err := expandBuildDependencyClosure([]workspace.Package{consumer}, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildNodes, err := buildDAG(buildClosure, []string{"build"}, cfg, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := buildNodes[nodeKey{pkg: "@fixture/core", task: "build"}]; !ok {
+		t.Fatal("shared build closure omitted the workspace dependency required by a package with type-check but no build task")
+	}
+	if _, ok := buildNodes[nodeKey{pkg: "@fixture/consumer", task: "build"}]; ok {
+		t.Fatal("shared build scheduled a task absent from the consumer package")
+	}
+
+	zoneTypeCheckNodes, err := buildDAG([]workspace.Package{consumer}, []string{"type-check"}, cfg, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := zoneTypeCheckNodes[nodeKey{pkg: "@fixture/core", task: "build"}]; ok {
+		t.Fatal("zone type-check unexpectedly owns the cross-zone dependency build task; it must consume the shared build artifact")
+	}
+	if _, ok := zoneTypeCheckNodes[nodeKey{pkg: "@fixture/consumer", task: "type-check"}]; !ok {
+		t.Fatal("zone type-check omitted its selected package")
 	}
 }
 

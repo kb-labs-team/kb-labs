@@ -28,7 +28,7 @@ frozen task does not slow ordinary feedback or disappear from the report.
 
 | # | Action | Expected |
 |---|---|---|
-| S-310.1 | Run `kb-devkit affected --json` | The JSON lists normally scheduled test packages under `testPackages`; `kb-runner` appears under `skippedManualTasks` with task `test` and a reason. Other internal tools with automatic test variants remain in `testPackages`. |
+| S-310.1 | Run `kb-devkit affected --json` | The JSON lists normally scheduled unit-test packages under `testPackages` and CLI-test packages under `testCliPackages`; both lists contain only packages with automatic registered task variants. `kb-runner` appears under `skippedManualTasks` with task `test` and a reason. Other internal tools with automatic test variants remain in `testPackages`. |
 | S-310.2 | Run `kb-devkit run test --affected --json` | Eligible affected tests execute; the summary reports `kb-runner:test` as skipped/manual-only, without counting it as passed or failed. Failures from eligible tasks remain visible and fail the command. |
 | S-310.3 | Run `kb-devkit run test --packages github.com/kb-labs/kb-runner --json` | The explicitly selected test task executes and reports its actual result; manual-only policy does not prevent opt-in execution. |
 | S-310.4 | Run `kb-devkit run build --affected --json` when a change under `tools/kb-runner` is affected | The JSON result lists `github.com/kb-labs/kb-runner` task `build` under `skippedManualTasks` with the manual-only reason; it has no build result and is not counted as passed or failed. Other eligible affected build tasks still run and their failures remain visible. |

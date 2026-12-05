@@ -122,5 +122,3 @@ overrides:
   'postcss-selector-parser@^7.0.0': '7.1.6'
   # Arborist 10.0.2 still requires minimatch 10 in its path and package-name matchers.
   '@npmcli/arborist@10.0.2>minimatch': '11.0.9'
-  # Removal is tracked in scripts/ci/dependency-cooldown.json (SonarJS 4.2.3).
-  'eslint-plugin-sonarjs@4.0.3>minimatch': '11.0.9'

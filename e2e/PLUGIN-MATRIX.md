@@ -37,9 +37,10 @@ unless their env flag is set — for mind: `MIND_BENCH_REAL=1` plus live OpenAI 
 ## CI
 
 The E2E test plan in [CI (PR)](../.github/workflows/ci-pr.yml) matches the full PR
-diff against [E2E zones](./CI-ZONES.md). [Affected E2E](../.github/workflows/e2e-affected.yml)
-runs the selected suites against the same merge commit as the plan. Each selected
-plugin suite starts its own Docker stack.
+diff against [E2E zones](./CI-ZONES.md) and runs the selected suites against the
+tested merge commit. Each selected plugin suite starts its own Docker stack.
+[Affected E2E](../.github/workflows/e2e-affected.yml) is also available on request
+for a pull request head snapshot.
 
 ## Adding a new plugin suite
 

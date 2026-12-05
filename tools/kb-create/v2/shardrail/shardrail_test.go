@@ -15,16 +15,18 @@ import (
 const workspacePreconditionImport = "github.com/kb-labs/create/v2/testworkspace"
 
 type workflow struct {
-	Jobs map[string]struct {
-		Strategy struct {
-			Matrix struct {
-				Include []struct {
-					Shard    string `yaml:"shard"`
-					Packages string `yaml:"packages"`
-				} `yaml:"include"`
-			} `yaml:"matrix"`
-		} `yaml:"strategy"`
-	} `yaml:"jobs"`
+	Jobs map[string]yaml.Node `yaml:"jobs"`
+}
+
+type shardJob struct {
+	Strategy struct {
+		Matrix struct {
+			Include []struct {
+				Shard    string `yaml:"shard"`
+				Packages string `yaml:"packages"`
+			} `yaml:"include"`
+		} `yaml:"matrix"`
+	}
 }
 
 func TestV2ShardMatrixMatchesAndExcludesWorkspacePreconditions(t *testing.T) {
@@ -65,6 +67,11 @@ func readShardMatrix(t *testing.T, path string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return parseShardMatrix(t, path, data)
+}
+
+func parseShardMatrix(t *testing.T, path string, data []byte) []string {
+	t.Helper()
 	var parsed workflow
 	if err := yaml.Unmarshal(data, &parsed); err != nil {
 		t.Fatalf("parse %s: %v", path, err)
@@ -74,7 +81,11 @@ func readShardMatrix(t *testing.T, path string) []string {
 	if !ok {
 		t.Fatalf("%s has no launcher-v2-contracts job", path)
 	}
-	for _, item := range job.Strategy.Matrix.Include {
+	var selected shardJob
+	if err := job.Decode(&selected); err != nil {
+		t.Fatalf("parse launcher-v2-contracts matrix in %s: %v", path, err)
+	}
+	for _, item := range selected.Strategy.Matrix.Include {
 		if item.Shard != "" || item.Packages != "" {
 			entries = append(entries, item.Shard+"\t"+item.Packages)
 		}
@@ -83,6 +94,25 @@ func readShardMatrix(t *testing.T, path string) []string {
 		t.Fatalf("%s has no parsed V2 shard matrix", path)
 	}
 	return entries
+}
+
+func TestReadShardMatrixIgnoresUnrelatedDynamicMatrix(t *testing.T) {
+	data := []byte(`jobs:
+  affected-tests:
+    strategy:
+      matrix: ${{ fromJSON(needs.affected-test-plan.outputs.test_matrix) }}
+  launcher-v2-contracts:
+    strategy:
+      matrix:
+        include:
+          - shard: resolver-config
+            packages: ./v2/catalog ./v2/contracts
+`)
+	got := parseShardMatrix(t, "fixture.yml", data)
+	want := []string{"resolver-config\t./v2/catalog ./v2/contracts"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("parsed matrix = %q, want %q", got, want)
+	}
 }
 
 func packageDirs(t *testing.T, moduleRoot, pattern string) []string {

@@ -90,6 +90,51 @@ describe('StateStore', () => {
     expect(loaded!.jobs[0]!.steps).toHaveLength(2);
   });
 
+  // case: S-056.1
+  it('reads and lists a complete run while a sibling store is saving it', async () => {
+    const reader = new StateStore(new MockCache(), storage, mockLogger());
+    await store.saveRun(makeRun());
+    const write = storage.write.bind(storage);
+    let notifyStarted!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { notifyStarted = resolve; });
+    const resume = new Promise<void>((resolve) => { release = resolve; });
+    vi.spyOn(storage, 'write').mockImplementationOnce(async (path, data) => {
+      await write(path, data.subarray(0, 12));
+      notifyStarted();
+      await resume;
+      await write(path, data);
+    });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const update = store.updateRun('run-1', (run) => { run.status = 'running'; });
+      await started;
+      vi.setSystemTime(Date.now() + 60_000);
+      const detail = reader.getRun('run-1');
+      const history = reader.getAllRunIds();
+      // A stalled write must not hold up reads or writes for another run.
+      await reader.saveRun(makeRun({ id: 'run-2' }));
+      await expect(reader.getRun('run-2')).resolves.toMatchObject({ id: 'run-2' });
+      release();
+      await update;
+      await expect(detail).resolves.toMatchObject({ id: 'run-1', status: 'running' });
+      await expect(history).resolves.toContain('run-1');
+    } finally {
+      release();
+      vi.useRealTimers();
+    }
+  });
+
+  it('runs queued operations after a failed write to the same record', async () => {
+    await store.saveRun(makeRun());
+    vi.spyOn(storage, 'write').mockRejectedValueOnce(new Error('disk write failed'));
+    const failed = store.saveRun(makeRun({ status: 'running' }));
+    const next = store.saveRun(makeRun({ status: 'success' }));
+    await expect(failed).rejects.toThrow('disk write failed');
+    await next;
+    await expect(store.getRun('run-1')).resolves.toMatchObject({ status: 'success' });
+  });
+
   it('lists active runs and jobs from persisted records only', async () => {
     await store.saveRun(makeRun());
     await store.saveRun(makeRun({

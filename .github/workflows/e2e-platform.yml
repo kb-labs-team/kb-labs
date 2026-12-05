@@ -2,8 +2,14 @@ name: E2E Platform Tests
 
 on:
   workflow_call:
+    inputs:
+      checkout-ref:
+        description: Immutable source revision for an asynchronous caller
+        type: string
+        required: false
+        default: ''
   workflow_run:
-    workflows: [CI, Release Binaries]
+    workflows: [Release Binaries]
     types: [completed]
     branches: [master]
   workflow_dispatch:
@@ -11,18 +17,41 @@ on:
     - cron: '0 9 * * 1'
 
 concurrency:
-  group: e2e-platform-${{ github.event.workflow_run.id || github.ref }}
+  # Pinned nightly and release runs must not cancel one another merely because
+  # they were dispatched from the same branch.
+  group: e2e-platform-${{ inputs.checkout-ref != '' && github.run_id || github.event.workflow_run.id || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
+  validate-source-sha:
+    name: Validate source revision
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Require a full commit SHA
+        env:
+          SOURCE_SHA: ${{ inputs.checkout-ref }}
+        run: |
+          if [ -z "$SOURCE_SHA" ]; then exit 0; fi
+          if ! [[ "$SOURCE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo 'checkout-ref must be a full 40-character commit SHA' >&2
+            exit 1
+          fi
+
   prepare:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     uses: ./.github/workflows/reusable-e2e-platform-build.yml
+    needs: [validate-source-sha]
     with:
+      checkout-ref: ${{ inputs.checkout-ref }}
       artifact-name: e2e-platform-prebuilt-${{ github.run_id }}
       # PR callers opt into the fast, addressable CAS. Main, scheduled, and
       # release-triggered runs are authoritative cold builds.
-      cache-mode: ${{ github.event_name == 'workflow_call' && 'read-write' || 'off' }}
+      cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
     permissions:
       contents: read
 
@@ -32,9 +61,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [services, platform, plugins, gateway, workflows, studio, marketplace, marketplace-registry]
+        suite: [services, platform, plugins, gateway, workflows, studio, marketplace, marketplace-registry, mind, rest-api]
     uses: ./.github/workflows/reusable-e2e-docker.yml
     with:
+      checkout-ref: ${{ inputs.checkout-ref }}
       suite: ${{ matrix.suite }}
       e2e-package: "@kb-labs/e2e-${{ matrix.suite }}"
       health-url: http://localhost:4000/ready
@@ -42,7 +72,7 @@ jobs:
       playwright-dir: e2e/plugins
       compose-project: kb-e2e-ci-${{ matrix.suite }}
       prebuilt-artifact: e2e-platform-prebuilt-${{ github.run_id }}
-      cache-mode: ${{ github.event_name == 'workflow_call' && 'read-write' || 'off' }}
+      cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
     permissions:
       contents: read
 
@@ -51,13 +81,14 @@ jobs:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     uses: ./.github/workflows/reusable-e2e-docker.yml
     with:
+      checkout-ref: ${{ inputs.checkout-ref }}
       suite: mcp
       e2e-package: "@kb-labs/e2e-mcp"
       health-url: http://localhost:4000/ready
       health-steps: 120
       compose-project: kb-e2e-ci-mcp
       prebuilt-artifact: e2e-platform-prebuilt-${{ github.run_id }}
-      cache-mode: ${{ github.event_name == 'workflow_call' && 'read-write' || 'off' }}
+      cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
     permissions:
       contents: read
 
@@ -69,6 +100,7 @@ jobs:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
+      checkout-ref: ${{ inputs.checkout-ref }}
       suite: auth
       compose-files: e2e/docker-compose.yml:e2e/docker-compose.ci.yml:e2e/docker-compose.auth-ci.yml
       compose-project: kb-e2e-auth
@@ -78,7 +110,7 @@ jobs:
       studio: true
       studio-https: false
       idp: false
-      cache-mode: ${{ github.event_name == 'workflow_call' && 'read-write' || 'off' }}
+      cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
       prebuilt-artifact: e2e-platform-prebuilt-${{ github.run_id }}
       health-steps: 120
     permissions:
@@ -89,6 +121,7 @@ jobs:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
+      checkout-ref: ${{ inputs.checkout-ref }}
       suite: oauth
       compose-files: e2e/docker-compose.yml:e2e/docker-compose.ci.yml:e2e/docker-compose.auth-ci.yml:e2e/docker-compose.oauth-ci.yml
       compose-project: kb-e2e-oauth
@@ -99,7 +132,7 @@ jobs:
       studio-https: true
       idp: true
       hosts-entry: "127.0.0.1 kb-cloud.kblabs.ru"
-      cache-mode: ${{ github.event_name == 'workflow_call' && 'read-write' || 'off' }}
+      cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
       prebuilt-artifact: e2e-platform-prebuilt-${{ github.run_id }}
       health-steps: 120
     permissions:
@@ -107,74 +140,20 @@ jobs:
 
   aggregate:
     name: Platform E2E
-    needs: [e2e, e2e-mcp]
+    needs: [e2e, e2e-mcp, e2e-auth, e2e-oauth]
     if: always()
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.checkout-ref || github.sha }}
+          persist-credentials: false
       - name: Check matrix outcome
-        run: node scripts/ci/aggregate-e2e-result.mjs "${{ needs.e2e.result }}" "${{ needs.e2e-mcp.result }}"
-
-  flaky-history:
-    name: Flaky history
-    needs: [e2e, e2e-mcp, aggregate]
-    if: always() && needs.e2e.result != 'skipped' && needs.e2e-mcp.result != 'skipped'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '24'
-          cache: pnpm
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: e2e-platform-prebuilt-${{ github.run_id }}
-          path: /tmp/e2e-prebuilt
-      - name: Extract immutable E2E bundle
-        run: tar xzf /tmp/e2e-prebuilt/e2e-files.tar.gz && chmod +x tools/kb-devkit/kb-devkit tools/kb-dev/kb-dev
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Capture CI evidence dossier
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: pnpm kb qa ci evidence create --exclude-job "Flaky history" --output .kb/qa/ci/dossier.json
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: qa-ci-evidence-${{ github.run_id }}
-          path: .kb/qa/ci/dossier.json
-          retention-days: 90
-          if-no-files-found: error
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          pattern: flaky-report-*-${{ github.run_id }}
-          path: /tmp/flaky-reports
-          merge-multiple: false
-      - name: Sync existing flaky history from ci-data
-        run: pnpm kb qa e2e flaky list --sync --agent || true
-      - name: Ingest flaky-report shards into history
-        run: pnpm kb qa e2e flaky list --ingest /tmp/flaky-reports --agent
-      - name: Commit flaky history to ci-data branch
+          REQUIRE_ALL: ${{ inputs.checkout-ref != '' }}
         run: |
-          git config user.name "kb-qa[bot]"
-          git config user.email "kb-qa[bot]@users.noreply.github.com"
-          git fetch origin ci-data 2>/dev/null || true
-          if git show-ref --verify --quiet refs/remotes/origin/ci-data; then
-            git worktree add /tmp/ci-data-wt ci-data
-          else
-            git worktree add --detach /tmp/ci-data-wt "${{ github.sha }}"
-            git -C /tmp/ci-data-wt checkout --orphan ci-data
-            git -C /tmp/ci-data-wt rm -rf -q .
-          fi
-          mkdir -p /tmp/ci-data-wt/.kb/qa/snapshots
-          cp .kb/qa/snapshots/e2e-flaky.json /tmp/ci-data-wt/.kb/qa/snapshots/e2e-flaky.json
-          cd /tmp/ci-data-wt
-          git add -f .kb/qa/snapshots/e2e-flaky.json
-          if git diff --cached --quiet; then exit 0; fi
-          git commit -m "chore(qa): update e2e flaky history ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
-          git push origin ci-data
+          args=("e2e=${{ needs.e2e.result }}" "mcp=${{ needs.e2e-mcp.result }}" "auth=${{ needs.e2e-auth.result }}" "oauth=${{ needs.e2e-oauth.result }}")
+          if [ "$REQUIRE_ALL" = "true" ]; then args+=(--require-all); fi
+          node scripts/ci/aggregate-e2e-result.mjs "${args[@]}"

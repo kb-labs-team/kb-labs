@@ -121,12 +121,16 @@ describe('workflow terminal state precedes ancillary effects', () => {
   it('records correlated blocked-dependent cancellation failure after the failed run is durable', async () => {
     const error = new Error('dependent cancellation write unavailable');
     const observation: SideEffectObservation = {};
-    const storage = new FaultInjectingStorage(new InMemoryStorage(), async (operation) => {
+    const backing = new InMemoryStorage();
+    const storage = new FaultInjectingStorage(backing, async (operation) => {
       if (operation.name !== 'write') { return undefined }
       const persisted = JSON.parse(operation.data.toString('utf8')) as WorkflowRun;
       const dependent = persisted.jobs.find((job) => job.jobName === 'dependent');
       if (persisted.status === 'failed' && dependent?.status === 'cancelled') {
-        observation.status = (await observation.readRun?.())?.status;
+        // Observe what was already durable before this failing replacement.
+        const previous = await backing.read(operation.path);
+        expect(previous).not.toBeNull();
+        observation.status = (JSON.parse(previous!.toString('utf8')) as WorkflowRun).status;
         return error;
       }
       return undefined;

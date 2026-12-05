@@ -1,6 +1,9 @@
 name: CI (PR)
 
 on:
+  merge_group:
+    types: [checks_requested]
+    branches: [master]
   pull_request:
     # A maintainer can request the expensive full regression by adding
     # `full-ci`; removing it returns the PR to the affected-only lane.
@@ -12,13 +15,14 @@ permissions:
   contents: write
 
 concurrency:
-  group: ci-pr-${{ github.event.pull_request.number }}
+  group: ci-pr-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
-# Diff base: PR base branch (e.g. origin/main...HEAD)
+# For PRs, use the actual first parent of GitHub's tested merge commit. The event
+# base can lag when the PR merge ref is refreshed before the payload is updated.
+# Merge groups use their immutable queue base directly.
 env:
-  KB_DEVKIT_BASE_REF: >-
-    ${{ format('origin/{0}...HEAD', github.event.pull_request.base.ref) }}
+  KB_DEVKIT_BASE_REF: ${{ github.event_name == 'merge_group' && format('{0}...{1}', github.event.merge_group.base_sha, github.sha) || format('{0}^1...{0}', github.sha) }}
 
 jobs:
   # ── 0. Preflight — gates everything else (~30s) ────────────────────────────
@@ -38,13 +42,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check Single Version Policy (versions + format)
         run: pnpm deps:lint
+      - name: Run CI workflow and affected-selection regression tests
+        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs
 
-  # This runs the same versioned release build path used for immutable
-  # candidates, with a throwaway commit-scoped preflight version.
-  release-build-preflight:
-    name: Packaging / Release preflight
+  # Run release preflight only when changed inputs can affect packaging.
+  affected-release-preflight:
+    name: Packaging / Release preflight (selected)
     runs-on: ubuntu-latest
-    needs: preflight
+    needs: e2e-test-plan
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.e2e-test-plan.outputs.release_preflight_required == 'true'
     timeout-minutes: 120
     permissions:
       contents: read
@@ -53,6 +59,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Build platform release flow
         uses: ./.github/actions/release-build-preflight
         with:
@@ -66,44 +77,115 @@ jobs:
   e2e-test-plan:
     name: E2E / Test plan
     runs-on: ubuntu-latest
-    needs: preflight
     outputs:
-      launcher_changed: ${{ steps.resolve-zones.outputs.launcher_changed }}
+      effective_base: ${{ steps.source.outputs.effective_base }}
+      qa_cases_changed: ${{ steps.matrix.outputs.qa_cases_changed }}
+      launcher_changed: ${{ steps.matrix.outputs.launcher_changed }}
+      generic: ${{ steps.matrix.outputs.generic }}
+      has_auth: ${{ steps.matrix.outputs.has_auth }}
+      has_oauth: ${{ steps.matrix.outputs.has_oauth }}
+      has_launcher: ${{ steps.matrix.outputs.has_launcher }}
+      launcher_contracts_required: ${{ steps.matrix.outputs.launcher_contracts_required }}
+      release_preflight_required: ${{ steps.matrix.outputs.release_preflight_required }}
     permissions:
       contents: read
-      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve zones from the complete PR diff
-        id: resolve-zones
-        env:
-          KB_DEVKIT_BASE_REF: HEAD^1...HEAD
+      - name: Record tested E2E source
+        id: source
         run: |
           mkdir -p .ci
+          node scripts/ci/affected-ci-source.mjs > .ci/e2e-source.json
+      - name: Resolve zones from the complete affected diff
+        id: resolve-zones
+        run: |
           node scripts/ci/resolve-e2e-zones.mjs \
             --base-ref "$KB_DEVKIT_BASE_REF" \
             --output .ci/e2e-test-plan.json \
             --markdown .ci/e2e-test-plan.md
           cat .ci/e2e-test-plan.md >> "$GITHUB_STEP_SUMMARY"
-          if git diff --name-only "$KB_DEVKIT_BASE_REF" | grep -qE '^(tools/kb-create/|tools/kb-dev/)'; then
-            echo "launcher_changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "launcher_changed=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Record tested E2E source
-        env:
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+      - name: Create same-run E2E selection
+        id: matrix
         run: |
-          jq -n --arg sha "$(git rev-parse HEAD)" --arg base "$(git rev-parse HEAD^1)" --arg head "$PR_HEAD_SHA" --arg run "$GITHUB_RUN_ID" --arg pr "$PR_NUMBER" \
-            '{sha: $sha, base: $base, head: $head, run: $run, pr: $pr}' > .ci/e2e-source.json
+          node <<'NODE'
+          const fs = require('fs');
+          const { selectLauncherContracts } = require('./scripts/ci/launcher-contract-selector.cjs');
+          const plan = JSON.parse(fs.readFileSync('.ci/e2e-test-plan.json', 'utf8'));
+          if (!plan || !Array.isArray(plan.selected) || !Array.isArray(plan.changes)) throw new Error('Invalid E2E plan');
+          const known = new Set();
+          for (const dir of fs.readdirSync('e2e', { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
+            const file = `e2e/${dir.name}/ci.zone.json`;
+            if (fs.existsSync(file)) for (const suite of JSON.parse(fs.readFileSync(file, 'utf8')).suites ?? []) known.add(suite);
+          }
+          const generic = new Set();
+          let auth = false;
+          let oauth = false;
+          let launcher = false;
+          let launcherChanged = false;
+          let releasePreflight = false;
+          let qaCasesChanged = false;
+          const launcherContractsRequired = selectLauncherContracts(plan);
+          const releaseSensitive = [
+            /(^|\/)package\.json$/,
+            /^pnpm-lock\.yaml$/,
+            /^pnpm-workspace\.yaml$/,
+            /^devkit\.yaml$/,
+            /^e2e\//,
+            /^plugins\/release\//,
+            /^scripts\/release\//,
+            /^scripts\/(release-candidate-post-build|prepare-candidate-binaries)\.sh$/,
+            /^scripts\/ci\/verification-profile\.json$/,
+            /^tools\/(kb-create|kb-dev|kb-devkit)\//,
+            /^\.goreleaser(?:[.-].*|\/.*)?$/,
+            /^\.github\/actions\/[^/]*release[^/]*(?:\/|$)/,
+            /^\.github\/workflows\/(release-[^/]+\.yml|reusable-installer-journey\.yml|build-go-tools\.yml)$/,
+          ];
+          for (const change of plan.changes) {
+            if (!change || !Array.isArray(change.paths) || change.paths.some((file) => typeof file !== 'string')) throw new Error('Invalid E2E plan change entry');
+            if (change.paths.some((file) => /^(tools\/kb-create\/|tools\/kb-dev\/)/.test(file))) launcherChanged = true;
+            if (change.paths.some((file) => /^docs\/qa\/scenarios\/[^/]+\.md$/.test(file))) qaCasesChanged = true;
+            if (change.paths.some((file) => releaseSensitive.some((pattern) => pattern.test(file)))) releasePreflight = true;
+          }
+          for (const zone of plan.selected) {
+            if (!zone || !['docker', 'launcher'].includes(zone.runner) || !Array.isArray(zone.suites) || zone.suites.length === 0) throw new Error('Invalid E2E zone');
+            for (const suite of zone.suites) {
+              if (typeof suite !== 'string' || !/^e2e-[a-z][a-z0-9-]*$/.test(suite) || !known.has(suite)) throw new Error('Invalid or unowned E2E suite');
+              if (suite === 'e2e-auth') auth = true;
+              if (suite === 'e2e-oauth') oauth = true;
+              if (zone.runner === 'launcher') launcher = true;
+              if (zone.runner === 'launcher' && suite !== 'e2e-kb-create') throw new Error('Invalid launcher suite');
+              if (zone.runner === 'docker' && !['e2e-auth', 'e2e-oauth'].includes(suite)) generic.add(suite.slice(4));
+            }
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `generic=${JSON.stringify([...generic])}\nhas_auth=${auth}\nhas_oauth=${oauth}\nhas_launcher=${launcher}\nlauncher_changed=${launcherChanged}\nqa_cases_changed=${qaCasesChanged}\nlauncher_contracts_required=${launcherContractsRequired}\nrelease_preflight_required=${releasePreflight}\n`);
+          NODE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: e2e-test-plan
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            .ci/e2e-test-plan.json
+            .ci/e2e-test-plan.md
+            .ci/e2e-source.json
+          retention-days: 14
+
+  pr-test-plan-comment:
+    name: E2E / PR test-plan comment
+    needs: e2e-test-plan
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: e2e-test-plan
+          path: .ci
       - name: Update PR test-plan comment
-        # Fork PR tokens cannot write comments; their plan remains available in
-        # the job summary and artifact.
-        if: github.event.pull_request.head.repo.fork == false
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |
@@ -121,13 +203,328 @@ jobs:
             } else {
               await github.rest.issues.createComment({ owner, repo, issue_number, body });
             }
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+
+  # Resolve the comparatively expensive test package plan only for merge groups
+  # and explicitly opted-in PRs. Ordinary PR feedback stays on affected lint.
+  affected-test-plan:
+    name: Tests / Affected unit and CLI plan
+    runs-on: ubuntu-latest
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: [build-tools, e2e-test-plan]
+    outputs:
+      test_matrix: ${{ steps.plan.outputs.test_matrix }}
+      selected_test_packages: ${{ steps.plan.outputs.selected_test_packages }}
+      effective_base: ${{ needs.e2e-test-plan.outputs.effective_base }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: e2e-test-plan
+          path: .ci
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install kb-devkit selector
+        run: |
+          chmod +x tools-bin/kb-devkit
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+      - name: Resolve package selection from the tested base-to-head diff
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          if (!process.env.KB_DEVKIT_BASE_REF) throw new Error('KB_DEVKIT_BASE_REF is required for affected test planning');
+          const paths = execFileSync('git', ['diff', '--name-only', '--no-renames', process.env.KB_DEVKIT_BASE_REF], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+          fs.mkdirSync('.ci', { recursive: true });
+          fs.writeFileSync('.ci/affected-changed-paths.json', `${JSON.stringify(paths)}\n`);
+          NODE
+          node scripts/ci/filter-ci-only-affected-paths.mjs --json .ci/affected-changed-paths.json .ci/affected-selection-paths.json
+          ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/affected-selection-paths.json --json > .ci/affected-selection.json
+      - name: Create exact four-way affected test plan
+        id: plan
+        env:
+          EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
+        run: |
+          node scripts/ci/affected-test-shards.mjs plan \
+            .ci/affected-selection.json \
+            .ci/affected-changed-paths.json \
+            .ci/e2e-source.json \
+            .ci/affected-test-shards.json
+          cat .ci/affected-test-shards.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: affected-test-plan
           path: |
-            .ci/e2e-test-plan.json
             .ci/e2e-source.json
-          retention-days: 14
+            .ci/affected-changed-paths.json
+            .ci/affected-selection-paths.json
+            .ci/affected-selection.json
+            .ci/affected-test-shards.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  affected-check-zone-plan:
+    name: Quality / Affected zone plan
+    runs-on: ubuntu-latest
+    needs: [build-tools, e2e-test-plan, affected-test-plan]
+    if: always() && needs.build-tools.result == 'success' && needs.e2e-test-plan.result == 'success'
+    outputs:
+      quality_matrix: ${{ steps.plan.outputs.quality_matrix }}
+      lint_matrix: ${{ steps.plan.outputs.lint_matrix }}
+      effective_base: ${{ needs.e2e-test-plan.outputs.effective_base }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: e2e-test-plan
+          path: .ci
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install kb-devkit selector
+        run: |
+          chmod +x tools-bin/kb-devkit
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+      - name: Resolve affected package and task scopes
+        env:
+          KB_DEVKIT_BASE_REF: ${{ env.KB_DEVKIT_BASE_REF }}
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          if (!process.env.KB_DEVKIT_BASE_REF) throw new Error('KB_DEVKIT_BASE_REF is required for affected zone planning');
+          const paths = execFileSync('git', ['diff', '--name-only', '--no-renames', process.env.KB_DEVKIT_BASE_REF], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+          fs.mkdirSync('.ci', { recursive: true });
+          fs.writeFileSync('.ci/affected-changed-paths.json', `${JSON.stringify(paths)}\n`);
+          NODE
+          node scripts/ci/filter-ci-only-affected-paths.mjs --json .ci/affected-changed-paths.json .ci/affected-selection-paths.json
+          ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/affected-selection-paths.json --json > .ci/affected-selection.json
+      - name: Download canonical affected test plan when full execution is enabled
+        if: needs.affected-test-plan.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: affected-test-plan
+          path: .ci/test-plan
+      - name: Create fail-closed affected zone plan
+        id: plan
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
+          FULL_EXECUTION: ${{ github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          TEST_PLAN=-
+          if [ -f .ci/test-plan/affected-test-shards.json ]; then TEST_PLAN=.ci/test-plan/affected-test-shards.json; fi
+          node scripts/ci/affected-check-zones.mjs plan \
+            .ci/affected-selection.json .ci/affected-changed-paths.json .ci/e2e-source.json \
+            "$TEST_PLAN" .ci/affected-check-zones.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: affected-check-zone-plan
+          path: |
+            .ci/affected-check-zones.json
+            .ci/affected-check-zones.md
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 1
+
+  # This plan is separate from the required merge-group/full-ci plan so
+  # advisory work never becomes a dependency of PR gate / Affected.
+  advisory-test-plan:
+    name: Advisory / Affected test plan
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: [build-tools, e2e-test-plan]
+    outputs:
+      effective_base: ${{ needs.e2e-test-plan.outputs.effective_base }}
+      checks_matrix: ${{ steps.lanes.outputs.checks_matrix || '{"include":[{"lane":"a","run_type_check":true}]}' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with: { name: e2e-test-plan, path: .ci }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with: { name: go-tools, path: tools-bin/ }
+      - name: Install kb-devkit selector
+        run: |
+          chmod +x tools-bin/kb-devkit
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+      - name: Resolve affected package selection
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          if (!process.env.KB_DEVKIT_BASE_REF) throw new Error('KB_DEVKIT_BASE_REF is required');
+          const paths = execFileSync('git', ['diff', '--name-only', '--no-renames', process.env.KB_DEVKIT_BASE_REF], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+          fs.mkdirSync('.ci', { recursive: true });
+          fs.writeFileSync('.ci/affected-changed-paths.json', `${JSON.stringify(paths)}\n`);
+          NODE
+          node scripts/ci/filter-ci-only-affected-paths.mjs --json .ci/affected-changed-paths.json .ci/affected-selection-paths.json
+          ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/affected-selection-paths.json --json > .ci/affected-selection.json
+      - name: Create exact affected unit and CLI shards
+        env:
+          EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
+        run: |
+          node scripts/ci/affected-test-shards.mjs plan .ci/affected-selection.json .ci/affected-changed-paths.json .ci/e2e-source.json .ci/affected-test-shards.json
+          cat .ci/affected-test-shards.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Plan exact advisory lanes
+        id: lanes
+        env:
+          EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
+        run: |
+          node scripts/ci/run-affected-advisory.mjs plan-lanes .ci/affected-selection.json .ci/affected-test-shards.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: advisory-test-plan
+          path: |
+            .ci/e2e-source.json
+            .ci/affected-changed-paths.json
+            .ci/affected-selection-paths.json
+            .ci/affected-selection.json
+            .ci/affected-test-shards.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  advisory-checks:
+    name: Advisory / Affected checks (${{ matrix.lane }})
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.warm-build.outputs.build_available == 'true'
+    needs: [build-tools, warm-build, advisory-test-plan]
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.advisory-test-plan.outputs.checks_matrix) }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with: { node-version: 24, cache: pnpm }
+      - name: Prepare pinned Corepack pnpm cache
+        run: corepack pnpm --version
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: { go-version: '1.26.11' }
+      - name: Resolve local CAS path without rebuilding
+        id: cas
+        uses: ./.github/actions/devkit-cas
+        with:
+          mode: off
+          namespace: pr-warm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ needs.warm-build.outputs.artifact_name }}
+          path: .ci/warm-candidate
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with: { name: advisory-test-plan, path: .ci/advisory-plan }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with: { name: go-tools, path: tools-bin/ }
+      - name: Install Go tools and dependencies
+        run: |
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+          cp tools-bin/kb-dev    tools/kb-dev/kb-dev
+          pnpm install --frozen-lockfile
+      - name: Verify and import exact warm build artifacts
+        env:
+          CAS_STORE: ${{ steps.cas.outputs.store-path }}
+          EXPECTED_BASE_SHA: ${{ needs.advisory-test-plan.outputs.effective_base }}
+          WARM_BUILD_DIST: .ci/warm-candidate/dist-artifacts.tar
+          WARM_BUILD_CAS: .ci/warm-candidate/build-cas.tar
+        run: >-
+          node scripts/ci/import-warm-build.mjs
+          .ci/advisory-plan/affected-selection.json
+          .ci/advisory-plan/affected-selection-paths.json
+          .ci/advisory-plan/e2e-source.json
+          .ci/warm-candidate/warm-manifest.json
+          .ci/warm-candidate/dist-artifacts.tar
+          .ci/warm-candidate/build-cas.tar
+      - name: Run lane type-check and every assigned exact unit/CLI shard
+        env:
+          EXPECTED_BASE_SHA: ${{ needs.advisory-test-plan.outputs.effective_base }}
+          TEST_PLAN: .ci/advisory-plan/affected-test-shards.json
+          AFFECTED_SELECTION: .ci/advisory-plan/affected-selection.json
+          ADVISORY_RESULT_DIR: .ci/advisory-results
+          ADVISORY_LANE: ${{ matrix.lane }}
+        run: node scripts/ci/run-affected-advisory.mjs
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: advisory-test-results-${{ matrix.lane }}
+          path: .ci/advisory-results/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Upload advisory DevKit logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: advisory-devkit-logs-${{ matrix.lane }}
+          path: .kb/devkit/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  advisory-feedback:
+    name: Advisory / Feedback summary
+    runs-on: ubuntu-latest
+    if: always() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: [warm-build, advisory-test-plan, advisory-checks]
+    permissions:
+      contents: read
+    steps:
+      - name: Summarize advisory results
+        env:
+          BUILD_RESULT: ${{ needs.warm-build.result }}
+          BUILD_AVAILABLE: ${{ needs.warm-build.outputs.build_available }}
+          PLAN_RESULT: ${{ needs.advisory-test-plan.result }}
+          CHECKS_RESULT: ${{ needs.advisory-checks.result }}
+        run: |
+          {
+            echo '## Optional affected feedback'
+            if [ "$BUILD_RESULT" != success ] || [ "$BUILD_AVAILABLE" != true ]; then
+              echo "- Type-check and unit/CLI tests: **NOT RUN** (warm build result: $BUILD_RESULT; affected build available: ${BUILD_AVAILABLE:-false})."
+            elif [ "$PLAN_RESULT" != success ]; then
+              echo "- Type-check and unit/CLI tests: **NOT RUN** (affected test plan: $PLAN_RESULT)."
+            else
+              echo "- Warm affected build: **$BUILD_RESULT**."
+              echo "- Affected type-check and unit/CLI tests: **$CHECKS_RESULT**."
+            fi
+            echo '- These checks are advisory and are not dependencies of the required PR gate.'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ── 0b. kb-create V2 contract matrix — no registry, Docker or shared HOME ─
   # These are the public launcher contract shards. Each shard
@@ -137,7 +534,7 @@ jobs:
     name: Tests / kb-create contracts / ${{ matrix.shard }}
     runs-on: ubuntu-latest
     needs: e2e-test-plan
-    if: needs.e2e-test-plan.outputs.launcher_changed == 'true'
+    if: needs.e2e-test-plan.outputs.launcher_contracts_required == 'true'
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -160,6 +557,9 @@ jobs:
         working-directory: tools/kb-create
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.11'
@@ -176,28 +576,150 @@ jobs:
   # ── 1. Build Go tools ──────────────────────────────────────────────────────
   build-tools:
     name: Build
-    needs: preflight
     uses: ./.github/workflows/build-go-tools.yml
     permissions:
       contents: read
 
-  # ── 2. Build TS packages in the complete PR diff closure ───────────────────
-  build:
-    name: Build / TypeScript (affected)
+  # This producer is deliberately optional and never gates a PR. Merge queue
+  # may consume its build-only artifact when the exact tested tree is available.
+  warm-build:
+    name: Build / Warm TypeScript
     runs-on: ubuntu-latest
-    needs: [preflight, build-tools]
+    timeout-minutes: 40
+    outputs:
+      build_available: ${{ steps.identity.outputs.has_build }}
+      artifact_name: ${{ steps.identity.outputs.key }}
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: build-tools
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with: { node-version: 24, cache: pnpm }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: { go-version: '1.26.11' }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with: { name: go-tools, path: tools-bin/ }
+      - name: Install Go tools and dependencies
+        run: |
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+          cp tools-bin/kb-dev tools/kb-dev/kb-dev
+          pnpm install --frozen-lockfile
+      - name: Integration test affected JSON selection with kb-devkit
+        env:
+          KB_DEVKIT_BIN: tools/kb-devkit/kb-devkit
+        run: node --test scripts/ci/affected-selection-cli.integration.test.mjs
+      - name: Resolve exact warm build identity
+        id: identity
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p .ci
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node scripts/ci/affected-ci-source.mjs > .ci/warm-source.json
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const paths = execFileSync('git', ['diff', '--name-only', '--no-renames', process.env.KB_DEVKIT_BASE_REF], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+          fs.mkdirSync('.ci', { recursive: true });
+          fs.writeFileSync('.ci/warm-changed-paths.json', `${JSON.stringify(paths)}\n`);
+          NODE
+          node scripts/ci/filter-ci-only-affected-paths.mjs --json .ci/warm-changed-paths.json .ci/changed-paths.json
+          ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/changed-paths.json --json > .ci/affected-selection.json
+          node -e "const p=require('./.ci/affected-selection.json')?.data?.buildPackages;if(!Array.isArray(p))throw Error('missing build selection');require('fs').appendFileSync(process.env.GITHUB_OUTPUT,'has_build='+(p.length?'true':'false')+'\\n')"
+          if [ "$(node -p "require('./.ci/affected-selection.json').data.buildPackages.length")" -gt 0 ]; then
+            node -e "const fs=require('fs'),cp=require('child_process'),e=x=>cp.execFileSync(x[0],x.slice(1),{encoding:'utf8'}).trim();fs.writeFileSync('.ci/warm-input.json',JSON.stringify({base:JSON.parse(fs.readFileSync('.ci/warm-source.json')).base,tree:e(['git','rev-parse','HEAD^{tree}']),node:e(['node','--version']),go:e(['go','version']),pnpm:e(['pnpm','--version']),os:process.env.RUNNER_OS,arch:process.env.RUNNER_ARCH,imageOS:process.env.ImageOS,imageVersion:process.env.ImageVersion,pathsFile:'.ci/changed-paths.json',selectionFile:'.ci/affected-selection.json'}))"
+            node scripts/ci/warm-build-artifact.mjs prepare .ci/warm-input.json .ci/warm-identity.json
+            node -e "const fs=require('fs'),i=JSON.parse(fs.readFileSync('.ci/warm-identity.json'));fs.appendFileSync(process.env.GITHUB_OUTPUT,'key='+i.key+'\\n')"
+          fi
+      - uses: ./.github/actions/devkit-cas
+        id: cas
+        with:
+          mode: off
+          namespace: pr-warm-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Build affected packages
+        if: steps.identity.outputs.has_build == 'true'
+        run: ./tools/kb-devkit/kb-devkit run build --affected --diff-only
+      - name: Pack build outputs and build-only CAS
+        if: steps.identity.outputs.has_build == 'true'
+        env:
+          CAS_STORE: ${{ steps.cas.outputs.store-path }}
+          PRODUCER_SHA: ${{ github.sha }}
+        run: |
+          find . -path '*/dist' -not -path '*/node_modules/*' -type d | tar cf .ci/dist-artifacts.tar -T -
+          mkdir -p .ci/cas-seed
+          mkdir -p "$CAS_STORE/objects" "$CAS_STORE/tasks"
+          cp -a "$CAS_STORE/objects" "$CAS_STORE/tasks" .ci/cas-seed/
+          node scripts/ci/devkit-cas-build-only.mjs .ci/cas-seed
+          tar cf .ci/build-cas.tar -C .ci cas-seed
+          WARM_BUILD_DIST=.ci/dist-artifacts.tar WARM_BUILD_CAS=.ci/build-cas.tar WARM_BUILD_SOURCE_SHA="$PRODUCER_SHA" node scripts/ci/warm-build-artifact.mjs finalize .ci/warm-identity.json .ci/warm-manifest.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.identity.outputs.has_build == 'true'
+        with:
+          name: ${{ steps.identity.outputs.key }}
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            .ci/warm-identity.json
+            .ci/warm-manifest.json
+            .ci/dist-artifacts.tar
+            .ci/build-cas.tar
+          retention-days: 2
+          compression-level: 3
+      - name: Upload warm build task logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: warm-build-logs
+          path: .kb/devkit/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ── 2. Build TS packages in the complete PR diff closure ───────────────────
+  build:
+    name: Build / TypeScript (affected)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: build-tools
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 24
           cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.11'
+      - name: Restore kb-devkit build cache
+        id: cas
+        uses: ./.github/actions/devkit-cas
+        with:
+          mode: read-write
+          namespace: pr-affected-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-trusted-master: ${{ github.event_name == 'merge_group' && 'true' || 'false' }}
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
@@ -209,7 +731,130 @@ jobs:
           cp tools-bin/kb-dev    tools/kb-dev/kb-dev
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Resolve merge-group warm build identity
+        id: warm-identity
+        if: github.event_name == 'merge_group'
+        run: |
+          mkdir -p .ci
+          node scripts/ci/affected-ci-source.mjs > .ci/warm-source.json
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const paths = execFileSync('git', ['diff', '--name-only', '--no-renames', process.env.KB_DEVKIT_BASE_REF], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+          fs.mkdirSync('.ci', { recursive: true });
+          fs.writeFileSync('.ci/warm-changed-paths.json', `${JSON.stringify(paths)}\n`);
+          NODE
+          node scripts/ci/filter-ci-only-affected-paths.mjs --json .ci/warm-changed-paths.json .ci/changed-paths.json
+          ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/changed-paths.json --json > .ci/affected-selection.json
+          node -e "const p=require('./.ci/affected-selection.json')?.data?.buildPackages;if(!Array.isArray(p))throw Error('missing build selection');const fs=require('fs');fs.appendFileSync(process.env.GITHUB_OUTPUT,'has_build='+(p.length?'true':'false')+'\\n');if(p.length){const cp=require('child_process'),e=x=>cp.execFileSync(x[0],x.slice(1),{encoding:'utf8'}).trim();fs.writeFileSync('.ci/warm-input.json',JSON.stringify({base:JSON.parse(fs.readFileSync('.ci/warm-source.json')).base,tree:e(['git','rev-parse','HEAD^{tree}']),node:e(['node','--version']),go:e(['go','version']),pnpm:e(['pnpm','--version']),os:process.env.RUNNER_OS,arch:process.env.RUNNER_ARCH,imageOS:process.env.ImageOS,imageVersion:process.env.ImageVersion,pathsFile:'.ci/changed-paths.json',selectionFile:'.ci/affected-selection.json'}));cp.execFileSync('node',['scripts/ci/warm-build-artifact.mjs','prepare','.ci/warm-input.json','.ci/warm-identity.json']);const i=JSON.parse(fs.readFileSync('.ci/warm-identity.json'));for(const [k,v] of Object.entries({key:i.key,tree:i.tree,base:i.base}))fs.appendFileSync(process.env.GITHUB_OUTPUT,k+'='+v+'\\n')}"
+      - name: Find a completed same-repository PR build artifact
+        id: warm-lookup
+        if: github.event_name == 'merge_group' && steps.warm-identity.outputs.has_build == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        timeout-minutes: 6
+        continue-on-error: true
+        env:
+          ARTIFACT_NAME: ${{ steps.warm-identity.outputs.key }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { findWarmBuildCandidate } = require('./scripts/ci/warm-build-lookup.cjs');
+            const write = (key, value) => fs.appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
+            write('found', 'false');
+            const api = {
+              listArtifacts: async name => github.paginate(github.rest.actions.listArtifactsForRepo, { ...context.repo, name, per_page: 100 }),
+              getRun: async runId => (await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: runId })).data,
+              getJobs: async runId => github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...context.repo, run_id: runId, per_page: 100 }),
+              listRuns: async ({ workflowId, event, status }) => github.paginate(github.rest.actions.listWorkflowRuns, {
+                ...context.repo, workflow_id: workflowId, event, status, per_page: 100,
+              }),
+              getPullRequest: async pullNumber => (await github.rest.pulls.get({ ...context.repo, pull_number: pullNumber })).data,
+              getCommit: async sha => (await github.rest.git.getCommit({ ...context.repo, commit_sha: sha })).data,
+            };
+            const candidate = await findWarmBuildCandidate({
+              api,
+              repoFullName: `${context.repo.owner}/${context.repo.repo}`,
+              repoId: context.payload.repository?.id,
+              currentRunId: context.runId,
+              expected: JSON.parse(fs.readFileSync('.ci/warm-identity.json', 'utf8')),
+              artifactName: process.env.ARTIFACT_NAME,
+              onError: error => core.warning(`Warm artifact lookup failed; cold build remains enabled: ${error.message}`),
+            });
+            if (candidate) {
+              write('found', 'true'); write('run_id', candidate.runId);
+              write('name', candidate.name); write('head_sha', candidate.headSha);
+            }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.warm-lookup.outputs.found == 'true'
+        continue-on-error: true
+        with:
+          name: ${{ steps.warm-lookup.outputs.name }}
+          run-id: ${{ steps.warm-lookup.outputs.run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          path: .ci/warm-candidate
+      - name: Verify warm artifact producer commit
+        id: warm-proof
+        if: steps.warm-lookup.outputs.found == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          EXPECTED_TREE: ${{ steps.warm-identity.outputs.tree }}
+          EXPECTED_BASE: ${{ steps.warm-identity.outputs.base }}
+          EXPECTED_HEAD: ${{ steps.warm-lookup.outputs.head_sha }}
+        with:
+          script: |
+            const fs = require('fs');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'trusted=false\n');
+            try {
+              const manifest = JSON.parse(fs.readFileSync('.ci/warm-candidate/warm-manifest.json', 'utf8'));
+              if (!/^[a-f0-9]{40}$/.test(manifest.producerSha || '')) return;
+              const commit = (await github.rest.git.getCommit({ ...context.repo, commit_sha: manifest.producerSha })).data;
+              if (commit.tree.sha === process.env.EXPECTED_TREE && commit.parents?.[0]?.sha === process.env.EXPECTED_BASE && commit.parents?.[1]?.sha === process.env.EXPECTED_HEAD) {
+                fs.appendFileSync(process.env.GITHUB_OUTPUT, 'trusted=true\n');
+              }
+            } catch (error) { core.warning(`Producer proof unavailable; cold build remains enabled: ${error.message}`); }
+      - name: Validate and import warm build artifacts
+        id: warm-validate
+        if: steps.warm-proof.outputs.trusted == 'true'
+        continue-on-error: true
+        env:
+          CAS_STORE: ${{ steps.cas.outputs.store-path }}
+        run: |
+          echo 'valid=false' >> "$GITHUB_OUTPUT"
+          WARM_BUILD_DIST=.ci/warm-candidate/dist-artifacts.tar WARM_BUILD_CAS=.ci/warm-candidate/build-cas.tar node scripts/ci/warm-build-artifact.mjs verify .ci/warm-identity.json .ci/warm-candidate/warm-manifest.json || exit 0
+          safe_tar() {
+            python3 - "$1" "$2" <<'PY'
+          import sys, tarfile
+          archive, prefix = sys.argv[1:]
+          with tarfile.open(archive, 'r:') as tar:
+              members = tar.getmembers()
+              if not members:
+                  raise SystemExit('empty warm-build archive')
+              for member in members:
+                  normalized = member.name.removeprefix('./').rstrip('/')
+                  parts = normalized.split('/')
+                  if member.name.startswith('/') or any(part in ('', '.', '..') for part in parts):
+                      raise SystemExit('unsafe archive path')
+                  if prefix and normalized != prefix and not normalized.startswith(prefix + '/'):
+                      raise SystemExit('unexpected archive root')
+                  if not (member.isdir() or member.isfile()):
+                      raise SystemExit('archive contains a link or special file')
+          PY
+          }
+          safe_tar .ci/warm-candidate/dist-artifacts.tar '' || exit 0
+          safe_tar .ci/warm-candidate/build-cas.tar 'cas-seed' || exit 0
+          tar xf .ci/warm-candidate/dist-artifacts.tar
+          mkdir -p .ci/warm-extract
+          tar xf .ci/warm-candidate/build-cas.tar -C .ci/warm-extract
+          test -d .ci/warm-extract/cas-seed/tasks && test -d .ci/warm-extract/cas-seed/objects || exit 0
+          cp -a .ci/warm-extract/cas-seed/tasks/. "$CAS_STORE/tasks/"
+          cp -a .ci/warm-extract/cas-seed/objects/. "$CAS_STORE/objects/"
+          echo 'valid=true' >> "$GITHUB_OUTPUT"
+      - name: Discard partial warm dist after import failure
+        if: steps.warm-validate.outcome == 'failure'
+        run: find . -path '*/node_modules' -prune -o -type d -name dist -prune -exec rm -rf {} +
       - name: Build (affected dependency closure)
+        if: steps.warm-validate.outputs.valid != 'true'
         # GitHub runners start with an empty .kb/devkit state. Without
         # --diff-only every package is classified as "dirty", defeating the
         # affected graph and rebuilding the full workspace on every PR.
@@ -224,153 +869,195 @@ jobs:
           compression-level: 3
 
   # ── 3. Lint / Type-check — affected packages only ──────────────────────────
-  checks:
-    name: ${{ matrix.label }}
+  affected-lint:
+    name: Quality / Lint / ${{ matrix.zone }}
     runs-on: ubuntu-latest
-    needs: build
+    if: always() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.build-tools.result == 'success' && needs.affected-check-zone-plan.result == 'success'
+    needs: [build-tools, affected-check-zone-plan]
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.affected-check-zone-plan.outputs.lint_matrix) }}
     permissions:
       contents: read
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - task: lint
-            label: Quality / Lint (affected)
-          - task: type-check
-            label: Quality / Type checking (affected)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: affected-check-zone-plan
+          path: .ci/affected-check-zone-plan
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        if: matrix.empty != true
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: matrix.empty != true
         with:
           node-version: 24
           cache: pnpm
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        if: matrix.empty != true
         with:
           go-version: '1.26.11'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: matrix.empty != true
         with:
           name: go-tools
           path: tools-bin/
       - name: Install Go tools
+        if: matrix.empty != true
+        run: |
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+      - run: pnpm install --frozen-lockfile
+        if: matrix.empty != true
+      - name: Run zone lint without building packages
+        if: matrix.empty != true
+        env:
+          KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES: '1'
+          LINT_PACKAGES: ${{ toJSON(matrix.lintPackages) }}
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const packages = JSON.parse(process.env.LINT_PACKAGES);
+          if (!Array.isArray(packages) || packages.length === 0) throw new Error('zone lint matrix has no packages');
+          execFileSync('./tools/kb-devkit/kb-devkit', ['run', 'lint', '--packages', packages.join(','), '--no-cache'], { stdio: 'inherit' });
+          NODE
+      - name: Upload DevKit logs for the affected lint zone
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: devkit-logs-affected-lint-${{ matrix.zone }}
+          path: .kb/devkit/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Record zone result
+        if: always()
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          EXPECTED_BASE_SHA: ${{ needs.affected-check-zone-plan.outputs.effective_base }}
+          ZONE_ID: ${{ matrix.zone }}
+          JOB_STATUS: ${{ job.status }}
+          FULL_EXECUTION: 'false'
+        run: node scripts/ci/affected-check-zones.mjs result .ci/affected-check-zone-plan/affected-check-zones.json .ci/affected-check-zone-${{ matrix.zone }}.json
+      - name: Upload zone result
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: affected-check-zone-result-${{ matrix.zone }}
+          path: .ci/affected-check-zone-${{ matrix.zone }}.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  checks:
+    name: Quality / ${{ matrix.zone }}
+    runs-on: ubuntu-latest
+    if: always() && (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && needs.build-tools.result == 'success' && needs.build.result == 'success' && needs.affected-check-zone-plan.result == 'success'
+    needs: [build-tools, build, affected-check-zone-plan]
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.affected-check-zone-plan.outputs.quality_matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: affected-check-zone-plan
+          path: .ci/affected-check-zone-plan
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        if: matrix.empty != true
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: matrix.empty != true
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        if: matrix.empty != true
+        with:
+          go-version: '1.26.11'
+      - name: Restore kb-devkit build cache
+        if: matrix.empty != true
+        uses: ./.github/actions/devkit-cas
+        with:
+          mode: read-only
+          namespace: pr-affected-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-trusted-master: 'false'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: matrix.empty != true
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install Go tools
+        if: matrix.empty != true
         run: |
           chmod +x tools-bin/*
           cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
           cp tools-bin/kb-dev    tools/kb-dev/kb-dev
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: matrix.empty != true
         with:
           name: dist
       - run: tar xf dist-artifacts.tar
+        if: matrix.empty != true
       - run: pnpm install --frozen-lockfile
-      - name: Run ${{ matrix.task }} on affected packages
-        run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --affected --diff-only
-
-  # The affected graph deliberately keeps PR feedback fast, but cannot cover
-  # a regression in an otherwise-unaffected package. This remains much cheaper
-  # than E2E and matches main's unit-test scope and Node runtime.
-  full-dist-for-devkit-build:
-    name: Build / Workspace dist
-    runs-on: ubuntu-latest
-    needs: [build-tools, build]
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        with: { run_install: false }
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with:
-          go-version: '1.26.11'
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: go-tools
-          path: tools-bin/
-      - name: Install Go tools
-        run: |
-          chmod +x tools-bin/*
-          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
-      - run: pnpm install --frozen-lockfile
-      - name: Build complete workspace for unit resolution
+        if: matrix.empty != true
+      - name: Run zone lint and type-check after the shared affected build
+        if: matrix.empty != true
         env:
-          # Studio Module Federation DTS workers are a development convenience
-          # and can hang indefinitely when several rspack builds overlap. Unit
-          # resolution needs built JS, not those background DTS workers.
-          NODE_ENV: production
-        run: ./tools/kb-devkit/kb-devkit run build
-      - name: Archive workspace outputs for repository checks
-        run: find . -path '*/node_modules/*' -prune -o -path '*/.kb/*' -prune -o -type d -name dist -print | tar cf full-dist-artifacts.tar -T -
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: full-dist-for-devkit-checks
-          path: full-dist-artifacts.tar
-          retention-days: 1
-          compression-level: 3
-      - name: Upload devkit task logs
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: devkit-logs-full-dist-build
-          path: .kb/devkit/logs/
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
-
-  full-unit-tests:
-    name: Tests / Unit and CLI
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    needs: [build, full-dist-for-devkit-build]
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        with: { run_install: false }
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with:
-          go-version: '1.26.11'
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: go-tools
-          path: tools-bin/
-      - name: Install Go tools
+          LINT_PACKAGES: ${{ toJSON(matrix.lintPackages) }}
+          TYPE_CHECK_PACKAGES: ${{ toJSON(matrix.typeCheckPackages) }}
         run: |
-          chmod +x tools-bin/*
-          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
-          cp tools-bin/kb-dev tools/kb-dev/kb-dev
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: full-dist-for-devkit-checks
-      - run: tar xf full-dist-artifacts.tar
-      - name: Run all unit tests
-        run: ./tools/kb-devkit/kb-devkit run test --lane shipped --no-cache
-      - name: Run all CLI handler tests
-        run: ./tools/kb-devkit/kb-devkit run test:cli --lane shipped --no-cache
-      - name: Upload devkit task logs
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          for (const [task, raw] of [['lint', process.env.LINT_PACKAGES], ['type-check', process.env.TYPE_CHECK_PACKAGES]]) {
+            const packages = JSON.parse(raw);
+            if (!Array.isArray(packages)) throw new Error(`${task} matrix scope is malformed`);
+            if (packages.length) execFileSync('./tools/kb-devkit/kb-devkit', ['run', task, '--packages', packages.join(','), '--no-cache'], { stdio: 'inherit' });
+          }
+          NODE
+      - name: Upload DevKit logs for the quality zone
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: devkit-logs-full-unit-tests
+          name: devkit-logs-checks-${{ matrix.zone }}
           path: .kb/devkit/logs/
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
+      - name: Record zone result
+        if: always()
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          EXPECTED_BASE_SHA: ${{ needs.affected-check-zone-plan.outputs.effective_base }}
+          ZONE_ID: ${{ matrix.zone }}
+          JOB_STATUS: ${{ job.status }}
+          FULL_EXECUTION: 'true'
+        run: node scripts/ci/affected-check-zones.mjs result .ci/affected-check-zone-plan/affected-check-zones.json .ci/affected-check-zone-${{ matrix.zone }}.json
+      - name: Upload zone result
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: affected-check-zone-result-${{ matrix.zone }}
+          path: .ci/affected-check-zone-${{ matrix.zone }}.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
 
   # ── 3b. Internal tools — tests of tools that never ship ───────────────────
   #
@@ -412,60 +1099,354 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # ── 4. Workspace checks — devkit structure, deps and boundaries ────────────
-  devkit-checks:
-    name: Quality / Workspace checks
+  # ── Required PR gate: fast affected checks ───────────────────────────────
+  # Selected E2E and release preflight require the full-ci opt-in label; nightly
+  # and release workflows keep the authoritative broad integration coverage.
+  affected-tests:
+    name: Tests / Affected unit and CLI shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    needs: [build-tools, build, e2e-test-plan, full-dist-for-devkit-build]
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    timeout-minutes: 45
+    needs: [build-tools, build, affected-test-plan]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.affected-test-plan.outputs.test_matrix) }}
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          # KB_DEVKIT_BASE_REF (origin/<base>...HEAD) must resolve: the affected-aware
-          # manifest-command-naming lint diffs against it.
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 24
           cache: pnpm
+      - name: Prepare pinned Corepack pnpm cache
+        run: corepack pnpm --version
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.11'
+      - name: Restore kb-devkit build cache
+        uses: ./.github/actions/devkit-cas
+        with:
+          mode: read-only
+          namespace: pr-affected-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-trusted-master: 'false'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
           path: tools-bin/
-      - name: Install kb-devkit
+      - name: Install Go tools
         run: |
-          chmod +x tools-bin/kb-devkit
+          chmod +x tools-bin/*
           cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+          cp tools-bin/kb-dev tools/kb-dev/kb-dev
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: full-dist-for-devkit-checks
-      - run: tar xf full-dist-artifacts.tar
-      - name: Install dependencies and provision pinned pnpm for clean Go tests
-        run: corepack pnpm install --frozen-lockfile
-      - name: Configure job-local project registry
-        run: echo "KB_HOME=${RUNNER_TEMP}/kb-home" >> "$GITHUB_ENV"
-      - name: Register checkout for project-scoped CLI checks
-        run: pnpm kb project add "$GITHUB_WORKSPACE"
-      - name: Validate QA cases and test claims
-        run: pnpm kb qa cases validate
-      - name: Lint workflow definitions
-        run: pnpm kb workflow lint --path .kb/workflows --strict
-      - name: Devkit workspace checks (structure, dependencies, boundaries)
-        shell: bash
+          name: dist
+      - run: tar xf dist-artifacts.tar
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: affected-test-plan
+          path: .ci
+      - run: pnpm install --frozen-lockfile
+      - name: Run affected unit and CLI tests
         env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_BASE_SHA: ${{ needs.affected-test-plan.outputs.effective_base }}
+          SHARD_NUMBER: ${{ matrix.shard }}
+          SHARD_RESULT_PATH: .ci/affected-test-shard-${{ matrix.shard }}.json
+        run: node scripts/ci/affected-test-shards.mjs run .ci/affected-test-shards.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: affected-test-shard-result-${{ matrix.shard }}
+          path: .ci/affected-test-shard-${{ matrix.shard }}.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Upload devkit task logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: devkit-logs-affected-tests-shard-${{ matrix.shard }}
+          path: .kb/devkit/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Keep the CLI build and workspace QA checks parallel with affected test shards.
+  affected-cli-qa:
+    name: Tests / CLI build and QA validation
+    runs-on: ubuntu-latest
+    if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: [build-tools, build]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.11'
+      - name: Restore kb-devkit build cache
+        uses: ./.github/actions/devkit-cas
+        with:
+          mode: read-only
+          namespace: pr-affected-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-trusted-master: 'false'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install Go tools
         run: |
-          report="$RUNNER_TEMP/devkit-check.json"
-          status=0
-          ./tools/kb-devkit/kb-devkit check --json > "$report" || status=$?
-          node scripts/ci/devkit-baseline.mjs "$report" "$PR_BASE_SHA" "$status" | tee -a "$GITHUB_STEP_SUMMARY"
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+          cp tools-bin/kb-dev    tools/kb-dev/kb-dev
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: dist
+      - run: tar xf dist-artifacts.tar
+      - run: pnpm install --frozen-lockfile
+      - name: Build CLI and validate QA cases
+        run: |
+          ./tools/kb-devkit/kb-devkit run build --packages @kb-labs/cli-bin,@kb-labs/adapters-fs,@kb-labs/adapters-state-broker,@kb-labs/adapters-eventbus-cache,@kb-labs/adapters-sqlite,@kb-labs/adapters-pino,@kb-labs/adapters-log-ringbuffer,@kb-labs/adapters-log-document,@kb-labs/adapters-analytics-sqlite,@kb-labs/adapters-service-transport-http,@kb-labs/adapters-openai
+          pnpm --filter @kb-labs/qa build:cli
+          export KB_HOME="${RUNNER_TEMP}/kb-home"
+          pnpm kb project add "$GITHUB_WORKSPACE"
+          pnpm kb qa cases validate
+          pnpm kb workflow lint --path .kb/workflows --strict
+      - name: Upload devkit task logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: devkit-logs-affected-cli-qa
+          path: .kb/devkit/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Ordinary case-first PRs validate the real QA core without building the
+  # platform CLI or adapter graph. Full-ci and merge-group runs use affected-cli-qa.
+  qa-case-validation:
+    name: Tests / QA case and claims validation
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.e2e-test-plan.outputs.qa_cases_changed == 'true'
+    needs: [e2e-test-plan]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify tested SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - name: Validate QA cases and test claims
+        run: node scripts/ci/qa-case-validation.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+
+  affected-e2e-prepare:
+    name: E2E / Affected prepare
+    needs: e2e-test-plan
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && (needs.e2e-test-plan.outputs.generic != '[]' || needs.e2e-test-plan.outputs.has_auth == 'true' || needs.e2e-test-plan.outputs.has_oauth == 'true')
+    uses: ./.github/workflows/reusable-e2e-platform-build.yml
+    with:
+      artifact-name: pr-affected-e2e-${{ github.run_id }}
+      checkout-ref: ${{ github.sha }}
+      cache-mode: off
+    permissions:
+      contents: read
+
+  affected-e2e-docker:
+    name: E2E / Affected / ${{ matrix.suite }}
+    needs: [e2e-test-plan, affected-e2e-prepare]
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.e2e-test-plan.outputs.generic != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.e2e-test-plan.outputs.generic) }}
+    uses: ./.github/workflows/reusable-e2e-docker.yml
+    with:
+      suite: ${{ matrix.suite }}
+      checkout-ref: ${{ github.sha }}
+      cache-mode: off
+      prebuilt-artifact: pr-affected-e2e-${{ github.run_id }}
+      e2e-package: "@kb-labs/e2e-${{ matrix.suite }}"
+      health-url: http://localhost:4000/ready
+      health-steps: 60
+      playwright-dir: e2e/plugins
+      compose-project: pr-affected-${{ matrix.suite }}
+      artifact-prefix: pr-affected
+    permissions:
+      contents: read
+
+  affected-e2e-auth:
+    name: E2E / Affected / auth
+    needs: [e2e-test-plan, affected-e2e-prepare]
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.e2e-test-plan.outputs.has_auth == 'true'
+    uses: ./.github/workflows/reusable-e2e-playwright.yml
+    with:
+      suite: auth
+      checkout-ref: ${{ github.sha }}
+      cache-mode: off
+      prebuilt-artifact: pr-affected-e2e-${{ github.run_id }}
+      compose-files: e2e/docker-compose.yml:e2e/docker-compose.ci.yml:e2e/docker-compose.auth-ci.yml
+      compose-project: pr-affected-auth
+      run-command: cd e2e/auth && pnpm e2e
+      report-dir: e2e/auth/report
+      artifact-prefix: pr-affected-auth
+      studio: true
+      studio-https: false
+      idp: false
+    permissions:
+      contents: read
+
+  affected-e2e-oauth:
+    name: E2E / Affected / oauth
+    needs: [e2e-test-plan, affected-e2e-prepare]
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && (needs.e2e-test-plan.outputs.has_auth == 'true' || needs.e2e-test-plan.outputs.has_oauth == 'true')
+    uses: ./.github/workflows/reusable-e2e-playwright.yml
+    with:
+      suite: oauth
+      checkout-ref: ${{ github.sha }}
+      cache-mode: off
+      prebuilt-artifact: pr-affected-e2e-${{ github.run_id }}
+      compose-files: e2e/docker-compose.yml:e2e/docker-compose.ci.yml:e2e/docker-compose.auth-ci.yml:e2e/docker-compose.oauth-ci.yml
+      compose-project: pr-affected-oauth
+      run-command: cd e2e/auth && pnpm e2e:oauth
+      report-dir: e2e/auth/report-oauth
+      artifact-prefix: pr-affected-oauth
+      studio: true
+      studio-https: true
+      idp: true
+      hosts-entry: "127.0.0.1 kb-cloud.kblabs.ru"
+    permissions:
+      contents: read
+
+  affected-gate:
+    name: PR gate / Affected
+    runs-on: ubuntu-latest
+    needs: [preflight, build-tools, affected-lint, affected-release-preflight, build, checks, affected-tests, affected-cli-qa, qa-case-validation, internal-tool-tests, e2e-test-plan, affected-test-plan, affected-check-zone-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, launcher-v2-contracts, launcher-e2e]
+    if: always()
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Report affected zone planner failure
+        if: always() && needs.affected-check-zone-plan.result != 'success'
+        env:
+          PLANNER_RESULT: ${{ needs.affected-check-zone-plan.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          echo "::error title=Affected zone planner failed::Quality / Affected zone plan returned $PLANNER_RESULT. See [$RUN_URL]($RUN_URL), job ‘Quality / Affected zone plan’."
+          echo "❌ Affected zone planner failed ($PLANNER_RESULT). Open [Quality / Affected zone plan]($RUN_URL) in this run for the primary error." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - name: Download affected check zone plan
+        if: always() && needs.affected-check-zone-plan.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: affected-check-zone-plan
+          path: .ci/affected-check-zone-plan
+      - name: Download affected check zone results
+        if: always() && needs.affected-check-zone-plan.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: affected-check-zone-result-*
+          path: .ci/affected-check-zone-results
+          merge-multiple: true
+      - name: Verify complete affected check zone results
+        if: always() && needs.affected-check-zone-plan.result == 'success'
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
+          FULL_EXECUTION: ${{ github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: node scripts/ci/affected-check-zones.mjs verify .ci/affected-check-zone-plan/affected-check-zones.json .ci/affected-check-zone-results
+      - name: Download affected test plan
+        if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: affected-test-plan
+          path: .ci/affected-test-plan
+      - name: Download affected test shard results
+        if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: affected-test-shard-result-*
+          path: .ci/affected-test-shard-results
+          merge-multiple: true
+      - name: Verify complete affected test shard coverage
+        if: always() && (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
+        run: node scripts/ci/affected-test-shards.mjs verify .ci/affected-test-plan/affected-test-shards.json .ci/affected-test-shard-results
+      - name: Verify tested SHA and summarize affected scope
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          BUILD_TOOLS_RESULT: ${{ needs.build-tools.result }}
+          LINT_RESULT: ${{ needs.affected-lint.result }}
+          RELEASE_PREFLIGHT_RESULT: ${{ needs.affected-release-preflight.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          TESTS_RESULT: ${{ needs.affected-tests.result }}
+          CLI_QA_RESULT: ${{ needs.affected-cli-qa.result }}
+          QA_CASE_VALIDATION_RESULT: ${{ needs.qa-case-validation.result }}
+          TEST_PLAN_RESULT: ${{ needs.affected-test-plan.result }}
+          INTERNAL_TESTS_RESULT: ${{ needs.internal-tool-tests.result }}
+          LAUNCHER_CONTRACTS_RESULT: ${{ needs.launcher-v2-contracts.result }}
+          LAUNCHER_E2E_RESULT: ${{ needs.launcher-e2e.result }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          FULL_EXECUTION: ${{ github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          PLAN_RESULT: ${{ needs.e2e-test-plan.result }}
+          E2E_PREPARE_RESULT: ${{ needs.affected-e2e-prepare.result }}
+          E2E_DOCKER_RESULT: ${{ needs.affected-e2e-docker.result }}
+          E2E_AUTH_RESULT: ${{ needs.affected-e2e-auth.result }}
+          E2E_OAUTH_RESULT: ${{ needs.affected-e2e-oauth.result }}
+          SELECTED_DOCKER: ${{ needs.e2e-test-plan.outputs.generic }}
+          SELECTED_AUTH: ${{ needs.e2e-test-plan.outputs.has_auth }}
+          SELECTED_OAUTH: ${{ needs.e2e-test-plan.outputs.has_oauth }}
+          SELECTED_LAUNCHER: ${{ needs.e2e-test-plan.outputs.has_launcher }}
+          LAUNCHER_CHANGED: ${{ needs.e2e-test-plan.outputs.launcher_changed }}
+          QA_CASES_CHANGED: ${{ needs.e2e-test-plan.outputs.qa_cases_changed }}
+          SELECTED_LAUNCHER_CONTRACTS: ${{ needs.e2e-test-plan.outputs.launcher_contracts_required }}
+          RELEASE_PREFLIGHT_REQUIRED: ${{ needs.e2e-test-plan.outputs.release_preflight_required }}
+        run: |
+          set -euo pipefail
+          node scripts/ci/affected-pr-gate.mjs 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
   ci-evidence:
     name: CI evidence
-    needs: [preflight, e2e-test-plan, launcher-v2-contracts, build-tools, build, checks, full-dist-for-devkit-build, full-unit-tests, internal-tool-tests, devkit-checks, launcher-e2e]
+    needs: [preflight, affected-release-preflight, e2e-test-plan, affected-test-plan, affected-check-zone-plan, launcher-v2-contracts, build-tools, affected-lint, build, checks, internal-tool-tests, launcher-e2e, affected-tests, affected-cli-qa, qa-case-validation, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, affected-gate]
     if: always()
     uses: ./.github/workflows/reusable-ci-evidence.yml
     permissions:
@@ -491,7 +1472,7 @@ jobs:
     name: E2E / kb-create / ${{ matrix.shard }}
     runs-on: ubuntu-latest
     needs: [build-tools, build, e2e-test-plan]
-    if: needs.e2e-test-plan.outputs.launcher_changed == 'true'
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') && (needs.e2e-test-plan.outputs.launcher_changed == 'true' || needs.e2e-test-plan.outputs.has_launcher == 'true')
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -514,7 +1495,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify tested merge SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
 
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
@@ -547,16 +1535,22 @@ jobs:
 
       - name: Apply E2E zone gate
         id: gate-result
+        env:
+          LAUNCHER_CHANGED: ${{ needs.e2e-test-plan.outputs.launcher_changed }}
         run: |
           set -euo pipefail
-          if node -e '
+          run=$(node -e '
             const plan = require("./.ci/e2e-test-plan.json");
-            process.exit(plan.selected.some((zone) => zone.runner === "launcher") ? 0 : 1);
-          '; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
+            if (!plan || !Array.isArray(plan.selected)) throw new Error("Invalid E2E test plan");
+            if (!["true", "false"].includes(process.env.LAUNCHER_CHANGED)) throw new Error("Invalid launcher change selector");
+            const selected = plan.selected.some((zone) => zone && zone.runner === "launcher");
+            process.stdout.write(String(process.env.LAUNCHER_CHANGED === "true" || selected));
+          ')
+          if [[ "$run" != true && "$run" != false ]]; then
+            echo "Launcher selector returned an invalid result: $run" >&2
+            exit 1
           fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
 
       # All steps below are gated — skip the expensive Verdaccio setup when
       # neither kb-create nor kb-dev sources changed.

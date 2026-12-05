@@ -25,6 +25,19 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
+      - name: Verify source revision
+        env:
+          EXPECTED_SHA: ${{ inputs.ref }}
+        run: |
+          actual=$(git rev-parse HEAD)
+          if [ -n "$EXPECTED_SHA" ]; then
+            if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              echo 'ref must be a full 40-character commit SHA' >&2
+              exit 1
+            fi
+            test "$actual" = "$EXPECTED_SHA"
+          fi
+          echo "SOURCE_REVISION=$actual" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020

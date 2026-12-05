@@ -135,7 +135,172 @@ const openCatalog = (
   options: Omit<Parameters<typeof openCatalogWithVersion>[1], 'resolvePlatformVersion'> = {},
 ) => openCatalogWithVersion(scope, { ...options, resolvePlatformVersion: async () => 'test' });
 
+async function useDevelopmentWorkspaceCatalog(workspaceRoot: string, configuredPackage: string) {
+  await testCatalog?.dispose();
+  await mkdir(join(workspaceRoot, 'tools', 'kb-create', 'v2', 'contracts'), { recursive: true });
+  await writeFile(
+    join(workspaceRoot, 'tools', 'kb-create', 'v2', 'contracts', 'platform-layout.json'),
+    await readFile(join(process.cwd(), '../..', 'tools/kb-create/v2/contracts/platform-layout.json')),
+  );
+  testCatalog = await openCatalog({ platformRoot, projectRoot }, {
+    workspaceAdapters: {
+      development: true,
+      workspaceRoot,
+      configuredPackages: [{ packageName: configuredPackage, slot: 'cache' }],
+    },
+  });
+  setResolvedCatalog(testCatalog);
+}
+
 describe('kb adapter list', () => {
+  // case: S-179.7
+  it('lists a configured workspace adapter by manifest and rejects an adapters-prefixed non-adapter binding', async () => {
+    const workspaceRoot = platformRoot;
+    await writeFile(join(workspaceRoot, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n');
+    await writeFile(join(workspaceRoot, '.kb', 'kb.config.json'), JSON.stringify({
+      platform: { mode: 'development', adapters: { cache: '@fixture/renamed-cache' } },
+    }));
+    const adapterRoot = join(workspaceRoot, 'packages', 'renamed-cache');
+    await mkdir(join(adapterRoot, 'dist'), { recursive: true });
+    await writeFile(join(adapterRoot, 'package.json'), JSON.stringify({
+      name: '@fixture/renamed-cache', type: 'module', main: './dist/index.js',
+      kb: { adapter: { manifest: './dist/manifest.js' } },
+    }));
+    await writeFile(join(adapterRoot, 'dist', 'manifest.js'), `export const manifest = ${JSON.stringify({
+      schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: 'renamed-cache', name: 'Renamed Cache',
+      version: '1.0.0', type: 'core', implements: 'ICache', networkRequired: false,
+    })};`);
+    await writeFile(join(adapterRoot, 'dist', 'index.js'), [
+      'globalThis.__s179ConfiguredAdapterImported = true;',
+      'export function createAdapter() { return {}; }',
+    ].join('\n'));
+    await useDevelopmentWorkspaceCatalog(workspaceRoot, '@fixture/renamed-cache');
+    const { ctx, outputs, errors } = context();
+    mockAdapterHealth(ctx, [{ slot: 'cache', mode: 'real', implementation: '@fixture/renamed-cache', configuredPackage: '@fixture/renamed-cache' }]);
+
+    const code = await adapterList.run(ctx, [], { json: true });
+    expect(code, JSON.stringify({ errors, outputs })).toBe(0);
+    expect((globalThis as Record<string, unknown>).__s179ConfiguredAdapterImported).toBe(true);
+    const adapters = dataOf<{ adapters: Array<Record<string, unknown>> }>(outputs[0]).adapters;
+    expect(adapters.find(({ slot }) => slot === 'cache')).toMatchObject({
+      implementation: '@fixture/renamed-cache', mode: 'real', runtimeStatus: 'known',
+    });
+
+    const invalidPackage = '@kb-labs/adapters-invalid-binding';
+    const invalidRoot = join(workspaceRoot, 'packages', 'invalid-binding');
+    await mkdir(invalidRoot, { recursive: true });
+    await writeFile(join(invalidRoot, 'package.json'), JSON.stringify({ name: invalidPackage, type: 'module', main: './index.js' }));
+    await writeFile(join(invalidRoot, 'index.js'), 'export const value = true;');
+    await writeFile(join(workspaceRoot, '.kb', 'kb.config.json'), JSON.stringify({
+      platform: { mode: 'development', adapters: { cache: invalidPackage } },
+    }));
+    await useDevelopmentWorkspaceCatalog(workspaceRoot, invalidPackage);
+    const invalid = context();
+    expect(await adapterList.run(invalid.ctx, [], { json: true })).toBe(1);
+    expect(invalid.outputs[0]).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_HOST_ADAPTER_UNAVAILABLE',
+        message: expect.stringContaining(invalidPackage),
+        hint: expect.stringContaining('platform.adapters.cache'),
+      },
+    });
+  });
+
+  // case: S-179.8
+  it('does not import an unconfigured adapter entrypoint, though catalog discovery inspects its manifest', async () => {
+    const workspaceRoot = platformRoot;
+    await writeFile(join(workspaceRoot, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n');
+    const adapterRoot = join(workspaceRoot, 'packages', 'configured-cache');
+    const unrelatedRoot = join(workspaceRoot, 'packages', 'unrelated-adapter');
+    await mkdir(join(adapterRoot, 'dist'), { recursive: true });
+    await mkdir(join(unrelatedRoot, 'dist'), { recursive: true });
+    const manifest = (id: string) => `export const manifest = ${JSON.stringify({
+      schema: 'kb.adapter/1', manifestVersion: '1.0.0', id, name: id, version: '1.0.0',
+      type: 'core', implements: 'ICache', networkRequired: false,
+    })};`;
+    await writeFile(join(adapterRoot, 'package.json'), JSON.stringify({
+      name: '@fixture/configured-cache', type: 'module', main: './dist/index.js', kb: { adapter: { manifest: './dist/manifest.js' } },
+    }));
+    await writeFile(join(adapterRoot, 'dist', 'manifest.js'), manifest('configured-cache'));
+    await writeFile(join(adapterRoot, 'dist', 'index.js'), 'globalThis.__s179ConfiguredMainLoaded = true; export function createAdapter() { return {}; }');
+    await writeFile(join(unrelatedRoot, 'package.json'), JSON.stringify({
+      name: '@fixture/unrelated-adapter', type: 'module', main: './dist/index.js', kb: { adapter: { manifest: './dist/manifest.js' } },
+    }));
+    await writeFile(join(unrelatedRoot, 'dist', 'manifest.js'), [
+      'globalThis.__s179UnrelatedManifestInspected = true;', manifest('unrelated-adapter'),
+    ].join('\n'));
+    await writeFile(join(unrelatedRoot, 'dist', 'index.js'), 'globalThis.__s179UnrelatedMainLoaded = true; export function createAdapter() { return {}; }');
+    await writeFile(join(workspaceRoot, '.kb', 'kb.config.json'), JSON.stringify({
+      platform: { mode: 'development', adapters: { cache: '@fixture/configured-cache' } },
+    }));
+    await useDevelopmentWorkspaceCatalog(workspaceRoot, '@fixture/configured-cache');
+    const { ctx, outputs } = context();
+    mockAdapterHealth(ctx, [{ slot: 'cache', mode: 'real', implementation: '@fixture/configured-cache', configuredPackage: '@fixture/configured-cache' }]);
+
+    expect(await adapterList.run(ctx, [], { json: true })).toBe(0);
+    expect((globalThis as Record<string, unknown>).__s179ConfiguredMainLoaded).toBe(true);
+    expect((globalThis as Record<string, unknown>).__s179UnrelatedMainLoaded).toBeUndefined();
+    expect((globalThis as Record<string, unknown>).__s179UnrelatedManifestInspected).toBe(true);
+    const adapters = dataOf<{ adapters: Array<Record<string, unknown>> }>(outputs[0]).adapters;
+    expect(adapters.find(({ slot }) => slot === 'cache')).toMatchObject({
+      implementation: '@fixture/configured-cache', mode: 'real',
+    });
+  });
+
+  // case: S-179.9
+  it('resolves only platform workspace adapters when invoked in a separate project', async () => {
+    const platformPackage = '@fixture/shared-cache';
+    const projectPackageRoot = join(projectRoot, 'packages', 'shared-cache');
+    const platformPackageRoot = join(platformRoot, 'packages', 'shared-cache');
+    await writeFile(join(platformRoot, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n');
+    await writeFile(join(projectRoot, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n');
+    await mkdir(join(platformPackageRoot, 'dist'), { recursive: true });
+    await mkdir(join(projectPackageRoot, 'dist'), { recursive: true });
+    const manifest = (networkRequired: boolean) => `export const manifest = ${JSON.stringify({
+      schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: 'shared-cache', name: 'Shared Cache',
+      version: '1.0.0', type: 'core', implements: 'ICache', networkRequired,
+    })};`;
+    for (const [root, networkRequired, marker] of [
+      [platformPackageRoot, true, 'platform'] as const,
+      [projectPackageRoot, false, 'project'] as const,
+    ]) {
+      await writeFile(join(root, 'package.json'), JSON.stringify({
+        name: platformPackage, type: 'module', main: './dist/index.js', kb: { adapter: { manifest: './dist/manifest.js' } },
+      }));
+      await writeFile(join(root, 'dist', 'manifest.js'), manifest(networkRequired));
+      await writeFile(join(root, 'dist', 'index.js'), `globalThis.__s179ResolvedAdapterRoot = '${marker}'; export function createAdapter() { return {}; }`);
+    }
+    const projectOnlyPackage = '@fixture/project-only-cache';
+    const projectOnlyRoot = join(projectRoot, 'packages', 'project-only-cache');
+    await mkdir(join(projectOnlyRoot, 'dist'), { recursive: true });
+    await writeFile(join(projectOnlyRoot, 'package.json'), JSON.stringify({
+      name: projectOnlyPackage, type: 'module', main: './dist/index.js', kb: { adapter: { manifest: './dist/manifest.js' } },
+    }));
+    await writeFile(join(projectOnlyRoot, 'dist', 'manifest.js'), `globalThis.__s179ProjectOnlyManifestInspected = true; ${manifest(false)}`);
+    await writeFile(join(projectOnlyRoot, 'dist', 'index.js'), "globalThis.__s179ProjectOnlyMainLoaded = true; export function createAdapter() { return {}; }");
+    await writeFile(join(platformRoot, '.kb', 'kb.config.json'), JSON.stringify({
+      platform: { mode: 'development', adapters: { cache: platformPackage } },
+    }));
+    await writeFile(join(projectRoot, '.kb', 'kb.config.json'), JSON.stringify({
+      platform: { adapters: { eventBus: projectOnlyPackage } },
+    }));
+    await useDevelopmentWorkspaceCatalog(platformRoot, platformPackage);
+    const { ctx, outputs } = context(projectRoot);
+    mockAdapterHealth(ctx, [{ slot: 'cache', mode: 'real', implementation: platformPackage, configuredPackage: platformPackage }]);
+
+    expect(projectRoot).not.toBe(platformRoot);
+    expect(await adapterList.run(ctx, [], { json: true })).toBe(0);
+    expect((globalThis as Record<string, unknown>).__s179ResolvedAdapterRoot).toBe('platform');
+    expect((globalThis as Record<string, unknown>).__s179ProjectOnlyManifestInspected).toBeUndefined();
+    expect((globalThis as Record<string, unknown>).__s179ProjectOnlyMainLoaded).toBeUndefined();
+    const adapters = dataOf<{ adapters: Array<Record<string, unknown>> }>(outputs[0]).adapters;
+    expect(adapters.find(({ slot }) => slot === 'cache')).toMatchObject({
+      implementation: platformPackage, mode: 'real', networkRequired: true,
+    });
+    expect(adapters.find(({ implementation }) => implementation === projectOnlyPackage)).toBeUndefined();
+  });
+
   it.each(adapterListProjectionCases)('projects effective host state for $slot from mapped key $key', async ({ slot, key, projection }) => {
     const configured = '@kb-labs/adapters-alias-selected';
     const adaptersConfig = key === undefined ? {} : { [key]: configured };

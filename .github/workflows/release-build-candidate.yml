@@ -88,13 +88,23 @@ jobs:
       actions: read
       checks: read
 
+  platform-e2e-gate:
+    name: Platform end-to-end verification
+    needs: resolve-gate-policy
+    uses: ./.github/workflows/e2e-platform.yml
+    with:
+      checkout-ref: ${{ inputs.commit_sha }}
+    permissions:
+      contents: read
+
   build:
     name: Build candidate ${{ inputs.candidate_id }}
-    needs: [resolve-gate-policy, journey-gate, unit-test-gate]
+    needs: [resolve-gate-policy, journey-gate, unit-test-gate, platform-e2e-gate]
     if: >-
       always() &&
       needs.resolve-gate-policy.result == 'success' &&
       needs.unit-test-gate.result == 'success' &&
+      needs.platform-e2e-gate.result == 'success' &&
       ((needs.resolve-gate-policy.outputs.required != 'true' && needs.journey-gate.result == 'skipped') ||
        (needs.resolve-gate-policy.outputs.required == 'true' && needs.journey-gate.result == 'success'))
     runs-on: ubuntu-latest

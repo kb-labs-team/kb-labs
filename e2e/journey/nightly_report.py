@@ -29,7 +29,9 @@ def load_results(directory: str | Path) -> list[dict]:
                             "name": "result directory", "status": "FAIL",
                             "message": f"journey result directory is missing: {root}"}]}]
     paths = sorted(path for path in root.glob("*.json")
-                   if path.name.startswith("service-") or path.name in {"workflow.json", "installer-job-result.json"})
+                   if path.name.startswith("service-") or path.name in {
+                       "workflow.json", "installer-job-result.json", "platform-e2e-result.json",
+                       "full-workspace-result.json"})
     if not paths:
         return [{"steps": [{"capability": "journey.runner", "mode": "unknown",
                             "name": "result files", "status": "FAIL",

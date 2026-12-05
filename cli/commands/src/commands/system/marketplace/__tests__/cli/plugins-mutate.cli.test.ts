@@ -97,7 +97,7 @@ describe('marketplace:plugins:disable', () => {
 });
 
 describe('marketplace plugins add', () => {
-  it('S-179.32: declares --json on the mutating add command', () => {
+  it('declares --json on the mutating add command', () => {
     const command = marketplacePluginCommands.find(({ name }) => name === 'add');
 
     expect(command).toBeDefined();
@@ -132,6 +132,20 @@ describe('marketplace plugins add', () => {
 
     expect(result).not.toHaveProperty('ok');
     expect(captured.success.length).toBeGreaterThan(0);
+  });
+
+  it('returns a machine-readable result without a human success line in JSON mode', async () => {
+    mockedPost.mockResolvedValue({ id: 'my-plugin', scope: 'project' });
+    const { ui, captured } = createCapturedUI();
+    const ctx = createMockContext({ ui });
+
+    const result = await addCommand.execute(ctx, mockCLIInput({
+      argv: [], flags: { link: '.kb/plugins/my-plugin', json: true },
+    }));
+
+    expect(result).toEqual({ id: 'my-plugin', scope: 'project' });
+    expect(captured.success).toEqual([]);
+    expect(captured.json).toEqual([]);
   });
 
   // case: S-003.8

@@ -28,7 +28,10 @@ test('candidate workflow gates stable builds and lets canary builds proceed when
   assert.equal(workflow.jobs['resolve-gate-policy'].outputs.required, '${{ steps.policy.outputs.required }}');
   assert.equal(workflow.jobs['resolve-gate-policy'].outputs.target, '${{ steps.policy.outputs.target }}');
   assert.equal(workflow.jobs['journey-gate'].if, "needs.resolve-gate-policy.outputs.required == 'true'");
-  assert.deepEqual(workflow.jobs.build.needs, ['resolve-gate-policy', 'journey-gate']);
+  assert.deepEqual(workflow.jobs.build.needs, ['resolve-gate-policy', 'journey-gate', 'unit-test-gate', 'platform-e2e-gate']);
+  assert.equal(workflow.jobs['platform-e2e-gate'].uses, './.github/workflows/e2e-platform.yml');
+  assert.equal(workflow.jobs['platform-e2e-gate'].with['checkout-ref'], '${{ inputs.commit_sha }}');
+  assert.match(workflow.jobs.build.if, /needs\.platform-e2e-gate\.result == 'success'/);
   assert.match(workflow.jobs.build.if, /needs\.resolve-gate-policy\.outputs\.required != 'true' && needs\.journey-gate\.result == 'skipped'/);
   assert.match(workflow.jobs.build.if, /needs\.resolve-gate-policy\.outputs\.required == 'true' && needs\.journey-gate\.result == 'success'/);
 

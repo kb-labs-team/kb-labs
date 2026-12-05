@@ -41,22 +41,7 @@ var affectedCmd = &cobra.Command{
 		}
 
 		if jsonMode {
-			packages := make([]string, 0, len(selection.Packages))
-			internalToolPackages := make([]string, 0)
-			buildPackages, skippedBuildTasks := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "build")
-			testPackages, skippedTestTasks := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "test")
-			skippedManualTasks := append(skippedBuildTasks, skippedTestTasks...)
-			automaticTestPackages := make(map[string]bool, len(testPackages))
-			for _, name := range testPackages {
-				automaticTestPackages[name] = true
-			}
-			for _, pkg := range selection.Packages {
-				packages = append(packages, pkg.Name)
-				if pkg.ReleaseLane == "internal-tool" && automaticTestPackages[pkg.Name] {
-					internalToolPackages = append(internalToolPackages, pkg.Name)
-				}
-			}
-			return JSONOut(map[string]any{"packages": packages, "buildPackages": buildPackages, "testPackages": testPackages, "skippedManualTasks": skippedManualTasks, "internalToolPackages": internalToolPackages, "selectionReason": selection.Reason})
+			return JSONOut(affectedSelectionJSON(ws, cfg, selection))
 		}
 
 		if len(selection.Packages) == 0 {
@@ -74,6 +59,62 @@ var affectedCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+func affectedSelectionJSON(ws *workspace.Workspace, cfg *config.DevkitConfig, selection engine.AffectedSelection) map[string]any {
+	packages := make([]string, 0, len(selection.Packages))
+	packageMetadata := make([]map[string]any, 0, len(selection.Packages))
+	internalToolPackages := make([]string, 0)
+	buildPackages, _ := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "build")
+	testPackages, _ := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "test")
+	testCliPackages, _ := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, "test:cli")
+	var skippedManualTasks []skippedManualTask
+	automaticTestPackages := make(map[string]bool, len(testPackages))
+	for _, name := range testPackages {
+		automaticTestPackages[name] = true
+	}
+	for _, pkg := range selection.Packages {
+		packages = append(packages, pkg.Name)
+		packageMetadata = append(packageMetadata, map[string]any{
+			"name": pkg.Name, "path": pkg.RelPath, "category": pkg.Category, "releaseLane": pkg.ReleaseLane,
+		})
+		if pkg.ReleaseLane == "internal-tool" && automaticTestPackages[pkg.Name] {
+			internalToolPackages = append(internalToolPackages, pkg.Name)
+		}
+	}
+	taskPackages := make(map[string][]string, 5)
+	taskDependencies := make(map[string]map[string][]string, 5)
+	for _, taskName := range []string{"build", "lint", "type-check", "test", "test:cli"} {
+		taskPackages[taskName] = []string{}
+		taskDependencies[taskName] = make(map[string][]string)
+		selected, skipped := packageNamesWithTaskPolicy(ws, cfg, selection.Packages, taskName)
+		taskPackages[taskName] = selected
+		skippedManualTasks = append(skippedManualTasks, skipped...)
+		scopedPackages := make(map[string]bool, len(selected)+len(skipped))
+		for _, name := range selected {
+			scopedPackages[name] = true
+		}
+		for _, item := range skipped {
+			scopedPackages[item.Package] = true
+		}
+		for _, pkg := range selection.Packages {
+			if !scopedPackages[pkg.Name] {
+				continue
+			}
+			def := engine.ResolvePackageTaskDef(ws, cfg, taskName, pkg)
+			if def == nil {
+				continue
+			}
+			taskDependencies[taskName][pkg.Name] = append([]string{}, def.Deps...)
+		}
+	}
+	return map[string]any{
+		"packages": packages, "buildPackages": buildPackages, "testPackages": testPackages,
+		"testCliPackages": testCliPackages, "skippedManualTasks": skippedManualTasks,
+		"internalToolPackages": internalToolPackages, "selectionReason": selection.Reason,
+		"packageMetadata": packageMetadata, "taskPackages": taskPackages, "taskDependencies": taskDependencies,
+		"ciZones": cfg.CIZones,
+	}
 }
 
 func packageNamesWithTask(ws *workspace.Workspace, cfg *config.DevkitConfig, packages []workspace.Package, taskName string) []string {

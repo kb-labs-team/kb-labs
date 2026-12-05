@@ -7,6 +7,10 @@ name: Build Go tools (reusable)
 on:
   workflow_call:
     inputs:
+      checkout-ref:
+        description: Immutable source revision for an asynchronous caller
+        type: string
+        default: ''
       fetch-depth:
         description: Passed through to actions/checkout.
         type: number
@@ -19,7 +23,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.checkout-ref || github.sha }}
           fetch-depth: ${{ inputs.fetch-depth }}
+      - name: Verify checkout revision
+        env:
+          EXPECTED_SHA: ${{ inputs.checkout-ref }}
+        run: |
+          actual=$(git rev-parse HEAD)
+          if [ -n "$EXPECTED_SHA" ]; then test "$actual" = "$EXPECTED_SHA"; fi
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.11'
@@ -30,10 +41,29 @@ jobs:
             tools/kb-create/go.sum
             tools/kb-deploy/go.sum
             tools/kb-monitor/go.sum
+      - name: Restore kb-devkit bootstrap binary
+        id: kb-devkit-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: go-tools-cache/kb-devkit
+          key: kb-devkit-bootstrap-v2-${{ runner.os }}-${{ runner.arch }}-go1.26.11-${{ hashFiles('tools/kb-devkit/**/*', 'tools/clikit/**/*', 'scripts/ci/build-kb-devkit-bootstrap.sh', 'go.work', 'go.work.sum') }}
       - name: Build and collect the host Go tools
         run: |
           mkdir -p go-tools
-          for tool in kb-devkit kb-dev kb-create kb-deploy kb-monitor; do
+          expected_version='kb-devkit ci-bootstrap (commit none, built unknown)'
+          cached_version=''
+          if [ -x go-tools-cache/kb-devkit ]; then
+            cached_version=$(go-tools-cache/kb-devkit --version 2>/dev/null || true)
+          fi
+          if [ "$cached_version" != "$expected_version" ]; then
+            bash scripts/ci/build-kb-devkit-bootstrap.sh
+          fi
+          test -x go-tools-cache/kb-devkit
+          go-tools-cache/kb-devkit --help >/dev/null
+          test "$(go-tools-cache/kb-devkit --version)" = "$expected_version"
+          cp go-tools-cache/kb-devkit tools/kb-devkit/kb-devkit
+          cp go-tools-cache/kb-devkit go-tools/kb-devkit
+          for tool in kb-dev kb-create kb-deploy kb-monitor; do
             make -C "tools/$tool" build
             test -x "tools/$tool/$tool"
             cp "tools/$tool/$tool" go-tools/

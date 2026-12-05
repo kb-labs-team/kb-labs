@@ -1,12 +1,4 @@
 {
   "deferrals": [],
-  "temporaryOverrides": [
-    {
-      "selector": "eslint-plugin-sonarjs@4.0.3>minimatch",
-      "value": "11.0.9",
-      "package": "eslint-plugin-sonarjs",
-      "version": "4.2.3",
-      "reason": "Keep the older SonarJS release on a patched minimatch until SonarJS 4.2.3 can be installed."
-    }
-  ]
+  "temporaryOverrides": []
 }

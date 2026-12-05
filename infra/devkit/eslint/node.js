@@ -5,6 +5,13 @@ import unusedImports from 'eslint-plugin-unused-imports'
 import sonarjs from 'eslint-plugin-sonarjs'
 import noUnusedExportedParameters from './rules/no-unused-exported-parameters.js'
 
+// Fast PR lint runs before workspace packages have emitted their declarations.
+// The rule uses the TypeScript checker to distinguish API overrides, so keep it
+// out of that profile and run it normally in the post-build lint gate.
+const noUnusedExportedParametersRule = process.env.KB_DEVKIT_FAST_LINT_WITHOUT_DIST_TYPES === '1'
+  ? 'off'
+  : 'error'
+
 export default [
   // ---- ignore common build artifacts and generated files
   {
@@ -86,7 +93,7 @@ export default [
       // TS ergonomics - disable base rule, use unused-imports instead
       '@typescript-eslint/no-unused-vars': 'off',
       'unused-imports/no-unused-imports': 'error',
-      'kb-labs/no-unused-exported-parameters': 'error',
+      'kb-labs/no-unused-exported-parameters': noUnusedExportedParametersRule,
       'unused-imports/no-unused-vars': ['warn', {
         argsIgnorePattern: '^_',
         varsIgnorePattern: '^_',

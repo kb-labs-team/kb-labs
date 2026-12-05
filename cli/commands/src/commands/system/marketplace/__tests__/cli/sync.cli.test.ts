@@ -117,6 +117,7 @@ describe('marketplace:sync', () => {
     expect(mockedPost).toHaveBeenCalledWith('/workspace/sync', expect.objectContaining({ include: ['plugins/*'] }));
   });
 
+  // case: S-179.34
   it('S-179.34: reports invalid JSONC at its config path', async () => {
     mockedReadFile.mockResolvedValueOnce('{ "marketplace": /* broken */ }');
 

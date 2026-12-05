@@ -1,6 +1,67 @@
 # Product decisions log
 
+## 2026-12-05
+
+### Master push runs the fast lane; nightly owns repeated full workspace verification
+
+Master pushes that match `ci.yml` path filters keep dependency hygiene; documentation-only paths ignored by the workflow do not start a run. The full master CI workflow,
+including the TypeScript workspace build, lint, type-check, unit tests, CLI
+tests, DevKit workspace checks, coverage, release preflight, Helm topology,
+launcher contracts, and source-built E2E, runs in nightly against its
+triggering SHA through the same reusable workflow. Installer and platform
+journeys plus the installed smoke also run in nightly against that SHA. The
+nightly report fails closed for missing or failed jobs and retains the installed
+smoke artifact. The CI workflow remains available with `workflow_dispatch`.
+Case: S-261.12.
+
+### Ordinary PRs get non-required affected quality feedback from warm builds
+
+Same-repository ordinary PRs may run an optional warm affected build. When it
+completes with an affected build artifact, separate advisory type-check and
+unit/CLI checks provide earlier feedback. These checks are not required for
+merging and are not dependencies of the PR gate. They report `NOT RUN` when no
+successful affected warm build is available. The required merge-group checks
+remain authoritative. Case: S-262.29.
+
+## 2026-12-04
+
+### The affected PR gate replaces broad PR verification without freshness revalidation
+
+`PR gate / Affected` is the required pull-request check. Ordinary PRs run the
+fast affected lint, dependency policy, affected internal-tool tests, source
+selection, and applicable launcher contracts. Affected build, type-check, and
+unit/CLI tests run for `full-ci` PRs and merge groups. Selected platform
+E2E and release preflight run for `full-ci` PRs; merge groups do not wait for
+those suites. Unit and CLI tests use up to four exact package shards derived
+from the tested base-to-head diff; the full `kb-create:test` suite is deferred
+to master and nightly, with launcher contracts retained before merge. This 2026-12-04 rollout description was superseded by the 2026-12-05 decision above, which moved full master CI and its complete workspace suites to Nightly. A
+successful gate is not invalidated solely because the base branch advances after
+the tested merge SHA.
+Integration differences are detected by post-merge master CI and integration
+smoke. Cases: S-262.21–S-262.25 and S-262.28.
+
+### The merge queue requires a passing affected check on the combined revision
+
+When the merge queue is enabled for `master`, each merge group must pass
+`PR gate / Affected` on its exact head SHA before merging. GitHub supplies the
+base and head for that group. Their full diff determines affected packages and
+applicable launcher contracts, including changes from earlier entries. Merge
+groups run affected build, checks, unit/CLI shards, and internal-tool tests;
+selected platform E2E and release preflight remain `full-ci` PR checks. If
+GitHub rebuilds a group with a new head, that revision needs its own passing
+result. Case S-262.27.
+
 ## 2026-12-02
+
+### Workflow task worktrees survive daemon restarts
+
+The workflow daemon preserves existing Git worktrees at startup because a clean
+worktree does not establish that no active or resumable workflow or developer
+still owns it. Startup logs each retained workspace ID, absolute path, and
+reason. If provisioning fails after creating a worktree, the path remains
+available for recovery and the error identifies it. Explicit workspace
+destruction remains the operation that ends the worktree lifetime. Case:
+S-198.8.
 
 ### Dependency Review reports vulnerabilities introduced by a PR
 

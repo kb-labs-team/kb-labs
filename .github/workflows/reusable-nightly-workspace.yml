@@ -1,0 +1,107 @@
+name: Reusable — Nightly full workspace verification
+
+on:
+  workflow_call:
+    inputs:
+      checkout-ref:
+        description: Immutable source revision for the complete workspace verification
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-tools:
+    uses: ./.github/workflows/build-go-tools.yml
+    with:
+      checkout-ref: ${{ inputs.checkout-ref }}
+      fetch-depth: 0
+    permissions:
+      contents: read
+
+  full-workspace:
+    name: Full workspace verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    needs: build-tools
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout tested source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.checkout-ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source revision
+        env:
+          EXPECTED_SHA: ${{ inputs.checkout-ref }}
+        run: |
+          actual=$(git rev-parse HEAD)
+          if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo 'checkout-ref must be a full 40-character commit SHA' >&2
+            exit 1
+          fi
+          test "$actual" = "$EXPECTED_SHA"
+          echo "Verified full workspace source SHA: $actual" >> "$GITHUB_STEP_SUMMARY"
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.11'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install Go tools
+        run: |
+          chmod +x tools-bin/*
+          for tool in kb-devkit kb-dev kb-create kb-deploy kb-monitor; do
+            cp "tools-bin/$tool" "tools/$tool/$tool"
+          done
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build full workspace
+        env:
+          NODE_ENV: production
+        run: ./tools/kb-devkit/kb-devkit run build --no-cache
+      - name: Run workspace lint
+        run: ./tools/kb-devkit/kb-devkit run lint --no-cache
+      - name: Run workspace type-check
+        run: ./tools/kb-devkit/kb-devkit run type-check --no-cache
+      - name: Run workspace unit tests
+        run: ./tools/kb-devkit/kb-devkit run test --no-cache
+      - name: Run workspace CLI tests
+        run: ./tools/kb-devkit/kb-devkit run test:cli --no-cache
+      - name: Run DevKit workspace checks
+        env:
+          SOURCE_SHA: ${{ inputs.checkout-ref }}
+        run: |
+          report="$RUNNER_TEMP/devkit-check.json"
+          status=0
+          ./tools/kb-devkit/kb-devkit check --json > "$report" || status=$?
+          node scripts/ci/devkit-baseline.mjs "$report" "$SOURCE_SHA" "$status" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run TypeScript coverage
+        run: pnpm coverage
+      - name: Upload coverage summary
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nightly-workspace-coverage-${{ github.run_id }}
+          path: coverage/summary.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload DevKit task logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nightly-workspace-devkit-logs-${{ github.run_id }}
+          path: .kb/devkit/logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
