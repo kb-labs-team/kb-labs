@@ -360,6 +360,20 @@ describe("kb-host project routing", () => {
       expect(installedRoute.status, JSON.stringify(installedBody)).toBe(200);
       expect(installedBody).toMatchObject({ ok: true, data: { scope: "root" } });
 
+      // case: S-182.3 — the selected project runtime exposes its own Studio
+      // manifest registry through the authenticated Gateway project proxy.
+      const studioRegistryResponse = await running.fetchGateway(
+        `/api/v1/projects/${project.id}/rest/studio/registry`,
+      );
+      const studioRegistryBody = await studioRegistryResponse.json() as {
+        data?: { plugins?: Array<{ pluginId: string; remoteEntryUrl: string }> };
+      };
+      expect(studioRegistryResponse.status, JSON.stringify(studioRegistryBody)).toBe(200);
+      expect(studioRegistryBody.data?.plugins).toContainEqual(expect.objectContaining({
+        pluginId: "@kb-labs/commit",
+        remoteEntryUrl: expect.stringMatching(/^\/plugins\/@kb-labs\/commit\/widgets\/remoteEntry\.js/),
+      }));
+
       // The Commit REST route is live, so this proves S-192.6 against the
       // registered plugin route rather than a generic or missing endpoint.
       const leakedCommitPrefix = await running.fetchGateway(

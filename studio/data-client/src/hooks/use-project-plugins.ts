@@ -19,6 +19,7 @@ export function useSetProjectPluginEnabled(source: ProjectPluginsDataSource, pro
       enabled ? source.enablePlugin(projectId as string, packageId) : source.disablePlugin(projectId as string, packageId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: qk.projectPlugins.list(projectId ?? '') });
+      void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
     },
   });
 }
@@ -27,7 +28,10 @@ export function useInstallProjectPlugin(source: ProjectPluginsDataSource, projec
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (spec: string) => source.installPlugin(projectId as string, spec),
-    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: qk.projectPlugins.list(projectId ?? '') }); },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.projectPlugins.list(projectId ?? '') });
+      void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
+    },
   });
 }
 
@@ -35,6 +39,9 @@ export function useUninstallProjectPlugin(source: ProjectPluginsDataSource, proj
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (packageId: string) => source.uninstallPlugin(projectId as string, packageId),
-    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: qk.projectPlugins.list(projectId ?? '') }); },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.projectPlugins.list(projectId ?? '') });
+      void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
+    },
   });
 }
