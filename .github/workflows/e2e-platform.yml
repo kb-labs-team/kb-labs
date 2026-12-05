@@ -9,7 +9,7 @@ on:
         required: false
         default: ''
   workflow_run:
-    workflows: [CI, Release Binaries]
+    workflows: [Release Binaries]
     types: [completed]
     branches: [master]
   workflow_dispatch:
