@@ -495,6 +495,8 @@ test('PR affected selector rejects malformed plans and retains auth, OAuth and l
     assert.match(readFileSync(output, 'utf8'), /launcher_contracts_required=true/);
     assert.equal(run([], [{ paths: ['docs/qa/scenarios/S-262-journey-batch-on-github.md'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /qa_cases_changed=true/);
+    assert.equal(run([], [{ paths: ['docs/qa/scenarios/PC-001-clean-install.md'] }]).status, 0);
+    assert.match(readFileSync(output, 'utf8'), /qa_cases_changed=true/);
     assert.equal(run([], [{ paths: ['docs/qa/scenarios/README.md'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /qa_cases_changed=false/);
     const launcherGate = ciPr.jobs['launcher-e2e'].steps.find((step) => step.name === 'Apply E2E zone gate');
