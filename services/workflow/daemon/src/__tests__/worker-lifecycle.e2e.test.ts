@@ -35,7 +35,11 @@ type PatchWorkerEngineFixture = Partial<Omit<WorkflowEngine, 'getStateStore'>> &
 
 type WorkerRunTestDouble = Omit<Partial<WorkflowRun>, 'jobs'> & {
   jobs: Array<Omit<Partial<JobRun>, 'steps'> & {
-    steps: Array<Partial<StepRun> & { spec: StepSpec }>
+    steps: Array<Partial<StepRun> & {
+      spec: StepSpec;
+      outputs?: Record<string, unknown>;
+      error?: { message: string; code?: string };
+    }>
   }>
 }
 
@@ -1455,14 +1459,18 @@ describe('workflow worker lifecycle', () => {
 
     const examplePath = path.resolve(process.cwd(), '../examples/native-agent-qa-dogfood.yml');
     const example = WorkflowSpecSchema.parse(parse(await readFile(examplePath, 'utf8')));
-    const exampleSteps = example.jobs.dogfood.steps;
+    const dogfoodJob = example.jobs.dogfood;
+    if (!dogfoodJob) {
+      throw new Error('Missing dogfood job in the native agent QA example');
+    }
+    const exampleSteps = dogfoodJob.steps;
     const patchIndex = exampleSteps.findIndex((step) => step.uses === 'builtin:workspace-patch');
     const qaIndex = exampleSteps.findIndex((step) => step.id === 'qa');
     expect(patchIndex).toBeGreaterThan(-1);
     expect(patchIndex).toBeLessThan(qaIndex);
 
     const jobId = `${runId}:job`;
-    const run = {
+    const run: WorkerRunTestDouble = {
       id: runId,
       tenantId: 'default',
       env: {},
@@ -1480,7 +1488,7 @@ describe('workflow worker lifecycle', () => {
           spec: spec as unknown as StepSpec,
         })),
       }],
-    } satisfies WorkerRunTestDouble;
+    };
     const completion = createDeferred<Error | undefined>();
     const outputs = new Map<string, Record<string, unknown>>();
     const provider = new WorktreeWorkspaceAdapter(config);
