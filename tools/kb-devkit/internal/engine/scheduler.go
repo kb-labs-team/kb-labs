@@ -326,33 +326,39 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 	executor.dependencyDigests = dependencyDigests
 	executor.onHeartbeat = opts.OnHeartbeat
 
-	// Precompute direct workspace dep directories for each package in the run.
-	// Used by HashInputs to resolve "^"-prefixed input patterns (e.g. "^dist/**").
-	// We index the full workspace (not just pkgs) so that deps outside the current
-	// filtered set are also resolved correctly.
+	// Precompute direct workspace dep directories for every scheduled task node.
+	// Implicit build prerequisites may belong to packages outside the selected
+	// test roots; their "^"-prefixed inputs (e.g. "^dist/**") still participate
+	// in the same cache key as a standalone build of that package.
 	allPkgByName := make(map[string]workspace.Package, len(ws.Packages))
 	for _, p := range ws.Packages {
 		allPkgByName[p.Name] = p
 	}
+	dependencyReader, err := NewWorkspaceDependencyReader(allPkgByName)
+	if err != nil {
+		return RunResult{}, err
+	}
 	pkgDepDirs := make(map[nodeKey][]string, len(nodes))
-	for _, p := range pkgs {
-		for _, taskName := range opts.Tasks {
-			def := ResolveTaskDef(cfg, taskName, p.Category)
-			if def == nil {
-				continue
-			}
-			depNames, err := WorkspaceDeps(p.Dir, allPkgByName)
+	pkgDepDirsByName := make(map[string][]string, len(nodes))
+	for key, node := range nodes {
+		if ResolvePackageTaskDef(ws, cfg, key.task, node.pkg) == nil {
+			continue
+		}
+		dirs, exists := pkgDepDirsByName[node.pkg.Name]
+		if !exists {
+			depNames, err := dependencyReader.WorkspaceDeps(node.pkg.Dir)
 			if err != nil {
 				return RunResult{}, err
 			}
-			dirs := make([]string, 0, len(depNames))
+			dirs = make([]string, 0, len(depNames))
 			for _, name := range depNames {
 				if dep, ok := allPkgByName[name]; ok {
 					dirs = append(dirs, dep.Dir)
 				}
 			}
-			pkgDepDirs[nodeKey{pkg: p.Name, task: taskName}] = dirs
+			pkgDepDirsByName[node.pkg.Name] = dirs
 		}
+		pkgDepDirs[key] = dirs
 	}
 
 	// Concurrency is an upper bound, never a promise: --concurrency flag >
