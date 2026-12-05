@@ -309,12 +309,35 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   assert.equal(master.env.CI_SOURCE_SHA, '${{ inputs.checkout-ref || github.sha }}');
   assert.equal(master.jobs['build-tools'].with['checkout-ref'], '${{ inputs.checkout-ref || github.sha }}');
   assert.equal(master.jobs['launcher-e2e'].with['checkout-ref'], '${{ inputs.checkout-ref || github.sha }}');
-  const launcher = workflow('reusable-launcher-e2e.yml');
+  const launcher = workflow('reusable-master-launcher-e2e.yml');
+  assert.equal(master.jobs['launcher-e2e'].uses, './.github/workflows/reusable-master-launcher-e2e.yml');
+  assert.equal(master.jobs['launcher-e2e'].needs.length, 2, 'the source-built shards must use this run’s dist and Go-tool artifacts');
   assert.equal(launcher.on.workflow_call.inputs['checkout-ref'].type, 'string');
-  assert.equal(launcher.jobs['launcher-e2e'].steps.find((step) => step.uses?.startsWith('actions/checkout@')).with.ref,
-    '${{ inputs.checkout-ref || github.sha }}');
-  assert.equal(launcher.jobs['launcher-e2e'].steps.find((step) => step.name === 'Verify tested source SHA').env.EXPECTED_SHA,
-    '${{ inputs.checkout-ref || github.sha }}');
+  assert.equal(launcher.on.workflow_call.inputs['checkout-ref'].required, true);
+  const launcherJob = launcher.jobs['launcher-e2e'];
+  assert.equal(launcherJob['timeout-minutes'], 60);
+  assert.deepEqual(launcherJob.strategy.matrix.shard, ['core-a', 'core-b', 'journeys', 'lifecycle']);
+  assert.equal(launcherJob.env.KB_CREATE_OFFLINE, '1');
+  assert.equal(launcherJob.steps.find((step) => step.uses?.startsWith('actions/checkout@')).with.ref, '${{ inputs.checkout-ref }}');
+  assert.equal(launcherJob.steps.find((step) => step.name === 'Run kb-create e2e via devkit').env.NPM_CONFIG_REGISTRY,
+    'http://localhost:4873');
+  assert.match(launcherJob.steps.find((step) => step.name === 'Run kb-create e2e via devkit').run,
+    /go test -v -race -count=1 -run "\$E2E_RUN" \.\/v2\/e2e\/\.\.\. \.\/v2\/journey\/\.\.\./);
+  const shardSelectors = launcherJob.steps.find((step) => step.name === 'Run kb-create e2e via devkit').env.E2E_RUN;
+  for (const selector of ['^TestV2(CompatibilityFailureIsRejectedBeforeArtifactExecution|NetworkFailureIsReportedBeforePnpmMutation)$',
+    '^TestV2ToolchainFailureIsActionableForNodeAndPnpm$',
+    '^Test(OfflineApplyCompletesPluginAndWorkflowReadyPath|TransportMatrixUsesOneResolvedPluginWorkflowPath)$',
+    '^TestOffline(LifecycleUsesReceiptSnapshotsForUpdateRollbackAndUninstall|UpdateFailureRestoresPreviousReceiptAndPackageState)$']) {
+    assert.ok(shardSelectors.includes(selector), `launcher shards retain ${selector}`);
+  }
+  const checks = master.jobs.checks;
+  const shipped = checks.steps.find((step) => step.name === 'Run ${{ matrix.task }} (shipped lane)');
+  const fullNightly = checks.steps.find((step) => step.name === 'Run ${{ matrix.task }} (full nightly scope)');
+  assert.equal(shipped.if, "github.event_name == 'workflow_dispatch' && (matrix.task == 'test' || matrix.task == 'test:cli')");
+  assert.equal(shipped.run, './tools/kb-devkit/kb-devkit run ${{ matrix.task }} --lane shipped --no-cache');
+  assert.equal(fullNightly.if, "inputs.run-full == true && (matrix.task == 'test' || matrix.task == 'test:cli')");
+  assert.equal(fullNightly.run, './tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache');
+  assert.doesNotMatch(fullNightly.run, /--lane/);
   assert.equal(nightly.jobs['master-ci'].uses, './.github/workflows/ci.yml');
   assert.equal(nightly.jobs['master-ci'].with['checkout-ref'], '${{ github.sha }}');
   assert.equal(nightly.jobs['master-ci'].with['run-full'], true);
@@ -343,6 +366,21 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   const smoke = workflow('master-smoke.yml');
   assert.equal(smoke.on.push, undefined, 'the full local smoke is scheduled from nightly after its coverage is transferred');
   assert.ok(Object.hasOwn(smoke.on, 'workflow_call') && Object.hasOwn(smoke.on, 'workflow_dispatch'));
+});
+
+// case: S-261.12
+test('verification-branch nightly creates evidence without writing GitHub issues', () => {
+  const nightly = workflow('nightly-user-journey.yml');
+  const reportSteps = nightly.jobs.report.steps;
+  const aggregate = reportSteps.find((step) => step.name === 'Aggregate nightly report');
+  const sync = reportSteps.find((step) => step.name === 'Sync nightly issues on production master');
+
+  assert.ok(aggregate, 'report generation still runs for a verification branch');
+  assert.doesNotMatch(aggregate.run, /sync_issues|GITHUB_TOKEN/);
+  assert.equal(sync.if, "github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')");
+  assert.match(sync.run, /sync_issues/);
+  assert.ok(sync.env.GITHUB_TOKEN);
+  assert.equal(nightly.jobs.report.permissions.issues, 'write');
 });
 
 // case: S-262.25
