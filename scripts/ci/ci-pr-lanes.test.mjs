@@ -768,14 +768,14 @@ test('master checks its own snapshot and release candidate keeps strict workspac
   const steps = runs(ci.jobs['devkit-checks']);
   const compare = steps.find((step) => step.run.includes('scripts/ci/devkit-baseline.mjs'));
 
-  assert.equal(compare.if, "github.ref == 'refs/heads/master' || inputs.run-full == true || github.event_name == 'workflow_dispatch'");
+  assert.equal(compare.if, "github.ref == 'refs/heads/master' || inputs.run-full == true");
   assert.equal(compare.shell, 'bash');
   assert.match(compare.run, /devkit-baseline\.mjs "\$report" "\$CI_SOURCE_SHA"/);
   const sourceProof = steps.find((step) => step.name === 'Verify workspace check source SHA');
   assert.equal(sourceProof.env.EXPECTED_SHA, '${{ env.CI_SOURCE_SHA }}');
   assert.match(sourceProof.run, /\^\[0-9a-fA-F\]\{40\}\$/);
   assert.match(sourceProof.run, /git rev-parse HEAD.*EXPECTED_SHA/s);
-  assert.ok(steps.some((step) => step.if === "github.ref != 'refs/heads/master' && inputs.run-full != true && github.event_name != 'workflow_dispatch'" &&
+  assert.ok(steps.some((step) => step.if === "github.ref != 'refs/heads/master' && inputs.run-full != true" &&
     step.run === './tools/kb-devkit/kb-devkit check'));
   assert.deepEqual(profile.stages['kb-devkit-check'].args, ['check']);
   assert.ok(profile.buildDependentTestStages.candidate.includes('kb-devkit-check'));

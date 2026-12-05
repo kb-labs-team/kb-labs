@@ -34,13 +34,13 @@ test('nightly master CI builds once and runs all uncached workspace tasks', () =
   assert.doesNotMatch(fullTests, /--lane/);
   const standardsSteps = ci.jobs['devkit-checks'].steps;
   const standardsCompare = standardsSteps.find((step) => step.name === 'Compare master workspace standards against its committed snapshot');
-  assert.equal(standardsCompare.if, "github.ref == 'refs/heads/master' || inputs.run-full == true || github.event_name == 'workflow_dispatch'");
+  assert.equal(standardsCompare.if, "github.ref == 'refs/heads/master' || inputs.run-full == true");
   assert.match(standardsCompare.run, /devkit-baseline\.mjs "\$report" "\$CI_SOURCE_SHA"/);
   const sourceProof = standardsSteps.find((step) => step.name === 'Verify workspace check source SHA');
   assert.equal(sourceProof.env.EXPECTED_SHA, '${{ env.CI_SOURCE_SHA }}');
   assert.match(sourceProof.run, /git rev-parse HEAD/);
   const strictCheck = standardsSteps.find((step) => step.name === 'Run repository checks through kb-devkit');
-  assert.equal(strictCheck.if, "github.ref != 'refs/heads/master' && inputs.run-full != true && github.event_name != 'workflow_dispatch'");
+  assert.equal(strictCheck.if, "github.ref != 'refs/heads/master' && inputs.run-full != true");
   assert.equal(strictCheck.run, './tools/kb-devkit/kb-devkit check');
   assert.equal(run(ci.jobs.coverage.steps, 'Run coverage'), 'pnpm coverage');
 });
