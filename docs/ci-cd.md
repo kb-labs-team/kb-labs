@@ -14,12 +14,14 @@ full affected test lane. The fast lint profile defers the exported-parameter rul
 until declarations are available.
 
 Same-repository ordinary PRs also start an optional warm affected build. When
-that build and its exact artifact are available, a separate advisory check runs
-affected type-check and unit/CLI tests from the same base-to-head plan. It does
-not rebuild packages and is not a dependency of `PR gate / Affected`. Fork PRs,
-empty build selections, and failed warm builds report `NOT RUN` in the advisory
-summary. Full-ci PRs and merge groups use their existing authoritative build,
-quality, and test lanes.
+that build and its exact artifact are available, a separate advisory check
+validates and imports the producer's `dist` and CAS outputs before running
+affected type-check and unit/CLI tasks from the same base-to-head plan. Tasks
+whose outputs are reusable from CAS restore them; cache misses and non-cacheable
+tasks run their required builds or commands normally. The advisory check is not
+a dependency of `PR gate / Affected`. Fork PRs, empty build selections, and failed
+warm builds report `NOT RUN` in the advisory summary. Full-ci PRs and merge groups
+use their existing authoritative build, quality, and test lanes.
 
 To reproduce the affected feedback locally after fetching `origin/master`:
 
@@ -56,10 +58,13 @@ follow-up is disabled; manual and labeled runs identify their own PR snapshot.
 
 The workspace DevKit standards check runs in Nightly and manual full CI dispatches;
 it is not part of the ordinary PR gate or the partial master-push run. Runs on
-`master` compare inherited findings with the committed [DevKit baseline](../scripts/ci/devkit-baseline.json).
-A full CI run on another branch checks strictly. A PR that fixes an inherited
-finding should remove its baseline entry in the fixing change; the next full
-master check verifies the resulting snapshot.
+`master`, and any workflow call with `run-full=true`, compare findings with the
+committed [DevKit baseline](../scripts/ci/devkit-baseline.json), regardless of
+the caller ref. Before checking, the job verifies that its checkout matches the
+full source SHA supplied to the run. A direct non-full `workflow_dispatch` from
+a non-master ref runs the strict check without baseline comparison. A PR that
+fixes an inherited finding should remove its baseline entry in the fixing change;
+the next full master or Nightly check verifies the resulting snapshot.
 
 Apply `candidate` to request the candidate profile of remote verification. PR
 description lint and Docs Bot run separately.
