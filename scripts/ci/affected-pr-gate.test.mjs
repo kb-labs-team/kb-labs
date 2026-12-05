@@ -10,6 +10,7 @@ const baseInput = () => ({
   actualBaseSha: 'b'.repeat(40),
   fullCi: false,
   fullExecution: false,
+  qaCasesChanged: false,
   selectedDocker: [],
   selectedAuth: false,
   selectedOauth: false,
@@ -30,6 +31,20 @@ test('PR affected gate accepts a valid docs-only plan and records exact SHAs', (
   assert.match(result, /Tested merge SHA: a{40}/);
   assert.match(result, /Tested base SHA: b{40}/);
   assert.match(result, /Selected Docker suites: \[\]/);
+});
+
+// case: S-262.28
+test('QA case changes require the bounded build lane and case/claims validation', () => {
+  const changed = baseInput();
+  changed.qaCasesChanged = true;
+  changed.results.build = 'success';
+  changed.results.cliQa = 'success';
+  const result = evaluateAffectedPrGate(changed);
+  assert.match(result, /QA case\/claims validation lane/);
+  const missingValidation = baseInput();
+  missingValidation.qaCasesChanged = true;
+  missingValidation.results.build = 'success';
+  assert.throws(() => evaluateAffectedPrGate(missingValidation), /affected CLI build and QA result is skipped/);
 });
 
 // case: S-262.25
@@ -132,6 +147,9 @@ test('PR affected gate requires release preflight for selected packaging paths',
   assert.doesNotThrow(() => evaluateAffectedPrGate(selected));
 
   const missingSelector = baseInput();
+  const missingCaseSelector = baseInput();
+  delete missingCaseSelector.qaCasesChanged;
+  assert.throws(() => evaluateAffectedPrGate(missingCaseSelector), /qaCasesChanged is missing or malformed/);
   missingSelector.releasePreflightRequired = null;
   assert.throws(() => evaluateAffectedPrGate(missingSelector), /releasePreflightRequired is missing/);
 });

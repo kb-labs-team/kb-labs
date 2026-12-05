@@ -215,6 +215,7 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   const verify = gate.steps.find((step) => step.name === 'Verify tested SHA and summarize affected scope');
   assert.equal(verify.env.EXPECTED_SHA, '${{ github.sha }}');
   assert.equal(verify.env.EXPECTED_BASE_SHA, '${{ needs.e2e-test-plan.outputs.effective_base }}');
+  assert.equal(verify.env.QA_CASES_CHANGED, '${{ needs.e2e-test-plan.outputs.qa_cases_changed }}');
   assert.match(verify.run, /affected-pr-gate\.mjs/);
   const gateScript = readFileSync(join(root, 'scripts/ci/affected-pr-gate.mjs'), 'utf8');
   assert.match(gateScript, /SHA mismatch/);
@@ -224,6 +225,13 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.equal(gate.steps[0].with['fetch-depth'], 0, 'a grouped base may precede the immediate parent');
   const planner = ciPr.jobs['e2e-test-plan'];
   assert.equal(planner.outputs.effective_base, '${{ steps.source.outputs.effective_base }}');
+  assert.equal(planner.outputs.qa_cases_changed, '${{ steps.matrix.outputs.qa_cases_changed }}');
+  const build = ciPr.jobs.build;
+  assert.ok(build.needs.includes('e2e-test-plan'), 'case-only PRs must enter the affected build lane');
+  assert.match(build.if, /qa_cases_changed == 'true'/);
+  const qaJob = ciPr.jobs['affected-cli-qa'];
+  assert.ok(qaJob.needs.includes('e2e-test-plan'), 'case validation follows the complete source diff');
+  assert.match(qaJob.if, /qa_cases_changed == 'true'/);
   assert.equal(planner.steps.find(step => step.name === 'Record tested E2E source').id, 'source');
   assert.equal(planner.steps.find(step => step.id === 'resolve-zones').env?.KB_DEVKIT_BASE_REF, undefined,
     'the E2E plan must use the same complete range as affected build and tests');
@@ -277,8 +285,9 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   const configuredPackages = [...adapterSection.matchAll(/"[^\"]+"\s*:\s*"(@kb-labs\/[^\"]+)"/g)]
     .map(([, packagePath]) => packagePath.split('/').slice(0, 2).join('/'));
   const cliBuild = qa.run.split('\n')[0];
-  assert.equal(ciPr.jobs['affected-cli-qa'].if, ciPr.jobs['affected-tests'].if);
-  assert.deepEqual(ciPr.jobs['affected-cli-qa'].needs, ['build-tools', 'build']);
+  assert.match(ciPr.jobs['affected-cli-qa'].if, /merge_group/);
+  assert.match(ciPr.jobs['affected-cli-qa'].if, /full-ci/);
+  assert.deepEqual(ciPr.jobs['affected-cli-qa'].needs, ['build-tools', 'build', 'e2e-test-plan']);
   assert.ok(ciPr.jobs['affected-cli-qa'].steps.some((step) => step.uses === './.github/actions/devkit-cas' && step.with.mode === 'read-only'));
   assert.doesNotMatch(cliBuild, /--no-cache/, 'CLI build reuses verified CAS outputs');
   const affectedRun = ciPr.jobs['affected-tests'].steps.find((step) => /Run affected unit and CLI tests/.test(step.name));
@@ -476,7 +485,7 @@ test('PR affected selector rejects malformed plans and retains auth, OAuth and l
       return spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, GITHUB_OUTPUT: output }, encoding: 'utf8' });
     };
     assert.equal(run([]).status, 0);
-    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nlauncher_changed=false\nlauncher_contracts_required=false\nrelease_preflight_required=false/);
+    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nlauncher_changed=false\nqa_cases_changed=false\nlauncher_contracts_required=false\nrelease_preflight_required=false/);
     assert.equal(run([{ runner: 'docker', suites: ['e2e-auth', 'e2e-oauth'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /has_auth=true\nhas_oauth=true/);
     assert.equal(run([{ runner: 'launcher', suites: ['e2e-kb-create'] }]).status, 0);
@@ -484,6 +493,10 @@ test('PR affected selector rejects malformed plans and retains auth, OAuth and l
     assert.equal(run([], [{ paths: ['tools/kb-dev/moved.go', 'elsewhere/moved.go'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /launcher_changed=true/);
     assert.match(readFileSync(output, 'utf8'), /launcher_contracts_required=true/);
+    assert.equal(run([], [{ paths: ['docs/qa/scenarios/S-262-journey-batch-on-github.md'] }]).status, 0);
+    assert.match(readFileSync(output, 'utf8'), /qa_cases_changed=true/);
+    assert.equal(run([], [{ paths: ['docs/qa/scenarios/README.md'] }]).status, 0);
+    assert.match(readFileSync(output, 'utf8'), /qa_cases_changed=false/);
     const launcherGate = ciPr.jobs['launcher-e2e'].steps.find((step) => step.name === 'Apply E2E zone gate');
     const runLauncherGate = (selected, launcherChanged) => {
       writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes: [], warnings: [] }));
@@ -734,8 +747,8 @@ test('affected unit and CLI shards run only for full execution and preserve exac
   assert.match(packageSelection, /--changed-files-file \.ci\/affected-selection-paths\.json/);
   assert.match(plan.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@') && step.with.name === 'affected-test-plan').with.path, /affected-selection-paths\.json/);
   assert.ok(!shards.steps.some((step) => /Build CLI and validate QA cases/.test(step.name)), 'CLI build/QA must not serialize test shard 1');
-  assert.equal(ciPr.jobs['affected-cli-qa'].if, shards.if);
-  assert.deepEqual(ciPr.jobs['affected-cli-qa'].needs, ['build-tools', 'build']);
+  assert.match(ciPr.jobs['affected-cli-qa'].if, /qa_cases_changed == 'true'/);
+  assert.deepEqual(ciPr.jobs['affected-cli-qa'].needs, ['build-tools', 'build', 'e2e-test-plan']);
   assert.match(shards.steps.find((step) => /Run affected unit and CLI tests/.test(step.name)).run, /affected-test-shards\.mjs run/);
   assert.match(readFileSync(join(root, 'scripts/ci/affected-test-shards.mjs'), 'utf8'), /'--concurrency', '2'/,
     '16 GB hosted runners can safely run two memory-admitted package tasks per shard');
