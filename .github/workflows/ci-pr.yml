@@ -745,7 +745,7 @@ jobs:
         id: warm-lookup
         if: github.event_name == 'merge_group' && steps.warm-identity.outputs.has_build == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
-        timeout-minutes: 5
+        timeout-minutes: 6
         continue-on-error: true
         env:
           ARTIFACT_NAME: ${{ steps.warm-identity.outputs.key }}

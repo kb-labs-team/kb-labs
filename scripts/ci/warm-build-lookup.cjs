@@ -1,6 +1,6 @@
 'use strict';
 
-const DEFAULT_WAIT_MS = 210_000;
+const DEFAULT_WAIT_MS = 240_000;
 const DEFAULT_POLL_MS = 15_000;
 const ARTIFACT_INDEX_GRACE_MS = 20_000;
 const WARM_JOB = 'Build / Warm TypeScript';
@@ -72,6 +72,7 @@ async function findWarmBuildCandidate({ api, repoFullName, repoId, currentRunId,
     if (compatibleRunIds.size === 0 && artifactPendingUntil.size === 0) return null;
 
     const deadline = now() + maxWaitMs;
+    const totalDeadline = deadline + ARTIFACT_INDEX_GRACE_MS;
     while (compatibleRunIds.size > 0 || artifactPendingUntil.size > 0) {
       const allowedRunIds = new Set([...compatibleRunIds, ...artifactPendingUntil.keys()]);
       const candidate = await findArtifact(allowedRunIds);
@@ -91,7 +92,7 @@ async function findWarmBuildCandidate({ api, repoFullName, repoId, currentRunId,
         } else if (warmJob?.conclusion === 'success'
           && (!run.conclusion || run.conclusion === 'success')) {
           compatibleRunIds.delete(runId);
-          artifactPendingUntil.set(runId, now() + ARTIFACT_INDEX_GRACE_MS);
+          artifactPendingUntil.set(runId, Math.min(now() + ARTIFACT_INDEX_GRACE_MS, totalDeadline));
         } else {
           // Failure, cancellation, stale identity, and timeout all fail closed
           // to the required cold build without spending the indexing grace.
