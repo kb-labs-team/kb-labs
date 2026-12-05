@@ -29,20 +29,41 @@ jobs:
   preflight:
     name: Quality / Workspace dependencies
     runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.draft-route.outputs.docs_only }}
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify verified draft-only diff
+        id: draft-route
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_SHA: ${{ github.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || '' }}
+          FORCE_CODE_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || contains(github.event.pull_request.labels.*.name, 'candidate') }}
+        run: node scripts/ci/draft-pr-route.mjs
+      - name: Test draft route before workspace setup
+        run: node --test scripts/ci/draft-pr-route.test.mjs
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        if: steps.draft-route.outputs.docs_only != 'true'
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: steps.draft-route.outputs.docs_only != 'true'
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+        if: steps.draft-route.outputs.docs_only != 'true'
       - name: Check Single Version Policy (versions + format)
+        if: steps.draft-route.outputs.docs_only != 'true'
         run: pnpm deps:lint
       - name: Run CI workflow and affected-selection regression tests
+        if: steps.draft-route.outputs.docs_only != 'true'
         run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs
 
   # Run release preflight only when changed inputs can affect packaging.
@@ -589,8 +610,8 @@ jobs:
     outputs:
       build_available: ${{ steps.identity.outputs.has_build }}
       artifact_name: ${{ steps.identity.outputs.key }}
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'full-ci')
-    needs: build-tools
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.preflight.outputs.docs_only != 'true' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+    needs: [build-tools, preflight]
     permissions:
       contents: read
     steps:
