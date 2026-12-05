@@ -86,7 +86,7 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
     assert.equal(ciPr.jobs[removed], undefined, `${removed} must not run in PR CI`);
   }
 
-  for (const retained of ['preflight', 'build-tools', 'build', 'warm-build', 'checks', 'affected-tests', 'affected-cli-qa', 'internal-tool-tests',
+  for (const retained of ['preflight', 'build-tools', 'build', 'warm-build', 'checks', 'affected-tests', 'affected-cli-qa', 'qa-case-validation', 'internal-tool-tests',
     'affected-lint', 'e2e-test-plan', 'affected-test-plan', 'affected-check-zone-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
     assert.ok(ciPr.jobs[retained], `${retained} remains part of PR CI`);
   }
@@ -200,7 +200,7 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.equal(gate.if, 'always()');
   assert.ok(ciPr.jobs['ci-evidence'].needs.includes('affected-gate'), 'the required gate stays in CI evidence');
   assert.deepEqual(gate.needs, [
-    'preflight', 'build-tools', 'affected-lint', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'internal-tool-tests', 'e2e-test-plan',
+    'preflight', 'build-tools', 'affected-lint', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'qa-case-validation', 'internal-tool-tests', 'e2e-test-plan',
     'affected-test-plan',
     'affected-check-zone-plan',
     'affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth',
@@ -215,6 +215,8 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   const verify = gate.steps.find((step) => step.name === 'Verify tested SHA and summarize affected scope');
   assert.equal(verify.env.EXPECTED_SHA, '${{ github.sha }}');
   assert.equal(verify.env.EXPECTED_BASE_SHA, '${{ needs.e2e-test-plan.outputs.effective_base }}');
+  assert.equal(verify.env.QA_CASES_CHANGED, '${{ needs.e2e-test-plan.outputs.qa_cases_changed }}');
+  assert.equal(verify.env.QA_CASE_VALIDATION_RESULT, '${{ needs.qa-case-validation.result }}');
   assert.match(verify.run, /affected-pr-gate\.mjs/);
   const gateScript = readFileSync(join(root, 'scripts/ci/affected-pr-gate.mjs'), 'utf8');
   assert.match(gateScript, /SHA mismatch/);
@@ -224,6 +226,21 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.equal(gate.steps[0].with['fetch-depth'], 0, 'a grouped base may precede the immediate parent');
   const planner = ciPr.jobs['e2e-test-plan'];
   assert.equal(planner.outputs.effective_base, '${{ steps.source.outputs.effective_base }}');
+  assert.equal(planner.outputs.qa_cases_changed, '${{ steps.matrix.outputs.qa_cases_changed }}');
+  const build = ciPr.jobs.build;
+  assert.deepEqual(build.needs, 'build-tools', 'case-only validation does not start the package build job');
+  assert.doesNotMatch(build.if, /qa_cases_changed/);
+  const qaJob = ciPr.jobs['qa-case-validation'];
+  assert.deepEqual(qaJob.needs, ['e2e-test-plan'], 'case validation uses only the full diff plan');
+  assert.match(qaJob.if, /qa_cases_changed == 'true'/);
+  assert.match(qaJob.steps.find(step => step.name === 'Validate QA cases and test claims').run, /qa-case-validation\.mjs/);
+  assert.ok(!qaJob.steps.some(step => step.uses?.startsWith('pnpm/action-setup@') || step.run?.includes('pnpm install') || step.run?.includes('kb-devkit run build')),
+    'the lightweight validator must not install pnpm or build adapters/CLI');
+  const sourceRunner = readFileSync(join(root, 'scripts/ci/qa-case-validation.mjs'), 'utf8');
+  assert.match(sourceRunner, /plugins\/qa\/src\/core\/cases\/catalog\.ts/);
+  assert.match(sourceRunner, /plugins\/qa\/src\/core\/cases\/claims\.ts/);
+  assert.match(sourceRunner, /plugins\/qa\/src\/core\/cases\/release-claim-baseline\.ts/);
+  assert.doesNotMatch(sourceRunner, /@kb-labs\/sdk|cli-bin|adapters-/);
   assert.equal(planner.steps.find(step => step.name === 'Record tested E2E source').id, 'source');
   assert.equal(planner.steps.find(step => step.id === 'resolve-zones').env?.KB_DEVKIT_BASE_REF, undefined,
     'the E2E plan must use the same complete range as affected build and tests');
@@ -277,7 +294,8 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   const configuredPackages = [...adapterSection.matchAll(/"[^\"]+"\s*:\s*"(@kb-labs\/[^\"]+)"/g)]
     .map(([, packagePath]) => packagePath.split('/').slice(0, 2).join('/'));
   const cliBuild = qa.run.split('\n')[0];
-  assert.equal(ciPr.jobs['affected-cli-qa'].if, ciPr.jobs['affected-tests'].if);
+  assert.match(ciPr.jobs['affected-cli-qa'].if, /merge_group/);
+  assert.match(ciPr.jobs['affected-cli-qa'].if, /full-ci/);
   assert.deepEqual(ciPr.jobs['affected-cli-qa'].needs, ['build-tools', 'build']);
   assert.ok(ciPr.jobs['affected-cli-qa'].steps.some((step) => step.uses === './.github/actions/devkit-cas' && step.with.mode === 'read-only'));
   assert.doesNotMatch(cliBuild, /--no-cache/, 'CLI build reuses verified CAS outputs');
@@ -476,7 +494,7 @@ test('PR affected selector rejects malformed plans and retains auth, OAuth and l
       return spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, GITHUB_OUTPUT: output }, encoding: 'utf8' });
     };
     assert.equal(run([]).status, 0);
-    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nlauncher_changed=false\nlauncher_contracts_required=false\nrelease_preflight_required=false/);
+    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nlauncher_changed=false\nqa_cases_changed=false\nlauncher_contracts_required=false\nrelease_preflight_required=false/);
     assert.equal(run([{ runner: 'docker', suites: ['e2e-auth', 'e2e-oauth'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /has_auth=true\nhas_oauth=true/);
     assert.equal(run([{ runner: 'launcher', suites: ['e2e-kb-create'] }]).status, 0);
@@ -484,6 +502,14 @@ test('PR affected selector rejects malformed plans and retains auth, OAuth and l
     assert.equal(run([], [{ paths: ['tools/kb-dev/moved.go', 'elsewhere/moved.go'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /launcher_changed=true/);
     assert.match(readFileSync(output, 'utf8'), /launcher_contracts_required=true/);
+    assert.equal(run([], [{ paths: ['docs/qa/scenarios/S-262-journey-batch-on-github.md'] }]).status, 0);
+    assert.match(readFileSync(output, 'utf8'), /qa_cases_changed=true/);
+    for (const path of ['docs/qa/scenarios/PC-001-clean-install.md', 'docs/qa/scenarios/new-case.md', 'docs/qa/scenarios/README.md']) {
+      assert.equal(run([], [{ paths: [path] }]).status, 0, `${path} must schedule case validation`);
+      assert.match(readFileSync(output, 'utf8'), /qa_cases_changed=true/);
+    }
+    assert.equal(run([], [{ paths: ['docs/qa/scenarios/nested/new-case.md'] }]).status, 0);
+    assert.match(readFileSync(output, 'utf8'), /qa_cases_changed=false/);
     const launcherGate = ciPr.jobs['launcher-e2e'].steps.find((step) => step.name === 'Apply E2E zone gate');
     const runLauncherGate = (selected, launcherChanged) => {
       writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes: [], warnings: [] }));
@@ -678,20 +704,23 @@ test('ordinary PR advisory quality checks consume only the optional warm build a
 });
 
 // case: S-262.25
-test('CI (PR) validates QA cases from the affected lane CLI build', () => {
+test('ordinary PRs validate QA cases directly and full CI keeps CLI validation', () => {
   const job = ciPr.jobs['affected-cli-qa'];
   const steps = job.steps ?? [];
-  const validator = steps.find((step) => step.name === 'Build CLI and validate QA cases');
+  const cliValidator = steps.find((step) => step.name === 'Build CLI and validate QA cases');
+  const caseValidator = ciPr.jobs['qa-case-validation'].steps.find((step) => step.name === 'Validate QA cases and test claims');
   const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const installerSteps = runs(installerJourney.jobs.prepare);
   const installerValidator = installerSteps.find((step) => step.name === 'Validate QA cases and test claims');
 
-  assert.match(validator.run, /pnpm kb qa cases validate/);
+  assert.match(cliValidator.run, /pnpm kb qa cases validate/);
   assert.equal(packageJson.scripts.kb, 'node ./cli/bin/dist/bin.js',
-    'the validator uses the CLI built in the affected lane');
-  assert.ok(validator.run.indexOf('pnpm --filter @kb-labs/qa build:cli') < validator.run.indexOf('pnpm kb qa cases validate'));
-  assert.ok(validator.run.indexOf('pnpm kb project add') < validator.run.indexOf('pnpm kb qa cases validate'));
-  assert.ok(validator.run.includes('pnpm kb workflow lint --path .kb/workflows --strict'));
+    'full CI keeps validation through the built CLI');
+  assert.ok(cliValidator.run.indexOf('pnpm --filter @kb-labs/qa build:cli') < cliValidator.run.indexOf('pnpm kb qa cases validate'));
+  assert.ok(cliValidator.run.indexOf('pnpm kb project add') < cliValidator.run.indexOf('pnpm kb qa cases validate'));
+  assert.ok(cliValidator.run.includes('pnpm kb workflow lint --path .kb/workflows --strict'));
+  assert.match(caseValidator.run, /node scripts\/ci\/qa-case-validation\.mjs/);
+  assert.doesNotMatch(caseValidator.run, /pnpm|kb qa|build:cli/);
   assert.equal(installerValidator.run, 'pnpm kb qa cases validate',
     'release candidate preparation keeps its existing validation step');
 });
@@ -736,6 +765,8 @@ test('affected unit and CLI shards run only for full execution and preserve exac
   assert.ok(!shards.steps.some((step) => /Build CLI and validate QA cases/.test(step.name)), 'CLI build/QA must not serialize test shard 1');
   assert.equal(ciPr.jobs['affected-cli-qa'].if, shards.if);
   assert.deepEqual(ciPr.jobs['affected-cli-qa'].needs, ['build-tools', 'build']);
+  assert.match(ciPr.jobs['qa-case-validation'].if, /pull_request/);
+  assert.match(ciPr.jobs['qa-case-validation'].if, /qa_cases_changed == 'true'/);
   assert.match(shards.steps.find((step) => /Run affected unit and CLI tests/.test(step.name)).run, /affected-test-shards\.mjs run/);
   assert.match(readFileSync(join(root, 'scripts/ci/affected-test-shards.mjs'), 'utf8'), /'--concurrency', '2'/,
     '16 GB hosted runners can safely run two memory-admitted package tasks per shard');

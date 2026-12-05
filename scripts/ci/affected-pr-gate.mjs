@@ -23,6 +23,7 @@ export function evaluateAffectedPrGate(input) {
     }
   }
   if (typeof input.fullExecution !== 'boolean') throw new Error('fullExecution is missing or malformed');
+  if (typeof input.qaCasesChanged !== 'boolean') throw new Error('qaCasesChanged is missing or malformed');
   if (input.fullCi && !input.fullExecution) throw new Error('full-ci requires the full affected build and test gate');
   const expectedTestPlan = input.fullExecution ? 'success' : 'skipped';
   if (input.results?.testPlan !== expectedTestPlan) {
@@ -31,6 +32,10 @@ export function evaluateAffectedPrGate(input) {
   const expectedCliQa = input.fullExecution ? 'success' : 'skipped';
   if (input.results?.cliQa !== expectedCliQa) {
     throw new Error(`affected CLI build and QA result is ${input.results?.cliQa || 'missing'}, expected ${expectedCliQa}`);
+  }
+  const expectedCaseValidation = input.qaCasesChanged && !input.fullExecution ? 'success' : 'skipped';
+  if (input.results?.qaCaseValidation !== expectedCaseValidation) {
+    throw new Error(`QA case and claims validation result is ${input.results?.qaCaseValidation || 'missing'}, expected ${expectedCaseValidation}`);
   }
   const expectedLintResult = input.fullExecution ? 'skipped' : 'success';
   if (input.results?.lint !== expectedLintResult) {
@@ -47,7 +52,7 @@ export function evaluateAffectedPrGate(input) {
     throw new Error('selected Docker suite output is missing or malformed');
   }
   if (typeof input.fullCi !== 'boolean') throw new Error('fullCi is missing or malformed');
-  for (const name of ['selectedAuth', 'selectedOauth', 'selectedLauncher', 'selectedLauncherContracts', 'launcherChanged', 'releasePreflightRequired']) {
+  for (const name of ['selectedAuth', 'selectedOauth', 'selectedLauncher', 'selectedLauncherContracts', 'launcherChanged', 'qaCasesChanged', 'releasePreflightRequired']) {
     if (typeof input[name] !== 'boolean') throw new Error(`selector output ${name} is missing or malformed`);
   }
 
@@ -76,7 +81,7 @@ export function evaluateAffectedPrGate(input) {
 
   const scope = input.fullExecution
     ? `Full affected checks (build, complete lint, type-check, unit/CLI, and CLI build/QA validation)${input.fullCi ? ', plus selected E2E/release checks' : '; selected E2E/release checks remain deferred'}`
-    : 'Fast PR checks (affected lint except exported-parameter rule pending cross-package declarations, dependency policy, Go control-plane tests, selector and SHA); full lint, affected build/type-check/unit/CLI and selected E2E/release checks are deferred';
+    : `Fast PR checks (affected lint except exported-parameter rule pending cross-package declarations, dependency policy, Go control-plane tests, selector and SHA); full lint, affected build/type-check/unit/CLI and selected E2E/release checks are deferred${input.qaCasesChanged ? '; the lightweight QA case/claims validator runs for changed product cases' : ''}`;
   return [
     `Tested merge SHA: ${actualSha}`,
     `Tested base SHA: ${actualBaseSha}`,
@@ -116,6 +121,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       selectedLauncher: flag('SELECTED_LAUNCHER'),
       selectedLauncherContracts: flag('SELECTED_LAUNCHER_CONTRACTS'),
       launcherChanged: flag('LAUNCHER_CHANGED'),
+      qaCasesChanged: flag('QA_CASES_CHANGED'),
       releasePreflightRequired: flag('RELEASE_PREFLIGHT_REQUIRED'),
       results: {
         preflight: process.env.PREFLIGHT_RESULT,
@@ -129,6 +135,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         plan: process.env.PLAN_RESULT,
         testPlan: process.env.TEST_PLAN_RESULT,
         cliQa: process.env.CLI_QA_RESULT,
+        qaCaseValidation: process.env.QA_CASE_VALIDATION_RESULT,
         e2ePrepare: process.env.E2E_PREPARE_RESULT,
         e2eDocker: process.env.E2E_DOCKER_RESULT,
         e2eAuth: process.env.E2E_AUTH_RESULT,

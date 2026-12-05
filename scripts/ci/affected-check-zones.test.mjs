@@ -33,7 +33,7 @@ function selectionFixture() {
     { id: 'studio', label: 'Studio', paths: ['studio'] },
     { id: 'sites', label: 'Sites', paths: ['sites'] },
     { id: 'go-tools', label: 'Go tools', paths: ['tools'] },
-    { id: 'e2e-quality', label: 'E2E / quality', paths: ['e2e'] },
+    { id: 'e2e-quality', label: 'E2E / quality', paths: ['e2e', 'docs/qa/scenarios'] },
     { id: 'unclassified', label: 'Unclassified', paths: [] },
   ];
   return {
@@ -99,6 +99,29 @@ test('zone plan preserves every affected task, labels test shard numbers, and li
   });
   const lintOnlyResults = fastPlan.lintMatrix.map(({ zone }) => createAffectedCheckZoneResult({ plan: fastPlan, zone, sha, baseSha, fullExecution: false }));
   assert.match(verifyAffectedCheckZoneResults(fastPlan, lintOnlyResults, false), /all 6 quality zone/);
+});
+
+// case: S-262.28
+test('QA case paths are validated in the quality zone without package build scopes', () => {
+  const selection = selectionFixture();
+  selection.packages = [];
+  selection.packageMetadata = [];
+  selection.selectionReason = 'validation-only: QA case path docs/qa/scenarios/new-case.md';
+  for (const task of Object.keys(selection.taskPackages)) {
+    selection.taskPackages[task] = [];
+    selection.taskDependencies[task] = {};
+  }
+  selection.skippedManualTasks = [];
+  selection.testPackages = [];
+  selection.testCliPackages = [];
+  const casePath = 'docs/qa/scenarios/new-case.md';
+  const plan = createAffectedCheckZonePlan({ sha, baseSha, changedPaths: [casePath], selection });
+  assert.deepEqual(plan.zones.find(({ id }) => id === 'e2e-quality').changedPaths, [casePath]);
+  assert.deepEqual(plan.zones.find(({ id }) => id === 'unclassified').changedPaths, []);
+  assert.equal(plan.unclassifiedFallback, false);
+  assert.equal(plan.globalFallback, false);
+  assert.deepEqual(plan.zones.flatMap(({ packages }) => packages), []);
+  assert.equal(verifyAffectedCheckZonePlan(plan, selection), 'Verified 0 affected packages and all configured task scopes across 9 zones.');
 });
 
 // case: S-262.28

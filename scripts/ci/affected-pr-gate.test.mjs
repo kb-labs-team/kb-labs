@@ -10,6 +10,7 @@ const baseInput = () => ({
   actualBaseSha: 'b'.repeat(40),
   fullCi: false,
   fullExecution: false,
+  qaCasesChanged: false,
   selectedDocker: [],
   selectedAuth: false,
   selectedOauth: false,
@@ -19,7 +20,7 @@ const baseInput = () => ({
   releasePreflightRequired: false,
   results: {
     preflight: 'success', buildTools: 'success', lint: 'success', releasePreflight: 'skipped', build: 'skipped', checks: 'skipped', tests: 'skipped',
-    internalTests: 'success', plan: 'success', testPlan: 'skipped', cliQa: 'skipped', e2ePrepare: 'skipped', e2eDocker: 'skipped',
+    internalTests: 'success', plan: 'success', testPlan: 'skipped', cliQa: 'skipped', qaCaseValidation: 'skipped', e2ePrepare: 'skipped', e2eDocker: 'skipped',
     e2eAuth: 'skipped', e2eOauth: 'skipped', launcherContracts: 'skipped', launcherE2e: 'skipped',
   },
 });
@@ -30,6 +31,32 @@ test('PR affected gate accepts a valid docs-only plan and records exact SHAs', (
   assert.match(result, /Tested merge SHA: a{40}/);
   assert.match(result, /Tested base SHA: b{40}/);
   assert.match(result, /Selected Docker suites: \[\]/);
+});
+
+// case: S-262.28
+test('QA case changes require the lightweight case/claims validator', () => {
+  const changed = baseInput();
+  changed.qaCasesChanged = true;
+  changed.results.qaCaseValidation = 'success';
+  const result = evaluateAffectedPrGate(changed);
+  assert.match(result, /lightweight QA case\/claims validator/);
+  const missingValidation = baseInput();
+  missingValidation.qaCasesChanged = true;
+  assert.throws(() => evaluateAffectedPrGate(missingValidation), /QA case and claims validation result is skipped/);
+});
+
+// case: S-262.28
+test('full execution delegates case validation to the existing CLI QA lane exactly once', () => {
+  const full = baseInput();
+  full.fullExecution = true;
+  full.qaCasesChanged = true;
+  full.results.build = 'success';
+  full.results.checks = 'success';
+  full.results.tests = 'success';
+  full.results.testPlan = 'success';
+  full.results.cliQa = 'success';
+  full.results.lint = 'skipped';
+  assert.doesNotThrow(() => evaluateAffectedPrGate(full));
 });
 
 // case: S-262.25
@@ -132,6 +159,13 @@ test('PR affected gate requires release preflight for selected packaging paths',
   assert.doesNotThrow(() => evaluateAffectedPrGate(selected));
 
   const missingSelector = baseInput();
+  const missingCaseSelector = baseInput();
+  delete missingCaseSelector.qaCasesChanged;
+  assert.throws(() => evaluateAffectedPrGate(missingCaseSelector), /qaCasesChanged is missing or malformed/);
+  const missingCaseResult = baseInput();
+  missingCaseResult.qaCasesChanged = true;
+  delete missingCaseResult.results.qaCaseValidation;
+  assert.throws(() => evaluateAffectedPrGate(missingCaseResult), /QA case and claims validation result is missing/);
   missingSelector.releasePreflightRequired = null;
   assert.throws(() => evaluateAffectedPrGate(missingSelector), /releasePreflightRequired is missing/);
 });
