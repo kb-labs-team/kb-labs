@@ -8,12 +8,60 @@ const validSha = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(v
 const DEFERRED_TEST_PACKAGES = new Map([
   ['kb-create', 'Full kb-create test suite runs on master CI and nightly full-workspace checks; launcher-v2-contracts remains required for launcher changes.'],
 ]);
+// Host app integration fixtures symlink these packages into a temporary platform and install Commit from a workspace tarball.
+const TEST_BUILD_PREREQUISITES = new Map([
+  ['@kb-labs/host-app', [
+    '@kb-labs/adapters-analytics-sqlite',
+    '@kb-labs/adapters-eventbus-cache',
+    '@kb-labs/adapters-fs',
+    '@kb-labs/adapters-log-document',
+    '@kb-labs/adapters-log-ringbuffer',
+    '@kb-labs/adapters-openai',
+    '@kb-labs/adapters-pino',
+    '@kb-labs/adapters-service-transport-http',
+    '@kb-labs/adapters-sqlite',
+    '@kb-labs/adapters-state-broker',
+    '@kb-labs/commit',
+  ]],
+]);
 const uniqueStrings = (value, label) => {
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || entry.length === 0) || new Set(value).size !== value.length) {
     throw new Error(`${label} must be a unique string array.`);
   }
   return value;
 };
+
+export function buildPrerequisitesForTestPackages(packages) {
+  if (!Array.isArray(packages) || packages.some((name) => typeof name !== 'string' || name.length === 0)) {
+    throw new Error('Test package list must be an array of package names.');
+  }
+  return [...new Set(packages.flatMap((name) => TEST_BUILD_PREREQUISITES.get(name) ?? []))].sort();
+}
+
+function buildTestPrerequisites(packages) {
+  const prerequisites = buildPrerequisitesForTestPackages(packages);
+  if (prerequisites.length === 0) return;
+  const execution = spawnSync('./tools/kb-devkit/kb-devkit', [
+    'run', 'build', '--packages', prerequisites.join(','), '--concurrency', '2', '--json',
+  ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (execution.error) throw execution.error;
+  let envelope;
+  try { envelope = JSON.parse(execution.stdout); } catch (error) {
+    throw new Error(`kb-devkit test fixture build returned invalid JSON: ${error.message}\n${execution.stderr}`);
+  }
+  process.stdout.write(`${execution.stdout}\n`);
+  const results = envelope?.data?.results;
+  const summary = envelope?.data?.summary;
+  if (execution.status !== 0 || envelope?.ok !== true || !Array.isArray(results)
+      || !summary || summary.failed !== 0 || summary.blocked !== 0) {
+    throw new Error(`kb-devkit test fixture build failed for ${prerequisites.join(', ')}.`);
+  }
+  for (const name of prerequisites) {
+    if (!results.some((item) => item?.Package === name && item?.Task === 'build' && item.OK === true)) {
+      throw new Error(`kb-devkit test fixture build omitted a successful build task for ${name}.`);
+    }
+  }
+}
 
 export function parseAffectedTestSelection(output) {
   let envelope;
@@ -197,6 +245,7 @@ function main() {
       return;
     }
     if (!Array.isArray(shard.packages) || shard.packages.length === 0) throw new Error(`Shard ${shardNumber} has no selected packages.`);
+    buildTestPrerequisites(shard.packages);
     const execution = spawnSync('./tools/kb-devkit/kb-devkit', ['run', 'test', 'test:cli', '--packages', shard.packages.join(','), '--concurrency', '2', '--json'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     if (execution.error) throw execution.error;
     let envelope;

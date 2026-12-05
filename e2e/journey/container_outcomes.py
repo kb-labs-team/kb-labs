@@ -40,12 +40,18 @@ class DockerCommandError(RuntimeError):
             return False
         if self.returncode == 137:
             return True
-        if self.returncode == 128 and self.detail == (
-            "OCI runtime exec failed: exec failed: cannot exec in a stopped container"
-        ):
+        if self.returncode == 128 and self.detail in {
+            "OCI runtime exec failed: exec failed: cannot exec in a stopped container",
+            "cannot exec in a stopped state",
+        }:
             return True
         if self.returncode == 1 and re.fullmatch(
             rf"Error response from daemon: container {re.escape(container_id)} is not running",
+            self.detail,
+        ):
+            return True
+        if self.returncode == 127 and re.fullmatch(
+            r"namespace path: lstat /proc/\d+/ns/ipc: no such file or directory",
             self.detail,
         ):
             return True
@@ -94,7 +100,14 @@ def _confirm_container_stopped_after_exec_race(
                 backend, container_id,
                 timeout=min(_MONITOR_RECONCILE_INSPECT_TIMEOUT_SECONDS, remaining),
             )
-        except (OSError, RuntimeError, TimeoutExpired, TypeError, ValueError) as inspect_error:
+        except TimeoutExpired:
+            # Docker can briefly stop answering inspect while Compose is
+            # tearing down several containers at once. Retry within the same
+            # bounded reconciliation window; a timeout alone is not evidence
+            # that the container stopped.
+            time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+            continue
+        except (OSError, RuntimeError, TypeError, ValueError) as inspect_error:
             raise RuntimeError(
                 f"{error}; could not confirm container exit after metrics exec failure: {inspect_error}"
             ) from error
