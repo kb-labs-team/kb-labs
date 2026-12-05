@@ -8,9 +8,11 @@ Every master push keeps dependency hygiene. The full master CI workflow,
 including the TypeScript workspace build, lint, type-check, unit tests, CLI
 tests, DevKit workspace checks, coverage, release preflight, Helm topology,
 launcher contracts, and source-built E2E, runs in nightly against its
-triggering SHA through the same reusable workflow. The nightly report fails
-closed for missing or failed jobs and retains the installed smoke artifact.
-The CI workflow remains available with `workflow_dispatch`. Case: S-261.12.
+triggering SHA through the same reusable workflow. Installer and platform
+journeys plus the installed smoke also run in nightly against that SHA. The
+nightly report fails closed for missing or failed jobs and retains the installed
+smoke artifact. The CI workflow remains available with `workflow_dispatch`.
+Case: S-261.12.
 
 ### Ordinary PRs get non-required affected quality feedback from warm builds
 
