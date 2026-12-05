@@ -275,7 +275,7 @@ async function launchRuntime(
         assemblyHook,
         hostServiceEnvironment,
         workspaceDevelopment: isWorkspaceDevelopmentMode(loadResult),
-        workspaceRoot: projectRoot,
+        workspaceRoot: platformRoot,
         catalog: loadResult.catalog,
       },
     );
@@ -296,7 +296,7 @@ async function launchRuntime(
         assemblyHook,
         hostServiceEnvironment,
         workspaceDevelopment: isWorkspaceDevelopmentMode(loadResult),
-        workspaceRoot: projectRoot,
+        workspaceRoot: platformRoot,
         catalog: loadResult.catalog,
       },
     );
