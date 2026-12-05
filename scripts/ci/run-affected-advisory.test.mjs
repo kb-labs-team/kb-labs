@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createAffectedTestPlan } from './affected-test-shards.mjs';
-import { deriveAdvisoryScope, partitionAdvisoryShards } from './run-affected-advisory.mjs';
+import { deriveAdvisoryScope, partitionAdvisoryShards, partitionAdvisoryWork } from './run-affected-advisory.mjs';
 
 const sha = 'a'.repeat(40);
 const baseSha = 'b'.repeat(40);
@@ -66,5 +71,56 @@ test('two advisory runners partition every one-to-four exact shard once', () => 
     assert.deepEqual(union.map(({ shard }) => shard).sort((a, b) => a - b), shards.map(({ shard }) => shard));
     assert.equal(new Set(union.map(({ shard }) => shard)).size, shards.length);
     if (count > 1) assert.throws(() => partitionAdvisoryShards([shards[1]]), /contiguous and canonical/);
+  }
+});
+
+test('advisory lanes partition every type-check package and test shard exactly once', () => {
+  for (let shardCount = 1; shardCount <= 4; shardCount += 1) {
+    for (const typeCheckCount of [0, 1, 2, 7]) {
+      const shards = Array.from({ length: shardCount }, (_, index) => ({ shard: index + 1, packages: [`test-${index + 1}`] }));
+      const typeCheckPackages = Array.from({ length: typeCheckCount }, (_, index) => `type-${index + 1}`);
+      const lanes = partitionAdvisoryWork(typeCheckPackages, shards);
+      const laneNames = shardCount > 1 ? ['a', 'b'] : ['a'];
+      const laneTypeChecks = laneNames.flatMap(lane => lanes[lane].typeCheckPackages);
+      const laneShards = laneNames.flatMap(lane => lanes[lane].testShards);
+      assert.deepEqual([...laneTypeChecks].sort(), [...typeCheckPackages].sort());
+      assert.equal(new Set(laneTypeChecks).size, typeCheckPackages.length);
+      assert.deepEqual(laneShards.map(({ shard }) => shard).sort((a, b) => a - b), shards.map(({ shard }) => shard));
+      assert.equal(new Set(laneShards.map(({ shard }) => shard)).size, shards.length);
+      assert.ok(laneNames.every(lane => lanes[lane].typeCheckPackages.length <= Math.ceil(typeCheckCount / laneNames.length)));
+    }
+  }
+});
+
+test('advisory lane partition rejects duplicate type-check packages and malformed shard plans', () => {
+  assert.throws(() => partitionAdvisoryWork(['@p/a', '@p/a'], [{ shard: 1, packages: ['@p/a'] }]), /unique string array/);
+  assert.throws(() => partitionAdvisoryWork([], [{ shard: 2, packages: ['@p/a'] }]), /contiguous and canonical/);
+});
+
+test('plan-lanes CLI emits only consumers with exact shard scopes and verified source identity', () => {
+  const input = fixture();
+  const root = mkdtempSync(path.join(os.tmpdir(), 'advisory-lanes-'));
+  const planDir = path.join(root, 'plan');
+  mkdirSync(planDir, { recursive: true });
+  const selectionPath = path.join(root, 'selection.json');
+  const planPath = path.join(planDir, 'test-plan.json');
+  const outputPath = path.join(root, 'output');
+  writeFileSync(selectionPath, JSON.stringify(input.selectionEnvelope));
+  writeFileSync(planPath, JSON.stringify(input.testPlan));
+  writeFileSync(path.join(planDir, 'e2e-source.json'), JSON.stringify(input.source));
+  writeFileSync(path.join(planDir, 'affected-changed-paths.json'), JSON.stringify(input.changedPaths));
+  try {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('./run-affected-advisory.mjs', import.meta.url)), 'plan-lanes', selectionPath, planPath], {
+      encoding: 'utf8', env: { ...process.env, GITHUB_SHA: sha, EXPECTED_BASE_SHA: baseSha, GITHUB_OUTPUT: outputPath },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(outputPath, 'utf8').trim().split('=')[1]).include, [{ lane: 'a' }, { lane: 'b' }]);
+
+    const stale = spawnSync(process.execPath, [fileURLToPath(new URL('./run-affected-advisory.mjs', import.meta.url)), 'plan-lanes', selectionPath, planPath], {
+      encoding: 'utf8', env: { ...process.env, GITHUB_SHA: 'c'.repeat(40), EXPECTED_BASE_SHA: baseSha, GITHUB_OUTPUT: outputPath },
+    });
+    assert.notEqual(stale.status, 0, 'stale tested SHA must fail closed before producing a matrix');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

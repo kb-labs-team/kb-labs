@@ -113,7 +113,8 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   }
   const warmLookup = ciPr.jobs.build.steps.find(step => step.name === 'Find a completed same-repository PR build artifact');
   assert.match(warmLookup.if, /merge_group/);
-  assert.equal(warmLookup['timeout-minutes'], 4);
+  assert.equal(warmLookup['timeout-minutes'], 5);
+  assert.equal(warmLookup['continue-on-error'], true, 'lookup timeout must continue to the required cold build');
   assert.match(warmLookup.with.script, /findWarmBuildCandidate/);
   assert.match(warmLookup.with.script, /github\.rest\.actions\.listArtifactsForRepo/);
   const warmLookupModule = readFileSync(join(root, 'scripts/ci/warm-build-lookup.cjs'), 'utf8');
@@ -124,8 +125,9 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   assert.match(warmLookupModule, /commit\?\.tree\?\.sha === expected\.tree/);
   assert.match(warmLookupModule, /commit\?\.parents\?\.\[0\]\?\.sha === expected\.base/);
   assert.match(warmLookupModule, /commit\?\.parents\?\.\[1\]\?\.sha === run\.head_sha/);
-  assert.match(warmLookupModule, /if \(compatibleRunIds\.size === 0\) return null/);
-  assert.match(warmLookupModule, /DEFAULT_WAIT_MS = 180_000/);
+  assert.match(warmLookupModule, /if \(compatibleRunIds\.size === 0 && artifactPendingUntil\.size === 0\) return null/);
+  assert.match(warmLookupModule, /DEFAULT_WAIT_MS = 210_000/);
+  assert.match(warmLookupModule, /ARTIFACT_INDEX_GRACE_MS = 20_000/);
   assert.match(warmLookupModule, /Build \/ Warm TypeScript/);
   const sourceProof = ciPr.jobs.build.steps.find(step => step.name === 'Verify warm artifact producer commit');
   assert.match(sourceProof.if, /warm-lookup.outputs.found == 'true'/);
@@ -150,12 +152,44 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   }
 });
 
+test('warm lookup errors and timeouts cannot skip the authoritative cold build', () => {
+  const steps = ciPr.jobs.build.steps;
+  const lookup = steps.find(step => step.name === 'Find a completed same-repository PR build artifact');
+  const download = steps.find(step => step.uses?.startsWith('actions/download-artifact@') && step.if?.includes('warm-lookup.outputs.found'));
+  const validate = steps.find(step => step.name === 'Validate and import warm build artifacts');
+  const coldBuild = steps.find(step => step.name === 'Build (affected dependency closure)');
+
+  assert.equal(lookup['continue-on-error'], true, 'a lookup timeout must not make the required build job stop');
+  assert.match(lookup.with.script, /write\('found', 'false'\)/, 'missing output remains a cold-build fallback');
+  assert.equal(download['continue-on-error'], true, 'a partial or unavailable artifact download must reach validation fallback');
+  assert.equal(validate['continue-on-error'], true, 'an invalid or incomplete artifact must reach the cold build');
+  assert.equal(coldBuild.if, "steps.warm-validate.outputs.valid != 'true'");
+  assert.doesNotMatch(coldBuild.if, /warm-lookup/, 'cold-build scheduling depends only on validated import success');
+});
+
 test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
     'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
+});
+
+test('optional advisory lanes split exact type-check scope across existing shard consumers', () => {
+  const plan = ciPr.jobs['advisory-test-plan'];
+  const lanePlan = plan.steps.find(step => step.name === 'Plan exact advisory lanes');
+  const checks = ciPr.jobs['advisory-checks'];
+  const runner = checks.steps.find(step => step.name === 'Run lane type-check and every assigned exact unit/CLI shard');
+
+  assert.ok(lanePlan, 'advisory lane matrix is planned from the validated affected selection');
+  assert.match(lanePlan.run, /run-affected-advisory\.mjs plan-lanes/);
+  assert.equal(checks.strategy['fail-fast'], false);
+  assert.match(checks.strategy.matrix, /needs\.advisory-test-plan\.outputs\.checks_matrix/);
+  assert.ok(runner, 'each existing runner executes its assigned checks');
+  assert.match(runner.run, /run-affected-advisory\.mjs/);
+  assert.equal(runner.env.ADVISORY_LANE, '${{ matrix.lane }}');
+  assert.equal(runner.env.RUN_TYPE_CHECK, undefined, 'type-check scope is derived and partitioned from the exact selection, not a lane boolean');
+  assert.ok(!ciPr.jobs['affected-gate'].needs.includes('advisory-checks'), 'advisory feedback remains outside the required gate');
 });
 
 // case: S-262.25
@@ -605,7 +639,7 @@ test('ordinary PR advisory quality checks consume only the optional warm build a
   assert.ok(plan.needs.includes('e2e-test-plan'));
   assert.ok(plan.steps.some(step => /affected-test-shards\.mjs plan/.test(step.run ?? '')));
   assert.match(plan.outputs.checks_matrix, /steps\.lanes\.outputs\.checks_matrix/);
-  assert.ok(plan.steps.some(step => /Partition advisory work across at most two consumers/.test(step.name)));
+  assert.ok(plan.steps.some(step => step.name === 'Plan exact advisory lanes' && /run-affected-advisory\.mjs plan-lanes/.test(step.run ?? '')));
   assert.ok(checks.needs.includes('warm-build') && checks.needs.includes('advisory-test-plan'));
   assert.match(checks.if, /build_available == 'true'/);
   assert.equal(checks.strategy['fail-fast'], false);
@@ -616,7 +650,7 @@ test('ordinary PR advisory quality checks consume only the optional warm build a
     'consumer verifies and safely imports the matching build output');
   assert.ok(!runs(checks).some(step => /run build\b/.test(step.run)), 'advisory consumer must not rebuild');
   assert.ok(checks.steps.some(step => /run-affected-advisory\.mjs/.test(step.run)));
-  assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.RUN_TYPE_CHECK, '${{ matrix.run_type_check }}');
+  assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.RUN_TYPE_CHECK, undefined);
   assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.ADVISORY_LANE, '${{ matrix.lane }}');
   const corepackWarmup = checks.steps.find(step => step.name === 'Prepare pinned Corepack pnpm cache');
   const advisoryTasks = checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run));

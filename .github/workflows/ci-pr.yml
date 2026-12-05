@@ -388,17 +388,12 @@ jobs:
         run: |
           node scripts/ci/affected-test-shards.mjs plan .ci/affected-selection.json .ci/affected-changed-paths.json .ci/e2e-source.json .ci/affected-test-shards.json
           cat .ci/affected-test-shards.json >> "$GITHUB_STEP_SUMMARY"
-      - name: Partition advisory work across at most two consumers
+      - name: Plan exact advisory lanes
         id: lanes
+        env:
+          EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
         run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const plan = JSON.parse(fs.readFileSync('.ci/affected-test-shards.json', 'utf8'));
-          const include = plan.shards.length > 1
-            ? [{ lane: 'a', run_type_check: true }, { lane: 'b', run_type_check: false }]
-            : [{ lane: 'a', run_type_check: true }];
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `checks_matrix=${JSON.stringify({ include })}\n`);
-          NODE
+          node scripts/ci/run-affected-advisory.mjs plan-lanes .ci/affected-selection.json .ci/affected-test-shards.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: advisory-test-plan
@@ -471,14 +466,13 @@ jobs:
           .ci/warm-candidate/warm-manifest.json
           .ci/warm-candidate/dist-artifacts.tar
           .ci/warm-candidate/build-cas.tar
-      - name: Run type-check and every exact unit/CLI shard
+      - name: Run lane type-check and every assigned exact unit/CLI shard
         env:
           EXPECTED_BASE_SHA: ${{ needs.advisory-test-plan.outputs.effective_base }}
           TEST_PLAN: .ci/advisory-plan/affected-test-shards.json
           AFFECTED_SELECTION: .ci/advisory-plan/affected-selection.json
           ADVISORY_RESULT_DIR: .ci/advisory-results
           ADVISORY_LANE: ${{ matrix.lane }}
-          RUN_TYPE_CHECK: ${{ matrix.run_type_check }}
         run: node scripts/ci/run-affected-advisory.mjs
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
@@ -751,7 +745,8 @@ jobs:
         id: warm-lookup
         if: github.event_name == 'merge_group' && steps.warm-identity.outputs.has_build == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
-        timeout-minutes: 4
+        timeout-minutes: 5
+        continue-on-error: true
         env:
           ARTIFACT_NAME: ${{ steps.warm-identity.outputs.key }}
         with:
