@@ -154,7 +154,7 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
-    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
+    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
 });
 
@@ -289,7 +289,49 @@ test('PR heavy suites are opt-in and nightly E2E retains uncovered affected suit
   assert.ok(suites.includes('mind'), 'nightly retains mind integration coverage moved from the affected PR lane');
   assert.ok(suites.includes('rest-api'), 'nightly retains REST API integration coverage moved from the affected PR lane');
   const master = workflow('ci.yml');
-  assert.ok(master.jobs['launcher-e2e'], 'kb-create Verdaccio Go shards run in main CI after merge');
+  assert.ok(master.jobs['launcher-e2e'], 'kb-create Verdaccio Go shards remain available in manually requested full CI');
+});
+
+// case: S-261.12
+test('master push defers only checks that nightly runs on the same recorded SHA', () => {
+  const master = workflow('ci.yml');
+  const nightly = workflow('nightly-user-journey.yml');
+
+  for (const id of ['release-build-preflight', 'helm-chart-static', 'launcher-v2-contracts', 'build-tools', 'build', 'checks', 'devkit-checks', 'coverage', 'launcher-e2e']) {
+    assert.equal(master.jobs[id].if, "github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call'", `${id} must remain available to manual full CI and nightly workflow calls`);
+  }
+  assert.equal(master.jobs.deps.if, undefined, 'dependency hygiene still runs on master push');
+  assert.ok(master.on.workflow_call, 'the same full CI contract must be reusable by nightly');
+  assert.equal(master.on.workflow_call.inputs['checkout-ref'].type, 'string');
+  assert.equal(master.env.CI_SOURCE_SHA, '${{ inputs.checkout-ref || github.sha }}');
+  assert.equal(master.jobs['build-tools'].with['checkout-ref'], '${{ inputs.checkout-ref || github.sha }}');
+  assert.equal(master.jobs['launcher-e2e'].with['checkout-ref'], '${{ inputs.checkout-ref || github.sha }}');
+  const launcher = workflow('reusable-launcher-e2e.yml');
+  assert.equal(launcher.on.workflow_call.inputs['checkout-ref'].type, 'string');
+  assert.equal(launcher.jobs['launcher-e2e'].steps.find((step) => step.uses?.startsWith('actions/checkout@')).with.ref,
+    '${{ inputs.checkout-ref || github.sha }}');
+  assert.equal(launcher.jobs['launcher-e2e'].steps.find((step) => step.name === 'Verify tested source SHA').env.EXPECTED_SHA,
+    '${{ inputs.checkout-ref || github.sha }}');
+  assert.equal(nightly.jobs['master-ci'].uses, './.github/workflows/ci.yml');
+  assert.equal(nightly.jobs['master-ci'].with['checkout-ref'], '${{ github.sha }}');
+  assert.equal(nightly.jobs['master-smoke'].uses, './.github/workflows/master-smoke.yml');
+  for (const id of ['installer', 'platform-e2e', 'master-ci', 'master-smoke']) {
+    assert.ok(nightly.jobs.report.needs.includes(id), `nightly report must fail closed on ${id}`);
+  }
+  const reportSteps = nightly.jobs.report.steps;
+  const collect = reportSteps.find((step) => step.name === 'Collect reusable workflow results');
+  assert.equal(collect.env.MASTER_CI_RESULT, '${{ needs.master-ci.result }}');
+  assert.match(collect.run, /master-ci-result\.json/);
+  assert.match(collect.run, /source-sha\.txt/);
+  assert.equal(reportSteps.find((step) => step.uses?.startsWith('actions/download-artifact@')
+    && step.with?.name === 'master-smoke-${{ github.run_id }}').with.path,
+  '.journey/nightly-results/master-smoke-evidence');
+  assert.equal(reportSteps.find((step) => step.name === 'Fail when required capability checks failed').env.MASTER_CI_RESULT,
+    '${{ needs.master-ci.result }}');
+  assert.equal(nightly.on.push, undefined);
+  const smoke = workflow('master-smoke.yml');
+  assert.equal(smoke.on.push, undefined, 'the full local smoke is scheduled from nightly after its coverage is transferred');
+  assert.ok(Object.hasOwn(smoke.on, 'workflow_call') && Object.hasOwn(smoke.on, 'workflow_dispatch'));
 });
 
 // case: S-262.25

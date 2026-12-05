@@ -8,12 +8,13 @@ import { test } from 'node:test';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const workflow = (file) => load(readFileSync(join(root, '.github/workflows', file), 'utf8'));
 
-// case: S-262.25
-test('master smoke runs each pushed SHA independently without replacing master CI', () => {
+// case: S-261.12
+test('master smoke runs from nightly and on demand without replacing master CI', () => {
   const smoke = workflow('master-smoke.yml');
   const ci = workflow('ci.yml');
 
-  assert.deepEqual(smoke.on.push.branches, ['master']);
+  assert.equal(smoke.on.push, undefined);
+  assert.ok(Object.hasOwn(smoke.on, 'workflow_call'));
   assert.ok(Object.hasOwn(smoke.on, 'workflow_dispatch'));
   assert.equal(smoke.name, 'Master integration smoke');
   assert.equal(smoke.concurrency['cancel-in-progress'], false);
@@ -25,10 +26,12 @@ test('master smoke runs each pushed SHA independently without replacing master C
 
   assert.equal(ci.name, 'CI');
   assert.deepEqual(ci.on.push.branches, ['master']);
+  assert.equal(ci.jobs.deps.if, undefined);
+  assert.match(ci.jobs.checks.if, /workflow_dispatch/);
   assert.ok(!Object.values(ci.jobs).some((job) => (job.steps ?? []).some((step) => /e2e\/journey\/smoke\.sh/.test(step.run ?? ''))));
 });
 
-// case: S-262.25
+// case: S-261.12
 test('master smoke pins checkout provenance and fails when the selected local journey fails', () => {
   const smoke = workflow('master-smoke.yml').jobs.smoke;
   const steps = smoke.steps;
