@@ -1,12 +1,16 @@
 name: Master integration smoke
 
 on:
-  push:
-    branches: [master]
+  workflow_call:
+    inputs:
+      checkout-ref:
+        description: Immutable source revision used by the nightly caller
+        type: string
+        required: true
   workflow_dispatch:
 
-# Each push commit gets its own run and project directory. A later master push
-# must not cancel an in-flight smoke for the commit before it.
+# Each invocation gets its own run and project directory. A new push must not
+# cancel the smoke for an already selected nightly source revision.
 concurrency:
   group: master-smoke-${{ github.run_id }}
   cancel-in-progress: false
@@ -17,25 +21,25 @@ permissions:
 jobs:
   smoke:
     name: Integration smoke
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master'
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master' || inputs.checkout-ref != ''
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:
       contents: read
     env:
-      SOURCE_SHA: ${{ github.sha }}
+      SOURCE_SHA: ${{ inputs.checkout-ref || github.sha }}
       COMPOSE_PROJECT_NAME: kb-master-smoke-${{ github.run_id }}
     steps:
       - name: Checkout exact master revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.checkout-ref || github.sha }}
           fetch-depth: 0
 
       - name: Verify exact source commit
         id: source
         env:
-          SOURCE_SHA: ${{ github.sha }}
+          SOURCE_SHA: ${{ inputs.checkout-ref || github.sha }}
         run: |
           set -euo pipefail
           if ! [[ "$SOURCE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then

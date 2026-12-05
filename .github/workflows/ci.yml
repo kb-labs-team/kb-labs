@@ -18,15 +18,27 @@ on:
       - '.github/ISSUE_TEMPLATE/**'
       - '.github/PULL_REQUEST_TEMPLATE.md'
   workflow_dispatch: {}
+  workflow_call:
+    inputs:
+      checkout-ref:
+        description: Immutable source revision used by the nightly caller
+        type: string
+        required: true
+      run-full:
+        description: Run every full workspace and release check
+        type: boolean
+        required: true
 
 permissions:
   contents: read
 
-# Group by ref (branch) instead of SHA so a new commit cancels the
-# in-flight run of the previous one. Cancelled runs are visible in the
-# UI — not silently dropped.
+env:
+  CI_SOURCE_SHA: ${{ inputs.checkout-ref || github.sha }}
+
+# Push and manual runs share a branch group so a new push cancels stale work.
+# SHA-pinned nightly calls get their own run-id group and survive later pushes.
 concurrency:
-  group: ci-main-${{ github.ref }}
+  group: ci-main-${{ github.ref }}-${{ inputs.checkout-ref != '' && github.run_id || 'branch' }}
   cancel-in-progress: true
 
 jobs:
@@ -34,6 +46,7 @@ jobs:
   # master, using a throwaway version derived from this commit.
   release-build-preflight:
     name: Packaging / Release preflight
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -41,12 +54,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.CI_SOURCE_SHA }}
           fetch-depth: 0
       - name: Build platform release flow
         uses: ./.github/actions/release-build-preflight
         with:
-          commit-sha: ${{ github.sha }}
+          commit-sha: ${{ env.CI_SOURCE_SHA }}
           flow: platform
           channel: canary
           mode: preflight
@@ -54,9 +67,12 @@ jobs:
   # The chart's render-time config/security contract is a static release gate.
   helm-chart-static:
     name: Quality / Helm topology
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
@@ -71,11 +87,12 @@ jobs:
       - name: Verify chart render and topology contract
         run: deploy/helm/kb-labs-platform/test.sh
 
-  # ── 0. kb-create V2 contract matrix — deterministic and independent ───────
+  # ── 0. kb-create V2 contract matrix — retained on manual full CI ──────────
   # Kept separate from Verdaccio/Docker launcher E2E so a configuration or
   # recovery regression has a small, stable failure domain.
   launcher-v2-contracts:
     name: Tests / kb-create contracts / ${{ matrix.shard }}
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -99,6 +116,8 @@ jobs:
         working-directory: tools/kb-create
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.11'
@@ -118,16 +137,22 @@ jobs:
   # same task graph and cache semantics apply everywhere.
   build-tools:
     name: Build
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
     uses: ./.github/workflows/build-go-tools.yml
+    with:
+      checkout-ref: ${{ inputs.checkout-ref || github.sha }}
+      fetch-depth: 0
 
   # ── 2. Build all TS packages via devkit (topological order) ──────────────────
   build:
     name: Build / TypeScript
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
     runs-on: ubuntu-latest
     needs: build-tools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.CI_SOURCE_SHA }}
           fetch-depth: 0
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
@@ -167,7 +192,7 @@ jobs:
       - name: Upload exact main E2E snapshot
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: e2e-base-snapshot-${{ github.sha }}
+          name: e2e-base-snapshot-${{ env.CI_SOURCE_SHA }}
           path: |
             e2e/packages-base
             base-dist-artifacts.tar
@@ -186,6 +211,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
@@ -199,6 +226,7 @@ jobs:
   # ── 3. Lint / Type-check / Test — all packages ──────────────────────────────
   checks:
     name: ${{ matrix.label }}
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
     runs-on: ubuntu-latest
     needs: build
     strategy:
@@ -216,6 +244,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.CI_SOURCE_SHA }}
           fetch-depth: 0
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
@@ -247,18 +276,33 @@ jobs:
         if: matrix.task == 'lint' || matrix.task == 'type-check'
         run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache
       - name: Run ${{ matrix.task }} (shipped lane)
-        if: matrix.task == 'test' || matrix.task == 'test:cli'
+        if: github.event_name == 'workflow_dispatch' && inputs.run-full != true && (matrix.task == 'test' || matrix.task == 'test:cli')
         run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --lane shipped --no-cache
+      - name: Run ${{ matrix.task }} (full nightly scope)
+        if: inputs.run-full == true && (matrix.task == 'test' || matrix.task == 'test:cli')
+        run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache
 
   # ── 4. Repository checks — script gates and workspace standards ────────────
   devkit-checks:
     name: Quality / Workspace checks
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
     runs-on: ubuntu-latest
     needs: [build-tools, build]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.CI_SOURCE_SHA }}
           fetch-depth: 0
+      - name: Verify workspace check source SHA
+        env:
+          EXPECTED_SHA: ${{ env.CI_SOURCE_SHA }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo 'Expected a full 40-character CI source SHA.' >&2
+            exit 1
+          fi
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
@@ -280,25 +324,27 @@ jobs:
       - name: Install dependencies and provision pinned pnpm for clean Go tests
         run: corepack pnpm install --frozen-lockfile
       - name: Compare master workspace standards against its committed snapshot
-        if: github.ref == 'refs/heads/master'
+        if: github.ref == 'refs/heads/master' || inputs.run-full == true
         shell: bash
         run: |
           report="$RUNNER_TEMP/devkit-check.json"
           status=0
           ./tools/kb-devkit/kb-devkit check --json > "$report" || status=$?
-          node scripts/ci/devkit-baseline.mjs "$report" "$GITHUB_SHA" "$status" | tee -a "$GITHUB_STEP_SUMMARY"
+          node scripts/ci/devkit-baseline.mjs "$report" "$CI_SOURCE_SHA" "$status" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run repository checks through kb-devkit
-        if: github.ref != 'refs/heads/master'
+        if: github.ref != 'refs/heads/master' && inputs.run-full != true
         run: ./tools/kb-devkit/kb-devkit check
 
   # ── 5. Coverage — run tests with instrumentation + check thresholds ─────────
   coverage:
     name: Quality / TypeScript coverage
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
     runs-on: ubuntu-latest
     needs: build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.CI_SOURCE_SHA }}
           fetch-depth: 0
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
@@ -334,149 +380,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # ── 5. kb-create e2e — always on main ──────────────────────────────────────
-  #
-  # Runs on every push to main (no gate). Uses Verdaccio populated from the
-  # monorepo build — validates pre-publish packages that may not be on npm yet.
-  #
-  # Setup order:
-  #   build → pack .tgz → start Verdaccio (Docker, port 4873) →
-  #   publish → run Go e2e tests with KB_REGISTRY_URL=http://localhost:4873
+  # ── 5. kb-create source-built E2E — manual full CI ─────────────────────────
+  # The same reusable workflow runs nightly from the full-workspace dist artifact.
   launcher-e2e:
-    name: E2E / kb-create / ${{ matrix.shard }}
-    runs-on: ubuntu-latest
+    name: E2E / kb-create source-built shards
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
     needs: [build-tools, build]
-    timeout-minutes: 60
-    if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
-    strategy:
-      fail-fast: false
-      matrix:
-        shard:
-          - core-a
-          - core-b
-          - journeys
-          - lifecycle
-
-    env:
-      COMPOSE_FILE: e2e/docker-compose.yml:e2e/docker-compose.ci.yml:e2e/docker-compose.ci-launcher.yml
-      COMPOSE_PROJECT_NAME: kb-e2e-launcher
-      # This job tests the freshly packed workspace in local Verdaccio. Do not
-      # fetch the public stable installer manifest (which may point at an older
-      # release than this checkout); use the embedded product manifest and the
-      # local registry packages instead.
-      KB_CREATE_OFFLINE: "1"
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        with: { run_install: false }
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with:
-          go-version: '1.26.11'
-
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: go-tools
-          path: tools-bin/
-
-      - name: Install Go tools
-        run: |
-          chmod +x tools-bin/*
-          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
-          cp tools-bin/kb-dev    tools/kb-dev/kb-dev
-
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: dist
-
-      - name: Extract dist artifacts
-        run: tar xf dist-artifacts.tar
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Pack @kb-labs/* packages
-        run: bash e2e/scripts/pack-all.sh
-
-      - name: Validate packed package metadata
-        run: bash e2e/scripts/validate-packed-packages.sh "$GITHUB_WORKSPACE/e2e/packages"
-
-      - name: Pre-pull BuildKit image
-        run: |
-          for i in 1 2 3; do
-            docker pull moby/buildkit:buildx-stable-1 && break
-            echo "Attempt $i failed, retrying in 15s…"
-            sleep 15
-          done
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
-        timeout-minutes: 5
-
-      - name: Build publisher image
-        uses: ./.github/actions/build-publisher
-
-      - name: Prepare Verdaccio storage permissions
-        run: |
-          mkdir -p e2e/.verdaccio-storage
-          sudo chown -R 10001:65533 e2e/.verdaccio-storage
-
-      - name: Start Verdaccio
-        run: docker compose up -d verdaccio
-
-      - name: Wait for Verdaccio to be healthy
-        run: |
-          for i in $(seq 1 30); do
-            if docker compose ps verdaccio | grep -q "healthy"; then
-              echo "Verdaccio healthy after $((i * 2))s"; break
-            fi
-            sleep 2
-          done
-
-      - name: Publish packages to Verdaccio
-        run: docker compose run --rm publisher
-
-      - name: Test curl installer entrypoint
-        run: bash tools/kb-create/install_test.sh
-
-      - name: Run kb-create e2e via devkit
-        run: |
-          cd tools/kb-create
-          go test -v -race -count=1 -run "$E2E_RUN" ./v2/e2e/... ./v2/journey/...
-        env:
-          KB_REGISTRY_URL: http://localhost:4873
-          GITHUB_TOKEN: ${{ github.token }}
-          # setup-node may expose NPM_CONFIG_REGISTRY globally; keep the
-          # launcher e2e install on the local testbed registry explicitly.
-          NPM_CONFIG_REGISTRY: http://localhost:4873
-          KB_DEVKIT_FAIL_LINES: 0
-          E2E_RUN: >-
-            ${{ matrix.shard == 'core-a' && '^TestV2(CompatibilityFailureIsRejectedBeforeArtifactExecution|NetworkFailureIsReportedBeforePnpmMutation)$' || matrix.shard == 'core-b' && '^TestV2ToolchainFailureIsActionableForNodeAndPnpm$' || matrix.shard == 'journeys' && '^Test(OfflineApplyCompletesPluginAndWorkflowReadyPath|TransportMatrixUsesOneResolvedPluginWorkflowPath)$' || '^TestOffline(LifecycleUsesReceiptSnapshotsForUpdateRollbackAndUninstall|UpdateFailureRestoresPreviousReceiptAndPackageState)$' }}
-
-      - name: Upload kb-create e2e log on failure
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: kb-create-e2e-log-${{ github.run_id }}
-          path: /tmp/kb-create-e2e-devkit.log
-          retention-days: 14
-
-      - name: Stop Verdaccio
-        if: always()
-        run: docker compose down --volumes --remove-orphans || true
-
-      - name: Restore Verdaccio storage ownership for cache save
-        if: always()
-        run: |
-          if [ -d e2e/.verdaccio-storage ]; then
-            sudo chown -R "$(id -u):$(id -g)" e2e/.verdaccio-storage
-          fi
+    uses: ./.github/workflows/reusable-master-launcher-e2e.yml
+    with:
+      checkout-ref: ${{ inputs.checkout-ref || github.sha }}
