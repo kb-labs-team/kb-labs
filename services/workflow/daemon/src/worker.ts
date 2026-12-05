@@ -30,6 +30,7 @@ import type {
 } from "@kb-labs/workflow-contracts";
 import type { ExecutionBackend } from "@kb-labs/plugin-execution";
 import { createContextLogger, registerProcessSensitiveValues } from "@kb-labs/core-platform";
+import path from 'node:path';
 import {
   buildShellSafeCommand,
   interpolateObject,
@@ -43,7 +44,10 @@ import {
   projectStepEnvironment,
   SandboxRunner,
   summarizeWorkflowInput,
+  createFileSystemArtifactClient,
+  type StepExecutionResult,
 } from "@kb-labs/workflow-runtime";
+import { writeWorkspacePatchArtifact } from './workspace-patch-artifact.js';
 
 const LIVE_LOG_PUBLICATION_DRAIN_TIMEOUT_MS = 2_000;
 const MAX_QUEUED_LIVE_LOG_PUBLICATIONS = 256;
@@ -452,6 +456,9 @@ export async function createWorkflowWorker(
         return true;
       }
     }
+
+    const executionWorkspaceId = provisionedWorkspaceId
+      ?? (typeof workspaceMetadata?.workspaceId === 'string' ? workspaceMetadata.workspaceId : undefined);
 
     // Create job execution promise for graceful shutdown tracking
 

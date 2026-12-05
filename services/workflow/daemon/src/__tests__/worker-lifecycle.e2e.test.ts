@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { WorktreeWorkspaceAdapter } from '@kb-labs/adapters-workspace-worktree';
+import { parse } from 'yaml';
 import { mockLogger } from '@kb-labs/shared-testing';
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
 import type { StateStore, WorkflowEngine, WorkflowOperationResult } from '@kb-labs/workflow-engine';
-import { type JobRun, type StepRun, type StepSpec, type WorkflowRun } from '@kb-labs/workflow-contracts';
+import { WorkflowSpecSchema, type JobRun, type StepRun, type StepSpec, type WorkflowRun } from '@kb-labs/workflow-contracts';
 import { EnvSecretProvider } from '@kb-labs/workflow-engine';
 import { createWorkflowExecutionBackendFixture } from '../../test-fixtures/execution-backend-fixture.js';
 
@@ -1652,7 +1653,5 @@ describe('workflow worker lifecycle', () => {
       await rm(projectRoot, { recursive: true, force: true });
     }
   });
-
-  // case: S-028.4, S-028.5
 
 });
