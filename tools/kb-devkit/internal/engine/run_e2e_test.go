@@ -1236,6 +1236,137 @@ func TestTargetedTestRestoresWarmBuildClosureAndInvalidatesDependents(t *testing
 	}
 }
 
+// case: S-262.29
+func TestTargetedTestKeysBuildPrerequisitesByGeneratedDependencyDist(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceRoot(t, root, []string{"packages/*"})
+	coreDir := filepath.Join(root, "packages", "core")
+	runtimeDir := filepath.Join(root, "packages", "runtime")
+	appDir := filepath.Join(root, "packages", "app")
+	writePkg(t, coreDir, `{"name":"@fixture/core"}`)
+	writePkg(t, runtimeDir, `{"name":"@fixture/runtime","dependencies":{"@fixture/core":"workspace:*"}}`)
+	writePkg(t, appDir, `{"name":"@fixture/app","dependencies":{"@fixture/runtime":"workspace:*"}}`)
+	writeEngineFile(t, filepath.Join(coreDir, "src", "input.txt"), "source stays unchanged\n")
+	writeEngineFile(t, filepath.Join(runtimeDir, "src", "input.txt"), "runtime source\n")
+	writeEngineFile(t, filepath.Join(appDir, "src", "input.txt"), "app source\n")
+	writeEngineFile(t, filepath.Join(root, ".gitignore"), "**/dist/\n.kb/\n")
+	for _, args := range [][]string{{"init", "-b", "main"}, {"config", "user.email", "devkit@example.test"}, {"config", "user.name", "kb-devkit test"}, {"add", "."}, {"commit", "-m", "initial workspace"}} {
+		runGitCommand(t, root, args...)
+	}
+	// This generated dependency output is intentionally not produced by a core build task.
+	writeEngineFile(t, filepath.Join(coreDir, "dist", "ready"), "producer value\n")
+
+	cfg := testConfig([]config.NamedCategory{
+		{Name: "core", Category: config.CategoryConfig{Match: []string{"packages/core"}, Preset: "node-lib"}},
+		{Name: "runtime", Category: config.CategoryConfig{Match: []string{"packages/runtime"}, Preset: "node-lib"}},
+		{Name: "app", Category: config.CategoryConfig{Match: []string{"packages/app"}, Preset: "node-lib"}},
+	})
+	cfg.Tasks = map[string]config.TaskConfig{
+		"build": {
+			{Categories: []string{"runtime"}, Command: `sh -c "mkdir -p dist && cat ../core/dist/ready > dist/ready"`, Inputs: []string{"src/**", "package.json", "^dist/**"}, Deps: []string{"^build"}, Outputs: []string{"dist/**"}},
+			{Categories: []string{"app"}, Command: `sh -c "mkdir -p dist && cat ../runtime/dist/ready > dist/ready"`, Inputs: []string{"src/**", "package.json", "^dist/**"}, Deps: []string{"^build"}, Outputs: []string{"dist/**"}},
+		},
+		"test": {{Categories: []string{"app"}, Command: `sh -c "test -s dist/ready"`, Inputs: []string{"src/**", "package.json", "^dist/**"}, Deps: []string{"build", "^build"}}},
+	}
+	ws := mustWorkspace(t, root, cfg)
+	buildTargets := ws.FilterByName([]string{"@fixture/runtime", "@fixture/app"})
+	app := ws.FilterByName([]string{"@fixture/app"})
+	cacheRoot := filepath.Join(root, ".kb", "devkit")
+	run := func(tasks []string, packages []workspace.Package) RunResult {
+		t.Helper()
+		result, err := Run(ws, cfg, RunOptions{Tasks: tasks, Packages: packages, WSRoot: root, CacheRoot: cacheRoot, Concurrency: 1})
+		if err != nil || !result.OK {
+			t.Fatalf("run %v = %+v, error = %v", tasks, result, err)
+		}
+		return result
+	}
+	assertBuildCache := func(result RunResult, wantCached bool) {
+		t.Helper()
+		got := make(map[string]bool)
+		for _, task := range result.Results {
+			if task.Task == "build" {
+				got[task.Package] = task.Cached
+			}
+		}
+		if len(got) != 2 || got["@fixture/runtime"] != wantCached || got["@fixture/app"] != wantCached {
+			t.Fatalf("build cache state = %v; want runtime and app cached=%t; results=%+v", got, wantCached, result.Results)
+		}
+	}
+	removeConsumerOutputs := func() {
+		t.Helper()
+		for _, dir := range []string{runtimeDir, appDir} {
+			if err := os.RemoveAll(filepath.Join(dir, "dist")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	producer := run([]string{"build"}, buildTargets)
+	assertBuildCache(producer, false)
+	if got, err := os.ReadFile(filepath.Join(appDir, "dist", "ready")); err != nil || string(got) != "producer value\n" {
+		t.Fatalf("warm producer app output = %q, error = %v", got, err)
+	}
+	removeConsumerOutputs()
+
+	// Seed stale manifests with the exact key shape produced by the former consumer bug.
+	globalDigest, ownedDigests, dependencyDigests, err := workspaceInputDigests(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedRoot, err := cache.SharedRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects, err := cache.NewLocalStore(sharedRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleObject, err := objects.Put(strings.NewReader("stale legacy output\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifests := cache.NewManifestStore(sharedRoot)
+	mode := uint32(0o644)
+	legacyHashes := make(map[string]string)
+	for _, pkg := range ws.FilterByName([]string{"@fixture/runtime", "@fixture/app"}) {
+		def := ResolvePackageTaskDef(ws, cfg, "build", pkg)
+		legacyHash, err := hashTaskInputs(pkg, *def, nil, cache.RuntimeFingerprint(), globalDigest, ownedDigests[pkg.Name], dependencyDigests[pkg.Name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacyHashes[pkg.Name] = legacyHash
+		if err := manifests.Put(pkg.Name, "build", &cache.Manifest{
+			InputHash: legacyHash,
+			ExitCode:  0,
+			Outputs:   []cache.OutputRef{{Path: "dist/ready", Object: staleObject, Mode: &mode}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	consumer := run([]string{"test"}, app)
+	assertBuildCache(consumer, true)
+	if got, err := os.ReadFile(filepath.Join(appDir, "dist", "ready")); err != nil || string(got) != "producer value\n" {
+		t.Fatalf("warm consumer app output = %q, error = %v", got, err)
+	}
+	// Only the ignored generated dependency output changes; Git-tracked source remains byte-for-byte unchanged.
+	writeEngineFile(t, filepath.Join(coreDir, "dist", "ready"), "fresh value\n")
+	runGitCommand(t, root, "diff", "--exit-code", "HEAD", "--")
+	removeConsumerOutputs()
+	for pkgName, legacyHash := range legacyHashes {
+		if _, ok := manifests.Get(pkgName, "build", legacyHash); !ok {
+			t.Fatalf("legacy under-keyed manifest for %s disappeared", pkgName)
+		}
+	}
+	consumer = run([]string{"test"}, app)
+	assertBuildCache(consumer, false)
+	if got, err := os.ReadFile(filepath.Join(runtimeDir, "dist", "ready")); err != nil || string(got) != "fresh value\n" {
+		t.Fatalf("runtime output after generated dependency change = %q, error = %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(appDir, "dist", "ready")); err != nil || string(got) != "fresh value\n" {
+		t.Fatalf("app output after generated dependency change = %q, error = %v", got, err)
+	}
+}
+
 func TestRunE2EStopsAfterFailure(t *testing.T) {
 	root := t.TempDir()
 	writeWorkspaceRoot(t, root, []string{"packages/*"})
