@@ -334,20 +334,29 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 	for _, p := range ws.Packages {
 		allPkgByName[p.Name] = p
 	}
+	dependencyReader, err := NewWorkspaceDependencyReader(allPkgByName)
+	if err != nil {
+		return RunResult{}, err
+	}
 	pkgDepDirs := make(map[nodeKey][]string, len(nodes))
+	pkgDepDirsByName := make(map[string][]string, len(nodes))
 	for key, node := range nodes {
 		if ResolvePackageTaskDef(ws, cfg, key.task, node.pkg) == nil {
 			continue
 		}
-		depNames, err := WorkspaceDeps(node.pkg.Dir, allPkgByName)
-		if err != nil {
-			return RunResult{}, err
-		}
-		dirs := make([]string, 0, len(depNames))
-		for _, name := range depNames {
-			if dep, ok := allPkgByName[name]; ok {
-				dirs = append(dirs, dep.Dir)
+		dirs, exists := pkgDepDirsByName[node.pkg.Name]
+		if !exists {
+			depNames, err := dependencyReader.WorkspaceDeps(node.pkg.Dir)
+			if err != nil {
+				return RunResult{}, err
 			}
+			dirs = make([]string, 0, len(depNames))
+			for _, name := range depNames {
+				if dep, ok := allPkgByName[name]; ok {
+					dirs = append(dirs, dep.Dir)
+				}
+			}
+			pkgDepDirsByName[node.pkg.Name] = dirs
 		}
 		pkgDepDirs[key] = dirs
 	}
