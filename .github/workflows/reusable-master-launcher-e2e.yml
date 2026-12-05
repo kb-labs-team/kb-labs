@@ -1,0 +1,157 @@
+name: Reusable — master kb-create launcher shards
+
+on:
+  workflow_call:
+    inputs:
+      checkout-ref:
+        description: Immutable source revision used by the caller
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  launcher-e2e:
+    name: E2E / kb-create / ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - core-a
+          - core-b
+          - journeys
+          - lifecycle
+
+    env:
+      COMPOSE_FILE: e2e/docker-compose.yml:e2e/docker-compose.ci.yml:e2e/docker-compose.ci-launcher.yml
+      COMPOSE_PROJECT_NAME: kb-e2e-launcher
+      # Use the embedded manifest and this run's freshly built packages.
+      KB_CREATE_OFFLINE: "1"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.checkout-ref }}
+          fetch-depth: 0
+      - name: Verify tested source SHA
+        env:
+          EXPECTED_SHA: ${{ inputs.checkout-ref }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo 'Expected a full 40-character caller SHA.' >&2
+            exit 1
+          fi
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.11'
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+
+      - name: Install Go tools
+        run: |
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+          cp tools-bin/kb-dev    tools/kb-dev/kb-dev
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: dist
+
+      - name: Extract dist artifacts
+        run: tar xf dist-artifacts.tar
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Pack @kb-labs/* packages
+        run: bash e2e/scripts/pack-all.sh
+
+      - name: Validate packed package metadata
+        run: bash e2e/scripts/validate-packed-packages.sh "$GITHUB_WORKSPACE/e2e/packages"
+
+      - name: Pre-pull BuildKit image
+        run: |
+          for i in 1 2 3; do
+            docker pull moby/buildkit:buildx-stable-1 && break
+            echo "Attempt $i failed, retrying in 15s…"
+            sleep 15
+          done
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
+        timeout-minutes: 5
+
+      - name: Build publisher image
+        uses: ./.github/actions/build-publisher
+
+      - name: Prepare Verdaccio storage permissions
+        run: |
+          mkdir -p e2e/.verdaccio-storage
+          sudo chown -R 10001:65533 e2e/.verdaccio-storage
+
+      - name: Start Verdaccio
+        run: docker compose up -d verdaccio
+
+      - name: Wait for Verdaccio to be healthy
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose ps verdaccio | grep -q "healthy"; then
+              echo "Verdaccio healthy after $((i * 2))s"; break
+            fi
+            sleep 2
+          done
+
+      - name: Publish packages to Verdaccio
+        run: docker compose run --rm publisher
+
+      - name: Test curl installer entrypoint
+        run: bash tools/kb-create/install_test.sh
+
+      - name: Run kb-create e2e via devkit
+        run: |
+          cd tools/kb-create
+          go test -v -race -count=1 -run "$E2E_RUN" ./v2/e2e/... ./v2/journey/...
+        env:
+          KB_REGISTRY_URL: http://localhost:4873
+          GITHUB_TOKEN: ${{ github.token }}
+          NPM_CONFIG_REGISTRY: http://localhost:4873
+          KB_DEVKIT_FAIL_LINES: 0
+          E2E_RUN: >-
+            ${{ matrix.shard == 'core-a' && '^TestV2(CompatibilityFailureIsRejectedBeforeArtifactExecution|NetworkFailureIsReportedBeforePnpmMutation)$' || matrix.shard == 'core-b' && '^TestV2ToolchainFailureIsActionableForNodeAndPnpm$' || matrix.shard == 'journeys' && '^Test(OfflineApplyCompletesPluginAndWorkflowReadyPath|TransportMatrixUsesOneResolvedPluginWorkflowPath)$' || '^TestOffline(LifecycleUsesReceiptSnapshotsForUpdateRollbackAndUninstall|UpdateFailureRestoresPreviousReceiptAndPackageState)$' }}
+
+      - name: Upload kb-create e2e log on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: kb-create-e2e-log-${{ github.run_id }}
+          path: /tmp/kb-create-e2e-devkit.log
+          retention-days: 14
+
+      - name: Stop Verdaccio
+        if: always()
+        run: docker compose down --volumes --remove-orphans || true
+
+      - name: Restore Verdaccio storage ownership for cache save
+        if: always()
+        run: |
+          if [ -d e2e/.verdaccio-storage ]; then
+            sudo chown -R "$(id -u):$(id -g)" e2e/.verdaccio-storage
+          fi

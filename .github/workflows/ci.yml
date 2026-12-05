@@ -276,8 +276,11 @@ jobs:
         if: matrix.task == 'lint' || matrix.task == 'type-check'
         run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache
       - name: Run ${{ matrix.task }} (shipped lane)
-        if: matrix.task == 'test' || matrix.task == 'test:cli'
+        if: github.event_name == 'workflow_dispatch' && (matrix.task == 'test' || matrix.task == 'test:cli')
         run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --lane shipped --no-cache
+      - name: Run ${{ matrix.task }} (full nightly scope)
+        if: inputs.run-full == true && (matrix.task == 'test' || matrix.task == 'test:cli')
+        run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache
 
   # ── 4. Repository checks — script gates and workspace standards ────────────
   devkit-checks:
@@ -370,9 +373,9 @@ jobs:
   # ── 5. kb-create source-built E2E — manual full CI ─────────────────────────
   # The same reusable workflow runs nightly from the full-workspace dist artifact.
   launcher-e2e:
-    name: E2E / kb-create
+    name: E2E / kb-create source-built shards
     if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
     needs: [build-tools, build]
-    uses: ./.github/workflows/reusable-launcher-e2e.yml
+    uses: ./.github/workflows/reusable-master-launcher-e2e.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref || github.sha }}

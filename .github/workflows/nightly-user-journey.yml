@@ -123,18 +123,21 @@ jobs:
             gh run download "$previous_run" --name "nightly-user-journey-$previous_run" --dir .journey/previous || true
           fi
           find .journey/nightly-results/service-details -type f -name '*.json' -exec cp {} .journey/nightly-results/ \; 2>/dev/null || true
-      - name: Aggregate matrix, compare yesterday, and sync issues
-        env:
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          NIGHTLY_STATUS_ISSUE: '0'
+      - name: Aggregate nightly report
         run: |
           if [ -f .journey/previous/report.json ]; then
             python3 e2e/journey/nightly_report.py --results .journey/nightly-results --previous .journey/previous --case-coverage .journey/nightly-results/case-coverage-local.json --case-coverage .journey/nightly-results/case-coverage-secured.json --json .journey/nightly-results/report.json --summary .journey/nightly-results/report.md || true
           else
             python3 e2e/journey/nightly_report.py --results .journey/nightly-results --case-coverage .journey/nightly-results/case-coverage-local.json --case-coverage .journey/nightly-results/case-coverage-secured.json --json .journey/nightly-results/report.json --summary .journey/nightly-results/report.md || true
           fi
+      - name: Sync nightly issues on production master
+        if: github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NIGHTLY_STATUS_ISSUE: '0'
+        run: |
           python3 - <<'PY'
           import os, sys
           sys.path.insert(0, 'e2e/journey')
