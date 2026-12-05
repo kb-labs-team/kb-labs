@@ -348,6 +348,8 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   assert.equal(fullNightly.if, "inputs.run-full == true && (matrix.task == 'test' || matrix.task == 'test:cli')");
   assert.equal(fullNightly.run, './tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache');
   assert.doesNotMatch(fullNightly.run, /--lane/);
+  assert.ok(devkit.tasks.test.some((task) => task.categories?.includes('internal-tool')),
+    'the complete test task scope includes internal-tool packages');
   assert.equal(nightly.jobs['master-ci'].uses, './.github/workflows/ci.yml');
   assert.equal(nightly.jobs['master-ci'].with['checkout-ref'], '${{ github.sha }}');
   assert.equal(nightly.jobs['master-ci'].with['run-full'], true);
