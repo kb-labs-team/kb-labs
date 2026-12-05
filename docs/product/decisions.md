@@ -1,5 +1,18 @@
 # Product decisions log
 
+## 2026-12-06
+
+### Scoped QA schedules selected tasks and their build prerequisites
+
+`kb qa run --packages` requests the chosen task variants only for the selected
+workspace packages. DevKit may also build workspace dependencies needed by
+those packages, but it does not schedule those dependencies' test tasks unless
+they were selected. If no task variant matches the explicit package scope,
+the command returns `KB_RUNTIME_INPUT_INVALID` with the selected packages and
+task plus a hint to check `devkit.yaml`. Workflow examples pass an optional QA
+package scope through the QA command; omitting it keeps the configured full
+task selection. Case: S-330.
+
 ## 2026-12-05
 
 ### Workflow captures the agent patch before QA runs
