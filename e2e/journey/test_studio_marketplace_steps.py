@@ -41,9 +41,10 @@ class MarketplaceJourneyHarnessTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, "", "")
         if args[:2] == ["project", "add"]:
             self.assertEqual(args[2], str(cwd))
+            self.assertEqual(args[3:], ["--name", cwd.name, "--json"])
             project_id = f"prj_test_{len(self.projects)}"
             self.projects[project_id] = cwd
-            data = {"project": {"id": project_id, "path": str(cwd)}}
+            data = {"project": {"id": project_id, "path": str(cwd), "name": cwd.name}}
         elif args[:2] == ["project", "remove"]:
             self.assertEqual(cwd, self.project)
             path = self.projects.pop(args[2])

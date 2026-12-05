@@ -55,7 +55,10 @@ def run_studio_marketplace_journey(*, mode: str, env: dict[str, str], main_proje
             project.mkdir()
             git_init = ["git", "init", "-q", str(project)]
             _output(runner(git_init, cwd=project, env=fixture_env, timeout=30), git_init)
-            registered = cli(project, "project", "add", str(project), "--json").get("project")
+            # The Registry only derives a slug from a folder name (spaces become
+            # hyphens). Set a display name explicitly because the browser
+            # journey selects projects by the name shown in Studio.
+            registered = cli(project, "project", "add", str(project), "--name", name, "--json").get("project")
             if not isinstance(registered, dict) or registered.get("path") != str(project):
                 raise RuntimeError(f"project registration did not confirm the disposable path for {name}")
             project_id = registered.get("id")
