@@ -57,6 +57,26 @@ func (ms *ManifestStore) Get(pkg, task, inputHash string) (*Manifest, bool) {
 	return &m, true
 }
 
+// Count returns the number of manifest filenames present for a package/task.
+// It is used only by opt-in cache diagnostics to distinguish an empty task
+// cache from a key mismatch without exposing filesystem paths.
+func (ms *ManifestStore) Count(pkg, task string) (int, bool) {
+	entries, err := os.ReadDir(filepath.Join(ms.root, "tasks", pkgSlug(pkg), task))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, true
+		}
+		return 0, false
+	}
+	count := 0
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+			count++
+		}
+	}
+	return count, true
+}
+
 // Put writes a manifest to disk atomically.
 func (ms *ManifestStore) Put(pkg, task string, m *Manifest) error {
 	path := ms.manifestPath(pkg, task, m.InputHash)

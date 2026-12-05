@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +37,7 @@ type Executor struct {
 	globalInputDigest  string
 	ownedInputDigests  map[string]string
 	dependencyDigests  map[string]string
+	casTrace           io.Writer
 }
 
 const taskHeartbeatInterval = 30 * time.Second
@@ -86,13 +88,27 @@ func (e *Executor) Run(pkg workspace.Package, def TaskDef, noCache bool, depDirs
 	}
 
 	// 2. Cache lookup (skip if cache:false or --no-cache).
-	if def.Cache && !noCache {
+	if !def.Cache || noCache {
+		reason := "cache_disabled"
+		if noCache {
+			reason = "no_cache_requested"
+		}
+		e.traceCASLookup(pkg.Name, def.Name, inputHash, reason, nil, nil)
+	} else {
 		// Only successful runs are replayed. A failure can come from state the
 		// input hash does not see (a dependency rebuilt mid-run, a flaky
 		// process), and replaying it reports a stale red result.
-		if m, ok := e.manifests.Get(pkg.Name, def.Name, inputHash); ok && m.ExitCode == 0 {
+		m, ok := e.manifests.Get(pkg.Name, def.Name, inputHash)
+		if !ok {
+			e.traceCASLookup(pkg.Name, def.Name, inputHash, "manifest_unavailable", nil, nil)
+		} else if m.ExitCode != 0 {
+			e.traceCASLookup(pkg.Name, def.Name, inputHash, "manifest_unsuccessful", &m.ExitCode, nil)
+		} else {
 			// Restore output files.
-			if err := e.restoreOutputs(m, pkg.Dir); err == nil {
+			restoreErr := e.restoreOutputs(m, pkg.Dir)
+			if restoreErr == nil {
+				outputs := len(m.Outputs)
+				e.traceCASLookup(pkg.Name, def.Name, inputHash, "hit", nil, &outputs)
 				return TaskResult{
 					Package: pkg.Name,
 					Task:    def.Name,
@@ -102,6 +118,14 @@ func (e *Executor) Run(pkg workspace.Package, def TaskDef, noCache bool, depDirs
 					Elapsed: time.Since(start),
 				}
 			}
+			reason := "restore_failed_other"
+			if errors.Is(restoreErr, os.ErrNotExist) {
+				reason = "restore_failed_missing_object"
+			} else if manifestHasMissingOutputMode(m) {
+				reason = "restore_failed_missing_mode"
+			}
+			outputs := len(m.Outputs)
+			e.traceCASLookup(pkg.Name, def.Name, inputHash, reason, nil, &outputs)
 			// If restore fails, fall through to re-run.
 		}
 	}
@@ -183,6 +207,50 @@ func (e *Executor) Run(pkg workspace.Package, def TaskDef, noCache bool, depDirs
 	}
 
 	return result
+}
+
+type casTraceEvent struct {
+	Package            string `json:"package"`
+	Task               string `json:"task"`
+	InputHash          string `json:"inputHash"`
+	Outcome            string `json:"outcome"`
+	ExitCode           *int   `json:"exitCode,omitempty"`
+	Outputs            *int   `json:"outputs,omitempty"`
+	ManifestCandidates *int   `json:"manifestCandidates,omitempty"`
+}
+
+func (e *Executor) traceCASLookup(pkgName, taskName, inputHash, outcome string, exitCode, outputs *int) {
+	if e.casTrace == nil && !casTraceEnabled() {
+		return
+	}
+	writer := e.casTrace
+	if writer == nil {
+		writer = os.Stderr
+	}
+	manifestCandidates := (*int)(nil)
+	if outcome == "manifest_unavailable" {
+		if count, ok := e.manifests.Count(pkgName, taskName); ok {
+			manifestCandidates = &count
+		}
+	}
+	data, err := json.Marshal(casTraceEvent{Package: pkgName, Task: taskName, InputHash: inputHash, Outcome: outcome, ExitCode: exitCode, Outputs: outputs, ManifestCandidates: manifestCandidates})
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(writer, "devkit-cas-trace %s\n", data)
+}
+
+func casTraceEnabled() bool {
+	return os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("KB_DEVKIT_CAS_TRACE") == "1"
+}
+
+func manifestHasMissingOutputMode(manifest *cache.Manifest) bool {
+	for _, output := range manifest.Outputs {
+		if output.Mode == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Executor) writeTaskLog(pkgName, taskName, stdout, stderr, runError string) (string, error) {
