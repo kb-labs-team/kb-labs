@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, expectTypeOf, vi, beforeEach, afterEach } from 'vitest'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import * as processContracts from '@kb-labs/plugin-contracts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createTestContext, type MockLoggerInstance } from '@kb-labs/sdk/testing'
@@ -457,6 +458,72 @@ describe('shellHandler — execution-boundary cancellation', () => {
       expect(ctx.api.events.emit).toHaveBeenCalledWith('log.line', expect.objectContaining({ stream: 'stdout', line: 'after approval' }))
       expect(ctx.api.events.emit).toHaveBeenCalledTimes(1)
     } finally { cleanup() }
+  })
+
+  // case: S-008.1
+  it('stops the shell when process identity capture fails', { skip: process.platform !== 'linux' }, async () => {
+    const { ctx, cleanup } = makeShellTestContext()
+    const register = vi.fn()
+    Object.defineProperty(ctx, 'onProcessStarted', { value: register })
+    let shellPid: number | undefined
+    const capture = vi.spyOn(processContracts, 'captureProcessIdentitySync').mockImplementationOnce((pid) => {
+      shellPid = pid
+      throw new Error('identity unavailable')
+    })
+    try {
+      await expect(shellModule.execute(ctx, { command: 'sleep 30' })).rejects.toThrow('identity unavailable')
+      expect(register).not.toHaveBeenCalled()
+      await vi.waitFor(() => expect(() => process.kill(shellPid!, 0)).toThrow())
+    } finally {
+      if (shellPid) { try { process.kill(-shellPid, 'SIGKILL') } catch { /* already gone */ } }
+      capture.mockRestore()
+      cleanup()
+    }
+  })
+
+  // case: S-008.1
+  it('stops the shell group and waits for its child when registration fails', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'workflow-shell-registration-'))
+    const pidFile = join(directory, 'child.pid')
+    const { ctx, cleanup } = makeShellTestContext()
+    let shellPid: number | undefined
+    let childPid: number | undefined
+    const register = vi.fn(async (identity: { pid: number }) => {
+      shellPid = identity.pid
+      await vi.waitFor(async () => {
+        childPid = Number(await readFile(pidFile, 'utf8'))
+        expect(childPid).toBeGreaterThan(1)
+      })
+      throw new Error('registration unavailable')
+    })
+    Object.defineProperty(ctx, 'onProcessStarted', { value: register })
+    try {
+      await expect(shellModule.execute(ctx, {
+        command: `sleep 30 & echo $! > '${pidFile}'; wait`,
+      })).rejects.toThrow('registration unavailable')
+      expect(register).toHaveBeenCalledOnce()
+      await vi.waitFor(() => expect(() => process.kill(shellPid!, 0)).toThrow())
+      await vi.waitFor(() => expect(() => process.kill(childPid!, 0)).toThrow())
+    } finally {
+      if (shellPid) { try { process.kill(-shellPid, 'SIGKILL') } catch { /* already gone */ } }
+      cleanup()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  // case: S-008.2
+  it('does not spawn a shell after the execution boundary aborts', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'workflow-shell-aborted-'))
+    const marker = join(directory, 'started')
+    const { ctx, cleanup } = makeShellTestContext()
+    Object.defineProperty(ctx, 'signal', { value: AbortSignal.abort() })
+    try {
+      await expect(shellModule.execute(ctx, { command: `echo started > '${marker}'` })).rejects.toMatchObject({ name: 'AbortError' })
+      await expect(readFile(marker, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      cleanup()
+      await rm(directory, { recursive: true, force: true })
+    }
   })
 
   it('keeps successful stderr diagnostics at warn level', async () => {

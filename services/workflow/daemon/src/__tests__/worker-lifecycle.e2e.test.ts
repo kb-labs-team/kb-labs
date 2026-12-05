@@ -198,6 +198,7 @@ describe('workflow worker lifecycle', () => {
 
     let queueDrained = false;
     const engine = {
+      async trackLocalShellExecution() { return { signal: new AbortController().signal, finish() {} }; },
       async nextJob() {
         if (queueDrained) {return null;}
         queueDrained = true;
@@ -347,6 +348,7 @@ describe('workflow worker lifecycle', () => {
     let queueDrained = false;
     const stateStore = { updateStep: vi.fn(async () => null) } satisfies Partial<StateStore>;
     const engine = {
+      async trackLocalShellExecution() { return { signal: new AbortController().signal, finish() {} }; },
       async nextJob() {
         if (queueDrained) {return null;}
         queueDrained = true;
@@ -759,6 +761,7 @@ describe('workflow worker lifecycle', () => {
       async markJobCompleted() { run.jobs[0]!.status = 'success'; completion.resolve(); },
       async markJobFailed(_r: string, _j: string, error: Error) { completion.reject(error); },
       async markStepStarted() {},
+      async trackLocalShellExecution() { return { signal: new AbortController().signal, finish() {} }; },
       async markStepCompleted() {},
       async markStepFailed() {},
       async markJobInterrupted() {},
@@ -852,6 +855,7 @@ describe('workflow worker lifecycle', () => {
       async markJobCompleted() { run.jobs[0]!.status = 'success'; completion.resolve(); },
       async markJobFailed(_r: string, _j: string, error: Error) { completion.reject(error); },
       async markStepStarted() {},
+      async trackLocalShellExecution() { return { signal: new AbortController().signal, finish() {} }; },
       async markStepCompleted() {},
       async markStepFailed() {},
       async markJobInterrupted() {},
