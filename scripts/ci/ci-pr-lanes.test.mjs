@@ -169,7 +169,6 @@ test('warm lookup errors and timeouts cannot skip the authoritative cold build',
 
 test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
-  const docsBot = workflow('docs-bot.yml');
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
     'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
@@ -179,6 +178,7 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
 // case: S-325.1
 test('docs-only draft route skips only workspace setup and optional warm build', () => {
   const preflight = ciPr.jobs.preflight;
+  const docsBot = workflow('docs-bot.yml');
   assert.equal(preflight.outputs.docs_only, '${{ steps.draft-route.outputs.docs_only }}');
   const checkout = preflight.steps.find(step => step.uses?.startsWith('actions/checkout@'));
   assert.equal(checkout.with['fetch-depth'], 0, 'the classifier needs the tested merge parents and base tree');
