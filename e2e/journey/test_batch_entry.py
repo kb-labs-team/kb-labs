@@ -1669,7 +1669,7 @@ exec "$REAL_TAR" "$@"
         self.assertFalse((self.root / "out/local").exists())
         self.assertFalse((self.root / "out/secured").exists())
 
-    # case: S-262.2
+    # case: S-262.2, S-262.29
     def test_workflow_splits_shared_producer_and_parallel_mode_consumers(self):
         workflow = REPO / ".github/workflows/journey-batch.yml"
         parsed = subprocess.run(
@@ -1695,11 +1695,18 @@ exec "$REAL_TAR" "$@"
             command = next(step["run"] for step in spec["jobs"][mode]["steps"]
                            if step.get("name") == f"Run {mode} journey stage")
             self.assertIn('journey-batch-selection.mjs run "$BATCH_SELECTION" --', command)
+        rolling_push = (
+            "github.event_name == 'push' && github.run_attempt == 1 && !github.event.deleted "
+            "&& startsWith(github.ref, 'refs/heads/batch/rolling/branches/')"
+        )
         self.assertEqual(
             spec["concurrency"]["group"],
-            "journey-batch-${{ github.run_id }}",
+            f"journey-batch-${{{{ {rolling_push} && github.ref || github.run_id }}}}",
         )
-        self.assertFalse(spec["concurrency"]["cancel-in-progress"])
+        self.assertEqual(
+            spec["concurrency"]["cancel-in-progress"],
+            f"${{{{ {rolling_push} }}}}",
+        )
         jobs = spec["jobs"]
         self.assertEqual(set(jobs), {"producer", "local", "secured", "summary"})
         producer_steps = jobs["producer"]["steps"]
