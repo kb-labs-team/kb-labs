@@ -481,9 +481,13 @@ def run_candidate_provenance_mismatch_step(*, launcher: str, candidate_index: Pa
                 install_receipt=receipt, origin_base=origin_base)
             disposable_root = directory / "install-root"
             disposable_root.mkdir()
+            install_environment = os.environ.copy()
+            install_environment.pop("npm_config_registry", None)
+            install_environment.pop("NPM_CONFIG_REGISTRY", None)
             result = run_command([launcher, "install", "--json", "--index", str(mutated_index),
-                                  "--platform-root", str(disposable_root), "--registry", registry,
-                                  "--service-profile", "default", "--scenario", "commit"])
+                                  "--platform-root", str(disposable_root),
+                                  "--service-profile", "default", "--scenario", "commit"],
+                                 env=install_environment)
             assert_provenance_mismatch_refusal(result, install_root=disposable_root,
                                                package=package, expected_dist=expected_dist)
             publisher_dir = directory / "publisher-conflict"

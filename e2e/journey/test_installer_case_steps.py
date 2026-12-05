@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -324,6 +325,58 @@ def journey_layout_path_violations(journey_root: Path, layout: dict, owner_modul
 
 
 class InstallerCaseStepsTest(unittest.TestCase):
+    def test_candidate_provenance_mutation_installs_from_its_index_tarball(self):
+        package = "@kb-labs/adapters-openai"
+        version = "2.120.1"
+        expected = "1" * 64
+        actual = "2" * 64
+        details = {
+            "field": "digest", "expected": expected, "actual": actual,
+            "package": package, "packagePath": f"node_modules/{package}",
+            "digestVersion": "kb-dist-digest/v1",
+        }
+        values = {"package": package, "field": "digest", "expected": expected,
+                  "actual": actual, "packagePath": details["packagePath"],
+                  "digestVersion": details["digestVersion"]}
+        error = {
+            "code": "KB_INSTALL_PROVENANCE_MISMATCH",
+            "message": installer_case_steps.catalogued_error_message(
+                "KB_INSTALL_PROVENANCE_MISMATCH").format_map(values),
+            "hint": installer_case_steps.catalogued_error_hint(
+                "KB_INSTALL_PROVENANCE_MISMATCH", **values),
+            "details": details,
+        }
+        captured = {}
+
+        def run_command(argv, **kwargs):
+            captured["argv"] = argv
+            captured["env"] = kwargs["env"]
+            return subprocess.CompletedProcess(argv, 1, json.dumps({"ok": False, "error": error}), "")
+
+        with tempfile.TemporaryDirectory(prefix="journey-provenance-mutation-install-") as temporary:
+            root = Path(temporary)
+            installed_root = root / "installed"
+            receipt = installed_root / ".kb/v2/receipt.json"
+            receipt.parent.mkdir(parents=True)
+            receipt.write_text("{}", encoding="utf-8")
+            changed_tarball = root / "changed.tgz"
+            changed_tarball.write_bytes(b"mutated candidate")
+            with patch("installer_case_steps.shutil.which", return_value="kb-create-release-index"), \
+                 patch("installer_case_steps._candidate_origin", return_value=nullcontext("http://origin.test")), \
+                 patch("installer_case_steps._build_candidate_provenance_mutation",
+                       return_value=(root / "mutated-index.json", package, version, expected, changed_tarball)), \
+                 patch("installer_case_steps.evidence_run_command",
+                       return_value=subprocess.CompletedProcess(["publish.sh"], 1, "", "")), \
+                 patch("installer_case_steps.assert_immutable_publish_conflict"):
+                installer_case_steps.run_candidate_provenance_mismatch_step(
+                    launcher="fake-kb-create", candidate_index=root / "candidate-index.json",
+                    installed_root=installed_root, registry="http://verdaccio.test",
+                    run_command=run_command)
+
+        self.assertNotIn("--registry", captured["argv"])
+        self.assertNotIn("npm_config_registry", captured["env"])
+        self.assertNotIn("NPM_CONFIG_REGISTRY", captured["env"])
+
     def test_candidate_release_manifests_recreate_the_sealed_catalog_projection(self):
         index = {
             "platforms": [{
