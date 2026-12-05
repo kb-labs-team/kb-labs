@@ -49,7 +49,7 @@ test('master unit tests use the shipped lane while lint and type-check stay work
   assert.equal(corepack.if, "matrix.task == 'test' || matrix.task == 'test:cli'");
   assert.equal(corepack.run, 'corepack pnpm --version');
   assert.ok(steps.indexOf(corepack) < steps.indexOf(shipped));
-  assert.equal(shipped.if, "github.event_name == 'workflow_dispatch' && (matrix.task == 'test' || matrix.task == 'test:cli')");
+  assert.equal(shipped.if, "github.event_name == 'workflow_dispatch' && inputs.run-full != true && (matrix.task == 'test' || matrix.task == 'test:cli')");
   assert.match(shipped.run, /kb-devkit run \$\{\{ matrix\.task \}\} --lane shipped --no-cache/);
   assert.equal(broad.if, "matrix.task == 'lint' || matrix.task == 'type-check'");
   assert.match(broad.run, /kb-devkit run \$\{\{ matrix\.task \}\} --no-cache/);
@@ -377,7 +377,7 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   const checks = master.jobs.checks;
   const shipped = checks.steps.find((step) => step.name === 'Run ${{ matrix.task }} (shipped lane)');
   const fullNightly = checks.steps.find((step) => step.name === 'Run ${{ matrix.task }} (full nightly scope)');
-  assert.equal(shipped.if, "github.event_name == 'workflow_dispatch' && (matrix.task == 'test' || matrix.task == 'test:cli')");
+  assert.equal(shipped.if, "github.event_name == 'workflow_dispatch' && inputs.run-full != true && (matrix.task == 'test' || matrix.task == 'test:cli')");
   assert.equal(shipped.run, './tools/kb-devkit/kb-devkit run ${{ matrix.task }} --lane shipped --no-cache');
   assert.equal(fullNightly.if, "inputs.run-full == true && (matrix.task == 'test' || matrix.task == 'test:cli')");
   assert.equal(fullNightly.run, './tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache');
