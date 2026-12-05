@@ -54,10 +54,16 @@ export interface PackageManagerDiagnostic {
   output: string;
 }
 
+export type PackageManagerRecoveryFailureCode =
+  | 'PNPM_OFFLINE_RECONCILE_FAILED'
+  | 'PACKAGE_MANAGER_STATE_RESTORE_FAILED';
+
 export class PackageInstallError extends Error {
   readonly code: 'NOT_FOUND' | 'INSTALL_FAILED' | 'RELEASE_TOO_FRESH' | 'INTEGRITY_MISMATCH';
   readonly spec: string;
   readonly packageManagerDiagnostics: readonly PackageManagerDiagnostic[];
+  readonly primaryFailureCode?: PackageInstallError['code'];
+  readonly recoveryFailureCode?: PackageManagerRecoveryFailureCode;
 
   constructor(
     code: PackageInstallError['code'],
@@ -65,12 +71,15 @@ export class PackageInstallError extends Error {
     message: string,
     options?: ErrorOptions,
     packageManagerDiagnostics: readonly PackageManagerDiagnostic[] = [],
+    failureCodes?: { primaryFailureCode: PackageInstallError['code']; recoveryFailureCode: PackageManagerRecoveryFailureCode },
   ) {
     super(message, options);
     this.name = 'PackageInstallError';
     this.code = code;
     this.spec = spec;
     this.packageManagerDiagnostics = packageManagerDiagnostics;
+    this.primaryFailureCode = failureCodes?.primaryFailureCode;
+    this.recoveryFailureCode = failureCodes?.recoveryFailureCode;
   }
 }
 
@@ -263,14 +272,17 @@ export class NpmPackageSource implements MarketplaceSource {
           ...(error instanceof PackageInstallError ? error.packageManagerDiagnostics : []),
           ...this.packageManagerDiagnostics('pnpm.install-repair', rollbackError),
         ];
-        const safeInstallError = safePackageManagerError(error);
-        const safeRepairError = safePackageManagerError(rollbackError);
+        const primaryFailureCode = error instanceof PackageInstallError ? error.code : 'INSTALL_FAILED';
+        const recoveryFailureCode = pnpmStarted
+          ? 'PNPM_OFFLINE_RECONCILE_FAILED'
+          : 'PACKAGE_MANAGER_STATE_RESTORE_FAILED';
         throw new PackageInstallError(
           'INSTALL_FAILED',
           spec,
-          `Marketplace could not restore package-manager state after installing ${spec}. Run "pnpm install --offline" in ${root}, then retry "kb marketplace install ${spec}".`,
-          { cause: new AggregateError([safeInstallError, safeRepairError], 'Marketplace package-manager rollback failed') },
+          `Marketplace install failed (${primaryFailureCode}); package-manager recovery failed (${recoveryFailureCode}).`,
+          undefined,
           packageManagerDiagnostics,
+          { primaryFailureCode, recoveryFailureCode },
         );
       }
       throw error;

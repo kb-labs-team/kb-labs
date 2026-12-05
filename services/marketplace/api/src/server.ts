@@ -84,6 +84,10 @@ export async function createServer(opts: CreateServerOptions): Promise<FastifyIn
         const scope = typeof body?.scope === 'string' ? body.scope : 'platform';
         const mapped = mapMarketplaceError(err, correlationId, scope);
         const capturedPackageManagerDiagnostics = collectPackageManagerDiagnostics(err);
+        const installFailureCodes = err instanceof PackageInstallError ? {
+          ...(err.primaryFailureCode ? { primaryInstallFailureCode: err.primaryFailureCode } : {}),
+          ...(err.recoveryFailureCode ? { packageManagerRecoveryFailureCode: err.recoveryFailureCode } : {}),
+        } : {};
         const packageManagerDiagnostics = capturedPackageManagerDiagnostics.length > 0
           ? logger.redactSensitiveValues(projectPackageManagerDiagnostics(capturedPackageManagerDiagnostics))
           : undefined;
@@ -99,6 +103,7 @@ export async function createServer(opts: CreateServerOptions): Promise<FastifyIn
             errorCode: mapped.envelope.code,
             statusCode: mapped.statusCode,
             cause: mapped.envelope.cause,
+            ...installFailureCodes,
             ...(packageManagerDiagnostics ? { packageManagerDiagnostics } : {}),
           },
         );
@@ -194,7 +199,10 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
     } else if (err.code === 'INTEGRITY_MISMATCH') {
       diagnostic = { code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH', details: { package: err.spec, scope } };
     } else {
-      diagnostic = { code: 'KB_MARKETPLACE_INSTALL_FAILED', details: { package: err.spec, scope, source: 'npm' }, cause: `Package manager operation failed (${err.code}).`, templateValues: { sourceName: 'npm' } };
+      const cause = err.primaryFailureCode && err.recoveryFailureCode
+        ? `Marketplace install failed (${err.primaryFailureCode}); package-manager recovery failed (${err.recoveryFailureCode}).`
+        : `Package manager operation failed (${err.code}).`;
+      diagnostic = { code: 'KB_MARKETPLACE_INSTALL_FAILED', details: { package: err.spec, scope, source: 'npm' }, cause, templateValues: { sourceName: 'npm' } };
     }
   } else if (err instanceof MarketplaceVersionError) {
     if (err.code === 'INTEGRITY_MISMATCH') {
