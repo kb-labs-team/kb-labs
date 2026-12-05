@@ -104,6 +104,46 @@ describe('plugin registry routes', () => {
     expect(widget.body).toContain('fixtureRemote');
   });
 
+  it('serves project widget files beneath the internal REST prefix while advertising the gateway project URL', async () => {
+    root = await mkdtemp(join(tmpdir(), 'kb-plugin-registry-project-'));
+    const pluginRoot = join(root, 'plugin');
+    const widgetsDir = join(pluginRoot, 'dist', 'widgets');
+    await mkdir(widgetsDir, { recursive: true });
+    await writeFile(join(widgetsDir, 'remoteEntry.js'), 'globalThis.projectRemote = true;');
+
+    const snapshot = emptySnapshot();
+    snapshot.manifests.push({
+      pluginId: '@kb-labs/test-plugin',
+      manifest: {
+        schema: 'kb.plugin/3',
+        id: '@kb-labs/test-plugin',
+        version: '1.2.3',
+        studio: { version: 2, remoteName: 'testPlugin', pages: [], menus: [] },
+      },
+      pluginRoot,
+      source: { kind: 'local', path: pluginRoot },
+      packageName: '@kb-labs/test-plugin',
+      scope: 'project',
+      origin: 'workspace',
+      manifestPath: join(pluginRoot, 'manifest.json'),
+      manifestKind: 'static',
+    });
+
+    app = Fastify();
+    await registerPluginRegistryRoutes(app, {
+      apiBasePath: '/api/v1',
+      widgetsBasePath: '/plugins',
+      widgetRouteBasePath: '/api/v1/plugins',
+      getSnapshot: () => snapshot,
+    });
+
+    const registry = await app.inject({ method: 'GET', url: '/api/v1/studio/registry' });
+    expect(registry.json().plugins[0].remoteEntryUrl).toMatch(/^\/plugins\/@kb-labs\/test-plugin\/widgets\/remoteEntry\.js/);
+    const asset = await app.inject({ method: 'GET', url: '/api/v1/plugins/@kb-labs/test-plugin/widgets/remoteEntry.js' });
+    expect(asset.statusCode).toBe(200);
+    expect(asset.body).toContain('projectRemote');
+  });
+
   it('rejects widget symlinks that resolve outside the bundle root', async () => {
     root = await mkdtemp(join(tmpdir(), 'kb-plugin-registry-'));
     const pluginRoot = join(root, 'plugin');

@@ -663,6 +663,11 @@ export async function registerPluginSnapshotRoutes(
 
   await registerPluginRegistryRoutes(server, {
     apiBasePath: basePath,
+    // Project runtimes are reached through Gateway's project proxy, which
+    // restores the REST service prefix before forwarding. Keep the public URL
+    // in the registry at /plugins, but mount the handler under the internal
+    // REST base path so that /projects/:id/rest/plugins/... reaches it.
+    widgetRouteBasePath: `${basePath.replace(/\/$/, '')}/plugins`,
     includePluginDocs: false,
     getSnapshot: () => restDomainOperationMetrics.observeOperation(
       "plugin.registry.snapshot",

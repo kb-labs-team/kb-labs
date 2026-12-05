@@ -373,6 +373,11 @@ describe("kb-host project routing", () => {
         pluginId: "@kb-labs/commit",
         remoteEntryUrl: expect.stringMatching(/^\/plugins\/@kb-labs\/commit\/widgets\/remoteEntry\.js/),
       }));
+      const projectRemoteEntry = await running.fetchGateway(
+        `/api/v1/projects/${project.id}/rest/plugins/@kb-labs/commit/widgets/remoteEntry.js`,
+      );
+      expect(projectRemoteEntry.status).toBe(200);
+      expect(projectRemoteEntry.headers.get("content-type")).toContain("javascript");
 
       // The Commit REST route is live, so this proves S-192.6 against the
       // registered plugin route rather than a generic or missing endpoint.

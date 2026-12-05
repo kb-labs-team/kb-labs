@@ -44,6 +44,8 @@ export interface PluginRegistryRoutesOptions {
   apiBasePath: string;
   /** Public URL prefix used by Studio widgets. Defaults to `/plugins`. */
   widgetsBasePath?: string;
+  /** Internal route prefix for widget files; defaults to `widgetsBasePath`. */
+  widgetRouteBasePath?: string;
   /** Register raw README and changelog routes for each discovered plugin. Defaults to true. */
   includePluginDocs?: boolean;
   /** Wrap JSON success responses, for example with the host `{ok,data}` envelope. */
@@ -271,6 +273,7 @@ export async function registerPluginRegistryRoutes(
   options: PluginRegistryRoutesOptions,
 ): Promise<void> {
   const widgetsBasePath = options.widgetsBasePath ?? '/plugins';
+  const widgetRouteBasePath = options.widgetRouteBasePath ?? widgetsBasePath;
   const sendSuccess = options.sendSuccess ?? ((_reply, value) => value);
   const sendFailure = options.sendFailure ?? ((reply, error) => reply.code(500).send({
     error: 'Failed to load plugin registry',
@@ -337,7 +340,7 @@ export async function registerPluginRegistryRoutes(
   }
 
   server.get<{ Params: { scope: string; name: string; '*': string } }>(
-    `${widgetsBasePath.replace(/\/$/, '')}/@:scope/:name/widgets/*`,
+    `${widgetRouteBasePath.replace(/\/$/, '')}/@:scope/:name/widgets/*`,
     { config: { ux: 'raw' }, schema: { hide: true } },
     async (request, reply) => {
       const filePath = request.params['*'];
