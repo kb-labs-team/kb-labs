@@ -236,7 +236,9 @@ def decode_ux_error_result(value: Any) -> Any:
     """Validate a shared failure envelope and return its error payload."""
     error = value.get("error") if isinstance(value, dict) else None
     if (not isinstance(value, dict) or value.get("ok") is not False
-            or set(value) != {"ok", "error"} or not isinstance(error, dict)
+            or set(value) - {"ok", "error", "meta"}
+            or ("meta" in value and not isinstance(value["meta"], dict))
+            or not isinstance(error, dict)
             or not isinstance(error.get("code"), str) or not isinstance(error.get("message"), str)):
         _invalid_ux_result("response is not a valid UX error envelope")
     return error

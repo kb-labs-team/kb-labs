@@ -334,13 +334,15 @@ def bad_sink():
                 decode_ux_success_result(body)
 
     def test_decodes_error_payload_from_valid_envelope(self):
-        self.assertEqual(
-            decode_ux_error_result({"ok": False, "error": {"code": "KB_AUTH_REQUIRED", "message": "Sign in."}}),
-            {"code": "KB_AUTH_REQUIRED", "message": "Sign in."},
-        )
+        error = {"code": "KB_AUTH_REQUIRED", "message": "Sign in."}
+        self.assertEqual(decode_ux_error_result({"ok": False, "error": error}), error)
+        self.assertEqual(decode_ux_error_result({
+            "ok": False, "error": error, "meta": {"stream": {"exitCode": 1, "terminal": True}},
+        }), error)
 
     def test_rejects_non_envelope_and_success_body_as_error(self):
-        for body in ({"code": "KB_AUTH_REQUIRED"}, {"ok": True, "data": {}}):
+        for body in ({"code": "KB_AUTH_REQUIRED"}, {"ok": True, "data": {}},
+                     {"ok": False, "error": {"code": "KB_AUTH_REQUIRED", "message": "Sign in."}, "meta": []}):
             with self.subTest(body=body), self.assertRaisesRegex(ValueError, "valid UX error envelope"):
                 decode_ux_error_result(body)
 
