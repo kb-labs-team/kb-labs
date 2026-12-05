@@ -1152,6 +1152,90 @@ func TestRunBuildFromGitAffectedSelectionBuildsUpstreamClosureOnCleanCheckout(t 
 	}
 }
 
+// case: S-262.29
+func TestTargetedTestRestoresWarmBuildClosureAndInvalidatesDependents(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceRoot(t, root, []string{"packages/*"})
+	coreDir := filepath.Join(root, "packages", "core")
+	runtimeDir := filepath.Join(root, "packages", "runtime")
+	appDir := filepath.Join(root, "packages", "app")
+	writePkg(t, coreDir, `{"name":"@fixture/core"}`)
+	writePkg(t, runtimeDir, `{"name":"@fixture/runtime","dependencies":{"@fixture/core":"workspace:*"}}`)
+	writePkg(t, appDir, `{"name":"@fixture/app","dependencies":{"@fixture/runtime":"workspace:*"}}`)
+	writeEngineFile(t, filepath.Join(coreDir, "src", "input.txt"), "old\n")
+	writeEngineFile(t, filepath.Join(runtimeDir, "src", "input.txt"), "runtime\n")
+	writeEngineFile(t, filepath.Join(appDir, "src", "input.txt"), "app\n")
+
+	cfg := testConfig([]config.NamedCategory{
+		{Name: "core", Category: config.CategoryConfig{Match: []string{"packages/core"}, Preset: "node-lib"}},
+		{Name: "runtime", Category: config.CategoryConfig{Match: []string{"packages/runtime"}, Preset: "node-lib"}},
+		{Name: "app", Category: config.CategoryConfig{Match: []string{"packages/app"}, Preset: "node-lib"}},
+	})
+	cfg.Tasks = map[string]config.TaskConfig{
+		"build": {
+			{Categories: []string{"core"}, Command: `sh -c "mkdir -p dist && cat src/input.txt > dist/ready"`, Inputs: []string{"src/**", "package.json", "^dist/**"}, Outputs: []string{"dist/**"}},
+			{Categories: []string{"runtime"}, Command: `sh -c "mkdir -p dist && cat ../core/dist/ready > dist/ready"`, Inputs: []string{"src/**", "package.json", "^dist/**"}, Deps: []string{"^build"}, Outputs: []string{"dist/**"}},
+			{Categories: []string{"app"}, Command: `sh -c "mkdir -p dist && cat ../runtime/dist/ready > dist/ready"`, Inputs: []string{"src/**", "package.json", "^dist/**"}, Deps: []string{"^build"}, Outputs: []string{"dist/**"}},
+		},
+		"test": {{Categories: []string{"app"}, Command: `sh -c "test -s dist/ready"`, Inputs: []string{"src/**", "package.json", "^dist/**"}, Deps: []string{"build", "^build"}}},
+	}
+	ws := mustWorkspace(t, root, cfg)
+	app := ws.FilterByName([]string{"@fixture/app"})
+	cacheRoot := filepath.Join(root, ".kb", "devkit")
+	run := func(tasks []string) RunResult {
+		t.Helper()
+		result, err := Run(ws, cfg, RunOptions{Tasks: tasks, Packages: app, WSRoot: root, CacheRoot: cacheRoot, Concurrency: 1})
+		if err != nil || !result.OK {
+			t.Fatalf("run %v = %+v, error = %v", tasks, result, err)
+		}
+		return result
+	}
+	assertBuildCache := func(result RunResult, wantCached bool) {
+		t.Helper()
+		got := make(map[string]bool)
+		for _, task := range result.Results {
+			if task.Task == "build" {
+				got[task.Package] = task.Cached
+			}
+		}
+		for _, name := range []string{"@fixture/core", "@fixture/runtime", "@fixture/app"} {
+			if cached, ok := got[name]; !ok || cached != wantCached {
+				t.Errorf("%s build cached = %t (present=%t); want %t; build results=%+v", name, cached, ok, wantCached, result.Results)
+			}
+		}
+	}
+	removeBuildOutputs := func() {
+		t.Helper()
+		for _, dir := range []string{coreDir, runtimeDir, appDir} {
+			if err := os.RemoveAll(filepath.Join(dir, "dist")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	// The warm producer builds the selected package and every upstream build prerequisite.
+	assertBuildCache(run([]string{"build"}), false)
+	removeBuildOutputs()
+
+	// A targeted consumer must use the exact warm keys while restoring that same closure.
+	consumer := run([]string{"test"})
+	assertBuildCache(consumer, true)
+	if got, err := os.ReadFile(filepath.Join(appDir, "dist", "ready")); err != nil || string(got) != "old\n" {
+		t.Fatalf("restored app output = %q, error = %v; want old producer output", got, err)
+	}
+	if len(consumer.Results) != 4 {
+		t.Fatalf("targeted test scheduled %d tasks; want three build prerequisites plus the selected app test", len(consumer.Results))
+	}
+
+	// Changing an upstream build input must change the produced dist and prevent stale dependent hits.
+	writeEngineFile(t, filepath.Join(coreDir, "src", "input.txt"), "new\n")
+	removeBuildOutputs()
+	assertBuildCache(run([]string{"test"}), false)
+	if got, err := os.ReadFile(filepath.Join(appDir, "dist", "ready")); err != nil || string(got) != "new\n" {
+		t.Fatalf("app output after upstream change = %q, error = %v; want propagated new output", got, err)
+	}
+}
+
 func TestRunE2EStopsAfterFailure(t *testing.T) {
 	root := t.TempDir()
 	writeWorkspaceRoot(t, root, []string{"packages/*"})
