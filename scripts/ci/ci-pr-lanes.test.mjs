@@ -326,6 +326,9 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   assert.equal(reportSteps.find((step) => step.uses?.startsWith('actions/download-artifact@')
     && step.with?.name === 'master-smoke-${{ github.run_id }}').with.path,
   '.journey/nightly-results/master-smoke-evidence');
+  const smokeEvidence = reportSteps.find((step) => step.id === 'master-smoke-evidence');
+  assert.equal(smokeEvidence['continue-on-error'], true, 'missing smoke evidence must be recorded without skipping the report');
+  assert.match(collect.run, /smoke job passed but its evidence artifact is unavailable/);
   assert.equal(reportSteps.find((step) => step.name === 'Fail when required capability checks failed').env.MASTER_CI_RESULT,
     '${{ needs.master-ci.result }}');
   assert.equal(nightly.on.push, undefined);
