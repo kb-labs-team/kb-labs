@@ -154,7 +154,7 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
-    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
+    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
 });
 
@@ -312,8 +312,15 @@ test('PR heavy suites are opt-in and nightly E2E retains uncovered affected suit
 // case: S-262.25
 test('PR affected E2E stays available behind full-ci opt-in', () => {
   const plan = ciPr.jobs['e2e-test-plan'];
-  assert.ok(plan.outputs?.generic && plan.outputs?.has_auth && plan.outputs?.has_oauth && plan.outputs?.has_launcher && plan.outputs?.release_preflight_required,
+  assert.ok(plan.outputs?.generic && plan.outputs?.has_auth && plan.outputs?.has_oauth && plan.outputs?.has_launcher && plan.outputs?.launcher_contracts_required && plan.outputs?.release_preflight_required,
     'the validated plan exposes its selected E2E scope');
+  const launcherContracts = ciPr.jobs['launcher-v2-contracts'];
+  assert.equal(launcherContracts.if, "needs.e2e-test-plan.outputs.launcher_contracts_required == 'true'");
+  const matrixSelector = plan.steps.find(step => step.name === 'Create same-run E2E selection');
+  assert.match(matrixSelector.run, /selectLauncherContracts\(plan\)/);
+  assert.match(matrixSelector.run, /launcher_contracts_required=/);
+  assert.equal(ciPr.jobs['affected-gate'].steps.find(step => step.name === 'Verify tested SHA and summarize affected scope').env.SELECTED_LAUNCHER_CONTRACTS,
+    '${{ needs.e2e-test-plan.outputs.launcher_contracts_required }}');
   for (const id of ['affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth']) {
     const job = ciPr.jobs[id];
     assert.ok(job, `${id} must be part of the PR run`);
@@ -340,24 +347,26 @@ test('PR affected selector rejects malformed plans and retains auth, OAuth and l
   try {
     mkdirSync(join(dir, '.ci'));
     symlinkSync(join(root, 'e2e'), join(dir, 'e2e'));
+    symlinkSync(join(root, 'scripts'), join(dir, 'scripts'));
     const output = join(dir, 'output');
     const script = ciPr.jobs['e2e-test-plan'].steps.find((step) => step.name === 'Create same-run E2E selection').run;
     const run = (selected, changes = []) => {
-      writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes }));
+      writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes, warnings: [] }));
       writeFileSync(output, '');
       return spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, GITHUB_OUTPUT: output }, encoding: 'utf8' });
     };
     assert.equal(run([]).status, 0);
-    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nlauncher_changed=false\nrelease_preflight_required=false/);
+    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nlauncher_changed=false\nlauncher_contracts_required=false\nrelease_preflight_required=false/);
     assert.equal(run([{ runner: 'docker', suites: ['e2e-auth', 'e2e-oauth'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /has_auth=true\nhas_oauth=true/);
     assert.equal(run([{ runner: 'launcher', suites: ['e2e-kb-create'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /has_launcher=true/);
     assert.equal(run([], [{ paths: ['tools/kb-dev/moved.go', 'elsewhere/moved.go'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /launcher_changed=true/);
+    assert.match(readFileSync(output, 'utf8'), /launcher_contracts_required=true/);
     const launcherGate = ciPr.jobs['launcher-e2e'].steps.find((step) => step.name === 'Apply E2E zone gate');
     const runLauncherGate = (selected, launcherChanged) => {
-      writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes: [] }));
+      writeFileSync(join(dir, '.ci/e2e-test-plan.json'), JSON.stringify({ selected, changes: [], warnings: [] }));
       writeFileSync(output, '');
       return spawnSync('bash', ['-e', '-c', launcherGate.run], {
         cwd: dir,
@@ -633,7 +642,7 @@ test('affected unit and CLI shards run only for full execution and preserve exac
   assert.match(nightly.jobs['full-workspace'].steps.find((step) => step.name === 'Run workspace unit tests').run, /run test --no-cache/,
     'nightly retains the full workspace test task');
   const launcherContracts = ciPr.jobs['launcher-v2-contracts'];
-  assert.equal(launcherContracts.if, "needs.e2e-test-plan.outputs.launcher_changed == 'true' || needs.e2e-test-plan.outputs.has_launcher == 'true'");
+  assert.equal(launcherContracts.needs, 'e2e-test-plan');
   assert.equal(launcherContracts.strategy.matrix.include.length, 5,
     'the fast V2 contract shards remain in the PR gate when launcher sources change');
 });
