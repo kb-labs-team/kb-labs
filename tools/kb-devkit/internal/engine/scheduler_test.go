@@ -377,6 +377,54 @@ func TestExpandBuildDependencyClosureAddsUpstreamPackages(t *testing.T) {
 	}
 }
 
+func TestTargetedTestsOrderEveryUpstreamBuildBeforeManifestLoading(t *testing.T) {
+	root := t.TempDir()
+	makePackage := func(rel, name, category, dependencies string) workspace.Package {
+		dir := filepath.Join(root, rel)
+		writePkgJSON(t, dir, `{"name":"`+name+`","scripts":{"build":"true","test":"true"},"dependencies":`+dependencies+`}`)
+		return workspace.Package{Name: name, Dir: dir, Category: category}
+	}
+	ipc := makePackage("core/ipc", "@fixture/ipc", "ts-lib", `{}`)
+	runtime := makePackage("core/runtime", "@fixture/runtime", "ts-lib", `{"@fixture/ipc":"workspace:*"}`)
+	sdk := makePackage("sdk", "@fixture/sdk", "ts-lib", `{"@fixture/runtime":"workspace:*"}`)
+	agents := makePackage("plugins/agents", "@fixture/agents", "plugin-entry", `{"@fixture/sdk":"workspace:*"}`)
+	all := []workspace.Package{ipc, runtime, sdk, agents}
+	ws := &workspace.Workspace{Root: root, Packages: all}
+	cfg := &config.DevkitConfig{Tasks: map[string]config.TaskConfig{
+		"build": {{Categories: []string{"ts-lib", "plugin-entry"}, Command: "pnpm run build", Deps: []string{"^build"}}},
+		"test":  {{Categories: []string{"ts-lib", "plugin-entry"}, Command: "pnpm run test", Deps: []string{"build"}}},
+	}}
+	selected := []workspace.Package{ipc, agents}
+	nodes, err := buildDAGSeeded(selected, []string{"test"}, cfg, ws, nil)
+	if err != nil {
+		t.Fatalf("build targeted test DAG: %v", err)
+	}
+	for _, key := range []nodeKey{{pkg: "@fixture/runtime", task: "build"}, {pkg: "@fixture/sdk", task: "build"}} {
+		if _, ok := nodes[key]; !ok {
+			t.Errorf("targeted test DAG omitted transitive build node %s:%s", key.pkg, key.task)
+		}
+	}
+	for from, to := range map[nodeKey]nodeKey{
+		{pkg: "@fixture/agents", task: "build"}:  {pkg: "@fixture/sdk", task: "build"},
+		{pkg: "@fixture/sdk", task: "build"}:     {pkg: "@fixture/runtime", task: "build"},
+		{pkg: "@fixture/runtime", task: "build"}: {pkg: "@fixture/ipc", task: "build"},
+	} {
+		found := false
+		for _, dep := range nodes[from].deps {
+			if dep.to == to {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s:%s does not wait for workspace dependency %s:%s", from.pkg, from.task, to.pkg, to.task)
+		}
+	}
+	if _, ok := nodes[nodeKey{pkg: "@fixture/runtime", task: "test"}]; ok {
+		t.Fatal("targeted test DAG ran tests for an upstream dependency package")
+	}
+}
+
 // case: S-262.28
 func TestSharedBuildClosureFeedsTypeCheckPackageWithoutBuildTask(t *testing.T) {
 	root := t.TempDir()
