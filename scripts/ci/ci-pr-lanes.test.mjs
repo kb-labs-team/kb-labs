@@ -175,6 +175,44 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
 });
 
+// case: S-325.1
+test('docs-only draft route skips only workspace setup and optional warm build', () => {
+  const preflight = ciPr.jobs.preflight;
+  assert.equal(preflight.outputs.docs_only, '${{ steps.draft-route.outputs.docs_only }}');
+  const checkout = preflight.steps.find(step => step.uses?.startsWith('actions/checkout@'));
+  assert.equal(checkout.with['fetch-depth'], 0, 'the classifier needs the tested merge parents and base tree');
+  const route = preflight.steps.find(step => step.id === 'draft-route');
+  assert.match(route.run, /scripts\/ci\/draft-pr-route\.mjs/);
+  assert.match(route.env.FORCE_CODE_CI, /full-ci/);
+  assert.match(route.env.FORCE_CODE_CI, /candidate/);
+  assert.equal(route.env.PR_HEAD_SHA, '${{ github.event.pull_request.head.sha }}');
+
+  const routeTest = preflight.steps.find(step => step.name === 'Test draft route before workspace setup');
+  const pnpmSetup = preflight.steps.find(step => step.uses?.startsWith('pnpm/action-setup@'));
+  const nodeSetup = preflight.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
+  const install = preflight.steps.find(step => step.run === 'pnpm install --frozen-lockfile');
+  const depsLint = preflight.steps.find(step => step.name === 'Check Single Version Policy (versions + format)');
+  const regression = preflight.steps.find(step => step.name === 'Run CI workflow and affected-selection regression tests');
+  assert.ok(routeTest);
+  assert.ok(preflight.steps.indexOf(routeTest) < preflight.steps.indexOf(pnpmSetup));
+  for (const step of [pnpmSetup, nodeSetup, install, depsLint, regression]) {
+    assert.equal(step.if, "steps.draft-route.outputs.docs_only != 'true'", `${step.name ?? step.uses} skips only for the verified docs route`);
+  }
+
+  const warm = ciPr.jobs['warm-build'];
+  assert.ok([].concat(warm.needs).includes('preflight'));
+  assert.match(warm.if, /needs\.preflight\.outputs\.docs_only != 'true'/);
+  assert.ok(!ciPr.jobs['affected-gate'].needs.includes('warm-build'), 'the warm build stays outside the required gate');
+  assert.ok(!ciPr.jobs['ci-evidence'].needs.includes('warm-build'), 'the warm build stays outside required evidence');
+
+  for (const job of ['preflight', 'build-tools', 'e2e-test-plan', 'affected-check-zone-plan', 'affected-lint', 'affected-gate', 'ci-evidence']) {
+    assert.ok(ciPr.jobs[job], `${job} remains present for docs-only changes`);
+  }
+  assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'));
+  assert.ok(ciPr.jobs['ci-evidence'].needs.includes('affected-gate'));
+  assert.ok(ciPr.on.merge_group, 'merge-group runs remain configured');
+});
+
 test('optional advisory lanes split exact type-check scope across existing shard consumers', () => {
   const plan = ciPr.jobs['advisory-test-plan'];
   const lanePlan = plan.steps.find(step => step.name === 'Plan exact advisory lanes');
