@@ -116,6 +116,19 @@ describe('QA case catalog diagnostics', () => {
 });
 
 describe('QA case claim scanning', () => {
+  // case: S-331.1
+  it('ignores isolated Git worktrees instead of treating them as project sources', () => {
+    const directory = fixture();
+    const isolatedSource = join(directory, '.worktrees', 'wt-task', 'src');
+    mkdirSync(isolatedSource, { recursive: true });
+    writeFileSync(join(isolatedSource, 'unrelated.ts'), '// case: S-999.1\nexport const helper = true;\n');
+
+    const scanned = scanQACaseClaims(directory, []);
+
+    expect(scanned.claims).toEqual([]);
+    expect(scanned.diagnostics).toEqual([]);
+  });
+
   // case: S-328.1, S-328.2, S-328.3, S-328.4
   it('scans JavaScript Playwright tags and grouped comma-separated unit claims', () => {
     const directory = fixture();
