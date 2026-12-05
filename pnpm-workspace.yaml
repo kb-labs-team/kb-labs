@@ -43,8 +43,8 @@ overrides:
   zod: ^4.6.7
   '@fastify/reply-from': '>=12.6.2'
   '@fastify/static': '^10.1.9'
-  # Request body replacement via async validation result collision (fixed in 5.12.2).
-  fastify: '>=5.12.2'
+  # Request body replacement via async validation result collision (fixed in 5.12.2), plus security fix in 5.12.8.
+  fastify: '>=5.12.8'
   follow-redirects: '1.16.2'
   # GHSA-gqvv-2mrq-wpjv, GHSA-g6gw-c38x-mqfc, GHSA-crvj-82cr-hjcx (MCP SDK transitives).
   hono: '4.13.16'
@@ -99,7 +99,7 @@ overrides:
   '@vitest/mocker': '4.1.12'
   # Keep each undici consumer on its current major version.
   'undici@>=8.1.0 <8.12.2': '8.12.2'
-  'undici@^7.0.0': '7.30.1'
+  'undici@^7.0.0': '7.30.2'
   'undici@^6.23.0': '6.29.1'
   'undici@<6.29.1': '6.29.1'
   '@qdrant/js-client-rest>undici': '6.29.1'
