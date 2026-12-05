@@ -49,7 +49,7 @@ test('master unit tests use the shipped lane while lint and type-check stay work
   assert.equal(corepack.if, "matrix.task == 'test' || matrix.task == 'test:cli'");
   assert.equal(corepack.run, 'corepack pnpm --version');
   assert.ok(steps.indexOf(corepack) < steps.indexOf(shipped));
-  assert.equal(shipped.if, "matrix.task == 'test' || matrix.task == 'test:cli'");
+  assert.equal(shipped.if, "github.event_name == 'workflow_dispatch' && (matrix.task == 'test' || matrix.task == 'test:cli')");
   assert.match(shipped.run, /kb-devkit run \$\{\{ matrix\.task \}\} --lane shipped --no-cache/);
   assert.equal(broad.if, "matrix.task == 'lint' || matrix.task == 'type-check'");
   assert.match(broad.run, /kb-devkit run \$\{\{ matrix\.task \}\} --no-cache/);
@@ -566,7 +566,7 @@ test('checks show their purpose while the E2E sources and tested tasks stay the 
 
   assert.equal(ci.name, 'CI');
   assert.equal(ciPr.name, 'CI (PR)');
-  assert.deepEqual(workflow('e2e-platform.yml').on.workflow_run.workflows, [ci.name, 'Release Binaries']);
+  assert.deepEqual(workflow('e2e-platform.yml').on.workflow_run.workflows, ['Release Binaries']);
   assert.equal(workflow('e2e-affected.yml').on.workflow_run, undefined,
     'affected E2E is on-demand and does not repeat the PR gate asynchronously');
 });
