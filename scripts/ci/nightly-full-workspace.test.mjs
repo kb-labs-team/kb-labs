@@ -46,4 +46,7 @@ test('nightly report includes full master CI and both journey outcomes', () => {
   const verdict = nightly.jobs.report.steps.find((step) => step.name === 'Fail when required capability checks failed');
   assert.match(verdict.run, /MASTER_CI_RESULT/);
   assert.match(verdict.run, /PLATFORM_RESULT/);
+  const previous = nightly.jobs.report.steps.find((step) => step.name === 'Download previous nightly JSON artifact');
+  assert.match(previous.run, /--branch master/,
+    'verification-branch runs must compare only with the production master baseline');
 });
