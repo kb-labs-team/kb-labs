@@ -357,30 +357,29 @@ async function shellHandler(
       detached: true,
     });
 
+    const pid = proc.pid;
+    let processIdentity: Awaited<ReturnType<typeof captureProcessIdentity>> | undefined;
     if (ctx.onProcessStarted) {
-      const pid = proc.pid;
       if (pid === undefined) {
         throw new Error('Shell process started without an OS process id');
       }
-      try {
-        // Do not yield between spawn and reading /proc on Linux. Node/libuv can
-        // reap child PIDs from the event loop, so synchronous capture preserves
-        // the original identity even when the command exits immediately.
-        const processIdentity = process.platform === 'linux'
-          ? captureProcessIdentitySync(pid)
-          : await captureProcessIdentity(pid);
-        await ctx.onProcessStarted(processIdentity);
-      } catch (error) {
+      if (process.platform === 'linux') {
         try {
-          process.kill(process.platform === 'darwin' || process.platform === 'linux' ? -pid : pid, 'SIGKILL');
-        } catch (killError) {
-          if (!(killError instanceof Error) || !('code' in killError) || killError.code !== 'ESRCH') {
-            throw killError;
+          // Do not yield between spawn and reading /proc on Linux. Node/libuv can
+          // reap child PIDs from the event loop, so synchronous capture preserves
+          // the original identity even when the command exits immediately.
+          processIdentity = captureProcessIdentitySync(pid);
+        } catch (error) {
+          try {
+            process.kill(-pid, 'SIGKILL');
+          } catch (killError) {
+            if (!(killError instanceof Error) || !('code' in killError) || killError.code !== 'ESRCH') {
+              throw killError;
+            }
           }
+          await proc;
+          throw error;
         }
-        // Keep ownership until the spawned shell and its children have exited.
-        await proc;
-        throw error;
       }
     }
 
@@ -439,26 +438,26 @@ async function shellHandler(
       for (const line of lines) {emitLine('stderr', line);}
     });
 
-    if (ctx.onProcessStarted) {
-      if (pid === undefined) {
-        throw new Error('Shell process started without an OS process id');
-      }
-      if (process.platform !== 'linux') {
-        processIdentity = await captureProcessIdentity(pid);
-      }
-      if (processIdentity) {
-        try {
-          await ctx.onProcessStarted(processIdentity);
-        } catch (error) {
-          try {
-            process.kill(process.platform === 'darwin' || process.platform === 'linux' ? -pid : pid, 'SIGKILL');
-          } catch (killError) {
-            if (!(killError instanceof Error) || !('code' in killError) || killError.code !== 'ESRCH') {
-              throw killError;
-            }
-          }
-          throw error;
+    if (ctx.onProcessStarted && pid !== undefined) {
+      try {
+        // On non-Linux platforms capture can yield while the process is running;
+        // attach the output listeners first so short commands remain observable.
+        const identity = processIdentity ?? await captureProcessIdentity(pid);
+        if (!identity) {
+          throw new Error('Failed to capture shell process identity');
         }
+        await ctx.onProcessStarted(identity);
+      } catch (error) {
+        try {
+          process.kill(process.platform === 'darwin' || process.platform === 'linux' ? -pid : pid, 'SIGKILL');
+        } catch (killError) {
+          if (!(killError instanceof Error) || !('code' in killError) || killError.code !== 'ESRCH') {
+            throw killError;
+          }
+        }
+        // Keep ownership until the spawned shell and its children have exited.
+        await proc;
+        throw error;
       }
     }
 

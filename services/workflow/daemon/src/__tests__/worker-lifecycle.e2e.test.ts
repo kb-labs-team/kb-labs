@@ -198,6 +198,7 @@ describe('workflow worker lifecycle', () => {
 
     let queueDrained = false;
     const engine = {
+      async trackLocalShellExecution() { return { signal: new AbortController().signal, finish() {} }; },
       async nextJob() {
         if (queueDrained) {return null;}
         queueDrained = true;
@@ -347,6 +348,7 @@ describe('workflow worker lifecycle', () => {
     let queueDrained = false;
     const stateStore = { updateStep: vi.fn(async () => null) } satisfies Partial<StateStore>;
     const engine = {
+      async trackLocalShellExecution() { return { signal: new AbortController().signal, finish() {} }; },
       async nextJob() {
         if (queueDrained) {return null;}
         queueDrained = true;
