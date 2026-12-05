@@ -365,11 +365,20 @@ describe('Marketplace API error boundary', () => {
   // case: S-220.1
   it('returns a typed freshness refusal without exposing pnpm output', async () => {
     const { logger, errors } = makeContextLogger();
+    logger.registerSensitiveValues(['registry-password', 'freshness-token']);
     const packageManagerError = new PackageInstallError(
       'RELEASE_TOO_FRESH',
       '@kb-labs/test-adapter@1.0.0',
-      'ERR_PNPM_NO_MATURE_MATCHING_VERSION: package is inside minimumReleaseAge',
+      'ERR_PNPM_NO_MATURE_MATCHING_VERSION: package is inside minimumReleaseAge; token=freshness-token',
     );
+    Object.assign(packageManagerError, {
+      packageManagerDiagnostics: [{
+        operation: 'pnpm.add',
+        stream: 'stderr',
+        exitCode: 1,
+        output: 'ERR_PNPM_NO_MATURE_MATCHING_VERSION: package is inside minimumReleaseAge; registry-password; ERR_PNPM_FAKE_CANARY_123',
+      }],
+    });
     const service = makeMarketplaceService({
       platformRoot: tmpdir(),
       logger,
@@ -396,9 +405,23 @@ describe('Marketplace API error boundary', () => {
       },
     });
     expect(response.body).not.toContain('ERR_PNPM_NO_MATURE_MATCHING_VERSION');
+    expect(response.body).not.toContain('freshness-token');
+    expect(response.body).not.toContain('registry-password');
     expect(errors).toHaveLength(1);
-    expect(errors[0]?.error?.message).toContain('ERR_PNPM_NO_MATURE_MATCHING_VERSION');
-    expect(errors[0]?.fields).toMatchObject({ requestId: correlationId, errorCode: 'KB_MARKETPLACE_PACKAGE_TOO_FRESH' });
+    expect(errors[0]?.error?.message).toBe('Marketplace package-manager operation failed.');
+    expect(errors[0]?.fields).toMatchObject({
+      requestId: correlationId,
+      errorCode: 'KB_MARKETPLACE_PACKAGE_TOO_FRESH',
+      packageManagerDiagnostics: [{
+        operation: 'pnpm.add',
+        stream: 'stderr',
+        exitCode: 1,
+        output: 'ERR_PNPM_NO_MATURE_MATCHING_VERSION',
+      }],
+    });
+    expect(JSON.stringify(errors[0])).not.toContain('registry-password');
+    expect(JSON.stringify(errors[0])).not.toContain('freshness-token');
+    expect(JSON.stringify(errors[0])).not.toContain('ERR_PNPM_FAKE_CANARY_123');
   });
 
   // case: S-220.4
