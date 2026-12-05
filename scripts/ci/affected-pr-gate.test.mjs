@@ -14,6 +14,7 @@ const baseInput = () => ({
   selectedAuth: false,
   selectedOauth: false,
   selectedLauncher: false,
+  selectedLauncherContracts: false,
   launcherChanged: false,
   releasePreflightRequired: false,
   results: {
@@ -89,10 +90,12 @@ test('PR affected gate requires launcher contracts and Journey when selector or 
   selected.results.checks = 'success';
   selected.results.tests = 'success';
   selected.selectedLauncher = true;
-  selected.results.launcherContracts = 'success';
   assert.throws(() => evaluateAffectedPrGate(selected), /launcher E2E is skipped/);
   selected.results.launcherE2e = 'success';
   assert.doesNotThrow(() => evaluateAffectedPrGate(selected));
+
+  selected.selectedLauncherContracts = true;
+  selected.results.launcherContracts = 'success';
 
   const changed = baseInput();
   changed.fullCi = true;
@@ -147,6 +150,24 @@ test('ordinary PR gate defers selected E2E and release work while retaining laun
 
   selected.results.e2eDocker = 'failure';
   assert.throws(() => evaluateAffectedPrGate(selected), /Docker E2E is failure/);
+});
+
+// case: S-262.21
+test('PR gate separates launcher E2E selection from the Go contract matrix and fails closed on a missing selector', () => {
+  const unrelatedGlobalLauncherE2E = baseInput();
+  unrelatedGlobalLauncherE2E.selectedLauncher = true;
+  assert.doesNotThrow(() => evaluateAffectedPrGate(unrelatedGlobalLauncherE2E),
+    'global E2E selection alone does not require the Go contract matrix');
+
+  const selectedContracts = baseInput();
+  selectedContracts.selectedLauncherContracts = true;
+  assert.throws(() => evaluateAffectedPrGate(selectedContracts), /launcher contracts is skipped/);
+  selectedContracts.results.launcherContracts = 'success';
+  assert.doesNotThrow(() => evaluateAffectedPrGate(selectedContracts));
+
+  const missingSelector = baseInput();
+  delete missingSelector.selectedLauncherContracts;
+  assert.throws(() => evaluateAffectedPrGate(missingSelector), /selectedLauncherContracts is missing/);
 });
 
 test('affected lint is required in both fast PR and full merge-group gates, and scope is explicit', () => {

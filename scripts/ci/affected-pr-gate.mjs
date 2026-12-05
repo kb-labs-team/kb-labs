@@ -47,7 +47,7 @@ export function evaluateAffectedPrGate(input) {
     throw new Error('selected Docker suite output is missing or malformed');
   }
   if (typeof input.fullCi !== 'boolean') throw new Error('fullCi is missing or malformed');
-  for (const name of ['selectedAuth', 'selectedOauth', 'selectedLauncher', 'launcherChanged', 'releasePreflightRequired']) {
+  for (const name of ['selectedAuth', 'selectedOauth', 'selectedLauncher', 'selectedLauncherContracts', 'launcherChanged', 'releasePreflightRequired']) {
     if (typeof input[name] !== 'boolean') throw new Error(`selector output ${name} is missing or malformed`);
   }
 
@@ -70,9 +70,9 @@ export function evaluateAffectedPrGate(input) {
     ]) requireSelectedResult(label, result, false);
   }
 
-  const launcherSelected = input.launcherChanged || input.selectedLauncher;
-  requireSelectedResult('launcher contracts', results.launcherContracts, launcherSelected);
-  if (input.fullCi) requireSelectedResult('launcher E2E', results.launcherE2e, launcherSelected);
+  const launcherContractsSelected = input.launcherChanged || input.selectedLauncherContracts;
+  requireSelectedResult('launcher contracts', results.launcherContracts, launcherContractsSelected);
+  if (input.fullCi) requireSelectedResult('launcher E2E', results.launcherE2e, input.launcherChanged || input.selectedLauncher);
 
   const scope = input.fullExecution
     ? `Full affected checks (build, complete lint, type-check, unit/CLI, and CLI build/QA validation)${input.fullCi ? ', plus selected E2E/release checks' : '; selected E2E/release checks remain deferred'}`
@@ -114,6 +114,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       selectedAuth: flag('SELECTED_AUTH'),
       selectedOauth: flag('SELECTED_OAUTH'),
       selectedLauncher: flag('SELECTED_LAUNCHER'),
+      selectedLauncherContracts: flag('SELECTED_LAUNCHER_CONTRACTS'),
       launcherChanged: flag('LAUNCHER_CHANGED'),
       releasePreflightRequired: flag('RELEASE_PREFLIGHT_REQUIRED'),
       results: {

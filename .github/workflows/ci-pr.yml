@@ -43,7 +43,7 @@ jobs:
       - name: Check Single Version Policy (versions + format)
         run: pnpm deps:lint
       - name: Run CI workflow and affected-selection regression tests
-        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs
+        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs
 
   # Run release preflight only when changed inputs can affect packaging.
   affected-release-preflight:
@@ -84,6 +84,7 @@ jobs:
       has_auth: ${{ steps.matrix.outputs.has_auth }}
       has_oauth: ${{ steps.matrix.outputs.has_oauth }}
       has_launcher: ${{ steps.matrix.outputs.has_launcher }}
+      launcher_contracts_required: ${{ steps.matrix.outputs.launcher_contracts_required }}
       release_preflight_required: ${{ steps.matrix.outputs.release_preflight_required }}
     permissions:
       contents: read
@@ -110,6 +111,7 @@ jobs:
         run: |
           node <<'NODE'
           const fs = require('fs');
+          const { selectLauncherContracts } = require('./scripts/ci/launcher-contract-selector.cjs');
           const plan = JSON.parse(fs.readFileSync('.ci/e2e-test-plan.json', 'utf8'));
           if (!plan || !Array.isArray(plan.selected) || !Array.isArray(plan.changes)) throw new Error('Invalid E2E plan');
           const known = new Set();
@@ -123,6 +125,7 @@ jobs:
           let launcher = false;
           let launcherChanged = false;
           let releasePreflight = false;
+          const launcherContractsRequired = selectLauncherContracts(plan);
           const releaseSensitive = [
             /(^|\/)package\.json$/,
             /^pnpm-lock\.yaml$/,
@@ -154,7 +157,7 @@ jobs:
               if (zone.runner === 'docker' && !['e2e-auth', 'e2e-oauth'].includes(suite)) generic.add(suite.slice(4));
             }
           }
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `generic=${JSON.stringify([...generic])}\nhas_auth=${auth}\nhas_oauth=${oauth}\nhas_launcher=${launcher}\nlauncher_changed=${launcherChanged}\nrelease_preflight_required=${releasePreflight}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `generic=${JSON.stringify([...generic])}\nhas_auth=${auth}\nhas_oauth=${oauth}\nhas_launcher=${launcher}\nlauncher_changed=${launcherChanged}\nlauncher_contracts_required=${launcherContractsRequired}\nrelease_preflight_required=${releasePreflight}\n`);
           NODE
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -528,7 +531,7 @@ jobs:
     name: Tests / kb-create contracts / ${{ matrix.shard }}
     runs-on: ubuntu-latest
     needs: e2e-test-plan
-    if: needs.e2e-test-plan.outputs.launcher_changed == 'true' || needs.e2e-test-plan.outputs.has_launcher == 'true'
+    if: needs.e2e-test-plan.outputs.launcher_contracts_required == 'true'
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -1405,6 +1408,7 @@ jobs:
           SELECTED_OAUTH: ${{ needs.e2e-test-plan.outputs.has_oauth }}
           SELECTED_LAUNCHER: ${{ needs.e2e-test-plan.outputs.has_launcher }}
           LAUNCHER_CHANGED: ${{ needs.e2e-test-plan.outputs.launcher_changed }}
+          SELECTED_LAUNCHER_CONTRACTS: ${{ needs.e2e-test-plan.outputs.launcher_contracts_required }}
           RELEASE_PREFLIGHT_REQUIRED: ${{ needs.e2e-test-plan.outputs.release_preflight_required }}
         run: |
           set -euo pipefail
