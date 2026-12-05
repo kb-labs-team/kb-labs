@@ -180,7 +180,8 @@ describe('NpmPackageSource', () => {
     expect(causeMessages).not.toContain('registry-password');
     expect(causeMessages).not.toContain('query-secret');
     expect(causeMessages).not.toContain('environment-token');
-    expect((failure as Error).message).toContain('could not restore package-manager state');
+    expect((failure as Error).message).toContain('RELEASE_TOO_FRESH');
+    expect((failure as Error).message).toContain('PNPM_OFFLINE_RECONCILE_FAILED');
     expect((failure as Error).message).not.toContain(root);
     expect(await fs.readFile(packageFile)).toEqual(originalPackage);
   });
