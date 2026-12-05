@@ -328,7 +328,9 @@ class InstallerCaseStepsTest(unittest.TestCase):
         package = "@kb-labs/cli-commands"
         version = "2.120.1"
         with tempfile.TemporaryDirectory(prefix="journey-provenance-package-") as temporary:
-            packages = Path(temporary)
+            workspace = Path(temporary)
+            packages = workspace / "e2e" / "packages"
+            packages.mkdir(parents=True)
             tarball = packages / "kb-labs-cli-commands-2.120.1.tgz"
             manifest = json.dumps({"name": package, "version": version}).encode()
             with tarfile.open(tarball, "w:gz") as archive:
@@ -338,14 +340,14 @@ class InstallerCaseStepsTest(unittest.TestCase):
             integrity = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode()
 
             source_tarballs = {}
-            resolved = installer_case_steps._candidate_provenance_source_tarball(
-                {"package": package, "version": version, "integrity": integrity},
-                source_tarballs, packages)
+            with patch.dict(os.environ, {"KB_JOURNEY_WORKSPACE_ROOT": str(workspace)}):
+                resolved = installer_case_steps._candidate_provenance_source_tarball(
+                    {"package": package, "version": version, "integrity": integrity}, source_tarballs)
             self.assertEqual(resolved, tarball)
             self.assertEqual(source_tarballs[(package, version)], tarball)
-            self.assertEqual(installer_case_steps._candidate_provenance_source_tarball(
-                {"package": package, "version": version, "integrity": integrity},
-                source_tarballs, packages), tarball)
+            with patch.dict(os.environ, {"KB_JOURNEY_WORKSPACE_ROOT": str(workspace)}):
+                self.assertEqual(installer_case_steps._candidate_provenance_source_tarball(
+                    {"package": package, "version": version, "integrity": integrity}, source_tarballs), tarball)
             with self.assertRaisesRegex(RuntimeError, "integrity disagrees"):
                 installer_case_steps._workspace_provenance_tarball(
                     packages, package, version, "sha512-wrong")

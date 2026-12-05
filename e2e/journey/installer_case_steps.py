@@ -55,7 +55,7 @@ from invocations import (
 from journey_resources import (installer_case_fixture_root, installer_scenario_resources,
                                active_platform_root,
                                register_preserved_fixture_root,
-                               snapshot_tree, workspace_resource)
+                               resource_root, snapshot_tree, workspace_resource)
 from service_port_assertions import (assert_managed_root_offset, assert_root_offset, service_ports,
                                      service_transport_ports, service_transport_urls)
 from service_steps import Journey
@@ -143,14 +143,18 @@ def _workspace_provenance_tarball(packages_directory: Path, package: str,
     return tarball
 
 
-def _candidate_provenance_source_tarball(item: dict, source_tarballs: dict[tuple[str, str], Path],
-                                         packages_directory: Path) -> Path:
+def _workspace_provenance_packages_directory() -> Path:
+    workspace_root = Path(journey_value("KB_JOURNEY_WORKSPACE_ROOT", str(resource_root())))
+    return workspace_root / "e2e" / "packages"
+
+
+def _candidate_provenance_source_tarball(item: dict, source_tarballs: dict[tuple[str, str], Path]) -> Path:
     """Resolve a provenance tarball from index records or packed workspace packages."""
     key = item["package"], item["version"]
     source_tarball = source_tarballs.get(key)
     if source_tarball is None:
         source_tarball = _workspace_provenance_tarball(
-            packages_directory, key[0], key[1], item.get("integrity", ""))
+            _workspace_provenance_packages_directory(), key[0], key[1], item.get("integrity", ""))
         source_tarballs[key] = source_tarball
     return source_tarball
 
@@ -347,8 +351,7 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
         package_set.mkdir()
     for position, item in enumerate(index.get("provenance", [])):
         key = item["package"], item["version"]
-        source_tarball = _candidate_provenance_source_tarball(
-            item, source_tarballs, workspace_resource("e2e", "packages"))
+        source_tarball = _candidate_provenance_source_tarball(item, source_tarballs)
         filename = f"candidate-{position}.tgz"
         copy = original_set / filename
         shutil.copyfile(source_tarball, copy)
