@@ -21,7 +21,8 @@ test('master smoke runs from nightly and on demand without replacing master CI',
   assert.equal(smoke.concurrency['cancel-in-progress'], false);
   assert.match(smoke.concurrency.group, /github\.run_id/);
   assert.equal(smoke.jobs.smoke.name, 'Integration smoke');
-  assert.equal(smoke.jobs.smoke.if, "github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master'");
+  assert.equal(smoke.jobs.smoke.if,
+    "github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master' || inputs.checkout-ref != ''");
   assert.equal(smoke.jobs.smoke.permissions.contents, 'read');
   assert.equal(smoke.jobs.smoke.steps.find((step) => step.uses?.startsWith('actions/checkout@')).with.ref,
     '${{ inputs.checkout-ref || github.sha }}');

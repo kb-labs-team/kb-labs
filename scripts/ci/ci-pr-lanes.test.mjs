@@ -319,8 +319,18 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   assert.deepEqual(launcherJob.strategy.matrix.shard, ['core-a', 'core-b', 'journeys', 'lifecycle']);
   assert.equal(launcherJob.env.KB_CREATE_OFFLINE, '1');
   assert.equal(launcherJob.steps.find((step) => step.uses?.startsWith('actions/checkout@')).with.ref, '${{ inputs.checkout-ref }}');
+  assert.equal(launcherJob.steps.find((step) => step.uses?.startsWith('actions/download-artifact@')
+    && step.with?.name === 'go-tools').with.path, 'tools-bin/');
+  assert.ok(launcherJob.steps.some((step) => step.uses?.startsWith('actions/download-artifact@')
+    && step.with?.name === 'dist'), 'launcher shards consume the already-built workspace artifact');
+  assert.ok(!launcherJob.steps.some((step) => /kb-devkit run build/.test(step.run ?? '')),
+    'launcher shards must not rebuild the workspace');
   assert.equal(launcherJob.steps.find((step) => step.name === 'Run kb-create e2e via devkit').env.NPM_CONFIG_REGISTRY,
     'http://localhost:4873');
+  assert.equal(launcherJob.steps.find((step) => step.name === 'Run kb-create e2e via devkit').env.KB_REGISTRY_URL,
+    'http://localhost:4873');
+  assert.equal(launcherJob.steps.find((step) => step.name === 'Test curl installer entrypoint').run,
+    'bash tools/kb-create/install_test.sh');
   assert.match(launcherJob.steps.find((step) => step.name === 'Run kb-create e2e via devkit').run,
     /go test -v -race -count=1 -run "\$E2E_RUN" \.\/v2\/e2e\/\.\.\. \.\/v2\/journey\/\.\.\./);
   const shardSelectors = launcherJob.steps.find((step) => step.name === 'Run kb-create e2e via devkit').env.E2E_RUN;
