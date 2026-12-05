@@ -12,7 +12,7 @@ overrides:
   zod: ^4.6.7
   '@fastify/reply-from': '>=12.6.2'
   '@fastify/static': ^10.1.9
-  fastify: '>=5.12.2'
+  fastify: '>=5.12.8'
   follow-redirects: 1.16.2
   hono: 4.13.16
   '@hono/node-server': 2.1.6
@@ -51,7 +51,7 @@ overrides:
   esbuild: ^0.28.1
   '@vitest/mocker': 4.1.12
   undici@>=8.1.0 <8.12.2: 8.12.2
-  undici@^7.0.0: 7.30.1
+  undici@^7.0.0: 7.30.2
   undici@^6.23.0: 6.29.1
   undici@<6.29.1: 6.29.1
   '@qdrant/js-client-rest>undici': 6.29.1
@@ -655,8 +655,8 @@ importers:
   adapters/service-transport-http:
     dependencies:
       undici:
-        specifier: 7.30.1
-        version: 7.30.1
+        specifier: 7.30.2
+        version: 7.30.2
     devDependencies:
       '@kb-labs/devkit':
         specifier: workspace:*
@@ -671,8 +671,8 @@ importers:
         specifier: ^9
         version: 9.39.4(jiti@2.6.1)
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
       rimraf:
         specifier: ^6.0.1
         version: 6.1.4
@@ -1741,8 +1741,8 @@ importers:
         specifier: ^8.5.13
         version: 8.18.1
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
       rimraf:
         specifier: ^6.0.1
         version: 6.1.4
@@ -1796,8 +1796,8 @@ importers:
         specifier: ^24.3.3
         version: 24.12.2
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
       rimraf:
         specifier: ^6.0.1
         version: 6.1.4
@@ -2327,8 +2327,8 @@ importers:
         specifier: ^1.52.0
         version: 1.59.1
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
       typescript:
         specifier: ^5.4.0
         version: 5.9.3
@@ -3723,11 +3723,11 @@ importers:
         specifier: workspace:*
         version: link:../../../shared/http
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
       fastify-type-provider-zod:
         specifier: ^6.1.0
-        version: 6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.5)(openapi-types@12.1.3)(zod@4.6.7)
+        version: 6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.8)(openapi-types@12.1.3)(zod@4.6.7)
       ws:
         specifier: '>=8.23.0'
         version: 8.23.0
@@ -4083,8 +4083,8 @@ importers:
         specifier: ^9
         version: 9.39.4(jiti@2.6.1)
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
       rimraf:
         specifier: ^6.0.1
         version: 6.1.4
@@ -4125,8 +4125,8 @@ importers:
         specifier: workspace:*
         version: link:../../../shared/http
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
     devDependencies:
       '@kb-labs/devkit':
         specifier: workspace:*
@@ -4255,8 +4255,8 @@ importers:
         specifier: workspace:*
         version: link:../../../shared/http
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
     devDependencies:
       '@fastify/swagger':
         specifier: '>=9.5.1'
@@ -4461,8 +4461,8 @@ importers:
         specifier: 1.32.0
         version: 1.32.0(zod@4.6.7)
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
     devDependencies:
       '@kb-labs/devkit':
         specifier: workspace:*
@@ -4625,14 +4625,14 @@ importers:
         specifier: workspace:*
         version: link:../../workflow/constants
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
       fastify-plugin:
         specifier: ^5.0.1
         version: 5.1.0
       fastify-type-provider-zod:
         specifier: ^6.1.0
-        version: 6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.5)(openapi-types@12.1.3)(zod@4.6.7)
+        version: 6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.8)(openapi-types@12.1.3)(zod@4.6.7)
       pino:
         specifier: ^9.0.0
         version: 9.14.0
@@ -4781,11 +4781,11 @@ importers:
         specifier: workspace:*
         version: link:../../../shared/http
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
       fastify-type-provider-zod:
         specifier: ^6.1.0
-        version: 6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.5)(openapi-types@12.1.3)(zod@4.6.7)
+        version: 6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.8)(openapi-types@12.1.3)(zod@4.6.7)
     devDependencies:
       '@kb-labs/devkit':
         specifier: workspace:*
@@ -4988,11 +4988,11 @@ importers:
         specifier: ^3.2.0
         version: 3.2.0(date-fns@3.6.0)
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
       fastify-type-provider-zod:
         specifier: ^6.1.0
-        version: 6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.5)(openapi-types@12.1.3)(zod@4.6.7)
+        version: 6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.8)(openapi-types@12.1.3)(zod@4.6.7)
       node-cron:
         specifier: ^4.2.1
         version: 4.2.1
@@ -5387,7 +5387,7 @@ importers:
         version: link:../../core/plugin-contracts
       fastify-type-provider-zod:
         specifier: ^6.1.0
-        version: 6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.5)(openapi-types@12.1.3)(zod@4.6.7)
+        version: 6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.8)(openapi-types@12.1.3)(zod@4.6.7)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -5405,8 +5405,8 @@ importers:
         specifier: ^24.3.3
         version: 24.12.2
       fastify:
-        specifier: '>=5.12.2'
-        version: 5.12.5
+        specifier: '>=5.12.8'
+        version: 5.12.8
       rimraf:
         specifier: ^6.0.1
         version: 6.1.4
@@ -5913,8 +5913,8 @@ importers:
         specifier: ^1.11.23
         version: 1.11.23
       dompurify:
-        specifier: ^3.4.13
-        version: 3.4.13
+        specifier: ^3.4.17
+        version: 3.5.0
       lucide-react:
         specifier: ^0.474.0
         version: 0.474.0(react@19.2.5)
@@ -6277,10 +6277,10 @@ importers:
     dependencies:
       '@module-federation/enhanced':
         specifier: ^2.3.3
-        version: 2.3.3(@rspack/core@2.1.2(@module-federation/runtime-tools@2.3.3))(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(typescript@5.9.3)(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28))
+        version: 2.3.3(@rspack/core@2.1.2(@module-federation/runtime-tools@2.3.3))(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(typescript@5.9.3)(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33))
       css-loader:
         specifier: ^7.0.0
-        version: 7.1.4(@rspack/core@2.1.2(@module-federation/runtime-tools@2.3.3))(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28))
+        version: 7.1.4(@rspack/core@2.1.2(@module-federation/runtime-tools@2.3.3))(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33))
       react:
         specifier: ^19.0.0
         version: 19.2.5
@@ -6289,7 +6289,7 @@ importers:
         version: 19.2.5(react@19.2.5)
       style-loader:
         specifier: ^4.0.0
-        version: 4.0.0(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28))
+        version: 4.0.0(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33))
     devDependencies:
       '@kb-labs/devkit':
         specifier: workspace:*
@@ -6305,7 +6305,7 @@ importers:
         version: 6.1.4
       tsup:
         specifier: ^8.5.0
-        version: 8.5.1(@swc/core@1.15.33)(jiti@2.6.1)(postcss@8.5.28)(tsx@4.21.0)(typescript@5.9.3)(yaml@2.9.1)
+        version: 8.5.1(@swc/core@1.15.33)(jiti@2.6.1)(postcss@8.5.33)(tsx@4.21.0)(typescript@5.9.3)(yaml@2.9.1)
       typescript:
         specifier: ^5.6.3
         version: 5.9.3
@@ -6349,8 +6349,8 @@ importers:
         specifier: ^2.1.1
         version: 2.1.1
       dompurify:
-        specifier: ^3.4.13
-        version: 3.4.13
+        specifier: ^3.4.17
+        version: 3.5.0
       marked:
         specifier: ^17.0.1
         version: 17.0.6
@@ -10576,11 +10576,6 @@ packages:
     engines: {node: '>=6.0.0'}
     hasBin: true
 
-  baseline-browser-mapping@2.11.26:
-    resolution: {integrity: sha512-GLQdD3y6UF8iVuMJl5fHgE4jdn/ua7n+toKfLgNlg3BqQtOZjpy68T8Tup8/wGWZCDlm7KMg7tPb4MPn7oN0TQ==}
-    engines: {node: '>=6.0.0'}
-    hasBin: true
-
   baseline-browser-mapping@2.11.39:
     resolution: {integrity: sha512-Q9buOYhr2ggrEZpImICecZTJHCCd8yXkRUokFlUEQ8uiD6oP82F4W4jWnhOHZYV+wlvrC51V7Wy0ULyWjil5Wg==}
     engines: {node: '>=6.0.0'}
@@ -10630,11 +10625,6 @@ packages:
 
   browserslist@4.28.7:
     resolution: {integrity: sha512-JxV13hNrFxqjOc8alRbq9dK1MM79NEXYpma2B2J4wAtpWS5zIEIKqWPGCl7N4o7Uc7B7itylh7SuDujATRyyTw==}
-    engines: {node: ^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7}
-    hasBin: true
-
-  browserslist@4.29.3:
-    resolution: {integrity: sha512-1R4kiYKXGViqEN0CnoDrXc1StD9niAwu+j2dukWzrD4bJgsD4lDmEp0CRbc6E/vYJIfTHwPmwyaKtVSudICdPA==}
     engines: {node: ^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7}
     hasBin: true
 
@@ -11292,6 +11282,9 @@ packages:
   dompurify@3.4.13:
     resolution: {integrity: sha512-2vmYIoqjze2d+kakP8S/nS5shfsl587kzwEjcGlTdiksUVgFHnFCsLYDVj/JNqJVOQZGSYBTmuycv0PodwmnMQ==}
 
+  dompurify@3.5.0:
+    resolution: {integrity: sha512-LYC0ZkE8P1V42JsRYTwMdme/2ET8SpOc5AA2eOFjP/IadvRd2fwiT4TVz5vkfy0XUx12aS2UaRkTnfVPNOv9vw==}
+
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
     engines: {node: '>= 0.4'}
@@ -11304,9 +11297,6 @@ packages:
 
   electron-to-chromium@1.5.396:
     resolution: {integrity: sha512-yHiw2Y3C3H9U6TMbOfoWK/BPreiOPXRfTWPBwQBoZG6/8TB6eOPnsy5oaRYuatR7Fw2SJ4kKforgufeo7fq0EQ==}
-
-  electron-to-chromium@1.5.440:
-    resolution: {integrity: sha512-SghDzqdJokdz8zP8YNlvS74+CwLRoUPDGvP/gFA+HrKVw+pOshUAgx8pXR37xl/u16zGae746rFNWvZ/22kU2Q==}
 
   electron-to-chromium@1.5.494:
     resolution: {integrity: sha512-Tph7ohL4Xc0ft3DXElYEIVTmPI3H0MtPCTdgtz5AwWGZG6q+vMiT3IzJ3RJX/HJQ8pYzeimQyvi6SsBTOS0nyQ==}
@@ -11729,12 +11719,12 @@ packages:
     resolution: {integrity: sha512-Sl19VZFSX4W/+AFl3hkL5YgWk3eDXZ4XYOdrq94HunK+o7GQBCAqgk7+3gPXoWkF0bNxOiIgfnFGJJ3i9a2BtQ==}
     peerDependencies:
       '@fastify/swagger': '>=9.5.1'
-      fastify: '>=5.12.2'
+      fastify: '>=5.12.8'
       openapi-types: ^12.1.3
       zod: ^4.6.7
 
-  fastify@5.12.5:
-    resolution: {integrity: sha512-OB2k1dlxs5/NAABqeKV2FUHkSD2BbENsCak8yULVcymn3fHIPDVa9TI3SDnJSWYSllZmSYuZXy2gTnsT+Sut1A==}
+  fastify@5.12.8:
+    resolution: {integrity: sha512-moP8exb2sCHLUbJkwp+I6C0padhy4D8lp0SdmzY7HhSdZuqm7O/u3o2aq7u8okaQ//33QDzj3G/u+FsSdB8Qzw==}
 
   fastq@1.20.1:
     resolution: {integrity: sha512-GGToxJ/w1x32s/D2EKND7kTil4n8OVk/9mycTc4VDza13lOvpUZTGX3mFSCtV9ksdGBVzvsyAVLM6mHFThxXxw==}
@@ -13098,10 +13088,6 @@ packages:
 
   node-releases@2.0.51:
     resolution: {integrity: sha512-wRNIrw4DmVLKQlbgOMdkMx27Wrpzes2hh5Jtbi2bjPd+4wJstWIqP5A+lscnqbm0xxmT5Bpg8Lec5ItEBwx6BQ==}
-    engines: {node: '>=18'}
-
-  node-releases@2.0.57:
-    resolution: {integrity: sha512-kQK9LGGFiHtrWiNhZtA7Qbw17AQz+dmsEKODRIVTXA9+e5MS/2gZEBhYJt13GrAz5/IOZKddH/0Z3TP/Zgo+yw==}
     engines: {node: '>=18'}
 
   node-releases@2.0.65:
@@ -14962,8 +14948,8 @@ packages:
     resolution: {integrity: sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsNDh4lTFHhTr2XOZjKkYgueD12ZmGA==}
     engines: {node: '>=18.17'}
 
-  undici@7.30.1:
-    resolution: {integrity: sha512-03KrMbjIFDWQR5RNPrSw3bd1r12JpyFQl9/yxjUbJtqkjmllqC5lFjZh6ujeuJCKr8EOQvRW872Oy/az+nLYxg==}
+  undici@7.30.2:
+    resolution: {integrity: sha512-mLyPQnHwUxaM/rideoK/+KL8DaAJLRl4aBCfmX444aCSLnIaomqPLtNRe2jdCYcsk5wZzXrDIQC8ZeYNRAYyIA==}
     engines: {node: '>=20.18.1'}
 
   undici@8.12.2:
@@ -15015,12 +15001,6 @@ packages:
 
   update-browserslist-db@1.2.3:
     resolution: {integrity: sha512-Js0m9cx+qOgDxo0eMiFGEueWztz+d4+M3rGlmKPT+T4IS/jP4ylw3Nwpu6cpTTP8R1MAC1kF4VbdLt3ARf209w==}
-    hasBin: true
-    peerDependencies:
-      browserslist: '>=4.28.7'
-
-  update-browserslist-db@1.3.3:
-    resolution: {integrity: sha512-pJ2sYawQS0R/WI928Gj5GlPhTGzbMelq0+4INtSYNDV9ErKJcX6xjGWkoG/VnB3dpUm00zALaqkrUD77pO5TDQ==}
     hasBin: true
     peerDependencies:
       browserslist: '>=4.28.7'
@@ -16020,7 +16000,7 @@ snapshots:
       import-meta-resolve: 4.2.0
       json5: 2.2.3
       obug: 2.1.1
-      semver: 7.8.5
+      semver: 7.8.6
 
   '@babel/generator@8.0.0':
     dependencies:
@@ -16035,9 +16015,9 @@ snapshots:
     dependencies:
       '@babel/compat-data': 8.0.0
       '@babel/helper-validator-option': 8.0.0
-      browserslist: 4.29.3
+      browserslist: 4.29.6
       lru-cache: 11.3.3
-      semver: 7.8.5
+      semver: 7.8.6
 
   '@babel/helper-globals@8.0.0': {}
 
@@ -16513,7 +16493,7 @@ snapshots:
       fast-querystring: 1.1.2
       fastify-plugin: 5.1.0
       toad-cache: 3.7.0
-      undici: 7.30.1
+      undici: 7.30.2
 
   '@fastify/send@4.2.1':
     dependencies:
@@ -16881,7 +16861,7 @@ snapshots:
       isomorphic-ws: 5.0.0(ws@8.23.0)
       node-schedule: 2.1.1
       typescript: 5.9.3
-      undici: 7.30.1
+      undici: 7.30.2
       ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
@@ -16916,7 +16896,7 @@ snapshots:
       - react-dom
       - utf-8-validate
 
-  '@module-federation/enhanced@2.3.3(@rspack/core@2.1.2(@module-federation/runtime-tools@2.3.3))(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(typescript@5.9.3)(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28))':
+  '@module-federation/enhanced@2.3.3(@rspack/core@2.1.2(@module-federation/runtime-tools@2.3.3))(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(typescript@5.9.3)(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33))':
     dependencies:
       '@module-federation/bridge-react-webpack-plugin': 2.3.3
       '@module-federation/cli': 2.3.3(typescript@5.9.3)
@@ -16935,7 +16915,7 @@ snapshots:
       upath: 2.0.1
     optionalDependencies:
       typescript: 5.9.3
-      webpack: 5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28)
+      webpack: 5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33)
     transitivePeerDependencies:
       - '@rspack/core'
       - bufferutil
@@ -17229,7 +17209,7 @@ snapshots:
 
   '@npmcli/fs@6.0.0':
     dependencies:
-      semver: 7.8.5
+      semver: 7.8.6
 
   '@npmcli/git@8.0.0':
     dependencies:
@@ -17239,7 +17219,7 @@ snapshots:
       lru-cache: 11.3.3
       npm-pick-manifest: 12.0.0
       proc-log: 7.0.0
-      semver: 7.8.5
+      semver: 7.8.6
       which: 7.0.0
 
   '@npmcli/installed-package-contents@5.0.0':
@@ -17260,7 +17240,7 @@ snapshots:
       json-parse-even-better-errors: 6.0.0
       pacote: 22.0.0
       proc-log: 7.0.0
-      semver: 7.8.5
+      semver: 7.8.6
     transitivePeerDependencies:
       - kerberos
       - supports-color
@@ -17276,7 +17256,7 @@ snapshots:
       hosted-git-info: 10.1.1
       json-parse-even-better-errors: 6.0.0
       proc-log: 7.0.0
-      semver: 7.8.5
+      semver: 7.8.6
       spdx-expression-parse: 4.0.0
 
   '@npmcli/promise-spawn@10.0.0':
@@ -19436,6 +19416,10 @@ snapshots:
     dependencies:
       acorn: 8.18.0
 
+  acorn-jsx@5.3.2(acorn@8.19.0):
+    dependencies:
+      acorn: 8.19.0
+
   acorn@8.16.0: {}
 
   acorn@8.18.0: {}
@@ -19701,8 +19685,6 @@ snapshots:
 
   baseline-browser-mapping@2.11.1: {}
 
-  baseline-browser-mapping@2.11.26: {}
-
   baseline-browser-mapping@2.11.39: {}
 
   bcryptjs@2.4.3: {}
@@ -19765,14 +19747,6 @@ snapshots:
       electron-to-chromium: 1.5.396
       node-releases: 2.0.51
       update-browserslist-db: 1.2.3(browserslist@4.28.7)
-
-  browserslist@4.29.3:
-    dependencies:
-      baseline-browser-mapping: 2.11.26
-      caniuse-lite: 1.0.30001813
-      electron-to-chromium: 1.5.440
-      node-releases: 2.0.57
-      update-browserslist-db: 1.3.3(browserslist@4.29.3)
 
   browserslist@4.29.6:
     dependencies:
@@ -20043,7 +20017,7 @@ snapshots:
     dependencies:
       utrie: 1.0.2
 
-  css-loader@7.1.4(@rspack/core@2.1.2(@module-federation/runtime-tools@2.3.3))(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28)):
+  css-loader@7.1.4(@rspack/core@2.1.2(@module-federation/runtime-tools@2.3.3))(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33)):
     dependencies:
       icss-utils: 5.1.0(postcss@8.5.23)
       postcss: 8.5.23
@@ -20055,7 +20029,7 @@ snapshots:
       semver: 7.8.5
     optionalDependencies:
       '@rspack/core': 2.1.2(@module-federation/runtime-tools@2.3.3)
-      webpack: 5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28)
+      webpack: 5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33)
 
   css-tree@3.2.1:
     dependencies:
@@ -20398,6 +20372,10 @@ snapshots:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 
+  dompurify@3.5.0:
+    optionalDependencies:
+      '@types/trusted-types': 2.0.7
+
   dunder-proto@1.0.1:
     dependencies:
       call-bind-apply-helpers: 1.0.2
@@ -20414,8 +20392,6 @@ snapshots:
   ee-first@1.1.1: {}
 
   electron-to-chromium@1.5.396: {}
-
-  electron-to-chromium@1.5.440: {}
 
   electron-to-chromium@1.5.494: {}
 
@@ -20786,7 +20762,7 @@ snapshots:
   eslint-scope@9.1.2:
     dependencies:
       '@types/esrecurse': 4.3.1
-      '@types/estree': 1.0.9
+      '@types/estree': 1.0.11
       esrecurse: 4.3.0
       estraverse: 5.3.0
 
@@ -20886,8 +20862,8 @@ snapshots:
 
   espree@11.2.0:
     dependencies:
-      acorn: 8.18.0
-      acorn-jsx: 5.3.2(acorn@8.18.0)
+      acorn: 8.19.0
+      acorn-jsx: 5.3.2(acorn@8.19.0)
       eslint-visitor-keys: 5.0.1
 
   esprima@4.0.1: {}
@@ -21092,15 +21068,15 @@ snapshots:
 
   fastify-plugin@6.0.0: {}
 
-  fastify-type-provider-zod@6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.5)(openapi-types@12.1.3)(zod@4.6.7):
+  fastify-type-provider-zod@6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.8)(openapi-types@12.1.3)(zod@4.6.7):
     dependencies:
       '@fastify/error': 4.2.0
       '@fastify/swagger': 9.7.0
-      fastify: 5.12.5
+      fastify: 5.12.8
       openapi-types: 12.1.3
       zod: 4.6.7
 
-  fastify@5.12.5:
+  fastify@5.12.8:
     dependencies:
       '@fastify/ajv-compiler': 4.0.5
       '@fastify/error': 4.2.0
@@ -21115,7 +21091,7 @@ snapshots:
       process-warning: 5.1.0
       rfdc: 1.4.1
       secure-json-parse: 4.1.0
-      semver: 7.8.5
+      semver: 7.8.6
       toad-cache: 3.7.0
 
   fastq@1.20.1:
@@ -22109,7 +22085,7 @@ snapshots:
 
   make-dir@4.0.0:
     dependencies:
-      semver: 7.8.5
+      semver: 7.8.6
 
   make-fetch-happen@16.0.1:
     dependencies:
@@ -22839,15 +22815,13 @@ snapshots:
       graceful-fs: 4.2.11
       nopt: 10.0.1
       proc-log: 7.0.0
-      semver: 7.8.5
+      semver: 7.8.6
       tar: 7.5.21
       tinyglobby: 0.2.17
       undici: 8.12.2
       which: 7.0.0
 
   node-releases@2.0.51: {}
-
-  node-releases@2.0.57: {}
 
   node-releases@2.0.65: {}
 
@@ -22874,7 +22848,7 @@ snapshots:
     dependencies:
       hosted-git-info: 4.1.0
       is-core-module: 2.16.1
-      semver: 7.8.5
+      semver: 7.8.6
       validate-npm-package-license: 3.0.4
 
   normalize-path@3.0.0: {}
@@ -22885,7 +22859,7 @@ snapshots:
 
   npm-install-checks@9.0.0:
     dependencies:
-      semver: 7.8.5
+      semver: 7.8.6
 
   npm-normalize-package-bin@6.0.0: {}
 
@@ -22893,7 +22867,7 @@ snapshots:
     dependencies:
       hosted-git-info: 10.1.1
       proc-log: 7.0.0
-      semver: 7.8.5
+      semver: 7.8.6
       validate-npm-package-name: 8.0.0
 
   npm-packlist@11.3.1:
@@ -22907,7 +22881,7 @@ snapshots:
       npm-install-checks: 9.0.0
       npm-normalize-package-bin: 6.0.0
       npm-package-arg: 14.0.0
-      semver: 7.8.5
+      semver: 7.8.6
 
   npm-registry-fetch@20.0.1:
     dependencies:
@@ -23340,15 +23314,6 @@ snapshots:
     optionalDependencies:
       jiti: 2.6.1
       postcss: 8.5.23
-      tsx: 4.21.0
-      yaml: 2.9.1
-
-  postcss-load-config@6.0.1(jiti@2.6.1)(postcss@8.5.28)(tsx@4.21.0)(yaml@2.9.1):
-    dependencies:
-      lilconfig: 3.1.3
-    optionalDependencies:
-      jiti: 2.6.1
-      postcss: 8.5.28
       tsx: 4.21.0
       yaml: 2.9.1
 
@@ -24328,14 +24293,14 @@ snapshots:
       webpack: 5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.23)
     optional: true
 
-  schema-utils@4.8.5(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28)):
+  schema-utils@4.8.5(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33)):
     dependencies:
       '@types/json-schema': 7.0.15
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       ajv-keywords: 5.1.0(ajv@8.20.0)
     optionalDependencies:
-      webpack: 5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28)
+      webpack: 5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33)
 
   scroll-into-view-if-needed@3.1.0:
     dependencies:
@@ -24709,9 +24674,9 @@ snapshots:
 
   strnum@2.3.0: {}
 
-  style-loader@4.0.0(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28)):
+  style-loader@4.0.0(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33)):
     dependencies:
-      webpack: 5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28)
+      webpack: 5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33)
 
   style-to-js@1.1.21:
     dependencies:
@@ -24855,17 +24820,17 @@ snapshots:
       postcss: 8.5.23
     optional: true
 
-  terser-webpack-plugin@5.6.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28)(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28)):
+  terser-webpack-plugin@5.6.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33)(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33)):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       jest-worker: 27.5.1
-      schema-utils: 4.8.5(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28))
+      schema-utils: 4.8.5(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33))
       terser: 5.51.3
-      webpack: 5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28)
+      webpack: 5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33)
     optionalDependencies:
       '@swc/core': 1.15.33
       esbuild: 0.28.1
-      postcss: 8.5.28
+      postcss: 8.5.33
 
   terser@5.51.3:
     dependencies:
@@ -25033,35 +24998,6 @@ snapshots:
       - tsx
       - yaml
 
-  tsup@8.5.1(@swc/core@1.15.33)(jiti@2.6.1)(postcss@8.5.28)(tsx@4.21.0)(typescript@5.9.3)(yaml@2.9.1):
-    dependencies:
-      bundle-require: 5.1.0(esbuild@0.28.1)
-      cac: 6.7.14
-      chokidar: 4.0.3
-      consola: 3.4.2
-      debug: 4.4.3
-      esbuild: 0.28.1
-      fix-dts-default-cjs-exports: 1.0.1
-      joycon: 3.1.1
-      picocolors: 1.1.1
-      postcss-load-config: 6.0.1(jiti@2.6.1)(postcss@8.5.28)(tsx@4.21.0)(yaml@2.9.1)
-      resolve-from: 5.0.0
-      rollup: 4.60.1
-      source-map: 0.7.6
-      sucrase: 3.35.1
-      tinyexec: 0.3.2
-      tinyglobby: 0.2.16
-      tree-kill: 1.2.2
-    optionalDependencies:
-      '@swc/core': 1.15.33
-      postcss: 8.5.28
-      typescript: 5.9.3
-    transitivePeerDependencies:
-      - jiti
-      - supports-color
-      - tsx
-      - yaml
-
   tsup@8.5.1(@swc/core@1.15.33)(jiti@2.6.1)(postcss@8.5.33)(tsx@4.21.0)(typescript@5.9.3)(yaml@2.8.3):
     dependencies:
       bundle-require: 5.1.0(esbuild@0.28.1)
@@ -25221,7 +25157,7 @@ snapshots:
 
   undici@6.29.1: {}
 
-  undici@7.30.1: {}
+  undici@7.30.2: {}
 
   undici@8.12.2: {}
 
@@ -25303,12 +25239,6 @@ snapshots:
   update-browserslist-db@1.2.3(browserslist@4.28.7):
     dependencies:
       browserslist: 4.28.7
-      escalade: 3.2.0
-      picocolors: 1.1.1
-
-  update-browserslist-db@1.3.3(browserslist@4.29.3):
-    dependencies:
-      browserslist: 4.29.3
       escalade: 3.2.0
       picocolors: 1.1.1
 
@@ -25890,7 +25820,7 @@ snapshots:
       - uglify-js
     optional: true
 
-  webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28):
+  webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33):
     dependencies:
       '@types/eslint-scope': 3.7.7
       '@types/estree': 1.0.11
@@ -25912,9 +25842,9 @@ snapshots:
       loader-runner: 4.3.2
       mime-types: 2.1.35
       neo-async: 2.6.2
-      schema-utils: 4.8.5(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28))
+      schema-utils: 4.8.5(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33))
       tapable: 2.3.4
-      terser-webpack-plugin: 5.6.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28)(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.28))
+      terser-webpack-plugin: 5.6.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33)(webpack@5.106.1(@swc/core@1.15.33)(esbuild@0.28.1)(postcss@8.5.33))
       watchpack: 2.6.4
       webpack-sources: 3.7.1
     transitivePeerDependencies:
