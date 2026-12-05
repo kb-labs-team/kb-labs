@@ -271,7 +271,7 @@ OUTER_GROUP_DEPENDENCIES = {
     # while the shared service runner owns the `marketplace-registry` group.
     # Keep the outer state graph aligned so a partial batch still establishes
     # the host, project and CLI session required by the Registry journey.
-    "marketplace-registry": ("host-running", "project-registered", "session"),
+    "marketplace-registry": ("host-running", "session"),
     "marketplace-fixtures": ("host-running", "project-registered", "marketplace-available"),
     "adapters": ("host-running", "project-registered"),
     "plugin-author": ("host-running", "project-registered", "fixtures-installed", "session"),
@@ -412,9 +412,6 @@ def outer_selection_groups() -> dict[str, dict]:
         spec["capabilities"] = set(spec.get("capabilities", ())) | {group}
         spec["depends_on"] = tuple(dict.fromkeys((*spec.get("depends_on", ()), *dependencies)))
         groups[group] = spec
-    registry_group = groups.get("marketplace-registry")
-    if registry_group is not None:
-        registry_group["capabilities"] = set(registry_group.get("capabilities", ())) | {"marketplace.registry"}
     empty_project_spec = dict(groups.get("studio-empty-project", {}))
     empty_project_spec["capabilities"] = set(empty_project_spec.get("capabilities", ())) | {"studio-empty-project"}
     empty_project_spec["depends_on"] = OUTER_GROUP_DEPENDENCIES["studio-empty-project"]
@@ -445,6 +442,11 @@ def outer_selection_groups() -> dict[str, dict]:
     for name, declaration in fixture_specs.items():
         groups[f"isolated-fixture:{name}"] = declaration
     return groups
+
+
+def project_registration_needed(graph: FlowGraph) -> bool:
+    """Whether this run must verify the install flow's default project."""
+    return not graph.selection_active or "project-registered" in graph.needed_states
 
 
 def journey_verdict_detail(result: dict) -> str:
@@ -2416,7 +2418,8 @@ def _main(*, update_variant_runner=None):
             "        with:\n          command: echo hello-workflow\n",
             encoding="utf-8",
         )
-        if outer_graph.states.get("project-registered") is None:
+        if (outer_graph.states.get("project-registered") is None
+                and project_registration_needed(outer_graph)):
             establish_project_registration(outer_graph, PROJECT, env)
         capture_case_failure()
         outer_graph.probe_state(
@@ -2636,7 +2639,7 @@ def _main(*, update_variant_runner=None):
             cases=["S-182.1", "S-182.2", "S-182.3", "S-182.4", "S-182.5", "S-182.6",
                    "S-182.7", "S-182.8", "S-182.9", "S-182.10", "S-010.9",
                    "S-011.7", "S-011.8", "S-011.9"],
-            requires=("state:host-running", "state:project-registered", "state:session"),
+            requires=("state:host-running", "state:session"),
             runners=("service-marketplace-registry:local", "service-marketplace-registry:secured"),
         )
         capture_case_failure()

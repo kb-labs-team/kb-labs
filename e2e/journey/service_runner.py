@@ -1019,8 +1019,8 @@ SERVICE_GROUPS = {
                      "depends_on": ("host-running", "project-registered", "service-api-session")},
     "marketplace-lifecycle": {"capabilities": {"commit-plugin"},
                               "depends_on": ("host-running", "project-registered", "marketplace-available", "service-api-session")},
-    "marketplace-registry": {"capabilities": {"marketplace-registry"},
-                             "depends_on": ("host-running", "project-registered", "service-api-session")},
+    "marketplace-registry": {"capabilities": {"marketplace-registry", "marketplace.registry"},
+                             "depends_on": ("host-running", "service-api-session")},
     "marketplace-fixtures": {"capabilities": set(),
                              "depends_on": ("host-running", "project-registered", "marketplace-available"),
                              "produces": ("fixtures-installed",)},
@@ -1571,8 +1571,6 @@ def main() -> int:
                    record_empty_success=False)
 
         def registry_marketplace_lane() -> str | None:
-            if not project_root:
-                return "project-registered state did not provide the Registry lane project root"
             flow_env = env.copy()
             token = service_api_token(graph)
             if token is not None:
@@ -1597,7 +1595,8 @@ def main() -> int:
                 failure = error
             try:
                 cleanup_registry_install_project(
-                    registry_project_id, registry_project_root, project_root, registry_env, run_command)
+                    registry_project_id, registry_project_root, str(Path(env["HOME"]).resolve()),
+                    registry_env, run_command)
             except Exception as cleanup_error:
                 if isinstance(failure, Exception):
                     raise RuntimeError(

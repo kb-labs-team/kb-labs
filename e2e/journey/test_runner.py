@@ -107,8 +107,24 @@ class WorkflowHostStateBoundaryTests(unittest.TestCase):
         graph = FlowGraph(journey, runner.OUTER_GROUP_DEPENDENCIES, groups=groups)
 
         self.assertIn("marketplace-registry", graph.selected_groups)
-        self.assertTrue({"platform-installed", "host-running", "project-registered", "session"}
+        self.assertTrue({"platform-installed", "host-running", "session"}
                         .issubset(graph.needed_states))
+        self.assertNotIn("project-registered", graph.needed_states)
+        self.assertFalse(runner.project_registration_needed(graph))
+        service_groups = importlib.import_module("service_runner").SERVICE_GROUPS
+        self.assertIn("marketplace.registry", service_groups["marketplace-registry"]["capabilities"])
+        self.assertNotIn("project-registered", service_groups["marketplace-registry"]["depends_on"])
+        service_journey = Journey("secured", "selected-service-registry-state", selection=selection)
+        service_graph = FlowGraph(
+            service_journey,
+            {name: spec["depends_on"] for name, spec in service_groups.items()},
+            states={"host-running": {"passed": True, "evidence": "host running"}},
+            state_producers=importlib.import_module("service_runner").STATE_PRODUCERS,
+            groups=service_groups,
+        )
+        self.assertIn("marketplace-registry", service_graph.selected_groups)
+        self.assertIn("service-api-session", service_graph.needed_states)
+        self.assertNotIn("project-registered", service_graph.needed_states)
 
         # If a required state producer has not run, the selected journey must
         # be blocked rather than silently reporting a passing empty flow.
@@ -122,6 +138,10 @@ class WorkflowHostStateBoundaryTests(unittest.TestCase):
         self.assertEqual(outcome, "BLOCKED")
         self.assertEqual(calls, [])
         self.assertIn("state host-running", journey.steps[-1].message)
+
+        full_graph = FlowGraph(Journey("secured", "full-marketplace-state"),
+                               runner.OUTER_GROUP_DEPENDENCIES, groups=groups)
+        self.assertTrue(runner.project_registration_needed(full_graph))
 
     # case: S-120.1
     def test_empty_project_studio_claim_selects_a_host_only_group(self):
