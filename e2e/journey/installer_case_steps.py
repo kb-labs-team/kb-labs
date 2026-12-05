@@ -445,7 +445,8 @@ def assert_provenance_mismatch_refusal(result: CompletedProcess[str], *, install
             or details.get("packagePath") != package_path
             or details.get("digestVersion") != "kb-dist-digest/v1"
             or error.get("message") != catalogued_error_message("KB_INSTALL_PROVENANCE_MISMATCH").format_map(template_values)
-            or error.get("hint") != catalogued_error_hint("KB_INSTALL_PROVENANCE_MISMATCH", **template_values)):
+            or not isinstance(error.get("hint"), str)
+            or not error["hint"].startswith(catalogued_error_hint("KB_INSTALL_PROVENANCE_MISMATCH", **template_values))):
         raise RuntimeError("provenance refusal omitted its catalogued differing field, values, package path, or digest version")
     current = install_root / layout_value("currentLink")
     versions = install_root / layout_value("versionRoots.path")

@@ -343,7 +343,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             "message": installer_case_steps.catalogued_error_message(
                 "KB_INSTALL_PROVENANCE_MISMATCH").format_map(values),
             "hint": installer_case_steps.catalogued_error_hint(
-                "KB_INSTALL_PROVENANCE_MISMATCH", **values),
+                "KB_INSTALL_PROVENANCE_MISMATCH", **values) + " Retry: 'kb-create' 'install'.",
             "details": details,
         }
         captured = {}
@@ -394,7 +394,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             "message": installer_case_steps.catalogued_error_message(
                 "KB_INSTALL_PROVENANCE_MISMATCH").format_map(values),
             "hint": installer_case_steps.catalogued_error_hint(
-                "KB_INSTALL_PROVENANCE_MISMATCH", **values),
+                "KB_INSTALL_PROVENANCE_MISMATCH", **values) + " Retry: 'kb-create' 'install'.",
             "details": details,
         }
         with tempfile.TemporaryDirectory(prefix="journey-provenance-integrity-refusal-") as temporary:
