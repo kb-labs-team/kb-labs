@@ -34,7 +34,20 @@ As a KB Labs maintainer, I can rely on local build tooling and CI to catch regre
 
 ## Evidence
 
-Registry and environment tests cover S-261.1 through the local `go-module-suite` workspace check, which reads the `go-binary` registry; the native workflow contract test covers S-261.2; the journey scoreboard test uses the minimal x104-j86 fixture to cover structured root grouping for S-261.3, and nightly issue-sync tests cover publication. Focused Go engine tests cover S-261.4 and S-261.5. Clikit toolchain and devkit Go tests cover S-261.6. The kb-create process audit and concurrent install-port regression tests cover S-261.7. The no-dist selector fixture and resolved-import policy check cover S-261.8. Deadline helper tests and the suite environment contract cover S-261.9; `scripts/ci/delivery-metrics.test.mjs` covers S-261.10 with recorded `gh api` fixtures (the live run against the repository is quoted in the x292 report); the load-flake tests remain local test evidence because they depend on host load and process-table access. The structured `kb-dev start --json` allowlisted-error-code and no-log-content test covers S-261.11. The external GitHub macOS smoke and nightly issue update are release evidence the orchestrator must observe on the backup repository PR and nightly run. This case remains non-release until those external outcomes are recorded.
+Registry and environment tests cover S-261.1 through the local `go-module-suite` workspace check,
+which reads the `go-binary` registry; the native workflow contract test covers S-261.2; the journey
+scoreboard test uses the minimal x104-j86 fixture to cover structured root grouping for S-261.3, and
+nightly issue-sync tests cover publication. Focused Go engine tests cover S-261.4 and S-261.5.
+Clikit toolchain and devkit Go tests cover S-261.6. The kb-create process audit and concurrent
+install-port regression tests cover S-261.7. The no-dist selector fixture and resolved-import policy
+check cover S-261.8. Deadline helper tests and the suite environment contract cover S-261.9;
+`scripts/ci/delivery-metrics.test.mjs` covers S-261.10 with recorded `gh api` fixtures (the live run
+against the repository is quoted in the x292 report); the load-flake tests remain local test
+evidence because they depend on host load and process-table access. The structured `kb-dev start
+--json` allowlisted-error-code and no-log-content test covers S-261.11. The external GitHub macOS
+smoke and nightly issue update are release evidence the orchestrator must observe on the backup
+repository PR and nightly run. This case remains non-release until those external outcomes are
+recorded.
 
 ## Round 2
 
