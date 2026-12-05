@@ -42,6 +42,8 @@ type Executor struct {
 
 const taskHeartbeatInterval = 30 * time.Second
 
+var errMissingOutputMode = errors.New("cached output has no file mode")
+
 // NewExecutor creates an Executor backed by the given cache stores.
 func NewExecutor(objects cache.ObjectStore, manifests *cache.ManifestStore, states *cache.StateStore, wsRoot, cacheRoot string, liveOutput bool) *Executor {
 	return &Executor{
@@ -118,10 +120,8 @@ func (e *Executor) Run(pkg workspace.Package, def TaskDef, noCache bool, depDirs
 					Elapsed: time.Since(start),
 				}
 			}
-			reason := "restore_failed_other"
-			if errors.Is(restoreErr, os.ErrNotExist) {
-				reason = "restore_failed_missing_object"
-			} else if manifestHasMissingOutputMode(m) {
+			reason := "restore_failed"
+			if errors.Is(restoreErr, errMissingOutputMode) {
 				reason = "restore_failed_missing_mode"
 			}
 			outputs := len(m.Outputs)
@@ -242,15 +242,6 @@ func (e *Executor) traceCASLookup(pkgName, taskName, inputHash, outcome string, 
 
 func casTraceEnabled() bool {
 	return os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("KB_DEVKIT_CAS_TRACE") == "1"
-}
-
-func manifestHasMissingOutputMode(manifest *cache.Manifest) bool {
-	for _, output := range manifest.Outputs {
-		if output.Mode == nil {
-			return true
-		}
-	}
-	return false
 }
 
 func (e *Executor) writeTaskLog(pkgName, taskName, stdout, stderr, runError string) (string, error) {
@@ -414,7 +405,7 @@ func (e *Executor) storeOutputs(pkgDir string, patterns []string) ([]cache.Outpu
 func (e *Executor) restoreOutputs(m *cache.Manifest, pkgDir string) error {
 	for _, ref := range m.Outputs {
 		if ref.Mode == nil {
-			return fmt.Errorf("restore %s: cached output has no file mode", ref.Path)
+			return fmt.Errorf("restore %s: %w", ref.Path, errMissingOutputMode)
 		}
 		dest := filepath.Join(pkgDir, ref.Path)
 		if err := e.objects.RestoreFile(ref.Object, dest, os.FileMode(*ref.Mode)); err != nil {

@@ -476,7 +476,6 @@ jobs:
           AFFECTED_SELECTION: .ci/advisory-plan/affected-selection.json
           ADVISORY_RESULT_DIR: .ci/advisory-results
           ADVISORY_LANE: ${{ matrix.lane }}
-          RUN_TYPE_CHECK: ${{ matrix.run_type_check }}
           KB_DEVKIT_CAS_TRACE: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'verify/cas-trace-post-822-20261205' && '1' || '0' }}
         run: node scripts/ci/run-affected-advisory.mjs
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
