@@ -251,19 +251,78 @@ class ContainerOutcomeTests(unittest.TestCase):
         self.assertEqual(backend.metrics_calls, 0)
 
     def test_stopped_container_rc128_requires_exact_exec_error_and_target(self):
-        detail = "OCI runtime exec failed: exec failed: cannot exec in a stopped container"
-        self.assertTrue(DockerCommandError(
-            ("exec", FULL_CONTAINER_ID, "sh"), 128, detail,
-        ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
-        for argv, error_detail in (
-            (("exec", "another-id", "sh"), detail),
-            (("exec", FULL_CONTAINER_ID, "sh"), detail + "."),
-            (("exec", FULL_CONTAINER_ID, "sh"), "exit 128"),
-            (("run", FULL_CONTAINER_ID, "sh"), detail),
+        for detail in (
+            "OCI runtime exec failed: exec failed: cannot exec in a stopped container",
+            "cannot exec in a stopped state",
         ):
-            with self.subTest(argv=argv, detail=error_detail):
-                self.assertFalse(DockerCommandError(argv, 128, error_detail)
-                                 .is_exec_teardown_race_for(FULL_CONTAINER_ID))
+            with self.subTest(detail=detail):
+                self.assertTrue(DockerCommandError(
+                    ("exec", FULL_CONTAINER_ID, "sh"), 128, detail,
+                ).is_exec_teardown_race_for(FULL_CONTAINER_ID))
+                for argv, error_detail in (
+                    (("exec", "another-id", "sh"), detail),
+                    (("exec", FULL_CONTAINER_ID, "sh"), detail + "."),
+                    (("exec", FULL_CONTAINER_ID, "sh"), "exit 128"),
+                    (("run", FULL_CONTAINER_ID, "sh"), detail),
+                ):
+                    self.assertFalse(DockerCommandError(argv, 128, error_detail)
+                                     .is_exec_teardown_race_for(FULL_CONTAINER_ID))
+
+    def test_namespace_path_rc127_is_reconciled_only_after_confirming_stopped_container(self):
+        detail = "namespace path: lstat /proc/733150/ns/ipc: no such file or directory"
+        exact = DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 127, detail)
+        self.assertTrue(exact.is_exec_teardown_race_for(FULL_CONTAINER_ID))
+        self.assertFalse(exact.is_exec_teardown_race_for("another-container"))
+        for error in (
+            DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 126, detail),
+            DockerCommandError(("run", FULL_CONTAINER_ID, "sh"), 127, detail),
+            DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 127,
+                               detail.replace("/ns/ipc", "/ns/mnt")),
+            DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 127,
+                               detail.replace("no such file or directory", "permission denied")),
+            DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 127,
+                               "prefix: " + detail),
+        ):
+            self.assertFalse(error.is_exec_teardown_race_for(FULL_CONTAINER_ID))
+
+        class Backend:
+            def __init__(self, confirmation):
+                self.states = iter((True, confirmation))
+
+            def inspect(self, _container_id):
+                return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
+                        "State": {"Running": True, "ExitCode": 0}}
+
+            def inspect_for_monitor(self, _container_id, *, timeout):
+                return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
+                        "State": {"Running": next(self.states, True), "ExitCode": 0}}
+
+            def logs(self, _container_id):
+                return {"stdout": "", "stderr": ""}
+
+            def events(self, _since):
+                return []
+
+            def metrics(self, container_id):
+                raise DockerCommandError(("exec", container_id, "sh"), 127, detail)
+
+            def metrics_for_monitor(self, container_id):
+                return self.metrics(container_id)
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
+            captured = collect_container_outcomes(
+                Backend(False), [FULL_CONTAINER_ID], directory, since="now"
+            )
+        self.assertFalse(captured[0]["state"]["Running"])
+
+        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+            monitor_container(Backend(False), "runner", directory)
+
+        for confirmation, expected in ((True, "container remained running"),
+                                       (None, "did not return a boolean")):
+            with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+                with self.assertRaisesRegex(RuntimeError, expected):
+                    monitor_container(Backend(confirmation), "runner", directory)
 
     def test_stopped_container_rc128_is_reconciled_by_both_monitor_paths(self):
         detail = "OCI runtime exec failed: exec failed: cannot exec in a stopped container"
@@ -555,6 +614,40 @@ class ContainerOutcomeTests(unittest.TestCase):
         self.assertEqual(outcomes[0]["events"][0]["Action"], "oom")
         self.assertIn("origin killed by OOM", outcomes[0]["verdict"])
 
+    def test_final_metrics_exec_race_retries_transient_inspect_timeout(self):
+        class ExitingContainer:
+            def __init__(self):
+                self.inspect_calls = 0
+
+            def inspect(self, _container_id):
+                return {"Id": FULL_CONTAINER_ID, "Name": "/origin",
+                        "State": {"Running": True, "ExitCode": 0}}
+
+            def inspect_for_monitor(self, _container_id, *, timeout):
+                self.inspect_calls += 1
+                if self.inspect_calls == 2:
+                    raise subprocess.TimeoutExpired(["docker", "inspect"], timeout)
+                return {"Id": FULL_CONTAINER_ID, "Name": "/origin",
+                        "State": {"Running": self.inspect_calls < 3, "ExitCode": 0}}
+
+            def logs(self, _container_id):
+                return {"stdout": "", "stderr": ""}
+
+            def events(self, _since):
+                return []
+
+            def metrics(self, _container_id):
+                raise DockerCommandError(("exec", FULL_CONTAINER_ID, "sh"), 137, "exit 137")
+
+        backend = ExitingContainer()
+        with tempfile.TemporaryDirectory(prefix="journey-container-outcome-") as directory:
+            outcomes = collect_container_outcomes(
+                backend, [FULL_CONTAINER_ID], directory, since="now"
+            )
+        self.assertEqual(backend.inspect_calls, 3)
+        self.assertEqual(outcomes[0]["metrics"]["unavailable"],
+                         "container exited before final metrics sampling")
+
     def test_final_metrics_exec_failure_stays_fatal_while_container_runs(self):
         class RunningContainer:
             def inspect(self, _container_id):
@@ -840,7 +933,7 @@ class ContainerOutcomeTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
                     with self.assertRaisesRegex(RuntimeError, "exit 137") as caught:
                         monitor_container(publisher, "publisher-id", directory)
-                    self.assertIn("could not confirm container exit" if publisher.timeout
+                    self.assertIn("container remained running" if publisher.timeout
                                   else "did not return a boolean Running state", str(caught.exception))
 
     def test_sigterm_during_exec_137_cannot_hide_unconfirmed_probe_failure(self):
