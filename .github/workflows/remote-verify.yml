@@ -25,6 +25,16 @@ on:
         options: [stream, candidate]
         default: candidate
 
+# CLI-generated refs end with the tested SHA and keep their own run.
+concurrency:
+  group: >-
+    remote-verify-${{ github.event_name == 'push' && github.run_attempt == 1 && !github.event.deleted && !inputs.profile
+    && startsWith(github.ref, 'refs/heads/verify/') && !endsWith(github.ref, format('-{0}', github.sha))
+    && github.ref || format('{0}-{1}', github.run_id, inputs.job_prefix) }}
+  cancel-in-progress: >-
+    ${{ github.event_name == 'push' && github.run_attempt == 1 && !github.event.deleted && !inputs.profile
+    && startsWith(github.ref, 'refs/heads/verify/') && !endsWith(github.ref, format('-{0}', github.sha)) }}
+
 permissions:
   contents: read
   actions: read
