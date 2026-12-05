@@ -4,7 +4,7 @@ title: QA — inventory source claims across supported test annotations
 persona: platform-team
 area: qa
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]
