@@ -10,10 +10,13 @@ on:
         required: false
         type: string
 
-# Keep independent manual and batch runs from replacing one another.
+# Only first-attempt pushes to explicitly rolling branches supersede earlier runs.
 concurrency:
-  group: journey-batch-${{ github.run_id }}
-  cancel-in-progress: false
+  group: >-
+    journey-batch-${{ github.event_name == 'push' && github.run_attempt == 1 && !github.event.deleted && startsWith(github.ref, 'refs/heads/batch/rolling/branches/')
+    && github.ref || github.run_id }}
+  cancel-in-progress: >-
+    ${{ github.event_name == 'push' && github.run_attempt == 1 && !github.event.deleted && startsWith(github.ref, 'refs/heads/batch/rolling/branches/') }}
 
 permissions:
   contents: read
