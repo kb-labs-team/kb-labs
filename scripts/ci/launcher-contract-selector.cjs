@@ -5,6 +5,7 @@ const relevantPatterns = [
   /^core\/platform\//,
   /^core\/config\//,
   /^adapters\/(?:openai|vibeproxy)\//,
+  /^services\/gateway\/app\/kb-create\.requirements\.json$/,
   /^(?:go\.work(?:\.sum)?|\.go-version|\.tool-versions)$/,
   /^(?:devkit\.yaml|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/,
   /^\.github\/(?:workflows\/|actions\/kb-create-install\/)/,

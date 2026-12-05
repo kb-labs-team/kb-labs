@@ -16,6 +16,7 @@ test('selects all launcher contract shards for launcher sources and direct share
     'core/platform/contracts/ux-result/fixtures/valid/success.json',
     'adapters/openai/dist/kb-create.requirements.json',
     'adapters/vibeproxy/package.json',
+    'services/gateway/app/kb-create.requirements.json',
     'core/config/dist/index.js',
     'e2e/kb-create/ci.zone.json',
     'e2e/journey/testdata/gateway-roots-schema2.json',
