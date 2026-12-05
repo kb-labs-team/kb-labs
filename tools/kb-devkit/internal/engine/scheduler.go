@@ -173,6 +173,7 @@ func (e *TaskGraphError) Error() string {
 // Run builds the (package × task) DAG and executes it in topological order.
 // Packages in the same layer with no inter-task dependencies run in parallel.
 func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (RunResult, error) {
+	// Comment-only benchmark marker; scheduling behavior is unchanged.
 	if len(opts.Tasks) == 0 {
 		return RunResult{}, fmt.Errorf("no tasks specified")
 	}
