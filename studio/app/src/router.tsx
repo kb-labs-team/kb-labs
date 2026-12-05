@@ -26,13 +26,13 @@ import type { StudioRegistryV2 } from '@kb-labs/studio-federation';
 import { NavigationItemsProvider } from './providers/navigation-items-provider';
 import { applyNavigationCategories } from './utils/apply-navigation-categories';
 import { ProjectContextSelector } from './components/project-context-selector';
+import { ProjectGate } from './components/project-welcome';
 import { AVAILABLE_ICONS, KBPageLayout, KBStatusBar, type NavigationItem, StatusBarItem, StatusBarPresets } from '@/components/ui';
 
 // Module routes
 import { dashboardRoutes, dashboardNavigation } from './modules/dashboard/routes';
 import { projectsRoutes, projectsNavigation } from './modules/projects/routes';
 import { pluginsRoutes, pluginsNavigation } from './modules/plugins/routes';
-import { projectPluginsRoutes, projectPluginsNavigation } from './modules/project-plugins/routes';
 import { analyticsRoutes, analyticsNavigation } from './modules/analytics/routes';
 import { observabilityRoutes, observabilityNavigation } from './modules/observability/routes';
 import { settingsRoutes, settingsNavigation } from './modules/settings/routes';
@@ -72,7 +72,6 @@ function renderPluginIcon(iconName?: string): React.ReactElement | undefined {
 const systemNavigation: NavigationItem[] = [
   dashboardNavigation,
   projectsNavigation,
-  projectPluginsNavigation,
   pluginsNavigation,
   analyticsNavigation,
   observabilityNavigation,
@@ -267,12 +266,11 @@ export const router = createBrowserRouter([
   },
   // Protected routes (RequireAuth gate before Layout renders)
   {
-    element: <RequireAuth><Layout /></RequireAuth>,
+    element: <RequireAuth><ProjectGate><Layout /></ProjectGate></RequireAuth>,
     errorElement: <ErrorBoundary />,
     children: [
       ...dashboardRoutes,
       ...projectsRoutes,
-      ...projectPluginsRoutes,
       ...pluginsRoutes,
       ...analyticsRoutes,
       ...observabilityRoutes,

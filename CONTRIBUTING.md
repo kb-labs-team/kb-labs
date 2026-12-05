@@ -22,9 +22,20 @@ Check [existing issues](https://github.com/kb-labs-team/kb-labs/issues) or creat
 
 ### 2. Create a branch
 
+Use a lowercase, hyphen-separated name under the change type. Choose the primary purpose when a change spans types:
+
+- `feature/`: new user-visible behavior.
+- `bugfix/`: a correction to existing behavior.
+- `refactoring/`: an internal change that preserves behavior.
+- `docs/`: documentation-only changes.
+
+For example:
+
 ```bash
-git checkout -b feat/your-feature    # or fix/, docs/, refactor/
+git checkout -b feature/studio-project-onboarding
 ```
+
+These names apply to branches created by both contributors and agents. The `verify/` and `batch/` prefixes are reserved for hosted verification; see `AGENTS.md` before using them.
 
 ### 3. Make your changes
 
@@ -51,7 +62,7 @@ refactor(core): simplify config loading
 ### 5. Submit a PR
 
 ```bash
-git push -u origin feat/your-feature
+git push -u origin feature/studio-project-onboarding
 ```
 
 Open a Pull Request on GitHub and follow the PR template. The [CI reference](docs/ci-cd.md#stabilization-workflow) explains which checks to run and what evidence to include during stabilization.

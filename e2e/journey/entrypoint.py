@@ -16,7 +16,7 @@ from pathlib import Path
 from collections.abc import Mapping
 
 from platform_state_dump import dump_platform_state, failure_dump_environment
-from dispatch_registry import RUNNERS
+from dispatch_registry import RUNNERS, service_report_name
 from scoreboard import write_scoreboards
 from journey_resources import case_catalog_root, journey_module
 from invocations import print_report_text, write_report_json, write_report_text
@@ -100,7 +100,8 @@ def record_runner_failure(summary_path: str | Path, mode: str, error: BaseExcept
         "duration_seconds": 0.0,
         "message": _failure_message(error),
     }
-    target = Path(summary_path).with_name(f"service-{mode}.json")
+    selector = (selection or read_journey_selection(os.environ)).runner_selector
+    target = Path(summary_path).with_name(service_report_name(mode, selector))
     try:
         result = json.loads(target.read_text())
         if not isinstance(result, dict) or not isinstance(result.get("steps"), list):
@@ -207,7 +208,7 @@ def _record_process_failure(summary_path: str | Path, mode: str, error: BaseExce
 
         journey = namespace.get("CASE_JOURNEY") if namespace is not None else None
         if isinstance(journey, Journey):
-            _write_partial_journey_result(report.with_name(f"service-{mode}.json"), journey,
+            _write_partial_journey_result(report.with_name(service_report_name(mode, journey.runner_selector)), journey,
                                           env=report_env)
     except BaseException as partial_error:
         print_report_text(f"Journey partial results could not be written: {partial_error}",

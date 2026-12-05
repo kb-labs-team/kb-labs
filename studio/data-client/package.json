@@ -27,6 +27,7 @@
   "dependencies": {
     "@kb-labs/core-contracts": "workspace:*",
     "@kb-labs/core-platform": "workspace:*",
+    "@kb-labs/marketplace-contracts": "workspace:*",
     "@kb-labs/plugin-contracts": "workspace:*",
     "@kb-labs/rest-api-contracts": "workspace:*",
     "@kb-labs/workflow-constants": "workspace:*",

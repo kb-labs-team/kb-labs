@@ -30,7 +30,8 @@ test('registered project exposes its Commit plugin', async ({ page }) => {
   await activeProject.press('ArrowDown')
   await page.locator('.ant-select-dropdown:visible').getByText(projectBName!, { exact: true }).click()
   await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectBName! }).first()).toHaveText(projectBName!)
-  await page.goto(`${GATEWAY}/plugins`)
+  await page.goto(`${GATEWAY}/marketplace`)
+  await page.getByRole('tab', { name: 'Installed', exact: true }).click()
   await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
 })
 
@@ -41,10 +42,26 @@ async function openAdminStudio(page: import('@playwright/test').Page) {
   }
 }
 
+async function seedSelectedProject(page: import('@playwright/test').Page) {
+  expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the project selected by the fresh-host journey').toBeTruthy()
+  expect(projectName, 'KB_STUDIO_PROJECT_NAME must identify the project selected by the fresh-host journey').toBeTruthy()
+  await page.addInitScript(id => {
+    localStorage.setItem('kb-studio-active-project', id)
+    localStorage.setItem('kb.workflow.projectId', id)
+  }, projectId!)
+}
+
+async function expectSelectedProjectPersisted(page: import('@playwright/test').Page) {
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe(projectId)
+  await expect(page.getByText(projectName!, { exact: true }).first()).toBeVisible()
+}
+
 test('local Studio opens Dashboard @S-020.1 @S-125.1', async ({ page }) => {
   test.skip(!enabled || mode !== 'local', 'Enabled in the local fresh-host journey')
+  await seedSelectedProject(page)
   await page.goto(`${GATEWAY}/`)
   await expect(page).not.toHaveURL(/\/login$/)
+  await expectSelectedProjectPersisted(page)
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
   for (const item of ['Dashboard', 'Projects', 'Workflows', 'Marketplace', 'Analytics', 'Observability']) {
     await expect(page.getByRole('menuitem', { name: new RegExp(`${item}$`) })).toBeVisible()
@@ -86,7 +103,9 @@ test('secured login has no human signup and registration stays machine-authentic
 
 test('secured admin login opens Dashboard @S-020.3 @S-125.3', async ({ page }) => {
   test.skip(!enabled || mode !== 'secured', 'Enabled in the secured fresh-host journey')
+  await seedSelectedProject(page)
   await signIn(page, process.env.KB_STUDIO_ADMIN_EMAIL!, process.env.KB_STUDIO_ADMIN_PASSWORD!)
+  await expectSelectedProjectPersisted(page)
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: /Projects$/ })).toBeVisible()
   await expect(page.getByText(process.env.KB_STUDIO_ADMIN_EMAIL!, { exact: true }).first()).toBeVisible()
@@ -107,8 +126,12 @@ test('incorrect secured password keeps login visible @S-020.4', async ({ page })
 
 test('secured refresh restores the dashboard session @S-020.5', async ({ page }) => {
   test.skip(!enabled || mode !== 'secured', 'Enabled in the secured fresh-host journey')
+  await seedSelectedProject(page)
   await signIn(page, process.env.KB_STUDIO_ADMIN_EMAIL!, process.env.KB_STUDIO_ADMIN_PASSWORD!)
+  await expectSelectedProjectPersisted(page)
   await page.reload()
+  await expectSelectedProjectPersisted(page)
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
   await expect(page.getByText(process.env.KB_STUDIO_ADMIN_EMAIL!, { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Healthy', { exact: true })).toBeVisible()
 })
@@ -117,8 +140,9 @@ test('Studio navigation opens first-tier pages @S-020.6 @S-125.2', async ({ page
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
   expect(projectName, 'KB_STUDIO_PROJECT_NAME must identify the registered project').toBeTruthy()
-  await page.addInitScript((id) => localStorage.setItem('kb.workflow.projectId', id), projectId)
+  await seedSelectedProject(page)
   await openAdminStudio(page)
+  await expectSelectedProjectPersisted(page)
   for (const [route, heading] of [
     ['/projects', 'Projects'],
     ['/p/workflows/definitions', 'Workflow Definitions'],
@@ -196,11 +220,9 @@ test('member retains project access @S-108.3', async ({ browser }) => {
 })
 
 async function assertSelectedProjectDashboard(page: import('@playwright/test').Page) {
-  expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
-  expect(projectName, 'KB_STUDIO_PROJECT_NAME must identify the registered project').toBeTruthy()
-  await page.addInitScript((id) => localStorage.setItem('kb.workflow.projectId', id), projectId)
+  await seedSelectedProject(page)
   await openAdminStudio(page)
-  await expect(page.getByText(projectName!, { exact: true }).first()).toBeVisible()
+  await expectSelectedProjectPersisted(page)
   await expect(page.getByRole('heading', { name: 'Intelligence Dashboard', exact: true })).toBeVisible()
   await expect(page.getByText('Real-time platform observability and performance analytics', { exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
@@ -217,6 +239,204 @@ test('local selected project keeps dashboard platform scoped @S-120.2', async ({
 test('secured selected project keeps dashboard platform scoped @S-120.4', async ({ page }) => {
   test.skip(!enabled || mode !== 'secured', 'Enabled in the secured fresh-host journey')
   await assertSelectedProjectDashboard(page)
+})
+
+async function stubProjectRegistry(page: import('@playwright/test').Page, initial: Array<Record<string, unknown>>, failFirstPost = false) {
+  let projects = initial
+  let postFailed = false
+  await page.route('**/api/v1/projects', async route => {
+    if (route.request().method() === 'POST') {
+      if (failFirstPost && !postFailed) {
+        postFailed = true
+        await route.fulfill({ status: 503, json: { ok: false, error: { code: 'KB_SERVICE_UNAVAILABLE', message: 'Project registry is unavailable.', hint: 'Retry the request.' } } })
+        return
+      }
+      const body = route.request().postDataJSON() as { path: string }
+      const project = {
+        id: 'prj_welcome', name: 'welcome-project', status: 'active', declaration: 'absent',
+        pathExists: true, addedAt: '2026-12-05T00:00:00.000Z', lastUsedAt: null,
+        path: body.path, stateDir: '/tmp/kb/state/prj_welcome',
+        runtime: { state: 'stopped', restarts: 0, keptRunningSchedules: 0 },
+      }
+      projects = [...projects, project]
+      await route.fulfill({ json: { ok: true, data: project } })
+      return
+    }
+    await route.fulfill({ json: { ok: true, data: projects } })
+  })
+}
+
+async function openWelcome(page: import('@playwright/test').Page, activeId: string | null) {
+  await page.addInitScript(id => {
+    if (id) localStorage.setItem('kb-studio-active-project', id)
+    else localStorage.removeItem('kb-studio-active-project')
+  }, activeId)
+  await openAdminStudio(page)
+  await expect(page.getByTestId('project-welcome')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Welcome to KB Labs.', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /Dashboard$/ })).toHaveCount(0)
+}
+
+test('welcome chooses a host folder and registers it @S-120.11', async ({ page }) => {
+  test.skip(!enabled || mode !== 'local', 'Enabled in the local fresh-host journey')
+  await stubProjectRegistry(page, [])
+  await page.route('**/api/v1/projects/pick-directory', async route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().headers()['x-kb-directory-picker']).toBe('1')
+    await route.fulfill({ json: { ok: true, data: { path: '/workspace/welcome-project' } } })
+  })
+  await openWelcome(page, null)
+  await page.getByTestId('project-browse').click()
+  await expect(page.getByTestId('project-path')).toHaveValue('/workspace/welcome-project')
+  await page.getByTestId('project-add').click()
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+})
+
+test('cancelling the folder picker preserves the entered path @S-120.12', async ({ page }) => {
+  test.skip(!enabled || mode !== 'local', 'Enabled in the local fresh-host journey')
+  await stubProjectRegistry(page, [])
+  await page.route('**/api/v1/projects/pick-directory', route => route.fulfill({ json: { ok: true, data: { path: null } } }))
+  await openWelcome(page, null)
+  await page.getByTestId('project-path').fill('/workspace/existing')
+  await page.getByTestId('project-browse').click()
+  await expect(page.getByTestId('project-path')).toHaveValue('/workspace/existing')
+})
+
+test('unavailable folder picker keeps manual entry usable @S-120.13', async ({ page }) => {
+  test.skip(!enabled || mode !== 'local', 'Enabled in the local fresh-host journey')
+  await stubProjectRegistry(page, [])
+  await page.route('**/api/v1/projects/pick-directory', route => route.fulfill({ status: 503, json: { ok: false, error: { code: 'KB_RUNTIME_UNEXPECTED', message: 'Folder selection is unavailable.', hint: 'Enter the path manually.' } } }))
+  await openWelcome(page, null)
+  await page.getByTestId('project-browse').click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByTestId('project-path').fill('/workspace/welcome-project')
+  await page.getByTestId('project-add').click()
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+})
+
+test('Projects form handles folder picker and registers a project @S-046.7 @S-046.8', async ({ page }) => {
+  test.skip(!enabled, 'Enabled by the fresh-host journey')
+  const existing = { id: 'prj_existing', name: 'Existing', status: 'active', declaration: 'missing', pathExists: true, addedAt: '2026-12-05T00:00:00.000Z', path: '/workspace/existing', stateDir: '/tmp/kb/state/prj_existing', runtime: { state: 'stopped', restarts: 0, keptRunningSchedules: 0 } }
+  await stubProjectRegistry(page, [existing])
+  let pickerAttempt = 0
+  await page.route('**/api/v1/projects/pick-directory', route => {
+    pickerAttempt++
+    if (pickerAttempt === 2) return route.fulfill({ status: 503, json: { ok: false, error: { code: 'KB_SERVICE_UNAVAILABLE', message: 'Folder selection is unavailable.', hint: 'Enter the path manually.' } } })
+    return route.fulfill({ json: { ok: true, data: { path: pickerAttempt === 1 ? null : '/workspace/welcome-project' } } })
+  })
+  await page.addInitScript(() => localStorage.setItem('kb-studio-active-project', 'prj_existing'))
+  await openAdminStudio(page)
+  await page.goto(`${GATEWAY}/projects`)
+  await page.getByRole('button', { name: /Add project/ }).click()
+  const path = page.getByLabel('Folder path')
+  const browse = page.getByRole('button', { name: /browse/i })
+  await path.fill('/workspace/previous')
+  await browse.click()
+  await expect(path).toHaveValue('/workspace/previous')
+  await browse.click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(path).toHaveValue('/workspace/previous')
+  await browse.click()
+  await expect(path).toHaveValue('/workspace/welcome-project')
+  await page.getByRole('button', { name: 'Register', exact: true }).click()
+  await expect(page.getByText('/workspace/welcome-project', { exact: true })).toBeVisible()
+})
+
+test('Projects form allows manual path after picker is unavailable @S-046.9', async ({ page }) => {
+  test.skip(!enabled, 'Enabled by the fresh-host journey')
+  const existing = { id: 'prj_existing', name: 'Existing', status: 'active', declaration: 'missing', pathExists: true, addedAt: '2026-12-05T00:00:00.000Z', path: '/workspace/existing', stateDir: '/tmp/kb/state/prj_existing', runtime: { state: 'stopped', restarts: 0, keptRunningSchedules: 0 } }
+  await stubProjectRegistry(page, [existing])
+  await page.route('**/api/v1/projects/pick-directory', route => route.fulfill({ status: 503, json: { ok: false, error: { code: 'KB_SERVICE_UNAVAILABLE', message: 'Folder selection is unavailable.', hint: 'Enter the path manually.' } } }))
+  await page.addInitScript(() => localStorage.setItem('kb-studio-active-project', 'prj_existing'))
+  await openAdminStudio(page)
+  await page.goto(`${GATEWAY}/projects`)
+  await page.getByRole('button', { name: /Add project/ }).click()
+  await page.getByRole('button', { name: /browse/i }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByLabel('Folder path').fill('/workspace/welcome-project')
+  await page.getByRole('button', { name: 'Register', exact: true }).click()
+  await expect(page.getByText('/workspace/welcome-project', { exact: true })).toBeVisible()
+})
+
+test('local empty registry opens project welcome and continues after registration @S-120.1 @S-124.7', async ({ page }) => {
+  test.skip(!enabled || mode !== 'local', 'Enabled in the local fresh-host journey')
+  await stubProjectRegistry(page, [])
+  await openWelcome(page, null)
+  await page.getByTestId('project-path').fill('/workspace/welcome-project')
+  await page.getByTestId('project-add').click()
+  await expect(page.getByTestId('project-welcome')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe('prj_welcome')
+})
+
+test('secured empty registry opens welcome and preserves administrator session @S-273.1', async ({ page }) => {
+  test.skip(!enabled || mode !== 'secured', 'Enabled in the secured fresh-host journey')
+  await stubProjectRegistry(page, [])
+  await page.route('**/api/v1/projects/pick-directory', route => route.fulfill({ json: { ok: true, data: { path: '/workspace/welcome-project' } } }))
+  await openWelcome(page, null)
+  await page.getByTestId('project-browse').click()
+  await expect(page.getByTestId('project-path')).toHaveValue('/workspace/welcome-project')
+  await page.getByTestId('project-add').click()
+  await expect(page.getByTestId('project-welcome')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe('prj_welcome')
+  await expect(page.getByText(process.env.KB_STUDIO_ADMIN_EMAIL!, { exact: true }).first()).toBeVisible()
+})
+
+test('secured welcome preserves path and session when picker is cancelled @S-273.2', async ({ page }) => {
+  test.skip(!enabled || mode !== 'secured', 'Enabled in the secured fresh-host journey')
+  await stubProjectRegistry(page, [])
+  await page.route('**/api/v1/projects/pick-directory', route => route.fulfill({ json: { ok: true, data: { path: null } } }))
+  await openWelcome(page, null)
+  await page.getByTestId('project-path').fill('/workspace/existing')
+  await page.getByTestId('project-browse').click()
+  await expect(page.getByTestId('project-path')).toHaveValue('/workspace/existing')
+  await expect(page.getByTestId('project-welcome')).toBeVisible()
+  await expect(page).not.toHaveURL(/\/login$/)
+})
+
+test('secured welcome allows manual path when picker is unavailable @S-273.3', async ({ page }) => {
+  test.skip(!enabled || mode !== 'secured', 'Enabled in the secured fresh-host journey')
+  await stubProjectRegistry(page, [])
+  await page.route('**/api/v1/projects/pick-directory', route => route.fulfill({ status: 503, json: { ok: false, error: { code: 'KB_SERVICE_UNAVAILABLE', message: 'Folder selection is unavailable.', hint: 'Enter the path manually.' } } }))
+  await openWelcome(page, null)
+  await page.getByTestId('project-browse').click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByTestId('project-path').fill('/workspace/welcome-project')
+  await page.getByTestId('project-add').click()
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+  await expect(page.getByText(process.env.KB_STUDIO_ADMIN_EMAIL!, { exact: true }).first()).toBeVisible()
+})
+
+test('project welcome keeps registration input after a registry error and allows retry @S-120.10', async ({ page }) => {
+  test.skip(!enabled || mode !== 'local', 'Enabled in the local fresh-host journey')
+  await stubProjectRegistry(page, [], true)
+  await openWelcome(page, null)
+  const projectPath = page.getByTestId('project-path')
+  await projectPath.fill('/workspace/welcome-project')
+  await page.getByTestId('project-add').click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(projectPath).toHaveValue('/workspace/welcome-project')
+  await page.getByTestId('project-add').click()
+  await expect(page.getByTestId('project-welcome')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe('prj_welcome')
+})
+
+test('stale active project opens a chooser and selected project enters Studio @S-120.3', async ({ page }) => {
+  test.skip(!enabled || mode !== 'local', 'Enabled in the local fresh-host journey')
+  await stubProjectRegistry(page, [{
+    id: 'prj_available', name: 'available-project', status: 'active', declaration: 'absent',
+    pathExists: true, addedAt: '2026-12-05T00:00:00.000Z', lastUsedAt: null,
+    path: '/workspace/available-project', stateDir: '/tmp/kb/state/prj_available',
+    runtime: { state: 'stopped', restarts: 0, keptRunningSchedules: 0 },
+  }])
+  await openWelcome(page, 'prj_removed')
+  await expect(page.getByTestId('project-choice-prj_available')).toBeVisible()
+  await page.getByTestId('project-choice-prj_available').click()
+  await expect(page.getByTestId('project-welcome')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe('prj_available')
 })
 
 test('dashboard explains degraded and not-ready gateway states @S-120.5', async ({ page }) => {
@@ -305,8 +525,10 @@ test('project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3', as
   await activeProject.press('ArrowDown')
   await page.locator('.ant-select-dropdown:visible').getByText(projectAName!, { exact: true }).click()
   await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectAName! }).first()).toHaveText(projectAName!)
-  await page.goto(`${GATEWAY}/plugins`)
-  await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
+  await page.goto(`${GATEWAY}/marketplace`)
+  await page.getByRole('tab', { name: 'Installed', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Marketplace', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Installed plugins', exact: true })).toBeVisible()
   await expect(page.getByText('No plugins found', { exact: true })).toBeVisible()
   await expect(page.getByText(projectAName!, { exact: true }).first()).toBeVisible()
   await expect(page.getByRole('row')).toHaveCount(0)
@@ -314,8 +536,10 @@ test('project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3', as
   await activeProject.press('ArrowDown')
   await page.locator('.ant-select-dropdown:visible').getByText(projectBName!, { exact: true }).click()
   await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectBName! }).first()).toHaveText(projectBName!)
-  await page.goto(`${GATEWAY}/plugins`)
-  await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
+  await page.goto(`${GATEWAY}/marketplace`)
+  await page.getByRole('tab', { name: 'Installed', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Marketplace', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Installed plugins', exact: true })).toBeVisible()
   await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
   await expect(page.getByText(projectBName!, { exact: true }).first()).toBeVisible()
   await expect(page.getByRole('row')).toHaveCount(2)
@@ -485,4 +709,15 @@ test('Studio schedules @S-055.4 isolates schedules by project', async ({ page })
     await expect(row).toBeVisible()
     await expect(row).toContainText('Read only')
   }
+})
+
+test('Marketplace provides one entry point for project plugins @S-046.2', async ({ page }) => {
+  test.skip(!enabled || mode !== 'local', 'Enabled in the local fresh-host journey')
+  await stubProjectRegistry(page, [{ id: 'prj_existing', name: 'Existing', status: 'active', declaration: 'missing', pathExists: true, addedAt: '2026-12-05T00:00:00.000Z', path: '/workspace/existing', stateDir: '/tmp/state', runtime: { state: 'stopped', restarts: 0, keptRunningSchedules: 0 } }])
+  await page.addInitScript(() => localStorage.setItem('kb-studio-active-project', 'prj_existing'))
+  await page.goto(`${GATEWAY}/marketplace`)
+  await expect(page.getByRole('menuitem', { name: /Plugins$/ })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Installed', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Discover', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Adapters', exact: true })).toBeVisible()
 })

@@ -12,7 +12,6 @@ import {
   UIButton,
   UIInput,
   UIMessage,
-  UIPage,
   UIPageHeader,
   UIAlert,
   UISpin,
@@ -27,11 +26,13 @@ import type { ProjectPluginEntry } from '@kb-labs/studio-data-client';
 import { KBError } from '@kb-labs/studio-data-client';
 import { useProjectContext } from '@/providers/project-context-provider';
 
-export function ProjectPluginsPage() {
+const signatureLabels = { verified: 'Verified', unsigned: 'Unsigned' } as const;
+
+export function InstalledPlugins() {
   const { projectId } = useProjectContext();
   const [spec, setSpec] = React.useState('');
   const { projectPlugins: source } = useDataSources();
-  const { data: plugins, isLoading } = useProjectPlugins(source, projectId);
+  const { data: plugins, isLoading, isError, refetch } = useProjectPlugins(source, projectId);
   const setEnabled = useSetProjectPluginEnabled(source, projectId);
   const installPlugin = useInstallProjectPlugin(source, projectId);
   const uninstallPlugin = useUninstallProjectPlugin(source, projectId);
@@ -93,6 +94,14 @@ export function ProjectPluginsPage() {
       render: (_value, plugin) => <UITag>{plugin.source}</UITag>,
     },
     {
+      key: 'signatureStatus',
+      title: 'Signature',
+      dataIndex: 'signatureStatus',
+      render: (_value, plugin) => (
+        (plugin.signatureStatus && signatureLabels[plugin.signatureStatus]) || 'Unavailable'
+      ),
+    },
+    {
       key: 'scope',
       title: 'Scope',
       dataIndex: 'scope',
@@ -103,6 +112,7 @@ export function ProjectPluginsPage() {
       width: 100,
       render: (_value, plugin) => (
         <UISwitch
+          aria-label={`${plugin.enabled ? 'Disable' : 'Enable'} ${plugin.id}`}
           checked={plugin.enabled}
           loading={setEnabled.isPending}
           onChange={(checked) => handleToggle(plugin, checked)}
@@ -122,9 +132,9 @@ export function ProjectPluginsPage() {
   ];
 
   return (
-    <UIPage>
+    <>
       <UIPageHeader
-        title="Plugins"
+        title="Installed plugins"
         description="Enable or disable plugins for the selected project."
         actions={(
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -152,14 +162,16 @@ export function ProjectPluginsPage() {
       )}
       {!projectId ? null : isLoading ? (
         <UISpin />
+      ) : isError ? (
+        <UIAlert variant="error" message="Installed plugins unavailable" action={<UIButton onClick={() => void refetch()}>Retry</UIButton>} />
       ) : !plugins || plugins.length === 0 ? (
         <UIEmptyState
           title="No plugins found"
-          description="This project has no plugins in its marketplace.lock yet."
+          description="No plugins installed for this project yet."
         />
       ) : (
         <UITable<ProjectPluginEntry> columns={columns} dataSource={plugins} rowKey="id" pagination={false} />
       )}
-    </UIPage>
+    </>
   );
 }

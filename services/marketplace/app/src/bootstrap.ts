@@ -7,9 +7,10 @@ import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
 import { getListenOptions } from "@kb-labs/shared-http";
 import { runService, type ServiceContext } from "@kb-labs/shared-daemon";
 import { readKbConfig, type MarketplaceSourcesConfig } from "@kb-labs/core-config";
+import type { IServiceTransport } from '@kb-labs/core-platform';
 import { createErrorEnvelope, ErrorEnvelopeError } from "@kb-labs/core-platform/error-envelope";
 import { createServer } from "@kb-labs/marketplace-api";
-import { MarketplaceService } from "@kb-labs/marketplace-core";
+import { boundAdapterSlots, MarketplaceCatalog, MarketplaceService } from "@kb-labs/marketplace-core";
 import { createExtensionStore } from "@kb-labs/core-extension-store";
 import {
   NpmPackageSource,
@@ -26,6 +27,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export async function setup({
   logger,
+  netOffset,
+  platform,
   port,
   host,
   platformRoot,
@@ -33,7 +36,7 @@ export async function setup({
   const repoRoot = platformRoot;
 
   const kbConfig = await readKbConfig(repoRoot, { required: true });
-  const marketplace = (kbConfig?.data as { marketplace?: { sources?: MarketplaceSourcesConfig } } | undefined)?.marketplace;
+  const marketplace = (kbConfig?.data as { marketplace?: { sources?: MarketplaceSourcesConfig; registry?: { url?: string } } } | undefined)?.marketplace;
   const sourcesConfig = marketplace?.sources;
   if (!sourcesConfig?.[0]) {
     throw new ErrorEnvelopeError(createErrorEnvelope('KB_CONFIG_INVALID', { details: { path: 'marketplace.sources' } }));
@@ -51,22 +54,29 @@ export async function setup({
       : []),
   ];
 
+  const getPlatformAdapterBindings = async () => {
+    const config = await readKbConfig(repoRoot, { required: true });
+    const data = isRecord(config?.data) ? config.data : {};
+    const platform = isRecord(data.platform) ? data.platform : {};
+    return isRecord(platform.adapters) ? platform.adapters : {};
+  };
+
   const service = new MarketplaceService({
     platformRoot,
     logger,
     extensionStore: createExtensionStore({ platformRoot }),
     sources,
+    catalog: new MarketplaceCatalog({
+      registryUrl: marketplace?.registry?.url,
+      sourceRegistryUrl: sourcesConfig[0].kind === 'registry' ? sourcesConfig[0].url : undefined,
+      transport: marketplace?.registry?.url ? platform.getAdapter<IServiceTransport>('serviceTransport') : undefined,
+      internalSecret: process.env.GATEWAY_INTERNAL_SECRET,
+      netOffset,
+    }),
+    getPlatformAdapterBindings,
     resolveSelectedAdapterSlot: async (packageId) => {
-      const currentConfig = await readKbConfig(repoRoot);
-      const data = isRecord(currentConfig?.data) ? currentConfig.data : {};
-      const platform = isRecord(data.platform) ? data.platform : {};
-      const adapters = isRecord(platform.adapters) ? platform.adapters : {};
-      for (const [slot, binding] of Object.entries(adapters)) {
-        if (binding === packageId || (Array.isArray(binding) && binding.includes(packageId))) {
-          return slot;
-        }
-      }
-      return null;
+      const adapters = await getPlatformAdapterBindings();
+      return boundAdapterSlots(adapters, packageId)[0] ?? null;
     },
   });
 

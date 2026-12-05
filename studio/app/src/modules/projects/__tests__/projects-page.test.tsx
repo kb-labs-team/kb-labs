@@ -117,4 +117,26 @@ describe('ProjectsPage', () => {
       expect(addProject).toHaveBeenCalledWith({ path: '/workspace/demo', name: undefined }),
     );
   });
+
+  it('fills folder path from Browse and preserves it when selection is cancelled', async () => {
+    const pickDirectory = vi.fn().mockResolvedValueOnce('/workspace/picked').mockResolvedValueOnce(null);
+    renderPage({ projects: { listProjects: vi.fn().mockResolvedValue([]), addProject: vi.fn(), pickDirectory } as never });
+    await waitFor(() => expect(screen.getByText(/no projects registered/i)).toBeDefined());
+    fireEvent.click(screen.getAllByRole('button', { name: /add project/i })[0]!);
+    await waitFor(() => expect(screen.getByTestId('project-browse')).toBeDefined());
+    fireEvent.click(screen.getByTestId('project-browse'));
+    await waitFor(() => expect(pickDirectory).toHaveBeenCalledTimes(1));
+    expect((screen.getByLabelText(/folder path/i) as HTMLInputElement).value).toBe('/workspace/picked');
+    fireEvent.click(screen.getByTestId('project-browse'));
+    await waitFor(() => expect(pickDirectory).toHaveBeenCalledTimes(2));
+    expect((screen.getByLabelText(/folder path/i) as HTMLInputElement).value).toBe('/workspace/picked');
+  });
+
+  it('shows a clear message when the folder picker is unavailable', async () => {
+    renderPage({ projects: { listProjects: vi.fn().mockResolvedValue([]), addProject: vi.fn(), pickDirectory: vi.fn().mockRejectedValue(new Error('Picker unavailable')) } as never });
+    await waitFor(() => expect(screen.getByText(/no projects registered/i)).toBeDefined());
+    fireEvent.click(screen.getAllByRole('button', { name: /add project/i })[0]!);
+    fireEvent.click(await screen.findByTestId('project-browse'));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/folder picker is unavailable/i);
+  });
 });

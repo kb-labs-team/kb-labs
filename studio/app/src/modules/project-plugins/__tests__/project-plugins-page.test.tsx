@@ -7,14 +7,14 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act, within } from '@testing-library/react';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { KBError } from '@kb-labs/studio-data-client';
 import type { DataSources, ProjectPluginEntry } from '@kb-labs/studio-data-client';
 import { DataSourcesContext } from '../../../providers/data-sources-provider';
 import { ProjectContextProvider } from '../../../providers/project-context-provider';
-import { ProjectPluginsPage } from '../pages/project-plugins-page';
+import { InstalledPlugins } from '../../plugins/components/installed-plugins';
 
 function makePlugin(overrides: Partial<ProjectPluginEntry> = {}): ProjectPluginEntry {
   return {
@@ -34,7 +34,7 @@ function renderPage(sources: Partial<DataSources>) {
   return render(
     <QueryClientProvider client={queryClient}>
       <DataSourcesContext.Provider value={sources as DataSources}>
-        <ProjectContextProvider><ProjectPluginsPage /></ProjectContextProvider>
+        <ProjectContextProvider><InstalledPlugins /></ProjectContextProvider>
       </DataSourcesContext.Provider>
     </QueryClientProvider>,
   );
@@ -59,6 +59,22 @@ describe('ProjectPluginsPage', () => {
 
     await waitFor(() => expect(screen.getByText('@kb-labs/review')).toBeDefined());
     expect(listPlugins).toHaveBeenCalledWith('prj_1');
+  });
+
+  // case: S-011.7
+  it('shows recorded verification and distinguishes unsigned and unavailable signatures', async () => {
+    const listPlugins = vi.fn().mockResolvedValue([
+      makePlugin({ id: '@kb-labs/signed', source: 'marketplace', signatureStatus: 'verified', enabled: false }),
+      makePlugin({ id: '@kb-labs/unsigned', source: 'marketplace', signatureStatus: 'unsigned' }),
+      makePlugin({ id: '@kb-labs/local' }),
+    ]);
+    renderPage({ projectPlugins: { listPlugins } as never });
+
+    const signedRow = await screen.findByRole('row', { name: /@kb-labs\/signed/ });
+    expect(within(signedRow).getByRole('cell', { name: 'Verified' })).toBeDefined();
+    expect(within(signedRow).getByRole('switch', { name: 'Enable @kb-labs/signed' })).toBeDefined();
+    expect(within(screen.getByRole('row', { name: /@kb-labs\/unsigned/ })).getByRole('cell', { name: 'Unsigned' })).toBeDefined();
+    expect(within(screen.getByRole('row', { name: /@kb-labs\/local/ })).getByRole('cell', { name: 'Unavailable' })).toBeDefined();
   });
 
   it('toggles a plugin on via the switch', async () => {

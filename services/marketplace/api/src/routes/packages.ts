@@ -20,6 +20,9 @@
  */
 
 import '../types.js';
+import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
+import { createErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform';
 import type { FastifyInstance } from 'fastify';
 import type { EntityKind } from '@kb-labs/plugin-contracts';
 import {
@@ -30,6 +33,31 @@ import {
 } from '../scope-parser.js';
 
 export function registerPackagesRoutes(app: FastifyInstance): void {
+  app.get<{ Querystring: { q?: string; kind?: 'plugin' | 'adapter' } }>('/catalog', {
+    schema: {
+      tags: ['Marketplace'],
+      summary: 'Search the KB Labs Marketplace registry',
+      querystring: { type: 'object', properties: {
+        q: { type: 'string', maxLength: 200 }, kind: { enum: ['plugin', 'adapter'] },
+      } },
+    },
+  }, async request => ({
+    entries: await app.marketplace.searchCatalog(request.query.q ?? '', request.query.kind),
+  }));
+
+  app.get('/adapters/installed', {
+    schema: { tags: ['Marketplace'], summary: 'Inspect installed platform adapter bindings' },
+  }, async request => {
+    const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
+    if (identity.kind !== 'identity') {
+      throw new ErrorEnvelopeError(createErrorEnvelope('KB_AUTH_REQUIRED', { details: { gatewayUrl: 'the installed Gateway' } }));
+    }
+    if (!identity.auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_READ)) {
+      throw new ErrorEnvelopeError(createErrorEnvelope('KB_AUTH_FORBIDDEN', { details: { permission: PERMISSIONS.PLATFORM_SETTINGS_READ } }));
+    }
+    return { entries: await app.marketplace.listInstalledPlatformAdapters() };
+  });
+
   // GET /packages — list installed packages
   app.get('/packages', {
     schema: {

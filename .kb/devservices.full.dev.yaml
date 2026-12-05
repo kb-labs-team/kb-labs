@@ -127,8 +127,12 @@ services:
     description: Registry for kb:handle/name packages — publish, install, share
     group: backend
     type: node
-    command: node ./services/marketplace-registry/app/dist/bootstrap.js
-    health_check: http://localhost:5071/health
+    # Registry has its own managed State dependency, shared with the full dev stack.
+    command: >-
+      env KB_STATE_DAEMON_URL="http://localhost:$((7777 + KB_NET_OFFSET))"
+      node ./services/marketplace-registry/app/dist/bootstrap.js
+    # The HTTP health endpoint requires Gateway credentials.
+    health_check: localhost:5071
     port: 5071
     url: http://localhost:5071
     depends_on: [state-daemon]

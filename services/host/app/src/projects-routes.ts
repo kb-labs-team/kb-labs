@@ -35,6 +35,7 @@ import {
 } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import type { HostRoutes } from "@kb-labs/gateway-app";
+import { registerDirectoryPicker } from "./directory-picker.js";
 import { invalidBody, sendData, sendEnvelope } from "./envelope.js";
 import type { ProjectRuntimeManager } from "./project-runtime/manager.js";
 
@@ -84,6 +85,7 @@ export function createProjectsRoutes(
   const { registry, manager } = options;
 
   return async function projectsRoutes(app: FastifyInstance) {
+    registerDirectoryPicker(app);
     app.get("/api/v1/projects", async (_request, reply) => {
       const { projects } = await listProjects(registry);
       return sendData(reply, projects.map((summary) => toEntry(manager, summary)));

@@ -18,6 +18,15 @@ export class HttpProjectsSource implements ProjectsDataSource {
     return this.client.fetch<ProjectEntry>(`/projects/${encodeURIComponent(id)}`);
   }
 
+  async pickDirectory(): Promise<string | null> {
+    const result = await this.client.fetch<{ path: string | null }>('/projects/pick-directory', {
+      method: 'POST',
+      data: {},
+      headers: { 'X-KB-Directory-Picker': '1' },
+    });
+    return result.path;
+  }
+
   async addProject(params: AddProjectParams): Promise<ProjectEntry> {
     return this.client.fetch<ProjectEntry>('/projects', {
       method: 'POST',

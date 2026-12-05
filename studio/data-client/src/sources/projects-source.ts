@@ -16,6 +16,7 @@ export interface AddProjectParams {
 export interface ProjectsDataSource {
   listProjects(): Promise<ProjectEntry[]>;
   getProject(id: string): Promise<ProjectEntry>;
+  pickDirectory(): Promise<string | null>;
   addProject(params: AddProjectParams): Promise<ProjectEntry>;
   removeProject(id: string): Promise<{ id: string }>;
 }

@@ -17,3 +17,6 @@ export {
 } from './manifest-cache.js';
 
 export { PluginStrategy, AdapterManifestLoadError, AdapterStrategy } from './strategies/index.js';
+
+export { MarketplaceCatalog } from './registry-catalog.js';
+export { boundAdapterSlots } from './marketplace-service.js';

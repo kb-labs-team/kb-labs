@@ -42,11 +42,14 @@ class JourneyBatchEntryTests(unittest.TestCase):
         result = subprocess.run(["bash", "-c", launch + r'''
 set -eu
 journey_compose() {
-  local scope=unset arg
+  local scope=unset registry=inherited arg
   for arg in "$@"; do
-    case "$arg" in KB_JOURNEY_SELECTED_COMPLETION_OWNERS=*) scope="${arg#*=}";; esac
+    case "$arg" in
+      KB_JOURNEY_SELECTED_COMPLETION_OWNERS=*) scope="${arg#*=}" ;;
+      KB_JOURNEY_MARKETPLACE_REGISTRY_URL=) registry=isolated ;;
+    esac
   done
-  printf '%s %s\n' "$KB_JOURNEY_RUNNER_SELECTOR" "$scope" >&2
+  printf '%s %s %s\n' "$KB_JOURNEY_RUNNER_SELECTOR" "$scope" "$registry" >&2
   printf 'runner-id\n'
 }
 start_container_monitor() { :; }
@@ -58,13 +61,16 @@ selection_json='{"selectedOwningStepsByRunner":{"service-local:explore":{"workfl
 run_journey agent:commit agent commit default
 run_journey service-local:explore agent explore default
 selection_json=''
+COMPOSE_PROFILES=marketplace-registry
 run_journey service-local:explore agent explore default
+run_journey service-marketplace-registry:local agent explore default marketplace-registry
 exit "$status"
 '''], check=True, capture_output=True, text=True)
         self.assertEqual(result.stderr.splitlines(), [
-            "agent:commit {}",
-            'service-local:explore {"workflow owner":["S-002.1"]}',
-            "service-local:explore unset",
+            "agent:commit {} inherited",
+            'service-local:explore {"workflow owner":["S-002.1"]} inherited',
+            "service-local:explore unset isolated",
+            "service-marketplace-registry:local unset inherited",
         ])
 
     def setUp(self):
@@ -136,8 +142,8 @@ fi
 mode="${KB_JOURNEY_SELECTION_MODE:-}"
 if [ -z "$mode" ]; then
   case "$KB_JOURNEY_ONLY" in
-    service-local:explore) mode=local ;;
-    service-secured:explore) mode=secured ;;
+    service-local:explore*) mode=local ;;
+    service-secured:explore*|service-marketplace-registry:secured*) mode=secured ;;
     *) mode=reset ;;
   esac
 fi
@@ -156,16 +162,15 @@ report = {"case_run": {"mode": sys.argv[2], "claims": [
     {"claimId": claim, "status": "PASS"} for claim in claims]}, "steps": [
     {"name": name, "mode": sys.argv[2], "status": "PASS", "cases": owner_claims}
     for name, owner_claims in plan["selectedOwningSteps"].items()]}
-with open(os.path.join(os.environ["REPORTS"], "service-" + sys.argv[2] + ".json"), "w", encoding="utf-8") as output:
-    json.dump(report, output)
 sys.path.insert(0, os.path.join(os.environ["ROOT"], "e2e/journey"))
-from dispatch_registry import RUNNERS
+from dispatch_registry import RUNNERS, installer_case_report_name, service_report_name
 for selector in plan["runners"]:
     runner = RUNNERS[selector]
-    filename = (f"installer-case-{sys.argv[2]}-{runner.front_door}-"
-                f"{runner.scenario}-{runner.variant}.json")
-    with open(os.path.join(os.environ["REPORTS"], filename), "w", encoding="utf-8") as output:
-        json.dump(report, output)
+    for filename in (installer_case_report_name(sys.argv[2], runner.front_door, runner.scenario,
+                                               runner.variant, selector),
+                     service_report_name(sys.argv[2], selector)):
+        with open(os.path.join(os.environ["REPORTS"], filename), "w", encoding="utf-8") as output:
+            json.dump(report, output)
 PY
   fi
 fi
@@ -576,8 +581,8 @@ exec "$REAL_TAR" "$@"
             "build-output-check",
             "candidate",
             "unit",
-            "journey service-local:explore --no-build",
-            "journey service-secured:explore --no-build",
+            "journey service-local:explore,service-marketplace-registry:local --no-build",
+            "journey service-marketplace-registry:secured,service-secured:explore --no-build",
         ])
         self.assertIn("- Result: PASS", (self.root / "out/shared/summary.md").read_text())
         self.assertTrue((self.root / "out/local/local.json").is_file())
@@ -744,7 +749,9 @@ exec "$REAL_TAR" "$@"
         report = {"case_run": {"mode": "secured", "claims": [
             {"claimId": "S-268.1", "status": "PASS"}]}, "steps": [
                 {"name": "publish package", "mode": "secured", "status": "PASS", "cases": ["S-268.1"]}]}
-        owner_report_path = mode_dir / "service-secured.json"
+        (mode_dir / "service-secured.json").write_text(__import__("json").dumps(report), encoding="utf-8")
+        self.assertFalse(selected_owners_have_evidence(mode_dir, "secured"))
+        owner_report_path = mode_dir / "service-secured-marketplace-registry.json"
         owner_report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertTrue(selected_owners_have_evidence(mode_dir, "secured"))
         report["case_run"]["claims"] = [
@@ -762,6 +769,49 @@ exec "$REAL_TAR" "$@"
         report["steps"] = []
         owner_report_path.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertFalse(selected_owners_have_evidence(mode_dir, "secured"))
+
+    def test_marketplace_release_plan_keeps_registry_and_npm_runner_evidence_separate(self):
+        import json
+
+        from batch_summary import selected_owners_have_evidence
+        from dispatch_registry import service_report_name
+        from select_from_cases import selection_from_coverage, selectors_from_coverage
+
+        rows = [
+            ("S-010.8", "e2e/journey/marketplace_steps.py",
+             "install npm plugin with dependency from configured npm source"),
+            ("S-010.9", "e2e/journey/runner.py",
+             "Studio and CLI use the signed Marketplace Registry across a host restart"),
+        ]
+        for mode in ("local", "secured"):
+            with self.subTest(mode=mode):
+                coverage = [{"mode": mode, "cases": [
+                    {"id": step.split(".")[0], "status": "active", "release": True, "steps": [
+                        {"stepId": step, "claims": [{"kind": "journey", "source": source,
+                                                     "line": _journey_step_line(source, name, step)}]},
+                    ]} for step, source, name in rows
+                ]}]
+                registry_selector = f"service-marketplace-registry:{mode}"
+                service_selector = f"service-{mode}:explore"
+                self.assertIn(registry_selector, selectors_from_coverage(coverage))
+                plan = selection_from_coverage(coverage, ",".join(step for step, _, _ in rows),
+                                               mode=mode, requested_runners="")
+                self.assertEqual(set(plan["runners"]), {service_selector, registry_selector})
+                directory = self.root / mode
+                directory.mkdir()
+                (directory / "selection-plan.json").write_text(json.dumps(plan))
+                for selector in (service_selector, registry_selector):
+                    for owner, claims in plan["selectedOwningStepsByRunner"][selector].items():
+                        report = {
+                            "case_run": {"mode": mode, "claims": [
+                                {"claimId": claim, "status": "PASS"} for claim in claims],
+                            },
+                            "steps": [{"name": owner, "mode": mode, "status": "PASS", "cases": claims}],
+                        }
+                        (directory / service_report_name(mode, selector)).write_text(json.dumps(report))
+                self.assertTrue(selected_owners_have_evidence(directory, mode))
+                (directory / service_report_name(mode, registry_selector)).unlink()
+                self.assertFalse(selected_owners_have_evidence(directory, mode))
 
     # case: S-262.17
     def test_selected_owner_placeholder_is_ignored_only_for_the_unassigned_runner(self):
@@ -867,13 +917,14 @@ exec "$REAL_TAR" "$@"
                  "status": "PASS", "cases": []},
                 {"name": "verify Commit Registry signature and provenance", "mode": "local",
                  "status": "PASS", "cases": ["S-268.1"]}]}
-        from dispatch_registry import RUNNERS
+        from dispatch_registry import RUNNERS, installer_case_report_name, service_report_name
         owner_selector = next(selector for selector, steps in plan["selectedOwningStepsByRunner"].items()
                               if "verify Commit Registry signature and provenance" in steps)
         runner = RUNNERS[owner_selector]
-        owner_report = mode_dir / ("service-local.json" if runner.service_profile == "nightly" else
-                                   f"installer-case-local-{runner.front_door}-{runner.scenario}-"
-                                   f"{runner.variant}.json")
+        owner_report = mode_dir / (service_report_name("local", owner_selector)
+                                   if runner.service_profile == "nightly"
+                                   else installer_case_report_name("local", runner.front_door, runner.scenario,
+                                                                   runner.variant, owner_selector))
         owner_report.write_text(__import__("json").dumps(report), encoding="utf-8")
         self.assertTrue(selected_owners_have_evidence(mode_dir, "local"))
         report["steps"] = report["steps"][1:]
@@ -1536,11 +1587,11 @@ exec "$REAL_TAR" "$@"
         result = self._run("local")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         local_runs = [row for row in self.calls.read_text().splitlines()
-                      if row == "journey service-local:explore --no-build"]
+                      if row == "journey service-local:explore,service-marketplace-registry:local --no-build"]
         self.assertEqual(len(local_runs), 2)
         self.assertTrue((self.root / "out/local/infra-failed.log").is_file())
         self.assertEqual(
-            sum(row == "journey service-secured:explore --no-build"
+            sum(row == "journey service-marketplace-registry:secured,service-secured:explore --no-build"
                 for row in self.calls.read_text().splitlines()),
             1,
         )
@@ -1550,10 +1601,10 @@ exec "$REAL_TAR" "$@"
         result = self._run("local", "ordinary")
         self.assertNotEqual(result.returncode, 0)
         local_runs = [row for row in self.calls.read_text().splitlines()
-                      if row == "journey service-local:explore --no-build"]
+                      if row == "journey service-local:explore,service-marketplace-registry:local --no-build"]
         self.assertEqual(len(local_runs), 1)
         secured_runs = [row for row in self.calls.read_text().splitlines()
-                        if row == "journey service-secured:explore --no-build"]
+                        if row == "journey service-marketplace-registry:secured,service-secured:explore --no-build"]
         self.assertEqual(len(secured_runs), 1)
         self.assertFalse((self.root / "out/local/infra-failed.log").exists())
         self.assertTrue((self.root / "out/local/local.json").is_file())

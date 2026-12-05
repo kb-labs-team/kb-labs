@@ -65,7 +65,8 @@ elif [[ -n "${KB_JOURNEY_ONLY:-}" ]]; then
   selected_selectors="$KB_JOURNEY_ONLY"
   compose_profiles_json="$(python3 e2e/journey/dispatch_registry.py --lanes "$selected_selectors")"
 elif [[ -z "$compose_action" ]]; then
-  selected_selectors="$(python3 e2e/journey/select_from_cases.py)"
+  selected_matrix="$(python3 e2e/journey/select_from_cases.py)"
+  selected_selectors="$(python3 -c 'import json,sys; print(",".join(json.load(sys.stdin)))' <<< "$selected_matrix")"
   compose_profiles_json="$(python3 e2e/journey/dispatch_registry.py --lanes "$selected_selectors")"
 fi
 compose_profiles=""
@@ -168,11 +169,11 @@ run_selector() {
   while IFS= read -r selector; do
     [[ -z "$selector" ]] && continue
     runner_json="$(dispatch_selector "$selector")"
-    while IFS=$'\t' read -r runner_selector front scenario variant profile; do
+    while IFS=$'\t' read -r runner_selector front scenario variant profile lane; do
       unset KB_JOURNEY_SERVICE_PROFILE
       if [[ -n "$profile" ]]; then export KB_JOURNEY_SERVICE_PROFILE="$profile"; fi
-      run_journey "$runner_selector" "$front" "$scenario" "$variant"
-    done < <(python3 -c 'import json,sys; print("\n".join("\t".join((d["selector"],d["front_door"],d["scenario"],d["variant"],d["service_profile"])) for d in json.load(sys.stdin)))' <<< "$runner_json")
+      run_journey "$runner_selector" "$front" "$scenario" "$variant" "$lane"
+    done < <(python3 -c 'import json,sys; print("\n".join("\t".join((d["selector"],d["front_door"],d["scenario"],d["variant"],d["service_profile"],d["lane"])) for d in json.load(sys.stdin)))' <<< "$runner_json")
   done <<< "$(printf '%s' "$selectors" | tr ',' '\n')"
   if (( had_profile )); then export KB_JOURNEY_SERVICE_PROFILE="$saved_profile"; else unset KB_JOURNEY_SERVICE_PROFILE; fi
 }
@@ -218,7 +219,7 @@ start_project_container_monitors
 journey_wait_container_publisher
 
 run_journey() {
-  local runner_selector="$1" front_door="$2" scenario="$3" variant="$4"
+  local runner_selector="$1" front_door="$2" scenario="$3" variant="$4" lane="${5:-}"
   local container_name="journey-runner-$$-${RUN_INDEX}" container_id container_exit completion_owners
   local runner_env=(
     -e KB_JOURNEY_SCENARIO -e KB_JOURNEY_FRONT_DOOR -e KB_JOURNEY_VARIANT
@@ -226,6 +227,9 @@ run_journey() {
     -e KB_JOURNEY_SELECTED_STEPS -e KB_JOURNEY_PREREQUISITE_STEPS -e KB_JOURNEY_PREREQUISITE_FLOWS
     -e KB_JOURNEY_SELECTED_OWNING_STEPS -e KB_JOURNEY_SELECTED_CAPABILITIES
   )
+  if [[ "$lane" != marketplace-registry && ",${COMPOSE_PROFILES:-}," == *",marketplace-registry,"* ]]; then
+    runner_env+=(-e KB_JOURNEY_MARKETPLACE_REGISTRY_URL= -e KB_JOURNEY_MARKETPLACE_PUBLIC_KEY_B64=)
+  fi
   if [[ -n "$selection_json" ]]; then
     completion_owners="$(python3 -c 'import json,sys; plan=json.load(sys.stdin); print(json.dumps(plan["selectedOwningStepsByRunner"].get(sys.argv[1], {}), separators=(",",":")))' \
       "$runner_selector" <<< "$selection_json")"

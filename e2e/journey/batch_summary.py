@@ -12,7 +12,7 @@ from typing import Any
 
 from scoreboard_contract import release_gate_modes
 from scoreboard import write_scoreboards
-from dispatch_registry import RUNNERS
+from dispatch_registry import RUNNERS, installer_case_report_name, service_report_name
 
 
 STAGES = ("reset", "build", "unit", "candidate", "local", "secured", "total")
@@ -99,22 +99,17 @@ def selected_owners_have_evidence(directory: Path, mode: str) -> bool:
         return False
     report_runners: dict[str, str] = {}
     runner_reports: dict[str, str] = {}
-    service_selectors = []
     for selector in selectors:
         runner = RUNNERS.get(selector)
         if runner is None or runner.mode != mode:
             return False
-        report_name = f"installer-case-{mode}-{runner.front_door}-{runner.scenario}-{runner.variant}.json"
+        report_name = installer_case_report_name(mode, runner.front_door, runner.scenario, runner.variant, selector)
         if report_name in report_runners:
             return False
         report_runners[report_name] = selector
         runner_reports[selector] = report_name
         if runner.service_profile == "nightly":
-            service_selectors.append(selector)
-    if len(service_selectors) > 1:
-        return False
-    if service_selectors:
-        report_runners[f"service-{mode}.json"] = service_selectors[0]
+            report_runners[service_report_name(mode, selector)] = selector
 
     owner_obligations = [(name, claim) for name, claims in owners.items()
                          if isinstance(name, str) and isinstance(claims, list)

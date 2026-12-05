@@ -618,6 +618,7 @@ export class RegistryService {
 
     const all = await this.listPublicPackages();
     const results = all.filter(p =>
+      p.identity?.toLowerCase().includes(q) ||
       p.name.toLowerCase().includes(q) ||
       p.fullName.toLowerCase().includes(q) ||
       p.description?.toLowerCase().includes(q) ||
@@ -731,6 +732,8 @@ export class RegistryService {
         handle: entry.authorHandle,
         name: entry.name,
         fullName: `${entry.authorHandle}/${entry.name}`,
+        identity: versionIdentity(entry, latest),
+        permissions: latest.meta?.permissions,
         version: latest.version,
         description: meta.description,
         author: meta.author,

@@ -6,9 +6,9 @@
  */
 
 import * as React from 'react';
-import { UIModal, UIForm, UIFormItem, UIInput, UIMessage, useUIForm } from '@kb-labs/studio-ui-kit';
+import { UIModal, UIForm, UIFormItem, UIInput, UIMessage, UIButton, useUIForm } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '@/providers/data-sources-provider';
-import { useAddProject } from '@kb-labs/studio-data-client';
+import { useAddProject, usePickProjectDirectory } from '@kb-labs/studio-data-client';
 
 export interface AddProjectModalProps {
   open: boolean;
@@ -24,7 +24,9 @@ interface FormValues {
 export function AddProjectModal({ open, onClose, onAdded }: AddProjectModalProps) {
   const { projects: projectsSource } = useDataSources();
   const addProject = useAddProject(projectsSource);
+  const pickDirectory = usePickProjectDirectory(projectsSource);
   const [form] = useUIForm<FormValues>();
+  const [pickerError, setPickerError] = React.useState<string | null>(null);
 
   const reset = React.useCallback(() => {
     form.resetFields();
@@ -53,6 +55,16 @@ export function AddProjectModal({ open, onClose, onAdded }: AddProjectModalProps
     form.validateFields().then(submit).catch(() => undefined);
   }, [form, submit]);
 
+  const handleBrowse = React.useCallback(async () => {
+    setPickerError(null);
+    try {
+      const path = await pickDirectory.mutateAsync();
+      if (path !== null) form.setFieldsValue({ path });
+    } catch {
+      setPickerError('Folder picker is unavailable. Enter the folder path manually.');
+    }
+  }, [form, pickDirectory]);
+
   return (
     <UIModal
       open={open}
@@ -70,6 +82,10 @@ export function AddProjectModal({ open, onClose, onAdded }: AddProjectModalProps
         >
           <UIInput placeholder="/absolute/path/to/project" autoFocus />
         </UIFormItem>
+        <UIButton htmlType="button" data-testid="project-browse" onClick={() => void handleBrowse()} disabled={pickDirectory.isPending}>
+          {pickDirectory.isPending ? 'Opening folder picker…' : 'Browse'}
+        </UIButton>
+        {pickerError && <div role="alert">{pickerError}</div>}
         <UIFormItem label="Name (optional)" name="name">
           <UIInput placeholder="Defaults to the folder name" />
         </UIFormItem>

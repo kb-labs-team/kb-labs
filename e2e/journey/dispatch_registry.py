@@ -44,11 +44,26 @@ RUNNERS = {
         ("e2e/journey/runner.py", "e2e/journey/service_runner.py"), claim_family="service", batch_default=True),
     "service-marketplace-registry:local": Runner(
         "service-marketplace-registry:local", "agent", "explore", "default", "local", "nightly",
-        ("e2e/journey/runner.py", "e2e/journey/service_runner.py"), lane=MARKETPLACE_REGISTRY_LANE),
+        ("e2e/journey/runner.py", "e2e/journey/service_runner.py"), lane=MARKETPLACE_REGISTRY_LANE, batch_default=True),
     "service-marketplace-registry:secured": Runner(
         "service-marketplace-registry:secured", "human", "explore", "secured", "secured", "nightly",
-        ("e2e/journey/runner.py", "e2e/journey/service_runner.py"), lane=MARKETPLACE_REGISTRY_LANE),
+        ("e2e/journey/runner.py", "e2e/journey/service_runner.py"), lane=MARKETPLACE_REGISTRY_LANE, batch_default=True),
 }
+
+
+def _runner_report_suffix(selector: str) -> str:
+    runner = RUNNERS.get(selector)
+    return f"-{runner.lane}" if runner and runner.lane else ""
+
+
+def installer_case_report_name(mode: str, front: str, scenario: str, variant: str, selector: str) -> str:
+    return f"installer-case-{mode}-{front}-{scenario}-{variant}{_runner_report_suffix(selector)}.json"
+
+
+def service_report_name(mode: str, selector: str) -> str:
+    return f"service-{mode}{_runner_report_suffix(selector)}.json"
+
+
 RUNNER_GROUPS = {
     "service-modes": ("agent:commit", "service-secured:explore"),
 }

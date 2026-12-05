@@ -31,6 +31,8 @@ from urllib.parse import urlsplit, urlunsplit
 from studio_steps import (create_studio_access_tokens, create_studio_environment,
                           create_studio_member, playwright_case_passed, run_studio_browser_step)
 from studio_fixture_steps import prepare_studio_fixtures
+from studio_marketplace_steps import run_studio_marketplace_journey
+from dispatch_registry import RUNNERS, installer_case_report_name, service_report_name
 from platform_update_steps import run_platform_update_steps
 from bootstrap_secret_steps import (register_install_password_absence_step,
                                     register_supplied_password_absence_step)
@@ -1100,7 +1102,7 @@ def finalize_run(passed: bool) -> int:
         SELECTED_CLAIM_COMPLETION_CHECKED = True
         journey_results = [journey.result().__dict__ for journey in Journey.run_instances()]
         mode = CASE_JOURNEY.mode
-        service_report = report.with_name(f"service-{mode}.json")
+        service_report = report.with_name(service_report_name(mode, CASE_JOURNEY.runner_selector))
         if service_report.is_file():
             try:
                 journey_results.append(json.loads(service_report.read_text(encoding="utf-8")))
@@ -1124,7 +1126,7 @@ def finalize_run(passed: bool) -> int:
     report.parent.mkdir(parents=True, exist_ok=True)
     if CASE_JOURNEY is not None:
         case_report = report.with_name(
-            f"installer-case-{CASE_JOURNEY.mode}-{FRONT_DOOR}-{SCENARIO}-{VARIANT}.json")
+            installer_case_report_name(CASE_JOURNEY.mode, FRONT_DOOR, SCENARIO, VARIANT, CASE_JOURNEY.runner_selector))
         result = CASE_JOURNEY.result().__dict__
         result["case_run"] = apply_clean_install_case_evidence(
             result["case_run"], result["steps"], claim_id="PC-001.2",
@@ -1144,7 +1146,7 @@ def finalize_run(passed: bool) -> int:
     if (not passed and BASE_ENV.get("KB_JOURNEY_SERVICE_PROFILE") == "nightly"
             and (VARIANT.endswith("secured") or SCENARIO == "explore")):
         mode = "secured" if VARIANT.endswith("secured") else "local"
-        service_report = report.with_name(f"service-{mode}.json")
+        service_report = report.with_name(service_report_name(mode, CASE_JOURNEY.runner_selector if CASE_JOURNEY else ""))
         if not service_report.exists():
             record_runner_failure(service_report, mode, FIRST_FAILURE)
     if not passed:
@@ -2414,7 +2416,10 @@ def _main(*, update_variant_runner=None):
             lambda: None if (workflow_dir / "e2e-hello.yml").is_file()
             else "workflow fixture e2e-hello.yml is missing",
         )
-        auth_report = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).with_name(f"service-auth-{mode}.json")
+        report_root = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md"))
+        runner_spec = RUNNERS.get(CASE_JOURNEY.runner_selector)
+        lane_suffix = f"-{runner_spec.lane}" if runner_spec and runner_spec.lane else ""
+        auth_report = report_root.with_name(f"service-auth-{mode}{lane_suffix}.json")
         auth_journey = Journey(mode, f"auth-{mode}", parent=CASE_JOURNEY)
         if mode == "secured":
             from secured_connection_steps import register_secured_connection_steps
@@ -2611,8 +2616,24 @@ def _main(*, update_variant_runner=None):
             outer_graph.probe_state("session", "auth", "fresh admin login", session_probe)
         else:
             outer_graph.probe_state("session", "auth", "local auth mode", lambda: None)
+        CASE_JOURNEY.step(
+            "Studio and CLI use the signed Marketplace Registry across a host restart",
+            "marketplace.registry",
+            lambda: run_studio_marketplace_journey(
+                mode=mode, env=service_env, main_project=PROJECT, kb_bin=str(BIN / "kb"),
+                report=report_root.with_name(f"studio-marketplace-{mode}.json"),
+                restart=lambda: restart_shared_host(outer_graph, launcher, env, "Studio Marketplace restart"),
+                runner=run_command,
+            ),
+            cases=["S-182.1", "S-182.2", "S-182.3", "S-182.4", "S-182.5", "S-182.6",
+                   "S-182.7", "S-182.8", "S-182.9", "S-182.10", "S-010.9",
+                   "S-011.7", "S-011.8", "S-011.9"],
+            requires=("state:host-running", "state:project-registered", "state:session"),
+            runners=("service-marketplace-registry:local", "service-marketplace-registry:secured"),
+        )
+        capture_case_failure()
         prepare_workflow_fixtures(PROJECT)
-        service_report = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).with_name(f"service-{mode}.json")
+        service_report = report_root.with_name(service_report_name(mode, CASE_JOURNEY.runner_selector))
         studio_fixture_file = service_report.with_name("studio-analytics-fixtures.json")
         project_fixture_file = service_report.with_name(f"project-fixtures-{mode}.json")
         studio_fixture_file.unlink(missing_ok=True)

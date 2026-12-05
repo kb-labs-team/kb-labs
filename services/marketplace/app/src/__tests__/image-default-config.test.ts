@@ -15,7 +15,10 @@ vi.mock("@kb-labs/plugin-runtime", () => ({ makeAssemblyHook: vi.fn() }));
 vi.mock("@kb-labs/shared-http", () => ({ getListenOptions: vi.fn(() => ({})) }));
 vi.mock("@kb-labs/shared-daemon", () => ({ runService: vi.fn() }));
 vi.mock("@kb-labs/marketplace-api", () => ({ createServer: mocks.createServer }));
-vi.mock("@kb-labs/marketplace-core", () => ({ MarketplaceService: mocks.MarketplaceService }));
+vi.mock("@kb-labs/marketplace-core", async importOriginal => ({
+  ...await importOriginal<typeof import('@kb-labs/marketplace-core')>(),
+  MarketplaceService: mocks.MarketplaceService,
+}));
 vi.mock("@kb-labs/core-extension-store", () => ({ createExtensionStore: mocks.createExtensionStore }));
 vi.mock("@kb-labs/marketplace-npm", () => ({
   NpmPackageSource: class NpmPackageSource { constructor(public options: unknown) {} },
@@ -59,4 +62,28 @@ describe("Marketplace image default config", () => {
       sources: [expect.objectContaining({ options: { registryUrl: generatedConfig.marketplace.sources[0]?.url } })],
     }));
   });
+  // case: S-182.1
+  it("searches the Registry source installed for the platform instead of the public default", async () => {
+    tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "kb-marketplace-registry-source-"));
+    const configDir = path.join(tempRoot, ".kb");
+    await fs.mkdir(configDir, { recursive: true });
+    await fs.writeFile(path.join(configDir, "kb.config.json"), JSON.stringify({ marketplace: {
+      sources: [{ kind: "registry", url: "http://127.0.0.1:4200/api/v1/marketplace-registry", signingPublicKey: "fixture-public-key" }],
+    } }));
+    mocks.createServer.mockResolvedValue({ listen: vi.fn(), close: vi.fn() });
+    mocks.MarketplaceService.mockImplementation(function (options) { return options; });
+    mocks.createExtensionStore.mockReturnValue({});
+    const fetch = vi.fn(async () => Response.json([]));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const { setup } = await import("../bootstrap.js");
+      await setup({ logger: { info: vi.fn() }, port: 5070, host: "127.0.0.1", platformRoot: tempRoot,
+        netOffset: 0, platform: {}, runtime: {} } as unknown as Parameters<typeof setup>[0]);
+      const catalog = mocks.MarketplaceService.mock.calls.at(-1)?.[0].catalog;
+      await expect(catalog.search("commit")).resolves.toEqual([]);
+      expect(fetch).toHaveBeenCalledWith(new URL("http://127.0.0.1:4200/api/v1/marketplace-registry/api/v1/packages?q=commit"),
+        { signal: expect.any(AbortSignal), redirect: "error" });
+    } finally { vi.unstubAllGlobals(); }
+  });
+
 });

@@ -12,7 +12,7 @@
 
 ## Work safely
 
-- Use `codex/<short-task-name>` for ordinary development and PR branches. A push to this namespace requires explicit user permission.
+- Use `<type>/<short-task-name>` for ordinary development and PR branches, including branches created by agents: `feature` for new behavior, `bugfix` for corrections, `refactoring` for internal changes that preserve behavior, and `docs` for documentation-only changes. Use lowercase, hyphen-separated task names; choose the primary purpose for mixed changes. Pushing these branches requires explicit user permission.
 - Reserve `verify/<short-task-name>` for hosted verification that intentionally runs remote verification on push. Follow the generated ref names when using the remote verification tool. `verify-candidate/*` is a separate namespace and needs explicit push permission.
 - Reserve `batch/<tag>` for an intentional full Journey batch. Use `batch/<tag>/cases/<base64url-case-ids>` or `batch/<tag>/areas/<area>` only when deliberately requesting that partial Journey selection. Never use `batch/*` for ordinary PRs: every push triggers the Journey batch workflow.
 - Creating a branch or naming a verification ref does not grant permission to push it. Never push directly to `master` or `develop`; follow the user's explicit and standing permissions.

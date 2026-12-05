@@ -39,6 +39,8 @@ import { isManifestV3, type ManifestV3 } from '@kb-labs/plugin-contracts';
 
 import type {
   MarketplaceSource,
+  PackageListing,
+  InstalledPlatformAdapter,
   PackageSource,
   EntityKindStrategy,
   MarketplaceServiceAPI,
@@ -56,6 +58,7 @@ import type {
   DoctorIssue,
 } from '@kb-labs/marketplace-contracts';
 import { setCacheEntry, removeCacheEntry } from './manifest-cache.js';
+import type { MarketplaceCatalog } from './registry-catalog.js';
 import { PluginStrategy } from './strategies/plugin-strategy.js';
 import { AdapterStrategy } from './strategies/adapter-strategy.js';
 import { resolveScopeRoot, resolveQueryRoots, type ServiceRoots } from './scope.js';
@@ -81,6 +84,10 @@ export interface MarketplaceServiceOptions {
   logger: ILogger;
   /** Resolve whether a marketplace adapter package currently owns a platform slot. */
   resolveSelectedAdapterSlot: (packageId: string) => Promise<string | null>;
+  /** Read platform slot bindings once for a complete operator inventory. */
+  getPlatformAdapterBindings?: () => Promise<Record<string, unknown>>;
+  /** Read-only KB Labs Marketplace Registry, independent of artifact resolution. */
+  catalog?: Pick<MarketplaceCatalog, 'search'>;
   /** Additional strategies beyond built-in plugin/adapter */
   strategies?: EntityKindStrategy[];
 }
@@ -141,7 +148,17 @@ function verifyResolvedArtifact(
 // Service
 // ---------------------------------------------------------------------------
 
+/** Platform bindings can point to an exported subpath of an installed package. */
+export function boundAdapterSlots(bindings: Record<string, unknown>, id: string): string[] {
+  return Object.entries(bindings).filter(([, binding]) => {
+    const specs: unknown[] = Array.isArray(binding) ? binding : [binding];
+    return specs.some(spec => typeof spec === 'string' && (spec === id || spec.startsWith(id + '/')));
+  }).map(([slot]) => slot);
+}
+
 export class MarketplaceService implements MarketplaceServiceAPI {
+  private readonly getPlatformAdapterBindings: MarketplaceServiceOptions['getPlatformAdapterBindings'];
+  private readonly catalog: MarketplaceServiceOptions['catalog'];
   private readonly roots: ServiceRoots;
   private readonly sources: MarketplaceSource[];
   private readonly extensionStore?: IExtensionStore;
@@ -157,6 +174,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   private readonly mutationTails = new Map<string, Promise<void>>();
 
   constructor(opts: MarketplaceServiceOptions) {
+    this.catalog = opts.catalog;
+    this.getPlatformAdapterBindings = opts.getPlatformAdapterBindings;
     this.roots = { platformRoot: opts.platformRoot, projectRoot: opts.projectRoot };
     this.sources = opts.sources;
     this.extensionStore = opts.extensionStore;
@@ -623,6 +642,36 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   // -------------------------------------------------------------------------
   // List / GetEntry (MarketplaceServiceAPI)
   // -------------------------------------------------------------------------
+
+  async searchCatalog(query: string, kind?: EntityKind): Promise<PackageListing[]> {
+    try {
+      if (!this.catalog) { throw new Error('Marketplace catalog is not configured'); }
+      const entries = await this.catalog.search(query.trim());
+      return entries.filter(entry => !kind || entry.primaryKind === kind);
+    } catch {
+      throw new ErrorEnvelopeError(createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+        details: { service: 'Marketplace catalog' },
+        message: 'The KB Labs Marketplace registry is unavailable.',
+        hint: 'Check the Marketplace registry address and retry.',
+      }));
+    }
+  }
+
+  async listInstalledPlatformAdapters(): Promise<InstalledPlatformAdapter[]> {
+    const diag = new DiagnosticCollector();
+    const lock = await readMarketplaceLock(this.roots.platformRoot, diag, 'platform');
+    if (diag.hasErrors() || !this.getPlatformAdapterBindings) {
+      throw new ErrorEnvelopeError(createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+        details: { service: 'Platform adapter inventory' },
+        hint: 'Check the platform configuration and Marketplace lock, then retry.',
+      }));
+    }
+    const bindings = await this.getPlatformAdapterBindings();
+    return Object.entries(lock?.adapters ?? {}).map(([id, entry]) => ({
+      id, version: entry.version, enabled: entry.enabled, scope: 'platform',
+      boundSlots: boundAdapterSlots(bindings, id),
+    }));
+  }
 
   async list(
     ctx: QueryScopeContext,

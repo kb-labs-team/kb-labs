@@ -5,38 +5,25 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DataSources } from '@kb-labs/studio-data-client';
 import { DataSourcesContext } from '@/providers/data-sources-provider';
+import { ProjectContextProvider } from '@/providers/project-context-provider';
 import { PluginsPage } from '../marketplace-page';
 
-describe('PluginsPage', () => {
+describe('Marketplace', () => {
   beforeEach(() => {
-    vi.stubGlobal('matchMedia', vi.fn().mockImplementation(() => ({
-      matches: false,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    })));
+    localStorage.setItem('kb-studio-active-project', 'prj_1');
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
   });
 
-  it('shows unavailable instead of an empty catalog when loading fails, and retries', async () => {
-    const getPlugins = vi.fn()
-      .mockRejectedValueOnce(new Error('registry route unavailable'))
-      .mockResolvedValueOnce({ manifests: [], apiBasePath: '/api/v1', diagnostics: { total: 0, items: [] } });
-    const sources = { plugins: { getPlugins } } as unknown as DataSources;
+  // case: S-182.8
+  it('shows an unavailable state on catalog failure and retries', async () => {
+    const search = vi.fn().mockRejectedValueOnce(new Error('registry unavailable')).mockResolvedValueOnce([]);
+    const sources = { projects: { listProjects: vi.fn().mockResolvedValue([{ id: 'prj_1', name: 'Project A', pathExists: true }]) }, marketplace: { search }, projectPlugins: { listPlugins: vi.fn().mockResolvedValue([]) } } as unknown as DataSources;
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <DataSourcesContext.Provider value={sources}>
-          <MemoryRouter><PluginsPage /></MemoryRouter>
-        </DataSourcesContext.Provider>
-      </QueryClientProvider>,
-    );
-
+    render(<QueryClientProvider client={queryClient}><DataSourcesContext.Provider value={sources}><ProjectContextProvider><MemoryRouter><PluginsPage /></MemoryRouter></ProjectContextProvider></DataSourcesContext.Provider></QueryClientProvider>);
     expect(await screen.findByText('Marketplace unavailable')).toBeTruthy();
-    expect(screen.getByLabelText('unavailable state')).toBeTruthy();
-    expect(screen.queryByText('No extensions found')).toBeNull();
-
+    expect(screen.getByText('Check the Marketplace Registry address and connection, then retry.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText('No extensions found')).toBeTruthy();
-    expect(getPlugins).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText('No packages found')).toBeTruthy();
+    expect(search).toHaveBeenCalledTimes(2);
   });
 });

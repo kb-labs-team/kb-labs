@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import type { ILogger, IContextLogger } from '@kb-labs/core-platform';
 import { createContextLogger } from '@kb-labs/core-platform';
 import type { PackageSource, MarketplaceSource, ResolvedPackage, InstalledPackage } from '@kb-labs/marketplace-contracts';
-import { MarketplaceService, MarketplaceVersionError } from '@kb-labs/marketplace-core';
+import { MarketplaceCatalog, MarketplaceService, MarketplaceVersionError } from '@kb-labs/marketplace-core';
 import { NpmPackageSource, PackageInstallError, RegistryPackageSource } from '@kb-labs/marketplace-npm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from '../server.js';
@@ -90,6 +90,73 @@ describe('Marketplace API error boundary', () => {
       server.close(() => resolve());
     })));
     await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
+  });
+
+  // case: S-182.1, S-182.8
+  it('searches only the configured Marketplace catalog and keeps source failures distinct from empty results', async () => {
+    const { logger } = makeContextLogger();
+    const npm = new NpmPackageSource({ registryUrl: 'https://npm.test' });
+    const catalog = new MarketplaceCatalog({ registryUrl: 'https://catalog.test' });
+    const service = new MarketplaceService({ platformRoot: '/unused', logger, sources: [npm], catalog, resolveSelectedAdapterSlot: async () => null });
+    const server = await createServer({ service, logger });
+    servers.push(server);
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      expect(String(input)).toBe('https://catalog.test/api/v1/packages?q=commit');
+      return Response.json([
+        { identity: '@team/commit', version: '2.0.0', primaryKind: 'plugin', permissions: ['network'] },
+        { fullName: 'legacy/commit', version: '1.2.0', primaryKind: 'plugin' },
+        { identity: '@team/adapter', version: '1.0.0', primaryKind: 'adapter' },
+      ]);
+    });
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const url = '/api/v1/marketplace/catalog?q=commit&kind=plugin';
+      const result = await server.inject({ url });
+      expect(result.statusCode).toBe(200);
+      expect(result.json().entries).toEqual([
+        { id: '@team/commit', version: '2.0.0', primaryKind: 'plugin', provides: ['plugin'], permissions: ['network'] },
+        { id: 'legacy/commit', version: '1.2.0', primaryKind: 'plugin', provides: ['plugin'], installable: false },
+      ]);
+      fetch.mockResolvedValueOnce(Response.json([]));
+      expect((await server.inject({ url })).json()).toEqual({ entries: [] });
+      fetch.mockRejectedValue(new Error('Registry unavailable'));
+      const unavailable = await server.inject({ url });
+      expect(unavailable.statusCode).toBe(503);
+      expect(unavailable.json().error.code).toBe('KB_SERVICE_UNAVAILABLE');
+      expect(fetch).toHaveBeenCalledTimes(3);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  // case: S-182.6
+  it('lists platform adapter versions and selected slots without exposing paths or config options', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'marketplace-adapter-catalog-'));
+    roots.push(root);
+    await mkdir(path.join(root, '.kb'));
+    await writeFile(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+      schema: 'kb.marketplace/3', plugins: {}, adapters: { '@team/cache': {
+        source: 'platform', version: '1.0.0', integrity: 'sha256-fixture', resolvedPath: 'node_modules/@team/cache', enabled: true,
+      } },
+    }));
+    const { logger } = makeContextLogger();
+    const service = new MarketplaceService({ platformRoot: root, logger, sources: [], getPlatformAdapterBindings: async () => ({ cache: '@team/cache', kvStore: ['@team/cache/kv'], logs: '@team/cache-plus' }), resolveSelectedAdapterSlot: async () => 'cache' });
+    const server = await createServer({ service, logger });
+    servers.push(server);
+    const url = '/api/v1/marketplace/adapters/installed';
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', 'adapter-test-secret');
+    const headers = {
+      'x-internal-secret': 'adapter-test-secret', 'x-kb-auth-type': 'user', 'x-kb-auth-user-id': 'test',
+      'x-kb-auth-namespace-id': 'test', 'x-kb-auth-tier': 'free', 'x-kb-auth-permissions': '[]',
+    };
+    try {
+      expect((await server.inject({ url })).statusCode).toBe(401);
+      const denied = await server.inject({ url, headers });
+      expect(denied.statusCode).toBe(403);
+      expect(denied.json().error.details.permission).toBe('platform-settings:read');
+      headers['x-kb-auth-permissions'] = JSON.stringify(['platform-settings:read']);
+      const result = await server.inject({ url, headers });
+      expect(result.statusCode).toBe(200);
+      expect(result.json()).toEqual({ entries: [{ id: '@team/cache', version: '1.0.0', enabled: true, scope: 'platform', boundSlots: ['cache', 'kvStore'] }] });
+    } finally { vi.unstubAllEnvs(); }
   });
 
   // case: S-051.2

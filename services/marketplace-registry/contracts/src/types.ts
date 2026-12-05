@@ -144,6 +144,9 @@ export interface ShareToken {
 // ---------------------------------------------------------------------------
 
 export interface RegistryPackageSummary {
+  /** Identity and permissions of the visible version that produced the listing. */
+  identity?: string;
+  permissions?: string[];
   handle: string;
   name: string;
   fullName: string;

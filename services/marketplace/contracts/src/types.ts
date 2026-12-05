@@ -34,9 +34,22 @@ export interface InstalledPackage {
 }
 
 /**
- * Brief listing entry for search results.
+ * Read-only snapshot of a platform adapter and the slots bound to it.
  */
+export interface InstalledPlatformAdapter {
+  id: string;
+  version: string;
+  enabled: boolean;
+  scope: 'platform';
+  boundSlots: string[];
+}
+
+/** A published package that can be inspected before installation. */
 export interface PackageListing {
+  /** False for older Registry records without a canonical Marketplace install identity. */
+  installable?: false;
+  /** Absent when the publisher did not supply a permission declaration. */
+  permissions?: string[];
   id: string;
   version: string;
   description?: string;

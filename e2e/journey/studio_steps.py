@@ -71,7 +71,8 @@ def _playwright_browser_preflight(env: dict[str, str]) -> str | None:
     return None
 
 
-def create_studio_member(base_url: str, admin_email: str, admin_password: str) -> tuple[str, str]:
+def create_studio_member(base_url: str, admin_email: str, admin_password: str, *,
+                         email: str = "journey-member@example.test") -> tuple[str, str]:
     store_report_secret(os.environ, "KB_JOURNEY_ADMIN_PASSWORD", admin_password,
                         "Studio fixture admin password")
     def post(path: str, payload: dict, token: str = "") -> dict:
@@ -93,7 +94,7 @@ def create_studio_member(base_url: str, admin_email: str, admin_password: str) -
         raise RuntimeError("secured admin login returned no access token")
     store_report_secret(os.environ, "KB_JOURNEY_STUDIO_ACCESS_TOKEN", token,
                         "Studio fixture admin access token")
-    invite = post("/auth/invites", {"email": "journey-member@example.test", "role": "member"}, token)
+    invite = post("/auth/invites", {"email": email, "role": "member"}, token)
     activation_path = urllib.parse.urlparse(str(invite.get("activationUrl") or "")).path
     if "/activate/" not in activation_path:
         raise RuntimeError("member invite returned no Studio activation link")
@@ -102,7 +103,7 @@ def create_studio_member(base_url: str, admin_email: str, admin_password: str) -
                         "Studio fixture activation token")
     member_password = "JourneyMember123!"
     post("/auth/activate", {"token": activation_token, "password": member_password})
-    return "journey-member@example.test", member_password
+    return email, member_password
 
 
 def create_studio_access_tokens(base_url: str, admin_email: str, admin_password: str,

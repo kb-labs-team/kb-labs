@@ -29,6 +29,10 @@ export function useAddProject(source: ProjectsDataSource) {
   });
 }
 
+export function usePickProjectDirectory(source: ProjectsDataSource) {
+  return useMutation({ mutationFn: () => source.pickDirectory() });
+}
+
 export function useRemoveProject(source: ProjectsDataSource) {
   const queryClient = useQueryClient();
   return useMutation({

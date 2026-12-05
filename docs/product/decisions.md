@@ -699,7 +699,7 @@ Cases: S-054.2, S-024.5.
 
 ### Studio first tier
 
-The first-tier Studio pages are the current dashboard (described as it is), analytics, observability, user administration, projects, workflows, the marketplace, and the Commit plugin page as proof that marketplace plugins load.
+The first-tier Studio pages are the current dashboard (described as it is), analytics, observability, user administration, projects, workflows, and Marketplace. Marketplace searches the KB Labs Marketplace Registry catalog; npm registries such as Verdaccio are package sources and are not discovery catalogs. Marketplace owns catalog search/install, project plugin enable/disable and installed-plugin inspection, plus read-only inspection of platform adapters. The separate Plugins management navigation is removed. Plugin-contributed Studio pages remain separate routes when enabled. Adapter bindings remain platform-owned; installing or viewing an adapter does not bind it. Local and secured behavior is covered by S-011, S-046, and S-182. Team/cloud Marketplace UI coverage remains planned with S-266; secured mode alone does not establish a hosted deployment guarantee.
 Cases: S-020, S-046, S-106 to S-108, S-120 to S-125.
 
 ### History retention

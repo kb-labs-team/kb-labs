@@ -1021,6 +1021,7 @@ def read_coverage_result(result: CompletedProcess[str]) -> dict:
 
 
 def selectors_from_coverage(results: list[dict]) -> list[str]:
+    root = resource_root()
     selected: set[str] = set()
     for coverage in results:
         mode = coverage.get("mode")
@@ -1033,7 +1034,14 @@ def selectors_from_coverage(results: list[dict]) -> list[str]:
                 for claim in step.get("claims", []):
                     if claim.get("kind") not in {"journey", "e2e"}:
                         continue
-                    selected.update(runners_for_source(str(claim.get("source", "")), mode))
+                    source = str(claim.get("source", ""))
+                    selected.update(runners_for_source(source, mode))
+                    if claim.get("kind") == "journey" and source.startswith("e2e/journey/"):
+                        declaration = _case_declarations(source, root).get(int(claim.get("line", 0)), {})
+                        for selector in declaration.get("runners", ()):
+                            runner = RUNNERS[selector]
+                            if runner.mode == mode and runner.batch_default and runner.lane:
+                                selected.add(selector)
     return sorted(selected)
 
 

@@ -13,6 +13,7 @@ export type {
   ResolvedPackage,
   InstalledPackage,
   PackageListing,
+  InstalledPlatformAdapter,
   PublishMetadata,
   PublishResult,
 

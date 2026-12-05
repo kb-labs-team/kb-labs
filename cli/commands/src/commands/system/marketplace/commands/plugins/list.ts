@@ -1,5 +1,6 @@
 import { defineCommand, validationError, handleError, type PluginCommandContextV3, type CommandResult } from '@kb-labs/sdk';
 
+import type { MarketplaceEntry } from '@kb-labs/plugin-contracts';
 import { get } from '../../http.js';
 import { resolveCliQueryScope, CliScopeError } from '../../scope.js';
 
@@ -17,6 +18,7 @@ interface EntryRow {
   provides: string[];
   enabled: boolean;
   scope: 'platform' | 'project';
+  signatureStatus?: Extract<MarketplaceEntry, { source: 'marketplace' }>['signatureStatus'];
 }
 
 interface ListResultData {
@@ -62,7 +64,9 @@ export default defineCommand<unknown, ListInput, ListResultData>({
               items: data.entries.map(e => {
                 const icon = e.enabled !== false ? '✅' : '⏸';
                 const scopeTag = showScopeColumn ? ` [${e.scope}]` : '';
-                return `${icon} ${e.id} ${e.version} (${e.source})${scopeTag}`;
+                const provenance = e.signatureStatus === 'verified' ? `${e.source}, signature verified`
+                  : e.signatureStatus === 'unsigned' ? `${e.source}, unsigned` : e.source;
+                return `${icon} ${e.id} ${e.version} (${provenance})${scopeTag}`;
               }),
             }],
           });

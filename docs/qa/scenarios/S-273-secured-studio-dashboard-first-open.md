@@ -1,6 +1,6 @@
 ---
 id: S-273
-title: Secured Studio — open the dashboard without registered projects
+title: Secured Studio — choose a project folder from the Host
 persona: solo-developer
 area: studio
 priority: P1
@@ -12,17 +12,20 @@ surfaces: [studio]
 
 ## Goal
 
-Open the Studio dashboard in secured mode as an administrator when no project
-has been registered and see the current platform health and Studio frame.
+As a signed-in administrator in secured mode, choose a project folder from the
+Host in the first-project welcome flow, with manual path entry available as a
+fallback.
 
 ## Prerequisites
 
 - [ ] A secured-mode fixture with a signed-in administrator, healthy gateway, and no registered projects.
-- [ ] The secured account has `platform-settings:read`.
-- [ ] The current default Studio journey seeds a project; a dedicated no-project secured fixture is still needed to verify this case.
+- [ ] The secured account has permission to register projects.
+- [ ] A writable project folder. The Host folder picker requires a graphical Host and an available loopback listener. A browser on the Host can use it directly; a remote browser can use it when an SSH tunnel makes the listener reachable, with a person choosing in the dialog on the Host. Without loopback access or on a headless Host, manual path entry is available.
 
 ## Steps
 
 | # | Action | Expected |
 |---|---|---|
-| S-273.1 | In secured mode with no registered projects, sign in as the administrator and open `/`; request `GET /api/v1/studio/registry` and `GET /api/v1/plugins/registry` with the signed-in Gateway session | Both authenticated requests return HTTP 200 with `{ ok: true, data: ... }`. The Studio `data` has `schema: "kb.studio/2"`, `schemaVersion: 2`, and a `plugins` array; the catalog `data` has a `manifests` array. Empty arrays are valid and render the empty Marketplace state. The same dashboard headings, Gateway health card, project empty label, Search, notification bell, core sidebar entries, and footer sections as S-120.1 are visible. The profile and footer user item show the signed-in administrator email. Settings is present because this administrator has `platform-settings:read`; the API connection label and extension count still reflect the Studio registry. |
+| S-273.1 | In secured mode with no registered projects, sign in as the administrator and open `/` on a graphical Host with its loopback listener available, either in the Host browser or through a remote browser connected by SSH tunnel; choose a folder through the Host folder picker and continue | Studio shows the `Welcome to KB Labs` state. The Host opens a native folder dialog; a person chooses the folder on the Host and its path appears in the welcome form. Continuing registers and selects the project, opens the dashboard, and keeps the administrator signed in. The folder contents are not changed. |
+| S-273.2 | In the secured welcome flow on a graphical Host with its loopback listener available, either in the Host browser or through a remote browser connected by SSH tunnel, enter a path and cancel the Host folder picker in the dialog on the Host | The welcome screen remains open, the entered path is unchanged, no project is registered or selected, and the administrator remains signed in. |
+| S-273.3 | In the secured welcome flow with no loopback access to the Host listener or with a headless Host, attempt folder selection, enter a valid path manually, and continue | Studio does not open a native dialog and explains that folder selection is unavailable; manual path entry remains usable. Submitting registers and selects the project and opens the dashboard while retaining the administrator session. |

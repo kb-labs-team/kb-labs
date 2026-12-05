@@ -861,6 +861,31 @@ def _prepare_registry_commit_publish_package(workspace: Path, fixture_parent: Pa
     return fixture_root, fixture_version
 
 
+def publish_registry_commit_fixture(project: Path, base_env: dict[str, str],
+                                    runner: CommandRunner = run_command) -> tuple[str, dict]:
+    """Pack and publish an unused Commit version through the installed Gateway."""
+    _assert_registry_gateway_config(base_env)
+    wait_for_marketplace_ready(project, base_env, runner)
+    base_env["KB_REGISTRY_URL"] = (
+        f"{_installed_gateway_url(base_env)}/api/v1/marketplace-registry/api/v1")
+    workspace = Path(base_env.get("KB_JOURNEY_WORKSPACE_ROOT", Path(__file__).resolve().parents[2]))
+    active_platform = active_platform_root(Path(base_env["KB_JOURNEY_PLATFORM_ROOT"]))
+    with tempfile.TemporaryDirectory(
+            prefix="kb-registry-commit-publish-", dir=base_env.get("HOME")) as fixture_directory:
+        commit_package, expected_version = _prepare_registry_commit_publish_package(
+            workspace, Path(fixture_directory), active_platform, base_env, runner)
+        published = _json(_publish_workspace_fixture(workspace, str(commit_package), base_env, runner),
+                           commit_publish_command(commit_package))
+    version = published.get("version")
+    if version != expected_version:
+        raise RuntimeError("Registry publisher returned a Commit version different from the prepared package")
+    resolved_package = _registry_resolve_exact_commit_version(base_env, version)
+    if (not isinstance(resolved_package, dict) or resolved_package.get("id") != "@kb-labs/commit"
+            or resolved_package.get("version") != version or not resolved_package.get("integrity")):
+        raise RuntimeError("Registry resolve did not return the published Commit package and integrity")
+    return version, resolved_package
+
+
 def prepare_registry_commit_project_fixture(journey: Journey, project_root: str | Path, registry: str,
                                             env: dict[str, str] | None = None,
                                             runner: CommandRunner = run_command) -> dict | None:
@@ -902,25 +927,8 @@ def prepare_registry_commit_project_fixture(journey: Journey, project_root: str 
                  runners=("service-marketplace-registry:local", "service-marketplace-registry:secured"))
 
     def install_fixture() -> None:
-        _assert_registry_gateway_config(base_env)
-        wait_for_marketplace_ready(project, base_env, runner)
-        base_env["KB_REGISTRY_URL"] = (
-            f"{_installed_gateway_url(base_env)}/api/v1/marketplace-registry/api/v1")
+        version, resolved_package = publish_registry_commit_fixture(project, base_env, runner)
         workspace = Path(base_env.get("KB_JOURNEY_WORKSPACE_ROOT", Path(__file__).resolve().parents[2]))
-        active_platform = active_platform_root(Path(base_env["KB_JOURNEY_PLATFORM_ROOT"]))
-        with tempfile.TemporaryDirectory(
-                prefix="kb-registry-commit-publish-", dir=base_env.get("HOME")) as fixture_directory:
-            commit_package, expected_version = _prepare_registry_commit_publish_package(
-                workspace, Path(fixture_directory), active_platform, base_env, runner)
-            published = _json(_publish_workspace_fixture(workspace, str(commit_package), base_env, runner),
-                               commit_publish_command(commit_package))
-        version = published.get("version")
-        if version != expected_version:
-            raise RuntimeError("Registry publisher returned a Commit version different from the prepared package")
-        resolved_package = _registry_resolve_exact_commit_version(base_env, version)
-        if (not isinstance(resolved_package, dict) or resolved_package.get("id") != "@kb-labs/commit"
-                or resolved_package.get("version") != version or not resolved_package.get("integrity")):
-            raise RuntimeError("Registry resolve did not return the published Commit package and integrity")
         for fixture_path in ("e2e/journey/fixtures/analytics-emitter", "plugins/qa"):
             publication = _json(_publish_workspace_fixture(workspace, fixture_path, base_env, runner),
                                 _publish_fixture_command(workspace, fixture_path))
@@ -1809,8 +1817,9 @@ def _run_marketplace_lifecycle_steps(journey: Journey, project_root: str | Path,
         with invocation_context(step_id="S-011.2"):
             result = cli(command)
         output = " ".join(f"{result.stdout or ''} {result.stderr or ''}".split())
-        if result.returncode != 0 or "disabled" not in output.lower() or "⏸" not in output:
-            raise RuntimeError(f"marketplace list did not show the disabled count and row marker: {output!r}")
+        expected_row = f"⏸ {commit_package} {commit_version} (marketplace, unsigned)"
+        if result.returncode != 0 or "disabled" not in output.lower() or expected_row not in output:
+            raise RuntimeError(f"marketplace list did not show the disabled count and {expected_row!r}: {output!r}")
     journey.step("confirm disabled Commit appears in list", "marketplace", assert_disabled_list, cases=["S-011.2"],
                  requires=("step:disable installed Commit plugin",))
 

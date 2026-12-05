@@ -13,6 +13,7 @@ import syncHandler from './commands/sync.js';
 import addHandler from './commands/plugins/add.js';
 import removeHandler from './commands/plugins/remove.js';
 import listHandler from './commands/plugins/list.js';
+import searchHandler from './commands/plugins/search.js';
 import enableHandler from './commands/plugins/enable.js';
 import disableHandler from './commands/plugins/disable.js';
 import doctorHandler from './commands/plugins/doctor.js';
@@ -49,6 +50,11 @@ const scopeFlag = {
   description: 'Marketplace scope to operate on',
 } as const;
 const jsonFlag = { type: 'boolean', description: 'Output JSON for automation' } as const;
+const queryScopeFlag = {
+  type: 'string',
+  choices: ['platform', 'project', 'all'],
+  description: 'Marketplace query scope',
+} as const;
 
 const marketplaceInstall = marketplaceCommand('install', 'Install package(s)', {
   dev: { type: 'boolean', description: 'Install development dependencies' },
@@ -82,8 +88,12 @@ const marketplacePluginRemove = marketplaceCommand('remove', 'Remove a local pro
   scope: scopeFlag,
 }, removeHandler, ['kb marketplace plugins remove @kb-labs/my-plugin']);
 const marketplacePluginList = marketplaceCommand('list', 'List installed plugins', {
-  scope: scopeFlag,
+  json: jsonFlag,
+  scope: queryScopeFlag,
 }, listHandler);
+const marketplacePluginSearch = marketplaceCommand('search', 'Search the Marketplace Registry for plugins', {
+  json: jsonFlag,
+}, searchHandler, ['kb marketplace plugins search commit --json']);
 const marketplacePluginEnable = marketplaceCommand('enable', 'Enable a plugin', {
   'dry-run': { type: 'boolean', description: 'Preview without enabling' },
   scope: scopeFlag,
@@ -100,6 +110,7 @@ const marketplacePluginsGroup = defineSystemCommandGroup('plugins', 'Plugin mana
   marketplacePluginAdd,
   marketplacePluginRemove,
   marketplacePluginList,
+  marketplacePluginSearch,
   marketplacePluginEnable,
   marketplacePluginDisable,
   marketplacePluginDoctor,

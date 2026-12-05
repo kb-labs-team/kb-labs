@@ -53,6 +53,10 @@ export class MockProjectsSource implements ProjectsDataSource {
     return found;
   }
 
+  async pickDirectory(): Promise<string | null> {
+    return null;
+  }
+
   async addProject(params: AddProjectParams): Promise<ProjectEntry> {
     if (this.projects.some((p) => p.path === params.path)) {
       throw new KBError(errorCodes.CONFLICT, `The project ${params.path} is already registered.`, 409);

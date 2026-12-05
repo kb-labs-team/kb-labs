@@ -11,6 +11,8 @@
  * disable anything.
  */
 
+import type { MarketplaceEntry } from '@kb-labs/plugin-contracts';
+
 export interface ProjectPluginEntry {
   id: string;
   version: string;
@@ -19,6 +21,7 @@ export interface ProjectPluginEntry {
   provides: string[];
   enabled: boolean;
   scope: 'platform' | 'project';
+  signatureStatus?: Extract<MarketplaceEntry, { source: 'marketplace' }>['signatureStatus'];
 }
 
 export interface ProjectPluginsDataSource {

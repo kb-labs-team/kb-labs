@@ -25,7 +25,7 @@ async function signInIfSecured(page: import('@playwright/test').Page) {
   await expect(page).not.toHaveURL(/\/login$/)
 }
 
-test('dashboard opens on a fresh host with an empty project registry @S-120.1', async ({ page }) => {
+test('project welcome opens on a fresh host with an empty project registry @S-120.1', async ({ page }) => {
   test.skip(!enabled || !emptyProjectPhase || accessMode !== 'local',
     'Runs only in the isolated local empty-project phase before project registration')
 
@@ -45,26 +45,17 @@ test('dashboard opens on a fresh host with an empty project registry @S-120.1', 
   expect(readyResponse.status()).toBe(200)
 
   await page.goto(`${GATEWAY}/`)
-  await expect(page.getByText('No registered project', { exact: true })).toBeVisible()
-  await expect(page.getByText('Intelligence Dashboard', { exact: true })).toBeVisible()
-  await expect(page.getByText('Real-time platform observability and performance analytics', { exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
-  await expect(page.getByText('Current gateway health and readiness.', { exact: true })).toBeVisible()
-  await expect(page.getByText('Gateway health', { exact: true })).toBeVisible()
-  await expect(page.getByText('Healthy', { exact: true })).toBeVisible()
-  await expect(page.getByText('Gateway is ready.', { exact: true })).toBeVisible()
-  await expect(page.locator('button').filter({ has: page.locator('svg.lucide-bell') })).toBeVisible()
-  await expect(page.getByText('local-admin', { exact: true }).first()).toBeVisible()
-  await expect(page.getByText('Online', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Search ⌘K', exact: true })).toBeVisible()
-  for (const label of ['Dashboard', 'Projects', 'Plugins', 'Marketplace', 'Analytics',
-    'Observability', 'Settings']) {
-    await expect(page.getByRole('menuitem', { name: new RegExp(`${label}$`, 'i') }).first()).toBeVisible()
-  }
-  await page.getByRole('menuitem', { name: /Analytics$/i }).click()
-  await expect(page.getByText('Adapters', { exact: true })).toBeVisible()
-  await expect(page.getByText('v0.1.0', { exact: true })).toBeVisible()
-  await expect(page.getByText('Help', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('project-welcome')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Welcome to KB Labs.', exact: true })).toBeVisible()
+  await expect(page.getByTestId('project-path')).toBeVisible()
+  await expect(page.getByTestId('project-add')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Intelligence Dashboard', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toHaveCount(0)
+  await expect(page.getByText('Gateway health', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: 'Active project' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Search ⌘K', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('menuitem')).toHaveCount(0)
+  await expect(page.locator('button').filter({ has: page.locator('svg.lucide-bell') })).toHaveCount(0)
 
   const studioRegistryResponse = await page.request.get(`${GATEWAY}/api/v1/studio/registry`)
   expect(studioRegistryResponse.status()).toBe(200)
@@ -84,15 +75,6 @@ test('dashboard opens on a fresh host with an empty project registry @S-120.1', 
   }
   expect(pluginRegistry.ok).toBe(true)
   expect(Array.isArray(pluginRegistry.data?.manifests)).toBe(true)
-  const studioPluginCount = studioRegistry.data!.plugins!.length
-  await expect(page.getByText(studioPluginCount > 0 ? 'Connected' : 'Disconnected', { exact: true })).toBeVisible()
-  if (studioPluginCount > 0) {
-    await expect(page.getByText(`${studioPluginCount} extension${studioPluginCount === 1 ? '' : 's'}`, { exact: true })).toBeVisible()
-  }
-  if (pluginRegistry.data!.manifests!.length === 0) {
-    await page.getByRole('menuitem', { name: /Marketplace$/i }).click()
-    await expect(page.getByText('No extensions found', { exact: true })).toBeVisible()
-  }
 })
 
 test('dashboard frame and Gateway health response @S-120.8 @S-020.6', async ({ page }) => {
@@ -155,7 +137,7 @@ test('Marketplace distinguishes an unavailable catalog from an empty one @S-120.
   await signInIfSecured(page)
 
   let catalogAttempts = 0
-  await page.route('**/api/v1/plugins/registry', async (route) => {
+  await page.route('**/api/v1/marketplace/catalog**', async (route) => {
     catalogAttempts += 1
     if (catalogAttempts === 1) {
       await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'unavailable' }) })
@@ -164,16 +146,17 @@ test('Marketplace distinguishes an unavailable catalog from an empty one @S-120.
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ ok: true, data: { manifests: [], apiBasePath: '/api/v1', diagnostics: { total: 0, items: [] } } }),
+      body: JSON.stringify({ entries: [] }),
     })
   })
 
   await page.goto(`${GATEWAY}/`)
   await page.getByRole('menuitem', { name: /Marketplace$/ }).click()
+  await page.getByRole('tab', { name: 'Discover', exact: true }).click()
   await expect(page.getByText('Marketplace unavailable', { exact: true })).toBeVisible()
-  await expect(page.getByText('No extensions found', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('No packages found', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Retry', exact: true }).click()
-  await expect(page.getByText('No extensions found', { exact: true })).toBeVisible()
+  await expect(page.getByText('No packages found', { exact: true })).toBeVisible()
   expect(catalogAttempts).toBe(2)
 })
 
