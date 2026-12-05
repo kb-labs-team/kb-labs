@@ -377,6 +377,32 @@ class InstallerCaseStepsTest(unittest.TestCase):
         self.assertNotIn("npm_config_registry", captured["env"])
         self.assertNotIn("NPM_CONFIG_REGISTRY", captured["env"])
 
+    def test_candidate_provenance_refusal_accepts_tarball_integrity_mismatch(self):
+        package = "@kb-labs/adapters-openai"
+        expected = "sha512-original"
+        actual = "sha512-mutated"
+        details = {
+            "field": "integrity", "expected": expected, "actual": actual,
+            "package": package, "packagePath": f"node_modules/{package}",
+            "digestVersion": "kb-dist-digest/v1",
+        }
+        values = {"package": package, "field": "integrity", "expected": expected,
+                  "actual": actual, "packagePath": details["packagePath"],
+                  "digestVersion": details["digestVersion"]}
+        error = {
+            "code": "KB_INSTALL_PROVENANCE_MISMATCH",
+            "message": installer_case_steps.catalogued_error_message(
+                "KB_INSTALL_PROVENANCE_MISMATCH").format_map(values),
+            "hint": installer_case_steps.catalogued_error_hint(
+                "KB_INSTALL_PROVENANCE_MISMATCH", **values),
+            "details": details,
+        }
+        with tempfile.TemporaryDirectory(prefix="journey-provenance-integrity-refusal-") as temporary:
+            installer_case_steps.assert_provenance_mismatch_refusal(
+                subprocess.CompletedProcess(["fake-kb-create", "install"], 1,
+                                            json.dumps({"ok": False, "error": error}), ""),
+                install_root=Path(temporary), package=package, expected_dist="1" * 64)
+
     def test_candidate_release_manifests_recreate_the_sealed_catalog_projection(self):
         index = {
             "platforms": [{

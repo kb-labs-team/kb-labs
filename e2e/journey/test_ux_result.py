@@ -361,6 +361,14 @@ def bad_sink():
         records = read_ux_cli_stream(subprocess.CompletedProcess(["kb-create", "apply"], 0, stream, ""))
         self.assertEqual(records[-2]["data"]["operation"], "apply")
 
+    def test_cli_stream_accepts_terminal_error_envelope(self):
+        stream = ('{"ok":true,"data":{"phase":"Verify","state":"completed"}}\n'
+                  '{"ok":false,"error":{"code":"KB_INSTALL_PROVENANCE_MISMATCH","message":"changed"},'
+                  '"meta":{"stream":{"terminal":true,"exitCode":1}}}\n')
+        result = subprocess.CompletedProcess(["kb-create", "install"], 1, stream, "")
+        envelope = read_kb_create_cli_result("install", result)
+        self.assertEqual(decode_ux_error_result(envelope)["code"], "KB_INSTALL_PROVENANCE_MISMATCH")
+
     def test_cli_stream_rejects_terminal_exit_code_mismatch(self):
         stream = ('{"ok":false,"error":{"code":"KB_TEST","message":"failed"}}\n'
                   '{"ok":true,"data":null,"meta":{"stream":{"terminal":true,"exitCode":1}}}\n')

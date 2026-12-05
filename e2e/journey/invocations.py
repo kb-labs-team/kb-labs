@@ -430,18 +430,22 @@ def read_ux_cli_stream(result: subprocess.CompletedProcess[str]) -> list[dict[st
     exit_code = stream.get("exitCode") if isinstance(stream, dict) else None
     failures = [record for record in records[:-1] if record.get("ok") is False]
     if _is_go_cli_result(result):
-        for record in failures:
+        terminal_error = terminal.get("ok") is False
+        for record in [*failures, *([terminal] if terminal_error else [])]:
             _validate_error_process_status(decode_ux_error_result(record), returncode, exit_code)
-    if (terminal.get("ok") is not True or terminal.get("data", "not-null") is not None
+    terminal_error = terminal.get("ok") is False
+    terminal_shape_valid = (terminal_error or
+                            (terminal.get("ok") is True and terminal.get("data", "not-null") is None))
+    if (not terminal_shape_valid
             or not isinstance(stream, dict) or stream.get("terminal") is not True
             or exit_code not in {0, 1, 2}
             or returncode != exit_code):
         _invalid_ux_result("CLI stream terminal record does not match its process exit code")
     if len(result_records) > 1:
         _invalid_ux_result("CLI stream contains multiple result records")
-    if exit_code == 0 and any(record.get("ok") is not True for record in records[:-1]):
+    if exit_code == 0 and (terminal_error or any(record.get("ok") is not True for record in records[:-1])):
         _invalid_ux_result("successful CLI stream contains an error record")
-    if exit_code != 0 and not any(record.get("ok") is False for record in records[:-1]):
+    if exit_code != 0 and not (terminal_error or any(record.get("ok") is False for record in records[:-1])):
         _invalid_ux_result("failed CLI stream omits its error record")
     return records
 
@@ -459,6 +463,8 @@ def read_kb_create_cli_result(command: str, result: subprocess.CompletedProcess[
                           if record.get("ok") is True
                           and record.get("meta", {}).get("stream", {}).get("result") is True]
         failures = [record for record in records[:-1] if record.get("ok") is False]
+        if records[-1].get("ok") is False:
+            failures.append(records[-1])
         if result.returncode == 0:
             if len(result_records) != 1:
                 _invalid_ux_result(f"kb-create {command} stream must contain exactly one result record")

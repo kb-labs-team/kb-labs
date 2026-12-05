@@ -425,20 +425,28 @@ def assert_provenance_mismatch_refusal(result: CompletedProcess[str], *, install
     if error.get("code") != "KB_INSTALL_PROVENANCE_MISMATCH":
         raise RuntimeError("tampered candidate install did not return the catalogued provenance-mismatch code")
     details = error.get("details", {})
-    actual_dist = details.get("actual") if isinstance(details, dict) else None
+    field = details.get("field") if isinstance(details, dict) else None
+    expected_value = details.get("expected") if isinstance(details, dict) else None
+    actual_value = details.get("actual") if isinstance(details, dict) else None
     package_path = f"node_modules/{package}"
     template_values = {
-        "package": package, "field": "digest", "expected": expected_dist,
-        "actual": actual_dist, "packagePath": package_path, "digestVersion": "kb-dist-digest/v1",
+        "package": package, "field": field, "expected": expected_value,
+        "actual": actual_value, "packagePath": package_path, "digestVersion": "kb-dist-digest/v1",
     }
-    if (not isinstance(details, dict) or details.get("field") != "digest"
-            or details.get("expected") != expected_dist or details.get("package") != package
+    digest_mismatch = (field == "digest" and expected_value == expected_dist
+                       and re.fullmatch(r"[a-f0-9]{64}", str(actual_value)) is not None
+                       and actual_value != expected_value)
+    integrity_mismatch = (field == "integrity" and isinstance(expected_value, str)
+                          and expected_value.startswith("sha512-")
+                          and isinstance(actual_value, str) and actual_value.startswith("sha512-")
+                          and actual_value != expected_value)
+    if (not isinstance(details, dict) or not (digest_mismatch or integrity_mismatch)
+            or details.get("package") != package
             or details.get("packagePath") != package_path
             or details.get("digestVersion") != "kb-dist-digest/v1"
-            or not isinstance(actual_dist, str) or len(actual_dist) != 64 or actual_dist == expected_dist
             or error.get("message") != catalogued_error_message("KB_INSTALL_PROVENANCE_MISMATCH").format_map(template_values)
             or error.get("hint") != catalogued_error_hint("KB_INSTALL_PROVENANCE_MISMATCH", **template_values)):
-        raise RuntimeError("provenance refusal omitted its catalogued field, values, package path, or digest version")
+        raise RuntimeError("provenance refusal omitted its catalogued differing field, values, package path, or digest version")
     current = install_root / layout_value("currentLink")
     versions = install_root / layout_value("versionRoots.path")
     if current.exists() or current.is_symlink():
