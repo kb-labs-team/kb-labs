@@ -158,6 +158,23 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
 });
 
+test('optional advisory lanes split exact type-check scope across existing shard consumers', () => {
+  const plan = ciPr.jobs['advisory-test-plan'];
+  const lanePlan = plan.steps.find(step => step.name === 'Plan exact advisory lanes');
+  const checks = ciPr.jobs['advisory-checks'];
+  const runner = checks.steps.find(step => step.name === 'Run lane type-check and every assigned exact unit/CLI shard');
+
+  assert.ok(lanePlan, 'advisory lane matrix is planned from the validated affected selection');
+  assert.match(lanePlan.run, /run-affected-advisory\.mjs plan-lanes/);
+  assert.equal(checks.strategy['fail-fast'], false);
+  assert.match(checks.strategy.matrix, /needs\.advisory-test-plan\.outputs\.checks_matrix/);
+  assert.ok(runner, 'each existing runner executes its assigned checks');
+  assert.match(runner.run, /run-affected-advisory\.mjs/);
+  assert.equal(runner.env.ADVISORY_LANE, '${{ matrix.lane }}');
+  assert.equal(runner.env.RUN_TYPE_CHECK, undefined, 'type-check scope is derived and partitioned from the exact selection, not a lane boolean');
+  assert.ok(!ciPr.jobs['affected-gate'].needs.includes('advisory-checks'), 'advisory feedback remains outside the required gate');
+});
+
 // case: S-262.25
 test('PR affected gate is an always-running SHA-bound check independent of shadow jobs', () => {
   const gate = ciPr.jobs['affected-gate'];
@@ -502,7 +519,7 @@ test('ordinary PR advisory quality checks consume only the optional warm build a
   assert.ok(plan.needs.includes('e2e-test-plan'));
   assert.ok(plan.steps.some(step => /affected-test-shards\.mjs plan/.test(step.run ?? '')));
   assert.match(plan.outputs.checks_matrix, /steps\.lanes\.outputs\.checks_matrix/);
-  assert.ok(plan.steps.some(step => /Partition advisory work across at most two consumers/.test(step.name)));
+  assert.ok(plan.steps.some(step => step.name === 'Plan exact advisory lanes' && /run-affected-advisory\.mjs plan-lanes/.test(step.run ?? '')));
   assert.ok(checks.needs.includes('warm-build') && checks.needs.includes('advisory-test-plan'));
   assert.match(checks.if, /build_available == 'true'/);
   assert.equal(checks.strategy['fail-fast'], false);
@@ -513,7 +530,7 @@ test('ordinary PR advisory quality checks consume only the optional warm build a
     'consumer verifies and safely imports the matching build output');
   assert.ok(!runs(checks).some(step => /run build\b/.test(step.run)), 'advisory consumer must not rebuild');
   assert.ok(checks.steps.some(step => /run-affected-advisory\.mjs/.test(step.run)));
-  assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.RUN_TYPE_CHECK, '${{ matrix.run_type_check }}');
+  assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.RUN_TYPE_CHECK, undefined);
   assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.ADVISORY_LANE, '${{ matrix.lane }}');
   const corepackWarmup = checks.steps.find(step => step.name === 'Prepare pinned Corepack pnpm cache');
   const advisoryTasks = checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run));
