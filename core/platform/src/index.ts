@@ -1,3 +1,4 @@
+// Temporary scope benchmark marker; this comment has no runtime effect.
 /**
  * @module @kb-labs/core-platform
  * Pure abstractions for KB Labs platform.
