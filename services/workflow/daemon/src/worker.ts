@@ -368,7 +368,7 @@ export async function createWorkflowWorker(
       ?.target as WorkflowExecutionTarget | undefined;
     const jobTarget = job.target as WorkflowExecutionTarget | undefined;
     const sourceRef = jobTarget?.sourceRef ?? runTarget?.sourceRef;
-    const toPluginExecutionTarget = (value: ExecutionTarget | undefined) => {
+    const toPluginExecutionTarget = (value: WorkflowExecutionTarget | undefined) => {
       if (!value) {return undefined;}
       const { sourceRef: _sourceRef, ...executionTarget } = value;
       return _sourceRef && Object.keys(executionTarget).length === 0 ? undefined : executionTarget;
