@@ -42,6 +42,20 @@ describe("internal module bind validation", () => {
           ? { socketPath: "/tmp/marketplace.sock" }
           : undefined,
     ],
+    [
+      "loopback port-zero route",
+      (serviceId: string) =>
+        serviceId === "marketplace"
+          ? { host: "localhost", port: 0 }
+          : undefined,
+    ],
+    [
+      "external-host port-zero route",
+      (serviceId: string) =>
+        serviceId === "marketplace"
+          ? { host: "example.com", port: 0 }
+          : undefined,
+    ],
   ])("rejects configured %s before internal setup", (_label, listenAddress) => {
     const transport = new HostServiceTransport(
       createGeneratedTransport({}),

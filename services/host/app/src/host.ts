@@ -140,7 +140,7 @@ export function assertInternalBindConfiguration(
   const configured = transport.listenAddress?.(serviceId);
   const connection = transport.connectionInfo(serviceId);
   if (
-    (connection && !configured) ||
+    connection ||
     (configured &&
       (!("port" in configured) ||
         configured.port !== 0 ||
