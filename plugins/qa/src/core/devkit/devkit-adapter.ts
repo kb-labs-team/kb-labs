@@ -94,10 +94,10 @@ export class DevkitAdapter {
       },
     };
 
-    if (scheduled === undefined || scheduled <= 0) {
-      throw new NoDevkitTasksSelectedError(tasks, packageNames);
-    }
     if (envelope.ok) {
+      if (scheduled === undefined || scheduled <= 0) {
+        throw new NoDevkitTasksSelectedError(tasks, packageNames);
+      }
       const hasSelectedEvidence = tasks.every((task) => packageNames.length === 0
         ? results.some((item) => item.Task === task)
         : packageNames.every((packageName) => results.some((item) => item.Task === task && item.Package === packageName)));
