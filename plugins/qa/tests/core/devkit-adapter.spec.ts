@@ -89,6 +89,30 @@ describe('DevkitAdapter.run CliKit contract', () => {
     });
   });
 
+  // case: S-326.4
+  it('preserves a failed DevKit envelope when no task was scheduled', async () => {
+    const error = {
+      code: 'KB_RUNTIME_COMMAND_FAILED',
+      message: 'DevKit could not schedule the requested task',
+      hint: 'Check the task configuration.',
+    };
+    const adapter = adapterFor({
+      ok: false,
+      error,
+      data: {
+        elapsed: '0s', results: null,
+        summary: { scheduled: 0, passed: 0, failed: 0, cached: 0, blocked: 0, notAffected: 0, skippedManual: 0, blockedTasks: [] },
+      },
+    }, 1);
+
+    await expect(adapter.run(['test'])).resolves.toMatchObject({
+      ok: false,
+      error,
+      results: [],
+      summary: { scheduled: 0, total: 0 },
+    });
+  });
+
   it('surfaces a CliKit failure without task data instead of fabricating an empty success', async () => {
     const adapter = adapterFor({
       ok: false,
