@@ -84,9 +84,32 @@ describe('DevkitAdapter.run CliKit contract', () => {
     });
 
     await expect(adapter.run(['test'])).rejects.toMatchObject({
-      code: 'KB_RUNTIME_COMMAND_FAILED',
+      code: 'KB_RUNTIME_INPUT_INVALID',
       message: expect.stringMatching(/no test task results/i),
-      hint: expect.stringContaining('devkit.yaml'),
+    });
+  });
+
+  // case: S-326.4
+  it('preserves a failed DevKit envelope when no task was scheduled', async () => {
+    const error = {
+      code: 'KB_RUNTIME_COMMAND_FAILED',
+      message: 'DevKit could not schedule the requested task',
+      hint: 'Check the task configuration.',
+    };
+    const adapter = adapterFor({
+      ok: false,
+      error,
+      data: {
+        elapsed: '0s', results: null,
+        summary: { scheduled: 0, passed: 0, failed: 0, cached: 0, blocked: 0, notAffected: 0, skippedManual: 0, blockedTasks: [] },
+      },
+    }, 1);
+
+    await expect(adapter.run(['test'])).resolves.toMatchObject({
+      ok: false,
+      error,
+      results: [],
+      summary: { scheduled: 0, total: 0 },
     });
   });
 
@@ -97,7 +120,7 @@ describe('DevkitAdapter.run CliKit contract', () => {
     }, 2);
 
     await expect(adapter.run(['missing'])).rejects.toMatchObject({
-      code: 'KB_RUNTIME_COMMAND_FAILED',
+      code: 'KB_RUNTIME_INPUT_INVALID',
       message: 'unknown task',
       hint: 'Use a configured task.',
     });

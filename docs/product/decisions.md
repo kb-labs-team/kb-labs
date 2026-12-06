@@ -11,7 +11,22 @@ they were selected. If no task variant matches the explicit package scope,
 the command returns `KB_RUNTIME_INPUT_INVALID` with the selected packages and
 task plus a hint to check `devkit.yaml`. Workflow examples pass an optional QA
 package scope through the QA command; omitting it keeps the configured full
-task selection. Case: S-330.
+task selection. QA also rejects a successful DevKit envelope that contains no
+scheduled task results with `KB_RUNTIME_INPUT_INVALID`. A relative DevKit path
+configured by the owning project is resolved from that project when QA runs
+inside an isolated workflow worktree; an invalid absolute path fails without
+falling back. Cases: S-326, S-330, S-333.
+
+### Workflow source refs select the isolated workspace base
+
+`target.sourceRef` on a workflow or job selects the Git revision used to
+materialize its execution workspace; `HEAD` resolves against the owning
+project's current checkout, including detached checkouts. The source ref is
+workspace metadata, not plugin execution routing. A child workflow inherits
+its parent's persisted workspace, owner, and resolved source commit. A child
+cannot silently switch to a different source ref; that request fails with
+`KB_WORKSPACE_PATCH_BASE_MISMATCH` before the child executes steps. Cases:
+S-329, S-333.
 
 ## 2026-12-05
 
