@@ -56,6 +56,7 @@ from journey_resources import (installer_case_fixture_root, installer_scenario_r
                                active_platform_root,
                                register_preserved_fixture_root,
                                resource_root, snapshot_tree, workspace_resource)
+from commit_fixture import commit_fixture_source_version
 from service_port_assertions import (assert_managed_root_offset, assert_root_offset, service_ports,
                                      service_transport_ports, service_transport_urls)
 from service_steps import Journey
@@ -233,6 +234,14 @@ def assert_commit_marketplace_receipt(receipt: dict) -> None:
         raise RuntimeError("Commit scenario receipt omitted requested spec, Marketplace source, or resolved version")
     if any(artifact.get("id") == "@kb-labs/commit" for artifact in receipt.get("plan", {}).get("artifacts", [])):
         raise RuntimeError("Commit Marketplace identity was incorrectly resolved from the release index")
+
+
+def assert_commit_fixture_marketplace_receipt(receipt: dict, expected_version: str) -> None:
+    """Require the unversioned Commit request to resolve from the published npm fixture."""
+    record = commit_marketplace_install_record(receipt)
+    if (record is None or record.get("spec") != "@kb-labs/commit"
+            or record.get("version") != expected_version or record.get("source") != "npm"):
+        raise RuntimeError("Commit Marketplace receipt does not match the published npm fixture version")
 
 
 def assert_apply_shim_owner(result: dict, platform_root: Path) -> None:
@@ -2416,12 +2425,9 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
             if result.get("operation") != "apply" or not result.get("receipt") or not result.get("logPath"):
                 raise RuntimeError("apply result omitted operation, receipt, or logPath")
             assert_apply_shim_owner(result, apply_root)
-            index = json.loads(stable_index.read_text())
-            pin = next(item for item in index["plugins"] if item["package"] == "@kb-labs/commit")
-            record = next(item for item in result["receipt"].get("marketplaceInstalls", []) if item.get("id") == "@kb-labs/commit")
-            if (record.get("spec") != f"@kb-labs/commit@{pin['version']}"
-                    or record.get("version") != pin["version"] or record.get("source") != "npm"):
-                raise RuntimeError("Commit Marketplace receipt does not match the verified release index pin")
+            assert_commit_marketplace_receipt(result["receipt"])
+            assert_commit_fixture_marketplace_receipt(
+                result["receipt"], commit_fixture_source_version(resource_root()))
             status = _data(run_command([apply_launcher, "status", "--json", "--platform-root", str(apply_root)]),
                            "PC-001 apply status")
             host = status.get("host", {})
