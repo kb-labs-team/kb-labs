@@ -144,6 +144,16 @@ def _workspace_provenance_tarball(packages_directory: Path, package: str,
     return tarball
 
 
+def _verify_candidate_package_tarball(tarball: Path, key: tuple[str, str],
+                                     provenance: dict[tuple[str, str], dict]) -> None:
+    """Verify resolved candidate tarball bytes against sealed SHA-512 provenance."""
+    record = provenance.get(key)
+    integrity = record.get("integrity") if isinstance(record, dict) else None
+    actual = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode()
+    if not isinstance(integrity, str) or integrity != actual:
+        raise RuntimeError(f"candidate tarball integrity disagrees with sealed provenance for {key[0]}@{key[1]}")
+
+
 def _workspace_provenance_packages_directory() -> Path:
     workspace_root = Path(journey_value("KB_JOURNEY_WORKSPACE_ROOT", str(resource_root())))
     return workspace_root / "e2e" / "packages"
@@ -408,6 +418,7 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
     for position, item in enumerate(index.get("provenance", [])):
         key = item["package"], item["version"]
         source_tarball = _candidate_provenance_source_tarball(item, source_tarballs)
+        _verify_candidate_package_tarball(source_tarball, key, provenance)
         filename = f"candidate-{position}.tgz"
         copy = original_set / filename
         shutil.copyfile(source_tarball, copy)
