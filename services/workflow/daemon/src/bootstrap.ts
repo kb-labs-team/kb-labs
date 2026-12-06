@@ -11,7 +11,7 @@ import {
   createDefaultSecretProvider,
   requireWorkflowProjectId,
 } from "@kb-labs/workflow-engine";
-import { getListenOptions } from "@kb-labs/shared-http";
+import { getListenOptions, publishTcpListenAddress } from "@kb-labs/shared-http";
 import { runService, type ServiceContext } from "@kb-labs/shared-daemon";
 import { createWorkflowWorker } from "./worker.js";
 import { JobBroker } from "./job-broker.js";
@@ -62,6 +62,7 @@ export async function setup({
   platformRoot,
   activeWork,
   logger: serviceLogger,
+  publishListenAddress,
 }: ServiceContext): Promise<() => Promise<void>> {
   const projectId = requireWorkflowProjectId(contextProjectId);
   // KB_PROJECT_ROOT is injected by kb-dev when invoked from a project dir with separate platform.
@@ -242,6 +243,7 @@ export async function setup({
   });
 
   await server.listen(getListenOptions(port, host));
+  await publishTcpListenAddress(server.server.address(), host, publishListenAddress, "Workflow daemon");
   bootstrapLogger.info("HTTP API listening", { port });
 
   bootstrapLogger.info("Creating WorkflowWorker");
