@@ -137,6 +137,29 @@ function verifyResolvedArtifact(
   return { signatureStatus: 'verified' };
 }
 
+async function readLockOrThrow(
+  root: string,
+  scope: MarketplaceScope,
+  readScope: MarketplaceScope = scope,
+): Promise<MarketplaceLock | null> {
+  const diagnostics = new DiagnosticCollector();
+  const lock = await readMarketplaceLock(root, diagnostics, readScope);
+  const error = diagnostics.getEvents().find(event => event.severity === 'error');
+  if (!error) {return lock;}
+  if (error.code === 'MARKETPLACE_PROVENANCE_REQUIRED' && error.context?.pluginId) {
+    throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_PROVENANCE_REQUIRED', {
+      details: { package: error.context.pluginId, scope },
+    }));
+  }
+  throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_LOCK_INVALID', {
+    details: {
+      path: error.context?.filePath ?? path.join(root, '.kb/marketplace.lock'),
+      reason: error.message,
+      scope,
+    },
+  }));
+}
+
 // ---------------------------------------------------------------------------
 // Service
 // ---------------------------------------------------------------------------
@@ -208,7 +231,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         hint: 'Use the Marketplace package identity, for example "@scope/name", without the "kb:" prefix.',
       }));
     }
-    const lock = await readMarketplaceLock(scopeRoot, new DiagnosticCollector(), ctx.scope);
+    const lock = await readLockOrThrow(scopeRoot, ctx.scope);
 
     for (const spec of specs) {
       let source: MarketplaceSource | undefined;
@@ -515,7 +538,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   async update(ctx: ScopeContext, packageIds?: string[]): Promise<InstallResult> {
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
     return this.withScopeMutation(scopeRoot, async () => {
-      const lock = await readMarketplaceLock(scopeRoot, new DiagnosticCollector(), ctx.scope);
+      const lock = await readLockOrThrow(scopeRoot, ctx.scope);
       if (!lock) {
         return { installed: [], warnings: ['No marketplace.lock found'], scope: ctx.scope };
       }
@@ -633,8 +656,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     // Collect per-scope entries. For 'all' we later apply project-wins.
     const perScope: Array<{ scope: MarketplaceScope; entries: MarketplaceEntryWithId[] }> = [];
     for (const { scope, root } of targets) {
-      const diag = new DiagnosticCollector();
-      const lock = await readMarketplaceLock(root, diag, scope);
+      const lock = await readLockOrThrow(root, scope);
       if (!lock) {
         perScope.push({ scope, entries: [] });
         continue;
@@ -655,8 +677,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
   async getEntry(ctx: ScopeContext, packageId: string): Promise<MarketplaceLockEntry | null> {
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
-    const diag = new DiagnosticCollector();
-    const lock = await readMarketplaceLock(scopeRoot, diag, ctx.scope);
+    const lock = await readLockOrThrow(scopeRoot, ctx.scope);
     return lock?.plugins[packageId] ?? lock?.adapters?.[packageId] ?? null;
   }
 
@@ -710,9 +731,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     },
   ): Promise<SyncResult> {
     const autoEnable = opts.autoEnable ?? false;
-    const diag = new DiagnosticCollector();
     const readScope = ctx.scope === 'project' ? 'platform' : ctx.scope;
-    const lock = await readMarketplaceLock(scopeRoot, diag, readScope) ?? createEmptyLock();
+    const lock = await readLockOrThrow(scopeRoot, ctx.scope, readScope) ?? createEmptyLock();
     if (ctx.scope === 'project') {
       delete lock.adapters;
     }
@@ -827,17 +847,10 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
   async doctor(ctx: ScopeContext): Promise<DoctorReport> {
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
-    const diag = new DiagnosticCollector();
-    const lock = await readMarketplaceLock(scopeRoot, diag, ctx.scope);
+    const lock = await readLockOrThrow(scopeRoot, ctx.scope);
     const issues: DoctorIssue[] = [];
 
     if (!lock) {
-      const provenanceError = diag.getEvents().find(event => event.code === 'MARKETPLACE_PROVENANCE_REQUIRED');
-      if (provenanceError?.context?.pluginId) {
-        throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_PROVENANCE_REQUIRED', {
-          details: { package: provenanceError.context.pluginId, scope: ctx.scope },
-        }));
-      }
       return { ok: true, total: 0, issues: [{ severity: 'info', packageId: '', message: 'No marketplace.lock found' }], provenance: [] };
     }
 
