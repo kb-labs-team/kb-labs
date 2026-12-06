@@ -78,6 +78,26 @@ test('candidate version changes when packed package content changes', () => {
   }
 });
 
+test('candidate version CLI reads platform members from the workspace release config when omitted', () => {
+  const root = mkdtempSync(join(tmpdir(), 'journey-candidate-version-cli-'));
+  try {
+    const packages = join(root, 'packages');
+    seedReleasePackages(root, packages, registryManifest);
+    const script = fileURLToPath(new URL('./journey-update-packages.mjs', import.meta.url));
+    const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+    const result = spawnSync(process.execPath, [script, '--base-version', '3.0.1', '--packages-dir', packages,
+      '--digest-tool', digestTool], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, KB_JOURNEY_WORKSPACE_ROOT: workspaceRoot },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), deriveCandidateVersion('3.0.1', packages, registryManifest, digestTool, platformMembers));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('candidate version is idempotent when unchanged dist bytes are repacked with different mtimes', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-candidate-version-mtime-'));
   try {

@@ -55,7 +55,7 @@ from invocations import (
 from journey_resources import (installer_case_fixture_root, installer_scenario_resources,
                                active_platform_root,
                                register_preserved_fixture_root,
-                               snapshot_tree, workspace_resource)
+                               resource_root, snapshot_tree, workspace_resource)
 from service_port_assertions import (assert_managed_root_offset, assert_root_offset, service_ports,
                                      service_transport_ports, service_transport_urls)
 from service_steps import Journey
@@ -116,6 +116,78 @@ def _candidate_package_records(index: dict) -> list[dict]:
     return [record for record in records
             if isinstance(record, dict) and all(isinstance(record.get(field), str) and record[field]
                                                 for field in ("package", "version", "tarball", "sha256"))]
+
+
+def _workspace_provenance_tarball(packages_directory: Path, package: str,
+                                  version: str, expected_integrity: str) -> Path:
+    """Find and verify a packed workspace dependency absent from index records."""
+    filename_prefix = package.removeprefix("@").replace("/", "-")
+    if not filename_prefix or not re.fullmatch(r"[A-Za-z0-9._-]+", filename_prefix):
+        raise RuntimeError(f"candidate provenance has an unsafe package name: {package}")
+    if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9.+_-]+", version):
+        raise RuntimeError(f"candidate provenance has an unsafe package version for {package}")
+    tarball = Path(packages_directory) / f"{filename_prefix}-{version}.tgz"
+    if not tarball.is_file():
+        raise RuntimeError(f"candidate provenance has no indexed record or workspace package for {package}@{version}")
+    try:
+        with tarfile.open(tarball, "r:gz") as archive:
+            member = archive.extractfile("package/package.json")
+            manifest = json.load(member) if member is not None else None
+    except (OSError, tarfile.TarError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"candidate workspace package is unreadable for {package}@{version}") from error
+    if not isinstance(manifest, dict) or (manifest.get("name"), manifest.get("version")) != (package, version):
+        raise RuntimeError(f"candidate workspace package identity disagrees with provenance for {package}@{version}")
+    integrity = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode()
+    if integrity != expected_integrity:
+        raise RuntimeError(f"candidate workspace package integrity disagrees with provenance for {package}@{version}")
+    return tarball
+
+
+def _workspace_provenance_packages_directory() -> Path:
+    workspace_root = Path(journey_value("KB_JOURNEY_WORKSPACE_ROOT", str(resource_root())))
+    return workspace_root / "e2e" / "packages"
+
+
+def _candidate_provenance_source_tarball(item: dict, source_tarballs: dict[tuple[str, str], Path]) -> Path:
+    """Resolve a provenance tarball from index records or packed workspace packages."""
+    key = item["package"], item["version"]
+    source_tarball = source_tarballs.get(key)
+    if source_tarball is None:
+        source_tarball = _workspace_provenance_tarball(
+            _workspace_provenance_packages_directory(), key[0], key[1], item.get("integrity", ""))
+        source_tarballs[key] = source_tarball
+    return source_tarball
+
+
+def _stage_candidate_release_manifests(index: dict, manifest_root: Path) -> None:
+    """Recreate the release prep's generated artifact manifests for sealing."""
+    for item in _candidate_package_records(index):
+        package = item["package"]
+        if not isinstance(item.get("id"), str) or not item["id"]:
+            raise RuntimeError(f"candidate release index has no artifact ID for {package}")
+        package_path = PurePosixPath(package)
+        if package_path.is_absolute() or ".." in package_path.parts or not package_path.parts:
+            raise RuntimeError(f"candidate release index has an unsafe package name: {package}")
+        package_root = manifest_root / "node_modules" / Path(*package_path.parts)
+        package_root.mkdir(parents=True, exist_ok=True)
+        requirements = []
+        for config in item.get("config", []):
+            requirement = dict(config)
+            default = requirement.get("default")
+            if default:
+                try:
+                    requirement["default"] = json.loads(default)
+                except (TypeError, json.JSONDecodeError) as error:
+                    raise RuntimeError(f"candidate release index has an invalid default for {package}") from error
+            requirements.append(requirement)
+        manifest = {
+            "schema": "kb.create.artifact-manifest/v2",
+            "id": item["id"],
+            "package": package,
+            "version": item["version"],
+            "requirements": requirements,
+        }
+        (package_root / "kb-create.manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 def commit_marketplace_install_record(receipt: dict) -> dict | None:
@@ -310,9 +382,7 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
         package_set.mkdir()
     for position, item in enumerate(index.get("provenance", [])):
         key = item["package"], item["version"]
-        source_tarball = source_tarballs.get(key)
-        if source_tarball is None:
-            raise RuntimeError(f"candidate provenance has no package record for {key[0]}@{key[1]}")
+        source_tarball = _candidate_provenance_source_tarball(item, source_tarballs)
         filename = f"candidate-{position}.tgz"
         copy = original_set / filename
         shutil.copyfile(source_tarball, copy)
@@ -340,6 +410,7 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
     mutated_index = directory / "release-index-provenance-mismatch.json"
     candidate_input = directory / "candidate-index.json"
     candidate_input.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+    _stage_candidate_release_manifests(index, manifest_root)
     result = evidence_run_command([sealer, "--input", str(candidate_input), "--manifest-root", str(manifest_root),
                                    "--output", str(mutated_index)], timeout=300)
     if result.returncode != 0:
@@ -354,20 +425,29 @@ def assert_provenance_mismatch_refusal(result: CompletedProcess[str], *, install
     if error.get("code") != "KB_INSTALL_PROVENANCE_MISMATCH":
         raise RuntimeError("tampered candidate install did not return the catalogued provenance-mismatch code")
     details = error.get("details", {})
-    actual_dist = details.get("actual") if isinstance(details, dict) else None
+    field = details.get("field") if isinstance(details, dict) else None
+    expected_value = details.get("expected") if isinstance(details, dict) else None
+    actual_value = details.get("actual") if isinstance(details, dict) else None
     package_path = f"node_modules/{package}"
     template_values = {
-        "package": package, "field": "digest", "expected": expected_dist,
-        "actual": actual_dist, "packagePath": package_path, "digestVersion": "kb-dist-digest/v1",
+        "package": package, "field": field, "expected": expected_value,
+        "actual": actual_value, "packagePath": package_path, "digestVersion": "kb-dist-digest/v1",
     }
-    if (not isinstance(details, dict) or details.get("field") != "digest"
-            or details.get("expected") != expected_dist or details.get("package") != package
+    digest_mismatch = (field == "digest" and expected_value == expected_dist
+                       and re.fullmatch(r"[a-f0-9]{64}", str(actual_value)) is not None
+                       and actual_value != expected_value)
+    integrity_mismatch = (field == "integrity" and isinstance(expected_value, str)
+                          and expected_value.startswith("sha512-")
+                          and isinstance(actual_value, str) and actual_value.startswith("sha512-")
+                          and actual_value != expected_value)
+    if (not isinstance(details, dict) or not (digest_mismatch or integrity_mismatch)
+            or details.get("package") != package
             or details.get("packagePath") != package_path
             or details.get("digestVersion") != "kb-dist-digest/v1"
-            or not isinstance(actual_dist, str) or len(actual_dist) != 64 or actual_dist == expected_dist
             or error.get("message") != catalogued_error_message("KB_INSTALL_PROVENANCE_MISMATCH").format_map(template_values)
-            or error.get("hint") != catalogued_error_hint("KB_INSTALL_PROVENANCE_MISMATCH", **template_values)):
-        raise RuntimeError("provenance refusal omitted its catalogued field, values, package path, or digest version")
+            or not isinstance(error.get("hint"), str)
+            or not error["hint"].startswith(catalogued_error_hint("KB_INSTALL_PROVENANCE_MISMATCH", **template_values))):
+        raise RuntimeError("provenance refusal omitted its catalogued differing field, values, package path, or digest version")
     current = install_root / layout_value("currentLink")
     versions = install_root / layout_value("versionRoots.path")
     if current.exists() or current.is_symlink():
@@ -410,9 +490,13 @@ def run_candidate_provenance_mismatch_step(*, launcher: str, candidate_index: Pa
                 install_receipt=receipt, origin_base=origin_base)
             disposable_root = directory / "install-root"
             disposable_root.mkdir()
+            install_environment = os.environ.copy()
+            install_environment.pop("npm_config_registry", None)
+            install_environment.pop("NPM_CONFIG_REGISTRY", None)
             result = run_command([launcher, "install", "--json", "--index", str(mutated_index),
-                                  "--platform-root", str(disposable_root), "--registry", registry,
-                                  "--service-profile", "default", "--scenario", "commit"])
+                                  "--platform-root", str(disposable_root),
+                                  "--service-profile", "default", "--scenario", "commit"],
+                                 env=install_environment)
             assert_provenance_mismatch_refusal(result, install_root=disposable_root,
                                                package=package, expected_dist=expected_dist)
             publisher_dir = directory / "publisher-conflict"

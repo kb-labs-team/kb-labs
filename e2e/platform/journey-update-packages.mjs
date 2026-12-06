@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import registryManifest from './registry-manifest.json' with { type: 'json' };
 import { invokePackageProvenanceOwner } from 'kb-create/scripts/package-provenance.mjs';
 import { fileURLToPath } from 'node:url';
-import { releaseArtifactPackageNames, shippedPlatformPackageSet } from 'kb-create/scripts/platform-release-config.mjs';
+import { readPlatformReleaseConfig, releaseArtifactPackageNames, shippedPlatformPackageSet } from 'kb-create/scripts/platform-release-config.mjs';
 import { readPackedPackageManifests } from './release-index-package-stage.mjs';
 
 export function deriveCandidateVersion(baseVersion, packagesDir, releaseManifest, digestTool, platformMembers) {
@@ -159,6 +159,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const packagesDir = value('--packages-dir');
   const digestTool = value('--digest-tool');
   const membersArgument = value('--platform-members');
-  if (!baseVersion || !packagesDir || !digestTool || !membersArgument) throw new Error('usage: journey-update-packages.mjs --base-version <version> --packages-dir <dir> --digest-tool <kb-create-release-index> --platform-members <comma-separated-package-names>');
-  process.stdout.write(`${deriveCandidateVersion(baseVersion, packagesDir, registryManifest, digestTool, membersArgument.split(',').filter(Boolean))}\n`);
+  if (!baseVersion || !packagesDir || !digestTool) throw new Error('usage: journey-update-packages.mjs --base-version <version> --packages-dir <dir> --digest-tool <kb-create-release-index> [--platform-members <comma-separated-package-names>]');
+  const workspaceRoot = process.env.KB_JOURNEY_WORKSPACE_ROOT ?? fileURLToPath(new URL('../..', import.meta.url));
+  const platformMembers = membersArgument
+    ? membersArgument.split(',').filter(Boolean)
+    : readPlatformReleaseConfig(resolve(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc')).platformMembers;
+  process.stdout.write(`${deriveCandidateVersion(baseVersion, packagesDir, registryManifest, digestTool, platformMembers)}\n`);
 }
