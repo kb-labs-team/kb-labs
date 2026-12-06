@@ -1224,6 +1224,24 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 installer_case_steps.assert_apply_shim_owner(
                     {"shim": {"linked": False, "owner": str(root.resolve())}}, root)
 
+    def test_isolated_apply_launcher_has_a_private_empty_shim_path(self):
+        with tempfile.TemporaryDirectory(prefix="journey-isolated-apply-launcher-") as temp:
+            root = Path(temp)
+            source = root / "source" / "kb-create"
+            source.parent.mkdir()
+            source.write_bytes(b"candidate launcher")
+            source.chmod(0o755)
+            isolated_directory = root / "isolated-home" / ".local" / "bin"
+
+            isolated = installer_case_steps.isolated_apply_launcher(source, isolated_directory)
+
+            self.assertEqual(Path(isolated).read_bytes(), source.read_bytes())
+            self.assertTrue(Path(isolated).stat().st_mode & 0o111)
+            self.assertEqual(Path(isolated).parent, isolated_directory)
+            shim = isolated_directory / "kb"
+            self.assertFalse(shim.exists())
+            self.assertFalse(shim.is_symlink())
+
     # case: S-039.1
     def test_apply_scenario_claim_rejects_receipt_with_wrong_provider(self):
         with tempfile.TemporaryDirectory(prefix="journey-apply-scenario-wrong-") as temp:
