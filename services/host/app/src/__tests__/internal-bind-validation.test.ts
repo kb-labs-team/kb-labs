@@ -11,12 +11,24 @@ import {
 
 function configured(
   listenAddress: IServiceTransport["listenAddress"],
+  routeOverride?: string,
 ): IServiceTransport {
   return {
-    connectionInfo: (serviceId) =>
-      serviceId === "marketplace"
-        ? { baseUrl: "http://configured" }
-        : undefined,
+    connectionInfo: (serviceId) => {
+      if (serviceId !== "marketplace") return undefined;
+      const address = listenAddress?.(serviceId);
+      if (address && "socketPath" in address) {
+        return { baseUrl: "http://127.0.0.1", socketPath: address.socketPath };
+      }
+      if (address && "port" in address) {
+        return {
+          baseUrl:
+            routeOverride ??
+            `http://${address.host ?? "127.0.0.1"}:${address.port}`,
+        };
+      }
+      return undefined;
+    },
     listenAddress,
     resolveProjectService: async () => undefined,
     call: async () => ({ ok: true, statusCode: 200 }),
@@ -50,6 +62,13 @@ describe("internal module bind validation", () => {
           : undefined,
     ],
     [
+      "DNS-prefixed loopback lookalike",
+      (serviceId: string) =>
+        serviceId === "marketplace"
+          ? { host: "127.internal.example", port: 41500 }
+          : undefined,
+    ],
+    [
       "external-host port-zero route",
       (serviceId: string) =>
         serviceId === "marketplace"
@@ -62,7 +81,7 @@ describe("internal module bind validation", () => {
       configured(listenAddress),
     );
     expect(() =>
-      assertInternalBindConfiguration("127.0.0.1", "marketplace", transport),
+      assertInternalBindConfiguration("127.0.0.1", 0, "marketplace", transport),
     ).toThrow(/incompatible service transport/);
   });
 
@@ -72,8 +91,26 @@ describe("internal module bind validation", () => {
       configured(() => ({ host: "127.0.0.1", port: 5070 })),
     );
     expect(() =>
-      assertInternalBindConfiguration("127.0.0.1", "marketplace", transport),
+      assertInternalBindConfiguration("127.0.0.1", 0, "marketplace", transport),
     ).not.toThrow();
+  });
+
+  it("rejects a different loopback destination than the actual bind host", () => {
+    const transport = new HostServiceTransport(
+      createGeneratedTransport({}),
+      configured(
+        () => ({ host: "127.0.0.1", port: 5070 }),
+        "http://127.0.0.2:5070",
+      ),
+    );
+    expect(() =>
+      assertInternalBindConfiguration(
+        "127.0.0.1",
+        5070,
+        "marketplace",
+        transport,
+      ),
+    ).toThrow(/incompatible service transport/);
   });
 
   it("runs teardown if validation fails after setup", async () => {
