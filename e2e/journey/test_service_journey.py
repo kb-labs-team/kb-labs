@@ -165,7 +165,6 @@ class ServiceJourneyTests(unittest.TestCase):
                 "KB_JOURNEY_CASES": "S-179.2",
                 "KB_JOURNEY_SELECTED_STEPS": "S-179.2",
                 "KB_JOURNEY_SELECTED_OWNING_STEPS": json.dumps({
-                    "workspace checkout is staged and built": ["S-179.2"],
                     "validate QA cases with the workspace CLI": ["S-179.2"],
                 }),
                 "KB_JOURNEY_SELECTED_CAPABILITIES": "workspace,workspace-cli",
@@ -173,9 +172,6 @@ class ServiceJourneyTests(unittest.TestCase):
             workspace_calls = []
 
             def preflight(journey, workspace_root):
-                journey.step("workspace checkout is staged and built", "workspace-cli", lambda: None,
-                             cases=["S-179.2"],
-                             runners=("service-local:explore", "service-secured:explore"))
                 return None
 
             def validate(journey, workspace_root, *, prechecked):
@@ -205,8 +201,8 @@ class ServiceJourneyTests(unittest.TestCase):
         self.assertNotIn("project-registered", result["states"])
         self.assertEqual(workspace_calls, [(root, True)])
         by_name = {step["name"]: step for step in result["steps"]}
-        self.assertEqual(by_name["workspace checkout is staged and built"]["status"], "PASS")
         self.assertEqual(by_name["validate QA cases with the workspace CLI"]["status"], "PASS")
+        self.assertNotIn("workspace checkout is staged and built", by_name)
 
     def test_s030_progress_claim_selects_commit_review_fixture_prerequisite(self):
         root = Path(__file__).resolve().parents[2]
@@ -2134,7 +2130,6 @@ raise SystemExit(1)
         self.assertIn(commit_tool("commit commit"), failure)
         self.assertIn("served=", failure)
 
-    # case: S-140.2
     def test_prepare_mcp_projects_creates_commit_plan_through_supported_command(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2226,7 +2221,6 @@ raise SystemExit(1)
         self.assertEqual(plan["gitStatus"]["staged"], ["note.txt"])
         self.assertEqual(plan["commits"][0]["files"], ["note.txt"])
 
-    # case: S-140.2
     def test_commit_plan_fixture_rejects_success_without_runtime_persisted_plan(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory) / "project"

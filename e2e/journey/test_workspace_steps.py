@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from service_steps import Journey
+from service_steps import FlowGraph, Journey
 from workspace_steps import (record_workspace_checkout_preflight, run_workspace_cli_steps,
                              workspace_checkout_problem)
 from installed_fixture import configure_hermetic_cli_fixture
@@ -26,6 +26,13 @@ class WorkspaceCliStepsTest(unittest.TestCase):
             requested_runners="",
         )
 
+    @staticmethod
+    def prepared_journey(run_id, claims, repo_root):
+        journey = Journey("local", run_id, selection=WorkspaceCliStepsTest.service_selection(claims))
+        graph = FlowGraph(journey, {"workspace": ()})
+        problem = record_workspace_checkout_preflight(journey, repo_root)
+        return journey, graph, problem
+
     # case: S-179.2
     # case: S-203.1
     def test_workspace_cli_claims_route_to_the_service_runners(self):
@@ -36,13 +43,9 @@ class WorkspaceCliStepsTest(unittest.TestCase):
         selected = {
             declaration["name"]: declaration["runners"]
             for declaration in declarations.values()
-            if declaration["name"] in {
-                "workspace checkout is staged and built",
-                "validate QA cases with the workspace CLI",
-            }
+            if declaration["name"] == "validate QA cases with the workspace CLI"
         }
         self.assertEqual(selected, {
-            "workspace checkout is staged and built": expected_runners,
             "validate QA cases with the workspace CLI": expected_runners,
         })
 
@@ -110,40 +113,43 @@ class WorkspaceCliStepsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="kb-workspace-missing-") as directory:
             journey = Journey("local", "workspace-cli-missing",
                               selection=self.service_selection())
+            graph = FlowGraph(journey, {"workspace": ()})
             run_workspace_cli_steps(journey, Path(directory))
 
         result = journey.result()
         self.assertEqual(len(result.steps), 1)
-        self.assertIn("workspace checkout", result.steps[0]["message"])
+        self.assertEqual(result.steps[0]["name"], "state probe: workspace-checkout")
         self.assertIn("KB_JOURNEY_WORKSPACE_ROOT", result.steps[0]["message"])
         self.assertEqual(result.steps[0]["status"], "FAIL")
-        self.assertEqual(result.steps[0]["name"], "workspace checkout is staged and built")
-        claims = {claim["claimId"] for claim in result.case_run["claims"]}
-        self.assertEqual(claims, {
-            "S-179.2", "S-179.3", "S-179.4", "S-179.5", "S-179.13", "S-179.33",
-            "S-142.5", "S-203.1", "S-203.19", "S-204.7",
-        })
+        self.assertEqual(result.steps[0]["cases"], [])
+        self.assertEqual(result.case_run["claims"], [])
+        self.assertFalse(graph.states["workspace-checkout"]["passed"])
 
-    def test_unselected_preflight_keeps_canonical_case_identity(self):
+    def test_successful_preflight_does_not_claim_a_blocked_product_step(self):
         repo_root = Path(__file__).resolve().parents[2]
         journey = Journey("local", "workspace-cli-unselected",
-                          selection=self.service_selection(("S-999.1",)))
-        record_workspace_checkout_preflight(journey, repo_root)
+                          selection=self.service_selection(("S-179.3",)))
+        graph = FlowGraph(journey, {"workspace": ()})
+        self.assertIsNone(record_workspace_checkout_preflight(journey, repo_root))
+        self.assertTrue(graph.states["workspace-checkout"]["passed"])
+        self.assertEqual(graph.states["workspace-checkout"]["claim"], "no case claim")
+        graph.invalidate_state("workspace-checkout", group="workspace", step="workspace changed",
+                               evidence="simulated checkout state change")
+        run_workspace_cli_steps(journey, repo_root, prechecked=True)
 
         result = journey.result()
-        preflight = result.steps[0]
-        self.assertEqual(preflight["status"], "SKIPPED")
-        self.assertEqual(preflight["stepId"], "case:S-142.5,S-179.13,S-179.2,S-179.3,S-179.33,S-179.4,S-179.5,S-203.1,S-203.19,S-204.7")
-        self.assertEqual(preflight["cases"], [
-            "S-179.2", "S-179.3", "S-179.4", "S-179.5", "S-179.13", "S-179.33",
-            "S-142.5", "S-203.1", "S-203.19", "S-204.7",
-        ])
+        product_step = next(step for step in result.steps
+                            if step["name"] == "list workspace plugin command groups")
+        self.assertEqual(product_step["status"], "BLOCKED")
+        claims = {claim["claimId"]: claim["status"] for claim in result.case_run["claims"]}
+        self.assertEqual(claims, {"S-179.3": "BLOCKED"})
+        self.assertNotIn("workspace-checkout", claims)
 
     def test_workspace_cli_loads_plugins_and_validates_cases(self):
         repo_root = Path(__file__).resolve().parents[2]
-        journey = Journey("local", "workspace-cli",
-                          selection=self.service_selection(("S-179.2", "S-203.1")))
-        self.assertIsNone(record_workspace_checkout_preflight(journey, repo_root))
+        journey, _graph, problem = self.prepared_journey(
+            "workspace-cli", ("S-179.2", "S-203.1"), repo_root)
+        self.assertIsNone(problem)
         run_workspace_cli_steps(journey, repo_root, prechecked=True)
 
         result = journey.result()
@@ -152,15 +158,15 @@ class WorkspaceCliStepsTest(unittest.TestCase):
         self.assertEqual(claims, {"S-179.2", "S-203.1"})
         self.assertIn("S-179.2", journey.selection_boundary.claims)
         names = [step["name"] for step in result.steps]
-        self.assertEqual(names.count("workspace checkout is staged and built"), 1)
         self.assertEqual(names.count("validate QA cases with the workspace CLI"), 1)
-        self.assertLess(names.index("workspace checkout is staged and built"),
-                        names.index("validate QA cases with the workspace CLI"))
+        self.assertNotIn("workspace checkout is staged and built", names)
 
     def test_workspace_cli_reports_project_scope_config_recovery_command(self):
         repo_root = Path(__file__).resolve().parents[2]
-        journey = Journey("local", "workspace-cli-project-config-scope", selection=self.service_selection())
-        run_workspace_cli_steps(journey, repo_root)
+        journey, _graph, problem = self.prepared_journey(
+            "workspace-cli-project-config-scope", (), repo_root)
+        self.assertIsNone(problem)
+        run_workspace_cli_steps(journey, repo_root, prechecked=True)
 
         result = journey.result()
         self.assertEqual(result.status, "PASS", result.first_failure)
