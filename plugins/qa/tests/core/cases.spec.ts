@@ -29,6 +29,20 @@ function run(mode: QACaseRunResult['mode'], claimId: string, status: 'PASS' | 'F
 }
 
 describe('QA case catalog diagnostics', () => {
+  // case: S-333.3
+  it('rejects duplicate case IDs with a diagnostic on the colliding file', () => {
+    const directory = fixture();
+    writeFileSync(join(directory, 'S-010.md'), caseDocument('S-010'));
+    writeFileSync(join(directory, 'S-011.md'), caseDocument('S-010'));
+
+    const result = parseQACatalog(directory);
+
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({ file: expect.stringContaining('S-011.md'), line: 1, message: 'duplicate case id S-010' }),
+    ]);
+    expect(result.cases.map(testCase => testCase.id)).toEqual(['S-010']);
+  });
+
   it('reports file and line for missing fields, duplicate and mismatched steps, invalid enums, and unknown supersedes', () => {
     const directory = fixture();
     const invalid = caseDocument().replace('persona: solo-developer\n', '')

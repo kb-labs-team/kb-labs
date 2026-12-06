@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 describe('resolveDevkitBin', () => {
-  // case: S-332.1
+  // case: S-333.1
   it('uses the owning project tool when an isolated worktree omits ignored outputs', () => {
     const root = mkdtempSync(join(tmpdir(), 'qa-devkit-discovery-'));
     roots.push(root);
@@ -25,7 +25,7 @@ describe('resolveDevkitBin', () => {
     expect(resolveDevkitBin(workspace, undefined, project)).toBe(tool);
   });
 
-  // case: S-332.2
+  // case: S-333.2
   it('resolves a configured relative path from the owning project when absent from the task worktree', () => {
     const root = mkdtempSync(join(tmpdir(), 'qa-configured-devkit-'));
     roots.push(root);
