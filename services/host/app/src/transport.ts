@@ -74,7 +74,23 @@ export class HostServiceTransport implements IServiceTransport {
   }
 
   listenAddress(serviceId: string): ServiceListenAddress | undefined {
-    return this.pick(serviceId).listenAddress?.(serviceId);
+    const transport = this.pick(serviceId);
+    const address = transport.listenAddress?.(serviceId);
+    if (
+      !address ||
+      !("port" in address) ||
+      !["marketplace", "state-daemon"].includes(serviceId)
+    ) {
+      return address;
+    }
+    const connection = transport.connectionInfo(serviceId);
+    if (!connection || connection.socketPath) return address;
+    try {
+      const routeHost = new URL(connection.baseUrl).hostname.replace(/^\[|\]$/g, "");
+      return { ...address, host: routeHost };
+    } catch {
+      return address;
+    }
   }
 
   call(
