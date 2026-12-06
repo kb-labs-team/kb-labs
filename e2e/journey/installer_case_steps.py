@@ -242,6 +242,22 @@ def assert_apply_shim_owner(result: dict, platform_root: Path) -> None:
         raise RuntimeError("apply result reported a shim that is not linked to the canonical platform root")
 
 
+def isolated_apply_launcher(launcher: str | Path, directory: Path) -> str:
+    """Copy the candidate launcher into a private directory with no existing kb shim."""
+    source = Path(launcher)
+    if not source.is_file():
+        raise RuntimeError(f"isolated apply launcher source is not a file: {source}")
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / source.name
+    shim = directory / "kb"
+    if target.exists() or shim.exists() or shim.is_symlink():
+        raise RuntimeError(f"isolated apply launcher directory is not empty: {directory}")
+    shutil.copy2(source, target)
+    if shim.exists() or shim.is_symlink():
+        raise RuntimeError(f"isolated apply launcher directory already has a kb shim: {shim}")
+    return str(target)
+
+
 def _extract_candidate_tarball(tarball: Path, package_root: Path, package: str) -> None:
     with tarfile.open(tarball, "r:gz") as archive:
         for member in archive.getmembers():
@@ -2380,32 +2396,43 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
     selected_plan: dict = {}
 
     def apply_and_check() -> None:
-        selected_plan["serviceGraph"] = _json_command(
-            run_command, [launcher, "plan", "--json", "--index", str(stable_index),
-                          "--platform-root", str(apply_root),
-                          "--service-profile", "default", "--registry", registry,
-                          "--marketplace-npm-url", registry, "--scenario", "commit"],
-            "PC-001 selected profile plan").get("plan", {}).get("serviceGraph", {})
-        result = _data(run_command([launcher, "apply", "--json", "--index", str(stable_index),
-                                   "--platform-root", str(apply_root),
-                                   "--service-profile", "default", "--registry", registry,
-                                   "--marketplace-npm-url", registry, "--scenario", "commit"]),
-                      "PC-001 apply")
-        if result.get("operation") != "apply" or not result.get("receipt") or not result.get("logPath"):
-            raise RuntimeError("apply result omitted operation, receipt, or logPath")
-        assert_apply_shim_owner(result, apply_root)
-        index = json.loads(stable_index.read_text())
-        pin = next(item for item in index["plugins"] if item["package"] == "@kb-labs/commit")
-        record = next(item for item in result["receipt"].get("marketplaceInstalls", []) if item.get("id") == "@kb-labs/commit")
-        if (record.get("spec") != f"@kb-labs/commit@{pin['version']}"
-                or record.get("version") != pin["version"] or record.get("source") != "npm"):
-            raise RuntimeError("Commit Marketplace receipt does not match the verified release index pin")
-        status = _data(run_command([launcher, "status", "--json", "--platform-root", str(apply_root)]),
-                       "PC-001 apply status")
-        host = status.get("host", {})
-        if (status.get("installed") is not True or status.get("running") is not True
-                or status.get("reachable") is not True or host.get("state") != "running"):
-            raise RuntimeError(f"successful apply did not leave a running, reachable host: {status}")
+        with tempfile.TemporaryDirectory(prefix="pc001-apply-bin-", dir=apply_root.parent) as isolated_directory:
+            launcher_directory = Path(isolated_directory)
+            apply_launcher = isolated_apply_launcher(launcher, launcher_directory)
+            apply_shim = launcher_directory / "kb"
+            if apply_shim.exists() or apply_shim.is_symlink():
+                raise RuntimeError(f"PC-001 apply launcher unexpectedly has an existing shim: {apply_shim}")
+            selected_plan["serviceGraph"] = _json_command(
+                run_command, [apply_launcher, "plan", "--json", "--index", str(stable_index),
+                              "--platform-root", str(apply_root),
+                              "--service-profile", "default", "--registry", registry,
+                              "--marketplace-npm-url", registry, "--scenario", "commit"],
+                "PC-001 selected profile plan").get("plan", {}).get("serviceGraph", {})
+            result = _data(run_command([apply_launcher, "apply", "--json", "--index", str(stable_index),
+                                       "--platform-root", str(apply_root),
+                                       "--service-profile", "default", "--registry", registry,
+                                       "--marketplace-npm-url", registry, "--scenario", "commit"]),
+                          "PC-001 apply")
+            if result.get("operation") != "apply" or not result.get("receipt") or not result.get("logPath"):
+                raise RuntimeError("apply result omitted operation, receipt, or logPath")
+            assert_apply_shim_owner(result, apply_root)
+            index = json.loads(stable_index.read_text())
+            pin = next(item for item in index["plugins"] if item["package"] == "@kb-labs/commit")
+            record = next(item for item in result["receipt"].get("marketplaceInstalls", []) if item.get("id") == "@kb-labs/commit")
+            if (record.get("spec") != f"@kb-labs/commit@{pin['version']}"
+                    or record.get("version") != pin["version"] or record.get("source") != "npm"):
+                raise RuntimeError("Commit Marketplace receipt does not match the verified release index pin")
+            status = _data(run_command([apply_launcher, "status", "--json", "--platform-root", str(apply_root)]),
+                           "PC-001 apply status")
+            host = status.get("host", {})
+            if (status.get("installed") is not True or status.get("running") is not True
+                    or status.get("reachable") is not True or host.get("state") != "running"):
+                raise RuntimeError(f"successful apply did not leave a running, reachable host: {status}")
+            removed = _data(run_command([apply_launcher, "uninstall", "--yes", "--json",
+                                         "--platform-root", str(apply_root)]),
+                            "PC-001 apply fixture cleanup")
+            if removed.get("operation") != "uninstall":
+                raise RuntimeError("PC-001 apply fixture cleanup did not uninstall its disposable platform")
 
     journey.step("apply the resolved default service profile", "platform.install", apply_and_check,
                  cases=["PC-001.4"])
