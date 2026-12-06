@@ -261,6 +261,38 @@ if (!configResult.ok) {
             )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_registry_proof_volume_is_scoped_to_journey_compose_overlay(self):
+        compose_command = require_compose_command(self)
+        with tempfile.TemporaryDirectory(prefix="journey-compose-proof-volume-") as temp:
+            env = isolated_environment(
+                Path(temp) / "home", Path(temp) / "bin", required_tools=(compose_command[0],),
+                overrides={
+                    "KB_JOURNEY_GIT_REVISION": "test-revision",
+                    "KB_JOURNEY_RUNNER_UID": str(os.getuid()),
+                    "KB_JOURNEY_RUNNER_GID": str(os.getgid()),
+                    "KB_JOURNEY_WORKSPACE_SOURCE": str(ROOT),
+                    "KB_JOURNEY_NODE_BASE_IMAGE": "node:24-alpine",
+                },
+            )
+            base = subprocess.run(
+                [*compose_command, "-f", "e2e/docker-compose.yml", "config", "--format", "json"],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+            )
+            journey = subprocess.run(
+                [*compose_command, "-f", "e2e/docker-compose.yml", "-f",
+                 "e2e/journey/docker-compose.yml", "config", "--format", "json"],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(base.returncode, 0, base.stderr)
+        self.assertEqual(journey.returncode, 0, journey.stderr)
+        base_config = json.loads(base.stdout)
+        journey_config = json.loads(journey.stdout)
+        self.assertNotIn("journey-registry-proof", base_config.get("volumes", {}))
+        self.assertIn("journey-registry-proof", journey_config.get("volumes", {}))
+        publisher_mounts = journey_config["services"]["publisher"].get("volumes", [])
+        self.assertTrue(any(mount.get("target") == "/journey-registry-proof"
+                            for mount in publisher_mounts))
+
     def test_internal_network_setting_renders_an_offline_journey_network(self):
         compose_command = require_compose_command(self)
         with tempfile.TemporaryDirectory(prefix="journey-compose-offline-") as temp:
