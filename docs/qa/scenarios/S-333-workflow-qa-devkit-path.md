@@ -1,5 +1,5 @@
 ---
-id: S-332
+id: S-333
 title: QA — resolve DevKit from the owning project in workflow worktrees
 persona: developer
 area: quality
@@ -26,5 +26,6 @@ ignored local build outputs are absent from the worktree.
 
 | # | Action | Expected |
 |---|---|---|
-| S-332.1 | Run `kb qa run --tasks test --json` from a workflow task worktree without the local binary | QA resolves the relative `devkitPath` against the owning project root and executes the configured DevKit binary. |
-| S-332.2 | Configure an absolute `devkitPath` that does not exist and run `kb qa run --tasks test --json` | QA fails with an error naming the configured path; it does not fall back to another binary. |
+| S-333.1 | Run `kb qa run --tasks test --json` from a workflow task worktree without the local binary | QA resolves the relative `devkitPath` against the owning project root and executes the configured DevKit binary. |
+| S-333.2 | Configure an absolute `devkitPath` that does not exist and run `kb qa run --tasks test --json` | QA fails with an error naming the configured path; it does not fall back to another binary. |
+| S-333.3 | Add a second Markdown case file using an ID already present in the QA case catalog, then run `kb qa cases validate --json` | Validation fails with a `duplicate case id` diagnostic that identifies the colliding file and line; catalog output contains the case ID only once. |

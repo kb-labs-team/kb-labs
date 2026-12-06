@@ -15,7 +15,7 @@ task selection. QA also rejects a successful DevKit envelope that contains no
 scheduled task results with `KB_RUNTIME_INPUT_INVALID`. A relative DevKit path
 configured by the owning project is resolved from that project when QA runs
 inside an isolated workflow worktree; an invalid absolute path fails without
-falling back. Cases: S-326, S-330, S-332.
+falling back. Cases: S-326, S-330, S-333.
 
 ### Workflow source refs select the isolated workspace base
 
@@ -26,7 +26,7 @@ workspace metadata, not plugin execution routing. A child workflow inherits
 its parent's persisted workspace, owner, and resolved source commit. A child
 cannot silently switch to a different source ref; that request fails with
 `KB_WORKSPACE_PATCH_BASE_MISMATCH` before the child executes steps. Cases:
-S-329, S-332.
+S-329, S-333.
 
 ## 2026-12-05
 
