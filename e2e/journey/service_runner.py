@@ -58,7 +58,8 @@ from installed_cli_contract_steps import run_installed_cli_contract_steps
 from worktree_steps import run_worktree_steps
 from project_identity_steps import (run_project_identity_steps, run_project_registration_case_steps,
                                     run_project_registry_corruption_case_step, run_project_registry_steps)
-from workspace_steps import record_workspace_checkout_preflight, run_workspace_cli_steps
+from workspace_steps import (record_workspace_checkout_preflight,
+                             record_workspace_cli_blocked_claims, run_workspace_cli_steps)
 from plugin_isolation_steps import run_project_plugin_availability_steps
 from unexpected_error_steps import run_unexpected_error_steps
 from mcp_project_steps import (
@@ -1126,6 +1127,7 @@ def _run_workspace_flows(journey: Journey, graph: FlowGraph) -> None:
     def run_workspace_flows() -> None:
         problem = record_workspace_checkout_preflight(journey, workspace_root)
         if problem:
+            record_workspace_cli_blocked_claims(journey, problem)
             return
         run_project_identity_steps(journey, workspace_root)
         run_workspace_cli_steps(journey, workspace_root, prechecked=True)

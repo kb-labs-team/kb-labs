@@ -422,15 +422,22 @@ class Journey:
         failed = any(step.status == "FAIL" for step in self.steps)
         blocked = any(step.status == "BLOCKED" for step in self.steps)
         status = "FAIL" if failed else "BLOCKED" if blocked else "PASS"
-        claims = {}
+        claim_statuses = {}
+        blocked_claims = set()
         for step in self.steps:
-            if step.status not in {"PASS", "FAIL", "BLOCKED"}:
+            if step.status == "BLOCKED":
+                blocked_claims.update(step.cases)
+                continue
+            if step.status not in {"PASS", "FAIL"}:
                 continue
             for case_id in step.cases:
-                previous = claims.get(case_id)
-                priority = {"PASS": 1, "BLOCKED": 2, "FAIL": 3}
-                if previous is None or priority[step.status] > priority[previous]:
-                    claims[case_id] = step.status
+                previous = claim_statuses.get(case_id)
+                if step.status == "FAIL" or previous != "FAIL":
+                    claim_statuses[case_id] = step.status
+        claims = {
+            case_id: status for case_id, status in claim_statuses.items()
+            if status == "FAIL" or case_id not in blocked_claims
+        }
         case_run = {
             "schema": "kb.qa-case-run/v2",
             "runId": self.run_id,

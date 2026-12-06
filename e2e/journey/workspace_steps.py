@@ -83,10 +83,40 @@ def record_workspace_checkout_preflight(journey: Journey, repo_root: Path) -> st
     return problem
 
 
+def record_workspace_cli_blocked_claims(journey: Journey, problem: str) -> None:
+    reason = f"workspace checkout preflight failed: {problem}"
+    owners = (
+        ("validate QA cases with the workspace CLI", "workspace-cli", ("S-179.2", "S-203.1")),
+        ("read JSON results from installed system commands", "workspace-cli", ("S-203.19",)),
+        ("show a catalogued recovery command for an invalid project config path",
+         "workspace-cli", ("S-203.27",)),
+        ("list configured workspace adapters", "workspace-cli", ("S-179.5",)),
+        ("list workspace plugin command groups", "workspace-cli", ("S-179.3",)),
+        ("diagnose an unbuilt locked workspace plugin", "workspace-cli", ("S-179.13",)),
+        ("keep host and project agent command namespaces distinct", "workspace-cli", ("S-142.5",)),
+        ("verify synced workspace plugins and adapters in the v3 lock",
+         "workspace-cli", ("S-179.4", "S-179.33")),
+        ("reject project identity outside the registry", "project", ("S-204.7",)),
+    )
+    for name, capability, cases in owners:
+        selected_cases = journey.filter_selected_claims(cases)
+        if journey.selected_claims and not selected_cases:
+            continue
+        journey.blocked(name, capability, reason, cases=selected_cases or cases,
+                        requires=("state:workspace-checkout",))
+
+
 def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bool = False) -> None:
     if not prechecked:
         problem = record_workspace_checkout_preflight(journey, repo_root)
         if problem:
+            record_workspace_cli_blocked_claims(journey, problem)
+            return
+    elif journey.state_graph is not None:
+        state = journey.state_graph.states.get("workspace-checkout")
+        if state is not None and state.get("passed") is not True:
+            problem = str(state.get("evidence") or "workspace checkout preflight failed")
+            record_workspace_cli_blocked_claims(journey, problem)
             return
 
     cli = repo_root / "cli/bin/dist/bin.js"
