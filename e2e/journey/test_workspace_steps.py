@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from service_steps import FlowGraph, Journey
+from service_steps import FlowGraph, Journey, StepResult
 from workspace_steps import (record_workspace_checkout_preflight, run_workspace_cli_steps,
                              workspace_checkout_problem)
 from installed_fixture import configure_hermetic_cli_fixture
@@ -112,16 +112,19 @@ class WorkspaceCliStepsTest(unittest.TestCase):
     def test_missing_workspace_checkout_fails_once_with_all_workspace_claims(self):
         with tempfile.TemporaryDirectory(prefix="kb-workspace-missing-") as directory:
             journey = Journey("local", "workspace-cli-missing",
-                              selection=self.service_selection())
+                              selection=self.service_selection(("S-179.3",)))
             graph = FlowGraph(journey, {"workspace": ()})
             run_workspace_cli_steps(journey, Path(directory))
 
         result = journey.result()
-        self.assertEqual(len(result.steps), 1)
-        self.assertEqual(result.steps[0]["name"], "state probe: workspace-checkout")
-        self.assertIn("KB_JOURNEY_WORKSPACE_ROOT", result.steps[0]["message"])
-        self.assertEqual(result.steps[0]["status"], "FAIL")
-        self.assertEqual(result.steps[0]["cases"], [])
+        probe = next(step for step in result.steps if step["name"] == "state probe: workspace-checkout")
+        blocked = next(step for step in result.steps if step["name"] == "list workspace plugin command groups")
+        self.assertIn("KB_JOURNEY_WORKSPACE_ROOT", probe["message"])
+        self.assertEqual(probe["status"], "FAIL")
+        self.assertEqual(probe["cases"], [])
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["cases"], ["S-179.3"])
+        self.assertIn("state:workspace-checkout", blocked["details"]["requires"])
         self.assertEqual(result.case_run["claims"], [])
         self.assertFalse(graph.states["workspace-checkout"]["passed"])
 
@@ -141,9 +144,30 @@ class WorkspaceCliStepsTest(unittest.TestCase):
         product_step = next(step for step in result.steps
                             if step["name"] == "list workspace plugin command groups")
         self.assertEqual(product_step["status"], "BLOCKED")
-        claims = {claim["claimId"]: claim["status"] for claim in result.case_run["claims"]}
-        self.assertEqual(claims, {"S-179.3": "BLOCKED"})
-        self.assertNotIn("workspace-checkout", claims)
+        self.assertIn("state:workspace-checkout", product_step["details"]["requires"])
+        self.assertEqual(result.case_run["claims"], [])
+
+    def test_v2_claim_export_suppresses_blocked_status_in_any_order(self):
+        scenarios = (
+            (["PASS", "BLOCKED"], []),
+            (["BLOCKED", "PASS"], []),
+            (["FAIL", "BLOCKED"], ["FAIL"]),
+            (["BLOCKED", "FAIL"], ["FAIL"]),
+            (["BLOCKED"], []),
+        )
+        for statuses, expected in scenarios:
+            with self.subTest(statuses=statuses):
+                journey = Journey("local", "claim-export")
+                journey.steps.extend(
+                    StepResult("product assertion", "workspace-cli", "local", status, 0.0,
+                               status.lower(), ["S-179.3"], step_id="case:S-179.3")
+                    for status in statuses
+                )
+
+                result = journey.result()
+
+                self.assertEqual([claim["status"] for claim in result.case_run["claims"]], expected)
+                self.assertEqual([step["status"] for step in result.steps], statuses)
 
     def test_workspace_cli_loads_plugins_and_validates_cases(self):
         repo_root = Path(__file__).resolve().parents[2]
