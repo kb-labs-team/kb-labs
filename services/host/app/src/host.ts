@@ -12,6 +12,7 @@
  */
 
 import { createRequire } from "node:module";
+import { isIP } from "node:net";
 import type { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
 import {
   loadEffectiveConfig,
@@ -126,13 +127,26 @@ function isSelected(settings: HostSettings, id: HostModuleId): boolean {
   return settings.modules.includes(id);
 }
 
+function normalizedHost(host: string): string {
+  return host.toLowerCase().replace(/^\[|\]$/g, "");
+}
+
+/** Only literal loopback IPs and the exact localhost name are accepted. */
+function isStrictLoopbackHost(host: string): boolean {
+  const normalized = normalizedHost(host);
+  if (normalized === "localhost") return true;
+  if (isIP(normalized) === 4) return normalized.startsWith("127.");
+  return isIP(normalized) === 6 && normalized === "::1";
+}
+
 /** Reject transport overrides before module setup can bind or mutate state. */
 export function assertInternalBindConfiguration(
   host: string,
+  port: number,
   serviceId: string,
   transport: IServiceTransport,
 ): void {
-  if (!isLoopbackHost(host)) {
+  if (!isStrictLoopbackHost(host)) {
     throw new Error(
       `Internal module "${serviceId}" would bind "${host}"; internal modules bind loopback only.`,
     );
@@ -153,17 +167,21 @@ export function assertInternalBindConfiguration(
     configured &&
     (!("port" in configured) ||
       configured.port === 0 ||
-      (configured.host !== undefined && !isLoopbackHost(configured.host)));
+      (configured.host !== undefined &&
+        normalizedHost(configured.host) !== normalizedHost(host)) ||
+      configured.port !== port);
   const incompatibleRoute =
     connection &&
     (connection.socketPath !== undefined ||
       !route ||
       route.protocol !== "http:" ||
-      !isLoopbackHost(route.hostname) ||
+      !isStrictLoopbackHost(route.hostname) ||
+      normalizedHost(route.hostname) !== normalizedHost(host) ||
       !configured ||
       !("port" in configured) ||
       !route.port ||
-      Number(route.port) !== configured.port);
+      Number(route.port) !== port ||
+      configured.port !== port);
   if (incompatibleAddress || incompatibleRoute) {
     throw new Error(
       `Internal module "${serviceId}" has an incompatible service transport bind configuration.`,
@@ -202,7 +220,7 @@ function assertInternalAddress(
       `The host service transport has no TCP address for "${serviceId}"; has not published its bound address.`,
     );
   }
-  if (!isLoopbackHost(ctx.host)) {
+  if (!isStrictLoopbackHost(ctx.host) || address.host !== ctx.host) {
     throw new Error(
       `Internal module "${serviceId}" would bind "${ctx.host}"; internal modules bind loopback only.`,
     );
