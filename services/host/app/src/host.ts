@@ -139,13 +139,32 @@ export function assertInternalBindConfiguration(
   }
   const configured = transport.listenAddress?.(serviceId);
   const connection = transport.connectionInfo(serviceId);
-  if (
-    connection ||
-    (configured &&
-      (!("port" in configured) ||
-        configured.port !== 0 ||
-        (configured.host !== undefined && !isLoopbackHost(configured.host))))
-  ) {
+  let route: URL | undefined;
+  if (connection) {
+    try {
+      route = new URL(connection.baseUrl);
+    } catch {
+      throw new Error(
+        `Internal module "${serviceId}" has an invalid service transport route.`,
+      );
+    }
+  }
+  const incompatibleAddress =
+    configured &&
+    (!("port" in configured) ||
+      configured.port === 0 ||
+      (configured.host !== undefined && !isLoopbackHost(configured.host)));
+  const incompatibleRoute =
+    connection &&
+    (connection.socketPath !== undefined ||
+      !route ||
+      route.protocol !== "http:" ||
+      !isLoopbackHost(route.hostname) ||
+      !configured ||
+      !("port" in configured) ||
+      !route.port ||
+      Number(route.port) !== configured.port);
+  if (incompatibleAddress || incompatibleRoute) {
     throw new Error(
       `Internal module "${serviceId}" has an incompatible service transport bind configuration.`,
     );

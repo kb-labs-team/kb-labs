@@ -32,7 +32,7 @@ describe("internal module bind validation", () => {
       "external TCP route",
       (serviceId: string) =>
         serviceId === "marketplace"
-          ? { host: "127.0.0.1", port: 41500 }
+          ? { host: "192.0.2.1", port: 41500 }
           : undefined,
     ],
     [
@@ -64,6 +64,16 @@ describe("internal module bind validation", () => {
     expect(() =>
       assertInternalBindConfiguration("127.0.0.1", "marketplace", transport),
     ).toThrow(/incompatible service transport/);
+  });
+
+  it("accepts a fixed loopback TCP route whose bind address matches", () => {
+    const transport = new HostServiceTransport(
+      createGeneratedTransport({}),
+      configured(() => ({ host: "127.0.0.1", port: 5070 })),
+    );
+    expect(() =>
+      assertInternalBindConfiguration("127.0.0.1", "marketplace", transport),
+    ).not.toThrow();
   });
 
   it("runs teardown if validation fails after setup", async () => {

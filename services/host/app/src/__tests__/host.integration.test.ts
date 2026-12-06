@@ -8,13 +8,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   canBind,
   isPortListening,
+  reserveGatewayPort,
   startTestHost,
   type RunningHost,
 } from "./harness.js";
 import { readUxSuccessResult } from "./testkit.js";
 
 vi.mock("@kb-labs/marketplace-app", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@kb-labs/marketplace-app")>();
+  const actual =
+    await importOriginal<typeof import("@kb-labs/marketplace-app")>();
   return { ...actual, setup: vi.fn(actual.setup) };
 });
 
@@ -23,7 +25,9 @@ interface HealthBody {
 }
 
 function portOf(url: string | undefined): number {
-  if (!url) {throw new Error("missing internal url");}
+  if (!url) {
+    throw new Error("missing internal url");
+  }
   return Number(new URL(url).port);
 }
 
@@ -40,9 +44,10 @@ async function bindMarketplaceTestServer(
     throw new Error("Marketplace test server did not bind a TCP address");
   }
   await context.publishListenAddress({ host: "127.0.0.1", port: address.port });
-  return () => new Promise<void>((resolve, reject) => {
-    server.close((error) => error ? reject(error) : resolve());
-  });
+  return () =>
+    new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
 }
 
 describe("kb-host (one process, real launchPlatform, in-memory adapters)", () => {
@@ -58,9 +63,14 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
   // case: PC-002.1
   it("serves the gateway on the configured port and proxies marketplace and state", async () => {
     const studioDir = await mkdtemp(join(tmpdir(), "kb-studio-fixture-"));
-    await writeFile(join(studioDir, "index.html"), "<!doctype html><html><head></head><body>fixture</body></html>");
+    await writeFile(
+      join(studioDir, "index.html"),
+      "<!doctype html><html><head></head><body>fixture</body></html>",
+    );
     try {
-      running = await startTestHost({ gateway: { studio: { enabled: true, dir: studioDir } } });
+      running = await startTestHost({
+        gateway: { studio: { enabled: true, dir: studioDir } },
+      });
 
       const studio = await running.fetchGateway("/");
       expect(studio.status).toBe(200);
@@ -88,7 +98,13 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
       expect(JSON.parse(await get.text())).toBe("hello");
 
       const journal = await readFile(
-        join(running.projectRoot, ".kb", "data", "state-broker", "journal.jsonl"),
+        join(
+          running.projectRoot,
+          ".kb",
+          "data",
+          "state-broker",
+          "journal.jsonl",
+        ),
         "utf8",
       );
       expect(journal).toContain("greeting");
@@ -101,6 +117,30 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
         await rm(studioDir, { recursive: true, force: true });
       }
     }
+  });
+
+  it("starts the release-index fixed loopback marketplace route on its configured port", async () => {
+    const reservation = await reserveGatewayPort();
+    const marketplacePort = reservation.port;
+    await reservation.release();
+    const marketplaceUrl = `http://127.0.0.1:${marketplacePort}`;
+    running = await startTestHost({
+      platform: {
+        adapterOptions: {
+          serviceTransport: {
+            services: { marketplace: { url: marketplaceUrl } },
+          },
+        },
+      },
+    });
+
+    expect(running.internalUrl("marketplace")).toBe(marketplaceUrl);
+    const response = await fetch(`${marketplaceUrl}/health`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      status: "ok",
+      service: "marketplace",
+    });
   });
 
   it("keeps marketplace and state on distinct internal loopback ports", async () => {
@@ -122,7 +162,11 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
     const health = await fetch(`${marketplaceUrl}/health`);
     const after = Date.now();
     expect(health.status).toBe(200);
-    const healthBody = await health.json() as { status: string; service: string; ts: number };
+    const healthBody = (await health.json()) as {
+      status: string;
+      service: string;
+      ts: number;
+    };
     expect(healthBody.status).toBe("ok");
     expect(healthBody.service).toBe("marketplace");
     expect(typeof healthBody.ts).toBe("number");
@@ -146,19 +190,28 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
   it("serves the plugin catalog and Studio registry from the Gateway", async () => {
     running = await startTestHost();
 
-    const studioResponse = await running.fetchGateway("/api/v1/studio/registry");
+    const studioResponse = await running.fetchGateway(
+      "/api/v1/studio/registry",
+    );
     expect(studioResponse.status).toBe(200);
     const studioRegistry = await readUxSuccessResult<{
       schema: string;
       schemaVersion: number;
       plugins: unknown[];
     }>(studioResponse);
-    expect(studioRegistry).toMatchObject({ schema: "kb.studio/2", schemaVersion: 2 });
+    expect(studioRegistry).toMatchObject({
+      schema: "kb.studio/2",
+      schemaVersion: 2,
+    });
     expect(Array.isArray(studioRegistry.plugins)).toBe(true);
 
-    const pluginResponse = await running.fetchGateway("/api/v1/plugins/registry");
+    const pluginResponse = await running.fetchGateway(
+      "/api/v1/plugins/registry",
+    );
     expect(pluginResponse.status).toBe(200);
-    const pluginRegistry = await readUxSuccessResult<{ manifests: unknown[] }>(pluginResponse);
+    const pluginRegistry = await readUxSuccessResult<{ manifests: unknown[] }>(
+      pluginResponse,
+    );
     expect(Array.isArray(pluginRegistry.manifests)).toBe(true);
   });
 
@@ -204,23 +257,25 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
     const blockedTeardown = new Promise<void>((resolve) => {
       unblockTeardown = resolve;
     });
-    const setup = vi.mocked(marketplaceApp.setup).mockImplementationOnce(
-      async (context) => {
+    const setup = vi
+      .mocked(marketplaceApp.setup)
+      .mockImplementationOnce(async (context) => {
         const close = await bindMarketplaceTestServer(context);
         return async () => {
           markTeardownStarted();
           await blockedTeardown;
           await close();
         };
-      },
-    );
+      });
 
     let firstStop: Promise<number> | undefined;
     try {
       const first = await startTestHost();
       firstStop = first.stop();
       await teardownStarted;
-      const nextRootHook = installPlatformResolveHook({ platformRoot: process.cwd() });
+      const nextRootHook = installPlatformResolveHook({
+        platformRoot: process.cwd(),
+      });
       nextRootHook.deregister();
     } finally {
       unblockTeardown();
@@ -236,15 +291,15 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
     const failingTeardown = vi.fn(async () => {
       throw new Error("injected marketplace teardown failure");
     });
-    const setup = vi.mocked(marketplaceApp.setup).mockImplementationOnce(
-      async (context) => {
+    const setup = vi
+      .mocked(marketplaceApp.setup)
+      .mockImplementationOnce(async (context) => {
         const close = await bindMarketplaceTestServer(context);
         return async () => {
           await close();
           await failingTeardown();
         };
-      },
-    );
+      });
 
     const first = await startTestHost();
     running = undefined;
@@ -262,7 +317,9 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
   it("runs only the modules listed in host.modules", async () => {
     running = await startTestHost({ host: { modules: ["gateway", "state"] } });
 
-    const health = await readUxSuccessResult<HealthBody>(await running.fetchGateway("/health"));
+    const health = await readUxSuccessResult<HealthBody>(
+      await running.fetchGateway("/health"),
+    );
     expect(health.upstreams.state?.status).toBe("up");
     expect(health.upstreams.marketplace).toBeUndefined();
 
@@ -284,10 +341,12 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
   });
 
   it("rejects unsafe setup and releases the hook before another platform root starts", async () => {
-    await expect(startTestHost({
-      host: { auth: "off" },
-      gateway: { host: "0.0.0.0" },
-    })).rejects.toMatchObject({
+    await expect(
+      startTestHost({
+        host: { auth: "off" },
+        gateway: { host: "0.0.0.0" },
+      }),
+    ).rejects.toMatchObject({
       envelope: {
         code: "KB_HOST_EXPOSURE_REFUSED",
         hint: expect.any(String),
@@ -301,7 +360,9 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
 
   it("rejects a first-module setup failure and releases the hook before another root starts", async () => {
     const failure = new Error("marketplace setup failed");
-    const setup = vi.mocked(marketplaceApp.setup).mockRejectedValueOnce(failure);
+    const setup = vi
+      .mocked(marketplaceApp.setup)
+      .mockRejectedValueOnce(failure);
     try {
       await expect(startTestHost()).rejects.toBe(failure);
     } finally {
@@ -315,7 +376,9 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
   it("requires login on the gateway when host.auth is on", async () => {
     running = await startTestHost({ host: { auth: "on" } });
 
-    const anonymous = await running.fetchGateway("/api/v1/marketplace/packages");
+    const anonymous = await running.fetchGateway(
+      "/api/v1/marketplace/packages",
+    );
     expect(anonymous.status).toBe(401);
     // /health stays public.
     expect((await running.fetchGateway("/health")).status).toBe(200);
@@ -324,7 +387,9 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
   it("does not require login when host.auth is off (loopback only)", async () => {
     running = await startTestHost({ host: { auth: "off" } });
 
-    const anonymous = await running.fetchGateway("/api/v1/marketplace/packages");
+    const anonymous = await running.fetchGateway(
+      "/api/v1/marketplace/packages",
+    );
     expect(anonymous.status).toBe(200);
   });
 });
