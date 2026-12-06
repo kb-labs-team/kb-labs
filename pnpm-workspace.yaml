@@ -23,8 +23,7 @@ auditConfig:
 
 minimumReleaseAge: 10080
 # TEMP: critical GHSA-ghv9-86vm-4v8m fix; remove after 2026-12-06 06:57 MSK.
-minimumReleaseAgeExclude:
-  - 'cross-spawn@7.1.2'
+minimumReleaseAgeExclude: []
 strictDepBuilds: true
 blockExoticSubdeps: true
 
