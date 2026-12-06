@@ -74,21 +74,12 @@ def _stage_workspace_checkout(repo_root: Path, stage_root: Path) -> Path:
 
 def record_workspace_checkout_preflight(journey: Journey, repo_root: Path) -> str | None:
     problem = workspace_checkout_problem(repo_root)
-    result = journey.step(
-        "workspace checkout is staged and built",
-        "workspace-cli",
-        lambda: problem,
-        cases=[
-            "S-179.2", "S-179.3", "S-179.4", "S-179.5", "S-179.13", "S-179.33",
-            "S-142.5", "S-203.1", "S-203.19", "S-204.7",
-        ],
-        runners=("service-local:explore", "service-secured:explore"),
-    )
-    # Keep the literal declaration above as the source for selector routing,
-    # but report only claims selected for this run on partial executions.
-    selected_cases = journey.filter_selected_claims(result.cases)
-    if result.status in {"PASS", "FAIL"} and selected_cases:
-        result.cases = selected_cases
+    graph = journey.state_graph
+    if graph is not None:
+        graph.probe_state(
+            "workspace-checkout", "workspace", "workspace checkout",
+            lambda: problem, required=True,
+        )
     return problem
 
 
@@ -149,6 +140,7 @@ def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bo
 
         journey.step("validate QA cases with the workspace CLI", "workspace-cli", validate_cases,
                      cases=["S-179.2", "S-203.1"],
+                     requires=("state:workspace-checkout",),
                      runners=("service-local:explore", "service-secured:explore"))
 
         def check_system_command_envelopes() -> str | None:
@@ -178,6 +170,7 @@ def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bo
             "workspace-cli",
             check_system_command_envelopes,
             cases=["S-203.19"],
+            requires=("state:workspace-checkout",),
         )
 
         def reject_invalid_project_config_path() -> str | None:
@@ -209,6 +202,7 @@ def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bo
             "workspace-cli",
             reject_invalid_project_config_path,
             cases=["S-203.27"],
+            requires=("state:workspace-checkout",),
         )
 
         def list_workspace_adapters() -> str | None:
@@ -247,7 +241,8 @@ def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bo
                 return f"stopped host adapter rows did not report unknown status with the platform-root start command for: {', '.join(unknown)}"
             return None
 
-        journey.step("list configured workspace adapters", "workspace-cli", list_workspace_adapters, cases=["S-179.5"])
+        journey.step("list configured workspace adapters", "workspace-cli", list_workspace_adapters,
+                     cases=["S-179.5"], requires=("state:workspace-checkout",))
 
         def list_plugin_commands() -> str | None:
             with invocation_context(step_id="S-179.3"):
@@ -260,7 +255,8 @@ def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bo
                 return f"workspace CLI help is missing plugin groups: {', '.join(missing)}"
             return None
 
-        journey.step("list workspace plugin command groups", "workspace-cli", list_plugin_commands, cases=["S-179.3"])
+        journey.step("list workspace plugin command groups", "workspace-cli", list_plugin_commands,
+                     cases=["S-179.3"], requires=("state:workspace-checkout",))
 
         def unavailable_locked_workspace_plugin() -> str | None:
             fixture_root = Path(home) / "unbuilt-workspace"
@@ -323,7 +319,8 @@ def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bo
             return None
 
         journey.step("diagnose an unbuilt locked workspace plugin", "workspace-cli",
-                     unavailable_locked_workspace_plugin, cases=["S-179.13"])
+                     unavailable_locked_workspace_plugin, cases=["S-179.13"],
+                     requires=("state:workspace-checkout",))
 
         def verify_agent_command_namespaces() -> str | None:
             with invocation_context(step_id="S-142.5"):
@@ -348,7 +345,8 @@ def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bo
             return None
 
         journey.step("keep host and project agent command namespaces distinct", "workspace-cli",
-                     verify_agent_command_namespaces, cases=["S-142.5"])
+                     verify_agent_command_namespaces, cases=["S-142.5"],
+                     requires=("state:workspace-checkout",))
 
         def verify_synced_workspace_lock() -> str | None:
             process, marketplace_url, startup_error = start_marketplace_sync_fixture(workspace_root, env)
@@ -385,4 +383,6 @@ def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bo
                 return "workspace marketplace lock has no machine-level adapter entries"
             return None
 
-        journey.step("verify synced workspace plugins and adapters in the v3 lock", "workspace-cli", verify_synced_workspace_lock, cases=["S-179.4", "S-179.33"])
+        journey.step("verify synced workspace plugins and adapters in the v3 lock", "workspace-cli",
+                     verify_synced_workspace_lock, cases=["S-179.4", "S-179.33"],
+                     requires=("state:workspace-checkout",))

@@ -424,11 +424,12 @@ class Journey:
         status = "FAIL" if failed else "BLOCKED" if blocked else "PASS"
         claims = {}
         for step in self.steps:
-            if step.status not in {"PASS", "FAIL"}:
+            if step.status not in {"PASS", "FAIL", "BLOCKED"}:
                 continue
             for case_id in step.cases:
                 previous = claims.get(case_id)
-                if step.status == "FAIL" or previous != "FAIL":
+                priority = {"PASS": 1, "BLOCKED": 2, "FAIL": 3}
+                if previous is None or priority[step.status] > priority[previous]:
                     claims[case_id] = step.status
         case_run = {
             "schema": "kb.qa-case-run/v2",
