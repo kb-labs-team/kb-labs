@@ -17,9 +17,15 @@ ROOT = Path(__file__).parents[2]
 PUBLISHER = ROOT / "e2e" / "publisher" / "publish.sh"
 PROOF_MODULE = ROOT / "e2e" / "publisher" / "registry_proof.py"
 
-_spec = importlib.util.spec_from_file_location("journey_registry_proof", PROOF_MODULE)
-registry_proof = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(registry_proof)
+
+def load_registry_proof():
+    """Load the host-only proof helper only in tests that exercise it."""
+    spec = importlib.util.spec_from_file_location("journey_registry_proof", PROOF_MODULE)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load registry proof helper at {PROOF_MODULE}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class PublisherConflictTest(unittest.TestCase):
@@ -212,6 +218,7 @@ class PublisherConflictTest(unittest.TestCase):
         self.assertFalse((self.root / "curl-writes.txt").exists(), "strict reuse must verify before auth writes")
 
     def test_reuse_proof_checks_exact_versions_and_served_tarball_bytes(self):
+        registry_proof = load_registry_proof()
         served = self.tarball.read_bytes()
         version = "1.2.3"
 
@@ -271,6 +278,7 @@ class PublisherConflictTest(unittest.TestCase):
             registry_proof.verify(registry, proof, [self.tarball])
 
     def test_reuse_proof_rejects_changed_candidate_tarball(self):
+        registry_proof = load_registry_proof()
         proof = self.root / "proof.json"
         # A local test handler supplies the exact metadata and bytes expected by record().
         served = self.tarball.read_bytes()
@@ -308,6 +316,7 @@ class PublisherConflictTest(unittest.TestCase):
             registry_proof.verify(registry, proof, [self.tarball])
 
     def test_packed_unscoped_journey_fixtures_are_in_the_owned_candidate_set(self):
+        registry_proof = load_registry_proof()
         fixtures = [self.root / "journey-npm-only-fixture.tgz", self.root / "fixture-compat.tgz"]
         self.write_tarball(fixtures[0], "1.0.0", "npm-only", package_name="journey-npm-only-fixture")
         self.write_tarball(fixtures[1], "1.0.0", "compat", package_name="fixture-compat")

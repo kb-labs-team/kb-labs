@@ -134,6 +134,20 @@ class UninstallShimResultTest(unittest.TestCase):
 
 
 class ServiceJourneyTests(unittest.TestCase):
+    def test_selected_claim_projection_uses_resolved_completion_owners(self):
+        selection = JourneySelection(
+            requested=("S-179.2", "S-203.1"),
+            claims=frozenset({"S-179.2", "S-203.1"}),
+            owning_steps={"workspace validation": ("S-179.2", "S-203.1")},
+            prerequisite_steps=frozenset(), prerequisite_flows=frozenset(),
+            capabilities=frozenset(), runner_selector="service-local:explore",
+            requested_runners="", completion_owners={"workspace validation": ("S-179.2",)},
+        )
+        journey = Journey("local", "selected-claim-projection", selection=selection)
+
+        self.assertEqual(journey.filter_selected_claims(("S-179.2", "S-203.1", "S-100.1")),
+                         ["S-179.2"])
+
     # case: S-179.2
     def test_service_main_dispatches_workspace_when_project_is_unselected(self):
         with tempfile.TemporaryDirectory(prefix="workspace-no-project-") as directory:
