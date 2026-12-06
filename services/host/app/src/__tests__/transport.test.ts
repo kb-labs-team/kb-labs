@@ -33,7 +33,7 @@ describe("HostServiceTransport", () => {
       baseUrl: "http://127.0.0.1:41001",
       socketPath: undefined,
     });
-    expect(transport.listenAddress("state-daemon")).toEqual({ port: 41002 });
+    expect(transport.listenAddress("state-daemon")).toEqual({ port: 41002, host: "127.0.0.1" });
     expect(transport.connectionInfo("rest")).toBeUndefined();
   });
 
@@ -44,7 +44,7 @@ describe("HostServiceTransport", () => {
       const transport = new HostServiceTransport(
         createGeneratedTransport({ marketplace: 41001 }),
       );
-      expect(transport.listenAddress("marketplace")).toEqual({ port: 41001 });
+      expect(transport.listenAddress("marketplace")).toEqual({ port: 41001, host: "127.0.0.1" });
     } finally {
       if (previous === undefined) {delete process.env.KB_NET_OFFSET;}
       else {process.env.KB_NET_OFFSET = previous;}

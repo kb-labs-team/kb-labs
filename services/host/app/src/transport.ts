@@ -11,6 +11,7 @@
  */
 
 import { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
+import { isIP } from "node:net";
 import type {
   IServiceTransport,
   ServiceConnectionInfo,
@@ -23,13 +24,18 @@ import { LOOPBACK_HOST } from "@kb-labs/shared-daemon";
 
 export const INTERNAL_BIND_HOST = LOOPBACK_HOST;
 
+export function formatServiceAddressUrl(host: string, port: number): string {
+  const authorityHost = isIP(host) === 6 ? `[${host}]` : host;
+  return `http://${authorityHost}:${port}`;
+}
+
 /** Builds the initially empty transport for host-owned services. */
 export function createGeneratedTransport(
   ports: Readonly<Record<string, number>>,
 ): HttpServiceTransport {
   const services: Record<string, { url: string }> = {};
   for (const [serviceId, port] of Object.entries(ports)) {
-    services[serviceId] = { url: `http://${INTERNAL_BIND_HOST}:${port}` };
+    services[serviceId] = { url: formatServiceAddressUrl(INTERNAL_BIND_HOST, port) };
   }
   // offset 0: these ports are already free ephemeral ports; the local network
   // shift applies to configured (well-known) ports only.
