@@ -4,7 +4,7 @@ title: Workflow — run an agent task and QA in one task workspace
 persona: solo-developer
 area: workflow
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

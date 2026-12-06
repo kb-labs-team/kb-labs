@@ -1,4 +1,4 @@
-// QA's normalized output from the kb-devkit CLI (--json flag).
+// Raw JSON output shapes from kb-devkit CLI (--json flag)
 
 // kb-devkit run <tasks> --json
 export interface DevkitRunResult {
@@ -17,21 +17,17 @@ export interface DevkitRunResult {
 }
 
 export interface DevkitRunSummary {
-  total: number;
+  /** Number of task variants selected by current kb-devkit versions. */
+  scheduled?: number;
+  /** Legacy kb-devkit summary field, normalized to `scheduled` by DevkitAdapter. */
+  total?: number;
   passed: number;
   failed: number;
   cached: number;
-  // Snapshots from earlier DevKit runs do not have task accounting fields.
-  scheduled?: number;
   blocked?: number;
   notAffected?: number;
   skippedManual?: number;
-  blockedTasks?: Array<{
-    package: string;
-    task: string;
-    blockedByPackage: string;
-    blockedByTask: string;
-  }>;
+  blockedTasks?: Array<{ package: string; task: string; blockedByPackage: string; blockedByTask: string }>;
 }
 
 export interface DevkitRunOutput {
@@ -39,6 +35,7 @@ export interface DevkitRunOutput {
   ok: boolean;
   results: DevkitRunResult[];
   summary: DevkitRunSummary;
+  error?: { code?: string; message?: string; hint?: string; details?: Record<string, unknown> };
 }
 
 // kb-devkit check --json

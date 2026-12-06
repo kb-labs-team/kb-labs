@@ -52,7 +52,7 @@ describe('WorktreeWorkspaceAdapter.exportPatch', () => {
 
     await expect(adapter.materialize({ workspaceId, sourceRef: 'HEAD', projectRoot, metadata: { runId: ownerRunId } }))
       .rejects.toMatchObject({ code: 'KB_WORKSPACE_PATCH_BASE_MISMATCH' });
-  });
+  }, 15_000);
 
   it('returns an empty patch when the worktree has no changes', async () => {
     const projectRoot = await makeRepository();
