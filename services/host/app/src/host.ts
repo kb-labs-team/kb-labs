@@ -13,7 +13,10 @@
 
 import { createRequire } from "node:module";
 import type { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
-import { loadEffectiveConfig, validatePlatformAdapterOptions } from "@kb-labs/core-config";
+import {
+  loadEffectiveConfig,
+  validatePlatformAdapterOptions,
+} from "@kb-labs/core-config";
 import {
   GATEWAY_SERVICE_NETWORK,
   AdapterConfigError,
@@ -22,7 +25,10 @@ import {
   toErrorEnvelope,
   type IServiceTransport,
 } from "@kb-labs/core-platform";
-import { createProjectRegistry, resolvePlatformDataRoot } from "@kb-labs/core-project-registry";
+import {
+  createProjectRegistry,
+  resolvePlatformDataRoot,
+} from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import type { PlatformAssemblyHook } from "@kb-labs/core-runtime";
 import {
@@ -121,14 +127,46 @@ function isSelected(settings: HostSettings, id: HostModuleId): boolean {
 }
 
 /** Reject transport overrides before module setup can bind or mutate state. */
-function assertInternalBindConfiguration(ctx: ServiceContext, serviceId: string, generated: HttpServiceTransport): void {
-  if (!isLoopbackHost(ctx.host)) {
-    throw new Error(`Internal module "${serviceId}" would bind "${ctx.host}"; internal modules bind loopback only.`);
+export function assertInternalBindConfiguration(
+  host: string,
+  serviceId: string,
+  transport: IServiceTransport,
+): void {
+  if (!isLoopbackHost(host)) {
+    throw new Error(
+      `Internal module "${serviceId}" would bind "${host}"; internal modules bind loopback only.`,
+    );
   }
-  const configured = generated.listenAddress(serviceId);
-  if (configured && (! ("port" in configured) || configured.port !== 0 || (configured.host !== undefined && !isLoopbackHost(configured.host)))) {
-    throw new Error(`Internal module "${serviceId}" has an incompatible service transport bind configuration.`);
+  const configured = transport.listenAddress?.(serviceId);
+  if (
+    configured &&
+    (!("port" in configured) ||
+      configured.port !== 0 ||
+      (configured.host !== undefined && !isLoopbackHost(configured.host)))
+  ) {
+    throw new Error(
+      `Internal module "${serviceId}" has an incompatible service transport bind configuration.`,
+    );
   }
+}
+
+export async function setupInternalModule(
+  setup: () => Promise<Teardown>,
+  validate: () => void,
+  onTeardownError: (error: unknown) => void,
+): Promise<Teardown> {
+  const teardown = await setup();
+  try {
+    validate();
+  } catch (error) {
+    try {
+      await teardown();
+    } catch (teardownError) {
+      onTeardownError(teardownError);
+    }
+    throw error;
+  }
+  return teardown;
 }
 
 /** An internal module must publish the loopback address it actually bound. */
@@ -156,7 +194,10 @@ function assertInternalAddress(
  * is disabled by `host.modules`. Used to reach the marketplace module
  * directly, without a second gateway hop.
  */
-function internalBaseUrl(generated: HttpServiceTransport, serviceId: string): string | undefined {
+function internalBaseUrl(
+  generated: HttpServiceTransport,
+  serviceId: string,
+): string | undefined {
   const address = generated.listenAddress(serviceId);
   if (!address || !("port" in address)) {
     return undefined;
@@ -176,7 +217,9 @@ function combineHostRoutes(...routes: HostRoutes[]): HostRoutes {
 function generatedUpstreams(settings: HostSettings): GatewayUpstreams {
   const upstreams: GatewayUpstreams = {};
   for (const spec of INTERNAL_MODULES) {
-    if (!isSelected(settings, spec.id)) {continue;}
+    if (!isSelected(settings, spec.id)) {
+      continue;
+    }
     upstreams[spec.upstreamName] = {
       serviceId: spec.serviceId,
       prefix: spec.prefix,
@@ -192,19 +235,18 @@ function generatedUpstreams(settings: HostSettings): GatewayUpstreams {
  * Overrides for the project runtime supervisor. Everything has a default taken
  * from the `host` settings; this exists for embedding and tests.
  */
-export interface ProjectRuntimeOverrides
-  extends Partial<
-    Pick<
-      ProjectRuntimeManagerOptions,
-      | "idleTimeoutMs"
-      | "startTimeoutMs"
-      | "startPollMs"
-      | "healthIntervalMs"
-      | "healthFailureThreshold"
-      | "sweepIntervalMs"
-      | "restart"
-    >
-  > {
+export interface ProjectRuntimeOverrides extends Partial<
+  Pick<
+    ProjectRuntimeManagerOptions,
+    | "idleTimeoutMs"
+    | "startTimeoutMs"
+    | "startPollMs"
+    | "healthIntervalMs"
+    | "healthFailureThreshold"
+    | "sweepIntervalMs"
+    | "restart"
+  >
+> {
   /** Replaces the child-process launcher. */
   launcher?: RuntimeLauncher;
   /** Script started with node for each runtime; defaults to the `kb-project-runtime` bin. */
@@ -239,7 +281,9 @@ export async function createHostConfig(
   options: HostOptions = {},
 ): Promise<HostConfig> {
   let stateDaemonUrl: string | undefined;
-  const hostServiceEnvironment = { KB_STATE_DAEMON_URL: undefined as string | undefined };
+  const hostServiceEnvironment = {
+    KB_STATE_DAEMON_URL: undefined as string | undefined,
+  };
   const generated = createGeneratedTransport({});
 
   const baseHook = makeAssemblyHook();
@@ -247,7 +291,8 @@ export async function createHostConfig(
     const assembled = baseHook(platform, broker, config);
     // An explicit `adapterOptions.serviceTransport` was already loaded into
     // the container; keep it authoritative for the ids it knows.
-    const configured = platform.getAdapter<IServiceTransport>("serviceTransport");
+    const configured =
+      platform.getAdapter<IServiceTransport>("serviceTransport");
     return {
       ...assembled,
       serviceTransport: new HostServiceTransport(generated, configured),
@@ -284,16 +329,33 @@ export async function createHostConfig(
             "KB_SOCKET_PATH is set: the host runs several modules in one process and cannot share one socket path between them. Unset it.",
           );
         }
-        const gatewayConfigRoot = resolveGatewayConfigRoot(ctx, GATEWAY_CONFIG_SCOPE);
+        const gatewayConfigRoot = resolveGatewayConfigRoot(
+          ctx,
+          GATEWAY_CONFIG_SCOPE,
+        );
         const effective = await loadEffectiveConfig({
           platformRoot: ctx.platformRoot,
         });
-        const platformConfig = (effective?.data as { platform?: unknown } | undefined)?.platform;
-        if (platformConfig && typeof platformConfig === "object" && !Array.isArray(platformConfig)) {
-          const issues = await validatePlatformAdapterOptions(gatewayConfigRoot, platformConfig as Record<string, unknown>);
+        const platformConfig = (
+          effective?.data as { platform?: unknown } | undefined
+        )?.platform;
+        if (
+          platformConfig &&
+          typeof platformConfig === "object" &&
+          !Array.isArray(platformConfig)
+        ) {
+          const issues = await validatePlatformAdapterOptions(
+            gatewayConfigRoot,
+            platformConfig as Record<string, unknown>,
+          );
           const issue = issues[0];
           if (issue) {
-            throw new AdapterConfigError(issue.path, issue.message, issue.hint ?? "Correct the adapter option and run `kb-create start` again.");
+            throw new AdapterConfigError(
+              issue.path,
+              issue.message,
+              issue.hint ??
+                "Correct the adapter option and run `kb-create start` again.",
+            );
           }
         }
         const settings = parseHostSettings(
@@ -304,10 +366,10 @@ export async function createHostConfig(
         if (isSelected(settings, "gateway")) {
           const gatewayConfig = await loadGatewayConfig(ctx.platformRoot);
           // Dry run: refuse an unsafe exposure before any module binds a port.
-          applyHostGatewayPolicy(
-            gatewayConfig,
-            { auth: settings.auth, upstreams },
-          );
+          applyHostGatewayPolicy(gatewayConfig, {
+            auth: settings.auth,
+            upstreams,
+          });
           const listenAddress = resolveServiceListenAddress(
             ctx.platform.getAdapter<IServiceTransport>("serviceTransport"),
             {
@@ -322,7 +384,9 @@ export async function createHostConfig(
           );
           gatewayAddress = `http://${INTERNAL_BIND_HOST}:${listenAddress.port}`;
         }
-        const platformDataRoot = await resolvePlatformDataRoot(ctx.platformRoot);
+        const platformDataRoot = await resolvePlatformDataRoot(
+          ctx.platformRoot,
+        );
         return { settings, upstreams, platformDataRoot, gatewayAddress };
       } catch (error) {
         releaseResolveHook();
@@ -332,11 +396,14 @@ export async function createHostConfig(
     return preparing;
   };
 
-  const releaseHookBeforeTeardown = (teardown: Teardown): Teardown => async () => {
-    releaseResolveHook();
-    await teardown();
-  };
-  const skipped = async (): Promise<Teardown> => releaseHookBeforeTeardown(async () => {});
+  const releaseHookBeforeTeardown =
+    (teardown: Teardown): Teardown =>
+    async () => {
+      releaseResolveHook();
+      await teardown();
+    };
+  const skipped = async (): Promise<Teardown> =>
+    releaseHookBeforeTeardown(async () => {});
 
   const internal = INTERNAL_MODULES.map((spec) =>
     defineHostModule({
@@ -355,10 +422,30 @@ export async function createHostConfig(
               });
               return skipped();
             }
-            assertInternalBindConfiguration(ctx, spec.serviceId, generated);
-            const teardown = await spec.setup({ ...ctx, logger: ctx.logger.forComponent(spec.id) }, platformDataRoot);
-            assertInternalAddress(ctx, spec.serviceId, generated);
-            return teardown;
+            assertInternalBindConfiguration(
+              ctx.host,
+              spec.serviceId,
+              ctx.platform.getAdapter<IServiceTransport>("serviceTransport"),
+            );
+            return setupInternalModule(
+              () =>
+                spec.setup(
+                  { ...ctx, logger: ctx.logger.forComponent(spec.id) },
+                  platformDataRoot,
+                ),
+              () => assertInternalAddress(ctx, spec.serviceId, generated),
+              (teardownError) =>
+                ctx.logger.error(
+                  "Internal module teardown failed after address validation",
+                  {
+                    moduleId: spec.id,
+                    error:
+                      teardownError instanceof Error
+                        ? teardownError.message
+                        : String(teardownError),
+                  },
+                ),
+            );
           })();
           return releaseHookBeforeTeardown(teardown);
         } catch (error) {
@@ -399,7 +486,8 @@ export async function createHostConfig(
             ? { stopTimeoutMs: overrides.stopTimeoutMs }
             : {}),
         });
-      const fingerprintDiscoveryObservations = ctx.runtime.catalog.discoveryObservationFingerprinter();
+      const fingerprintDiscoveryObservations =
+        ctx.runtime.catalog.discoveryObservationFingerprinter();
       const manager = new ProjectRuntimeManager({
         launcher,
         logger,
@@ -421,9 +509,11 @@ export async function createHostConfig(
           ? { sweepIntervalMs: overrides.sweepIntervalMs }
           : {}),
         ...(overrides.restart ? { restart: overrides.restart } : {}),
-        getPluginSetDigest: (project) => fingerprintDiscoveryObservations([ctx.platformRoot, project.root]),
+        getPluginSetDigest: (project) =>
+          fingerprintDiscoveryObservations([ctx.platformRoot, project.root]),
         onStarted: (project) => {
-          const write = registry.touch(project.id)
+          const write = registry
+            .touch(project.id)
             .then(() => undefined)
             .catch((error: unknown) => {
               logger.warn("Could not record project use", {
@@ -435,9 +525,14 @@ export async function createHostConfig(
           registryWrites.add(write);
         },
       });
-      const hostControlCredential = process.env[catalogEnvironmentVariables.KB_HOST_CONTROL_TOKEN];
+      const hostControlCredential =
+        process.env[catalogEnvironmentVariables.KB_HOST_CONTROL_TOKEN];
       const activeWorkControl = hostControlCredential
-        ? await startHostActiveWorkControl(hostControlCredential, ctx.activeWork, manager)
+        ? await startHostActiveWorkControl(
+            hostControlCredential,
+            ctx.activeWork,
+            manager,
+          )
         : undefined;
       const refreshScheduledProjects = async (): Promise<void> => {
         const scheduled = await findScheduledProjects(registry);
@@ -461,21 +556,32 @@ export async function createHostConfig(
         ? internalBaseUrl(generated, "marketplace")
         : undefined;
       const pluginsRoutes = marketplaceBaseUrl
-        ? [createPluginsRoutes({ registry, marketplace: new MarketplaceClient(marketplaceBaseUrl) })]
+        ? [
+            createPluginsRoutes({
+              registry,
+              marketplace: new MarketplaceClient(marketplaceBaseUrl),
+            }),
+          ]
         : [];
-      const pluginRegistryRoutes: HostRoutes = async (app) => registerPluginRegistryRoutes(app, {
-        apiBasePath: "/api/v1",
-        getSnapshot: () => ctx.runtime.catalog.snapshot(),
-        sendSuccess: sendData,
-        sendFailure: (reply, error) => sendEnvelope(reply, toErrorEnvelope(error)),
-      });
+      const pluginRegistryRoutes: HostRoutes = async (app) =>
+        registerPluginRegistryRoutes(app, {
+          apiBasePath: "/api/v1",
+          getSnapshot: () => ctx.runtime.catalog.snapshot(),
+          sendSuccess: sendData,
+          sendFailure: (reply, error) =>
+            sendEnvelope(reply, toErrorEnvelope(error)),
+        });
       if (isSelected(settings, "marketplace") && !marketplaceBaseUrl) {
         ctx.logger.warn(
           "Marketplace module selected but has no internal address; /api/v1/plugins will not be mounted",
         );
       }
 
-      const projectRouting = createProjectRouting({ registry, manager, logger });
+      const projectRouting = createProjectRouting({
+        registry,
+        manager,
+        logger,
+      });
       const stopGateway = await startGateway(
         { ...ctx, logger: ctx.logger.forComponent("gateway") },
         {
@@ -487,13 +593,16 @@ export async function createHostConfig(
             ),
           projectRouting,
           projectServices: PROJECT_SERVICE_DECLARATIONS,
-          projectServiceTransport: createProjectServiceTransport(projectRouting),
+          projectServiceTransport:
+            createProjectServiceTransport(projectRouting),
           hostRoutes: combineHostRoutes(
             createProjectsRoutes({ registry, manager }),
             pluginRegistryRoutes,
             ...pluginsRoutes,
           ),
-          ...(activeWorkControl ? { readinessControlAddress: activeWorkControl.address } : {}),
+          ...(activeWorkControl
+            ? { readinessControlAddress: activeWorkControl.address }
+            : {}),
         },
       );
       return releaseHookBeforeTeardown(async () => {
