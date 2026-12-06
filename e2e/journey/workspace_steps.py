@@ -86,10 +86,7 @@ def record_workspace_checkout_preflight(journey: Journey, repo_root: Path) -> st
     )
     # Keep the literal declaration above as the source for selector routing,
     # but report only claims selected for this run on partial executions.
-    selected_claims = (journey.selected_runner_claims
-                       if journey.selection_boundary.completion_owners is not None
-                       else journey.selected_steps)
-    selected_cases = [case for case in result.cases if case in selected_claims]
+    selected_cases = journey.filter_selected_claims(result.cases)
     if result.status in {"PASS", "FAIL"} and selected_cases:
         result.cases = selected_cases
     return problem
