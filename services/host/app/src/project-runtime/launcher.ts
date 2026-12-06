@@ -18,6 +18,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { LOOPBACK_HOST } from "@kb-labs/shared-daemon";
+import { hasValidRuntimeAddress } from "./address.js";
 import {
   RUNTIME_ARGS,
   RUNTIME_HEALTH_PATH,
@@ -227,6 +228,9 @@ class ChildRuntime implements RuntimeProcess {
 
 /** True when the runtime answers `GET /__runtime/health` with 200 and its secret is accepted. */
 export function probeRuntime(runtime: RuntimeProcess): Promise<boolean> {
+  if (!hasValidRuntimeAddress(runtime.address)) {
+    return Promise.resolve(false);
+  }
   return new Promise((resolve) => {
     const req = httpRequest(
       {

@@ -24,6 +24,7 @@ import type { IContextLogger } from "@kb-labs/core-platform";
 import type { ActiveWorkItem } from "@kb-labs/shared-daemon";
 import { RUNTIME_ACTIVE_WORK_PATH, RUNTIME_TOKEN_HEADER } from "@kb-labs/project-runtime-app/protocol";
 import { runtimeLimitReached, runtimeReloadFailed, runtimeStartFailed } from "./errors.js";
+import { hasValidRuntimeAddress } from "./address.js";
 
 export interface RuntimeProject {
   id: string;
@@ -647,7 +648,10 @@ export class ProjectRuntimeManager {
           `the runtime exited (code ${exit.code ?? "none"}, signal ${exit.signal ?? "none"}) before it was ready${this.tail(runtime)}`,
         );
       }
-      if (await this.options.launcher.probe(runtime).catch(() => false)) {
+      if (
+        hasValidRuntimeAddress(runtime.address) &&
+        await this.options.launcher.probe(runtime).catch(() => false)
+      ) {
         return;
       }
       if (this.now() >= deadline) {
