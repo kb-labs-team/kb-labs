@@ -26,7 +26,7 @@ describe("RuntimeServiceTransport", () => {
       configured({ rest: "http://127.0.0.1:5050", marketplace: "http://127.0.0.1:5070" }),
     );
 
-    expect(transport.listenAddress("rest")).toEqual({ port: 41001 });
+    expect(transport.listenAddress("rest")).toEqual({ port: 41001, host: "127.0.0.1" });
     expect(transport.connectionInfo("rest")?.baseUrl).toBe("http://127.0.0.1:41001");
   });
 

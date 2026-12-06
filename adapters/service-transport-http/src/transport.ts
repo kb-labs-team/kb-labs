@@ -1,4 +1,5 @@
 import { Pool } from 'undici';
+import { isIP } from 'node:net';
 import type {
   IServiceTransport,
   ServiceConnectionInfo,
@@ -82,8 +83,9 @@ export class HttpServiceTransport implements IServiceTransport {
     address: { host: string; port: number },
   ): Promise<void> {
     const previous = this.pools.get(serviceId);
+    const authorityHost = isIP(address.host) === 6 ? `[${address.host}]` : address.host;
     this.config.services[serviceId] = {
-      url: `http://${address.host}:${address.port}`,
+      url: `http://${authorityHost}:${address.port}`,
     };
     this.pools.set(serviceId, new Pool(this.config.services[serviceId]!.url, {
       connections: 10,
@@ -125,10 +127,9 @@ export class HttpServiceTransport implements IServiceTransport {
       assertResolvedSocketPath(svc.socketPath, serviceId);
       return { socketPath: svc.socketPath };
     }
-    // Same offset as the route, so bind and route ports never drift. Host is
-    // omitted — the local adapter doesn't own the bind host; the daemon keeps
-    // its own host config. Guard a url without an explicit port (would parse to
-    // 0): return undefined so the caller falls back to its default port.
+    // Same offset and URL host as the route keep the bind and route aligned.
+    // Guard a url without an explicit port (would parse to 0): return undefined
+    // so the caller falls back to its default port.
     let port: number;
     try {
       const u = new URL(applyPortOffset(svc.url, this.offset));
@@ -137,7 +138,7 @@ export class HttpServiceTransport implements IServiceTransport {
     } catch {
       return undefined;
     }
-    return { port };
+    return { port, host: u.hostname.replace(/^\[|\]$/g, '') };
   }
 
   async call(serviceId: string, req: ServiceTransportRequest): Promise<ServiceTransportResponse> {

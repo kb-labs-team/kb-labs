@@ -33,7 +33,6 @@ import {
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import type { PlatformAssemblyHook } from "@kb-labs/core-runtime";
 import {
-  isLoopbackHost,
   loadGatewayConfig,
   resolveGatewayConfigRoot,
   startGateway,
@@ -77,6 +76,7 @@ import {
 } from "./settings.js";
 import {
   createGeneratedTransport,
+  formatServiceAddressUrl,
   HostServiceTransport,
   INTERNAL_BIND_HOST,
 } from "./transport.js";
@@ -131,10 +131,9 @@ function normalizedHost(host: string): string {
   return host.toLowerCase().replace(/^\[|\]$/g, "");
 }
 
-/** Only literal loopback IPs and the exact localhost name are accepted. */
+/** Only literal numeric loopback IPs are accepted. */
 function isStrictLoopbackHost(host: string): boolean {
   const normalized = normalizedHost(host);
-  if (normalized === "localhost") return true;
   if (isIP(normalized) === 4) return normalized.startsWith("127.");
   return isIP(normalized) === 6 && normalized === "::1";
 }
@@ -215,14 +214,29 @@ function assertInternalAddress(
   generated: HttpServiceTransport,
 ): void {
   const address = generated.listenAddress(serviceId);
-  if (!address || !("port" in address) || address.port === 0) {
-    throw new Error(
-      `The host service transport has no TCP address for "${serviceId}"; has not published its bound address.`,
-    );
+  const connection = generated.connectionInfo(serviceId);
+  let published: URL | undefined;
+  if (connection && !connection.socketPath) {
+    try {
+      published = new URL(connection.baseUrl);
+    } catch {
+      // Report through the common invalid publication error below.
+    }
   }
-  if (!isStrictLoopbackHost(ctx.host) || address.host !== ctx.host) {
+  const port = published?.port ? Number(published.port) : 0;
+  if (
+    !address ||
+    !("port" in address) ||
+    address.port === 0 ||
+    !published ||
+    published.protocol !== "http:" ||
+    !isStrictLoopbackHost(published.hostname) ||
+    normalizedHost(published.hostname) !== normalizedHost(ctx.host) ||
+    port !== address.port ||
+    (ctx.port > 0 && port !== ctx.port)
+  ) {
     throw new Error(
-      `Internal module "${serviceId}" would bind "${ctx.host}"; internal modules bind loopback only.`,
+      `The host service transport has no matching published TCP address for "${serviceId}".`,
     );
   }
 }
@@ -241,7 +255,7 @@ function internalBaseUrl(
   if (!address || !("port" in address)) {
     return undefined;
   }
-  return `http://127.0.0.1:${address.port}`;
+  return generated.connectionInfo(serviceId)?.baseUrl;
 }
 
 /** Registers several {@link HostRoutes} plugins on the same gateway instance, in order. */
@@ -463,6 +477,7 @@ export async function createHostConfig(
             }
             assertInternalBindConfiguration(
               ctx.host,
+              ctx.port,
               spec.serviceId,
               ctx.platform.getAdapter<IServiceTransport>("serviceTransport"),
             );
@@ -677,7 +692,7 @@ export async function createHostConfig(
       const serviceId = module.serviceId ?? module.id;
       await generated.publishListenAddress(serviceId, address);
       if (serviceId === "state-daemon") {
-        stateDaemonUrl = `http://${address.host}:${address.port}`;
+        stateDaemonUrl = formatServiceAddressUrl(address.host, address.port);
         hostServiceEnvironment.KB_STATE_DAEMON_URL = stateDaemonUrl;
       }
     },

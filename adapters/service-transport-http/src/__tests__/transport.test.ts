@@ -84,6 +84,14 @@ describe('connectionInfo()', () => {
     });
   });
 
+  it('preserves IPv6 loopback when publishing and resolving a bind address', async () => {
+    const transport = new HttpServiceTransport({ services: {} });
+    await transport.publishListenAddress('svc', { host: '::1', port: 7778 });
+    expect(transport.connectionInfo('svc')?.baseUrl).toBe('http://[::1]:7778');
+    expect(transport.listenAddress('svc')).toEqual({ port: 7778, host: '::1' });
+    await transport.destroy();
+  });
+
   it('returns undefined for unknown serviceId', () => {
     const transport = new HttpServiceTransport({ services: {} });
     expect(transport.connectionInfo('unknown')).toBeUndefined();
@@ -285,7 +293,15 @@ describe('listenAddress()', () => {
       },
     };
     const transport = new HttpServiceTransport(config);
-    expect(transport.listenAddress('svc')).toEqual({ port: 7778 });
+    expect(transport.listenAddress('svc')).toEqual({ port: 7778, host: '127.0.0.1' });
+  });
+
+  it('preserves IPv6 loopback when publishing and resolving a bind address', async () => {
+    const transport = new HttpServiceTransport({ services: {} });
+    await transport.publishListenAddress('svc', { host: '::1', port: 7778 });
+    expect(transport.connectionInfo('svc')?.baseUrl).toBe('http://[::1]:7778');
+    expect(transport.listenAddress('svc')).toEqual({ port: 7778, host: '::1' });
+    await transport.destroy();
   });
 
   it('returns undefined for unknown serviceId', () => {
