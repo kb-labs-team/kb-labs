@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createChildProcessLauncher } from "../project-runtime/launcher.js";
 import { ProjectRuntimeError, runtimeStartFailed } from "../project-runtime/errors.js";
 import {
@@ -124,6 +124,27 @@ describe("ProjectRuntimeManager (real child processes, fake runtime script)", ()
     expect(lease.address.port).toBeGreaterThan(1023);
     const [entry] = subject.status().runtimes;
     expect(entry).toMatchObject({ projectId: a.id, state: "ready", inflight: 1 });
+    lease.release();
+  });
+
+  // case: S-226.3
+  it("does not health-probe or report ready until the runtime publishes its ephemeral address", async () => {
+    const a = await project({ startDelayMs: 500 });
+    const launcher = countingLauncher();
+    const probe = vi.spyOn(launcher, "probe");
+    const subject = manager({ startPollMs: 10 }, launcher);
+
+    const acquiring = subject.acquire(a);
+    await waitFor(() => launcher.launches === 1, "runtime process to launch");
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+
+    expect(launcher.probe).not.toHaveBeenCalled();
+    expect(subject.status().runtimes[0]?.state).toBe("starting");
+
+    const lease = await acquiring;
+    expect(probe).toHaveBeenCalled();
+    expect(lease.address.port).toBeGreaterThan(0);
+    expect(subject.status().runtimes[0]?.state).toBe("ready");
     lease.release();
   });
 
