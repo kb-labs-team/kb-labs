@@ -47,6 +47,7 @@ export {
 } from "./operation-metrics-tracker.js";
 
 export { getListenOptions } from "./listen.js";
+export { publishTcpListenAddress } from './publish-listen-address.js';
 export { sendAuthError } from "./auth-error.js";
 export {
   buildPluginRegistryResponse,
