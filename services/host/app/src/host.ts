@@ -120,6 +120,17 @@ function isSelected(settings: HostSettings, id: HostModuleId): boolean {
   return settings.modules.includes(id);
 }
 
+/** Reject transport overrides before module setup can bind or mutate state. */
+function assertInternalBindConfiguration(ctx: ServiceContext, serviceId: string, generated: HttpServiceTransport): void {
+  if (!isLoopbackHost(ctx.host)) {
+    throw new Error(`Internal module "${serviceId}" would bind "${ctx.host}"; internal modules bind loopback only.`);
+  }
+  const configured = generated.listenAddress(serviceId);
+  if (configured && (! ("port" in configured) || configured.port !== 0 || (configured.host !== undefined && !isLoopbackHost(configured.host)))) {
+    throw new Error(`Internal module "${serviceId}" has an incompatible service transport bind configuration.`);
+  }
+}
+
 /** An internal module must publish the loopback address it actually bound. */
 function assertInternalAddress(
   ctx: ServiceContext,
@@ -344,6 +355,7 @@ export async function createHostConfig(
               });
               return skipped();
             }
+            assertInternalBindConfiguration(ctx, spec.serviceId, generated);
             const teardown = await spec.setup({ ...ctx, logger: ctx.logger.forComponent(spec.id) }, platformDataRoot);
             assertInternalAddress(ctx, spec.serviceId, generated);
             return teardown;

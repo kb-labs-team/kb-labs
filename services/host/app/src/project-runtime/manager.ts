@@ -317,7 +317,16 @@ export class ProjectRuntimeManager {
   async listActiveWork(): Promise<ActiveWorkItem[]> {
     const active = [...this.entries.values()].filter((entry) => entry.process && entry.state !== "stopping");
     const grouped = await Promise.all(active.map(async (entry) => {
-      const runtime = entry.process!;
+      // A process is exposed as soon as it launches, before its startup probe
+      // completes. Wait for readiness so port 0 is never queried.
+      await this.awaitReady(entry);
+      if (this.entries.get(entry.project.id) !== entry || entry.state === "stopping") {
+        return [];
+      }
+      const runtime = entry.process;
+      if (!runtime || !hasValidRuntimeAddress(runtime.address)) {
+        throw runtimeStartFailed(entry.project.id, "the runtime address is not ready for active-work query");
+      }
       const response = await fetch(`http://${runtime.address.host}:${runtime.address.port}${RUNTIME_ACTIVE_WORK_PATH}`, {
         headers: { [RUNTIME_TOKEN_HEADER]: runtime.token },
         signal: AbortSignal.timeout(2000),
