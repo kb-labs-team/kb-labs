@@ -147,7 +147,7 @@ export function assertInternalBindConfiguration(
 ): void {
   if (!isStrictLoopbackHost(host)) {
     throw new Error(
-      `Internal module "${serviceId}" would bind "${host}"; internal modules bind loopback only.`,
+      `Internal module "${serviceId}" has an incompatible service transport bind configuration.`,
     );
   }
   const configured = transport.listenAddress?.(serviceId);

@@ -50,8 +50,8 @@ describe('listenAddress (bind)', () => {
       offset: 1000,
       services: { rest: { url: 'http://127.0.0.1:5050' } },
     });
-    // Bind host and shifted route host come from the same configured URL.
-    expect(t.listenAddress('rest')).toEqual({ port: 6050, host: '127.0.0.1' });
+    // The shared adapter leaves bind host resolution to its caller.
+    expect(t.listenAddress('rest')).toEqual({ port: 6050 });
     // Route still resolves the shifted url.
     expect(t.connectionInfo('rest')?.baseUrl).toBe('http://127.0.0.1:6050');
   });
