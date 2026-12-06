@@ -435,6 +435,20 @@ class InstallerCaseStepsTest(unittest.TestCase):
                     "id": "bad", "package": "../bad", "version": "1", "tarball": "x", "sha256": "y",
                 }]}, Path(temporary))
 
+    # case: PC-001.19
+    def test_candidate_package_tarball_rejects_integrity_mismatch(self):
+        package = "@kb-labs/cli-commands"
+        version = "2.0.0"
+        with tempfile.TemporaryDirectory(prefix="journey-registry-integrity-") as temporary:
+            tarball = Path(temporary) / "commands.tgz"
+            tarball.write_bytes(b"registry bytes differ from the sealed provenance")
+            expected = "sha512-" + base64.b64encode(
+                hashlib.sha512(b"sealed tarball bytes").digest()).decode()
+            provenance = {(package, version): {"integrity": expected}}
+
+            with self.assertRaisesRegex(RuntimeError, "candidate tarball integrity disagrees"):
+                installer_case_steps._verify_candidate_package_tarball(tarball, (package, version), provenance)
+
     def test_workspace_package_can_complete_provenance_without_an_index_record(self):
         package = "@kb-labs/cli-commands"
         version = "2.120.1"
