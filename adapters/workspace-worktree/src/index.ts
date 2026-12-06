@@ -128,7 +128,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
         code: 'KB_WORKSPACE_PATCH_ROOT_MISMATCH',
       });
     }
-    if (create) mkdirSync(basePath, { recursive: true });
+    if (create) {mkdirSync(basePath, { recursive: true });}
     const actualBase = await realpath(basePath).catch((cause: unknown) => {
       throw Object.assign(new Error('Workspace directory could not be verified'), {
         code: 'KB_WORKSPACE_PATCH_ROOT_MISMATCH',
@@ -259,7 +259,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
       if (existing) {
         await this.assertRecordOwner(existing, workspaceId, repoRoot, worktreePath, runId, true);
         if (request.sourceRef) {
-          if (!requestedBaseCommit) throw new Error('Workspace source ref did not resolve to a commit');
+          if (!requestedBaseCommit) {throw new Error('Workspace source ref did not resolve to a commit');}
           this.assertRequestedBaseMatches(existing, requestedBaseCommit);
         }
         existing.refCount++;
@@ -277,7 +277,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
       // Worktree exists on disk but not in records (stale) — reuse anyway
       const recovered = await this.recoverRecord(workspaceId, repoRoot, worktreePath, runId, true);
       if (request.sourceRef) {
-        if (!requestedBaseCommit) throw new Error('Workspace source ref did not resolve to a commit');
+        if (!requestedBaseCommit) {throw new Error('Workspace source ref did not resolve to a commit');}
         this.assertRequestedBaseMatches(recovered, requestedBaseCommit);
       }
       onProgress?.({ stage: 'reuse', message: 'Reusing existing worktree (recovered)', progress: 100 });
@@ -345,7 +345,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
       // are left absent so agent builds produce output in the worktree, not the platform.
       if (this.toolDistPaths.length > 0) {
         progress('dist-links', 'Linking platform tool binaries...', 95);
-        if (platformRoot) await this.symlinkDistFromPlatform(worktreePath, platformRoot);
+        if (platformRoot) {await this.symlinkDistFromPlatform(worktreePath, platformRoot);}
         progress('dist-links', 'Tool binaries linked', 98);
       }
 
@@ -577,7 +577,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     const toolDists = this.toolDistPaths;
     for (const relative of toolDists) {
       const platDist = path.join(platformRoot, relative);
-      if (!existsSync(platDist)) continue;
+      if (!existsSync(platDist)) {continue;}
       const worktreeDist = path.join(worktreePath, relative);
       if (!existsSync(worktreeDist)) {
         mkdirSync(path.dirname(worktreeDist), { recursive: true });
@@ -592,9 +592,9 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
 
   private symlinkEnvFromRoot(worktreePath: string, repoRoot: string): void {
     const rootEnv = path.join(repoRoot, '.env');
-    if (!existsSync(rootEnv)) return;
+    if (!existsSync(rootEnv)) {return;}
     const worktreeEnv = path.join(worktreePath, '.env');
-    if (existsSync(worktreeEnv)) return;
+    if (existsSync(worktreeEnv)) {return;}
     try {
       symlinkSync(rootEnv, worktreeEnv);
     } catch {
@@ -638,7 +638,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
   }
 
   private async persistOwnerRunId(worktreePath: string, ownerRunId?: string): Promise<void> {
-    if (!ownerRunId) return;
+    if (!ownerRunId) {return;}
     this.assertOwnerRunId(ownerRunId);
     const gitDirRaw = (await this.gitOutput(['rev-parse', '--git-dir'], worktreePath)).trim();
     const gitDir = await realpath(path.resolve(worktreePath, gitDirRaw));
@@ -652,7 +652,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     try {
       commit = (await readFile(path.join(gitDir, 'kb-workflow-base'), 'utf8')).trim();
     } catch (cause) {
-      if (allowMissing && (cause as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      if (allowMissing && (cause as NodeJS.ErrnoException).code === 'ENOENT') {return undefined;}
       throw Object.assign(new Error('Workspace base commit metadata is missing or invalid'), {
         code: 'KB_WORKSPACE_PATCH_BASE_MISSING',
         cause,
@@ -673,7 +673,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     try {
       ownerRunId = (await readFile(path.join(gitDir, 'kb-workflow-owner-run'), 'utf8')).trim();
     } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') {return undefined;}
       throw cause;
     }
     this.assertOwnerRunId(ownerRunId);

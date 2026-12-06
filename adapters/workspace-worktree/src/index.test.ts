@@ -91,10 +91,10 @@ describe('WorktreeWorkspaceAdapter', () => {
     const platformRoot = '/opt/kb-platform';
     const worktreePath = `${projectRoot}/.worktrees/wt_explicit`;
     vi.mocked(existsSync).mockImplementation((p) => {
-      if (String(p) === `${projectRoot}/.worktrees`) return true;
-      if (String(p) === worktreePath) return false;
-      if (String(p) === `${platformRoot}/cli/bin/dist`) return true;
-      if (String(p) === `${worktreePath}/cli/bin/dist`) return false;
+      if (String(p) === `${projectRoot}/.worktrees`) {return true;}
+      if (String(p) === worktreePath) {return false;}
+      if (String(p) === `${platformRoot}/cli/bin/dist`) {return true;}
+      if (String(p) === `${worktreePath}/cli/bin/dist`) {return false;}
       return false;
     });
     const adapter = new WorktreeWorkspaceAdapter({ initSubmodules: false, installDeps: false });
@@ -128,10 +128,10 @@ describe('WorktreeWorkspaceAdapter', () => {
       const worktreePath = `${repoRoot}/.worktrees/wt_test`;
 
       vi.mocked(existsSync).mockImplementation((p) => {
-        if (String(p) === `${repoRoot}/.worktrees`) return true;
-        if (String(p) === worktreePath) return false; // not reused
-        if (String(p) === `${repoRoot}/cli/bin/dist`) return true;
-        if (String(p) === `${worktreePath}/cli/bin/dist`) return false;
+        if (String(p) === `${repoRoot}/.worktrees`) {return true;}
+        if (String(p) === worktreePath) {return false;} // not reused
+        if (String(p) === `${repoRoot}/cli/bin/dist`) {return true;}
+        if (String(p) === `${worktreePath}/cli/bin/dist`) {return false;}
         return false;
       });
 
@@ -171,9 +171,9 @@ describe('WorktreeWorkspaceAdapter', () => {
       const worktreePath = '/worktrees/wt_nodist';
 
       vi.mocked(existsSync).mockImplementation((p) => {
-        if (String(p) === '/platform/.worktrees') return true;
-        if (String(p) === worktreePath) return false;
-        if (String(p) === `${repoRoot}/cli/bin/dist`) return false; // not built
+        if (String(p) === '/platform/.worktrees') {return true;}
+        if (String(p) === worktreePath) {return false;}
+        if (String(p) === `${repoRoot}/cli/bin/dist`) {return false;} // not built
         return false;
       });
 
@@ -193,10 +193,10 @@ describe('WorktreeWorkspaceAdapter', () => {
       const worktreePath = `${repoRoot}/.worktrees/wt_exists`;
 
       vi.mocked(existsSync).mockImplementation((p) => {
-        if (String(p) === `${repoRoot}/.worktrees`) return true;
-        if (String(p) === worktreePath) return false;
-        if (String(p) === `${repoRoot}/cli/bin/dist`) return true;
-        if (String(p) === `${worktreePath}/cli/bin/dist`) return true; // already there
+        if (String(p) === `${repoRoot}/.worktrees`) {return true;}
+        if (String(p) === worktreePath) {return false;}
+        if (String(p) === `${repoRoot}/cli/bin/dist`) {return true;}
+        if (String(p) === `${worktreePath}/cli/bin/dist`) {return true;} // already there
         return false;
       });
 
@@ -228,10 +228,10 @@ describe('WorktreeWorkspaceAdapter', () => {
       const worktreePath = `${repoRoot}/.worktrees/wt_env`;
 
       vi.mocked(existsSync).mockImplementation((p) => {
-        if (String(p) === `${repoRoot}/.worktrees`) return true;
-        if (String(p) === worktreePath) return false;
-        if (String(p) === `${repoRoot}/.env`) return true;
-        if (String(p) === `${worktreePath}/.env`) return false;
+        if (String(p) === `${repoRoot}/.worktrees`) {return true;}
+        if (String(p) === worktreePath) {return false;}
+        if (String(p) === `${repoRoot}/.env`) {return true;}
+        if (String(p) === `${worktreePath}/.env`) {return false;}
         return false;
       });
 
@@ -256,9 +256,9 @@ describe('WorktreeWorkspaceAdapter', () => {
       const worktreePath = `${repoRoot}/.worktrees/wt_noenv`;
 
       vi.mocked(existsSync).mockImplementation((p) => {
-        if (String(p) === `${repoRoot}/.worktrees`) return true;
-        if (String(p) === worktreePath) return false;
-        if (String(p) === `${repoRoot}/.env`) return false;
+        if (String(p) === `${repoRoot}/.worktrees`) {return true;}
+        if (String(p) === worktreePath) {return false;}
+        if (String(p) === `${repoRoot}/.env`) {return false;}
         return false;
       });
 
@@ -279,10 +279,10 @@ describe('WorktreeWorkspaceAdapter', () => {
       const worktreePath = `${repoRoot}/.worktrees/wt_envexists`;
 
       vi.mocked(existsSync).mockImplementation((p) => {
-        if (String(p) === `${repoRoot}/.worktrees`) return true;
-        if (String(p) === worktreePath) return false;
-        if (String(p) === `${repoRoot}/.env`) return true;
-        if (String(p) === `${worktreePath}/.env`) return true;
+        if (String(p) === `${repoRoot}/.worktrees`) {return true;}
+        if (String(p) === worktreePath) {return false;}
+        if (String(p) === `${repoRoot}/.env`) {return true;}
+        if (String(p) === `${worktreePath}/.env`) {return true;}
         return false;
       });
 

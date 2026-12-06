@@ -291,8 +291,6 @@ export class SandboxRunner implements Runner {
     const executionId = `exec_${context.stepId}_${Date.now()}_${randomUUID().slice(0, 8)}`
     const spanId = executionId
     const invocationId = executionId
-    const workspace = resolution.workspace ?? request.workspace
-
     const hostContext: HostContext = {
       host: 'workflow',
       workflowId: context.runId,
