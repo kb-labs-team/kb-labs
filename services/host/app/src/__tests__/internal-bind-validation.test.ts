@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { IServiceTransport } from "@kb-labs/core-platform";
+import { resolveServiceListenAddress, type IServiceTransport } from "@kb-labs/core-platform";
 import {
   assertInternalBindConfiguration,
   setupInternalModule,
@@ -135,10 +135,16 @@ describe("internal module bind validation", () => {
         "http://127.0.0.2:5070",
       ),
     );
+    const effectiveAddress = resolveServiceListenAddress(
+      transport,
+      { serviceId: "marketplace", defaultPort: 0, defaultHost: "127.0.0.1" },
+      0,
+    );
+    expect(effectiveAddress).toEqual({ host: "127.0.0.1", port: 5070 });
     expect(() =>
       assertInternalBindConfiguration(
-        "127.0.0.1",
-        5070,
+        effectiveAddress.host,
+        effectiveAddress.port,
         "marketplace",
         transport,
       ),

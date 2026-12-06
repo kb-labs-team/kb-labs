@@ -83,6 +83,7 @@ export class HostServiceTransport implements IServiceTransport {
     ) {
       return address;
     }
+    if (address.host !== undefined) return address;
     const connection = transport.connectionInfo(serviceId);
     if (!connection || connection.socketPath) return address;
     try {
