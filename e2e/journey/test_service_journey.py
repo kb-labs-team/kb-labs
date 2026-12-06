@@ -30,7 +30,7 @@ from service_runner import (SERVICE_GROUPS, STATE_PRODUCERS, checks, service_sel
                             cleanup_registry_install_project,
                             request as request_result,
                             project_plugin_settings_isolation, repository_git_status,
-                            _prepare_mcp_projects,
+                            _prepare_mcp_projects, _write_mcp_commit_plan,
                             journey_result_exit_code, main as service_main, mcp_probe,
                             prepare_service_api_session, service_api_token,
                             run_grouped_service_steps, run_service_steps)
@@ -134,6 +134,66 @@ class UninstallShimResultTest(unittest.TestCase):
 
 
 class ServiceJourneyTests(unittest.TestCase):
+    # case: S-179.2
+    def test_service_main_dispatches_workspace_when_project_is_unselected(self):
+        with tempfile.TemporaryDirectory(prefix="workspace-no-project-") as directory:
+            root = Path(__file__).resolve().parents[2]
+            output = Path(directory) / "service-local.json"
+            env = {
+                "HOME": directory,
+                "PATH": os.environ.get("PATH", ""),
+                "KB_JOURNEY_PLATFORM_ROOT": str(Path(directory) / "platform"),
+                "KB_JOURNEY_WORKSPACE_ROOT": str(root),
+                "KB_JOURNEY_STATES": json.dumps({
+                    "host-running": {"passed": True, "evidence": "host ready"},
+                }),
+                "KB_JOURNEY_RUNNER_SELECTOR": "service-local:explore",
+                "KB_JOURNEY_CASES": "S-179.2",
+                "KB_JOURNEY_SELECTED_STEPS": "S-179.2",
+                "KB_JOURNEY_SELECTED_OWNING_STEPS": json.dumps({
+                    "workspace checkout is staged and built": ["S-179.2"],
+                    "validate QA cases with the workspace CLI": ["S-179.2"],
+                }),
+                "KB_JOURNEY_SELECTED_CAPABILITIES": "workspace,workspace-cli",
+            }
+            workspace_calls = []
+
+            def preflight(journey, workspace_root):
+                journey.step("workspace checkout is staged and built", "workspace-cli", lambda: None,
+                             cases=["S-179.2"],
+                             runners=("service-local:explore", "service-secured:explore"))
+                return None
+
+            def validate(journey, workspace_root, *, prechecked):
+                workspace_calls.append((workspace_root, prechecked))
+                journey.step("validate QA cases with the workspace CLI", "workspace-cli", lambda: None,
+                             cases=["S-179.2"],
+                             runners=("service-local:explore", "service-secured:explore"))
+
+            with ExitStack() as stack:
+                for manager in (
+                    patch("service_runner.configure_installed_cli_path"),
+                    patch("service_runner.prepare_service_api_session"),
+                    patch("service_runner.checks", return_value=[]),
+                    patch("service_runner.run_service_steps"),
+                    patch("service_runner.record_workspace_checkout_preflight", side_effect=preflight),
+                    patch("service_runner.run_project_identity_steps"),
+                    patch("service_runner.run_workspace_cli_steps", side_effect=validate),
+                    patch("service_runner.archive_service_logs"),
+                    patch.dict(os.environ, env, clear=True),
+                    patch("sys.argv", ["service_runner.py", "--mode", "local", "--output", str(output)]),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    stack.enter_context(manager)
+                self.assertEqual(service_main(), 0)
+
+            result = json.loads(output.read_text())
+        self.assertNotIn("project-registered", result["states"])
+        self.assertEqual(workspace_calls, [(root, True)])
+        by_name = {step["name"]: step for step in result["steps"]}
+        self.assertEqual(by_name["workspace checkout is staged and built"]["status"], "PASS")
+        self.assertEqual(by_name["validate QA cases with the workspace CLI"]["status"], "PASS")
+
     def test_s030_progress_claim_selects_commit_review_fixture_prerequisite(self):
         root = Path(__file__).resolve().parents[2]
         source = "e2e/journey/plugin_author_steps.py"
@@ -2060,7 +2120,8 @@ raise SystemExit(1)
         self.assertIn(commit_tool("commit commit"), failure)
         self.assertIn("served=", failure)
 
-    def test_prepare_mcp_projects_writes_id_and_canonical_root_to_fixture_handoff(self):
+    # case: S-140.2
+    def test_prepare_mcp_projects_creates_commit_plan_through_supported_command(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             home = root / "home"
@@ -2076,9 +2137,23 @@ raise SystemExit(1)
             calls = []
             registered_project_exists = []
             registered_project_roots = []
+            plan_path = home / "canonical-state" / "commit" / "plans" / "root" / "current" / "plan.json"
+            generated_plan = {"commits": [{"id": "c1", "files": ["note.txt"]}],
+                              "gitStatus": {"staged": ["note.txt"]}}
 
             def fake_runner(command, **kwargs):
                 calls.append(command)
+                if command[:3] == ["kb", "config", "set"]:
+                    return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {"file": "/tmp/kb.config.jsonc"}}), "")
+                if command[:2] == ["kb-create", "restart"]:
+                    return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {"operation": "restart"}}), "")
+                if command == ["kb", "commit", "plan", "create", "--scope", "root", "--json"]:
+                    self.assertEqual(kwargs["cwd"], str(project_a.resolve()))
+                    self.assertNotIn("KB_COMMIT_LLM_ENABLED", kwargs["env"])
+                    plan_path.parent.mkdir(parents=True, exist_ok=True)
+                    plan_path.write_text(json.dumps(generated_plan), encoding="utf-8")
+                    return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {
+                        "plan": generated_plan, "planPath": str(plan_path)}}), "")
                 if command[:3] == ["kb", "project", "add"]:
                     registry_project_root = str(Path(kwargs["cwd"]).resolve())
                     registered_project_roots.append(registry_project_root)
@@ -2097,50 +2172,93 @@ raise SystemExit(1)
                         "prj_project_a", str(project_a), "http://registry.test", env, fake_runner)
                     self.assertNotIn("KB_JOURNEY_PROJECT_B_ID", os.environ)
                     self.assertNotIn("KB_JOURNEY_PROJECT_B_ROOT", os.environ)
-            project_id = "prj_" + hashlib.sha256(
-                str(project_a.resolve()).encode("utf-8")).hexdigest()[:16]
-            plan_path = home / ".kb" / "state" / project_id / "commit" / "plans" / "root" / "current" / "plan.json"
             plan = json.loads(plan_path.read_text())
             handoff = json.loads(fixture_file.read_text())
 
         self.assertEqual(project_b_id, "prj_b")
         self.assertEqual(registered_project_roots, [project_b_root])
+        self.assertIn(["kb", "commit", "plan", "create", "--scope", "root", "--json"], calls)
+        self.assertIn(["kb", "config", "set", "--scope", "platform", "platform.adapters.llm",
+                       "@kb-labs/adapters-openai", "--json"], calls)
+        self.assertIn(["kb", "config", "set", "--scope", "platform",
+                       "platform.adapterOptions.llm.baseURL", "http://mock-llm:8317/v1", "--json"], calls)
+        self.assertIn(["kb-create", "restart", "--platform-root", str(Path(env.get("KB_JOURNEY_PLATFORM_ROOT",
+                       Path.home() / "kb-platform")).resolve()), "--json"], calls)
         self.assertIn(["kb", "marketplace", "install", "@kb-labs/review@2.120.1", "--scope", "project", "--json"], calls)
         self.assertIn(["kb", "marketplace", "plugins", "list", "--scope", "platform", "--json"], calls)
         self.assertIn(["kb", "marketplace", "plugins", "list", "--scope", "project", "--json"], calls)
         self.assertNotIn("KB_JOURNEY_PROJECT_B_ID", env)
         self.assertNotIn("KB_JOURNEY_PROJECT_B_ROOT", env)
+        self.assertNotIn("KB_COMMIT_LLM_ENABLED", env)
         self.assertEqual(handoff, {
             "projectAId": "prj_project_a",
             "projectARoot": str(project_a.resolve()),
             "projectBId": project_b_id,
             "projectBRoot": project_b_root,
             "commitPlanPreparationResult": {
-                "path": str(plan_path), "planId": "journey-commit", "totalCommits": 1,
+                "path": str(plan_path), "planId": "c1", "totalCommits": 1,
             },
         })
         self.assertEqual(calls[0], ["kb", "marketplace", "install", "@kb-labs/commit", "--scope", "project", "--json"])
+        plan_call = [call for call in calls if call[:3] == ["kb", "commit", "plan"]]
+        self.assertEqual(plan_call, [["kb", "commit", "plan", "create", "--scope", "root", "--json"]])
+        review_install_call = ["kb", "marketplace", "install", "@kb-labs/review@2.120.1",
+                               "--scope", "project", "--json"]
+        self.assertLess(calls.index(plan_call[0]), calls.index(review_install_call))
         registration_calls = [call for call in calls if call[:3] == ["kb", "project", "add"]]
         self.assertEqual(len(registration_calls), 1)
-        self.assertEqual(calls[1], ["kb", "marketplace", "install", "@kb-labs/review@2.120.1", "--scope", "project", "--json"])
         self.assertEqual(registration_calls[0][0:3], ["kb", "project", "add"])
         self.assertEqual(registered_project_exists, [True])
         self.assertEqual(plan["gitStatus"]["staged"], ["note.txt"])
         self.assertEqual(plan["commits"][0]["files"], ["note.txt"])
+
+    # case: S-140.2
+    def test_commit_plan_fixture_rejects_success_without_runtime_persisted_plan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory) / "project"
+            project.mkdir()
+            subprocess.run(["git", "init", "-q", str(project)], check=True)
+            (project / "note.txt").write_text("journey note\n")
+            subprocess.run(["git", "-C", str(project), "add", "note.txt"], check=True)
+            calls = []
+
+            def fake_runner(command, **kwargs):
+                calls.append(command)
+                return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {
+                    "plan": {"commits": [{"id": "fabricated", "files": ["note.txt"]}]},
+                }}), "")
+
+            with self.assertRaisesRegex(RuntimeError, "no absolute plan path or commit list"):
+                _write_mcp_commit_plan(project, {"HOME": directory}, fake_runner)
+
+        self.assertEqual(calls, [["kb", "commit", "plan", "create", "--scope", "root", "--json"]])
 
     def test_prepare_mcp_projects_rejects_review_fixture_present_at_platform_scope(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             home = root / "home"
             home.mkdir()
+            home = home.resolve()
             project_a = root / "project-a"
             project_a.mkdir()
             subprocess.run(["git", "init", "-q", str(project_a)], check=True)
             (project_a / "note.txt").write_text("journey note\n")
             subprocess.run(["git", "-C", str(project_a), "add", "note.txt"], check=True)
             env = {"HOME": str(home.resolve())}
+            plan_path = home / "canonical-state" / "commit" / "plans" / "root" / "current" / "plan.json"
+            plan = {"commits": [{"id": "c1", "files": ["note.txt"]}],
+                    "gitStatus": {"staged": ["note.txt"]}}
 
             def fake_runner(command, **kwargs):
+                if command[:3] == ["kb", "config", "set"]:
+                    return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {"file": "/tmp/kb.config.jsonc"}}), "")
+                if command[:2] == ["kb-create", "restart"]:
+                    return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {"operation": "restart"}}), "")
+                if command == ["kb", "commit", "plan", "create", "--scope", "root", "--json"]:
+                    plan_path.parent.mkdir(parents=True, exist_ok=True)
+                    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+                    return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {
+                        "plan": plan, "planPath": str(plan_path)}}), "")
                 if command[:4] == ["kb", "marketplace", "plugins", "list"] and "platform" in command:
                     payload = {"ok": True, "data": {"entries": [{"id": "@kb-labs/review"}], "total": 1}}
                     return subprocess.CompletedProcess(command, 0, json.dumps(payload), "")
