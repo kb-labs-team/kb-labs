@@ -1215,6 +1215,16 @@ class InstallerCaseStepsTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "requested spec"):
             installer_case_steps.assert_commit_marketplace_receipt(receipt)
 
+    def test_commit_fixture_receipt_uses_published_version_not_release_index(self):
+        receipt = {"marketplaceInstalls": [{"id": "@kb-labs/commit", "spec": "@kb-labs/commit",
+                                             "version": "2.120.1", "source": "npm"}]}
+        installer_case_steps.assert_commit_fixture_marketplace_receipt(receipt, "2.120.1")
+        with self.assertRaisesRegex(RuntimeError, "published npm fixture version"):
+            installer_case_steps.assert_commit_fixture_marketplace_receipt(receipt, "2.120.2")
+        wrong_source = {"marketplaceInstalls": [{**receipt["marketplaceInstalls"][0], "source": "registry"}]}
+        with self.assertRaisesRegex(RuntimeError, "published npm fixture version"):
+            installer_case_steps.assert_commit_fixture_marketplace_receipt(wrong_source, "2.120.1")
+
     def test_apply_shim_owner_uses_the_canonical_platform_root(self):
         with tempfile.TemporaryDirectory(prefix="journey-apply-shim-owner-") as temp:
             root = Path(temp)
