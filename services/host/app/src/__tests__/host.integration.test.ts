@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   canBind,
   isPortListening,
-  reserveGatewayPort,
   startTestHost,
   type RunningHost,
 } from "./harness.js";
