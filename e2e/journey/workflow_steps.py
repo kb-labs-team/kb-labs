@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
@@ -1090,6 +1091,53 @@ def _cron_case(journey: Journey, *, env: dict[str, str], cwd: Path,
     schedule_file.unlink(missing_ok=True)
 
 
+def _legacy_history_import_case(journey: Journey, *, env: dict[str, str], project: Path,
+                                restart_host: Callable[[], None]) -> None:
+    def import_legacy_record() -> None:
+        project_data = _case_json_cli("S-198.9", ["project", "show", "--json"], env=env, cwd=project)
+        project_info = _contract_object(project_data, "kb project show --json").get("project")
+        project_id = _contract_string(project_info, "id", "kb project show --json")
+        kb_home = Path(env.get("KB_HOME", str(Path(env.get("HOME", str(Path.home()))) / ".kb")))
+        storage_root = kb_home / "state" / project_id / "storage"
+        run_id = f"journey-legacy-{uuid.uuid4().hex}"
+        source = storage_root / "workflows" / f"{run_id}.json"
+        project_key = project_id.encode("utf-8").hex()
+        scoped = storage_root / "workflow" / "projects" / f"project-{project_key}" / "runs" / f"{run_id}.json"
+        decision = storage_root / "workflow" / "projects" / f"project-{project_key}" / "migrations" / "legacy-history-v1" / f"{run_id}.json"
+        raw = json.dumps({
+            "id": run_id,
+            "tenantId": "default",
+            "name": "legacy-history-journey",
+            "version": "1.0.0",
+            "status": "success",
+            "eventSequence": 0,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "queuedAt": "2026-01-01T00:00:00.000Z",
+            "trigger": {"type": "manual"},
+            "jobs": [],
+        }, separators=(",", ":")).encode("utf-8")
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(raw)
+        try:
+            restart_host()
+            runs = _workflow_run_list_data(_case_json_cli(
+                "S-198.9", ["workflow", "runs", "list", "--limit=100", "--json"], env=env, cwd=project,
+            ))
+            if not any(run.get("id") == run_id for run in runs):
+                raise AssertionError(f"project history did not include safely imported legacy run {run_id}")
+            if not scoped.is_file() or scoped.read_bytes() != raw:
+                raise AssertionError("legacy record was not copied byte-for-byte into project-scoped history")
+            if not source.is_file() or source.read_bytes() != raw:
+                raise AssertionError("legacy source record was modified or removed during import")
+        finally:
+            source.unlink(missing_ok=True)
+            scoped.unlink(missing_ok=True)
+            decision.unlink(missing_ok=True)
+
+    journey.step("import owner-proven legacy workflow history", "workflow", import_legacy_record,
+                 cases=["S-198.9"], requires=("step:discover installed project workflow definitions",))
+
+
 def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path,
                          restart_host: Callable[[], None],
                          clock: Callable[[], float] = time.monotonic,
@@ -1122,6 +1170,8 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
                              discover_fixtures, cases=["S-006.3"])
     if discovery.status != "PASS":
         return
+
+    _legacy_history_import_case(journey, env=env, project=project, restart_host=restart_host)
 
     def inspect_health() -> None:
         with invocation_context(step_id="S-007.5"):

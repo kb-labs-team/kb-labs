@@ -234,6 +234,63 @@ class WorkflowJourneyTests(unittest.TestCase):
             workflow_steps.run_cli = old_run_cli
             workflow_steps.run_pty_command = old_pty
 
+    def test_s198_9_import_case_is_registered_and_checks_installed_history(self):
+        with tempfile.TemporaryDirectory(prefix="journey-legacy-history-") as directory:
+            root = Path(directory)
+            project = root / "project"
+            project.mkdir()
+            home = root / "home"
+            kb_home = home / ".kb"
+            kb_home.mkdir(parents=True)
+            env = {"HOME": str(home), "KB_HOME": str(kb_home)}
+            restarted = []
+            calls = []
+
+            def fake_run(args, *, env, cwd, timeout=120, input_text=None):
+                calls.append(args)
+                if args == ["project", "show", "--json"]:
+                    data = {"project": {"id": "prj_0000000000000001"}}
+                elif args == ["workflow", "runs", "list", "--limit=100", "--json"]:
+                    legacy_dir = kb_home / "state" / "prj_0000000000000001" / "storage" / "workflows"
+                    record = next(legacy_dir.glob("journey-legacy-*.json"))
+                    data = [{"id": record.stem, "name": "legacy-history-journey", "status": "success"}]
+                else:
+                    self.fail(f"unexpected CLI invocation for S-198.9: {args!r}")
+                return CompletedProcess(args, 0, json.dumps({"ok": True, "data": data}))
+
+            previous_run_cli = workflow_steps.run_cli
+            workflow_steps.run_cli = fake_run
+            try:
+                journey = Journey("local", "legacy-history-import",
+                                  selection=read_journey_selection({"KB_JOURNEY_CASES": "S-198.9"}))
+                prerequisite = "discover installed project workflow definitions"
+                journey.prerequisite_steps.add(prerequisite)
+                journey.step(prerequisite, "workflow", lambda: None)
+                def fake_restart():
+                    restarted.append(True)
+                    legacy_dir = kb_home / "state" / "prj_0000000000000001" / "storage" / "workflows"
+                    record = next(legacy_dir.glob("journey-legacy-*.json"))
+                    storage_root = legacy_dir.parent
+                    project_key = "prj_0000000000000001".encode("utf-8").hex()
+                    scoped = storage_root / "workflow" / "projects" / f"project-{project_key}" / "runs" / record.name
+                    scoped.parent.mkdir(parents=True, exist_ok=True)
+                    scoped.write_bytes(record.read_bytes())
+
+                workflow_steps._legacy_history_import_case(
+                    journey, env=env, project=project, restart_host=fake_restart)
+            finally:
+                workflow_steps.run_cli = previous_run_cli
+
+            result = journey.result()
+            imported_step = next(step for step in result.steps
+                                 if step["name"] == "import owner-proven legacy workflow history")
+            self.assertEqual(imported_step["status"], "PASS", imported_step)
+            self.assertEqual(imported_step["cases"], ["S-198.9"])
+            self.assertEqual(calls, [["project", "show", "--json"],
+                                     ["workflow", "runs", "list", "--limit=100", "--json"]])
+            self.assertEqual(restarted, [True])
+            self.assertEqual(list((kb_home / "state" / "prj_0000000000000001" / "storage" / "workflows").glob("*.json")), [])
+
     def test_secured_plugin_commands_are_gated_and_admin_login_recovers(self):
         authenticated = [False]
         calls = []
