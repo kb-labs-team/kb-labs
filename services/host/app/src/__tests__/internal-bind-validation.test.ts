@@ -1,4 +1,6 @@
+import { createServer } from "node:http";
 import { describe, expect, it, vi } from "vitest";
+import { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
 import { resolveServiceListenAddress, type IServiceTransport } from "@kb-labs/core-platform";
 import {
   assertInternalBindConfiguration,
@@ -42,6 +44,7 @@ function configured(
 }
 
 describe("internal module bind validation", () => {
+  // case: S-226.5
   it.each([
     [
       "external TCP route",
@@ -98,6 +101,7 @@ describe("internal module bind validation", () => {
     ).toThrow(/incompatible service transport/);
   });
 
+  // case: S-226.5
   it("accepts a fixed loopback TCP route whose bind address matches", () => {
     const transport = new HostServiceTransport(
       createGeneratedTransport({}),
@@ -108,6 +112,7 @@ describe("internal module bind validation", () => {
     ).not.toThrow();
   });
 
+  // case: S-226.5
   it("accepts and publishes the configured IPv6 loopback consistently", () => {
     const transport = new HostServiceTransport(
       createGeneratedTransport({}),
@@ -119,6 +124,7 @@ describe("internal module bind validation", () => {
     expect(formatServiceAddressUrl("::1", 5070)).toBe("http://[::1]:5070");
   });
 
+  // case: S-226.5
   it("accepts an alternate numeric IPv4 loopback when route and bind match", () => {
     const transport = new HostServiceTransport(
       createGeneratedTransport({}),
@@ -129,6 +135,7 @@ describe("internal module bind validation", () => {
     ).not.toThrow();
   });
 
+  // case: S-226.5
   it("rejects a different loopback destination than the actual bind host", () => {
     const transport = new HostServiceTransport(
       createGeneratedTransport({}),
@@ -153,6 +160,74 @@ describe("internal module bind validation", () => {
     ).toThrow(/incompatible service transport/);
   });
 
+  // case: S-226.5
+  it("keeps configured bind and route aligned after applying the network offset", () => {
+    const configuredTransport = new HttpServiceTransport({
+      services: { marketplace: { url: "http://127.0.0.1:5000" } },
+      offset: 70,
+    });
+    const transport = new HostServiceTransport(
+      createGeneratedTransport({}),
+      configuredTransport,
+    );
+    const address = resolveServiceListenAddress(
+      transport,
+      { serviceId: "marketplace", defaultPort: 0, defaultHost: "127.0.0.1" },
+      0,
+    );
+
+    expect(address).toEqual({ host: "127.0.0.1", port: 5070 });
+    expect(() =>
+      assertInternalBindConfiguration(
+        address.host,
+        address.port,
+        "marketplace",
+        transport,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertInternalBindConfiguration("127.0.0.1", 5000, "marketplace", transport),
+    ).toThrow(/incompatible service transport/);
+  });
+
+  // case: S-226.5
+  it("binds and publishes an ephemeral loopback address when no route is configured", async () => {
+    const generated = createGeneratedTransport({});
+    const transport = new HostServiceTransport(generated);
+    const server = createServer((_request, response) => response.end("ok"));
+
+    expect(() =>
+      assertInternalBindConfiguration("127.0.0.1", 0, "marketplace", transport),
+    ).not.toThrow();
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const bound = server.address();
+    if (!bound || typeof bound === "string") {
+      throw new Error("internal module did not receive an ephemeral TCP address");
+    }
+    try {
+      await generated.publishListenAddress("marketplace", {
+        host: "127.0.0.1",
+        port: bound.port,
+      });
+      expect(transport.listenAddress("marketplace")).toEqual({
+        host: "127.0.0.1",
+        port: bound.port,
+      });
+      expect(transport.connectionInfo("marketplace")?.baseUrl).toBe(
+        `http://127.0.0.1:${bound.port}`,
+      );
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+      await transport.close();
+    }
+  });
+
+  // case: S-226.5
   it("runs teardown if validation fails after setup", async () => {
     const teardown = vi.fn(async () => {});
     await expect(
