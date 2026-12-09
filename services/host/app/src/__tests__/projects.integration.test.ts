@@ -78,12 +78,17 @@ function runtimeRestAddress(outputTail: string): { host: string; port: number } 
   for (const line of outputTail.split(/\r?\n/u)) {
     try {
       const metadataStart = line.indexOf("{");
-      if (metadataStart < 0 || !line.slice(0, metadataStart).includes("REST API server listening")) {
+      if (metadataStart < 0) {
         continue;
       }
       const record = JSON.parse(line.slice(metadataStart)) as {
+        msg?: unknown;
         address?: { host?: unknown; port?: unknown };
       };
+      if (record.msg !== "REST API server listening"
+          && !line.slice(0, metadataStart).includes("REST API server listening")) {
+        continue;
+      }
       const address = record.address;
       if (typeof address?.host === "string" && address.host.length > 0
           && typeof address.port === "number" && Number.isInteger(address.port)
@@ -100,9 +105,9 @@ function runtimeRestAddress(outputTail: string): { host: string; port: number } 
 describe("runtime REST address output", () => {
   it("uses the latest listener publication after restarts, including IPv6 addresses", () => {
     const output = [
-      '[INFO] Service starting {"event":"service.starting","port":0,"moduleId":"rest"}',
-      '[INFO] REST API server listening {"address":{"host":"127.0.0.1","port":41001}}',
-      '[INFO] REST API server listening {"address":{"host":"::1","port":41002}}',
+      JSON.stringify({ msg: "Service starting", event: "service.starting", moduleId: "rest", port: 0 }),
+      JSON.stringify({ msg: "REST API server listening", address: { host: "127.0.0.1", port: 41001 } }),
+      JSON.stringify({ msg: "REST API server listening", address: { host: "::1", port: 41002 } }),
     ].join("\n");
 
     expect(runtimeRestAddress(output)).toEqual({ host: "::1", port: 41002 });
@@ -110,9 +115,9 @@ describe("runtime REST address output", () => {
 
   it("does not report an address before REST publishes a bound listener", () => {
     const output = [
-      '[INFO] Service starting {"event":"service.starting","port":41001,"moduleId":"rest"}',
-      '[INFO] REST API server listening {"address":{"host":"127.0.0.1","port":0}}',
-      '[INFO] Workflow service listening {"address":{"host":"127.0.0.1","port":41003}}',
+      JSON.stringify({ msg: "Service starting", event: "service.starting", moduleId: "rest", port: 41001 }),
+      JSON.stringify({ msg: "REST API server listening", address: { host: "127.0.0.1", port: 0 } }),
+      JSON.stringify({ msg: "Workflow service listening", address: { host: "127.0.0.1", port: 41003 } }),
     ].join("\n");
 
     expect(runtimeRestAddress(output)).toBeUndefined();
