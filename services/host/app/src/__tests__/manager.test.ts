@@ -127,7 +127,6 @@ describe("ProjectRuntimeManager (real child processes, fake runtime script)", ()
     lease.release();
   });
 
-  // case: S-226.3
   it("does not health-probe or report ready until the runtime publishes its ephemeral address", async () => {
     const a = await project({ startDelayMs: 500 });
     const launcher = countingLauncher();

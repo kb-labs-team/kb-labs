@@ -1,7 +1,7 @@
 /**
- * The host with project routing: real gateway, real `launchPlatform`, real
- * project registry (temp KB_HOME) and real child processes, with the fake
- * runtime script standing in for `kb-project-runtime`.
+ * The host with project routing: real gateway, platform launch, project
+ * registry, and child processes. Most tests use the fake runtime fixture;
+ * focused runtime integration cases launch the built `kb-project-runtime`.
  */
 
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -15,6 +15,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createProjectRegistry } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import { getCatalogEntry, renderTemplate } from "@kb-labs/core-platform";
+import {
+  RUNTIME_HEALTH_PATH,
+  RUNTIME_TOKEN_HEADER,
+  type RuntimeHealth,
+} from "@kb-labs/project-runtime-app/protocol";
 import { startTestHost, type HostFixtureConfig, type RunningHost } from "./harness.js";
 import {
   FAKE_RUNTIME_ENTRY,
@@ -208,8 +213,8 @@ describe("kb-host project routing", () => {
     expect(fromA.path).toBe("/rest/api/v1/whoami");
   });
 
-  // case: S-124.13, S-192.1, S-192.2, S-192.3, S-192.4, S-191.2
-  it("reloads the registered project runtime when its Commit lock changes", async () => {
+  // case: S-226.3, S-124.13, S-192.1, S-192.2, S-192.3, S-192.4, S-191.2
+  it("runs real project modules on ephemeral listeners before health and routes become ready", async () => {
     const project = await registered();
     execFileSync("git", ["init", "--quiet"], { cwd: project.root });
     await writeFile(join(project.root, "package.json"), JSON.stringify({
@@ -275,6 +280,7 @@ describe("kb-host project routing", () => {
         entry: PROJECT_RUNTIME_ENTRY,
         stopTimeoutMs: 1500,
       });
+      const probedPorts: number[] = [];
       const launcher: RuntimeLauncher = {
           launch: async runtimeProject => {
             const runtime = await createChildProcessLauncher({
@@ -291,7 +297,10 @@ describe("kb-host project routing", () => {
             projectRuntime = runtime;
             return runtime;
           },
-        probe: probe.probe,
+        probe: (runtime) => {
+          probedPorts.push(runtime.address.port);
+          return probe.probe(runtime);
+        },
       };
       running = await startTestHost(
         { host: {} },
@@ -324,6 +333,21 @@ describe("kb-host project routing", () => {
           String((body as ErrorBody).error.cause).slice(-900));
       }
       expect(body).toEqual(expect.any(Object));
+
+      expect(probedPorts.length).toBeGreaterThan(0);
+      expect(probedPorts.every((port) => port > 0)).toBe(true);
+      expect(projectRuntime?.address.port).toBeGreaterThan(0);
+      const runtimeHealthResponse = await fetch(
+        `http://${projectRuntime!.address.host}:${projectRuntime!.address.port}${RUNTIME_HEALTH_PATH}`,
+        { headers: { [RUNTIME_TOKEN_HEADER]: projectRuntime!.token } },
+      );
+      expect(runtimeHealthResponse.status).toBe(200);
+      const runtimeHealth = await runtimeHealthResponse.json() as RuntimeHealth;
+      expect(runtimeHealth).toMatchObject({
+        status: "ok",
+        projectId: project.id,
+        modules: { rest: "up", workflow: "up", mcp: "up" },
+      });
 
       // case: S-192.6 — the real REST route table accepts its declared internal
       // base and rejects the former public path with a duplicated API version.
