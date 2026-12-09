@@ -275,6 +275,15 @@ describe("kb-host project routing", () => {
     const previousKbHome = process.env.KB_HOME;
     process.env.KB_HOME = kbHome;
     let projectRuntime: RuntimeProcess | undefined;
+    let releaseFirstLaunch: () => void = () => {};
+    const firstLaunchGate = new Promise<void>((resolve) => {
+      releaseFirstLaunch = resolve;
+    });
+    let signalFirstLaunch!: () => void;
+    const firstLaunchRequested = new Promise<void>((resolve) => {
+      signalFirstLaunch = resolve;
+    });
+    let firstLaunch = true;
     try {
       const probe = createChildProcessLauncher({
         entry: PROJECT_RUNTIME_ENTRY,
@@ -283,6 +292,11 @@ describe("kb-host project routing", () => {
       const probedPorts: number[] = [];
       const launcher: RuntimeLauncher = {
           launch: async runtimeProject => {
+            if (firstLaunch) {
+              firstLaunch = false;
+              signalFirstLaunch();
+              await firstLaunchGate;
+            }
             const runtime = await createChildProcessLauncher({
               entry: PROJECT_RUNTIME_ENTRY,
               env: {
@@ -323,9 +337,20 @@ describe("kb-host project routing", () => {
       const healthBeforeBody = await readUxSuccessResult<HealthBody>(healthBeforeKnownService);
       expect(healthBeforeBody.projectRuntimes.runtimes).toEqual([]);
 
-      const response = await running.fetchGateway(
+      const routeRequest = running.fetchGateway(
         `/api/v1/projects/${project.id}/rest/health`,
       );
+      await firstLaunchRequested;
+      const startingHealth = await readUxSuccessResult<HealthBody>(
+        await running.fetchGateway("/health"),
+      );
+      expect(startingHealth.projectRuntimes.runtimes).toContainEqual(
+        expect.objectContaining({ projectId: project.id, state: "starting" }),
+      );
+      expect(probedPorts).toEqual([]);
+      releaseFirstLaunch();
+
+      const response = await routeRequest;
       const body = await response.json();
       if (response.status !== 200) {
         throw new Error(String((body as ErrorBody).error.message) + " | " +
@@ -451,6 +476,7 @@ describe("kb-host project routing", () => {
         expect.objectContaining({ projectId: project.id, state: "ready", restarts: 3 }),
       );
     } finally {
+      releaseFirstLaunch();
       const subject = running;
       running = undefined;
       try {
