@@ -73,25 +73,51 @@ function csrfCookie(response: Response): string {
   return decodeURIComponent(csrf.slice("kb_csrf=".length));
 }
 
-function runtimeModulePort(outputTail: string, moduleId: string): number | undefined {
-  let latestPort: number | undefined;
+function runtimeRestAddress(outputTail: string): { host: string; port: number } | undefined {
+  let latestAddress: { host: string; port: number } | undefined;
   for (const line of outputTail.split(/\r?\n/u)) {
     try {
       const metadataStart = line.indexOf("{");
-      if (metadataStart < 0) {
+      if (metadataStart < 0 || !line.slice(0, metadataStart).includes("REST API server listening")) {
         continue;
       }
-      const record = JSON.parse(line.slice(metadataStart)) as { event?: unknown; moduleId?: unknown; port?: unknown };
-      if (record.event === "service.starting" && record.moduleId === moduleId
-          && typeof record.port === "number" && Number.isInteger(record.port) && record.port > 0) {
-        latestPort = record.port;
+      const record = JSON.parse(line.slice(metadataStart)) as {
+        address?: { host?: unknown; port?: unknown };
+      };
+      const address = record.address;
+      if (typeof address?.host === "string" && address.host.length > 0
+          && typeof address.port === "number" && Number.isInteger(address.port)
+          && address.port > 0 && address.port <= 65535) {
+        latestAddress = { host: address.host, port: address.port };
       }
     } catch {
       // Runtime output also includes non-JSON adapter messages.
     }
   }
-  return latestPort;
+  return latestAddress;
 }
+
+describe("runtime REST address output", () => {
+  it("uses the latest listener publication after restarts, including IPv6 addresses", () => {
+    const output = [
+      '[INFO] Service starting {"event":"service.starting","port":0,"moduleId":"rest"}',
+      '[INFO] REST API server listening {"address":{"host":"127.0.0.1","port":41001}}',
+      '[INFO] REST API server listening {"address":{"host":"::1","port":41002}}',
+    ].join("\n");
+
+    expect(runtimeRestAddress(output)).toEqual({ host: "::1", port: 41002 });
+  });
+
+  it("does not report an address before REST publishes a bound listener", () => {
+    const output = [
+      '[INFO] Service starting {"event":"service.starting","port":41001,"moduleId":"rest"}',
+      '[INFO] REST API server listening {"address":{"host":"127.0.0.1","port":0}}',
+      '[INFO] Workflow service listening {"address":{"host":"127.0.0.1","port":41003}}',
+    ].join("\n");
+
+    expect(runtimeRestAddress(output)).toBeUndefined();
+  });
+});
 
 async function labelFetch<T extends Response>(label: string, request: Promise<T>): Promise<T> {
   try {
@@ -442,9 +468,16 @@ describe("kb-host project routing", () => {
       expect(reinstalledRoute.status, JSON.stringify(reinstalledBody)).toBe(200);
       expect(reinstalledBody).toMatchObject({ ok: true, data: { scope: "root" } });
 
-      const directRestPort = runtimeModulePort(projectRuntime?.outputTail() ?? "", "rest");
-      expect(directRestPort, "the live child runtime must report its REST listener").toBeDefined();
-      const directCommand = await labelFetch("direct REST guard rejection", fetch(`http://127.0.0.1:${directRestPort}/api/v1/commands/execute`, {
+      const directRestAddress = runtimeRestAddress(projectRuntime?.outputTail() ?? "");
+      expect(directRestAddress, "the live child runtime must report its REST listener").toBeDefined();
+      const directRestHost = directRestAddress!.host.includes(":")
+        ? `[${directRestAddress!.host}]`
+        : directRestAddress!.host;
+      const directRestUrl = new URL(
+        `/api/v1/commands/execute`,
+        `http://${directRestHost}:${directRestAddress!.port}`,
+      );
+      const directCommand = await labelFetch(`direct REST guard rejection at ${directRestUrl}`, fetch(directRestUrl, {
         method: "POST",
         headers: { "content-type": "application/json", "x-kb-project-id": project.id },
         body: JSON.stringify({
