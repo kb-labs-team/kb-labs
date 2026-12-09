@@ -722,6 +722,8 @@ test('ordinary PR advisory quality checks consume only the optional warm build a
   assert.ok(checks.steps.some(step => step.uses?.startsWith('actions/download-artifact@') && step.with.name === '${{ needs.warm-build.outputs.artifact_name }}'),
     'consumer downloads the exact warm artifact from this workflow run');
   const warmDownload = checks.steps.find(step => step.uses?.startsWith('actions/download-artifact@') && step.with.name === '${{ needs.warm-build.outputs.artifact_name }}');
+  assert.equal(warmDownload.uses, 'actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c',
+    'warm artifact consumer uses the repository-pinned download action revision');
   const warmNode = checks.steps.find(step => step.name === 'Read exact warm-build Node version');
   const nodeSetup = checks.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
   assert.ok(warmNode && nodeSetup, 'consumer reads the producer Node patch from the downloaded manifest');
