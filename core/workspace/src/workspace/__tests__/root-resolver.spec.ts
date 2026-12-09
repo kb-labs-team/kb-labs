@@ -263,7 +263,7 @@ describe('resolvePlatformRoot', () => {
     })
   })
 
-  // case: S-287.1
+  // case: S-287.8
   it('resolves the development binary from its checkout declaration', async () => {
     const { checkout, moduleUrl } = createDeclaredLauncherCheckout()
     try {
@@ -608,7 +608,7 @@ describe('resolveRoots', () => {
 })
 
 describe('platform launcher ownership', () => {
-  // case: S-287.6
+  // case: S-287.8
   it('resolves the development checkout from its repository launcher declaration', async () => {
     const checkout = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../')
     const launcherPath = path.join(checkout, 'cli/bin/dist/bin.js')
@@ -623,7 +623,7 @@ describe('platform launcher ownership', () => {
       .rejects.toMatchObject({ code: 'ERR_INVALID_URL', name: 'TypeError' })
   })
 
-  // case: S-287.6
+  // case: S-287.8
   it('uses the pnpm kb binary declaration without a launcher env override', async () => {
     const { checkout, moduleUrl } = createDeclaredLauncherCheckout()
     try {

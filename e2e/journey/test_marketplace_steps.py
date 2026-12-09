@@ -1370,7 +1370,21 @@ class MarketplaceStepTests(unittest.TestCase):
                     root = Path(args[2])
                     (root / ".kb").mkdir(parents=True, exist_ok=True)
                     (root / ".kb" / "kb.config.json").write_text("{}\n")
-                    stdout = json.dumps({"ok": True})
+                    stdout = json.dumps({"ok": True, "data": {"project": {
+                        "id": f"prj_{root.name}", "path": str(root.resolve()),
+                    }}})
+                elif args[:3] == ["config", "show", "--json"]:
+                    stdout = json.dumps({"ok": True, "data": {
+                        "platformRoot": str(Path(env["KB_JOURNEY_PLATFORM_ROOT"]).resolve()),
+                        "projectRoot": str(cwd_path.resolve()),
+                        "sameLocation": False,
+                        "fields": [],
+                    }})
+                elif args[:2] == ["marketplace", "sync"]:
+                    (cwd_path / ".kb" / "marketplace.lock").write_text(json.dumps({
+                        "schema": "kb.marketplace/3", "plugins": {},
+                    }))
+                    stdout = json.dumps({"ok": True, "data": {"scope": "project", "total": 0}})
                 elif args[:2] == ["adapter", "bind"]:
                     if "--dry-run" not in args:
                         config_file = cwd_path / ".kb" / "kb.config.json"
@@ -1485,6 +1499,7 @@ class MarketplaceStepTests(unittest.TestCase):
             expected = {f"S-{case}.{step}" for case, steps in (("010", range(1, 6)), ("011", range(1, 7)), ("012", range(1, 5)), ("047", range(1, 4)), ("192", range(1, 7))) for step in steps}
             expected.update({
                 "S-010.7",
+                "S-287.1", "S-287.9",
                 "S-051.2", "S-051.3", "S-051.4",
                 "S-203.14", "S-203.15", "S-203.16",
                 "S-203.25",
