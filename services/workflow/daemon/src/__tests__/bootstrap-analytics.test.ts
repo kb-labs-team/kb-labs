@@ -27,7 +27,10 @@ vi.mock("@kb-labs/core-runtime", () => ({
   requireProjectContext: (path: string) => path,
 }));
 vi.mock("@kb-labs/plugin-runtime", () => ({ makeAssemblyHook: () => ({}) }));
-vi.mock("@kb-labs/shared-http", () => ({ getListenOptions: () => ({}) }));
+vi.mock("@kb-labs/shared-http", () => ({
+  getListenOptions: () => ({}),
+  publishTcpListenAddress: async () => {},
+}));
 vi.mock("@kb-labs/shared-daemon", () => ({ runService: vi.fn() }));
 vi.mock("../worker.js", () => ({
   createWorkflowWorker: async () => ({ start: async () => {}, stop: async () => {} }),

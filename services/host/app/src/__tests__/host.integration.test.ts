@@ -119,22 +119,13 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
     }
   });
 
-  it("starts the release-index fixed loopback marketplace route on its configured port", async () => {
-    const reservation = await reserveGatewayPort();
-    const marketplacePort = reservation.port;
-    await reservation.release();
-    const marketplaceUrl = `http://127.0.0.1:${marketplacePort}`;
-    running = await startTestHost({
-      platform: {
-        adapterOptions: {
-          serviceTransport: {
-            services: { marketplace: { url: marketplaceUrl } },
-          },
-        },
-      },
-    });
-
-    expect(running.internalUrl("marketplace")).toBe(marketplaceUrl);
+  it("publishes the Marketplace loopback address after binding its ephemeral port", async () => {
+    running = await startTestHost();
+    const marketplaceUrl = running.internalUrl("marketplace");
+    expect(marketplaceUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    if (!marketplaceUrl) {
+      throw new Error("Marketplace did not publish its bound address");
+    }
     const response = await fetch(`${marketplaceUrl}/health`);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({

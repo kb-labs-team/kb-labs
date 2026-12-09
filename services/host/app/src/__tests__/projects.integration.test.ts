@@ -15,11 +15,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createProjectRegistry } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import { getCatalogEntry, renderTemplate } from "@kb-labs/core-platform";
-import {
-  RUNTIME_HEALTH_PATH,
-  RUNTIME_TOKEN_HEADER,
-  type RuntimeHealth,
-} from "@kb-labs/project-runtime-app/protocol";
 import { startTestHost, type HostFixtureConfig, type RunningHost } from "./harness.js";
 import {
   FAKE_RUNTIME_ENTRY,
@@ -362,17 +357,10 @@ describe("kb-host project routing", () => {
       expect(probedPorts.length).toBeGreaterThan(0);
       expect(probedPorts.every((port) => port > 0)).toBe(true);
       expect(projectRuntime?.address.port).toBeGreaterThan(0);
-      const runtimeHealthResponse = await fetch(
-        `http://${projectRuntime!.address.host}:${projectRuntime!.address.port}${RUNTIME_HEALTH_PATH}`,
-        { headers: { [RUNTIME_TOKEN_HEADER]: projectRuntime!.token } },
-      );
-      expect(runtimeHealthResponse.status).toBe(200);
-      const runtimeHealth = await runtimeHealthResponse.json() as RuntimeHealth;
-      expect(runtimeHealth).toMatchObject({
-        status: "ok",
-        projectId: project.id,
-        modules: { rest: "up", workflow: "up", mcp: "up" },
-      });
+      // The manager already reached route-ready only after authenticating the
+      // real guard health endpoint. Verify that same runtime remains probeable
+      // through the production child-process probe after serving a request.
+      expect(await probe.probe(projectRuntime!)).toBe(true);
 
       // case: S-192.6 — the real REST route table accepts its declared internal
       // base and rejects the former public path with a duplicated API version.

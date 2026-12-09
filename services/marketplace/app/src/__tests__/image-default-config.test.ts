@@ -12,7 +12,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@kb-labs/plugin-runtime", () => ({ makeAssemblyHook: vi.fn() }));
-vi.mock("@kb-labs/shared-http", () => ({ getListenOptions: vi.fn(() => ({})) }));
+vi.mock("@kb-labs/shared-http", () => ({
+  getListenOptions: vi.fn(() => ({})),
+  publishTcpListenAddress: vi.fn(async () => {}),
+}));
 vi.mock("@kb-labs/shared-daemon", () => ({ runService: vi.fn() }));
 vi.mock("@kb-labs/marketplace-api", () => ({ createServer: mocks.createServer }));
 vi.mock("@kb-labs/marketplace-core", () => ({ MarketplaceService: mocks.MarketplaceService }));
