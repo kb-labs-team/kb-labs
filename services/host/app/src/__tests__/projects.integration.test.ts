@@ -84,18 +84,28 @@ function runtimeRestAddress(outputTail: string): { host: string; port: number } 
       const record = JSON.parse(line.slice(metadataStart)) as {
         msg?: unknown;
         message?: unknown;
-        address?: { host?: unknown; port?: unknown };
+        address?: unknown;
       };
       const logMessage = record.msg ?? record.message;
       if (logMessage !== "REST API server listening"
           && !line.slice(0, metadataStart).includes("REST API server listening")) {
         continue;
       }
-      const address = record.address;
-      if (typeof address?.host === "string" && address.host.length > 0
-          && typeof address.port === "number" && Number.isInteger(address.port)
-          && address.port > 0 && address.port <= 65535) {
-        latestAddress = { host: address.host, port: address.port };
+      if (typeof record.address !== "string") {
+        continue;
+      }
+      // The REST bootstrap logs the same address it just published to the
+      // runtime transport. Only accept that actual HTTP loopback address.
+      const address = new URL(record.address);
+      let host = address.hostname;
+      if (host.startsWith("[") && host.endsWith("]")) {
+        host = host.slice(1, -1);
+      }
+      const port = Number(address.port);
+      const isLoopback = host === "127.0.0.1" || host === "::1" || host === "localhost";
+      if (address.protocol === "http:" && isLoopback && Number.isInteger(port)
+          && port > 0 && port <= 65535) {
+        latestAddress = { host, port };
       }
     } catch {
       // Runtime output also includes non-JSON adapter messages.
@@ -138,8 +148,8 @@ describe("runtime REST address output", () => {
   it("uses the latest listener publication after restarts, including IPv6 addresses", () => {
     const output = [
       JSON.stringify({ msg: "Service starting", event: "service.starting", moduleId: "rest", port: 0 }),
-      JSON.stringify({ msg: "REST API server listening", address: { host: "127.0.0.1", port: 41001 } }),
-      JSON.stringify({ msg: "REST API server listening", address: { host: "::1", port: 41002 } }),
+      JSON.stringify({ msg: "REST API server listening", address: "http://127.0.0.1:41001" }),
+      JSON.stringify({ msg: "REST API server listening", address: "http://[::1]:41002" }),
     ].join("\n");
 
     expect(runtimeRestAddress(output)).toEqual({ host: "::1", port: 41002 });
@@ -148,8 +158,10 @@ describe("runtime REST address output", () => {
   it("does not report an address before REST publishes a bound listener", () => {
     const output = [
       JSON.stringify({ msg: "Service starting", event: "service.starting", moduleId: "rest", port: 41001 }),
-      JSON.stringify({ msg: "REST API server listening", address: { host: "127.0.0.1", port: 0 } }),
-      JSON.stringify({ msg: "Workflow service listening", address: { host: "127.0.0.1", port: 41003 } }),
+      JSON.stringify({ msg: "REST API server listening", address: "http://127.0.0.1:0" }),
+      JSON.stringify({ msg: "REST API server listening", address: "https://127.0.0.1:41002" }),
+      JSON.stringify({ msg: "REST API server listening", address: "http://192.0.2.1:41003" }),
+      JSON.stringify({ msg: "Workflow service listening", address: "http://127.0.0.1:41004" }),
     ].join("\n");
 
     expect(runtimeRestAddress(output)).toBeUndefined();
