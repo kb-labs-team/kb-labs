@@ -146,6 +146,27 @@ class RunnerToolchainTagTests(unittest.TestCase):
         self.assertEqual(contract["imageReference"],
                          runner_toolchain_image(studio_manifest_input=self.studio_manifest))
 
+    # case: PC-001.19
+    def test_runner_copies_journey_update_package_helper_dependency(self):
+        from journey_resources import RUNNER_IMAGE_RESOURCES
+
+        caller = REPOSITORY_ROOT / "e2e/platform/journey-update-packages.mjs"
+        caller_source = caller.read_text(encoding="utf-8")
+        imported_helper = "release-index-package-stage.mjs"
+        self.assertIn(f"from './{imported_helper}'", caller_source)
+
+        source = f"e2e/platform/{imported_helper}"
+        destination = f"/opt/kb-journey/e2e/platform/{imported_helper}"
+        self.assertIn((source, destination),
+                      {(resource.source, resource.destination) for resource in RUNNER_IMAGE_RESOURCES})
+
+        dockerfile = RUNNER_DOCKERFILE.read_text(encoding="utf-8")
+        helper_copy = (
+            f"COPY {source} {destination}"
+        )
+        self.assertIn(helper_copy, dockerfile,
+                      "the selected runner image must include imported update-package helpers")
+
     def test_each_toolchain_input_changes_the_tag(self):
         baseline = runner_toolchain_image(studio_manifest_input=self.studio_manifest,
                                           package_manifest_input=self.package_manifest)

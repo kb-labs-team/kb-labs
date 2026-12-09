@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, overload
+from typing import Any, Callable, Iterable, Literal, Mapping, overload
 from invocations import invocation_context, invocation_link, write_report_json, write_report_text
 from journey_dependencies import Dependency
 from journey_values import MissingJourneyState
@@ -181,6 +181,10 @@ class Journey:
         self.step_guard: Callable[[str, Callable[[], str | None]], str | None] | None = None
         self.memory = parent.memory if parent is not None else JourneyMemory({})
         self._instances.append(self)
+
+    def filter_selected_claims(self, candidates: Iterable[str]) -> list[str]:
+        """Project claim IDs through the resolved completion-owner selection."""
+        return [claim for claim in candidates if claim in self.selected_runner_claims]
 
     def step(self, name: str, capability: str, check: Callable[[], str | None], cases: Iterable[str] = (),
              details: Callable[[], dict[str, Any]] | None = None, *,
@@ -388,10 +392,20 @@ class Journey:
             journey = journey.parent
         return None
 
+    @overload
     def blocked(self, name: str, capability: str, reason: str, cases: Iterable[str] = (), *,
-                requires: Iterable[str] = ()) -> StepResult:
+                requires: Iterable[str] = ()) -> StepResult: ...
+
+    @overload
+    def blocked(self, name: str, capability: str, reason: str, cases: Iterable[str] = (), *,
+                requires: Iterable[str] = (), only_if_selected: Literal[True]) -> StepResult | None: ...
+
+    def blocked(self, name: str, capability: str, reason: str, cases: Iterable[str] = (), *,
+                requires: Iterable[str] = (), only_if_selected: bool = False) -> StepResult | None:
         case_ids = list(cases)
         if self.selected_claims and (not case_ids or not self.selected_claims.intersection(case_ids)):
+            if only_if_selected:
+                return None
             return self.skipped(name, capability)
         required_items = tuple(requires)
         details = {"requires": self._identified_requirements(required_items)} if required_items else None
@@ -418,14 +432,22 @@ class Journey:
         failed = any(step.status == "FAIL" for step in self.steps)
         blocked = any(step.status == "BLOCKED" for step in self.steps)
         status = "FAIL" if failed else "BLOCKED" if blocked else "PASS"
-        claims = {}
+        claim_statuses = {}
+        blocked_claims = set()
         for step in self.steps:
+            if step.status == "BLOCKED":
+                blocked_claims.update(step.cases)
+                continue
             if step.status not in {"PASS", "FAIL"}:
                 continue
             for case_id in step.cases:
-                previous = claims.get(case_id)
+                previous = claim_statuses.get(case_id)
                 if step.status == "FAIL" or previous != "FAIL":
-                    claims[case_id] = step.status
+                    claim_statuses[case_id] = step.status
+        claims = {
+            case_id: status for case_id, status in claim_statuses.items()
+            if status == "FAIL" or case_id not in blocked_claims
+        }
         case_run = {
             "schema": "kb.qa-case-run/v2",
             "runId": self.run_id,
