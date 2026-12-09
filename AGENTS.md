@@ -28,6 +28,7 @@
 
 - Cross-cutting ADRs: `docs/adr/`; module ADRs: `<module>/docs/adr/`.
 - Shared skills live in `.agents/skills/`. Claude Code entry points and selected skill wrappers are generated from these canonical files; use `kb-devkit sync --source agent-guidance` to update them.
+- Managed KB Labs skills under `.claude/skills/kb-labs-*/` must not be edited manually. The only selected wrapper in that tree is `.claude/skills/kb-labs-ci/SKILL.md`; edit its canonical `.agents/skills/kb-labs-ci/SKILL.md` instead, then run the sync command.
 - Other task-specific Claude guidance under `.claude/skills/` remains versioned with the repository; keep per-user Claude state outside this directory.
 - Documentation writing: follow `.agents/skills/docs-authoring/SKILL.md` for Markdown/MDX edits; use `.agents/skills/docs-source-sync/SKILL.md` for source maps and generated examples.
 
