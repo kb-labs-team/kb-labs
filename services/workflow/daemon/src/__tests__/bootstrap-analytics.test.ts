@@ -76,7 +76,20 @@ describe("workflow analytics adapter wiring", () => {
     };
     const stop = await setup({
       platform,
-      runtime: { catalog: { listPlugins: async () => [] } },
+      runtime: {
+        catalog: { listPlugins: async () => [] },
+        platformConfig: {},
+        roots: { platformRoot: "/platform", sameLocation: true },
+        startupReport: {
+          applicationId: "workflow",
+          kind: "service",
+          status: "ready",
+          durationMs: 0,
+          configFound: false,
+          sources: {},
+          adapters: [],
+        },
+      },
       port: 7778,
       host: "127.0.0.1",
       projectRoot: "/registered/project",
