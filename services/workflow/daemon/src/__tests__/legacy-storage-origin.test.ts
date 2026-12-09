@@ -50,12 +50,18 @@ function runtimeEvidence(
       status: options.status ?? 'ready',
       durationMs: 1,
       configFound: true,
-      sources: {},
+      sources: {
+        roots: {
+          platform: 'explicit',
+          project: 'registry',
+          projectStartDir: projectRoot,
+        },
+      },
       adapters: [{
         slot: 'storage',
         mode: 'real',
         implementation: options.storageImplementation ?? '@kb-labs/adapters-fs',
-        assemblyHook: async () => {},
+        recordedAt: new Date(0).toISOString(),
       }],
     },
   }
