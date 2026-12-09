@@ -19,6 +19,7 @@ import (
 type SyncResult struct {
 	Created []string
 	Updated []string
+	Removed []string
 	Skipped []string // matched exclude rules
 	Drifted []string // different from source (--check mode)
 	Entries []SyncEntry
@@ -70,15 +71,28 @@ type Options struct {
 // Run executes the sync operation.
 func (s *Syncer) Run(opts Options) (SyncResult, error) {
 	var result SyncResult
+	matched := false
 
 	for _, target := range s.cfg.Sync.Targets {
 		if opts.Source != "" && target.Source != opts.Source {
 			continue
 		}
+		matched = true
 
 		srcCfg, ok := s.cfg.Sync.Sources[target.Source]
 		if !ok {
 			return result, fmt.Errorf("unknown sync source %q", target.Source)
+		}
+		if srcCfg.Type == "agent-guidance" {
+			if target.From != "" || target.To != "." {
+				return result, fmt.Errorf("agent-guidance target %q requires to: . and no from", target.Source)
+			}
+			guidance, err := s.applyAgentGuidance(srcCfg, target, opts)
+			if err != nil {
+				return result, fmt.Errorf("sync source %q: %w", target.Source, err)
+			}
+			result.merge(guidance)
+			continue
 		}
 
 		resolver, ok := s.sources[srcCfg.Type]
@@ -98,15 +112,23 @@ func (s *Syncer) Run(opts Options) (SyncResult, error) {
 			if err != nil {
 				return result, err
 			}
-			result.Created = append(result.Created, r.Created...)
-			result.Updated = append(result.Updated, r.Updated...)
-			result.Skipped = append(result.Skipped, r.Skipped...)
-			result.Drifted = append(result.Drifted, r.Drifted...)
-			result.Entries = append(result.Entries, r.Entries...)
+			result.merge(r)
 		}
+	}
+	if opts.Source != "" && !matched {
+		return result, fmt.Errorf("no sync targets for source %q", opts.Source)
 	}
 
 	return result, nil
+}
+
+func (r *SyncResult) merge(other SyncResult) {
+	r.Created = append(r.Created, other.Created...)
+	r.Updated = append(r.Updated, other.Updated...)
+	r.Removed = append(r.Removed, other.Removed...)
+	r.Skipped = append(r.Skipped, other.Skipped...)
+	r.Drifted = append(r.Drifted, other.Drifted...)
+	r.Entries = append(r.Entries, other.Entries...)
 }
 
 // applyTarget applies one sync target to one submodule root.

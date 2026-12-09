@@ -7,6 +7,7 @@ from mcp_tool_names import DEFAULT_ENABLED_SERVICES, commit_tool, service_tool_n
 from kb_invocation import kb_command, kb_login_shell, kb_login_shell_sequence
 from installed_fixture import active_platform_root, layout_relative, layout_value
 from journey_values import journey_value
+from agent_guidance_steps import run_agent_guidance_steps
 
 import json
 import base64
@@ -1473,6 +1474,12 @@ def _main(*, update_variant_runner=None):
     selection_groups = outer_selection_groups()
     outer_graph = FlowGraph(CASE_JOURNEY, OUTER_GROUP_DEPENDENCIES,
                             diagnostics_path=diagnostics, groups=selection_groups)
+    if CASE_JOURNEY.runner_selector == "devkit:agent-guidance":
+        workspace_root = Path(journey_value("KB_JOURNEY_WORKSPACE_ROOT", str(resource_root())))
+        devkit_cli = Path(journey_value(
+            "KB_JOURNEY_DEVKIT_BIN", str(workspace_root / "tools" / "kb-devkit" / "kb-devkit")))
+        run_agent_guidance_steps(CASE_JOURNEY, devkit_cli)
+        return finalize_run(CASE_JOURNEY.result().status == "PASS")
     project_b_handoff: ProjectBRootHandoff | None = None
 
     def produce_project_registration_state() -> None:

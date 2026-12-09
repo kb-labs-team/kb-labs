@@ -873,3 +873,19 @@ test('master checks its own snapshot and release candidate keeps strict workspac
   assert.deepEqual(profile.stages['kb-devkit-check'].args, ['check']);
   assert.ok(profile.buildDependentTestStages.candidate.includes('kb-devkit-check'));
 });
+
+// case: S-334.2
+test('workspace check workflows fail when generated agent guidance drifts', () => {
+  const ciPr = load(readFileSync(join(root, '.github/workflows/ci-pr.yml'), 'utf8'));
+  const ci = load(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8'));
+  const nightly = load(readFileSync(join(root, '.github/workflows/reusable-nightly-workspace.yml'), 'utf8'));
+  const prJob = ciPr.jobs['agent-guidance-sync'];
+  const ciStep = ci.jobs['devkit-checks'].steps.find((step) => step.name === 'Check shared agent guidance drift');
+  const nightlyStep = nightly.jobs['full-workspace'].steps.find((step) => step.name === 'Check shared agent guidance drift');
+  const prStep = prJob.steps.find((step) => step.name === 'Check shared agent guidance drift');
+
+  assert.deepEqual(prJob.needs, ['build-tools']);
+  assert.equal(prStep.run, './tools/kb-devkit/kb-devkit sync --source agent-guidance --check --verbose');
+  assert.equal(ciStep.run, './tools/kb-devkit/kb-devkit sync --source agent-guidance --check --verbose');
+  assert.equal(nightlyStep.run, prStep.run);
+});

@@ -435,6 +435,20 @@ class InstallerCaseStepsTest(unittest.TestCase):
                     "id": "bad", "package": "../bad", "version": "1", "tarball": "x", "sha256": "y",
                 }]}, Path(temporary))
 
+    # case: PC-001.19
+    def test_candidate_package_tarball_rejects_integrity_mismatch(self):
+        package = "@kb-labs/cli-commands"
+        version = "2.0.0"
+        with tempfile.TemporaryDirectory(prefix="journey-registry-integrity-") as temporary:
+            tarball = Path(temporary) / "commands.tgz"
+            tarball.write_bytes(b"registry bytes differ from the sealed provenance")
+            expected = "sha512-" + base64.b64encode(
+                hashlib.sha512(b"sealed tarball bytes").digest()).decode()
+            provenance = {(package, version): {"integrity": expected}}
+
+            with self.assertRaisesRegex(RuntimeError, "candidate tarball integrity disagrees"):
+                installer_case_steps._verify_candidate_package_tarball(tarball, (package, version), provenance)
+
     def test_workspace_package_can_complete_provenance_without_an_index_record(self):
         package = "@kb-labs/cli-commands"
         version = "2.120.1"
@@ -1215,6 +1229,16 @@ class InstallerCaseStepsTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "requested spec"):
             installer_case_steps.assert_commit_marketplace_receipt(receipt)
 
+    def test_commit_fixture_receipt_uses_published_version_not_release_index(self):
+        receipt = {"marketplaceInstalls": [{"id": "@kb-labs/commit", "spec": "@kb-labs/commit",
+                                             "version": "2.120.1", "source": "npm"}]}
+        installer_case_steps.assert_commit_fixture_marketplace_receipt(receipt, "2.120.1")
+        with self.assertRaisesRegex(RuntimeError, "published npm fixture version"):
+            installer_case_steps.assert_commit_fixture_marketplace_receipt(receipt, "2.120.2")
+        wrong_source = {"marketplaceInstalls": [{**receipt["marketplaceInstalls"][0], "source": "registry"}]}
+        with self.assertRaisesRegex(RuntimeError, "published npm fixture version"):
+            installer_case_steps.assert_commit_fixture_marketplace_receipt(wrong_source, "2.120.1")
+
     def test_apply_shim_owner_uses_the_canonical_platform_root(self):
         with tempfile.TemporaryDirectory(prefix="journey-apply-shim-owner-") as temp:
             root = Path(temp)
@@ -1223,6 +1247,24 @@ class InstallerCaseStepsTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "canonical platform root"):
                 installer_case_steps.assert_apply_shim_owner(
                     {"shim": {"linked": False, "owner": str(root.resolve())}}, root)
+
+    def test_isolated_apply_launcher_has_a_private_empty_shim_path(self):
+        with tempfile.TemporaryDirectory(prefix="journey-isolated-apply-launcher-") as temp:
+            root = Path(temp)
+            source = root / "source" / "kb-create"
+            source.parent.mkdir()
+            source.write_bytes(b"candidate launcher")
+            source.chmod(0o755)
+            isolated_directory = root / "isolated-home" / ".local" / "bin"
+
+            isolated = installer_case_steps.isolated_apply_launcher(source, isolated_directory)
+
+            self.assertEqual(Path(isolated).read_bytes(), source.read_bytes())
+            self.assertTrue(Path(isolated).stat().st_mode & 0o111)
+            self.assertEqual(Path(isolated).parent, isolated_directory)
+            shim = isolated_directory / "kb"
+            self.assertFalse(shim.exists())
+            self.assertFalse(shim.is_symlink())
 
     # case: S-039.1
     def test_apply_scenario_claim_rejects_receipt_with_wrong_provider(self):

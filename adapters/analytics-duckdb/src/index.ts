@@ -9,8 +9,7 @@
  * - Full EventsQuery support via SQL WHERE clauses
  */
 
-import { DuckDBInstance } from '@duckdb/node-api';
-import type { DuckDBValue } from '@duckdb/node-api';
+import type { DuckDBInstance, DuckDBValue } from '@duckdb/node-api';
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { resolveRuntimeStatePath } from '@kb-labs/sdk/adapters';
@@ -86,6 +85,7 @@ export class DuckDBAnalytics implements IAnalytics {
   private async _setup(): Promise<void> {
     // The state directory does not exist before the first write.
     await mkdir(dirname(this.dbPath), { recursive: true });
+    const { DuckDBInstance } = await import('@duckdb/node-api');
     this.instance = await DuckDBInstance.fromCache(this.dbPath);
     const conn = await this.instance.connect();
     try {

@@ -7,6 +7,24 @@ export KB_JOURNEY_GIT_REVISION="$(git rev-parse HEAD)"
 export KB_JOURNEY_RUNNER_UID="$(id -u)"
 export KB_JOURNEY_RUNNER_GID="$(id -g)"
 
+case "${KB_JOURNEY_REUSE_REGISTRY:-0}" in
+  0) ;;
+  record|1)
+    if [[ -z "${KB_JOURNEY_CASES:-}" ]]; then
+      echo "KB_JOURNEY_REUSE_REGISTRY=${KB_JOURNEY_REUSE_REGISTRY} requires an explicit targeted KB_JOURNEY_CASES selection." >&2
+      exit 2
+    fi
+    if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+      echo "KB_JOURNEY_REUSE_REGISTRY is a local-only option and cannot run in GitHub Actions." >&2
+      exit 2
+    fi
+    ;;
+  *)
+    echo "KB_JOURNEY_REUSE_REGISTRY must be 0, record, or 1." >&2
+    exit 2
+    ;;
+esac
+
 no_build=0
 resolve_only=0
 prepare_only=0
@@ -32,6 +50,12 @@ if (( resolve_only && prepare_only )); then
 fi
 if [[ -n "$compose_action" ]] && (( resolve_only || prepare_only )); then
   echo "Journey compose actions cannot be combined with --resolve-only or --prepare-only." >&2
+  exit 2
+fi
+if [[ "${KB_JOURNEY_REUSE_REGISTRY:-0}" != 0 ]] \
+  && (( ! no_build && ! resolve_only && ! prepare_only )) \
+  && [[ -z "$compose_action" ]]; then
+  echo "KB_JOURNEY_REUSE_REGISTRY modes require --no-build; prepare candidate tarballs before recording or reusing." >&2
   exit 2
 fi
 
