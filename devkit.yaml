@@ -492,11 +492,16 @@ scaffolding:
 
 sync:
   sources:
+    agent-guidance:
+      type: agent-guidance
+      path: .agents/skill-sync.json
     devkit:
       type: local
       path: infra/devkit
 
   targets:
+    - source: agent-guidance
+      to: .
     - source: devkit
       from: agents/
       to: .kb/devkit/agents/

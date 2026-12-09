@@ -276,9 +276,9 @@ type SyncConfig struct {
 
 // SyncSource describes where assets come from.
 type SyncSource struct {
-	Type    string `yaml:"type"`    // npm | local | git | url
+	Type    string `yaml:"type"`    // npm | local | agent-guidance
 	Package string `yaml:"package"` // for type: npm
-	Path    string `yaml:"path"`    // for type: local
+	Path    string `yaml:"path"`    // local directory or agent-guidance manifest
 	URL     string `yaml:"url"`     // for type: git | url
 	Ref     string `yaml:"ref"`     // for type: git
 }
