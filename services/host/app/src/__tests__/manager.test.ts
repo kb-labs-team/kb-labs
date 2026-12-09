@@ -136,7 +136,9 @@ describe("ProjectRuntimeManager (real child processes, fake runtime script)", ()
 
     const acquiring = subject.acquire(a);
     await waitFor(() => launcher.launches === 1, "runtime process to launch");
-    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 50);
+    });
 
     expect(launcher.probe).not.toHaveBeenCalled();
     expect(subject.status().runtimes[0]?.state).toBe("starting");

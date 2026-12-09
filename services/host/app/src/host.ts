@@ -134,7 +134,9 @@ function normalizedHost(host: string): string {
 /** Only literal numeric loopback IPs are accepted. */
 function isStrictLoopbackHost(host: string): boolean {
   const normalized = normalizedHost(host);
-  if (isIP(normalized) === 4) return normalized.startsWith("127.");
+  if (isIP(normalized) === 4) {
+    return normalized.startsWith("127.");
+  }
   return isIP(normalized) === 6 && normalized === "::1";
 }
 
@@ -143,12 +145,15 @@ export function assertInternalBindConfiguration(
   host: string,
   port: number,
   serviceId: string,
-  transport: IServiceTransport,
+  transport: IServiceTransport | undefined,
 ): void {
   if (!isStrictLoopbackHost(host)) {
     throw new Error(
       `Internal module "${serviceId}" has an incompatible service transport bind configuration.`,
     );
+  }
+  if (!transport) {
+    return;
   }
   const configured = transport.listenAddress?.(serviceId);
   const connection = transport.connectionInfo(serviceId);
@@ -491,6 +496,7 @@ export async function createHostConfig(
               (teardownError) =>
                 ctx.logger.error(
                   "Internal module teardown failed after address validation",
+                  undefined,
                   {
                     moduleId: spec.id,
                     error:

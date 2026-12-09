@@ -6,7 +6,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { rmSync, existsSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { HttpServiceTransport } from '../transport.js';
 
 function randomSockPath(): string {
@@ -20,7 +20,9 @@ async function startUnixTestService(socketPath: string): Promise<FastifyInstance
   app.post('/echo', (req, reply) => reply.send(req.body));
   app.get('/stream', (_, reply) => {
     reply.raw.writeHead(200, { 'content-type': 'text/plain' });
-    for (let i = 0; i < 3; i++) reply.raw.write(`chunk${i}\n`);
+    for (let i = 0; i < 3; i++) {
+      reply.raw.write(`chunk${i}\n`);
+    }
     reply.raw.end();
   });
   await app.listen({ path: socketPath });
@@ -95,7 +97,9 @@ describe('AbortSignal on unix socket', () => {
     const sockPath = randomSockPath();
     const app = Fastify({ logger: false });
     app.get('/slow', async () => {
-      await new Promise(r => setTimeout(r, 5000));
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 5000);
+      });
       return { ok: true };
     });
     await app.listen({ path: sockPath });

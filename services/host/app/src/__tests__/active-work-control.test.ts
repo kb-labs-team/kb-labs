@@ -87,7 +87,9 @@ describe("host active-work control", () => {
       listed = true;
       return items;
     });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 10);
+    });
     expect(listed).toBe(false);
     expect(requests).toBe(0);
     const entries = (
@@ -101,7 +103,9 @@ describe("host active-work control", () => {
     releaseLaunch();
     let runtime = entries.get("project-starting")!.process;
     for (let attempt = 0; !runtime && attempt < 20; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 1));
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 1);
+      });
       runtime = entries.get("project-starting")!.process;
     }
     if (!runtime) {

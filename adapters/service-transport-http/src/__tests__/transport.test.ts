@@ -5,8 +5,6 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { HttpServiceTransport } from '../transport.js';
 import type { HttpServiceTransportConfig } from '../transport.js';
 
@@ -22,11 +20,15 @@ async function startHttpTestService(): Promise<{ app: FastifyInstance; port: num
   app.get('/not-found', (_, reply) => reply.status(404).send({ error: 'not found' }));
   app.get('/stream', (_, reply) => {
     reply.raw.writeHead(200, { 'content-type': 'text/plain' });
-    for (let i = 0; i < 5; i++) reply.raw.write(`chunk${i}\n`);
+    for (let i = 0; i < 5; i++) {
+      reply.raw.write(`chunk${i}\n`);
+    }
     reply.raw.end();
   });
   app.get('/slow', async (_, reply) => {
-    await new Promise(r => setTimeout(r, 5000));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 5000);
+    });
     reply.send({ ok: true });
   });
 

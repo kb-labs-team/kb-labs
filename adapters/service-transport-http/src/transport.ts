@@ -38,10 +38,14 @@ export interface HttpServiceTransportConfig {
  * two never drift.
  */
 export function applyPortOffset(url: string, offset: number): string {
-  if (!offset) return url;
+  if (!offset) {
+    return url;
+  }
   try {
     const u = new URL(url);
-    if (!u.port) return url;
+    if (!u.port) {
+      return url;
+    }
     u.port = String(Number(u.port) + offset);
     return u.toString().replace(/\/$/, '');
   } catch {
@@ -95,8 +99,12 @@ export class HttpServiceTransport implements IServiceTransport {
 
   connectionInfo(serviceId: string): ServiceConnectionInfo | undefined {
     const svc = this.config.services[serviceId];
-    if (!svc) return undefined;
-    if (svc.socketPath) assertResolvedSocketPath(svc.socketPath, serviceId);
+    if (!svc) {
+      return undefined;
+    }
+    if (svc.socketPath) {
+      assertResolvedSocketPath(svc.socketPath, serviceId);
+    }
     const baseUrl = svc.socketPath ? svc.url : applyPortOffset(svc.url, this.offset);
     return { baseUrl, socketPath: svc.socketPath };
   }
@@ -121,7 +129,9 @@ export class HttpServiceTransport implements IServiceTransport {
 
   listenAddress(serviceId: string): ServiceListenAddress | undefined {
     const svc = this.config.services[serviceId];
-    if (!svc) return undefined;
+    if (!svc) {
+      return undefined;
+    }
     if (svc.socketPath) {
       assertResolvedSocketPath(svc.socketPath, serviceId);
       return { socketPath: svc.socketPath };
@@ -131,7 +141,9 @@ export class HttpServiceTransport implements IServiceTransport {
     let port: number;
     try {
       const u = new URL(applyPortOffset(svc.url, this.offset));
-      if (!u.port) return undefined;
+      if (!u.port) {
+        return undefined;
+      }
       port = Number(u.port);
     } catch {
       return undefined;
@@ -160,7 +172,9 @@ export class HttpServiceTransport implements IServiceTransport {
 
   private async _request(serviceId: string, req: ServiceTransportRequest) {
     const pool = this.pools.get(serviceId);
-    if (!pool) throw new Error(`Unknown service: ${serviceId}`);
+    if (!pool) {
+      throw new Error(`Unknown service: ${serviceId}`);
+    }
 
     const svc = this.config.services[serviceId]!;
     const method = req.metadata?.['http-method'] ?? (req.payload !== undefined ? 'POST' : 'GET');

@@ -16,7 +16,9 @@ function configured(
 ): IServiceTransport {
   return {
     connectionInfo: (serviceId) => {
-      if (serviceId !== "marketplace") return undefined;
+      if (serviceId !== "marketplace") {
+        return undefined;
+      }
       const address = listenAddress?.(serviceId);
       if (address && "socketPath" in address) {
         return { baseUrl: "http://127.0.0.1", socketPath: address.socketPath };
