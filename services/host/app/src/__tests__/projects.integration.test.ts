@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createProjectRegistry } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import { getCatalogEntry, renderTemplate } from "@kb-labs/core-platform";
-import { startTestHost, type HostFixtureConfig, type RunningHost } from "./harness.js";
+import { isPortListening, startTestHost, type HostFixtureConfig, type RunningHost } from "./harness.js";
 import {
   FAKE_RUNTIME_ENTRY,
   isAlive,
@@ -363,7 +363,16 @@ describe("kb-host project routing", () => {
       expect(await probe.probe(projectRuntime!)).toBe(true);
       // Prove the host listener is still serving requests before exercising the
       // next runtime route; this distinguishes host shutdown from route failure.
-      const hostHealthAfterRuntime = await running.fetchGateway("/health");
+      let hostHealthAfterRuntime: Response;
+      try {
+        hostHealthAfterRuntime = await running.fetchGateway("/health");
+      } catch (error) {
+        const gatewayStillListening = await isPortListening(running.gatewayPort);
+        throw new Error(
+          `GET /health failed after project runtime served a route; gateway port ${running.gatewayPort} listening=${gatewayStillListening}`,
+          { cause: error },
+        );
+      }
       expect(hostHealthAfterRuntime.status).toBe(200);
 
       // case: S-192.6 — the real REST route table accepts its declared internal
