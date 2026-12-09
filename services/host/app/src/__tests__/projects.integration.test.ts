@@ -361,6 +361,10 @@ describe("kb-host project routing", () => {
       // real guard health endpoint. Verify that same runtime remains probeable
       // through the production child-process probe after serving a request.
       expect(await probe.probe(projectRuntime!)).toBe(true);
+      // Prove the host listener is still serving requests before exercising the
+      // next runtime route; this distinguishes host shutdown from route failure.
+      const hostHealthAfterRuntime = await running.fetchGateway("/health");
+      expect(hostHealthAfterRuntime.status).toBe(200);
 
       // case: S-192.6 — the real REST route table accepts its declared internal
       // base and rejects the former public path with a duplicated API version.
