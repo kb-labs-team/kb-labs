@@ -258,7 +258,9 @@ describe("host active-work control", () => {
     releaseReplacementLaunch();
     const replacementRuntime = await replacementRuntimePublished;
     replacementRuntime.address.port = bound.port;
-    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 10);
+    });
     expect(activeWorkRequests).toBe(0);
 
     releaseReplacementProbe();
