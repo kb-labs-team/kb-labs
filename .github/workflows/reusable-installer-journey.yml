@@ -79,7 +79,7 @@ jobs:
           name: installer-journey-candidate
           path: |
             e2e/packages/*.tgz
-          tools/kb-devkit/kb-devkit
+            tools/kb-devkit/kb-devkit
             .journey/release/**
             .journey/runner-inputs/**
           if-no-files-found: error
