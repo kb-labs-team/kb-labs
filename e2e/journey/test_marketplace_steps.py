@@ -1368,14 +1368,18 @@ class MarketplaceStepTests(unittest.TestCase):
                     stdout = json.dumps({"schema": "kb.qa-case-list/v1", "cases": [], "diagnostics": []})
                 elif args[:2] == ["project", "add"]:
                     root = Path(args[2])
-                    (root / ".kb").mkdir(parents=True, exist_ok=True)
-                    (root / ".kb" / "kb.config.json").write_text("{}\n")
+                    if not root.name.startswith("kb-marketplace-root-"):
+                        (root / ".kb").mkdir(parents=True, exist_ok=True)
+                        (root / ".kb" / "kb.config.json").write_text("{}\n")
+                    else:
+                        self.assertFalse((root / ".kb").exists(),
+                                         "fresh registered project fixture begins without a .kb directory")
                     stdout = json.dumps({"ok": True, "data": {"project": {
                         "id": f"prj_{root.name}", "path": str(root.resolve()),
                     }}})
                 elif args[:3] == ["config", "show", "--json"]:
                     stdout = json.dumps({"ok": True, "data": {
-                        "platformRoot": str(Path(env["KB_JOURNEY_PLATFORM_ROOT"]).resolve()),
+                        "platformRoot": str(active_platform.resolve()),
                         "projectRoot": str(cwd_path.resolve()),
                         "sameLocation": False,
                         "fields": [],
@@ -1512,6 +1516,8 @@ class MarketplaceStepTests(unittest.TestCase):
             self.assertEqual(claims_by_id["S-051.2"], "FAIL")
             self.assertEqual(claims_by_id["S-203.25"], "FAIL")
             self.assertEqual(claims_by_id["S-192.1"], "PASS")
+            self.assertEqual(claims_by_id["S-287.1"], "PASS")
+            self.assertEqual(claims_by_id["S-287.9"], "PASS")
             self.assertEqual(actual, expected, [(step.name, step.status, step.message) for step in journey.steps])
             self.assertEqual(commit_case_hook_calls, [True])
             self.assertFalse(any("hub" in call for call in calls))

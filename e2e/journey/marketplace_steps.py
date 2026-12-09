@@ -2074,8 +2074,9 @@ def run_marketplace_steps(journey: Journey, project_root: str | Path, project_id
                 }
                 if redirected_platform_dir:
                     config["platform"]["dir"] = str(fixture / "redirected-platform")
-                (project / ".kb" / "kb.config.jsonc").write_text(
-                    json.dumps(config, indent=2) + "\n", encoding="utf-8")
+                project_config = project / ".kb" / "kb.config.jsonc"
+                project_config.parent.mkdir(parents=True, exist_ok=True)
+                project_config.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
                 show = kb_command(["config", "show", "--json"])
                 shown = _json(_run(show, cwd=project, env=fixture_env, runner=runner), show)
