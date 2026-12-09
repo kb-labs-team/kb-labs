@@ -186,6 +186,10 @@ class Journey:
         """Project claim IDs through the resolved completion-owner selection."""
         return [claim for claim in candidates if claim in self.selected_runner_claims]
 
+    def has_selected_claims(self) -> bool:
+        """Return whether the resolved runner has product claims to execute."""
+        return bool(self.selected_runner_claims)
+
     def step(self, name: str, capability: str, check: Callable[[], str | None], cases: Iterable[str] = (),
              details: Callable[[], dict[str, Any]] | None = None, *,
              requires: Iterable[str] = (), provides: Iterable[str] = (), role: str = "step",

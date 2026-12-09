@@ -99,7 +99,7 @@ def record_workspace_cli_blocked_claims(journey: Journey, problem: str) -> None:
     )
     for name, capability, cases in owners:
         selected_cases = journey.filter_selected_claims(cases)
-        if journey.selected_claims and not selected_cases:
+        if journey.has_selected_claims() and not selected_cases:
             continue
         journey.blocked(name, capability, reason, cases=selected_cases or cases,
                         requires=("state:workspace-checkout",))
