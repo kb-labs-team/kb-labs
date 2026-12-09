@@ -1582,7 +1582,21 @@ def _run_marketplace_lifecycle_steps(journey: Journey, project_root: str | Path,
         if _platform_snapshot(platform_root) != sealed_platform_before:
             raise RuntimeError("marketplace install changed the platform receipt or installed package versions")
     def prepare_clean_scopes_for_s010() -> None:
-        for scope in ("platform", "project"):
+        scope_locks = (
+            ("platform", active_platform_root(platform_root) / ".kb" / "marketplace.lock"),
+            ("project", lock_file),
+        )
+        for scope, scope_lock_file in scope_locks:
+            if not scope_lock_file.is_file():
+                continue
+            scope_lock = json.loads(scope_lock_file.read_text())
+            if not isinstance(scope_lock, dict):
+                raise RuntimeError(f"S-010 {scope} marketplace lock is not an object")
+            plugins = scope_lock.get("plugins", {})
+            if not isinstance(plugins, dict):
+                raise RuntimeError(f"S-010 {scope} marketplace lock has an invalid plugins collection")
+            if commit_package not in plugins:
+                continue
             command = ["marketplace", "uninstall", commit_package, "--scope", scope, "--json"]
             _output(cli(command), command)
         platform_lock = json.loads((active_platform_root(platform_root) / ".kb" / "marketplace.lock").read_text())

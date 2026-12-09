@@ -1171,10 +1171,7 @@ class MarketplaceStepTests(unittest.TestCase):
                 lock_file.parent.mkdir(parents=True, exist_ok=True)
                 lock_file.write_text(json.dumps(value))
 
-            save_lock(active_platform, {"schema": "kb.marketplace/3", "plugins": {
-                "@kb-labs/commit": {"version": "2.120.1", "package": "@kb-labs/commit",
-                                    "source": "platform", "integrity": "sha512-shipped"},
-            }, "adapters": {}})
+            save_lock(active_platform, {"schema": "kb.marketplace/3", "plugins": {}, "adapters": {}})
 
             def fake_run(command, *, cwd, env, capture_output, text, timeout):
                 nonlocal host_running
@@ -1359,7 +1356,14 @@ class MarketplaceStepTests(unittest.TestCase):
                     platform = "--scope" in args and args[args.index("--scope") + 1] == "platform"
                     lock_root = active_platform if platform else cwd_path
                     value = lock(lock_root, platform=platform)
-                    value["plugins"].pop("@kb-labs/commit" if args[2] == "@kb-labs/commit" else args[2], None)
+                    package_id = args[2]
+                    if package_id not in value["plugins"]:
+                        return subprocess.CompletedProcess(command, 1, json.dumps({"ok": False, "error": {
+                            "code": "KB_PLUGIN_NOT_INSTALLED",
+                            "message": f"Plugin {package_id} is not installed in {'the platform' if platform else 'this project'}.",
+                            "hint": f"Run `kb marketplace plugins list --scope {'platform' if platform else 'project'}`.",
+                        }}), "")
+                    value["plugins"].pop(package_id)
                     save_lock(lock_root, value)
                     stdout = json.dumps({"ok": True})
                 elif args[:2] == ["workflow", "health"]:
