@@ -721,6 +721,17 @@ test('ordinary PR advisory quality checks consume only the optional warm build a
   assert.equal(checks.strategy.matrix, '${{ fromJSON(needs.advisory-test-plan.outputs.checks_matrix) }}');
   assert.ok(checks.steps.some(step => step.uses?.startsWith('actions/download-artifact@') && step.with.name === '${{ needs.warm-build.outputs.artifact_name }}'),
     'consumer downloads the exact warm artifact from this workflow run');
+  const warmDownload = checks.steps.find(step => step.uses?.startsWith('actions/download-artifact@') && step.with.name === '${{ needs.warm-build.outputs.artifact_name }}');
+  const warmNode = checks.steps.find(step => step.name === 'Read exact warm-build Node version');
+  const nodeSetup = checks.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
+  assert.ok(warmNode && nodeSetup, 'consumer reads the producer Node patch from the downloaded manifest');
+  assert.ok(checks.steps.indexOf(warmDownload) < checks.steps.indexOf(warmNode)
+    && checks.steps.indexOf(warmNode) < checks.steps.indexOf(nodeSetup),
+  'the same-run warm artifact is available before Node is pinned');
+  assert.match(warmNode.run, /\.toolchain\.node/);
+  assert.match(warmNode.run, /\^v24\\\\\./, 'unsupported or malformed Node versions fail closed');
+  assert.equal(nodeSetup.with['node-version'], '${{ steps.warm-node.outputs.version }}',
+    'the advisory consumer uses the exact Node version that produced the artifact');
   assert.ok(checks.steps.some(step => /import-warm-build\.mjs/.test(step.run ?? '')),
     'consumer verifies and safely imports the matching build output');
   assert.ok(!runs(checks).some(step => /run build\b/.test(step.run)), 'advisory consumer must not rebuild');

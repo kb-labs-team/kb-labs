@@ -451,10 +451,23 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8b0e8b5a5461e7c
+        with:
+          name: ${{ needs.warm-build.outputs.artifact_name }}
+          path: .ci/warm-candidate
+      - name: Read exact warm-build Node version
+        id: warm-node
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_version="$(jq -er '.toolchain.node | select(type == "string" and test("^v24\\.[0-9]+\\.[0-9]+$")) | ltrimstr("v")' .ci/warm-candidate/warm-manifest.json)"
+          printf 'version=%s\n' "$node_version" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with: { node-version: 24, cache: pnpm }
+        with:
+          node-version: ${{ steps.warm-node.outputs.version }}
+          cache: pnpm
       - name: Prepare pinned Corepack pnpm cache
         run: corepack pnpm --version
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
@@ -465,10 +478,6 @@ jobs:
         with:
           mode: off
           namespace: pr-warm-${{ github.run_id }}-${{ github.run_attempt }}
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: ${{ needs.warm-build.outputs.artifact_name }}
-          path: .ci/warm-candidate
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with: { name: advisory-test-plan, path: .ci/advisory-plan }
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
