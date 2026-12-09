@@ -132,7 +132,7 @@ export async function resolveProjectRoot(
   const { cwd, env = process.env, startDir = process.cwd() } = options
   const current = path.resolve(cwd ?? startDir)
   const project = await findRegisteredProject(current, env, defaultGitExec)
-  if (!project) requireProjectContext(undefined, current)
+  if (!project) { requireProjectContext(undefined, current) }
   return project
 }
 

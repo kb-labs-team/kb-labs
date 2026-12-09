@@ -13,7 +13,7 @@ import { createProjectRegistry } from '@kb-labs/core-project-registry';
 import { createContextLogger } from '@kb-labs/core-platform';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { createServer as createMarketplaceServer } from '../../../../services/marketplace/api/src/server.js';
-import { MarketplaceService } from '../../../../services/marketplace/core/dist/index.js';
+import { MarketplaceService } from '../../../../services/marketplace/core/src/index.js';
 
 const cliPath = path.resolve(process.cwd(), 'dist/bin.js');
 const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../');
@@ -396,7 +396,7 @@ async function createCliFixture(
     }
     if (request.url?.startsWith('/api/v1/marketplace/') && state.marketplaceApi) {
       const chunks: Buffer[] = [];
-      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      for await (const chunk of request) { chunks.push(Buffer.from(chunk)); }
       const result = await state.marketplaceApi.inject({ method: request.method as 'GET' | 'POST', url: request.url, headers: { 'content-type': 'application/json' }, ...(chunks.length ? { payload: Buffer.concat(chunks).toString('utf8') } : {}) });
       response.writeHead(result.statusCode, { 'content-type': 'application/json' });
       response.end(result.body);
@@ -405,7 +405,7 @@ async function createCliFixture(
     if (request.url?.startsWith('/api/v1/marketplace/packages')) {
       if (request.method === 'POST') {
         const chunks: Buffer[] = [];
-        for await (const chunk of request) chunks.push(Buffer.from(chunk));
+        for await (const chunk of request) { chunks.push(Buffer.from(chunk)); }
         state.marketplaceRequest = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
       }
       if (state.marketplaceStatus !== 200) {

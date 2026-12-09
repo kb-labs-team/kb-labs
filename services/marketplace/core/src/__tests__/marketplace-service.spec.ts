@@ -174,6 +174,7 @@ describe('MarketplaceService', () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
+
   // case: S-287.1
   it('syncs a pnpm project through the installed root resolver and ignores unbuilt project adapters', async () => {
     const platformRoot = path.join(tmpDir, 'platform');
@@ -207,6 +208,58 @@ describe('MarketplaceService', () => {
     const ctx = { scope: 'project' as const, projectRoot };
     for (const operation of [() => service.doctor(ctx), () => service.uninstall(ctx, ['missing']), () => service.update(ctx), () => service.list(ctx), () => service.sync(ctx, { include: [] })]) {
       await expect(operation()).rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_LOCK_INVALID' } });
+    }
+  });
+
+  // case: S-332.1
+  it('fails closed on an invalid project lock for every lock-reading command', async () => {
+    const projectRoot = path.join(tmpDir, 'project');
+    const lockPath = path.join(projectRoot, '.kb', 'marketplace.lock');
+    await fs.mkdir(path.dirname(lockPath), { recursive: true });
+    await fs.writeFile(lockPath, '{invalid');
+    const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot });
+    const ctx = { scope: 'project' as const, projectRoot };
+
+    const operations = [
+      () => service.doctor(ctx),
+      () => service.uninstall(ctx, ['missing']),
+      () => service.update(ctx),
+      () => service.list(ctx),
+      () => service.sync(ctx, { include: [] }),
+    ];
+    for (const operation of operations) {
+      await expect(operation()).rejects.toMatchObject({ envelope: {
+        code: 'KB_MARKETPLACE_LOCK_INVALID',
+        details: { path: lockPath, reason: expect.any(String) },
+        hint: 'Repair the file and run `kb marketplace sync --scope project`.',
+      } });
+      expect(await fs.readFile(lockPath, 'utf8')).toBe('{invalid');
+    }
+  });
+
+  // case: S-332.2
+  it('fails closed on an invalid platform lock for every lock-reading command', async () => {
+    const lockPath = path.join(tmpDir, '.kb', 'marketplace.lock');
+    await fs.mkdir(path.dirname(lockPath), { recursive: true });
+    await fs.writeFile(lockPath, '{invalid');
+    const service = makeMarketplaceService({ platformRoot: tmpDir });
+    const ctx = { scope: 'platform' as const };
+
+    const operations = [
+      () => service.doctor(ctx),
+      () => service.uninstall(ctx, ['missing']),
+      () => service.update(ctx),
+      () => service.list(ctx),
+      () => service.sync(ctx, { include: [] }),
+    ];
+    for (const operation of operations) {
+      await expect(operation()).rejects.toMatchObject({ envelope: {
+        code: 'KB_MARKETPLACE_LOCK_INVALID',
+        details: { path: lockPath, reason: expect.any(String) },
+        hint: 'Repair the file and run `kb marketplace sync --scope platform`.',
+      } });
+      expect(await fs.readFile(lockPath, 'utf8')).toBe('{invalid');
+
     }
   });
 

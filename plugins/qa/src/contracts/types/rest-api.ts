@@ -35,10 +35,16 @@ export const DevkitRunResultSchema = z.object({
 export const DevkitRunOutputSchema = z.object({
   elapsed: z.string(),
   ok: z.boolean(),
+  error: z.object({
+    code: z.string().optional(),
+    message: z.string().optional(),
+    hint: z.string().optional(),
+    details: z.record(z.string(), z.unknown()).optional(),
+  }).optional(),
   results: z.array(DevkitRunResultSchema),
   summary: z.object({
-    scheduled: z.number().optional(),
-    total: z.number(),
+    scheduled: z.number().int().nonnegative().optional(),
+    total: z.number().int().nonnegative().optional(),
     passed: z.number(),
     failed: z.number(),
     cached: z.number(),
@@ -51,7 +57,7 @@ export const DevkitRunOutputSchema = z.object({
       blockedByPackage: z.string(),
       blockedByTask: z.string(),
     })).optional(),
-  }),
+  }).refine((summary) => summary.scheduled !== undefined || summary.total !== undefined),
 });
 
 // DevkitCheckOutput

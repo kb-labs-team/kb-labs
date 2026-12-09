@@ -1904,6 +1904,17 @@
       "hint": "Check the configured source URL, then run `kb marketplace install {package} --scope {scope}`."
     },
     {
+      "code": "KB_MARKETPLACE_LOCK_INVALID",
+      "httpStatus": 422,
+      "area": "plugin",
+      "stage": "resolve",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Marketplace lock {path} is invalid: {reason}",
+      "hint": "Repair the file and run `kb marketplace sync --scope {scope}`."
+    },
+    {
       "code": "KB_MARKETPLACE_PROVENANCE_REQUIRED",
       "httpStatus": 409,
       "area": "plugin",

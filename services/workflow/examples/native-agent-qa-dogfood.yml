@@ -17,6 +17,10 @@ inputs:
     type: boolean
     description: Run the optional heuristic review after tests pass
     default: false
+  qa_packages:
+    type: string
+    description: Optional comma-separated package names to test
+    required: false
 
 phases:
   implement:
@@ -32,6 +36,8 @@ phases:
 jobs:
   dogfood:
     runsOn: local
+    target:
+      sourceRef: HEAD
     steps:
       - name: Implement task
         id: agent
@@ -53,6 +59,7 @@ jobs:
         uses: command:qa run
         with:
           tasks: test
+          packages: "${{ inputs.qa_packages }}"
           json: true
 
       - name: Review changes (optional)

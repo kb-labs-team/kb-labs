@@ -291,8 +291,6 @@ export class SandboxRunner implements Runner {
     const executionId = `exec_${context.stepId}_${Date.now()}_${randomUUID().slice(0, 8)}`
     const spanId = executionId
     const invocationId = executionId
-    const workspace = resolution.workspace ?? request.workspace
-
     const hostContext: HostContext = {
       host: 'workflow',
       workflowId: context.runId,
@@ -319,16 +317,20 @@ export class SandboxRunner implements Runner {
       executionId,
     })
 
+    const executionWorkspace = request.spec.uses?.startsWith('command:')
+      ? context.env['KB_WORKSPACE_ROOT'] ?? request.workspace
+      : request.workspace;
+
     return {
       executionId,
       descriptor,
       pluginRoot: resolution.pluginRoot,
       handlerRef: resolution.handler,
       input: resolution.input,
-      workspace: workspace
+      workspace: executionWorkspace
         ? {
             type: 'local',
-            cwd: workspace,
+            cwd: executionWorkspace,
           }
         : undefined,
       timeoutMs: request.spec.timeoutMs ?? this.defaultTimeout,

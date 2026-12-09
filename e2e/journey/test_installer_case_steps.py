@@ -4,14 +4,17 @@ import ast
 import base64
 import fnmatch
 import hashlib
+import io
 import subprocess
 import shlex
 import tempfile
+import tarfile
 import unittest
 import json
 import os
 import re
 import shutil
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -322,6 +325,159 @@ def journey_layout_path_violations(journey_root: Path, layout: dict, owner_modul
 
 
 class InstallerCaseStepsTest(unittest.TestCase):
+    def test_candidate_provenance_mutation_installs_from_its_index_tarball(self):
+        package = "@kb-labs/adapters-openai"
+        version = "2.120.1"
+        expected = "1" * 64
+        actual = "2" * 64
+        details = {
+            "field": "digest", "expected": expected, "actual": actual,
+            "package": package, "packagePath": f"node_modules/{package}",
+            "digestVersion": "kb-dist-digest/v1",
+        }
+        values = {"package": package, "field": "digest", "expected": expected,
+                  "actual": actual, "packagePath": details["packagePath"],
+                  "digestVersion": details["digestVersion"]}
+        error = {
+            "code": "KB_INSTALL_PROVENANCE_MISMATCH",
+            "message": installer_case_steps.catalogued_error_message(
+                "KB_INSTALL_PROVENANCE_MISMATCH").format_map(values),
+            "hint": installer_case_steps.catalogued_error_hint(
+                "KB_INSTALL_PROVENANCE_MISMATCH", **values) + " Retry: 'kb-create' 'install'.",
+            "details": details,
+        }
+        captured = {}
+
+        def run_command(argv, **kwargs):
+            captured["argv"] = argv
+            captured["env"] = kwargs["env"]
+            return subprocess.CompletedProcess(argv, 1, json.dumps({"ok": False, "error": error}), "")
+
+        with tempfile.TemporaryDirectory(prefix="journey-provenance-mutation-install-") as temporary:
+            root = Path(temporary)
+            installed_root = root / "installed"
+            receipt = installed_root / ".kb/v2/receipt.json"
+            receipt.parent.mkdir(parents=True)
+            receipt.write_text("{}", encoding="utf-8")
+            changed_tarball = root / "changed.tgz"
+            changed_tarball.write_bytes(b"mutated candidate")
+            with patch("installer_case_steps.shutil.which", return_value="kb-create-release-index"), \
+                 patch("installer_case_steps._candidate_origin", return_value=nullcontext("http://origin.test")), \
+                 patch("installer_case_steps._build_candidate_provenance_mutation",
+                       return_value=(root / "mutated-index.json", package, version, expected, changed_tarball)), \
+                 patch("installer_case_steps.evidence_run_command",
+                       return_value=subprocess.CompletedProcess(["publish.sh"], 1, "", "")), \
+                 patch("installer_case_steps.assert_immutable_publish_conflict"):
+                installer_case_steps.run_candidate_provenance_mismatch_step(
+                    launcher="fake-kb-create", candidate_index=root / "candidate-index.json",
+                    installed_root=installed_root, registry="http://verdaccio.test",
+                    run_command=run_command)
+
+        self.assertNotIn("--registry", captured["argv"])
+        self.assertNotIn("npm_config_registry", captured["env"])
+        self.assertNotIn("NPM_CONFIG_REGISTRY", captured["env"])
+
+    def test_candidate_provenance_refusal_accepts_tarball_integrity_mismatch(self):
+        package = "@kb-labs/adapters-openai"
+        expected = "sha512-original"
+        actual = "sha512-mutated"
+        details = {
+            "field": "integrity", "expected": expected, "actual": actual,
+            "package": package, "packagePath": f"node_modules/{package}",
+            "digestVersion": "kb-dist-digest/v1",
+        }
+        values = {"package": package, "field": "integrity", "expected": expected,
+                  "actual": actual, "packagePath": details["packagePath"],
+                  "digestVersion": details["digestVersion"]}
+        error = {
+            "code": "KB_INSTALL_PROVENANCE_MISMATCH",
+            "message": installer_case_steps.catalogued_error_message(
+                "KB_INSTALL_PROVENANCE_MISMATCH").format_map(values),
+            "hint": installer_case_steps.catalogued_error_hint(
+                "KB_INSTALL_PROVENANCE_MISMATCH", **values) + " Retry: 'kb-create' 'install'.",
+            "details": details,
+        }
+        with tempfile.TemporaryDirectory(prefix="journey-provenance-integrity-refusal-") as temporary:
+            installer_case_steps.assert_provenance_mismatch_refusal(
+                subprocess.CompletedProcess(["fake-kb-create", "install"], 1,
+                                            json.dumps({"ok": False, "error": error}), ""),
+                install_root=Path(temporary), package=package, expected_dist="1" * 64)
+
+    def test_candidate_release_manifests_recreate_the_sealed_catalog_projection(self):
+        index = {
+            "platforms": [{
+                "id": "platform", "package": "@kb-labs/core-runtime", "version": "2.120.1",
+                "tarball": "platform.tgz", "sha256": "platform-sha",
+                "config": [{"id": "platform.adapters", "path": "/platform/adapters",
+                            "default": '{"storage":"@kb-labs/adapters-fs"}'}],
+                "members": [{"id": "host-app", "package": "@kb-labs/host-app", "version": "2.120.1",
+                             "tarball": "host.tgz", "sha256": "host-sha", "config": []}],
+            }],
+            "sdks": [{"id": "sdk", "package": "@kb-labs/sdk", "version": "2.120.1",
+                      "tarball": "sdk.tgz", "sha256": "sdk-sha", "config": []}],
+            "plugins": [], "adapters": [],
+        }
+        with tempfile.TemporaryDirectory(prefix="journey-release-manifests-") as temporary:
+            root = Path(temporary)
+            installer_case_steps._stage_candidate_release_manifests(index, root)
+            platform_manifest = json.loads((root / "node_modules/@kb-labs/core-runtime/kb-create.manifest.json").read_text())
+            host_manifest = json.loads((root / "node_modules/@kb-labs/host-app/kb-create.manifest.json").read_text())
+            self.assertEqual(platform_manifest["schema"], "kb.create.artifact-manifest/v2")
+            self.assertEqual(platform_manifest["id"], "platform")
+            self.assertEqual(platform_manifest["package"], "@kb-labs/core-runtime")
+            self.assertEqual(platform_manifest["requirements"][0]["default"], {"storage": "@kb-labs/adapters-fs"})
+            self.assertEqual(host_manifest["version"], "2.120.1")
+            self.assertEqual(host_manifest["requirements"], [])
+
+        with tempfile.TemporaryDirectory(prefix="journey-release-manifests-unsafe-") as temporary:
+            with self.assertRaisesRegex(RuntimeError, "unsafe package name"):
+                installer_case_steps._stage_candidate_release_manifests({"plugins": [{
+                    "id": "bad", "package": "../bad", "version": "1", "tarball": "x", "sha256": "y",
+                }]}, Path(temporary))
+
+    def test_workspace_package_can_complete_provenance_without_an_index_record(self):
+        package = "@kb-labs/cli-commands"
+        version = "2.120.1"
+        with tempfile.TemporaryDirectory(prefix="journey-provenance-package-") as temporary:
+            workspace = Path(temporary)
+            packages = workspace / "e2e" / "packages"
+            packages.mkdir(parents=True)
+            tarball = packages / "kb-labs-cli-commands-2.120.1.tgz"
+            manifest = json.dumps({"name": package, "version": version}).encode()
+            with tarfile.open(tarball, "w:gz") as archive:
+                member = tarfile.TarInfo("package/package.json")
+                member.size = len(manifest)
+                archive.addfile(member, io.BytesIO(manifest))
+            integrity = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode()
+
+            source_tarballs = {}
+            with patch.dict(os.environ, {"KB_JOURNEY_WORKSPACE_ROOT": str(workspace)}):
+                resolved = installer_case_steps._candidate_provenance_source_tarball(
+                    {"package": package, "version": version, "integrity": integrity}, source_tarballs)
+            self.assertEqual(resolved, tarball)
+            self.assertEqual(source_tarballs[(package, version)], tarball)
+            with patch.dict(os.environ, {"KB_JOURNEY_WORKSPACE_ROOT": str(workspace)}):
+                self.assertEqual(installer_case_steps._candidate_provenance_source_tarball(
+                    {"package": package, "version": version, "integrity": integrity}, source_tarballs), tarball)
+            with self.assertRaisesRegex(RuntimeError, "integrity disagrees"):
+                installer_case_steps._workspace_provenance_tarball(
+                    packages, package, version, "sha512-wrong")
+
+            wrong_identity = json.dumps({"name": "@kb-labs/other-package", "version": version}).encode()
+            with tarfile.open(tarball, "w:gz") as archive:
+                member = tarfile.TarInfo("package/package.json")
+                member.size = len(wrong_identity)
+                archive.addfile(member, io.BytesIO(wrong_identity))
+            wrong_integrity = "sha512-" + base64.b64encode(
+                hashlib.sha512(tarball.read_bytes()).digest()).decode()
+            with self.assertRaisesRegex(RuntimeError, "identity disagrees"):
+                installer_case_steps._workspace_provenance_tarball(
+                    packages, package, version, wrong_integrity)
+
+            with self.assertRaisesRegex(RuntimeError, "no indexed record or workspace package"):
+                installer_case_steps._workspace_provenance_tarball(
+                    packages, package, "9.9.9", "sha512-missing")
+
     def test_secondary_install_request_preserves_config_and_changes_only_root_inputs(self):
         with tempfile.TemporaryDirectory(prefix="journey-secondary-request-") as temp:
             root = Path(temp)

@@ -14,6 +14,17 @@ export interface DevkitAdapterOptions {
   timeoutMs?: number;
 }
 
+export class NoDevkitTasksSelectedError extends Error {
+  readonly code = 'KB_RUNTIME_INPUT_INVALID';
+
+  constructor(tasks: string[], packages: string[]) {
+    const scope = packages.length > 0 ? `packages ${packages.join(', ')}` : 'the selected workspace scope';
+    const selected = tasks.includes('test') ? 'test task results' : 'DevKit task results';
+    super(`No ${selected} were selected for ${scope} and tasks ${tasks.join(', ')}.`);
+    this.name = 'NoDevkitTasksSelectedError';
+  }
+}
+
 export class DevkitAdapter {
   private readonly bin: string;
   private readonly cwd: string;
@@ -27,9 +38,15 @@ export class DevkitAdapter {
     this.timeout = opts.timeoutMs ?? 600_000;
   }
 
-  async run(tasks: string[]): Promise<DevkitRunOutput> {
+  async run(tasks: string[], packages?: string): Promise<DevkitRunOutput> {
     if (tasks.length === 0) {throw new Error('DevkitAdapter.run: tasks must not be empty');}
-    const response = await this.execute(['run', ...tasks]);
+    const packageSelector = packages?.trim();
+    const packageNames = packageSelector ? packageSelector.split(',').map((name) => name.trim()) : [];
+    if (packageSelector && packageNames.some((name) => !name)) {
+      throw new Error('DevkitAdapter.run: packages must include at least one name per selector entry');
+    }
+    const packageArgs = packageNames.length > 0 ? ['--packages', packageNames.join(',')] : [];
+    const response = await this.execute(['run', ...tasks, ...packageArgs]);
     const envelope = unwrapCliResponse(response.stdout, response.code, response.stderr, 'run');
     const data = envelope.data;
     if (!isRecord(data) || (data.results !== null && !Array.isArray(data.results)) || !isRecord(data.summary) || typeof data.elapsed !== 'string') {
@@ -58,11 +75,12 @@ export class DevkitAdapter {
     });
 
     const summary = data.summary;
-    const scheduled = numberOrZero(summary.scheduled);
+    const scheduled = numberOrZero(summary.scheduled ?? summary.total);
     const raw: DevkitRunOutput = {
       elapsed: data.elapsed,
       ok: envelope.ok,
       results,
+      error: envelope.error,
       summary: {
         scheduled,
         total: scheduled,
@@ -76,9 +94,14 @@ export class DevkitAdapter {
       },
     };
 
-    if (envelope.ok && tasks.includes('test') && !results.some((item) => item.Task === 'test')) {
-      throw new PluginError('kb-devkit run produced no test task results.', 'KB_RUNTIME_COMMAND_FAILED', undefined,
-        'Check the test task and package categories in devkit.yaml, then rerun `kb qa run`.');
+    if (envelope.ok) {
+      if (scheduled === undefined || scheduled <= 0) {
+        throw new NoDevkitTasksSelectedError(tasks, packageNames);
+      }
+      const hasSelectedEvidence = tasks.every((task) => packageNames.length === 0
+        ? results.some((item) => item.Task === task)
+        : packageNames.every((packageName) => results.some((item) => item.Task === task && item.Package === packageName)));
+      if (!hasSelectedEvidence) {throw new NoDevkitTasksSelectedError(tasks, packageNames);}
     }
     return raw;
   }
@@ -121,7 +144,7 @@ export class DevkitAdapter {
     if (!isRecord(data)) {
       throw new Error(`kb-devkit ${args[0]} returned an invalid JSON payload.`);
     }
-    return { ...data, ok: envelope.ok } as T;
+    return { ...data, ok: envelope.ok, ...(envelope.error ? { error: envelope.error } : {}) } as T;
   }
 
   private async execute(args: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
@@ -141,7 +164,7 @@ export class DevkitAdapter {
   }
 }
 
-function unwrapCliResponse(stdout: string, code: number, stderr: string, command: string): { ok: boolean; data: unknown } {
+function unwrapCliResponse(stdout: string, code: number, stderr: string, command: string): { ok: boolean; data: unknown; error?: DevkitRunOutput['error'] } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout) as unknown;
@@ -160,12 +183,20 @@ function unwrapCliResponse(stdout: string, code: number, stderr: string, command
     const error = isRecord(parsed.error) ? parsed.error : undefined;
     const message = typeof error?.message === 'string' ? error.message : `kb-devkit ${command} failed (exit ${code}).`;
     const hint = typeof error?.hint === 'string' ? error.hint : undefined;
-    throw new PluginError(message, 'KB_RUNTIME_COMMAND_FAILED', undefined, hint);
+    const errorCode = typeof error?.code === 'string' ? error.code : 'KB_RUNTIME_COMMAND_FAILED';
+    throw Object.assign(new PluginError(message, 'KB_RUNTIME_COMMAND_FAILED', undefined, hint), {
+      code: errorCode,
+      ...(error && isRecord(error.details) ? { details: error.details } : {}),
+    });
   }
   if (!('data' in parsed)) {
     throw new Error(`kb-devkit ${command} response is missing data.`);
   }
-  return { ok: parsed.ok, data: parsed.data };
+  return {
+    ok: parsed.ok,
+    data: parsed.data,
+    ...(isRecord(parsed.error) ? { error: parsed.error as DevkitRunOutput['error'] } : {}),
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

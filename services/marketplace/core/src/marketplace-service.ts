@@ -137,21 +137,27 @@ function verifyResolvedArtifact(
   return { signatureStatus: 'verified' };
 }
 
-async function readLockOrThrow(root: string, scope: MarketplaceScope, readScope: MarketplaceScope = scope): Promise<MarketplaceLock | null> {
-  const diag = new DiagnosticCollector();
-  const lock = await readMarketplaceLock(root, diag, readScope);
-  const error = diag.getEvents().find(event => event.severity === 'error');
-  if (error) {
-    if (error.code === 'MARKETPLACE_PROVENANCE_REQUIRED' && error.context?.pluginId) {
-      throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_PROVENANCE_REQUIRED', {
-        details: { package: error.context.pluginId, scope },
-      }));
-    }
-    throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_LOCK_INVALID', {
-      details: { path: error.context?.filePath ?? path.join(root, '.kb/marketplace.lock'), reason: error.message, scope },
+async function readLockOrThrow(
+  root: string,
+  scope: MarketplaceScope,
+  readScope: MarketplaceScope = scope,
+): Promise<MarketplaceLock | null> {
+  const diagnostics = new DiagnosticCollector();
+  const lock = await readMarketplaceLock(root, diagnostics, readScope);
+  const error = diagnostics.getEvents().find(event => event.severity === 'error');
+  if (!error) {return lock;}
+  if (error.code === 'MARKETPLACE_PROVENANCE_REQUIRED' && error.context?.pluginId) {
+    throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_PROVENANCE_REQUIRED', {
+      details: { package: error.context.pluginId, scope },
     }));
   }
-  return lock;
+  throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_LOCK_INVALID', {
+    details: {
+      path: error.context?.filePath ?? path.join(root, '.kb/marketplace.lock'),
+      reason: error.message,
+      scope,
+    },
+  }));
 }
 
 function pluginNotInstalled(id: string, scope: MarketplaceScope): ErrorEnvelopeError {

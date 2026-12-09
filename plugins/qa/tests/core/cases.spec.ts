@@ -29,6 +29,20 @@ function run(mode: QACaseRunResult['mode'], claimId: string, status: 'PASS' | 'F
 }
 
 describe('QA case catalog diagnostics', () => {
+  // case: S-333.3
+  it('rejects duplicate case IDs with a diagnostic on the colliding file', () => {
+    const directory = fixture();
+    writeFileSync(join(directory, 'S-010.md'), caseDocument('S-010'));
+    writeFileSync(join(directory, 'S-011.md'), caseDocument('S-010'));
+
+    const result = parseQACatalog(directory);
+
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({ file: expect.stringContaining('S-011.md'), line: 1, message: 'duplicate case id S-010' }),
+    ]);
+    expect(result.cases.map(testCase => testCase.id)).toEqual(['S-010']);
+  });
+
   it('reports file and line for missing fields, duplicate and mismatched steps, invalid enums, and unknown supersedes', () => {
     const directory = fixture();
     const invalid = caseDocument().replace('persona: solo-developer\n', '')
@@ -116,6 +130,19 @@ describe('QA case catalog diagnostics', () => {
 });
 
 describe('QA case claim scanning', () => {
+  // case: S-331.1
+  it('ignores isolated Git worktrees instead of treating them as project sources', () => {
+    const directory = fixture();
+    const isolatedSource = join(directory, '.worktrees', 'wt-task', 'src');
+    mkdirSync(isolatedSource, { recursive: true });
+    writeFileSync(join(isolatedSource, 'unrelated.ts'), '// case: S-999.1\nexport const helper = true;\n');
+
+    const scanned = scanQACaseClaims(directory, []);
+
+    expect(scanned.claims).toEqual([]);
+    expect(scanned.diagnostics).toEqual([]);
+  });
+
   // case: S-328.1, S-328.2, S-328.3, S-328.4
   it('scans JavaScript Playwright tags and grouped comma-separated unit claims', () => {
     const directory = fixture();

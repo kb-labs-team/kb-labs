@@ -25,7 +25,7 @@ async function makeRepository(): Promise<string> {
 
 async function collect(stream: NodeJS.ReadableStream): Promise<Buffer> {
   const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  for await (const chunk of stream) {chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));}
   return Buffer.concat(chunks);
 }
 
@@ -36,6 +36,24 @@ afterEach(async () => {
 const ownerRunId = 'test-owner-run';
 
 describe('WorktreeWorkspaceAdapter.exportPatch', () => {
+  // case: S-329.5
+  it('fails closed when a reused workspace no longer matches the requested source ref', async () => {
+    const projectRoot = await makeRepository();
+    const workspaceId = 'wt_source_ref_mismatch';
+    const adapter = new WorktreeWorkspaceAdapter({ toolDistPaths: [], initSubmodules: false, installDeps: false });
+    const initial = await adapter.materialize({ workspaceId, sourceRef: 'HEAD', projectRoot, metadata: { runId: ownerRunId } });
+    const originalBase = execFileSync('git', ['-C', initial.rootPath!, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+
+    await writeFile(path.join(projectRoot, 'tracked.txt'), 'advance source HEAD\n');
+    execFileSync('git', ['-C', projectRoot, 'add', 'tracked.txt']);
+    execFileSync('git', ['-C', projectRoot, 'commit', '-qm', 'advance source ref']);
+    const requestedBase = execFileSync('git', ['-C', projectRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    expect(requestedBase).not.toBe(originalBase);
+
+    await expect(adapter.materialize({ workspaceId, sourceRef: 'HEAD', projectRoot, metadata: { runId: ownerRunId } }))
+      .rejects.toMatchObject({ code: 'KB_WORKSPACE_PATCH_BASE_MISMATCH' });
+  }, 15_000);
+
   it('returns an empty patch when the worktree has no changes', async () => {
     const projectRoot = await makeRepository();
     const adapter = new WorktreeWorkspaceAdapter({ toolDistPaths: [], initSubmodules: false, installDeps: false });

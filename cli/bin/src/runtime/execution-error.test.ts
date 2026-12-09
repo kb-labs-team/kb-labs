@@ -106,7 +106,7 @@ describe('handleExecutionError', () => {
     try { await initPlatform({}, root, undefined, root); } catch (error) { failure = error; }
     finally { await rm(root, { recursive: true, force: true }); }
     expect(failure).toBeInstanceOf(AdapterUnavailableError);
-    if (!(failure instanceof AdapterUnavailableError)) throw new Error('Expected an adapter failure');
+    if (!(failure instanceof AdapterUnavailableError)) { throw new Error('Expected an adapter failure'); }
     const json = vi.fn();
     const presenter = { isJSON: true, json, error: vi.fn() } as unknown as Presenter;
     expect(handleExecutionError(failure, presenter)).toBe(1);

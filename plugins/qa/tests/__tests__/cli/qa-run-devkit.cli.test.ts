@@ -95,7 +95,7 @@ describe('qa run DevKit CLI contract', () => {
     expect(result).toMatchObject({
       ok: false,
       error: {
-        code: 'KB_RUNTIME_COMMAND_FAILED',
+        code: 'KB_DEVKIT_TASK_FAILED',
         diagnostics: [expect.objectContaining({
           code: 'KB_QA_TASK_FAILED',
           path: '@kb/core',
@@ -113,11 +113,13 @@ describe('qa run DevKit CLI contract', () => {
       data: { elapsed: '0s', results: null, summary: { scheduled: 0, passed: 0, failed: 0, cached: 0, blocked: 0, notAffected: 0, skippedManual: 0, blockedTasks: [] } },
     }, 0);
 
-    await expect(result).rejects.toMatchObject({
-      name: 'PluginError',
-      code: 'KB_RUNTIME_COMMAND_FAILED',
-      message: expect.stringMatching(/no test task results/i),
-      hint: expect.stringContaining('devkit.yaml'),
+    await expect(result).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_RUNTIME_INPUT_INVALID',
+        message: expect.stringMatching(/no test task results/i),
+        hint: expect.stringContaining('package with a matching DevKit task'),
+      },
     });
   });
 });
