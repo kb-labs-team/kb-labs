@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"fmt"
+
 	clikitcommand "github.com/kb-labs/clikit/command"
+	"github.com/kb-labs/clikit/diag"
 
 	devsync "github.com/kb-labs/devkit/internal/sync"
 	"github.com/spf13/cobra"
@@ -17,12 +19,13 @@ var (
 
 var syncCmd = &cobra.Command{
 	Use:   "sync",
-	Short: "Sync configs and assets from declared sources to submodules",
-	Long: `Applies sync targets defined in devkit.yaml to every submodule.
+	Short: "Sync configs and assets from declared sources",
+	Long: `Applies sync targets defined in devkit.yaml.
 
 Sources:
-  npm   — reads from node_modules/<package>/
-  local — reads from a local directory
+	npm            — copies from node_modules/<package>/ to submodules
+	local          — copies from a local directory to submodules
+	agent-guidance — generates Claude Code entry points in the workspace
 
 Use --check to report drift without writing.
 Use --dry-run to preview changes without writing.`,
@@ -48,28 +51,35 @@ Use --dry-run to preview changes without writing.`,
 		if err != nil {
 			return fmt.Errorf("sync failed: %w", err)
 		}
+		hasDrift := syncCheck && len(result.Drifted) > 0
+		driftFailure := func(data any) error {
+			return diag.New("KB_RUNTIME_COMMAND_FAILED", "Synchronized files differ from their sources.",
+				diag.WithHint("Rerun the same sync command without --check to apply the changes."),
+				diag.WithData(data))
+		}
 
 		if jsonMode {
-			ok := len(result.Drifted) == 0 || !syncCheck
 			summary, groups := summarizeSync(result)
-			if !ok {
-				return commandFailure("kb-devkit sync")
-			}
-			return JSONOut(map[string]any{
+			data := map[string]any{
 				"summary": summary,
 				"groups":  groups,
 				"details": result.Entries,
 				"created": result.Created,
 				"updated": result.Updated,
+				"removed": result.Removed,
 				"skipped": result.Skipped,
 				"drifted": result.Drifted,
-			})
+			}
+			if hasDrift {
+				return driftFailure(data)
+			}
+			return JSONOut(data)
 		}
 
 		o := newOutput()
 
 		if syncCheck {
-			if len(result.Drifted) == 0 {
+			if !hasDrift {
 				o.OK("No drift detected — all files match source")
 			} else {
 				o.Warn(fmt.Sprintf("%d file(s) drifted from source", len(result.Drifted)))
@@ -82,6 +92,7 @@ Use --dry-run to preview changes without writing.`,
 						clikitcommand.Printf("    %s %s\n", o.dim.Render("•"), f)
 					}
 				}
+				return driftFailure(nil)
 			}
 			return nil
 		}
@@ -100,6 +111,11 @@ Use --dry-run to preview changes without writing.`,
 				clikitcommand.Printf("  %s %s\n", o.info.Render("~"), f)
 			}
 		}
+		for _, f := range result.Removed {
+			if syncVerbose || cfg.Reporting.Verbose {
+				clikitcommand.Printf("  %s %s\n", o.warning.Render("-"), f)
+			}
+		}
 		for _, f := range result.Skipped {
 			if syncVerbose || cfg.Reporting.Verbose {
 				clikitcommand.Printf("  %s %s\n", o.dim.Render("-"), f)
@@ -107,8 +123,8 @@ Use --dry-run to preview changes without writing.`,
 		}
 
 		if !syncDryRun {
-			o.OK(fmt.Sprintf("Sync complete: %d created, %d updated, %d skipped",
-				len(result.Created), len(result.Updated), len(result.Skipped)))
+			o.OK(fmt.Sprintf("Sync complete: %d created, %d updated, %d removed, %d skipped",
+				len(result.Created), len(result.Updated), len(result.Removed), len(result.Skipped)))
 		}
 
 		return nil
@@ -127,6 +143,7 @@ func summarizeSync(result devsync.SyncResult) (map[string]int, []map[string]any)
 	summary := map[string]int{
 		"created": len(result.Created),
 		"updated": len(result.Updated),
+		"removed": len(result.Removed),
 		"skipped": len(result.Skipped),
 		"drifted": len(result.Drifted),
 	}

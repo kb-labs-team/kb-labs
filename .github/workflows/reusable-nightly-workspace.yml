@@ -86,6 +86,8 @@ jobs:
           status=0
           ./tools/kb-devkit/kb-devkit check --json > "$report" || status=$?
           node scripts/ci/devkit-baseline.mjs "$report" "$SOURCE_SHA" "$status" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check shared agent guidance drift
+        run: ./tools/kb-devkit/kb-devkit sync --source agent-guidance --check --verbose
       - name: Run TypeScript coverage
         run: pnpm coverage
       - name: Upload coverage summary

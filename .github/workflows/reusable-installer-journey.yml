@@ -79,6 +79,7 @@ jobs:
           name: installer-journey-candidate
           path: |
             e2e/packages/*.tgz
+            tools/kb-devkit/kb-devkit
             .journey/release/**
             .journey/runner-inputs/**
           if-no-files-found: error
@@ -102,6 +103,8 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: installer-journey-candidate
+      - name: Make kb-devkit executable for the workspace journey
+        run: chmod +x tools/kb-devkit/kb-devkit
       - name: Run journey in a fresh container
         env:
           KB_JOURNEY_SERVICE_PROFILE: ${{ startsWith(matrix.case, 'service-') && 'nightly' || '' }}

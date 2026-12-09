@@ -32,6 +32,9 @@ RUNNERS = {
                                     "secured", claim_family="journey"),
     "agent-input:commit": Runner("agent-input:commit", "agent", "commit", "input", "local"),
     "agent-relative:commit": Runner("agent-relative:commit", "agent", "commit", "relative-path", "local"),
+    "devkit:agent-guidance": Runner(
+        "devkit:agent-guidance", "agent", "explore", "default", "local",
+        journey_sources=("e2e/journey/agent_guidance_steps.py",), claim_family="journey"),
     "human:default": Runner("human:default", "human", "explore", "human-default", "local"),
     "human:nondefault": Runner("human:nondefault", "human", "commit", "human-nondefault", "local"),
     "negative:wrong-node": Runner("negative:wrong-node", "agent", "explore", "wrong-node", "local"),
@@ -54,6 +57,8 @@ RUNNER_GROUPS = {
 }
 
 def runners_for_source(source: str, mode: str) -> set[str]:
+    if source == "e2e/journey/agent_guidance_steps.py":
+        return {"devkit:agent-guidance"} if mode == "local" else set()
     if source in {
         "e2e/journey/service_runner.py",
         "e2e/journey/steps/auth.py",

@@ -196,6 +196,23 @@ kb-devkit sync --dry-run  # preview changes
 kb-devkit sync            # apply
 ```
 
+The `agent-guidance` source generates Claude Code entry points at the workspace
+root. Its manifest selects canonical skills under `.agents/skills/` and
+directories whose local `AGENTS.md` should also be imported. In `devkit.yaml`,
+set the source's `path` to the workspace-relative manifest and its target's
+`to` to `.`.
+
+```bash
+kb-devkit sync --source agent-guidance --dry-run --verbose
+kb-devkit sync --source agent-guidance
+kb-devkit sync --source agent-guidance --check --verbose
+```
+
+The check exits with status 1 when generated files are missing, changed, or
+retired. Applying the sync updates owned generated files and removes retired
+generated skill wrappers. Remove a generated scoped `CLAUDE.md` in the same
+change that removes its directory from the manifest.
+
 ### `watch` — file watcher
 
 ```bash
