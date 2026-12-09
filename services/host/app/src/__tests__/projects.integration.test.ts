@@ -74,6 +74,7 @@ function csrfCookie(response: Response): string {
 }
 
 function runtimeModulePort(outputTail: string, moduleId: string): number | undefined {
+  let latestPort: number | undefined;
   for (const line of outputTail.split(/\r?\n/u)) {
     try {
       const metadataStart = line.indexOf("{");
@@ -82,14 +83,14 @@ function runtimeModulePort(outputTail: string, moduleId: string): number | undef
       }
       const record = JSON.parse(line.slice(metadataStart)) as { event?: unknown; moduleId?: unknown; port?: unknown };
       if (record.event === "service.starting" && record.moduleId === moduleId
-          && typeof record.port === "number" && Number.isInteger(record.port)) {
-        return record.port;
+          && typeof record.port === "number" && Number.isInteger(record.port) && record.port > 0) {
+        latestPort = record.port;
       }
     } catch {
       // Runtime output also includes non-JSON adapter messages.
     }
   }
-  return undefined;
+  return latestPort;
 }
 
 async function labelFetch<T extends Response>(label: string, request: Promise<T>): Promise<T> {
