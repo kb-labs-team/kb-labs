@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import tempfile
 from pathlib import Path
 
 from service_steps import Journey
+from invocations import run_command
 
 
 def run_agent_guidance_steps(journey: Journey, cli: str | Path) -> None:
@@ -51,20 +51,14 @@ Use the repository docs workflow.
         )
 
         def run(*args: str, success: bool = True) -> str:
-            result = subprocess.run(
-                [str(cli), "sync", "--source", "agent-guidance", *args],
-                cwd=root,
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                check=False,
-            )
+            result = run_command([str(cli), "sync", "--source", "agent-guidance", *args], cwd=root)
+            output = (result.stdout or "") + (result.stderr or "")
             if success != (result.returncode == 0):
                 expected = "succeed" if success else "fail"
                 raise RuntimeError(
-                    f"kb-devkit was expected to {expected} (exit {result.returncode}):\n{result.stdout}"
+                    f"kb-devkit was expected to {expected} (exit {result.returncode}):\n{output}"
                 )
-            return result.stdout
+            return output
 
         def preview_and_repeat() -> str | None:
             preview = run("--dry-run", "--verbose")

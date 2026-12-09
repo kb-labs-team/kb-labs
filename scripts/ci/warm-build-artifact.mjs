@@ -7,6 +7,20 @@ import { pathToFileURL } from 'node:url';
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const validSha = value => /^[0-9a-f]{40}$/.test(value);
 const fileSha = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+const TOOLCHAIN_FIELDS = ['node', 'go', 'pnpm', 'os', 'arch', 'imageOS', 'imageVersion'];
+
+export class WarmBuildImageVersionMismatch extends Error {
+  constructor() {
+    super('warm build ImageVersion differs from the current runner');
+    this.name = 'WarmBuildImageVersionMismatch';
+    this.code = 'WARM_BUILD_IMAGE_VERSION_MISMATCH';
+  }
+}
+
+function identityKey({ schema, base, tree, closure, buildPackages, toolchain }) {
+  const identity = { schema, base, tree, closure, buildPackages, toolchain };
+  return `pr-warm-build-v1-${sha256(JSON.stringify(identity))}`;
+}
 
 export function createWarmBuildIdentity({ base, tree, node, go, pnpm, os, arch, imageOS, imageVersion, paths, buildPackages }) {
   if (!validSha(base)) throw new Error('warm build requires an immutable 40-character base SHA');
@@ -20,21 +34,48 @@ export function createWarmBuildIdentity({ base, tree, node, go, pnpm, os, arch, 
   if (!Array.isArray(buildPackages) || buildPackages.length === 0 || buildPackages.some(p => typeof p !== 'string' || !p) || new Set(buildPackages).size !== buildPackages.length) throw new Error('warm build requires a complete affected build package selection');
   const closure = sha256(JSON.stringify({ paths: normalized, buildPackages: [...buildPackages].sort() }));
   const identity = { schema: 1, base, tree, closure, buildPackages: [...buildPackages].sort(), toolchain };
-  return { ...identity, key: `pr-warm-build-v1-${sha256(JSON.stringify(identity))}` };
+  return { ...identity, key: identityKey(identity) };
 }
 
 export function verifyWarmBuildManifest(manifest, expected) {
-  if (!manifest || manifest.schema !== 1 || !expected || manifest.key !== expected.key) throw new Error('warm build identity mismatch');
+  if (!manifest || manifest.schema !== 1 || !expected) throw new Error('warm build identity mismatch');
   for (const field of ['base', 'tree', 'closure']) if (manifest[field] !== expected[field]) throw new Error(`warm build ${field} mismatch`);
-  if (JSON.stringify(manifest.toolchain) !== JSON.stringify(expected.toolchain)) throw new Error('warm build toolchain mismatch');
+  if (!Array.isArray(manifest.buildPackages) || JSON.stringify(manifest.buildPackages) !== JSON.stringify(expected.buildPackages)) {
+    throw new Error('warm build package selection mismatch');
+  }
+  if (!manifest.toolchain || Object.keys(manifest.toolchain).sort().join(',') !== [...TOOLCHAIN_FIELDS].sort().join(',')
+      || TOOLCHAIN_FIELDS.some(field => typeof manifest.toolchain[field] !== 'string' || !manifest.toolchain[field])) {
+    throw new Error('warm build toolchain identity is incomplete');
+  }
+  if (manifest.key !== identityKey({
+    schema: manifest.schema,
+    base: manifest.base,
+    tree: manifest.tree,
+    closure: manifest.closure,
+    buildPackages: manifest.buildPackages,
+    toolchain: Object.fromEntries(TOOLCHAIN_FIELDS.map(field => [field, manifest.toolchain[field]])),
+  })) throw new Error('warm build manifest key does not match its identity');
   if (!validSha(manifest.producerSha) || !/^[a-f0-9]{64}$/.test(manifest.distSha256 ?? '') || !/^[a-f0-9]{64}$/.test(manifest.casSha256 ?? '') || !Array.isArray(manifest.buildClosure)) throw new Error('warm build artifact is incomplete');
-  if (!Array.isArray(manifest.buildClosure) || manifest.buildClosure.length === 0 || manifest.buildClosure.some(x => typeof x !== 'string') || JSON.stringify(manifest.buildClosure) !== JSON.stringify(expected.buildPackages)) throw new Error('warm build closure is invalid or does not match affected selection');
+  if (manifest.buildClosure.length === 0 || manifest.buildClosure.some(x => typeof x !== 'string') || JSON.stringify(manifest.buildClosure) !== JSON.stringify(expected.buildPackages)) throw new Error('warm build closure is invalid or does not match affected selection');
+  const toolchainMismatches = TOOLCHAIN_FIELDS.filter(field => manifest.toolchain[field] !== expected.toolchain?.[field]);
+  if (toolchainMismatches.length === 1 && toolchainMismatches[0] === 'imageVersion') {
+    throw new WarmBuildImageVersionMismatch();
+  }
+  if (toolchainMismatches.length > 0) throw new Error('warm build toolchain mismatch');
+  if (manifest.key !== expected.key) throw new Error('warm build identity mismatch');
   return true;
 }
 
 export function verifyWarmBuildFiles(manifest, expected, { distPath, casPath }) {
-  verifyWarmBuildManifest(manifest, expected);
+  let imageVersionMismatch;
+  try {
+    verifyWarmBuildManifest(manifest, expected);
+  } catch (error) {
+    if (!(error instanceof WarmBuildImageVersionMismatch)) throw error;
+    imageVersionMismatch = error;
+  }
   if (fileSha(distPath) !== manifest.distSha256 || fileSha(casPath) !== manifest.casSha256) throw new Error('warm build archive digest mismatch');
+  if (imageVersionMismatch) throw imageVersionMismatch;
   return true;
 }
 
