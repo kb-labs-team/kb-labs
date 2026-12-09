@@ -1,0 +1,14 @@
+{
+  "claude": {
+    "agent-guidance": {},
+    "docs-authoring": {
+      "paths": ["**/*.md", "**/*.mdx"]
+    },
+    "docs-source-sync": {},
+    "intent-flow": {
+      "paths": ["docs/qa/scenarios/**", "docs/product/**"]
+    },
+    "kb-labs-ci": {}
+  },
+  "claudeInstructionDirs": ["infra/devkit"]
+}

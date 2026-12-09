@@ -334,6 +334,8 @@ jobs:
       - name: Run repository checks through kb-devkit
         if: github.ref != 'refs/heads/master' && inputs.run-full != true
         run: ./tools/kb-devkit/kb-devkit check
+      - name: Check shared agent guidance drift
+        run: ./tools/kb-devkit/kb-devkit sync --source agent-guidance --check --verbose
 
   # ── 5. Coverage — run tests with instrumentation + check thresholds ─────────
   coverage:

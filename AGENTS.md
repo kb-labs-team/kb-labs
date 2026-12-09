@@ -20,13 +20,36 @@
 - Build in dependency order: `kb-devkit run build` (or `pnpm build`). For incremental verification use `kb-devkit run build --affected`. Never use `pnpm -r run build`.
 - Start local services through `kb-dev`; do not invoke service entry points with `node`. The repository hook requires `--config <path>` and `--net-offset <N>` for `start`, `restart`, and `ensure`. Runtime config under `.kb/` is machine-local and may be absent in a fresh checkout.
 - A bug fix needs a focused regression test when a practical test boundary exists. Do not add a test merely to satisfy a rule when the change is configuration or documentation only.
+- When choosing, diagnosing, or changing GitHub CI checks, follow [kb-labs-ci](.agents/skills/kb-labs-ci/SKILL.md).
+- Use the workspace CLI with `pnpm -s kb <command>`. The `kb` on PATH may target the installed platform. For JSON or pipelines, use `node ./cli/bin/dist/bin.js <command> --json` when built.
+- Development configuration lives in `.kb/kb.config.json`. Keep its selected runtime mode unless the task calls for changing it; the `kb-dev` hook requires `--config <path>` and `--net-offset <N>` for `start`, `restart`, and `ensure`.
 
 ## Useful locations
 
 - Cross-cutting ADRs: `docs/adr/`; module ADRs: `<module>/docs/adr/`.
-- Managed KB Labs skills: `.claude/skills/kb-labs-*/` — do not edit manually.
-- Task-specific Claude guidance: `.claude/skills/*.md` is versioned with the repository; keep per-user Claude state outside this directory.
+- Shared skills live in `.agents/skills/`. Claude Code entry points and selected skill wrappers are generated from these canonical files; use `kb-devkit sync --source agent-guidance` to update them.
+- Other task-specific Claude guidance under `.claude/skills/` remains versioned with the repository; keep per-user Claude state outside this directory.
 - Documentation writing: follow `.agents/skills/docs-authoring/SKILL.md` for Markdown/MDX edits; use `.agents/skills/docs-source-sync/SKILL.md` for source maps and generated examples.
+
+## Claude Code guidance
+
+Claude Code reads this shared guidance through the generated root `CLAUDE.md`. Use the workspace CLI for development:
+
+```bash
+pnpm -s kb <command>
+```
+
+`kb` from `~/.local/bin` targets the installed platform, not this checkout. Do not copy or symlink a development build there. `dev-kb` is an optional interactive-shell helper and is not available in non-interactive scripts. For JSON or pipelines, call the built workspace CLI directly:
+
+```bash
+node ./cli/bin/dist/bin.js <command> --json
+```
+
+The normal runtime configs `.kb/devservices.yaml` and `.kb/devservices.dev.yaml` are machine-local and may be absent in a fresh checkout. Inspect available configuration before starting services; do not change port assignments to work around collisions.
+
+Treat releases as explicit user-authorized operations. Use the `release-prepare` workflow with a named flow (`platform` or `sdk`) for an actual release. Do not publish, create/push a tag, or bypass release checks without explicit authorization.
+
+The legacy Claude skill files under `.claude/skills/` remain available for task-specific guidance. Canonical shared skills are selected for Claude Code through `.agents/skill-sync.json`; per-user settings stay outside the repository.
 
 ## Common commands
 
