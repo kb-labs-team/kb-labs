@@ -1,6 +1,6 @@
 import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { deriveProjectId } from '@kb-labs/core-project-registry'
 import type { PlatformRuntime } from '@kb-labs/core-runtime'
@@ -128,7 +128,7 @@ describe('trusted legacy project storage origin', () => {
     await mkdir(join(root, 'project'))
     const projectRoot = await realpath(join(root, 'project'))
     const projectId = deriveProjectId(projectRoot)
-    const nonCanonicalRoot = join(projectRoot, '..', 'project')
+    const nonCanonicalRoot = `${projectRoot}${sep}..${sep}project`
 
     await expect(
       trustedLegacyProjectStorageRoot(runtimeEvidence(nonCanonicalRoot), projectId),
