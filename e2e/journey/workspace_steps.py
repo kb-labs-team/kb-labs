@@ -96,7 +96,6 @@ def record_workspace_cli_blocked_claims(journey: Journey, problem: str) -> None:
         ("keep host and project agent command namespaces distinct", "workspace-cli", ("S-142.5",)),
         ("verify synced workspace plugins and adapters in the v3 lock",
          "workspace-cli", ("S-179.4", "S-179.33")),
-        ("reject project identity outside the registry", "project", ("S-204.7",)),
     )
     for name, capability, cases in owners:
         selected_cases = journey.filter_selected_claims(cases)
@@ -104,6 +103,8 @@ def record_workspace_cli_blocked_claims(journey: Journey, problem: str) -> None:
             continue
         journey.blocked(name, capability, reason, cases=selected_cases or cases,
                         requires=("state:workspace-checkout",))
+    journey.blocked("reject project identity outside the registry", "project", reason,
+                    cases=["S-204.7"], requires=("state:workspace-checkout",), only_if_selected=True)
 
 
 def run_workspace_cli_steps(journey: Journey, repo_root: Path, *, prechecked: bool = False) -> None:

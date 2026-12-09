@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, overload
+from typing import Any, Callable, Iterable, Literal, Mapping, overload
 from invocations import invocation_context, invocation_link, write_report_json, write_report_text
 from journey_dependencies import Dependency
 from journey_values import MissingJourneyState
@@ -392,10 +392,20 @@ class Journey:
             journey = journey.parent
         return None
 
+    @overload
     def blocked(self, name: str, capability: str, reason: str, cases: Iterable[str] = (), *,
-                requires: Iterable[str] = ()) -> StepResult:
+                requires: Iterable[str] = ()) -> StepResult: ...
+
+    @overload
+    def blocked(self, name: str, capability: str, reason: str, cases: Iterable[str] = (), *,
+                requires: Iterable[str] = (), only_if_selected: Literal[True]) -> StepResult | None: ...
+
+    def blocked(self, name: str, capability: str, reason: str, cases: Iterable[str] = (), *,
+                requires: Iterable[str] = (), only_if_selected: bool = False) -> StepResult | None:
         case_ids = list(cases)
         if self.selected_claims and (not case_ids or not self.selected_claims.intersection(case_ids)):
+            if only_if_selected:
+                return None
             return self.skipped(name, capability)
         required_items = tuple(requires)
         details = {"requires": self._identified_requirements(required_items)} if required_items else None

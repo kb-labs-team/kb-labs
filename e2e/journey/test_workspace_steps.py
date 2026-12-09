@@ -128,6 +128,27 @@ class WorkspaceCliStepsTest(unittest.TestCase):
         self.assertEqual(result.case_run["claims"], [])
         self.assertFalse(graph.states["workspace-checkout"]["passed"])
 
+    def test_missing_workspace_checkout_blocks_project_identity_claim(self):
+        with tempfile.TemporaryDirectory(prefix="kb-workspace-missing-project-") as directory:
+            journey = Journey("local", "workspace-cli-missing-project",
+                              selection=self.service_selection(("S-204.7",)))
+            run_workspace_cli_steps(journey, Path(directory))
+
+        result = journey.result()
+        blocked = next(step for step in result.steps
+                       if step["name"] == "reject project identity outside the registry")
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["cases"], ["S-204.7"])
+
+    def test_missing_workspace_checkout_omits_unselected_project_identity_claim(self):
+        with tempfile.TemporaryDirectory(prefix="kb-workspace-missing-unselected-project-") as directory:
+            journey = Journey("local", "workspace-cli-missing-unselected-project",
+                              selection=self.service_selection(("S-179.3",)))
+            run_workspace_cli_steps(journey, Path(directory))
+
+        self.assertNotIn("reject project identity outside the registry",
+                         [step["name"] for step in journey.result().steps])
+
     def test_successful_preflight_does_not_claim_a_blocked_product_step(self):
         repo_root = Path(__file__).resolve().parents[2]
         journey = Journey("local", "workspace-cli-unselected",
