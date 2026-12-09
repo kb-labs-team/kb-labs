@@ -7,13 +7,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { validateManifest, type ManifestV3 } from '@kb-labs/plugin-contracts';
-import { createErrorEnvelope, createProductErrorEnvelope } from '@kb-labs/core-platform';
+import { createContextLogger, createErrorEnvelope, createProductErrorEnvelope } from '@kb-labs/core-platform';
 import { SessionManager } from '@kb-labs/sdk/gateway';
 import { createProjectRegistry } from '@kb-labs/core-project-registry';
-import { createContextLogger } from '@kb-labs/core-platform';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { MarketplaceService } from '@kb-labs/marketplace-core';
 import { createServer as createMarketplaceServer } from '../../../../services/marketplace/api/src/server.js';
-import { MarketplaceService } from '../../../../services/marketplace/core/src/index.js';
 
 const cliPath = path.resolve(process.cwd(), 'dist/bin.js');
 const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../');
