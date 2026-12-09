@@ -83,9 +83,11 @@ function runtimeRestAddress(outputTail: string): { host: string; port: number } 
       }
       const record = JSON.parse(line.slice(metadataStart)) as {
         msg?: unknown;
+        message?: unknown;
         address?: { host?: unknown; port?: unknown };
       };
-      if (record.msg !== "REST API server listening"
+      const logMessage = record.msg ?? record.message;
+      if (logMessage !== "REST API server listening"
           && !line.slice(0, metadataStart).includes("REST API server listening")) {
         continue;
       }
@@ -100,6 +102,36 @@ function runtimeRestAddress(outputTail: string): { host: string; port: number } 
     }
   }
   return latestAddress;
+}
+
+function runtimeRestLogSummary(outputTail: string): string {
+  const entries: Array<Record<string, unknown>> = [];
+  for (const line of outputTail.split(/\r?\n/u)) {
+    const metadataStart = line.indexOf("{");
+    if (metadataStart < 0) {
+      continue;
+    }
+    try {
+      const record = JSON.parse(line.slice(metadataStart)) as Record<string, unknown>;
+      const message = record.msg ?? record.message;
+      const prefix = line.slice(0, metadataStart);
+      if (String(message ?? prefix).toLowerCase().includes("rest")
+          || record.moduleId === "rest" || record.serviceId === "rest") {
+        entries.push({
+          prefix: prefix.trim(),
+          message,
+          event: record.event,
+          moduleId: record.moduleId,
+          serviceId: record.serviceId,
+          port: record.port,
+          address: record.address,
+        });
+      }
+    } catch {
+      // Ignore non-JSON child output; only structured listener records matter.
+    }
+  }
+  return JSON.stringify(entries);
 }
 
 describe("runtime REST address output", () => {
@@ -473,8 +505,12 @@ describe("kb-host project routing", () => {
       expect(reinstalledRoute.status, JSON.stringify(reinstalledBody)).toBe(200);
       expect(reinstalledBody).toMatchObject({ ok: true, data: { scope: "root" } });
 
-      const directRestAddress = runtimeRestAddress(projectRuntime?.outputTail() ?? "");
-      expect(directRestAddress, "the live child runtime must report its REST listener").toBeDefined();
+      const activeRuntimeOutput = projectRuntime?.outputTail() ?? "";
+      const directRestAddress = runtimeRestAddress(activeRuntimeOutput);
+      expect(
+        directRestAddress,
+        `the live child runtime must report its REST listener; structured REST logs=${runtimeRestLogSummary(activeRuntimeOutput)}`,
+      ).toBeDefined();
       const directRestHost = directRestAddress!.host.includes(":")
         ? `[${directRestAddress!.host}]`
         : directRestAddress!.host;
