@@ -734,14 +734,24 @@ test('ordinary PR advisory quality checks consume only the optional warm build a
   assert.match(warmNode.run, /\^v24\\\\\./, 'unsupported or malformed Node versions fail closed');
   assert.equal(nodeSetup.with['node-version'], '${{ steps.warm-node.outputs.version }}',
     'the advisory consumer uses the exact Node version that produced the artifact');
-  assert.ok(checks.steps.some(step => /import-warm-build\.mjs/.test(step.run ?? '')),
+  const warmImport = checks.steps.find(step => /import-warm-build\.mjs/.test(step.run ?? ''));
+  assert.ok(warmImport,
     'consumer verifies and safely imports the matching build output');
-  assert.ok(!runs(checks).some(step => /run build\b/.test(step.run)), 'advisory consumer must not rebuild');
-  assert.ok(checks.steps.some(step => /run-affected-advisory\.mjs/.test(step.run)));
-  assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.RUN_TYPE_CHECK, undefined);
-  assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.ADVISORY_LANE, '${{ matrix.lane }}');
+  const imageFallback = checks.steps.find(step => step.name === 'Clean and rebuild affected packages after runner image drift');
+  assert.ok(imageFallback, 'consumer has a cold-build fallback for verified hosted image-version drift');
+  assert.equal(warmImport.id, 'warm-import');
+  assert.equal(imageFallback.if, "steps.warm-import.outputs.image_version_mismatch == 'true'");
+  assert.match(imageFallback.run, /find .* -name dist .* -exec rm -rf/);
+  assert.match(imageFallback.run, /run build --affected --diff-only/);
+  const advisoryTasks = checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run ?? ''));
+  assert.ok(checks.steps.indexOf(warmImport) < checks.steps.indexOf(imageFallback)
+    && checks.steps.indexOf(imageFallback) < checks.steps.indexOf(advisoryTasks),
+  'only a verified image-version mismatch rebuilds before the assigned tests');
+  assert.equal(checks.steps.filter(step => /run build\b/.test(step.run ?? '')).length, 1,
+    'no fallback build runs for other warm artifact mismatches');
+  assert.equal(advisoryTasks.env.RUN_TYPE_CHECK, undefined);
+  assert.equal(advisoryTasks.env.ADVISORY_LANE, '${{ matrix.lane }}');
   const corepackWarmup = checks.steps.find(step => step.name === 'Prepare pinned Corepack pnpm cache');
-  const advisoryTasks = checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run));
   assert.equal(corepackWarmup.run, 'corepack pnpm --version');
   assert.ok(checks.steps.indexOf(corepackWarmup) < checks.steps.indexOf(advisoryTasks),
     'the advisory consumer seeds the same pinned Corepack pnpm cache before tests');

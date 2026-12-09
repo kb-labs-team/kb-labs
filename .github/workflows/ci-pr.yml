@@ -489,6 +489,7 @@ jobs:
           cp tools-bin/kb-dev    tools/kb-dev/kb-dev
           pnpm install --frozen-lockfile
       - name: Verify and import exact warm build artifacts
+        id: warm-import
         env:
           CAS_STORE: ${{ steps.cas.outputs.store-path }}
           EXPECTED_BASE_SHA: ${{ needs.advisory-test-plan.outputs.effective_base }}
@@ -502,6 +503,11 @@ jobs:
           .ci/warm-candidate/warm-manifest.json
           .ci/warm-candidate/dist-artifacts.tar
           .ci/warm-candidate/build-cas.tar
+      - name: Clean and rebuild affected packages after runner image drift
+        if: steps.warm-import.outputs.image_version_mismatch == 'true'
+        run: |
+          find . -path '*/node_modules' -prune -o -type d -name dist -prune -exec rm -rf {} +
+          ./tools/kb-devkit/kb-devkit run build --affected --diff-only
       - name: Run lane type-check and every assigned exact unit/CLI shard
         env:
           EXPECTED_BASE_SHA: ${{ needs.advisory-test-plan.outputs.effective_base }}
