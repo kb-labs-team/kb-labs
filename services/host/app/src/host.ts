@@ -193,6 +193,17 @@ export function assertInternalBindConfiguration(
   }
 }
 
+/** Validate the configured route before setup can bind or mutate module state. */
+export async function setupValidatedInternalModule(
+  validateBindConfiguration: () => void,
+  setup: () => Promise<Teardown>,
+  validateAddress: () => void,
+  onTeardownError: (error: unknown) => void,
+): Promise<Teardown> {
+  validateBindConfiguration();
+  return setupInternalModule(setup, validateAddress, onTeardownError);
+}
+
 export async function setupInternalModule(
   setup: () => Promise<Teardown>,
   validate: () => void,
@@ -480,13 +491,14 @@ export async function createHostConfig(
               });
               return skipped();
             }
-            assertInternalBindConfiguration(
-              ctx.host,
-              ctx.port,
-              spec.serviceId,
-              ctx.platform.getAdapter<IServiceTransport>("serviceTransport"),
-            );
-            return setupInternalModule(
+            return setupValidatedInternalModule(
+              () =>
+                assertInternalBindConfiguration(
+                  ctx.host,
+                  ctx.port,
+                  spec.serviceId,
+                  ctx.platform.getAdapter<IServiceTransport>("serviceTransport"),
+                ),
               () =>
                 spec.setup(
                   { ...ctx, logger: ctx.logger.forComponent(spec.id) },

@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ActiveWorkRegistry } from "@kb-labs/shared-daemon";
 import { RUNTIME_TOKEN_HEADER } from "@kb-labs/project-runtime-app/protocol";
 import {
@@ -254,6 +254,15 @@ describe("host active-work control", () => {
     });
     cleanups.push(() => manager.stopAll());
     cleanups.push(async () => releaseLaunch());
+    let listingStarted!: () => void;
+    const listingStartedGate = new Promise<void>((resolve) => {
+      listingStarted = resolve;
+    });
+    const listActiveWork = manager.listActiveWork.bind(manager);
+    vi.spyOn(manager, "listActiveWork").mockImplementation(() => {
+      listingStarted();
+      return listActiveWork();
+    });
     const acquire = manager
       .acquire({ id: "project-failing", root: "/workspace/project-failing" })
       .then(() => {
@@ -272,9 +281,7 @@ describe("host active-work control", () => {
         Authorization: "Bearer host-control-secret-which-is-long-enough",
       },
     });
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 10);
-    });
+    await listingStartedGate;
     releaseLaunch();
 
     const response = await responsePromise;

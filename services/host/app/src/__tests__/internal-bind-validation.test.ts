@@ -5,6 +5,7 @@ import { resolveServiceListenAddress, type IServiceTransport } from "@kb-labs/co
 import {
   assertInternalBindConfiguration,
   setupInternalModule,
+  setupValidatedInternalModule,
 } from "../host.js";
 import {
   createGeneratedTransport,
@@ -161,6 +162,31 @@ describe("internal module bind validation", () => {
   });
 
   // case: S-226.5
+  it("rejects an incompatible bind before invoking the internal module setup", async () => {
+    const transport = new HostServiceTransport(
+      createGeneratedTransport({}),
+      configured(() => ({ host: "192.0.2.1", port: 41500 })),
+    );
+    const setup = vi.fn(async () => async () => {});
+
+    await expect(
+      setupValidatedInternalModule(
+        () =>
+          assertInternalBindConfiguration(
+            "192.0.2.1",
+            41500,
+            "marketplace",
+            transport,
+          ),
+        setup,
+        () => {},
+        () => {},
+      ),
+    ).rejects.toThrow(/incompatible service transport/);
+    expect(setup).not.toHaveBeenCalled();
+  });
+
+  // case: S-226.5
   it("keeps configured bind and route aligned after applying the network offset", () => {
     const configuredTransport = new HttpServiceTransport({
       services: { marketplace: { url: "http://127.0.0.1:5000" } },
@@ -207,6 +233,7 @@ describe("internal module bind validation", () => {
     if (!bound || typeof bound === "string") {
       throw new Error("internal module did not receive an ephemeral TCP address");
     }
+    expect(bound.port).toBeGreaterThan(0);
     try {
       await generated.publishListenAddress("marketplace", {
         host: "127.0.0.1",
