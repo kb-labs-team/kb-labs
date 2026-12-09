@@ -94,7 +94,7 @@ describe('StateStore', () => {
 
   // case: S-056.1
   it('reads and lists a complete run while a sibling store is saving it', async () => {
-    const reader = new StateStore(new MockCache(), storage, mockLogger());
+    const reader = new StateStore(new MockCache(), storage, mockLogger(), projectId);
     await store.saveRun(makeRun());
     const write = storage.write.bind(storage);
     let notifyStarted!: () => void;
