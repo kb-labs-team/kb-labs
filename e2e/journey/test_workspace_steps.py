@@ -33,6 +33,15 @@ class WorkspaceCliStepsTest(unittest.TestCase):
         problem = record_workspace_checkout_preflight(journey, repo_root)
         return journey, graph, problem
 
+    def test_has_selected_claims_uses_resolved_owner_selection(self):
+        selected = Journey("local", "workspace-claims-selected",
+                           selection=self.service_selection(("S-179.3",)))
+        unselected = Journey("local", "workspace-claims-unselected",
+                             selection=self.service_selection(()))
+
+        self.assertTrue(selected.has_selected_claims())
+        self.assertFalse(unselected.has_selected_claims())
+
     # case: S-179.2
     # case: S-203.1
     def test_workspace_cli_claims_route_to_the_service_runners(self):

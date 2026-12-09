@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -17,6 +18,18 @@ import jsonl
 
 
 class WorkflowJourneyTests(unittest.TestCase):
+    def test_local_process_probe_uses_the_shared_harness_process_owner(self):
+        with patch("workflow_steps.probe_harness_command") as probe:
+            probe.return_value = CompletedProcess(["ps"], 0, "S\n", "")
+            self.assertTrue(workflow_steps._local_process_running(42))
+            probe.assert_called_once_with(["ps", "-o", "stat=", "-p", "42"], timeout=5)
+
+            probe.return_value = CompletedProcess(["ps"], 0, "Z\n", "")
+            self.assertFalse(workflow_steps._local_process_running(42))
+
+            probe.return_value = None
+            self.assertFalse(workflow_steps._local_process_running(42))
+
     def test_workflow_fixture_timeout_reports_ids_and_redacts_command_output(self):
         clock = [0.0]
         calls = [0]

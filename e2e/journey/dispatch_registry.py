@@ -34,7 +34,7 @@ RUNNERS = {
     "agent-relative:commit": Runner("agent-relative:commit", "agent", "commit", "relative-path", "local"),
     "devkit:agent-guidance": Runner(
         "devkit:agent-guidance", "agent", "explore", "default", "local",
-        journey_sources=("e2e/journey/agent_guidance_steps.py",), claim_family="journey"),
+        journey_sources=("e2e/journey/agent_guidance_steps.py",), claim_family="agent-guidance"),
     "human:default": Runner("human:default", "human", "explore", "human-default", "local"),
     "human:nondefault": Runner("human:nondefault", "human", "commit", "human-nondefault", "local"),
     "negative:wrong-node": Runner("negative:wrong-node", "agent", "explore", "wrong-node", "local"),

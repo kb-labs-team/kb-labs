@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import shlex
-import subprocess
 import tempfile
 import time
 import threading
@@ -20,6 +19,7 @@ from invocations import (
     catalogued_error_hint,
     decode_ux_error_result,
     invocation_context,
+    probe_harness_command,
     read_ux_cli_result,
     run_command,
     run_pty_command,
@@ -327,7 +327,9 @@ def _solo_workflow_case(journey: Journey, *, env: dict[str, str], project: Path,
 
 
 def _local_process_running(pid: int) -> bool:
-    result = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+    result = probe_harness_command(["ps", "-o", "stat=", "-p", str(pid)], timeout=5)
+    if result is None:
+        return False
     state = result.stdout.strip()
     return bool(state) and not state.startswith("Z")
 

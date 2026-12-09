@@ -726,6 +726,13 @@ class CaseJourneySelectionTests(unittest.TestCase):
         ]
         self.assertEqual(selectors_from_coverage(results), ["agent-secured:commit", "agent:commit"])
 
+    def test_agent_guidance_claim_owner_is_not_added_to_general_journey_sources(self):
+        from dispatch_registry import runners_for_source
+
+        self.assertEqual(runners_for_source("e2e/journey/runner.py", "local"), {"agent:commit"})
+        self.assertEqual(runners_for_source("e2e/journey/agent_guidance_steps.py", "local"),
+                         {"devkit:agent-guidance"})
+
     def test_resolve_only_does_not_write_journey_reports(self):
         root = Path(__file__).resolve().parents[2]
         reports = root / ".journey" / "reports"
