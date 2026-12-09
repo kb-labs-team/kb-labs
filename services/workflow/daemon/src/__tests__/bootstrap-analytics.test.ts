@@ -54,7 +54,13 @@ vi.mock("../file-watcher.js", () => ({
   },
 }));
 vi.mock("../server.js", () => ({
-  createServer: async () => ({ listen: async () => {}, close: async () => {} }),
+  createServer: async () => ({
+    listen: async () => {},
+    close: async () => {},
+    server: {
+      address: () => ({ address: "127.0.0.1", family: "IPv4", port: 7778 }),
+    },
+  }),
 }));
 
 import { setup } from "../bootstrap.js";
