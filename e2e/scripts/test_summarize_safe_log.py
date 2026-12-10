@@ -31,6 +31,31 @@ class SafeReadinessProjectionTests(unittest.TestCase):
         self.assertNotIn("secret-value", json.dumps(result))
         self.assertNotIn("private stack", json.dumps(result))
 
+    def test_projects_console_logger_gateway_error_safely(self) -> None:
+        event = {
+            "correlationId": "private-correlation",
+            "statusCode": 503,
+            "errorCode": "KB_RUNTIME_UNEXPECTED",
+            "error": {
+                "message": "response schema failed: private-value",
+                "stack": "FastifyError: response schema failed: private-value\n    at private/path",
+            },
+        }
+
+        result = safe_log_summary(
+            f"platform-1 | [ERROR] HTTP route failed {json.dumps(event)}\n".encode(), "platform-startup",
+        )
+
+        self.assertEqual(result["routeFailures"], [{
+            "httpStatus": 503,
+            "errorCode": "KB_RUNTIME_UNEXPECTED",
+            "errorType": "FastifyError",
+            "messageKind": "response-serialization",
+            "count": 1,
+        }])
+        self.assertNotIn("private-value", json.dumps(result))
+        self.assertNotIn("private-correlation", json.dumps(result))
+
     def test_projects_last_known_platform_startup_stage(self) -> None:
         sample = (
             "platform-1 | ==> [1/3] Installing KB Labs...\n"

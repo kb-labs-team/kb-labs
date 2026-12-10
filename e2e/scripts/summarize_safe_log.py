@@ -98,23 +98,40 @@ def safe_route_failure(line: str) -> dict[str, Any] | None:
     try:
         value = json.loads(payload_line)
     except (json.JSONDecodeError, TypeError):
-        return None
-    if not isinstance(value, dict) or value.get("msg") != "HTTP route failed":
+        marker = "HTTP route failed "
+        marker_position = payload_line.find(marker)
+        if marker_position < 0:
+            return None
+        try:
+            value = json.loads(payload_line[marker_position + len(marker):])
+        except (json.JSONDecodeError, TypeError):
+            return None
+        if not isinstance(value, dict):
+            return None
+    if not isinstance(value, dict) or (value.get("msg") != "HTTP route failed" and "errorCode" not in value):
         return None
     status = value.get("statusCode")
     code = value.get("errorCode")
     if not isinstance(status, int) or status not in HTTP_STATUSES or not valid_code(code):
         return None
     error: dict[str, Any] = {"httpStatus": status, "errorCode": code}
-    err = value.get("err")
+    err = value.get("err", value.get("error"))
     if isinstance(err, dict):
         error_type = err.get("type", err.get("name"))
+        message = err.get("message")
+        stack = err.get("stack")
+        if not isinstance(error_type, str) and isinstance(stack, str):
+            stack_type = re.match(r"^([A-Za-z]+Error):", stack)
+            if stack_type:
+                error_type = stack_type.group(1)
         if isinstance(error_type, str) and error_type in ERROR_TYPES:
             error["errorType"] = error_type
         runtime_code = err.get("code")
+        if not isinstance(runtime_code, str):
+            diagnostic = " ".join(part for part in (message, stack) if isinstance(part, str))
+            runtime_code = next((code for code in RUNTIME_ERROR_CODES if re.search(rf"\b{re.escape(code)}\b", diagnostic)), None)
         if isinstance(runtime_code, str) and runtime_code in RUNTIME_ERROR_CODES:
             error["runtimeCode"] = runtime_code
-        message = err.get("message")
         if isinstance(message, str):
             lowered = message.lower()
             if "response" in lowered and ("schema" in lowered or "serializ" in lowered):
