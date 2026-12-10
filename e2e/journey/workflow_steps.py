@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from service_steps import Journey
+from installed_fixture import layout_value
 from kb_invocation import kb_command, kb_login_shell
 from steps.auth import assert_cli_session_absent, assert_platform_auth_required
 from invocations import (
@@ -1100,7 +1101,7 @@ def _legacy_history_import_case(journey: Journey, *, env: dict[str, str], projec
         project_info = _contract_object(project_data, "kb project show --json").get("project")
         project_id = _contract_string(project_info, "id", "kb project show --json")
         kb_home = Path(env.get("KB_HOME", str(Path(env.get("HOME", str(Path.home()))) / ".kb")))
-        storage_root = kb_home / "state" / project_id / "storage"
+        storage_root = kb_home / layout_value("sharedStateDirectory") / project_id / "storage"
         run_id = f"journey-legacy-{uuid.uuid4().hex}"
         source = storage_root / "workflows" / f"{run_id}.json"
         project_key = project_id.encode("utf-8").hex()
