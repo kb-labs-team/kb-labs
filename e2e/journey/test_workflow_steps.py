@@ -255,6 +255,7 @@ class WorkflowJourneyTests(unittest.TestCase):
             home = root / "home"
             kb_home = home / ".kb"
             kb_home.mkdir(parents=True)
+            state_dir = root / "platform" / "state" / "home" / "state" / "prj_0000000000000001"
             env = {"HOME": str(home), "KB_HOME": str(kb_home)}
             restarted = []
             calls = []
@@ -262,9 +263,10 @@ class WorkflowJourneyTests(unittest.TestCase):
             def fake_run(args, *, env, cwd, timeout=120, input_text=None):
                 calls.append(args)
                 if args == ["project", "show", "--json"]:
-                    data = {"project": {"id": "prj_0000000000000001"}}
+                    data = {"project": {"id": "prj_0000000000000001",
+                                         "stateDir": str(state_dir)}}
                 elif args == ["workflow", "runs", "list", "--limit=100", "--json"]:
-                    legacy_dir = kb_home / "state" / "prj_0000000000000001" / "storage" / "workflows"
+                    legacy_dir = state_dir / "storage" / "workflows"
                     record = next(legacy_dir.glob("journey-legacy-*.json"))
                     data = [{"id": record.stem, "name": "legacy-history-journey", "status": "success"}]
                 else:
@@ -281,7 +283,7 @@ class WorkflowJourneyTests(unittest.TestCase):
                 journey.step(prerequisite, "workflow", lambda: None)
                 def fake_restart():
                     restarted.append(True)
-                    legacy_dir = kb_home / "state" / "prj_0000000000000001" / "storage" / "workflows"
+                    legacy_dir = state_dir / "storage" / "workflows"
                     record = next(legacy_dir.glob("journey-legacy-*.json"))
                     storage_root = legacy_dir.parent
                     project_key = "prj_0000000000000001".encode("utf-8").hex()
@@ -302,7 +304,7 @@ class WorkflowJourneyTests(unittest.TestCase):
             self.assertEqual(calls, [["project", "show", "--json"],
                                      ["workflow", "runs", "list", "--limit=100", "--json"]])
             self.assertEqual(restarted, [True])
-            self.assertEqual(list((kb_home / "state" / "prj_0000000000000001" / "storage" / "workflows").glob("*.json")), [])
+            self.assertEqual(list((state_dir / "storage" / "workflows").glob("*.json")), [])
 
     def test_secured_plugin_commands_are_gated_and_admin_login_recovers(self):
         authenticated = [False]
@@ -441,7 +443,11 @@ class WorkflowJourneyTests(unittest.TestCase):
                 if args == ["workflow", "health", "--json"]:
                     output = {"ok": True, "data": {"status": "ok", "service": "workflow", "ts": 1795220000000}}
                 elif args == ["project", "show", "--json"]:
-                    output = {"ok": True, "data": {"project": {"id": "prj_0000000000000001"}}}
+                    kb_home = Path(env.get("KB_HOME", Path(env.get("HOME", str(Path.home()))) / ".kb"))
+                    output = {"ok": True, "data": {"project": {
+                        "id": "prj_0000000000000001",
+                        "stateDir": str(kb_home / "state" / "prj_0000000000000001"),
+                    }}}
                 elif args[:2] == ["marketplace", "install"]:
                     marketplace_install_calls.append(args)
                     output = {"ok": True, "data": {"installed": [{"id": "@kb-labs/steward"}]}}
@@ -543,8 +549,7 @@ class WorkflowJourneyTests(unittest.TestCase):
                     output = {"ok": True, "data": {"runId": run_id, "status": "queued"}}
                 elif args == ["workflow", "runs", "list", "--limit=100", "--json"]:
                     kb_home = Path(env.get("KB_HOME", Path(env.get("HOME", str(Path.home()))) / ".kb"))
-                    storage_root = (kb_home / layout_value("sharedStateDirectory")
-                                    / "prj_0000000000000001" / "storage")
+                    storage_root = kb_home / "state" / "prj_0000000000000001" / "storage"
                     project_key = "prj_0000000000000001".encode("utf-8").hex()
                     runs_dir = storage_root / "workflow" / "projects" / f"project-{project_key}" / "runs"
                     imported_runs = [
@@ -648,8 +653,7 @@ class WorkflowJourneyTests(unittest.TestCase):
                 def fake_restart():
                     restart_calls.append("kb-create restart --platform-root <platform>")
                     kb_home = Path(journey_env.get("KB_HOME", Path(journey_env["HOME"]) / ".kb"))
-                    storage_root = (kb_home / layout_value("sharedStateDirectory")
-                                    / "prj_0000000000000001" / "storage")
+                    storage_root = kb_home / "state" / "prj_0000000000000001" / "storage"
                     legacy_dir = storage_root / "workflows"
                     project_key = "prj_0000000000000001".encode("utf-8").hex()
                     runs_dir = storage_root / "workflow" / "projects" / f"project-{project_key}" / "runs"

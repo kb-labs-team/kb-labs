@@ -1100,8 +1100,8 @@ def _legacy_history_import_case(journey: Journey, *, env: dict[str, str], projec
         project_data = _case_json_cli("S-198.9", ["project", "show", "--json"], env=env, cwd=project)
         project_info = _contract_object(project_data, "kb project show --json").get("project")
         project_id = _contract_string(project_info, "id", "kb project show --json")
-        kb_home = Path(env.get("KB_HOME", str(Path(env.get("HOME", str(Path.home()))) / ".kb")))
-        storage_root = kb_home / layout_value("sharedStateDirectory") / project_id / "storage"
+        state_dir = Path(_contract_string(project_info, "stateDir", "kb project show --json"))
+        storage_root = state_dir / "storage"
         run_id = f"journey-legacy-{uuid.uuid4().hex}"
         source = storage_root / "workflows" / f"{run_id}.json"
         project_key = project_id.encode("utf-8").hex()
