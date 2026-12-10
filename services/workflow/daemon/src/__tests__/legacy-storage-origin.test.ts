@@ -4,7 +4,10 @@ import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { deriveProjectId } from '@kb-labs/core-project-registry'
 import type { PlatformRuntime } from '@kb-labs/core-runtime'
-import { trustedLegacyProjectStorageRoot } from '../legacy-storage-origin.js'
+import {
+  inspectLegacyProjectStorageOrigin,
+  trustedLegacyProjectStorageRoot,
+} from '../legacy-storage-origin.js'
 
 type RuntimeEvidence = Pick<
   PlatformRuntime,
@@ -148,6 +151,12 @@ describe('trusted legacy project storage origin', () => {
     await expect(
       trustedLegacyProjectStorageRoot(runtimeEvidence(nonCanonicalRoot), projectId),
     ).resolves.toBeNull()
+    await expect(
+      inspectLegacyProjectStorageOrigin(runtimeEvidence(nonCanonicalRoot), projectId),
+    ).resolves.toEqual({
+      storageRoot: null,
+      refusalReason: 'project-root-not-canonical',
+    })
     await expect(
       trustedLegacyProjectStorageRoot(
         runtimeEvidence(projectRoot, { status: 'degraded' }),

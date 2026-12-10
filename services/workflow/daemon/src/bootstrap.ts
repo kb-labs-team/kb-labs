@@ -24,7 +24,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createWorkflowActiveWorkProvider } from "./active-work.js";
 import { importLegacyWorkflowHistory } from "./legacy-history-importer.js";
-import { trustedLegacyProjectStorageRoot } from "./legacy-storage-origin.js";
+import { inspectLegacyProjectStorageOrigin } from "./legacy-storage-origin.js";
 
 /**
  * Bootstrap workflow daemon.
@@ -112,7 +112,8 @@ export async function setup({
     );
   }
 
-  const trustedLegacyStorageRoot = await trustedLegacyProjectStorageRoot(runtime, projectId);
+  const legacyStorageOrigin = await inspectLegacyProjectStorageOrigin(runtime, projectId);
+  const trustedLegacyStorageRoot = legacyStorageOrigin.storageRoot;
   if (trustedLegacyStorageRoot) {
     const migration = await importLegacyWorkflowHistory(trustedLegacyStorageRoot, projectId);
     if (migration.status === 'retryable-failure' || migration.status === 'blocked' || migration.status === 'conflict' ||
@@ -136,6 +137,10 @@ export async function setup({
         alreadyDecided: migration.alreadyDecided,
       });
     }
+  } else {
+    bootstrapLogger.debug('Skipping legacy workflow history import because its storage origin was not proven', {
+      reason: legacyStorageOrigin.refusalReason,
+    });
   }
 
   const createWorkflowLogger = (
