@@ -738,6 +738,10 @@ def _checks(mode: str, graph: FlowGraph | None = None):
         if not isinstance(project_root, str) or not project_root:
             raise MissingJourneyState("project-registered")
         project_path = Path(project_root).resolve()
+        platform_root = journey_value("KB_JOURNEY_PLATFORM_ROOT", "")
+        if not platform_root:
+            return "BLOCKED: installed platform root is unavailable for runtime recovery"
+        install_root = Path(platform_root).resolve()
         workflow_dir = project_path / ".kb" / "workflows"
         workflow_dir.mkdir(parents=True, exist_ok=True)
         release_marker = project_path / ".kb" / "journey-runtime-active-work-release"
@@ -769,7 +773,7 @@ def _checks(mode: str, graph: FlowGraph | None = None):
 
         def restart_error_for_active_work(run_id: str) -> str | None:
             result = run_cli([
-                "restart", "--platform-root", str(active_platform_root(resource_root())), "--json",
+                "restart", "--platform-root", str(active_platform_root(install_root)), "--json",
             ], timeout=90)
             envelope = read_kb_create_cli_result("restart", result)
             if result.returncode == 0:
