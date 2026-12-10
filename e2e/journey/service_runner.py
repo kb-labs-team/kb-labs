@@ -835,7 +835,7 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             return process_ids
 
         def workflow_view(run_id: str) -> dict | None:
-            result = run_cli(["workflow", "runs", "view", run_id, "--json"], timeout=30)
+            result = run_cli(["workflow", "runs", "view", run_id, "--json=all"], timeout=30)
             try:
                 payload = decode_ux_success_result(read_ux_cli_result(result))
             except (ValueError, json.JSONDecodeError):
@@ -906,7 +906,7 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 view = workflow_view(run_id)
-                if isinstance(view, dict) and view.get("status") == "succeeded":
+                if isinstance(view, dict) and view.get("status") == "success":
                     return None
                 time.sleep(0.5)
             return "project runtime did not finish the held workflow after its release marker was published"
