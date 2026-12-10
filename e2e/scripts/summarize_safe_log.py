@@ -44,6 +44,11 @@ RUNTIME_ERROR_CODES = {
     "EADDRINUSE", "EACCES", "ENOTFOUND", "ERR_INVALID_URL", "ERR_MODULE_NOT_FOUND",
     "MODULE_NOT_FOUND", "KB_CONFIG_SECRET_MISSING",
 }
+SAFE_ERROR_SHAPE_KEYS = {
+    "applicationId", "cause", "code", "context", "details", "diagnostic", "err", "error",
+    "errorCode", "event", "fields", "fatal", "level", "message", "msg", "name", "reason",
+    "serviceId", "stack", "statusCode", "time", "type",
+}
 HTTP_STATUSES = {400, 401, 403, 404, 409, 413, 429, 500, 502, 503, 504}
 AUTH_ISSUES = {"no_active_admin"}
 SIGNATURES = {
@@ -277,6 +282,46 @@ def safe_service_startup_failure(line: str) -> dict[str, Any] | None:
     return failure or None
 
 
+def safe_error_shape(line: str) -> dict[str, Any] | None:
+    """Project a fixed allowlist of JSON key paths and value types only."""
+    payload_line = line.partition(" | ")[2] if " | " in line else line
+    try:
+        value = json.loads(payload_line)
+    except (json.JSONDecodeError, TypeError):
+        object_start = payload_line.find("{")
+        if object_start < 0:
+            return None
+        try:
+            value, _ = json.JSONDecoder().raw_decode(payload_line[object_start:])
+        except (json.JSONDecodeError, TypeError):
+            return None
+    if not isinstance(value, dict):
+        return None
+
+    fields: set[str] = set()
+
+    def visit(item: Any, path: str, depth: int) -> None:
+        if depth > 5 or len(fields) >= 48:
+            return
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if key not in SAFE_ERROR_SHAPE_KEYS:
+                    continue
+                child_path = f"{path}.{key}"
+                child_type = "null" if child is None else "object" if isinstance(child, dict) else "array" if isinstance(child, list) else "boolean" if isinstance(child, bool) else "number" if isinstance(child, (int, float)) else "string" if isinstance(child, str) else "other"
+                fields.add(f"{child_path}:{child_type}")
+                if key in {"cause", "err", "error", "diagnostic", "context", "details", "fields", "reason"}:
+                    visit(child, child_path, depth + 1)
+        elif isinstance(item, list):
+            for child in item[:4]:
+                visit(child, path + "[]", depth + 1)
+
+    visit(value, "$", 0)
+    if not fields:
+        return None
+    return {"fields": sorted(fields)}
+
+
 def safe_check_id(value: Any) -> bool:
     if not isinstance(value, str):
         return False
@@ -399,6 +444,7 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
     route_failures: dict[str, dict[str, Any]] = {}
     upstream_failures: dict[str, dict[str, Any]] = {}
     startup_failures: dict[str, dict[str, Any]] = {}
+    startup_shapes: dict[str, dict[str, Any]] = {}
     for line in text.splitlines():
         failure = safe_route_failure(line)
         if failure is not None:
@@ -409,6 +455,10 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
             key = json.dumps(failure, sort_keys=True)
             upstream_failures[key] = {**failure, "count": upstream_failures.get(key, {}).get("count", 0) + 1}
         if source == "registry-fixture":
+            shape = safe_error_shape(line)
+            if shape is not None:
+                key = json.dumps(shape, sort_keys=True)
+                startup_shapes[key] = {**shape, "count": startup_shapes.get(key, {}).get("count", 0) + 1}
             failure = safe_service_startup_failure(line)
             if failure is not None:
                 key = json.dumps(failure, sort_keys=True)
@@ -430,6 +480,8 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
         summary["upstreamFailures"] = sorted(upstream_failures.values(), key=lambda item: json.dumps(item, sort_keys=True))
     if startup_failures:
         summary["startupFailures"] = sorted(startup_failures.values(), key=lambda item: json.dumps(item, sort_keys=True))
+    if startup_shapes:
+        summary["startupShapes"] = sorted(startup_shapes.values(), key=lambda item: json.dumps(item, sort_keys=True))[:6]
     for line in text.splitlines():
         payload_line = line.partition(" | ")[2] if " | " in line else line
         try:

@@ -60,6 +60,28 @@ class SafeReadinessProjectionTests(unittest.TestCase):
         self.assertNotIn("secret-host", json.dumps(result))
         self.assertNotIn("private.js", json.dumps(result))
 
+    def test_projects_only_allowlisted_registry_error_shape(self) -> None:
+        event = {
+            "level": 50,
+            "msg": "private log message",
+            "err": {"name": "TypeError", "message": "secret payload", "cause": {"code": "ENOTFOUND", "host": "private.invalid"}},
+            "userControlledField": "never project",
+        }
+
+        result = safe_log_summary(
+            f"marketplace-registry-1 | [ERROR] {json.dumps(event)}\n".encode(), "registry-fixture",
+        )
+
+        self.assertEqual(result["startupShapes"], [{
+            "fields": [
+                "$.err.cause.code:string", "$.err.cause:object", "$.err.message:string", "$.err.name:string",
+                "$.err:object", "$.level:number", "$.msg:string",
+            ],
+            "count": 1,
+        }])
+        self.assertNotIn("private", json.dumps(result))
+        self.assertNotIn("host", json.dumps(result))
+
     def test_projects_allowlisted_gateway_error_kind_without_message(self) -> None:
         event = {
             "msg": "HTTP route failed",
