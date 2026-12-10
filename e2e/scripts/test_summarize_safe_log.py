@@ -108,8 +108,8 @@ class SafeReadinessProjectionTests(unittest.TestCase):
         result = safe_log_summary(compose_logs, "platform-startup")
 
         self.assertEqual(result["probes"], {
-            "platform-health": {"httpStatus": "503"},
-            "platform-readiness": {"httpStatus": "503"},
+            "platform-health": {"httpStatus": "503", "bodyKind": "json-object"},
+            "platform-readiness": {"httpStatus": "503", "bodyKind": "json-object"},
         })
         self.assertEqual(result["health"]["upstreams"], {"marketplace-registry": {"status": "down"}})
         self.assertEqual(result["readiness"]["unavailableUpstreams"], ["marketplace-registry"])
@@ -148,6 +148,28 @@ class SafeReadinessProjectionTests(unittest.TestCase):
 
         self.assertEqual(result["health"]["upstreams"], {"marketplace-registry": {"status": "down"}})
         self.assertEqual(result["readiness"]["unavailableUpstreams"], ["marketplace-registry"])
+        self.assertNotIn("secret", json.dumps(result))
+
+    def test_projects_only_catalogued_probe_error_and_allowlisted_upstream(self) -> None:
+        response = {
+            "ok": False,
+            "error": {
+                "code": "KB_RUNTIME_UNEXPECTED",
+                "details": {"serviceId": "marketplace-registry", "message": "secret"},
+            },
+        }
+        inner = safe_log_summary(
+            (json.dumps(response) + "\nHTTP_STATUS:503\n").encode(), "platform-readiness",
+        )
+
+        result = safe_log_summary(f"platform-1 | {json.dumps(inner)}\n".encode(), "platform-startup")
+
+        self.assertEqual(result["probes"]["platform-readiness"], {
+            "httpStatus": "503",
+            "bodyKind": "json-object",
+            "errorCode": "KB_RUNTIME_UNEXPECTED",
+            "errorUpstreams": ["marketplace-registry"],
+        })
         self.assertNotIn("secret", json.dumps(result))
 
 

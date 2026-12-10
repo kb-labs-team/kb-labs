@@ -226,7 +226,49 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
             continue
         http_status = value.get("httpStatus")
         if isinstance(http_status, str) and re.fullmatch(r"\d{3}", http_status):
-            summary.setdefault("probes", {})[value["source"]] = {"httpStatus": http_status}
+            probe = {"httpStatus": http_status}
+            body_kind = value.get("bodyKind")
+            if body_kind in {"empty", "json-object", "json-array", "json-scalar", "non-json"}:
+                probe["bodyKind"] = body_kind
+            error_code = value.get("errorCode")
+            if valid_code(error_code):
+                probe["errorCode"] = error_code
+            upstreams = value.get("errorUpstreams")
+            if isinstance(upstreams, list):
+                allowed = [item for item in upstreams if isinstance(item, str) and item in UPSTREAMS]
+                if allowed:
+                    probe["errorUpstreams"] = sorted(set(allowed))
+            summary.setdefault("probes", {})[value["source"]] = probe
+    if source in {"platform-health", "platform-readiness"}:
+        response_body = text.split("HTTP_STATUS:", 1)[0].strip()
+        if not response_body:
+            summary["bodyKind"] = "empty"
+        else:
+            try:
+                response_json = json.loads(response_body)
+            except json.JSONDecodeError:
+                summary["bodyKind"] = "non-json"
+            else:
+                if isinstance(response_json, dict):
+                    summary["bodyKind"] = "json-object"
+                    error = response_json.get("error")
+                    if isinstance(error, dict):
+                        code = error.get("code")
+                        if valid_code(code):
+                            summary["errorCode"] = code
+                        details = error.get("details")
+                        if isinstance(details, dict):
+                            ids = [
+                                details.get(key)
+                                for key in ("upstream", "upstreamId", "serviceId")
+                            ]
+                            allowed = sorted({item for item in ids if isinstance(item, str) and item in UPSTREAMS})
+                            if allowed:
+                                summary["errorUpstreams"] = allowed
+                elif isinstance(response_json, list):
+                    summary["bodyKind"] = "json-array"
+                else:
+                    summary["bodyKind"] = "json-scalar"
     startup_markers = (
         ("==> [1/3] Installing KB Labs", "installing"),
         ("==> [2/3] Bootstrapping project", "bootstrapping"),
