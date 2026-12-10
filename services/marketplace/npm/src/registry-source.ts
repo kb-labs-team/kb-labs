@@ -69,7 +69,8 @@ export class RegistryPackageSource implements MarketplaceSource {
     }
     const result = await response.json() as import('@kb-labs/marketplace-contracts').MarketplaceSourceResolution;
     if (result.status !== 'found') { return result; }
-    const downloadUrl = this.createTrustedDownloadUrl(result.package.signatureSubject, result.package.version, result.package.id);
+    const downloadUrl = this.createTrustedDownloadUrl(result.package.signatureSubject, result.package.version, result.package.id)
+      ?? (result.package.downloadUrl ? this.resolveDownloadUrl(result.package.downloadUrl, identity) : undefined);
     return {
       ...result,
       package: {

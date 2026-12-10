@@ -13,7 +13,7 @@ describe('RegistryCatalogClient', () => {
       version: '1.2.0',
       primaryKind: 'adapter',
     }];
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(packages), {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(packages), {
       status: 200,
       headers: { 'content-type': 'application/json' },
     }));
@@ -45,7 +45,7 @@ describe('RegistryCatalogClient', () => {
         name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0',
       } }],
     };
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(detail), { status: 200 }));
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(detail), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const client = new RegistryCatalogClient('http://127.0.0.1:4000/api/v1/marketplace-registry');
 
@@ -62,7 +62,7 @@ describe('RegistryCatalogClient', () => {
 
   // case: S-335.2
   it('does not expose a private package returned as forbidden by the Registry', async () => {
-    const fetchMock = vi.fn(async () => new Response('', { status: 403 }));
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response('', { status: 403 }));
     vi.stubGlobal('fetch', fetchMock);
     const client = new RegistryCatalogClient('https://registry.example.test');
 
@@ -71,7 +71,7 @@ describe('RegistryCatalogClient', () => {
 
   // case: S-335.1
   it('refuses redirects instead of following a catalog request to another origin', async () => {
-    const fetchMock = vi.fn(async () => new Response('', {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response('', {
       status: 302,
       headers: { Location: 'https://attacker.example/collect' },
     }));

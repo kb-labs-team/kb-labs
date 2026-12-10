@@ -32,6 +32,7 @@ describe('Registry adapter installation', () => {
       type: 'module',
       kb: { adapter: { manifest: './dist/manifest.js' } },
     }));
+    await fs.writeFile(path.join(packageRoot, 'dist/index.js'), 'export {};');
     await fs.writeFile(path.join(packageRoot, 'dist/manifest.js'), `export const manifest = ${JSON.stringify({
       schema: 'kb.adapter/1',
       manifestVersion: '1.0.0',
@@ -65,7 +66,7 @@ describe('Registry adapter installation', () => {
       kind: 'registry',
       registrySourceUrl: 'https://registry.example.test',
       verificationKey: publicKey,
-      resolveIdentity: vi.fn(async () => ({ status: 'found', package: resolved })),
+      resolveIdentity: vi.fn(async () => ({ status: 'found' as const, package: resolved })),
       resolve: vi.fn(async () => resolved),
       install: vi.fn(async (): Promise<InstalledPackage> => ({ id: packageName, version, packageRoot, integrity })),
       remove: vi.fn(async () => undefined),
@@ -75,6 +76,11 @@ describe('Registry adapter installation', () => {
     const service = new MarketplaceService({
       platformRoot: root,
       sources: [source],
+      registryCatalog: {
+        registryUrl: 'https://registry.example.test',
+        listPackages: async () => [],
+        getPackage: async () => null,
+      },
       logger: new NoOpLogger(),
       resolveSelectedAdapterSlot: async () => null,
     });
@@ -91,8 +97,8 @@ describe('Registry adapter installation', () => {
     }] });
     expect(lock?.adapters?.[canonicalIdentity]).toMatchObject({
       version,
-      package: packageName,
       integrity,
+      resolvedPath: './artifact',
       signatureStatus: 'verified',
     });
     expect(lock?.adapters?.[packageName]).toBeUndefined();
@@ -133,6 +139,11 @@ describe('Registry adapter installation', () => {
     const service = new MarketplaceService({
       platformRoot: root,
       sources: [registry],
+      registryCatalog: {
+        registryUrl: 'https://registry.example.test',
+        listPackages: async () => [],
+        getPackage: async () => null,
+      },
       logger: new NoOpLogger(),
       resolveSelectedAdapterSlot: async () => null,
     });

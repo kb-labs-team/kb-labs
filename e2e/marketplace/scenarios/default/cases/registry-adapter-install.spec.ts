@@ -20,7 +20,7 @@ type MarketplaceEntry = {
   source: string
   marketplaceSource?: string
   signatureStatus?: string
-  package?: string
+  resolvedPath?: string
   integrity?: string
 }
 
@@ -177,7 +177,7 @@ test('MI-05 @S-335.1 @S-335.2 @S-335.3 @S-335.7 @S-335.8: install an exact signe
       source: 'marketplace',
       marketplaceSource: 'registry',
       signatureStatus: 'verified',
-      package: packageName,
+      resolvedPath: expect.stringContaining(packageName),
       integrity: expect.stringMatching(/^sha256-/),
     })
     expect(await projectEntries(admin, projectRoot)).not.toContainEqual(expect.objectContaining({ id: canonicalIdentity }))

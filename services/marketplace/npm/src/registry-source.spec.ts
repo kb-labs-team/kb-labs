@@ -21,7 +21,7 @@ describe('RegistryPackageSource', () => {
   });
 
   it('passes an exact requested version and preserves canonical Registry identity', async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
       status: 'found',
       package: {
         id: '@vendor/adapter-artifact', canonicalIdentity: '@kb-labs/adapters-cache',
