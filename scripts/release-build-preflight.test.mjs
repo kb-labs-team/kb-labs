@@ -6,10 +6,22 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { load as loadYaml } from 'js-yaml';
+import { rewriteCanaryPlanVersions } from './release-preflight-version.mjs';
 
 const scriptPath = fileURLToPath(new URL('./release-build-preflight.sh', import.meta.url));
 const candidateWorkflowPath = fileURLToPath(new URL('../.github/workflows/release-build-candidate.yml', import.meta.url));
 const candidateActionPath = fileURLToPath(new URL('../.github/actions/release-build-preflight/action.yml', import.meta.url));
+
+test('preflight canary versions keep an all-numeric leading-zero SHA prefix SemVer-valid', () => {
+  const plan = {
+    packages: [{ name: '@kb-labs/cli', nextVersion: '2.121.0-canary.4' }],
+  };
+
+  rewriteCanaryPlanVersions(plan, '0123456789abcdef0123456789abcdef01234567', 'preflight');
+
+  assert.equal(plan.packages[0].nextVersion, '2.121.0-preflight.sha012345678');
+  assert.match(plan.packages[0].nextVersion, /^\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$/);
+});
 
 test('candidate job expands the shared build once and leaves only hosted-only steps afterward', () => {
   const workflow = loadYaml(readFileSync(candidateWorkflowPath, 'utf8'));
