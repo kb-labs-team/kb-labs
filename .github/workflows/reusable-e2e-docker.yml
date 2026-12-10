@@ -193,14 +193,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Rebuild Marketplace Registry diagnostic executable
+      - name: Rebuild Marketplace Registry executable from source
         if: inputs.rebuild-marketplace-registry
         run: |
           test "$(git rev-parse HEAD)" = "${{ inputs.checkout-ref }}"
           git diff --quiet HEAD -- services/marketplace-registry/app/src/bootstrap.ts
           pnpm --filter @kb-labs/marketplace-registry-app build
           test -s services/marketplace-registry/app/dist/bootstrap.js
-          grep -q 'marketplace_registry.bootstrap_failure' services/marketplace-registry/app/dist/bootstrap.js
           sha256sum services/marketplace-registry/app/dist/bootstrap.js
 
       # ── Phase 1 of ADR-0017: persist kb-devkit CAS across runs ──────────
