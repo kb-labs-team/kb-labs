@@ -3,6 +3,8 @@ FROM node:24-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
+# runService resolves platform configuration from the platform root.
+ENV KB_PLATFORM_ROOT=/app
 # bootstrap.ts resolves plugin/cron discovery from KB_PROJECT_ROOT (falling
 # back to the resolved repo root) — pin it explicitly so discovery is
 # deterministic under a container WORKDIR that has no .git to anchor on.
