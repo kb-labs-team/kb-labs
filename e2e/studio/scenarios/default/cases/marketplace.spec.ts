@@ -35,8 +35,8 @@ async function openAvailablePlugins(page: import('@playwright/test').Page) {
 }
 
 async function selectProject(page: import('@playwright/test').Page, name: string) {
-  await page.getByRole('combobox', { name: 'Active project', exact: true }).click()
-  await page.getByRole('option', { name, exact: true }).click()
+  await page.getByRole('combobox', { name: 'Active project', exact: true }).press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText(name, { exact: true }).click()
 }
 
 test('Marketplace opens on installed packages @S-182.1', async ({ page }) => {
