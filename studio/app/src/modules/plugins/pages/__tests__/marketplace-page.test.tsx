@@ -19,6 +19,44 @@ describe('PluginsPage', () => {
     })));
   });
 
+  // case: S-182.2
+  it('shows the package ID alongside the display name in available plugins', async () => {
+    const sources = {
+      plugins: {
+        getPlugins: vi.fn().mockResolvedValue({
+          manifests: [{
+            pluginId: '@kb-labs/commit',
+            pluginRoot: '/plugins/commit',
+            source: 'workspace',
+            manifest: {
+              id: '@kb-labs/commit',
+              version: '0.1.0',
+              display: { name: 'Commit Generator' },
+            },
+          }],
+          apiBasePath: '/api/v1',
+        }),
+      },
+    } as unknown as DataSources;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DataSourcesContext.Provider value={sources}>
+          <MemoryRouter initialEntries={['/marketplace/catalog']}>
+            <Routes>
+              <Route path="/marketplace/catalog" element={<AvailablePluginsPage />} />
+            </Routes>
+          </MemoryRouter>
+        </DataSourcesContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('Commit Generator')).toBeDefined();
+    expect(await screen.findByText('@kb-labs/commit', { exact: true })).toBeDefined();
+    expect(await screen.findByText('v0.1.0', { exact: true })).toBeDefined();
+  });
+
   // case: S-182.8
   it('opens on installed plugins and sends package search to its separate route', async () => {
     const listPlugins = vi.fn().mockResolvedValue([]);
