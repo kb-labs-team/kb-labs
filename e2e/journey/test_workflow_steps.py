@@ -262,8 +262,14 @@ class WorkflowJourneyTests(unittest.TestCase):
 
             def fake_run(args, *, env, cwd, timeout=120, input_text=None):
                 calls.append(args)
-                if args == ["adapter", "unbind", "storage", "--json"]:
+                if args == ["config", "get", "--scope", "platform", "platform.adapters.storage", "--json"]:
+                    data = {"found": True, "value": "@kb-labs/adapters-fs"}
+                elif args == ["config", "get", "--scope", "platform", "platform.adapterOptions.storage", "--json"]:
+                    data = {"found": True, "value": {"baseDir": "storage"}}
+                elif args == ["adapter", "unbind", "storage", "--json"]:
                     data = {"slot": "storage", "changed": True}
+                elif args[:4] == ["config", "set", "--scope", "platform"] and args[-1] == "--json":
+                    data = {"key": args[4], "value": json.loads(args[5])}
                 elif args == ["project", "show", "--json"]:
                     data = {"project": {"id": "prj_0000000000000001",
                                          "stateDir": str(state_dir)}}
@@ -293,7 +299,10 @@ class WorkflowJourneyTests(unittest.TestCase):
                 def fake_restart():
                     restarted.append(True)
                     legacy_dir = state_dir / "storage" / "workflows"
-                    record = next(legacy_dir.glob("journey-legacy-*.json"))
+                    records = list(legacy_dir.glob("journey-legacy-*.json"))
+                    if not records:
+                        return
+                    record = records[0]
                     storage_root = legacy_dir.parent
                     project_key = "prj_0000000000000001".encode("utf-8").hex()
                     scoped = storage_root / "workflow" / "projects" / f"project-{project_key}" / "runs" / record.name
@@ -310,11 +319,17 @@ class WorkflowJourneyTests(unittest.TestCase):
                                  if step["name"] == "import owner-proven legacy workflow history")
             self.assertEqual(imported_step["status"], "PASS", imported_step)
             self.assertEqual(imported_step["cases"], ["S-198.9"])
-            self.assertEqual(calls, [["adapter", "unbind", "storage", "--json"],
+            self.assertEqual(calls, [["config", "get", "--scope", "platform", "platform.adapters.storage", "--json"],
+                                     ["config", "get", "--scope", "platform", "platform.adapterOptions.storage", "--json"],
+                                     ["adapter", "unbind", "storage", "--json"],
                                      ["project", "show", "--json"],
                                      ["adapter", "list", "--json"],
-                                     ["workflow", "runs", "list", "--limit=100", "--json"]])
-            self.assertEqual(restarted, [True])
+                                     ["workflow", "runs", "list", "--limit=100", "--json"],
+                                     ["config", "set", "--scope", "platform", "platform.adapters.storage",
+                                      '"@kb-labs/adapters-fs"', "--json"],
+                                     ["config", "set", "--scope", "platform", "platform.adapterOptions.storage",
+                                      '{"baseDir":"storage"}', "--json"]])
+            self.assertEqual(restarted, [True, True])
             self.assertEqual(list((state_dir / "storage" / "workflows").glob("*.json")), [])
 
     def test_secured_plugin_commands_are_gated_and_admin_login_recovers(self):
