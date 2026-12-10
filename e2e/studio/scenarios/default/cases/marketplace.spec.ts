@@ -131,13 +131,31 @@ test('show unavailable plugins and retry the installed inventory @S-182.7', asyn
 })
 
 test('show installed platform adapters without project actions @S-182.8', async ({ page }) => {
+  let shouldFailInventory = true
+  await page.route('**/api/v1/marketplace/packages**', async (route) => {
+    const url = new URL(route.request().url())
+    if (
+      shouldFailInventory
+      && url.searchParams.get('scope') === 'platform'
+      && url.searchParams.get('kind') === 'adapter'
+    ) {
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'temporary failure' }) })
+      return
+    }
+    await route.continue()
+  })
   await openMarketplace(page)
+  await expect(page.getByText('Adapters unavailable', { exact: true })).toBeVisible()
+  shouldFailInventory = false
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+
   const response = await page.request.get(`${GATEWAY}/api/v1/marketplace/packages`, {
     params: { scope: 'platform', kind: 'adapter' },
   })
   expect(response.ok()).toBeTruthy()
   const inventory = await response.json() as { entries: Array<{ id: string; version: string }> }
   expect(inventory.entries.length, 'The fixture must install a platform adapter').toBeGreaterThan(0)
+  await expect(page.getByText('Adapters unavailable', { exact: true })).toHaveCount(0)
   const adapter = inventory.entries[0]!
   const row = page.getByRole('row').filter({ hasText: adapter.id })
   await expect(row).toContainText(adapter.version)
