@@ -114,7 +114,8 @@ async function main(): Promise<void> {
     platform: {
       assemblyHook: makeAssemblyHook(),
     },
-    async setup({ platform, _logger, port, host, platformRoot }) {
+    async setup({ platform, logger, port, host, platformRoot }) {
+      void logger;
       void platformRoot; // reserved for future per-project scoping
 
       const service = new RegistryService({
