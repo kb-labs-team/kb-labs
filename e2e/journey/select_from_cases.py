@@ -1031,6 +1031,26 @@ def _journey_selectable_case(case: dict) -> bool:
     return case.get("status") == "planned" and case.get("id") == "S-287" and requested == expected
 
 
+def _one_off_planned_case(case: dict, root: Path) -> dict | None:
+    """Materialize declared S-287 claims only for its isolated hosted verification ref."""
+    if not _journey_selectable_case(case):
+        return None
+    case_id = str(case["id"])
+    source = "e2e/journey/marketplace_steps.py"
+    declarations = _case_declarations(source, root)
+    steps = []
+    for suffix in ("1", "9"):
+        step_id = f"{case_id}.{suffix}"
+        line = next((line for line, declaration in declarations.items()
+                     if step_id in (declaration.get("cases") or ())), None)
+        if line is None:
+            raise ValueError(f"one-off planned verification has no source claim for {step_id}")
+        steps.append({"stepId": step_id, "claims": [{
+            "kind": "journey", "source": source, "line": line,
+        }]})
+    return {"id": case_id, "area": case.get("area"), "status": case.get("status"), "steps": steps}
+
+
 def selectors_from_coverage(results: list[dict]) -> list[str]:
     selected: set[str] = set()
     for coverage in results:
@@ -1293,7 +1313,10 @@ def coverage_results(root: Path | None = None) -> list[dict]:
                 coverage_case_ids.add(case["id"])
         for case_id, catalog_case in catalog_cases.items():
             if case_id not in coverage_case_ids:
-                coverage.setdefault("cases", []).append({
+                one_off_case = _one_off_planned_case(catalog_case, root)
+                if one_off_case is not None and mode != "local":
+                    one_off_case = None
+                coverage.setdefault("cases", []).append(one_off_case or {
                     "id": case_id,
                     "area": catalog_case.get("area"),
                     "status": catalog_case.get("status"),
