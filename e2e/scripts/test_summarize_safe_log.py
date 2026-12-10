@@ -34,6 +34,32 @@ class SafeReadinessProjectionTests(unittest.TestCase):
         }])
         self.assertNotIn("secret-value", json.dumps(result))
 
+    def test_projects_prefixed_structured_registry_failure_and_safe_frame(self) -> None:
+        event = {
+            "error": {
+                "name": "TypeError",
+                "message": "private-value",
+                "cause": {"code": "ENOTFOUND", "message": "secret-host.invalid"},
+                "stack": "TypeError: private-value\\n    at bootstrap (bootstrap.js:41:9)\\n    at private/path (private.js:2:1)",
+            },
+        }
+
+        result = safe_log_summary(
+            f"marketplace-registry-1 | [ERROR] service failed {json.dumps(event)}\\n".encode(),
+            "registry-fixture",
+        )
+
+        self.assertEqual(result["startupFailures"], [{
+            "errorType": "TypeError",
+            "runtimeCode": "ENOTFOUND",
+            "messageKind": "transport",
+            "stackFrames": [{"file": "bootstrap.js", "line": 41, "column": 9}],
+            "count": 1,
+        }])
+        self.assertNotIn("private-value", json.dumps(result))
+        self.assertNotIn("secret-host", json.dumps(result))
+        self.assertNotIn("private.js", json.dumps(result))
+
     def test_projects_allowlisted_gateway_error_kind_without_message(self) -> None:
         event = {
             "msg": "HTTP route failed",

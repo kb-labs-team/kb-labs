@@ -200,6 +200,14 @@ def safe_service_startup_failure(line: str) -> dict[str, Any] | None:
         candidate = json.loads(payload_line)
     except (json.JSONDecodeError, TypeError):
         candidate = None
+        # ConsoleLogger prepends a human-readable label before structured JSON.
+        # Decode only the first JSON object; never retain its raw text in output.
+        object_start = payload_line.find("{")
+        if object_start >= 0:
+            try:
+                candidate, _ = json.JSONDecoder().raw_decode(payload_line[object_start:])
+            except (json.JSONDecodeError, TypeError):
+                candidate = None
         for marker in ("TypeError: ", "ReferenceError: ", "SyntaxError: ", "RangeError: ", "Error: "):
             if marker in payload_line:
                 payload_line = payload_line[payload_line.find(marker):]
@@ -225,6 +233,9 @@ def safe_service_startup_failure(line: str) -> dict[str, Any] | None:
         error_type = None
 
     runtime_code = error.get("code")
+    cause = error.get("cause")
+    if not isinstance(runtime_code, str) and isinstance(cause, dict):
+        runtime_code = cause.get("code")
     diagnostic = " ".join(part for part in (message, stack, payload_line) if isinstance(part, str))
     if not isinstance(runtime_code, str):
         runtime_code = next((code for code in RUNTIME_ERROR_CODES if re.search(rf"\b{re.escape(code)}\b", diagnostic)), None)
@@ -241,7 +252,7 @@ def safe_service_startup_failure(line: str) -> dict[str, Any] | None:
         message_kind = "listen-failure"
     elif any(marker in lowered for marker in ("cannot read", "cannot destructure", "undefined is not", "null is not")):
         message_kind = "undefined-value"
-    elif any(marker in lowered for marker in ("econnrefused", "econnreset", "etimedout", "ehostunreach", "enotfound", "socket hang up")):
+    elif runtime_code in {"ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "ENOTFOUND"} or any(marker in lowered for marker in ("econnrefused", "econnreset", "etimedout", "ehostunreach", "enotfound", "socket hang up")):
         message_kind = "transport"
 
     failure = {}
@@ -251,6 +262,18 @@ def safe_service_startup_failure(line: str) -> dict[str, Any] | None:
         failure["runtimeCode"] = runtime_code
     if message_kind is not None:
         failure["messageKind"] = message_kind
+    frames: list[dict[str, Any]] = []
+    if isinstance(stack, str):
+        for frame in re.finditer(r"\bat\s+(?:[^\n(]+\s+\()?([^/\\\s()]+\.(?:[cm]?js|tsx?)):(\d+):(\d+)\)?", stack):
+            filename, line_number, column_number = frame.groups()
+            if filename.startswith(("registry-", "bootstrap", "server", "index", "main")):
+                item = {"file": filename, "line": int(line_number), "column": int(column_number)}
+                if item not in frames:
+                    frames.append(item)
+            if len(frames) == 5:
+                break
+    if frames:
+        failure["stackFrames"] = frames
     return failure or None
 
 
