@@ -30,9 +30,8 @@ on:
     - cron: '0 9 * * 1'
 
 concurrency:
-  # Pinned nightly and release runs must not cancel one another merely because
-  # they were dispatched from the same branch.
-  group: e2e-platform-${{ inputs.checkout-ref != '' && github.run_id || github.event.workflow_run.id || github.ref }}
+  # A unique run id also supports workflow_dispatch when workflow_run/inputs are absent.
+  group: e2e-platform-${{ github.run_id }}
   cancel-in-progress: true
 
 permissions:
