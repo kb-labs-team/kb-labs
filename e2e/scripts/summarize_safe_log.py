@@ -255,6 +255,12 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
             continue
         if not isinstance(value, dict):
             continue
+        # Gateway health routes use the standard UX success envelope. Keep
+        # projecting only the health/readiness fields after removing that
+        # transport wrapper.
+        data = value.get("data")
+        if isinstance(data, dict):
+            value = data
         nested_readiness = value.get("readiness")
         nested_health = value.get("health")
         is_health = False
