@@ -9,7 +9,7 @@ from installed_fixture import layout_relative, layout_value
 from journey_values import MissingJourneyState, journey_value
 
 from project_service_path import project_service_path
-from journey_resources import active_platform_root, resource_root
+from journey_resources import resource_root
 
 import argparse
 from contextlib import ExitStack
@@ -757,12 +757,15 @@ def _checks(mode: str, graph: FlowGraph | None = None):
         )
 
         cli = journey_value("KB_JOURNEY_CLI_PATH", "")
+        host_cli = journey_value("KB_JOURNEY_KB_CREATE_PATH", "")
         if not cli or not Path(cli).is_file():
             return "BLOCKED: installed kb CLI path is unavailable for the runtime recovery workflow"
+        if not host_cli or not Path(host_cli).is_file():
+            return "BLOCKED: installed kb-create path is unavailable for the runtime recovery workflow"
 
-        def run_cli(args: list[str], timeout: int = 60) -> CompletedProcess:
+        def run_cli(args: list[str], timeout: int = 60, *, executable: str = "") -> CompletedProcess:
             return run_command(
-                kb_command(args, executable=cli),
+                kb_command(args, executable=executable or cli),
                 cwd=project_path,
                 env=os.environ.copy(),
                 capture_output=True,
@@ -773,8 +776,8 @@ def _checks(mode: str, graph: FlowGraph | None = None):
 
         def restart_error_for_active_work(run_id: str) -> str | None:
             result = run_cli([
-                "restart", "--platform-root", str(active_platform_root(install_root)), "--json",
-            ], timeout=90)
+                "restart", "--platform-root", str(install_root), "--json",
+            ], timeout=90, executable=host_cli)
             envelope = read_kb_create_cli_result("restart", result)
             if result.returncode == 0:
                 return "kb-create restart unexpectedly succeeded while project workflow work was active"
