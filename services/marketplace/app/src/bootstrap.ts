@@ -54,7 +54,7 @@ export async function setup({
       })]
       : []),
   ];
-  const registryCatalogSource = sourcesConfig.find(source => source.kind === 'registry');
+  const registryCatalogSource = sourcesConfig.find(source => source?.kind === 'registry');
 
   const service = new MarketplaceService({
     platformRoot,
