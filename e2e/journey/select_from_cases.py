@@ -1027,7 +1027,8 @@ def _journey_selectable_case(case: dict) -> bool:
     # already declared S-287 journey claims without changing case status.
     raw_requested = journey_value("KB_JOURNEY_VERIFY_PLANNED_CASES", "") or ""
     requested = {item.strip() for item in raw_requested.split(",") if item.strip()}
-    return case.get("status") == "planned" and case.get("id") == "S-287" and requested == {"S-287.1", "S-287.9"}
+    expected = {f"S-287.{suffix}" for suffix in ("1", "9")}
+    return case.get("status") == "planned" and case.get("id") == "S-287" and requested == expected
 
 
 def selectors_from_coverage(results: list[dict]) -> list[str]:
