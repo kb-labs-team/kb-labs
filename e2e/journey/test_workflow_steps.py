@@ -262,9 +262,18 @@ class WorkflowJourneyTests(unittest.TestCase):
 
             def fake_run(args, *, env, cwd, timeout=120, input_text=None):
                 calls.append(args)
-                if args == ["project", "show", "--json"]:
+                if args == ["adapter", "unbind", "storage", "--json"]:
+                    data = {"slot": "storage", "changed": True}
+                elif args == ["project", "show", "--json"]:
                     data = {"project": {"id": "prj_0000000000000001",
                                          "stateDir": str(state_dir)}}
+                elif args == ["adapter", "list", "--json"]:
+                    data = {"adapters": [{
+                        "slot": "storage",
+                        "mode": "real",
+                        "implementation": "@kb-labs/adapters-fs",
+                        "baseDir": str(state_dir / "storage"),
+                    }]}
                 elif args == ["workflow", "runs", "list", "--limit=100", "--json"]:
                     legacy_dir = state_dir / "storage" / "workflows"
                     record = next(legacy_dir.glob("journey-legacy-*.json"))
@@ -301,7 +310,9 @@ class WorkflowJourneyTests(unittest.TestCase):
                                  if step["name"] == "import owner-proven legacy workflow history")
             self.assertEqual(imported_step["status"], "PASS", imported_step)
             self.assertEqual(imported_step["cases"], ["S-198.9"])
-            self.assertEqual(calls, [["project", "show", "--json"],
+            self.assertEqual(calls, [["adapter", "unbind", "storage", "--json"],
+                                     ["project", "show", "--json"],
+                                     ["adapter", "list", "--json"],
                                      ["workflow", "runs", "list", "--limit=100", "--json"]])
             self.assertEqual(restarted, [True])
             self.assertEqual(list((state_dir / "storage" / "workflows").glob("*.json")), [])

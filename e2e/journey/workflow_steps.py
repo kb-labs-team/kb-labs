@@ -1097,11 +1097,28 @@ def _cron_case(journey: Journey, *, env: dict[str, str], cwd: Path,
 def _legacy_history_import_case(journey: Journey, *, env: dict[str, str], project: Path,
                                 restart_host: Callable[[], None]) -> None:
     def import_legacy_record() -> None:
+        _case_json_cli("S-198.9", ["adapter", "unbind", "storage", "--json"], env=env, cwd=project)
         project_data = _case_json_cli("S-198.9", ["project", "show", "--json"], env=env, cwd=project)
         project_info = _contract_object(project_data, "kb project show --json").get("project")
         project_id = _contract_string(project_info, "id", "kb project show --json")
         state_dir = Path(_contract_string(project_info, "stateDir", "kb project show --json"))
         storage_root = state_dir / "storage"
+        adapter_data = _contract_object(
+            _case_json_cli("S-198.9", ["adapter", "list", "--json"], env=env, cwd=project),
+            "kb adapter list --json",
+        )
+        adapter_rows = adapter_data.get("adapters")
+        storage_adapter = next(
+            (row for row in adapter_rows if isinstance(row, dict) and row.get("slot") == "storage"),
+            None,
+        ) if isinstance(adapter_rows, list) else None
+        if (
+            not isinstance(storage_adapter, dict)
+            or storage_adapter.get("mode") != "real"
+            or storage_adapter.get("implementation") != "@kb-labs/adapters-fs"
+            or storage_adapter.get("baseDir") != str(storage_root)
+        ):
+            raise AssertionError("S-198.9 did not resolve filesystem storage to the project-private default path")
         run_id = f"journey-legacy-{uuid.uuid4().hex}"
         source = storage_root / "workflows" / f"{run_id}.json"
         project_key = project_id.encode("utf-8").hex()
