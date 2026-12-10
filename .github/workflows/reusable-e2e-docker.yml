@@ -287,42 +287,57 @@ jobs:
       - name: Probe private Registry from platform network
         if: inputs.suite == 'marketplace-registry' || inputs.suite == 'marketplace'
         run: |
-          docker compose run --rm --no-deps --entrypoint node platform -e '
+          mkdir -p /tmp/e2e-logs
+          probe_output="$(docker compose run --rm --no-deps --entrypoint node platform -e '
             const base = process.env.KB_E2E_REGISTRY_UPSTREAM;
             const secret = process.env.GATEWAY_INTERNAL_SECRET;
             const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-            const safeCode = error => ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EHOSTUNREACH", "ENOTFOUND"].includes(error?.code) ? error.code : undefined;
+            const safeCode = error => [error?.code, error?.cause?.code]
+              .find(code => ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EHOSTUNREACH", "ENOTFOUND"].includes(code));
+            const safeError = error => ({
+              errorType: error instanceof Error ? error.name : "unknown",
+              ...(safeCode(error) ? { transportCode: safeCode(error) } : {}),
+            });
+            const probe = async headers => {
+              try {
+                const response = await fetch(new URL("/health", base), { headers, signal: AbortSignal.timeout(2000) });
+                return { status: response.status };
+              } catch (error) {
+                return safeError(error);
+              }
+            };
             (async () => {
               let result;
               if (!base || !secret) {
                 result = { upstreamConfigured: Boolean(base), secretPresent: Boolean(secret) };
               }
-              let lastTransportError;
+              let lastRequests;
               for (let attempt = 0; attempt < 30; attempt++) {
                 if (result) break;
-                try {
-                  const [anonymous, authenticated] = await Promise.all([
-                    fetch(new URL("/health", base), { signal: AbortSignal.timeout(2000) }),
-                    fetch(new URL("/health", base), { headers: { "x-internal-secret": secret }, signal: AbortSignal.timeout(2000) }),
-                  ]);
+                const [anonymous, authenticated] = await Promise.all([
+                  probe(undefined),
+                  probe({ "x-internal-secret": secret }),
+                ]);
+                lastRequests = { anonymous, authenticated };
+                if (typeof anonymous.status === "number" && typeof authenticated.status === "number") {
                   result = { anonymousStatus: anonymous.status, authenticatedStatus: authenticated.status };
                   break;
-                } catch (error) {
-                  lastTransportError = error;
-                  await delay(500);
                 }
+                await delay(500);
               }
               if (!result) {
-                result = {
-                  transportCode: safeCode(lastTransportError),
-                  errorType: lastTransportError instanceof Error ? lastTransportError.name : "unknown",
-                };
+                result = lastRequests;
               }
               console.log(JSON.stringify({ probe: "marketplaceRegistry", upstreamConfigured: Boolean(base), secretPresent: Boolean(secret), ...result }));
             })().catch(() => {
               console.log(JSON.stringify({ probe: "marketplaceRegistry", errorType: "ProbeFailed" }));
             });
-          '
+          ' 2>/dev/null || true)"
+          if [ -n "$probe_output" ]; then
+            printf '%s\n' "$probe_output" | tee /tmp/e2e-logs/registry-auth-probe.json
+          else
+            printf '%s\n' '{"probe":"marketplaceRegistry","errorType":"ProbeExecutionFailed"}' | tee /tmp/e2e-logs/registry-auth-probe.json
+          fi
 
       - name: Wait for platform to be healthy
         run: |
