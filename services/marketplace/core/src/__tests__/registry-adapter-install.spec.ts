@@ -3,7 +3,7 @@ import { generateKeyPairSync, sign, createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { readMarketplaceLock, DiagnosticCollector } from '@kb-labs/core-discovery';
+import { addToMarketplaceLock, createMarketplaceEntry, readMarketplaceLock, DiagnosticCollector } from '@kb-labs/core-discovery';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { MarketplaceSource, ResolvedPackage, InstalledPackage } from '@kb-labs/marketplace-contracts';
 import { MarketplaceService } from '../marketplace-service.js';
@@ -148,5 +148,84 @@ describe('Registry adapter installation', () => {
     });
     await expect(noRegistry.installAdapter(packageId)).rejects.toMatchObject({ envelope: { code: 'KB_CONFIG_INVALID' } });
     expect(await readMarketplaceLock(root, new DiagnosticCollector())).toBeNull();
+  });
+
+  // case: S-335.8
+  it('restores a previously installed artifact and lock when manifest identity differs from Registry identity', async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'marketplace-canonical-adapter-mismatch-'));
+    const packageName = '@vendor/adapter-artifact';
+    const canonicalIdentity = '@kb-labs/adapters-cache';
+    const packageRoot = path.join(root, 'node_modules', packageName);
+    const originalPackageJson = JSON.stringify({ name: packageName, version: '1.0.0', type: 'module', kb: { adapter: { manifest: './dist/manifest.js' } } });
+    const originalManifest = `export const manifest = ${JSON.stringify({
+      schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: canonicalIdentity,
+      name: 'Cache adapter', version: '1.0.0', type: 'core', implements: 'ITestAdapter', networkRequired: false,
+    })};`;
+    await fs.mkdir(path.join(packageRoot, 'dist'), { recursive: true });
+    await fs.writeFile(path.join(packageRoot, 'package.json'), originalPackageJson);
+    await fs.writeFile(path.join(packageRoot, 'dist/manifest.js'), originalManifest);
+    const priorEntry = createMarketplaceEntry({
+      source: 'marketplace', version: '1.0.0', integrity: 'sha256-prior', primaryKind: 'adapter',
+      provides: ['adapter'], package: packageName, resolvedPath: path.join('node_modules', packageName),
+      marketplaceSource: 'registry', signatureStatus: 'verified', trust: 'trusted',
+    });
+    await addToMarketplaceLock(root, canonicalIdentity, priorEntry);
+    const priorLock = await readMarketplaceLock(root, new DiagnosticCollector());
+
+    const version = '1.2.0';
+    const integrity = `sha256-${createHash('sha256').update('new artifact').digest('base64')}`;
+    const signatureSubject = `adapter-author/${packageName}`;
+    const resolved: ResolvedPackage = {
+      id: packageName, canonicalIdentity, version, integrity, primaryKind: 'adapter', source: 'marketplace',
+      signatureSubject,
+      signature: {
+        algorithm: 'ed25519',
+        value: sign(null, Buffer.from(JSON.stringify({ integrity, pkg: `${signatureSubject}@${version}` })), keys.privateKey).toString('base64'),
+        signer: 'test', signedAt: new Date(0).toISOString(), verifiedChecks: [],
+      },
+    };
+    const rollbackInstall = vi.fn(async () => {
+      await fs.writeFile(path.join(packageRoot, 'package.json'), originalPackageJson);
+      await fs.writeFile(path.join(packageRoot, 'dist/manifest.js'), originalManifest);
+    });
+    const source: MarketplaceSource = {
+      kind: 'registry',
+      registrySourceUrl: 'https://registry.example.test',
+      verificationKey: publicKey,
+      resolveIdentity: async () => ({ status: 'found', package: resolved }),
+      resolve: async () => resolved,
+      install: vi.fn(async () => {
+        await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({
+          name: packageName, version, type: 'module', kb: { adapter: { manifest: './dist/manifest.js' } },
+        }));
+        await fs.writeFile(path.join(packageRoot, 'dist/manifest.js'), `export const manifest = ${JSON.stringify({
+          schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: '@kb-labs/wrong-adapter',
+          name: 'Wrong adapter', version, type: 'core', implements: 'ITestAdapter', networkRequired: false,
+        })};`);
+        return { id: packageName, version, packageRoot, integrity };
+      }),
+      remove: async () => undefined,
+      commitInstall: async () => undefined,
+      rollbackInstall,
+    };
+    const service = new MarketplaceService({
+      platformRoot: root,
+      sources: [source],
+      registryCatalog: {
+        registryUrl: 'https://registry.example.test',
+        listPackages: async () => [],
+        getPackage: async () => null,
+      },
+      logger: new NoOpLogger(),
+      resolveSelectedAdapterSlot: async () => null,
+    });
+
+    await expect(service.installAdapter(`${canonicalIdentity}@${version}`))
+      .rejects.toMatchObject({ code: 'MARKETPLACE_NOT_AN_ENTITY' });
+
+    expect(rollbackInstall).toHaveBeenCalledOnce();
+    expect(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf8')).toBe(originalPackageJson);
+    expect(await fs.readFile(path.join(packageRoot, 'dist/manifest.js'), 'utf8')).toBe(originalManifest);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector())).toEqual(priorLock);
   });
 });
