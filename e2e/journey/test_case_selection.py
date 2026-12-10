@@ -46,6 +46,8 @@ class CaseJourneySelectionTests(unittest.TestCase):
             os.environ.pop("KB_JOURNEY_VERIFY_PLANNED_CASES", None)
             self.assertFalse(select_from_cases._journey_selectable_case(case))
             self.assertIsNone(select_from_cases._one_off_planned_case(case, root))
+            self.assertIsNone(select_from_cases._one_off_planned_case(
+                {"id": "S-010", "status": "active"}, root))
         with patch.dict(os.environ, {"KB_JOURNEY_VERIFY_PLANNED_CASES": "S-287.1,S-287.9"}):
             self.assertTrue(select_from_cases._journey_selectable_case(case))
             self.assertFalse(select_from_cases._journey_selectable_case({"id": "S-047", "status": "planned"}))

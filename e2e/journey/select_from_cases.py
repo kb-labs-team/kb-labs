@@ -1033,7 +1033,7 @@ def _journey_selectable_case(case: dict) -> bool:
 
 def _one_off_planned_case(case: dict, root: Path) -> dict | None:
     """Materialize declared S-287 claims only for its isolated hosted verification ref."""
-    if not _journey_selectable_case(case):
+    if case.get("status") != "planned" or case.get("id") != "S-287" or not _journey_selectable_case(case):
         return None
     case_id = str(case["id"])
     source = "e2e/journey/marketplace_steps.py"
