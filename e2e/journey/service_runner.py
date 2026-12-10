@@ -17,6 +17,8 @@ import http.cookiejar
 import json
 import os
 from pathlib import Path
+import shlex
+import signal
 import shutil
 import tempfile
 import time
@@ -40,6 +42,7 @@ from invocations import (
     print_report_text,
     read_ux_cli_result,
     read_ux_http_result,
+    read_kb_create_cli_result,
     run_command,
     run_with_runner,
     store_report_secret,
@@ -682,18 +685,6 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             return f"project registry could not verify registered project {pid_value} and its canonical path"
         if registered_project.get("path") != expected_root:
             return f"project registry path for {pid_value} did not match canonical root {expected_root}"
-        try:
-            health_status, health_body, _ = request_ux_success("/health", token=auth_token())
-        except ValueError as error:
-            return f"host health returned an invalid UX result envelope: {error}"
-        runtimes = health_body.get("projectRuntimes", {}).get("runtimes", []) if isinstance(health_body, dict) else []
-        if health_status != 200 or not any(
-            isinstance(runtime, dict)
-            and runtime.get("projectId") == pid_value
-            and runtime.get(layout_value('sharedStateDirectory')) == "ready"
-            for runtime in runtimes
-        ):
-            return f"host health did not list registered project {pid_value} as a ready runtime"
         path = project_service_path(pid_value, "rest", "health")
         try:
             status, body, _ = request_ux_success(path, token=auth_token())
@@ -703,13 +694,252 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             return f"registered project runtime REST health returned HTTP {status} at {path}"
         if not isinstance(body, dict):
             return "registered project runtime REST health returned no JSON object"
-        if body.get("status") not in {"healthy", "degraded"}:
+        if body.get("status") not in {"ok", "healthy", "degraded"}:
             return "registered project runtime REST health payload has no recognized status"
+        workflow_error = expect_project_service_health(
+            project_service_path(pid_value, "workflow", "health"),
+            "workflow",
+            token=auth_token(),
+        )
+        if workflow_error:
+            return workflow_error
+        mcp_error = mcp_initialize(pid_value, auth_token())
+        if mcp_error:
+            return mcp_error
+        try:
+            health_status, health_body, _ = request_ux_success("/health", token=auth_token())
+        except ValueError as error:
+            return f"host health returned an invalid UX result envelope: {error}"
+        runtimes = health_body.get("projectRuntimes", {}).get("runtimes", []) if isinstance(health_body, dict) else []
+        runtime = next(
+            (
+                runtime
+                for runtime in runtimes
+                if isinstance(runtime, dict) and runtime.get("projectId") == pid_value
+            ),
+            None,
+        ) if isinstance(runtimes, list) else None
+        if (
+            health_status != 200
+            or not isinstance(runtime, dict)
+            or runtime.get(layout_value('sharedStateDirectory')) != "ready"
+        ):
+            return f"host health did not list registered project {pid_value} as a ready runtime"
+        # Host readiness is published only after the private token-authenticated
+        # runtime health probe confirms every ephemeral module address. The
+        # public /rest/health payload describes REST API components instead.
         return None
 
 
     yield service_check("registered project runtime identity", "projects", project_runtime_identity,
-                        cases=["PC-002.8", "S-124.11", "S-124.13"])
+                        cases=["PC-002.8", "S-124.11", "S-124.13", "S-226.3"])
+
+    def project_runtime_active_work_restart() -> str | None:
+        project_info = project_data()
+        project_root = project_info.get("root")
+        if not isinstance(project_root, str) or not project_root:
+            raise MissingJourneyState("project-registered")
+        project_path = Path(project_root).resolve()
+        platform_root = journey_value("KB_JOURNEY_PLATFORM_ROOT", "")
+        if not platform_root:
+            return "BLOCKED: installed platform root is unavailable for runtime recovery"
+        install_root = Path(platform_root).resolve()
+        workflow_dir = project_path / ".kb" / "workflows"
+        workflow_dir.mkdir(parents=True, exist_ok=True)
+        release_marker = project_path / ".kb" / "journey-runtime-active-work-release"
+        workflow_path = workflow_dir / "journey-runtime-active-work.yml"
+        release_marker.unlink(missing_ok=True)
+        workflow_path.write_text(
+            "name: journey-runtime-active-work\nversion: 1.0.0\non:\n  manual: true\n"
+            "jobs:\n  active:\n    runsOn: local\n    steps:\n"
+            "      - name: Hold active workflow for runtime recovery\n"
+            "        id: hold-for-recovery\n        uses: builtin:shell\n        with:\n"
+            "          command: 'while [ ! -f .kb/journey-runtime-active-work-release ]; do sleep 0.1; done; echo journey-runtime-active-work-released'\n",
+            encoding="utf-8",
+        )
+
+        cli = journey_value("KB_JOURNEY_CLI_PATH", "")
+        host_cli = journey_value("KB_JOURNEY_KB_CREATE_PATH", "")
+        if not cli or not Path(cli).is_file():
+            return "BLOCKED: installed kb CLI path is unavailable for the runtime recovery workflow"
+        if not host_cli or not Path(host_cli).is_file():
+            return "BLOCKED: installed kb-create path is unavailable for the runtime recovery workflow"
+
+        def run_cli(args: list[str], timeout: int = 60, *, executable: str = "") -> CompletedProcess:
+            return run_command(
+                kb_command(args, executable=executable or cli),
+                cwd=project_path,
+                env=os.environ.copy(),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout,
+            )
+
+        def restart_error_for_active_work(run_id: str) -> str | None:
+            result = run_cli([
+                "restart", "--platform-root", str(install_root), "--json",
+            ], timeout=90, executable=host_cli)
+            envelope = read_kb_create_cli_result("restart", result)
+            if result.returncode == 0:
+                return "kb-create restart unexpectedly succeeded while project workflow work was active"
+            try:
+                error = decode_ux_error_result(envelope)
+            except ValueError as decode_error:
+                return f"kb-create restart returned an invalid active-work error envelope: {decode_error}"
+            if not isinstance(error, dict) or error.get("code") != "KB_RESTART_WORK_IN_FLIGHT":
+                return f"kb-create restart returned unexpected error while workflow work was active: {error}"
+            details = error.get("details")
+            items = details.get("items") if isinstance(details, dict) else None
+            if not isinstance(items, list) or not any(
+                isinstance(item, dict)
+                and item.get("kind") == "workflow"
+                and item.get("id") == run_id
+                and isinstance(item.get("owningService"), str)
+                and item.get("owningService")
+                for item in items
+            ):
+                return "host active-work refusal did not identify the live project workflow"
+            return None
+
+        def runtime_snapshot() -> dict | None:
+            status, body, _ = request_ux_success("/health", token=auth_token())
+            if status != 200 or not isinstance(body, dict):
+                return None
+            runtimes = body.get("projectRuntimes", {}).get("runtimes", [])
+            if not isinstance(runtimes, list):
+                return None
+            return next(
+                (runtime for runtime in runtimes
+                 if isinstance(runtime, dict) and runtime.get("projectId") == project_id()),
+                None,
+            )
+
+        def runtime_process_ids() -> set[int]:
+            result = run_command(
+                ["ps", "-eo", "pid=,args="],
+                cwd=project_path,
+                env=os.environ.copy(),
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=15,
+            )
+            process_ids: set[int] = set()
+            for line in result.stdout.splitlines():
+                parts = line.strip().split(None, 1)
+                if len(parts) != 2 or not parts[0].isdigit():
+                    continue
+                try:
+                    argv = shlex.split(parts[1])
+                    root_index = argv.index("--project-root")
+                    project_index = argv.index("--project-id")
+                except (ValueError, IndexError):
+                    continue
+                if root_index + 1 >= len(argv) or project_index + 1 >= len(argv):
+                    continue
+                if (argv[root_index + 1] == str(project_path)
+                        and argv[project_index + 1] == project_id()):
+                    process_ids.add(int(parts[0]))
+            return process_ids
+
+        def workflow_view(run_id: str) -> dict | None:
+            result = run_cli(["workflow", "runs", "view", run_id, "--json=all"], timeout=30)
+            try:
+                payload = decode_ux_success_result(read_ux_cli_result(result))
+            except (ValueError, json.JSONDecodeError):
+                return None
+            return payload if isinstance(payload, dict) else None
+
+        run_id = ""
+        run_cancelled = False
+        try:
+            started = run_cli([
+                "workflow", "run", "--workflow-id=journey-runtime-active-work", "--json",
+            ], timeout=90)
+            if started.returncode != 0:
+                detail = " ".join((started.stdout + " " + started.stderr).split())[-500:]
+                return f"could not start the installed runtime recovery workflow: {detail}"
+            try:
+                run_data = decode_ux_success_result(read_ux_cli_result(started))
+            except (json.JSONDecodeError, ValueError) as error:
+                return f"workflow run returned an invalid success envelope: {error}"
+            run_id = run_data.get("runId") if isinstance(run_data, dict) else None
+            if not isinstance(run_id, str) or not run_id:
+                run_id = ""
+                return "workflow run returned no active run ID"
+
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                view = workflow_view(run_id)
+                jobs = view.get("jobs") if isinstance(view, dict) else None
+                if (isinstance(view, dict) and view.get("status") == "running"
+                        and isinstance(jobs, list)
+                        and any(isinstance(job, dict) and job.get("status") == "running" for job in jobs)):
+                    break
+                time.sleep(0.25)
+            else:
+                return "installed workflow did not reach a running job before runtime recovery"
+
+            refusal = restart_error_for_active_work(run_id)
+            if refusal:
+                return refusal
+
+            before = runtime_snapshot()
+            before_pids = runtime_process_ids()
+            if not isinstance(before, dict) or before.get("state") != "ready" or len(before_pids) != 1:
+                return "host did not report one ready project runtime child before restart"
+            old_pid = next(iter(before_pids))
+            if old_pid <= 1:
+                return "project runtime process lookup returned an unsafe PID"
+            os.kill(old_pid, signal.SIGTERM)
+
+            deadline = time.monotonic() + 30
+            saw_restarting = False
+            while time.monotonic() < deadline:
+                snapshot = runtime_snapshot()
+                if isinstance(snapshot, dict) and snapshot.get("state") == "restarting":
+                    saw_restarting = True
+                    break
+                time.sleep(0.05)
+            if not saw_restarting:
+                return "project runtime did not expose its restarting state after the child exited"
+
+            refusal = restart_error_for_active_work(run_id)
+            if refusal:
+                return refusal
+            after = runtime_snapshot()
+            after_pids = runtime_process_ids()
+            if (not isinstance(after, dict) or after.get("state") != "ready"
+                    or len(after_pids) != 1 or old_pid in after_pids):
+                return "host active-work response preceded a ready replacement runtime child"
+
+            release_marker.touch(exist_ok=True)
+            cancelled = run_cli(["workflow", "runs", "cancel", run_id], timeout=30)
+            cancellation_output = (cancelled.stdout or "") + (cancelled.stderr or "")
+            if (cancelled.returncode != 0 or run_id not in cancellation_output
+                    or "cancellation" not in cancellation_output.lower()):
+                return f"workflow cancellation was not confirmed after runtime recovery: {cancellation_output[-500:]}"
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                view = workflow_view(run_id)
+                if isinstance(view, dict) and view.get("status") == "cancelled":
+                    run_cancelled = True
+                    return None
+                time.sleep(0.5)
+            return "project runtime did not persist the cancellation state after runtime recovery"
+        finally:
+            release_marker.touch(exist_ok=True)
+            workflow_path.unlink(missing_ok=True)
+            if run_id and not run_cancelled:
+                run_cli(["workflow", "runs", "cancel", run_id], timeout=30)
+
+    yield service_check(
+        "project runtime active work across restart",
+        "projects",
+        project_runtime_active_work_restart,
+        cases=["S-226.4"],
+    )
     def project_settings_check():
         return project_plugin_settings_isolation(auth_token())
     yield service_check("project plugin settings isolation and clean repositories", "projects",

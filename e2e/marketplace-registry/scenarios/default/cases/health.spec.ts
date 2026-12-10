@@ -13,7 +13,7 @@ test('RG-H01: /health returns 200 with status ok', async ({ request }) => {
   expect(body.service).toBe('marketplace-registry')
 })
 
-test('RG-H02: /ready returns 200 with ready true', async ({ request }) => {
+test('RG-H02: /ready returns 200 with ready true @S-034.4', async ({ request }) => {
   const token = await getAccessToken()
   const res = await request.get(`${REGISTRY}/ready`, { headers: { Authorization: `Bearer ${token}` } })
   expect(res.status()).toBe(200)

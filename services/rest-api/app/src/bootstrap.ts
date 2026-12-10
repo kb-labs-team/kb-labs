@@ -9,7 +9,7 @@ import type { IServiceTransport } from "@kb-labs/core-platform";
 import { requireProjectContext, platform as runtimePlatform } from "@kb-labs/core-runtime";
 import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
 import { requireEnvironmentSecret, runService, type ServiceContext } from "@kb-labs/shared-daemon";
-import { getListenOptions } from "@kb-labs/shared-http";
+import { getListenOptions, publishTcpListenAddress } from "@kb-labs/shared-http";
 import { SystemMetricsCollector } from "./daemon/metrics";
 import {
   metricsCollector as requestMetricsCollector,
@@ -57,6 +57,7 @@ export async function setup({
   platformRoot,
   projectRuntimeToken,
   logger: serviceLogger,
+  publishListenAddress,
 }: ServiceContext): Promise<() => Promise<void>> {
   const projectRoot = requireProjectContext(repoRoot);
   // Keep the runtime guard credential in the route's closure only. Plugins,
@@ -156,6 +157,7 @@ export async function setup({
   // process (project runtime) can pass its own loopback default.
   const restHost = host;
   const address = await server.listen(getListenOptions(listenPort, restHost));
+  await publishTcpListenAddress(server.server.address(), restHost, publishListenAddress, "REST API");
 
   bootstrapLogger.info("REST API server listening", { address });
 
