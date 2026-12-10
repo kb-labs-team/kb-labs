@@ -288,6 +288,12 @@ jobs:
         if: inputs.suite == 'marketplace-registry' || inputs.suite == 'marketplace'
         run: |
           mkdir -p /tmp/e2e-logs
+          configured_services="$(docker compose config --services 2>/dev/null || true)"
+          running_services="$(docker compose ps --services --status running 2>/dev/null || true)"
+          registry_configured=false
+          registry_running=false
+          if printf '%s\n' "$configured_services" | grep -Fxq marketplace-registry; then registry_configured=true; fi
+          if printf '%s\n' "$running_services" | grep -Fxq marketplace-registry; then registry_running=true; fi
           probe_output="$(docker compose exec -T platform node -e '
             const dns = require("node:dns/promises");
             const base = process.env.KB_E2E_REGISTRY_UPSTREAM;
@@ -344,9 +350,14 @@ jobs:
             });
           ' 2>/dev/null || true)"
           if [ -n "$probe_output" ]; then
-            printf '%s\n' "$probe_output" | tee /tmp/e2e-logs/registry-auth-probe.json
+            printf '%s\n' "$probe_output" | jq -c --argjson registryConfigured "$registry_configured" --argjson registryRunning "$registry_running" \
+              '. + {composeRegistryConfigured: $registryConfigured, composeRegistryRunning: $registryRunning}' \
+              | tee /tmp/e2e-logs/registry-auth-probe.json
           else
-            printf '%s\n' '{"probe":"marketplaceRegistry","errorType":"ProbeExecutionFailed"}' | tee /tmp/e2e-logs/registry-auth-probe.json
+            printf '%s\n' '{"probe":"marketplaceRegistry","errorType":"ProbeExecutionFailed"}' \
+              | jq -c --argjson registryConfigured "$registry_configured" --argjson registryRunning "$registry_running" \
+                '. + {composeRegistryConfigured: $registryConfigured, composeRegistryRunning: $registryRunning}' \
+              | tee /tmp/e2e-logs/registry-auth-probe.json
           fi
 
       - name: Wait for platform to be healthy
