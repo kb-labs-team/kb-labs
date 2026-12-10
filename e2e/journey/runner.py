@@ -13,7 +13,6 @@ import base64
 import os
 import platform
 import re
-import secrets
 import stat
 import shutil
 import sys
@@ -1450,12 +1449,6 @@ def _main(*, update_variant_runner=None):
     CLEAN_INSTALL_EVIDENCE_RUN_ID = ""
     CLEAN_INSTALL_ATTEMPT_ROOT = None
     env = dict(BASE_ENV)
-    store_report_secret(
-        env,
-        "KB_HOST_CONTROL_TOKEN",
-        secrets.token_urlsafe(32),
-        "journey host active-work control",
-    )
     env["HOME"] = str(HOME)
     env["KB_JOURNEY_HOME_LABEL"] = "main"
     # Keep subprocesses and diagnostic probes aligned with the active installed HOME.

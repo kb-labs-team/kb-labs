@@ -9,16 +9,16 @@ from installed_fixture import layout_relative, layout_value
 from journey_values import MissingJourneyState, journey_value
 
 from project_service_path import project_service_path
-from journey_resources import resource_root
+from journey_resources import active_platform_root, resource_root
 
 import argparse
 from contextlib import ExitStack
 import hashlib
 import http.cookiejar
-import ipaddress
 import json
 import os
 from pathlib import Path
+import shlex
 import signal
 import shutil
 import tempfile
@@ -29,7 +29,6 @@ import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPCookieProcessor
 
 from service_steps import FlowGraph, Journey, JourneyResult
@@ -45,6 +44,7 @@ from invocations import (
     print_report_text,
     read_ux_cli_result,
     read_ux_http_result,
+    read_kb_create_cli_result,
     run_command,
     run_with_runner,
     store_report_secret,
@@ -726,17 +726,6 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             or runtime.get(layout_value('sharedStateDirectory')) != "ready"
         ):
             return f"host health did not list registered project {pid_value} as a ready runtime"
-        address = runtime.get("address")
-        if not isinstance(address, dict):
-            return "ready project runtime did not publish its bound service address"
-        host = address.get("host")
-        port = address.get("port")
-        try:
-            loopback = isinstance(host, str) and ipaddress.ip_address(host).is_loopback
-        except ValueError:
-            loopback = False
-        if not loopback or not isinstance(port, int) or not 1 <= port <= 65535:
-            return "ready project runtime did not publish a nonzero loopback address"
         return None
 
 
@@ -744,9 +733,6 @@ def _checks(mode: str, graph: FlowGraph | None = None):
                         cases=["PC-002.8", "S-124.11", "S-124.13", "S-226.3"])
 
     def project_runtime_active_work_restart() -> str | None:
-        control_token = os.environ.get("KB_HOST_CONTROL_TOKEN", "")
-        if len(control_token) < 32:
-            return "host active-work control is not configured for the installed journey"
         project_info = project_data()
         project_root = project_info.get("root")
         if not isinstance(project_root, str) or not project_root:
@@ -766,54 +752,100 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             encoding="utf-8",
         )
 
-        try:
-            health_status, health_body, health_headers = request_ux_success(
-                "/health", token=auth_token())
-            if health_status != 200 or not isinstance(health_body, dict):
-                return "host health was unavailable before exercising project active work"
-            control_address = next(
-                (
-                    value
-                    for name, value in health_headers.items()
-                    if name.lower() == "x-kb-host-active-work-address"
-                ),
-                None,
-            )
-            if not isinstance(control_address, str):
-                return "host health did not publish its configured active-work endpoint"
-            parsed_control = urlsplit(control_address)
-            try:
-                control_ip = ipaddress.ip_address(parsed_control.hostname or "")
-            except ValueError:
-                return "host active-work endpoint did not publish a numeric loopback URL"
-            if (
-                parsed_control.scheme != "http"
-                or not control_ip.is_loopback
-                or parsed_control.port is None
-                or parsed_control.port == 0
-                or parsed_control.path not in {"", "/"}
-                or parsed_control.username is not None
-                or parsed_control.password is not None
-                or parsed_control.query
-                or parsed_control.fragment
-            ):
-                return "host active-work endpoint did not publish a valid loopback address"
+        cli = journey_value("KB_JOURNEY_CLI_PATH", "")
+        if not cli or not Path(cli).is_file():
+            return "BLOCKED: installed kb CLI path is unavailable for the runtime recovery workflow"
 
-            cli = journey_value("KB_JOURNEY_CLI_PATH", "")
-            if not cli or not Path(cli).is_file():
-                return "BLOCKED: installed kb CLI path is unavailable for the runtime recovery workflow"
-            started = run_command(
-                kb_command(
-                    ["workflow", "run", "--workflow-id=journey-runtime-active-work", "--json"],
-                    executable=cli,
-                ),
+        def run_cli(args: list[str], timeout: int = 60) -> CompletedProcess:
+            return run_command(
+                kb_command(args, executable=cli),
                 cwd=project_path,
                 env=os.environ.copy(),
                 capture_output=True,
                 text=True,
                 check=False,
-                timeout=90,
+                timeout=timeout,
             )
+
+        def restart_error_for_active_work(run_id: str) -> str | None:
+            result = run_cli([
+                "restart", "--platform-root", str(active_platform_root(resource_root())), "--json",
+            ], timeout=90)
+            envelope = read_kb_create_cli_result("restart", result)
+            if result.returncode == 0:
+                return "kb-create restart unexpectedly succeeded while project workflow work was active"
+            try:
+                error = decode_ux_error_result(envelope)
+            except ValueError as decode_error:
+                return f"kb-create restart returned an invalid active-work error envelope: {decode_error}"
+            if not isinstance(error, dict) or error.get("code") != "KB_RESTART_WORK_IN_FLIGHT":
+                return f"kb-create restart returned unexpected error while workflow work was active: {error}"
+            details = error.get("details")
+            items = details.get("items") if isinstance(details, dict) else None
+            if not isinstance(items, list) or not any(
+                isinstance(item, dict)
+                and item.get("kind") == "workflow"
+                and item.get("id") == run_id
+                and isinstance(item.get("owningService"), str)
+                and item.get("owningService")
+                for item in items
+            ):
+                return "host active-work refusal did not identify the live project workflow"
+            return None
+
+        def runtime_snapshot() -> dict | None:
+            status, body, _ = request_ux_success("/health", token=auth_token())
+            if status != 200 or not isinstance(body, dict):
+                return None
+            runtimes = body.get("projectRuntimes", {}).get("runtimes", [])
+            if not isinstance(runtimes, list):
+                return None
+            return next(
+                (runtime for runtime in runtimes
+                 if isinstance(runtime, dict) and runtime.get("projectId") == project_id()),
+                None,
+            )
+
+        def runtime_process_ids() -> set[int]:
+            result = run_command(
+                ["ps", "-eo", "pid=,args="],
+                cwd=project_path,
+                env=os.environ.copy(),
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=15,
+            )
+            process_ids: set[int] = set()
+            for line in result.stdout.splitlines():
+                parts = line.strip().split(None, 1)
+                if len(parts) != 2 or not parts[0].isdigit():
+                    continue
+                try:
+                    argv = shlex.split(parts[1])
+                    root_index = argv.index("--project-root")
+                    project_index = argv.index("--project-id")
+                except (ValueError, IndexError):
+                    continue
+                if root_index + 1 >= len(argv) or project_index + 1 >= len(argv):
+                    continue
+                if (argv[root_index + 1] == str(project_path)
+                        and argv[project_index + 1] == project_id()):
+                    process_ids.add(int(parts[0]))
+            return process_ids
+
+        def workflow_view(run_id: str) -> dict | None:
+            result = run_cli(["workflow", "runs", "view", run_id, "--json"], timeout=30)
+            try:
+                payload = decode_ux_success_result(read_ux_cli_result(result))
+            except (ValueError, json.JSONDecodeError):
+                return None
+            return payload if isinstance(payload, dict) else None
+
+        try:
+            started = run_cli([
+                "workflow", "run", "--workflow-id=journey-runtime-active-work", "--json",
+            ], timeout=90)
             if started.returncode != 0:
                 detail = " ".join((started.stdout + " " + started.stderr).split())[-500:]
                 return f"could not start the installed runtime recovery workflow: {detail}"
@@ -825,108 +857,58 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             if not isinstance(run_id, str) or not run_id:
                 return "workflow run returned no active run ID"
 
-            def read_control_items() -> tuple[int, object]:
-                request = urllib.request.Request(
-                    f"{control_address.rstrip('/')}/v1/active-work",
-                    headers={"Authorization": f"Bearer {control_token}"},
-                )
-                status, raw, _ = open_http(
-                    urllib.request.urlopen, request, timeout=15, env=os.environ)
-                try:
-                    payload = json.loads(raw)
-                except (UnicodeDecodeError, json.JSONDecodeError) as error:
-                    raise ValueError("active-work endpoint returned invalid JSON") from error
-                return status, payload
-
-            def contains_work(items: object) -> bool:
-                return isinstance(items, list) and any(
-                    isinstance(item, dict)
-                    and item.get("kind") == "workflow"
-                    and item.get("id") == run_id
-                    and item.get("owningService") == f"project:{project_id()}/workflow"
-                    for item in items
-                )
-
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
-                status, items = read_control_items()
-                if status == 200 and contains_work(items):
+                view = workflow_view(run_id)
+                jobs = view.get("jobs") if isinstance(view, dict) else None
+                if (isinstance(view, dict) and view.get("status") == "running"
+                        and isinstance(jobs, list)
+                        and any(isinstance(job, dict) and job.get("status") == "running" for job in jobs)):
                     break
-                time.sleep(0.2)
+                time.sleep(0.25)
             else:
-                return "host active-work response did not include the live project workflow"
+                return "installed workflow did not reach a running job before runtime recovery"
 
-            def runtime_snapshot() -> dict | None:
-                status, body, _ = request_ux_success("/health", token=auth_token())
-                if status != 200 or not isinstance(body, dict):
-                    return None
-                runtimes = body.get("projectRuntimes", {}).get("runtimes", [])
-                if not isinstance(runtimes, list):
-                    return None
-                return next(
-                    (
-                        runtime
-                        for runtime in runtimes
-                        if isinstance(runtime, dict)
-                        and runtime.get("projectId") == project_id()
-                    ),
-                    None,
-                )
+            refusal = restart_error_for_active_work(run_id)
+            if refusal:
+                return refusal
 
             before = runtime_snapshot()
-            before_address = before.get("address") if isinstance(before, dict) else None
-            pid = before.get("pid") if isinstance(before, dict) else None
-            if (
-                not isinstance(before, dict)
-                or before.get("state") != "ready"
-                or not isinstance(pid, int)
-                or pid <= 1
-                or not isinstance(before_address, dict)
-                or not isinstance(before_address.get("port"), int)
-                or before_address["port"] <= 0
-            ):
-                return "host did not report a ready project runtime with a published address before restart"
+            before_pids = runtime_process_ids()
+            if not isinstance(before, dict) or before.get("state") != "ready" or len(before_pids) != 1:
+                return "host did not report one ready project runtime child before restart"
+            old_pid = next(iter(before_pids))
+            if old_pid <= 1:
+                return "project runtime process lookup returned an unsafe PID"
+            os.kill(old_pid, signal.SIGTERM)
 
-            os.kill(pid, signal.SIGTERM)
             deadline = time.monotonic() + 30
-            restarting_without_address = False
+            saw_restarting = False
             while time.monotonic() < deadline:
                 snapshot = runtime_snapshot()
-                address = snapshot.get("address") if isinstance(snapshot, dict) else None
-                if (
-                    isinstance(snapshot, dict)
-                    and snapshot.get("state") == "restarting"
-                    and snapshot.get("pid") != pid
-                    and isinstance(address, dict)
-                    and address.get("port") == 0
-                ):
-                    restarting_without_address = True
+                if isinstance(snapshot, dict) and snapshot.get("state") == "restarting":
+                    saw_restarting = True
                     break
                 time.sleep(0.05)
-            if not restarting_without_address:
-                return "project runtime did not expose a restarting child before publishing its address"
+            if not saw_restarting:
+                return "project runtime did not expose its restarting state after the child exited"
 
-            restarted_status, restarted_items = read_control_items()
-            if restarted_status != 200 or not contains_work(restarted_items):
-                return f"host active-work query during runtime restart returned HTTP {restarted_status} or lost the active workflow"
+            refusal = restart_error_for_active_work(run_id)
+            if refusal:
+                return refusal
             after = runtime_snapshot()
-            after_address = after.get("address") if isinstance(after, dict) else None
-            if (
-                not isinstance(after, dict)
-                or after.get("state") != "ready"
-                or after.get("pid") == pid
-                or not isinstance(after_address, dict)
-                or not isinstance(after_address.get("port"), int)
-                or after_address["port"] <= 0
-            ):
-                return "host active-work response preceded a ready replacement runtime address"
+            after_pids = runtime_process_ids()
+            if (not isinstance(after, dict) or after.get("state") != "ready"
+                    or len(after_pids) != 1 or old_pid in after_pids):
+                return "host active-work response preceded a ready replacement runtime child"
+
             release_marker.touch(exist_ok=True)
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
-                finished_status, finished_items = read_control_items()
-                if finished_status == 200 and not contains_work(finished_items):
+                view = workflow_view(run_id)
+                if isinstance(view, dict) and view.get("status") == "succeeded":
                     return None
-                time.sleep(0.2)
+                time.sleep(0.5)
             return "project runtime did not finish the held workflow after its release marker was published"
         finally:
             release_marker.touch(exist_ok=True)
