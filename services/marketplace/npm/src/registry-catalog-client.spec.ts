@@ -37,6 +37,9 @@ describe('RegistryCatalogClient', () => {
       authorHandle: 'adapter-author',
       name: '@vendor/cache',
       primaryKind: 'adapter',
+      authorNamespaceId: 'private-namespace-must-not-leak',
+      allowlist: ['private-namespace-must-not-leak'],
+      visibility: 'public',
       meta: { name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0' },
       versions: [{ version: '1.2.0', publishedAt: '2026-01-01T00:00:00Z', integrity: 'sha256-test', primaryKind: 'adapter', meta: {
         name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0',

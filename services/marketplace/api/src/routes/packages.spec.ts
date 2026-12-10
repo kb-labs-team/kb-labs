@@ -21,7 +21,12 @@ const platformAdminHeaders = forwardedIdentityHeaders({
 }, internalSecret);
 
 type MarketplaceServer = Awaited<ReturnType<typeof createServer>>;
-type InjectOptions = Parameters<MarketplaceServer['inject']>[0];
+interface InjectOptions {
+  method: 'POST';
+  url: string;
+  headers?: Record<string, string | string[] | undefined>;
+  payload?: object | string | Buffer;
+}
 
 function injectAsPlatformAdmin(server: MarketplaceServer, options: InjectOptions) {
   return server.inject({
@@ -179,6 +184,7 @@ describe('Marketplace API error boundary', () => {
     roots.push(root);
     const { logger } = makeContextLogger();
     const source = createFailingSource(new Error('catalog route should not use generic source install'), true);
+    const genericInstall = vi.spyOn(source, 'install');
     const service = makeMarketplaceService({ platformRoot: root, logger, source });
     const summary = {
       handle: 'adapter-author', name: '@vendor/cache', fullName: 'adapter-author/@vendor/cache',
@@ -216,7 +222,7 @@ describe('Marketplace API error boundary', () => {
     expect(installAdapter).toHaveBeenCalledWith('@kb-labs/adapters-cache@1.2.0');
     expect(installed.statusCode).toBe(201);
     expect(installed.json()).toMatchObject({ ok: true, data: { scope: 'platform' } });
-    expect(source.install).not.toHaveBeenCalled();
+    expect(genericInstall).not.toHaveBeenCalled();
   });
 
   // case: S-051.2

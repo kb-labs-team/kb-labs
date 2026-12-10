@@ -34,7 +34,10 @@ describe('RegistryPackageSource', () => {
     const source = new RegistryPackageSource({ registryUrl: 'https://registry.test/', signingPublicKey: 'test-key' });
 
     await expect(source.resolveIdentity('@kb-labs/adapters-cache@1.2.0')).resolves.toMatchObject({
-      status: 'found', package: { id: '@vendor/adapter-artifact', canonicalIdentity: '@kb-labs/adapters-cache', version: '1.2.0' },
+      status: 'found', package: {
+        id: '@vendor/adapter-artifact', canonicalIdentity: '@kb-labs/adapters-cache', version: '1.2.0',
+        downloadUrl: 'https://registry.test/api/v1/packages/adapter-author/%40vendor%2Fadapter-artifact/1.2.0/tarball',
+      },
     });
     expect(source.registrySourceUrl).toBe('https://registry.test');
     const requested = new URL(String(fetchMock.mock.calls[0]?.[0]));
