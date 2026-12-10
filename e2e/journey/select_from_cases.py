@@ -1020,6 +1020,16 @@ def read_coverage_result(result: CompletedProcess[str]) -> dict:
     return payload
 
 
+def _journey_selectable_case(case: dict) -> bool:
+    if case.get("status") == "active":
+        return True
+    # One-off hosted verification only: this branch-scoped opt-in selects the
+    # already declared S-287 journey claims without changing case status.
+    raw_requested = journey_value("KB_JOURNEY_VERIFY_PLANNED_CASES", "") or ""
+    requested = {item.strip() for item in raw_requested.split(",") if item.strip()}
+    return case.get("status") == "planned" and case.get("id") == "S-287" and requested == {"S-287.1", "S-287.9"}
+
+
 def selectors_from_coverage(results: list[dict]) -> list[str]:
     selected: set[str] = set()
     for coverage in results:
@@ -1109,7 +1119,7 @@ def selection_from_coverage(results: list[dict], requested: str, *, mode: str | 
     root = resource_root()
     for coverage in results:
         for case in coverage.get("cases", []):
-            if case.get("status") != "active":
+            if not _journey_selectable_case(case):
                 continue
             case_id = case.get("id")
             if not isinstance(case_id, str):

@@ -103,6 +103,7 @@ jobs:
       BATCH_PRODUCER_INPUT: .journey/batch-input/producer
       BATCH_OUTPUT: .journey/batch/${{ github.run_id }}/local
       BATCH_SELECTION: ${{ needs.producer.outputs.selection }}
+      KB_JOURNEY_VERIFY_PLANNED_CASES: ${{ github.ref == 'refs/heads/batch/verify-s287-65d5f2f/cases/Uy0yODcuMSxTLTI4Ny45' && 'S-287.1,S-287.9' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

@@ -39,6 +39,28 @@ def coverage(mode: str, *, source: str, kind: str = "journey", status: str = "ac
 
 
 class CaseJourneySelectionTests(unittest.TestCase):
+    def test_planned_case_is_selectable_only_for_exact_s287_verification_opt_in(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/marketplace_steps.py"
+        declarations = _case_declarations(source, root)
+        steps = []
+        for step_id in ("S-287.1", "S-287.9"):
+            line = next(line for line, declaration in declarations.items()
+                        if step_id in (declaration.get("cases") or ()))
+            steps.append({"stepId": step_id, "claims": [
+                {"kind": "journey", "source": source, "line": line},
+            ]})
+        case = {"id": "S-287", "status": "planned", "steps": steps}
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("KB_JOURNEY_VERIFY_PLANNED_CASES", None)
+            self.assertFalse(select_from_cases._journey_selectable_case(case))
+        with patch.dict(os.environ, {"KB_JOURNEY_VERIFY_PLANNED_CASES": "S-287.1,S-287.9"}):
+            self.assertTrue(select_from_cases._journey_selectable_case(case))
+            self.assertFalse(select_from_cases._journey_selectable_case({"id": "S-047", "status": "planned"}))
+            resolved = selection_from_coverage([{"mode": "local", "cases": [case]}],
+                                               "S-287.1,S-287.9", mode="local")
+            self.assertEqual(resolved["steps"], ["S-287.1", "S-287.9"])
+
     def test_selection_only_prerequisites_do_not_gate_cross_runner_step_execution(self):
         journey = Journey("local", "cross-runner-selection-prerequisite")
         ran = []
