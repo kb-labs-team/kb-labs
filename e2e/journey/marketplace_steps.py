@@ -2094,7 +2094,9 @@ def run_marketplace_steps(journey: Journey, project_root: str | Path, project_id
 
                 show = kb_command(["config", "show", "--json"])
                 shown = _json(_run(show, cwd=project, env=fixture_env, runner=runner), show)
-                if (shown.get("platformRoot") != str(platform_root)
+                reported_platform_root = shown.get("platformRoot")
+                if (not isinstance(reported_platform_root, str)
+                        or Path(reported_platform_root).resolve() != platform_root
                         or shown.get("projectRoot") != str(project.resolve())
                         or shown.get("sameLocation") is not False):
                     return ("installed config show did not retain distinct platform and registered project roots: "
