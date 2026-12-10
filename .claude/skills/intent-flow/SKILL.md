@@ -1,6 +1,6 @@
 ---
-name: intent-flow
 description: Turn a product intent ("users should be able to…", a bug report, a feature idea) into a change through product cases first — case, then tests top-down, then code. Use at the start of any task that changes user-visible behavior of KB Labs.
+name: intent-flow
 paths:
     - docs/qa/scenarios/**
     - docs/product/**

@@ -1,5 +1,7 @@
 # KB Labs Cloud Deployment Architecture
 
+> **Team-specific historical snapshot:** this describes an Oracle Cloud setup, not a general self-hosting guide or a verified current deployment. Check current deployment documentation, product decisions, and infrastructure before using any settings here.
+
 ## 🏗️ Oracle Cloud Free Tier Setup
 
 ```

@@ -1,6 +1,6 @@
 ---
-name: docs-authoring
 description: Write and edit KB Labs technical documentation with accurate, useful examples. Use whenever changing Markdown or MDX documentation, including guides, READMEs, reference pages, and ADRs.
+name: docs-authoring
 paths:
     - '**/*.md'
     - '**/*.mdx'

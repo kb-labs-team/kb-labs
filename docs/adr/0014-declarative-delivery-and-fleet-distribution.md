@@ -6,6 +6,8 @@
 **Last Reviewed:** 2026-07-31
 **Tags:** delivery, deployment, architecture, distribution
 
+> **Status inconsistency:** ADR-0037 is still marked proposed. The supersession and acceptance status need reconciliation; this record is not proof that the replacement has been accepted or implemented.
+
 > **References:** [ADR-0012 — Platform / Project Scope](./0012-platform-project-scope.md), [ADR-0013 — Installer Config Placement](./0013-installer-config-placement.md)
 
 > **Superseded (2026-07-31):** [ADR-0037](./0037-containers-are-canonical-cloud-delivery.md) chose
