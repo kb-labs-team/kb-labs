@@ -39,6 +39,22 @@ def coverage(mode: str, *, source: str, kind: str = "journey", status: str = "ac
 
 
 class CaseJourneySelectionTests(unittest.TestCase):
+    def test_isolated_planned_s1989_materializes_its_real_workflow_claim(self):
+        root = Path(__file__).resolve().parents[2]
+        case = {"id": "S-198", "area": "workflows", "status": "planned"}
+        with patch.dict(os.environ, {"KB_JOURNEY_CASES": "S-198.9"}, clear=False):
+            materialized = select_from_cases._one_off_planned_case(case, root)
+            self.assertEqual([step["stepId"] for step in materialized["steps"]], ["S-198.9"])
+            self.assertEqual(materialized["steps"][0]["claims"][0]["source"],
+                             "e2e/journey/workflow_steps.py")
+            resolved = selection_from_coverage([{"mode": "local", "cases": [materialized]}],
+                                               "S-198.9", mode="local")
+            self.assertEqual(resolved["steps"], ["S-198.9"])
+            self.assertIsNone(select_from_cases._one_off_planned_case(
+                {"id": "S-287", "status": "planned"}, root))
+        with patch.dict(os.environ, {"KB_JOURNEY_CASES": "S-198.9,S-198.8"}, clear=False):
+            self.assertIsNone(select_from_cases._one_off_planned_case(case, root))
+
     def test_selection_only_prerequisites_do_not_gate_cross_runner_step_execution(self):
         journey = Journey("local", "cross-runner-selection-prerequisite")
         ran = []

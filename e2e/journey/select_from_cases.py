@@ -1037,6 +1037,50 @@ def selectors_from_coverage(results: list[dict]) -> list[str]:
     return sorted(selected)
 
 
+def _journey_selectable_case(case: dict) -> bool:
+    """Allow the isolated S-198.9 hosted batch without changing its planned status."""
+    if case.get("status") == "active":
+        return True
+    requested = set(read_requested_cases(os.environ))
+    return case.get("status") == "planned" and case.get("id") == "S-198" and requested == {"S-198.9"}
+
+
+def _one_off_planned_case(case: dict, root: Path) -> dict | None:
+    if case.get("status") != "planned" or not _journey_selectable_case(case):
+        return None
+    case_id = str(case["id"])
+    source = "e2e/journey/workflow_steps.py"
+    declarations = _case_declarations(source, root)
+    step_id = f"{case_id}.9"
+    line = next((line for line, declaration in declarations.items()
+                 if step_id in (declaration.get("cases") or ())), None)
+    if line is None:
+        raise ValueError(f"one-off planned verification has no source claim for {step_id}")
+    return {"id": case_id, "area": case.get("area"), "status": case.get("status"), "steps": [{
+        "stepId": step_id, "claims": [{"kind": "journey", "source": source, "line": line}],
+    }]}
+
+
+def _include_catalog_case(coverage: dict, catalog_case: dict, mode: str, root: Path) -> None:
+    cases = coverage.setdefault("cases", [])
+    case_id = catalog_case["id"]
+    existing = next((case for case in cases if case.get("id") == case_id), None)
+    one_off_case = _one_off_planned_case(catalog_case, root)
+    if one_off_case is not None:
+        if runners_for_source("e2e/journey/workflow_steps.py", mode):
+            if existing is None:
+                cases.append(one_off_case)
+            else:
+                existing.update(one_off_case)
+        elif existing is None:
+            cases.append({"id": case_id, "area": catalog_case.get("area"),
+                          "status": catalog_case.get("status"), "steps": []})
+        return
+    if existing is None:
+        cases.append({"id": case_id, "area": catalog_case.get("area"),
+                      "status": catalog_case.get("status"), "steps": []})
+
+
 def _area_step_groups(results: list[dict], area: str, mode: str | None = None) -> tuple[list[str], list[str]]:
     """Split active area step IDs by whether each has a journey claim."""
     if mode is not None and mode not in {"local", "secured"}:
@@ -1109,7 +1153,7 @@ def selection_from_coverage(results: list[dict], requested: str, *, mode: str | 
     root = resource_root()
     for coverage in results:
         for case in coverage.get("cases", []):
-            if case.get("status") != "active":
+            if not _journey_selectable_case(case):
                 continue
             case_id = case.get("id")
             if not isinstance(case_id, str):
@@ -1281,13 +1325,8 @@ def coverage_results(root: Path | None = None) -> list[dict]:
                 case["area"] = areas[case["id"]]
                 coverage_case_ids.add(case["id"])
         for case_id, catalog_case in catalog_cases.items():
-            if case_id not in coverage_case_ids:
-                coverage.setdefault("cases", []).append({
-                    "id": case_id,
-                    "area": catalog_case.get("area"),
-                    "status": catalog_case.get("status"),
-                    "steps": [],
-                })
+            if case_id not in coverage_case_ids or _one_off_planned_case(catalog_case, root) is not None:
+                _include_catalog_case(coverage, catalog_case, mode, root)
         results.append(coverage)
     return results
 
