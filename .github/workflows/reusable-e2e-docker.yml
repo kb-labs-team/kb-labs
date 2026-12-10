@@ -49,6 +49,14 @@ on:
         description: 'Completed workflow run that owns the immutable build bundle'
         type: string
         default: ''
+      prebuilt-artifact-source-sha:
+        description: 'Expected source SHA for a reusable immutable build bundle'
+        type: string
+        default: ''
+      rebuild-marketplace-registry:
+        description: 'Rebuild Registry app from checkout after restoring a diagnostic bundle'
+        type: boolean
+        default: false
       safe-log-tool-ref:
         description: 'Optional revision to use for safe log projection'
         type: string
@@ -166,11 +174,12 @@ jobs:
       - name: Verify immutable E2E bundle source
         if: ${{ (inputs.prebuilt-artifact != '' || inputs.prebuilt-files-artifact != '') && inputs.checkout-ref != '' }}
         env:
-          EXPECTED_SHA: ${{ inputs.checkout-ref }}
+          EXPECTED_SHA: ${{ inputs.prebuilt-artifact-source-sha || inputs.checkout-ref }}
+          CHECKOUT_SHA: ${{ inputs.checkout-ref }}
         run: |
           jq -e --arg sha "$EXPECTED_SHA" '.source_sha == $sha' /tmp/e2e-prebuilt/e2e-bundle-metadata.json > /dev/null
           (cd /tmp/e2e-prebuilt && sha256sum -c e2e-bundle.sha256)
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$CHECKOUT_SHA"
 
       - name: Extract immutable prebuilt E2E bundle
         if: inputs.prebuilt-artifact != '' || inputs.prebuilt-files-artifact != ''
@@ -183,6 +192,14 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Rebuild Marketplace Registry diagnostic executable
+        if: inputs.rebuild-marketplace-registry
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ inputs.checkout-ref }}"
+          pnpm --filter @kb-labs/marketplace-registry-app build
+          test -s services/marketplace-registry/app/dist/bootstrap.js
+          rg -q 'registry-bootstrap-failure' services/marketplace-registry/app/dist/bootstrap.js
 
       # ── Phase 1 of ADR-0017: persist kb-devkit CAS across runs ──────────
 

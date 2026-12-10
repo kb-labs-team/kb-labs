@@ -19,7 +19,11 @@ on:
         required: false
         type: string
       registry-diagnostic-source-sha:
-        description: Commit SHA recorded by the E2E bundle
+        description: Commit SHA to checkout and execute
+        required: false
+        type: string
+      registry-diagnostic-bundle-sha:
+        description: Commit SHA recorded by the reusable E2E bundle
         required: false
         type: string
       registry-diagnostic-log-tool-ref:
@@ -164,6 +168,8 @@ jobs:
       compose-project: kb-e2e-registry-diagnostic-${{ github.run_id }}
       prebuilt-artifact: ${{ inputs['registry-diagnostic-run-id'] != '' && format('pr-affected-e2e-{0}', inputs['registry-diagnostic-run-id']) || '' }}
       prebuilt-artifact-run-id: ${{ inputs['registry-diagnostic-run-id'] }}
+      prebuilt-artifact-source-sha: ${{ inputs['registry-diagnostic-bundle-sha'] }}
+      rebuild-marketplace-registry: true
       safe-log-tool-ref: ${{ inputs['registry-diagnostic-log-tool-ref'] }}
       cache-mode: off
     permissions:
