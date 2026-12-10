@@ -3,6 +3,7 @@ FROM node:24-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
+ENV KB_PLATFORM_ROOT=/app
 # HTTP server (StreamableHTTPServerTransport), NOT stdio — but defaults to
 # host "localhost" (src/bootstrap.ts), which accepts no traffic from outside
 # the container. Override explicitly.
