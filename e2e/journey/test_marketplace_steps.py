@@ -1383,7 +1383,7 @@ class MarketplaceStepTests(unittest.TestCase):
                     }}})
                 elif args[:3] == ["config", "show", "--json"]:
                     stdout = json.dumps({"ok": True, "data": {
-                        "platformRoot": str(active_platform.resolve()),
+                        "platformRoot": str(platform_root / "current"),
                         "projectRoot": str(cwd_path.resolve()),
                         "sameLocation": False,
                         "fields": [],
