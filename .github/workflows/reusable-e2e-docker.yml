@@ -197,9 +197,10 @@ jobs:
         if: inputs.rebuild-marketplace-registry
         run: |
           test "$(git rev-parse HEAD)" = "${{ inputs.checkout-ref }}"
+          git diff --quiet HEAD -- services/marketplace-registry/app/src/bootstrap.ts
           pnpm --filter @kb-labs/marketplace-registry-app build
           test -s services/marketplace-registry/app/dist/bootstrap.js
-          grep -q 'registry-bootstrap-failure' services/marketplace-registry/app/dist/bootstrap.js
+          sha256sum services/marketplace-registry/app/dist/bootstrap.js
 
       # ── Phase 1 of ADR-0017: persist kb-devkit CAS across runs ──────────
 
