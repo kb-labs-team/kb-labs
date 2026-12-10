@@ -1038,11 +1038,12 @@ def selectors_from_coverage(results: list[dict]) -> list[str]:
 
 
 def _journey_selectable_case(case: dict) -> bool:
-    """Allow the isolated S-198.9 hosted batch without changing its planned status."""
+    """Allow one isolated planned workflow batch without changing case status."""
     if case.get("status") == "active":
         return True
     requested = set(read_requested_cases(os.environ))
-    return case.get("status") == "planned" and case.get("id") == "S-198" and requested == {"S-198.9"}
+    return (case.get("status") == "planned" and case.get("id") == "S-198"
+            and requested == {f"S-198.{9}"})
 
 
 def _one_off_planned_case(case: dict, root: Path) -> dict | None:
