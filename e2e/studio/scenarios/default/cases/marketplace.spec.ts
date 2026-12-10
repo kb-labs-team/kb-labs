@@ -54,7 +54,7 @@ test('inspect Commit details in available plugins @S-182.2', async ({ page }) =>
   await openAvailablePlugins(page)
   await page.getByText('@kb-labs/commit', { exact: true }).first().click()
   await expect(page.getByRole('heading', { name: 'Commit Generator', exact: true })).toBeVisible()
-  await expect(page.getByText('v0.1.0', { exact: true })).toBeVisible()
+  await expect(page.locator('.plugin-status-strip').getByText('v0.1.0', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: 'Overview', exact: true }).click()
   await expect(page.getByText('Plugin ID', { exact: true })).toBeVisible()
   await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
