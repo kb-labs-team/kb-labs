@@ -38,11 +38,12 @@ requires Gateway to be running.
 
 ## Usage
 
-Gateway is a platform service — it starts automatically with `kb-dev start` and
-does not need to be installed separately.
+Gateway is a platform service and does not need to be installed separately.
+Start it with a prepared machine-local service configuration; choose a different
+network offset for an isolated stack.
 
 ```bash
-kb-dev start         # starts gateway + all dependent services
+kb-dev start --config .kb/devservices.dev.yaml --net-offset 0
 kb-dev status        # verify gateway is running
 ```
 

@@ -8,6 +8,8 @@ tags: ["workspace-agent", "cloud", "multi-user", "infrastructure"]
 
 # Multi-User Support
 
+> **Historical planning snapshot:** the `in_progress` status and unchecked items below have not been reconciled with the current implementation. Some routing and CLI work exists; verify each item against current cases and code before treating it as outstanding.
+
 > Поддержка 3 классов пользователей: разработчик (локально), тимлид (контейнер), C-level (web дашборды).
 
 ## Блок 1: Persistent Host Registry

@@ -17,11 +17,11 @@ Check `docs/product/decisions.md` for decisions that bound the intent: release s
 
 1. Search the catalog: `node ./cli/bin/dist/bin.js qa cases list --json` and `rg -l '<keyword>' docs/qa/scenarios`.
 2. If a case covers the capability, edit it: change the step's Expected, add a step with the next free id, or split a case that has grown two goals. Never renumber existing step ids; claims reference them.
-3. Otherwise, add a case using the next free `S-###` id and the frontmatter in `docs/qa/README.md`. Set `status: planned` until it is implemented, and set `release: true` only for platform-core and Commit-plugin behavior.
+3. Otherwise, add a case using the next free `S-###` id and the frontmatter in `docs/qa/README.md`. Set `status: planned` until it is implemented, and set `release: true` when the case gates releases, in accordance with the product decisions and ADR-0050.
 4. Every step is `Action → observable Expected`: a command, click or request, and what the user can see (output, exit code, page state, file, HTTP status, typed error `code` and hint). Verify each command, flag, route, field and UI selector against source.
 5. Validate: `node ./cli/bin/dist/bin.js qa cases validate --json` must report no diagnostics.
 
-The case change is the first commit: `docs(qa): …`.
+Keep the case change identifiable as the first stage. Create commits only when authorized by the user or applicable repository instructions.
 
 ## 3. Write failing tests, top-down
 
@@ -33,13 +33,13 @@ The case change is the first commit: `docs(qa): …`.
 
 Start with the journey or Playwright step that proves the user outcome, then add the integration and unit tests that pin the mechanics. Run them and confirm they fail for the right reason. Journey unit tests run with `python3 -m unittest discover -s e2e/journey -p 'test_*.py'`. The full journey needs the local gate (`scripts/local-gate.sh batch`).
 
-The tests are the second commit: `test(…): …`.
+Keep the tests identifiable as the second stage.
 
 ## 4. Implement
 
-Write the smallest change that turns the tests green. User-facing failures use the ADR-0049 error envelope (`code`, `message`, `hint`). Build what you touch with `corepack pnpm -r --filter "<pkg>..." build`, then run its type-check and tests. No legacy aliases or compatibility readers: the product has one consumer, so breaks are clean.
+Write the smallest change that turns the tests green. User-facing failures use the ADR-0049 error envelope (`code`, `message`, `hint`). Build in dependency order with `kb-devkit run build --affected` (or `pnpm build`), then run the relevant type-check and tests. No legacy aliases or compatibility readers: the product has one consumer, so breaks are clean.
 
-When the case's steps pass, change `status: planned` to `active`. The implementation is the third commit.
+When the case's steps pass, change `status: planned` to `active`. The implementation is the third stage.
 
 ## 5. Update derived artifacts
 
@@ -49,4 +49,4 @@ When the case's steps pass, change `status: planned` to `active`. The implementa
 
 ## Report
 
-List the commits in order (case → tests → code → docs), the steps each test claims, the verification output, what the full gate still has to confirm, and any product decision you made, with your recommendation for the owner.
+Describe the stages in order (case → tests → code → docs), the steps each test claims, the verification output, what the full gate still has to confirm, and any product decision you made, with your recommendation for the owner. List commits if they were authorized and created.

@@ -17,7 +17,7 @@
       "id": "kb-labs-create-plugin",
       "path": "skills/kb-labs-create-plugin/SKILL.md",
       "version": "1.0.0",
-      "description": "Scaffold a new KB Labs plugin (cli/core/contracts packages) following the platform-standard layout"
+      "description": "Scaffold a new plugin with the current KB Labs CLI and V3 manifest"
     },
     {
       "id": "kb-labs-create-product",
@@ -29,7 +29,7 @@
       "id": "kb-labs-troubleshoot",
       "path": "skills/kb-labs-troubleshoot/SKILL.md",
       "version": "1.0.0",
-      "description": "Diagnose KB Labs platform issues: stuck services, dirty submodules, port conflicts, broken builds"
+      "description": "Diagnose KB Labs installation, launcher, command discovery, and build failures"
     },
     {
       "id": "kb-labs-explore",
@@ -41,7 +41,7 @@
       "id": "kb-labs-update",
       "path": "skills/kb-labs-update/SKILL.md",
       "version": "1.0.0",
-      "description": "Safely update the installed KB Labs platform via kb-create update, including diff review"
+      "description": "Inspect or update an installed KB Labs platform using kb-create"
     }
   ]
 }

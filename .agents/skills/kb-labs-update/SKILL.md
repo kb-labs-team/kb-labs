@@ -1,89 +1,18 @@
 ---
 name: kb-labs-update
-description: Use when the user wants to update the installed KB Labs platform, upgrade to a new version, or asks "is there an update". Do not use for updating plugins (handled by the marketplace) or for pnpm-level dependency bumps.
+description: Inspect or update an installed KB Labs platform using kb-create. Use marketplace workflows for plugin updates and the package manager for ordinary dependency changes.
 user-invocable: true
 ---
 
-# Update the KB Labs Platform
+# Update the KB Labs platform
 
-Guide the user through a safe platform update using `kb-create update`.
-
-## Step 1: Show current install
-
-Before updating, show what is currently installed so the user can confirm:
+Establish whether the user wants only an availability check or has asked to apply an update. Inspect the installed launcher and platform with:
 
 ```bash
 kb-create status
+kb-create update --help
 ```
 
-## Step 2: Run the update with a dry diff
+Use the launcher's documented read-only planning or version information when available to answer a check-only request. Do not run `kb-create update` merely to inspect a diff: the current implementation can stage and activate an update, and a confirmation prompt is not guaranteed. If the user requested an update, use the installed launcher's supported options and preserve their requested version or channel. Do not infer permission for deployment, publication, or unrelated changes.
 
-`kb-create update` already computes and prints the diff before applying
-anything. Run it:
-
-```bash
-kb-create update
-```
-
-Expected output:
-
-- a list of added / updated / removed packages
-- a confirmation prompt before applying
-
-Review the diff with the user. Watch for:
-
-- **Removed packages** — was this intentional? If not, abort.
-- **Major version bumps** — check release notes before accepting.
-- **Core packages** (`@kb-labs/core-*`) — these affect plugin compatibility.
-
-If the user is unsure, they can abort at the prompt — nothing has been written
-at that point.
-
-## Step 3: Apply the update
-
-Confirm at the prompt. After `kb-create` finishes, it will also refresh Codex
-Code assets under `.Codex/skills/kb-labs-*` and the managed AGENTS.md section.
-
-## Step 4: Verify the update
-
-```bash
-kb-create doctor
-kb-create status
-pnpm kb --help
-```
-
-If services are configured:
-
-```bash
-pnpm kb-dev restart
-pnpm kb-dev status
-```
-
-## Step 5: Clear stale caches
-
-After an update, plugin manifests may have changed:
-
-```bash
-pnpm kb marketplace plugins refresh
-```
-
-## If the update fails partway
-
-Do not try to fix things by hand. Run:
-
-```bash
-kb-create doctor --json
-```
-
-and switch to the `kb-labs-troubleshoot` skill.
-
-## Important rules
-
-- Never bypass `kb-create update` by running `pnpm update @kb-labs/*` manually —
-  the launcher tracks state and resolves cross-package versions; manual bumps
-  will desynchronise the install.
-- Never delete `.kb/kb.config.json` to "start fresh" — it is the main platform
-  config and cannot be trivially recreated.
-- If the user wants to downgrade, the cleanest path is `kb-create uninstall`
-  followed by `kb-create` at the desired version. Warn them that project state
-  under `.kb/` is preserved by default but plugin data may be incompatible.
+After applying, check `kb-create status` and `kb-create doctor`; investigate any failure with `kb-labs-troubleshoot`. Preserve diagnostics and user data. Do not assume that reinstalling is a safe downgrade or that an update refreshes agent skills. In a development checkout, follow its service configuration and `kb-dev` rules if service verification is needed.

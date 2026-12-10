@@ -81,7 +81,7 @@ Use structured records as evidence. Do not infer a cause from a single message, 
    that their `applicationId`, `serviceId`, `instanceId`, and `layer` match.
 4. Compare the canonical lifecycle: `platform.ready` → `service.starting` → `service.ready` → request/plugin events → `service.stopping` → `service.stopped`.
 5. Classify the failure: startup/configuration, dependency, transport/request, plugin execution, shutdown, or noise/duplication.
-6. State the smallest root-cause fix and the exact verification command. Do not implement unless asked.
+6. Identify the smallest root-cause fix and the exact verification command. Implement it when the user requested a fix; otherwise report the evidence and recommendation.
 
 ## Contract to expect
 
