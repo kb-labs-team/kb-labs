@@ -3,6 +3,8 @@ import { test, expect } from '@playwright/test'
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
 const enabled = process.env.KB_STUDIO_MARKETPLACE_JOURNEY === '1'
 const accessMode = process.env.KB_ACCESS_MODE ?? 'local'
+const projectAName = process.env.KB_STUDIO_MARKETPLACE_PROJECT_A_NAME ?? 'Project-A'
+const projectBName = process.env.KB_STUDIO_MARKETPLACE_PROJECT_B_NAME ?? 'Project-B'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -41,7 +43,7 @@ async function selectProject(page: import('@playwright/test').Page, name: string
 
 test('Marketplace opens on installed packages @S-182.1', async ({ page }) => {
   await openMarketplace(page)
-  await selectProject(page, 'Project A')
+  await selectProject(page, projectAName)
   await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Adapters', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Browse available plugins', exact: true })).toBeVisible()
@@ -64,11 +66,11 @@ test('install Commit into project A from its Marketplace detail @S-182.3', async
   await openAvailablePlugins(page)
   await page.getByText('@kb-labs/commit', { exact: true }).first().click()
   await page.getByRole('combobox', { name: 'Project', exact: true }).click()
-  await page.getByText('Project A', { exact: true }).last().click()
+  await page.getByText(projectAName, { exact: true }).last().click()
   await page.getByRole('button', { name: 'Install Commit', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('Installed Commit for Project A')
+  await expect(page.getByRole('status')).toContainText(`Installed Commit for ${projectAName}`)
   await page.goto(`${GATEWAY}/marketplace`)
-  await selectProject(page, 'Project A')
+  await selectProject(page, projectAName)
   await expect(page.getByRole('row').filter({ hasText: '@kb-labs/commit' })).toContainText(/\d+\.\d+\.\d+/)
   await page.getByRole('menuitem', { name: /Commit$/ }).click()
   await expect(page.getByRole('heading', { name: 'Commit', exact: true })).toBeVisible()
@@ -79,7 +81,7 @@ test('keep project B unchanged after selecting it @S-182.4', async ({ page }) =>
   await openAvailablePlugins(page)
   await page.getByText('@kb-labs/commit', { exact: true }).first().click()
   await page.getByRole('combobox', { name: 'Project', exact: true }).click()
-  await page.getByText('Project B', { exact: true }).last().click()
+  await page.getByText(projectBName, { exact: true }).last().click()
   await page.getByRole('link', { name: 'Marketplace', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: '@kb-labs/commit' })).toHaveCount(0)
@@ -90,7 +92,7 @@ test('show actionable error when installing an unknown package @S-182.5', async 
   await signInIfSecured(page)
   await page.goto(`${GATEWAY}/plugins`)
   await page.getByRole('combobox', { name: 'Active project', exact: true }).click()
-  await page.getByText('Project A', { exact: true }).last().click()
+  await page.getByText(projectAName, { exact: true }).last().click()
   await page.getByLabel('Plugin package and version').fill('@kb-labs/unknown-package')
   await page.getByRole('button', { name: 'Install', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText(/package.*not found/i)
@@ -100,7 +102,7 @@ test('show actionable error when installing an unknown package @S-182.5', async 
 
 test('manage installed Commit from Marketplace @S-182.6', async ({ page }) => {
   await openMarketplace(page)
-  await selectProject(page, 'Project A')
+  await selectProject(page, projectAName)
   const commitRow = page.getByRole('row').filter({ hasText: '@kb-labs/commit' })
   await expect(commitRow).toBeVisible()
   await commitRow.getByRole('switch').click()
@@ -123,7 +125,7 @@ test('show unavailable plugins and retry the installed inventory @S-182.7', asyn
   })
   await signInIfSecured(page)
   await page.goto(`${GATEWAY}/marketplace`)
-  await selectProject(page, 'Project A')
+  await selectProject(page, projectAName)
   await expect(page.getByText('Plugins unavailable', { exact: true })).toBeVisible()
   shouldFail = false
   await page.getByRole('button', { name: 'Retry', exact: true }).click()

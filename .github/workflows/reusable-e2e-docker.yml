@@ -392,24 +392,26 @@ jobs:
               set -eu
               fixture_root=/tmp/kb-e2e-studio-marketplace
               cookie_jar="$fixture_root/session.cookies"
-              payload=$(jq -cn --arg path "$1" "{path:\$path}")
+              payload=$(jq -cn --arg path "$1" --arg name "$2" "{path:\$path,name:\$name}")
               curl -fsS -c "$cookie_jar" -b "$cookie_jar" \
                 -H "content-type: application/json" \
                 --data "$payload" http://localhost:4000/api/v1/projects | jq -er ".data.id"
-            ' sh "$1"
+            ' sh "$1" "$2"
           }
-          project_a=$(create_marketplace_project "/tmp/kb-e2e-studio-marketplace/Project A")
+          project_a=$(create_marketplace_project "/tmp/kb-e2e-studio-marketplace/Project A" "Project-A")
           if ! [[ "$project_a" =~ ^[A-Za-z0-9_-]+$ ]]; then
             echo "Platform did not register the installed Marketplace Project A fixture" >&2
             exit 1
           fi
           echo "KB_STUDIO_MARKETPLACE_PROJECT_A_ID=$project_a" >> "$GITHUB_ENV"
-          project_b=$(create_marketplace_project "/tmp/kb-e2e-studio-marketplace/Project B")
+          echo "KB_STUDIO_MARKETPLACE_PROJECT_A_NAME=Project-A" >> "$GITHUB_ENV"
+          project_b=$(create_marketplace_project "/tmp/kb-e2e-studio-marketplace/Project B" "Project-B")
           if ! [[ "$project_b" =~ ^[A-Za-z0-9_-]+$ ]]; then
             echo "Platform did not register the installed Marketplace Project B fixture" >&2
             exit 1
           fi
           echo "KB_STUDIO_MARKETPLACE_PROJECT_B_ID=$project_b" >> "$GITHUB_ENV"
+          echo "KB_STUDIO_MARKETPLACE_PROJECT_B_NAME=Project-B" >> "$GITHUB_ENV"
 
       - name: Run e2e tests (${{ inputs.suite }})
         run: |
