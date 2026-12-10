@@ -3,12 +3,14 @@ import { execFile } from 'node:child_process'
 import { mkdir, rm } from 'node:fs/promises'
 import { request as playwrightRequest, test, expect, type APIRequestContext } from '@playwright/test'
 import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
 import { GATEWAY, REGISTRY } from '@kb-labs/e2e-shared/urls.js'
 import { loginAdmin } from '@kb-labs/e2e-shared/auth.js'
 import { createRegistryIdentity } from '../../../../marketplace-registry/fixtures/identity.js'
 import { createTestAdapterTarball } from '../../../../marketplace-registry/fixtures/create-test-tarball.js'
 
 const REGISTRY_HANDLE = 'e2e-mi-author'
+const WORKSPACE_ROOT = fileURLToPath(new URL('../../../../../', import.meta.url))
 const PLATFORM_SCOPE = '/api/v1/marketplace/packages?scope=platform'
 const runFile = promisify(execFile)
 
@@ -86,7 +88,7 @@ async function projectEntries(admin: APIRequestContext, projectRoot: string): Pr
 
 async function createProjectRoot(path: string): Promise<void> {
   if (process.env.COMPOSE_PROJECT_NAME) {
-    await runFile('docker', ['compose', 'exec', '-T', 'platform', 'mkdir', '-p', path])
+    await runFile('docker', ['compose', 'exec', '-T', 'platform', 'mkdir', '-p', path], { cwd: WORKSPACE_ROOT })
   } else {
     await mkdir(path, { recursive: true })
   }
@@ -94,7 +96,7 @@ async function createProjectRoot(path: string): Promise<void> {
 
 async function removeProjectRoot(path: string): Promise<void> {
   if (process.env.COMPOSE_PROJECT_NAME) {
-    await runFile('docker', ['compose', 'exec', '-T', 'platform', 'rm', '-rf', '--', path])
+    await runFile('docker', ['compose', 'exec', '-T', 'platform', 'rm', '-rf', '--', path], { cwd: WORKSPACE_ROOT })
   } else {
     await rm(path, { recursive: true, force: true })
   }
