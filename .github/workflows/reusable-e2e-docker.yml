@@ -368,6 +368,19 @@ jobs:
               ;;
           esac
 
+      - name: Prepare installed Marketplace projects
+        if: inputs.suite == 'studio'
+        run: |
+          docker compose exec -T platform sh -lc 'mkdir -p "/tmp/kb-e2e-studio-marketplace/Project A" "/tmp/kb-e2e-studio-marketplace/Project B"'
+          project_a=$(curl -fsS -X POST http://localhost:4000/api/v1/projects \
+            -H 'content-type: application/json' \
+            --data '{"path":"/tmp/kb-e2e-studio-marketplace/Project A"}' | jq -er '.data.id')
+          echo "KB_STUDIO_MARKETPLACE_PROJECT_A_ID=$project_a" >> "$GITHUB_ENV"
+          project_b=$(curl -fsS -X POST http://localhost:4000/api/v1/projects \
+            -H 'content-type: application/json' \
+            --data '{"path":"/tmp/kb-e2e-studio-marketplace/Project B"}' | jq -er '.data.id')
+          echo "KB_STUDIO_MARKETPLACE_PROJECT_B_ID=$project_b" >> "$GITHUB_ENV"
+
       - name: Run e2e tests (${{ inputs.suite }})
         run: |
           chmod +x tools/kb-devkit/kb-devkit tools/kb-dev/kb-dev || true
@@ -378,7 +391,18 @@ jobs:
           CI: "true"
           KB_DEBUG: "true"
           E2E_SUITE:      ${{ inputs.suite }}
+          KB_STUDIO_MARKETPLACE_JOURNEY: ${{ inputs.suite == 'studio' && '1' || '' }}
           KB_DEV_BIN: ${{ github.workspace }}/tools/scripts/kb-dev-docker.sh
+
+      - name: Remove installed Marketplace project fixtures
+        if: always() && inputs.suite == 'studio'
+        run: |
+          for project_id in "${KB_STUDIO_MARKETPLACE_PROJECT_A_ID:-}" "${KB_STUDIO_MARKETPLACE_PROJECT_B_ID:-}"; do
+            if [ -n "$project_id" ]; then
+              curl -fsS -X DELETE "http://localhost:4000/api/v1/projects/$project_id" >/dev/null || true
+            fi
+          done
+          docker compose exec -T platform sh -lc 'rm -rf -- /tmp/kb-e2e-studio-marketplace' || true
 
       - name: Clean ROOT-03 secondary project
         if: always() && inputs.suite == 'platform'

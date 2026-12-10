@@ -7,6 +7,7 @@ import type { DataSources } from '@kb-labs/studio-data-client';
 import { DataSourcesContext } from '@/providers/data-sources-provider';
 import { ProjectContextProvider } from '@/providers/project-context-provider';
 import { PluginsPage } from '../marketplace-page';
+import { AvailablePluginsPage } from '../available-plugins-page';
 
 describe('PluginsPage', () => {
   beforeEach(() => {
@@ -25,7 +26,11 @@ describe('PluginsPage', () => {
       id: '@kb-labs/adapters-fs', version: '1.0.0', source: 'marketplace',
       primaryKind: 'adapter', provides: ['adapter'], enabled: true, scope: 'platform',
     }]);
-    const sources = { projectPlugins: { listPlugins }, marketplaceInventory: { listPlatformAdapters } } as unknown as DataSources;
+    const sources = {
+      projectPlugins: { listPlugins },
+      marketplaceInventory: { listPlatformAdapters },
+      plugins: { getPlugins: vi.fn().mockResolvedValue({ manifests: [], apiBasePath: '' }) },
+    } as unknown as DataSources;
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
     render(
@@ -35,7 +40,7 @@ describe('PluginsPage', () => {
             <MemoryRouter initialEntries={['/marketplace']}>
               <Routes>
                 <Route path="/marketplace" element={<PluginsPage />} />
-                <Route path="/marketplace/catalog" element={<div>Marketplace Registry catalog</div>} />
+                <Route path="/marketplace/catalog" element={<AvailablePluginsPage />} />
               </Routes>
             </MemoryRouter>
           </ProjectContextProvider>
@@ -43,17 +48,17 @@ describe('PluginsPage', () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.getByRole('heading', { name: 'Marketplace', exact: true })).toBeDefined();
-    expect(screen.getByRole('heading', { name: 'Plugins', exact: true })).toBeDefined();
-    expect(screen.getByRole('heading', { name: 'Adapters', exact: true })).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Open marketplace', exact: true })).toBeDefined();
+    expect(screen.getByRole('heading', { name: 'Marketplace' })).toBeDefined();
+    expect(screen.getByRole('heading', { name: 'Plugins' })).toBeDefined();
+    expect(screen.getByRole('heading', { name: 'Adapters' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Browse available plugins' })).toBeDefined();
     expect(screen.queryByRole('tab')).toBeNull();
     await screen.findByText('No plugins installed');
     expect(await screen.findByText('@kb-labs/adapters-fs')).toBeDefined();
     expect(listPlatformAdapters).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open marketplace', exact: true }));
-    expect(await screen.findByText('Marketplace Registry catalog')).toBeDefined();
-    expect(listPlugins).toHaveBeenCalledWith('project-a');
+    fireEvent.click(screen.getByRole('button', { name: 'Browse available plugins' }));
+    expect(await screen.findByPlaceholderText('Search extensions...')).toBeDefined();
+    expect(sources.plugins!.getPlugins).toHaveBeenCalledTimes(1);
   });
 });
