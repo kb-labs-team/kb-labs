@@ -10,6 +10,7 @@ import * as fs from 'node:fs/promises';
 import { extract } from 'tar';
 import * as os from 'node:os';
 import type { MarketplaceSource, ResolvedPackage, InstalledPackage } from '@kb-labs/marketplace-contracts';
+import { registryEndpointUrl } from './registry-url.js';
 
 export class RegistryPackageError extends Error {
   readonly code: string;
@@ -36,6 +37,7 @@ export interface RegistrySourceOptions {
 export class RegistryPackageSource implements MarketplaceSource {
   readonly kind = 'registry' as const;
   readonly verificationKey: string;
+  readonly registrySourceUrl: string;
   private readonly baseUrl: string;
   private readonly authToken?: string;
   private readonly shareToken?: string;
@@ -43,6 +45,7 @@ export class RegistryPackageSource implements MarketplaceSource {
 
   constructor(opts: RegistrySourceOptions) {
     this.baseUrl = opts.registryUrl.replace(/\/$/, '');
+    this.registrySourceUrl = this.baseUrl;
     this.authToken = opts.authToken;
     this.shareToken = opts.shareToken;
     if (!opts.signingPublicKey) {
@@ -55,7 +58,9 @@ export class RegistryPackageSource implements MarketplaceSource {
     const { identity: canonicalIdentity, version } = splitIdentityVersion(identity);
     const query = new URLSearchParams({ identity: canonicalIdentity });
     if (version) { query.set('version', version); }
-    const response = await this.fetch(`${this.baseUrl}/api/v1/resolve?${query.toString()}`, identity);
+    const resolveUrl = new URL(registryEndpointUrl(this.baseUrl, 'resolve'));
+    resolveUrl.search = query.toString();
+    const response = await this.fetch(resolveUrl.toString(), identity);
     if (!response.ok) {
       const code = response.status === 401 || response.status === 403
         ? 'AUTH_FAILED'
@@ -64,9 +69,7 @@ export class RegistryPackageSource implements MarketplaceSource {
     }
     const result = await response.json() as import('@kb-labs/marketplace-contracts').MarketplaceSourceResolution;
     if (result.status !== 'found') { return result; }
-    const downloadUrl = result.package.downloadUrl
-      ? this.resolveDownloadUrl(result.package.downloadUrl, result.package.id)
-      : undefined;
+    const downloadUrl = this.createTrustedDownloadUrl(result.package.signatureSubject, result.package.version, result.package.id);
     return {
       ...result,
       package: {
@@ -152,6 +155,22 @@ export class RegistryPackageSource implements MarketplaceSource {
       );
     }
     return resolved.toString();
+  }
+
+  private createTrustedDownloadUrl(signatureSubject: string | undefined, version: string, identity: string): string | undefined {
+    if (!signatureSubject) { return undefined; }
+    const separator = signatureSubject.indexOf('/');
+    if (separator <= 0 || separator === signatureSubject.length - 1) { return undefined; }
+    const handle = signatureSubject.slice(0, separator);
+    const name = signatureSubject.slice(separator + 1);
+    const packageParts = name.startsWith('@') ? name.slice(1).split('/') : name.split('/');
+    if (!/^[a-z0-9-]{2,32}$/.test(handle) ||
+      packageParts.length !== (name.startsWith('@') ? 2 : 1) ||
+      packageParts.some(part => !/^[A-Za-z0-9._-]+$/.test(part) || part === '.' || part === '..')) {
+      return undefined;
+    }
+    const endpoint = `packages/${encodeURIComponent(handle)}/${encodeURIComponent(name)}/${encodeURIComponent(version)}/tarball`;
+    return this.resolveDownloadUrl(registryEndpointUrl(this.baseUrl, endpoint), identity);
   }
 
   withShareToken(token: string): RegistryPackageSource {

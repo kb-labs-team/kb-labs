@@ -13,6 +13,7 @@ import { MarketplaceService } from "@kb-labs/marketplace-core";
 import { createExtensionStore } from "@kb-labs/core-extension-store";
 import {
   NpmPackageSource,
+  RegistryCatalogClient,
   RegistryPackageSource,
 } from "@kb-labs/marketplace-npm";
 
@@ -53,12 +54,14 @@ export async function setup({
       })]
       : []),
   ];
+  const registryCatalogSource = sourcesConfig.find(source => source.kind === 'registry');
 
   const service = new MarketplaceService({
     platformRoot,
     logger,
     extensionStore: createExtensionStore({ platformRoot }),
     sources,
+    ...(registryCatalogSource ? { registryCatalog: new RegistryCatalogClient(registryCatalogSource.url) } : {}),
     resolveSelectedAdapterSlot: async (packageId) => {
       const currentConfig = await readKbConfig(repoRoot);
       const data = isRecord(currentConfig?.data) ? currentConfig.data : {};

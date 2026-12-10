@@ -219,6 +219,8 @@ export type MarketplaceLockEntry = MarketplaceEntry | MarketplaceAdapterEntry;
 
 export interface MarketplaceResolvedIdentity {
   id: string;
+  /** Registry manifest identity; may differ from the package.json name in `id`. */
+  canonicalIdentity?: string;
   version: string;
   integrity: string;
   signature?: EntitySignature;
