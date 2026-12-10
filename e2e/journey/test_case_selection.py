@@ -52,12 +52,17 @@ class CaseJourneySelectionTests(unittest.TestCase):
             materialized = select_from_cases._one_off_planned_case(case, root)
             self.assertIsNotNone(materialized)
             self.assertEqual([step["stepId"] for step in materialized["steps"]], ["S-287.1", "S-287.9"])
-            resolved = selection_from_coverage([{"mode": "local", "cases": [materialized]}],
+            local = {"mode": "local", "cases": [{**case, "steps": []}]}
+            secured_coverage = {"mode": "secured", "cases": [{**case, "steps": []}]}
+            select_from_cases._include_catalog_case(local, case, "local", root)
+            select_from_cases._include_catalog_case(secured_coverage, case, "secured", root)
+            self.assertEqual([step["stepId"] for step in local["cases"][0]["steps"]],
+                             ["S-287.1", "S-287.9"])
+            self.assertEqual(secured_coverage["cases"][0]["steps"], [])
+            resolved = selection_from_coverage([local, secured_coverage],
                                                "S-287.1,S-287.9", mode="local")
             self.assertEqual(resolved["steps"], ["S-287.1", "S-287.9"])
-            secured = selection_from_coverage([{"mode": "local", "cases": [materialized]},
-                                               {"mode": "secured", "cases": [case]}],
-                                              "S-287.1,S-287.9", mode="secured")
+            secured = selection_from_coverage([local, secured_coverage], "S-287.1,S-287.9", mode="secured")
             self.assertEqual(secured["runners"], [])
 
     def test_selection_only_prerequisites_do_not_gate_cross_runner_step_execution(self):

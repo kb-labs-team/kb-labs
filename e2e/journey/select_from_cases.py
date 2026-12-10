@@ -1051,6 +1051,26 @@ def _one_off_planned_case(case: dict, root: Path) -> dict | None:
     return {"id": case_id, "area": case.get("area"), "status": case.get("status"), "steps": steps}
 
 
+def _include_catalog_case(coverage: dict, catalog_case: dict, mode: str, root: Path) -> None:
+    cases = coverage.setdefault("cases", [])
+    case_id = catalog_case["id"]
+    existing = next((case for case in cases if case.get("id") == case_id), None)
+    one_off_case = _one_off_planned_case(catalog_case, root)
+    if one_off_case is not None:
+        if mode == "local":
+            if existing is None:
+                cases.append(one_off_case)
+            else:
+                existing.update(one_off_case)
+        elif existing is None:
+            cases.append({"id": case_id, "area": catalog_case.get("area"),
+                          "status": catalog_case.get("status"), "steps": []})
+        return
+    if existing is None:
+        cases.append({"id": case_id, "area": catalog_case.get("area"),
+                      "status": catalog_case.get("status"), "steps": []})
+
+
 def selectors_from_coverage(results: list[dict]) -> list[str]:
     selected: set[str] = set()
     for coverage in results:
@@ -1312,16 +1332,8 @@ def coverage_results(root: Path | None = None) -> list[dict]:
                 case["area"] = areas[case["id"]]
                 coverage_case_ids.add(case["id"])
         for case_id, catalog_case in catalog_cases.items():
-            if case_id not in coverage_case_ids:
-                one_off_case = _one_off_planned_case(catalog_case, root)
-                if one_off_case is not None and mode != "local":
-                    one_off_case = None
-                coverage.setdefault("cases", []).append(one_off_case or {
-                    "id": case_id,
-                    "area": catalog_case.get("area"),
-                    "status": catalog_case.get("status"),
-                    "steps": [],
-                })
+            if case_id not in coverage_case_ids or _one_off_planned_case(catalog_case, root) is not None:
+                _include_catalog_case(coverage, catalog_case, mode, root)
         results.append(coverage)
     return results
 
