@@ -31,6 +31,33 @@ export function createTestTarball(
     })
   }
 
+  return packTarball(files)
+}
+
+/**
+ * Builds an installable adapter artifact with a real ESM adapter manifest.
+ * `manifest.id` may intentionally differ from `pkgJson.name` for Registry
+ * canonical-identity journey coverage.
+ */
+export function createTestAdapterTarball(
+  pkgJson: Record<string, unknown>,
+  manifest: Record<string, unknown>,
+): Buffer {
+  const packageJson = {
+    ...pkgJson,
+    type: 'module',
+    kb: {
+      ...(pkgJson.kb && typeof pkgJson.kb === 'object' && !Array.isArray(pkgJson.kb) ? pkgJson.kb : {}),
+      adapter: { manifest: './dist/manifest.js' },
+    },
+  }
+  return packTarball([
+    { name: 'package/package.json', content: Buffer.from(JSON.stringify(packageJson, null, 2)) },
+    { name: 'package/dist/manifest.js', content: Buffer.from(`export const manifest = ${JSON.stringify(manifest)};\n`) },
+  ])
+}
+
+function packTarball(files: Array<{ name: string; content: Buffer }>): Buffer {
   const blocks: Buffer[] = []
   for (const file of files) {
     blocks.push(buildTarHeader(file.name, file.content.length))
