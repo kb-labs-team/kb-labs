@@ -38,10 +38,14 @@ export interface HttpServiceTransportConfig {
  * two never drift.
  */
 export function applyPortOffset(url: string, offset: number): string {
-  if (!offset) return url;
+  if (!offset) {
+    return url;
+  }
   try {
     const u = new URL(url);
-    if (!u.port) return url;
+    if (!u.port) {
+      return url;
+    }
     u.port = String(Number(u.port) + offset);
     return u.toString().replace(/\/$/, '');
   } catch {
@@ -76,10 +80,31 @@ export class HttpServiceTransport implements IServiceTransport {
     }
   }
 
+  /** Publishes a module's actual ephemeral bind address into this transport. */
+  async publishListenAddress(
+    serviceId: string,
+    address: { host: string; port: number },
+  ): Promise<void> {
+    const previous = this.pools.get(serviceId);
+    const authorityHost = address.host.includes(":") ? `[${address.host}]` : address.host;
+    this.config.services[serviceId] = {
+      url: `http://${authorityHost}:${address.port}`,
+    };
+    this.pools.set(serviceId, new Pool(this.config.services[serviceId]!.url, {
+      connections: 10,
+      pipelining: 0,
+    }));
+    await previous?.close();
+  }
+
   connectionInfo(serviceId: string): ServiceConnectionInfo | undefined {
     const svc = this.config.services[serviceId];
-    if (!svc) return undefined;
-    if (svc.socketPath) assertResolvedSocketPath(svc.socketPath, serviceId);
+    if (!svc) {
+      return undefined;
+    }
+    if (svc.socketPath) {
+      assertResolvedSocketPath(svc.socketPath, serviceId);
+    }
     const baseUrl = svc.socketPath ? svc.url : applyPortOffset(svc.url, this.offset);
     return { baseUrl, socketPath: svc.socketPath };
   }
@@ -104,19 +129,21 @@ export class HttpServiceTransport implements IServiceTransport {
 
   listenAddress(serviceId: string): ServiceListenAddress | undefined {
     const svc = this.config.services[serviceId];
-    if (!svc) return undefined;
+    if (!svc) {
+      return undefined;
+    }
     if (svc.socketPath) {
       assertResolvedSocketPath(svc.socketPath, serviceId);
       return { socketPath: svc.socketPath };
     }
-    // Same offset as the route, so bind and route ports never drift. Host is
-    // omitted — the local adapter doesn't own the bind host; the daemon keeps
-    // its own host config. Guard a url without an explicit port (would parse to
-    // 0): return undefined so the caller falls back to its default port.
+    // Guard a url without an explicit port (would parse to 0): return undefined
+    // so the caller falls back to its default port.
     let port: number;
     try {
       const u = new URL(applyPortOffset(svc.url, this.offset));
-      if (!u.port) return undefined;
+      if (!u.port) {
+        return undefined;
+      }
       port = Number(u.port);
     } catch {
       return undefined;
@@ -145,7 +172,9 @@ export class HttpServiceTransport implements IServiceTransport {
 
   private async _request(serviceId: string, req: ServiceTransportRequest) {
     const pool = this.pools.get(serviceId);
-    if (!pool) throw new Error(`Unknown service: ${serviceId}`);
+    if (!pool) {
+      throw new Error(`Unknown service: ${serviceId}`);
+    }
 
     const svc = this.config.services[serviceId]!;
     const method = req.metadata?.['http-method'] ?? (req.payload !== undefined ? 'POST' : 'GET');

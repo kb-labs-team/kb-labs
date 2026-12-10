@@ -393,8 +393,9 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         canonical_root = str(Path(project_root).resolve())
         responses = [
             (200, {"id": "prj_a", "path": canonical_root}, {}),
-            (200, {"projectRuntimes": {"runtimes": [{"projectId": "prj_a", "state": "ready"}]}}, {}),
+            (200, {"status": "healthy", "components": []}, {}),
             (200, {"status": "healthy"}, {}),
+            (200, {"projectRuntimes": {"runtimes": [{"projectId": "prj_a", "state": "ready"}]}}, {}),
         ]
         journey = Journey("local", "runtime-identity-registered-project-state")
         graph = FlowGraph(journey, {name: spec["depends_on"] for name, spec in service_runner.SERVICE_GROUPS.items()},
@@ -405,13 +406,51 @@ class ProjectMcpJourneyTests(unittest.TestCase):
                           value=lambda: {"id": "prj_a", "root": project_root})
         service_runner.prepare_service_api_session(graph, "local")
         checks_by_name = {name: check for name, _, check, _, _, _ in checks("local", graph)}
-        with patch("service_runner.request_ux_success", side_effect=responses) as request:
+        with patch("service_runner.project_service_path",
+                   side_effect=lambda project_id, service, *parts:
+                   f"/api/v1/projects/{project_id}/{service}/{'/'.join(parts)}"), \
+                patch("service_runner.request_mcp", return_value=(200, {
+                    "result": {"protocolVersion": "2025-03-26"},
+                }, {})) as request_mcp, \
+                patch("service_runner.request_ux_success", side_effect=responses) as request:
             self.assertIsNone(checks_by_name["registered project runtime identity"]())
 
         self.assertEqual(
             [call.args[0] for call in request.call_args_list],
-            ["/api/v1/projects/prj_a", "/health", "/api/v1/projects/prj_a/rest/health"],
+            ["/api/v1/projects/prj_a", "/api/v1/projects/prj_a/rest/health",
+             "/api/v1/projects/prj_a/workflow/health", "/health"],
         )
+        self.assertEqual(request_mcp.call_args.args[0], "/api/v1/projects/prj_a/mcp/")
+
+    def test_registered_runtime_identity_rejects_a_runtime_that_is_not_ready(self):
+        project_root = "/tmp/journey-project"
+        canonical_root = str(Path(project_root).resolve())
+        responses = [
+            (200, {"id": "prj_a", "path": canonical_root}, {}),
+            (200, {"status": "healthy", "components": []}, {}),
+            (200, {"status": "healthy"}, {}),
+            (200, {"projectRuntimes": {"runtimes": [{"projectId": "prj_a", "state": "starting"}]}}, {}),
+        ]
+        journey = Journey("local", "runtime-identity-runtime-not-ready")
+        graph = FlowGraph(journey, {name: spec["depends_on"] for name, spec in service_runner.SERVICE_GROUPS.items()},
+                          groups=service_runner.SERVICE_GROUPS, states={
+                              "host-running": {"passed": True, "evidence": "test host is running"},
+                          })
+        graph.probe_state("project-registered", "project", "test registration probe", lambda: None,
+                          value=lambda: {"id": "prj_a", "root": project_root})
+        service_runner.prepare_service_api_session(graph, "local")
+        checks_by_name = {name: check for name, _, check, _, _, _ in checks("local", graph)}
+        with patch("service_runner.project_service_path",
+                   side_effect=lambda project_id, service, *parts:
+                   f"/api/v1/projects/{project_id}/{service}/{'/'.join(parts)}"), \
+                patch("service_runner.request_mcp", return_value=(200, {
+                    "result": {"protocolVersion": "2025-03-26"},
+                }, {})), \
+                patch("service_runner.request_ux_success", side_effect=responses):
+            self.assertEqual(
+                checks_by_name["registered project runtime identity"](),
+                "host health did not list registered project prj_a as a ready runtime",
+            )
 
     def test_project_health_claim_rejects_unhealthy_payload_and_accepts_service_health_status(self):
         from service_runner import expect_project_service_health

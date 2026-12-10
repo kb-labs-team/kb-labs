@@ -4,7 +4,7 @@
  */
 
 import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
-import { getListenOptions } from "@kb-labs/shared-http";
+import { getListenOptions, publishTcpListenAddress } from "@kb-labs/shared-http";
 import { runService, type ServiceContext } from "@kb-labs/shared-daemon";
 import { readKbConfig, type MarketplaceSourcesConfig } from "@kb-labs/core-config";
 import { createErrorEnvelope, ErrorEnvelopeError } from "@kb-labs/core-platform/error-envelope";
@@ -29,6 +29,7 @@ export async function setup({
   port,
   host,
   platformRoot,
+  publishListenAddress,
 }: ServiceContext): Promise<() => Promise<void>> {
   const repoRoot = platformRoot;
 
@@ -75,6 +76,7 @@ export async function setup({
 
   const server = await createServer({ service, port, logger });
   await server.listen(getListenOptions(port, host));
+  await publishTcpListenAddress(server.server.address(), host, publishListenAddress, "Marketplace service");
 
   logger.info(`Marketplace service listening on http://${host}:${port}`);
   logger.info(`OpenAPI docs: http://localhost:${port}/docs`);

@@ -33,7 +33,7 @@ describe("HostServiceTransport", () => {
       baseUrl: "http://127.0.0.1:41001",
       socketPath: undefined,
     });
-    expect(transport.listenAddress("state-daemon")).toEqual({ port: 41002 });
+    expect(transport.listenAddress("state-daemon")).toEqual({ port: 41002, host: "127.0.0.1" });
     expect(transport.connectionInfo("rest")).toBeUndefined();
   });
 
@@ -44,7 +44,7 @@ describe("HostServiceTransport", () => {
       const transport = new HostServiceTransport(
         createGeneratedTransport({ marketplace: 41001 }),
       );
-      expect(transport.listenAddress("marketplace")).toEqual({ port: 41001 });
+      expect(transport.listenAddress("marketplace")).toEqual({ port: 41001, host: "127.0.0.1" });
     } finally {
       if (previous === undefined) {delete process.env.KB_NET_OFFSET;}
       else {process.env.KB_NET_OFFSET = previous;}
@@ -65,11 +65,12 @@ describe("HostServiceTransport", () => {
     expect(transport.connectionInfo("marketplace")?.baseUrl).toBe(
       "http://127.0.0.1:41500",
     );
-    expect(transport.listenAddress("marketplace")).toEqual({ port: 41500 });
+    expect(transport.listenAddress("marketplace")).toEqual({ port: 41500, host: "127.0.0.1" });
     // Services the host does not run stay routable through the configured map.
     expect(transport.connectionInfo("rest")?.baseUrl).toBe(
       "http://127.0.0.1:41501",
     );
+    expect(transport.listenAddress("rest")).toEqual({ port: 41501 });
     // The rest is generated.
     expect(transport.connectionInfo("state-daemon")?.baseUrl).toBe(
       "http://127.0.0.1:41002",
@@ -77,6 +78,16 @@ describe("HostServiceTransport", () => {
 
     await transport.call("rest", { path: "/health" });
     expect(configured.call).toHaveBeenCalledWith("rest", { path: "/health" });
+  });
+
+  it("adds route hosts only for host-owned TCP modules", () => {
+    const configured = configuredTransport({
+      marketplace: "http://127.0.0.2:41500",
+      rest: "http://127.0.0.2:41501",
+    });
+    const transport = new HostServiceTransport(createGeneratedTransport({}), configured);
+    expect(transport.listenAddress("marketplace")).toEqual({ port: 41500, host: "127.0.0.2" });
+    expect(transport.listenAddress("rest")).toEqual({ port: 41501 });
   });
 
   it("releases the generated pools on close", async () => {

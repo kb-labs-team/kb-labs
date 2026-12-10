@@ -1,7 +1,7 @@
 /**
- * The host with project routing: real gateway, real `launchPlatform`, real
- * project registry (temp KB_HOME) and real child processes, with the fake
- * runtime script standing in for `kb-project-runtime`.
+ * The host with project routing: real gateway, platform launch, project
+ * registry, and child processes. Most tests use the fake runtime fixture;
+ * focused runtime integration cases launch the built `kb-project-runtime`.
  */
 
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createProjectRegistry } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import { getCatalogEntry, renderTemplate } from "@kb-labs/core-platform";
-import { startTestHost, type HostFixtureConfig, type RunningHost } from "./harness.js";
+import { isPortListening, startTestHost, type HostFixtureConfig, type RunningHost } from "./harness.js";
 import {
   FAKE_RUNTIME_ENTRY,
   isAlive,
@@ -73,23 +73,107 @@ function csrfCookie(response: Response): string {
   return decodeURIComponent(csrf.slice("kb_csrf=".length));
 }
 
-function runtimeModulePort(outputTail: string, moduleId: string): number | undefined {
+function runtimeRestAddress(outputTail: string): { host: string; port: number } | undefined {
+  let latestAddress: { host: string; port: number } | undefined;
   for (const line of outputTail.split(/\r?\n/u)) {
     try {
       const metadataStart = line.indexOf("{");
       if (metadataStart < 0) {
         continue;
       }
-      const record = JSON.parse(line.slice(metadataStart)) as { event?: unknown; moduleId?: unknown; port?: unknown };
-      if (record.event === "service.starting" && record.moduleId === moduleId
-          && typeof record.port === "number" && Number.isInteger(record.port)) {
-        return record.port;
+      const record = JSON.parse(line.slice(metadataStart)) as {
+        msg?: unknown;
+        message?: unknown;
+        address?: unknown;
+      };
+      const logMessage = record.msg ?? record.message;
+      if (logMessage !== "REST API server listening"
+          && !line.slice(0, metadataStart).includes("REST API server listening")) {
+        continue;
+      }
+      if (typeof record.address !== "string") {
+        continue;
+      }
+      // The REST bootstrap logs the same address it just published to the
+      // runtime transport. Only accept that actual HTTP loopback address.
+      const address = new URL(record.address);
+      let host = address.hostname;
+      if (host.startsWith("[") && host.endsWith("]")) {
+        host = host.slice(1, -1);
+      }
+      const port = Number(address.port);
+      const isLoopback = host === "127.0.0.1" || host === "::1" || host === "localhost";
+      if (address.protocol === "http:" && isLoopback && Number.isInteger(port)
+          && port > 0 && port <= 65535) {
+        latestAddress = { host, port };
       }
     } catch {
       // Runtime output also includes non-JSON adapter messages.
     }
   }
-  return undefined;
+  return latestAddress;
+}
+
+function runtimeRestLogSummary(outputTail: string): string {
+  const entries: Array<Record<string, unknown>> = [];
+  for (const line of outputTail.split(/\r?\n/u)) {
+    const metadataStart = line.indexOf("{");
+    if (metadataStart < 0) {
+      continue;
+    }
+    try {
+      const record = JSON.parse(line.slice(metadataStart)) as Record<string, unknown>;
+      const message = record.msg ?? record.message;
+      const prefix = line.slice(0, metadataStart);
+      if (String(message ?? prefix).toLowerCase().includes("rest")
+          || record.moduleId === "rest" || record.serviceId === "rest") {
+        entries.push({
+          prefix: prefix.trim(),
+          message,
+          event: record.event,
+          moduleId: record.moduleId,
+          serviceId: record.serviceId,
+          port: record.port,
+          address: record.address,
+        });
+      }
+    } catch {
+      // Ignore non-JSON child output; only structured listener records matter.
+    }
+  }
+  return JSON.stringify(entries);
+}
+
+describe("runtime REST address output", () => {
+  it("uses the latest listener publication after restarts, including IPv6 addresses", () => {
+    const output = [
+      JSON.stringify({ msg: "Service starting", event: "service.starting", moduleId: "rest", port: 0 }),
+      JSON.stringify({ msg: "REST API server listening", address: "http://127.0.0.1:41001" }),
+      JSON.stringify({ msg: "REST API server listening", address: "http://[::1]:41002" }),
+    ].join("\n");
+
+    expect(runtimeRestAddress(output)).toEqual({ host: "::1", port: 41002 });
+  });
+
+  it("does not report an address before REST publishes a bound listener", () => {
+    const output = [
+      JSON.stringify({ msg: "Service starting", event: "service.starting", moduleId: "rest", port: 41001 }),
+      JSON.stringify({ msg: "REST API server listening", address: "http://127.0.0.1:0" }),
+      JSON.stringify({ msg: "REST API server listening", address: "https://127.0.0.1:41002" }),
+      JSON.stringify({ msg: "REST API server listening", address: "http://192.0.2.1:41003" }),
+      JSON.stringify({ msg: "Workflow service listening", address: "http://127.0.0.1:41004" }),
+    ].join("\n");
+
+    expect(runtimeRestAddress(output)).toBeUndefined();
+  });
+});
+
+async function labelFetch<T extends Response>(label: string, request: Promise<T>): Promise<T> {
+  try {
+    return await request;
+  } catch (error) {
+    throw new Error(`Fetch failed at ${label}`, { cause: error });
+  }
 }
 
 async function configureInstalledPlatformDataRoot(platformRoot: string, stateDataRoot: string, workspaceRoot: string): Promise<void> {
@@ -208,8 +292,8 @@ describe("kb-host project routing", () => {
     expect(fromA.path).toBe("/rest/api/v1/whoami");
   });
 
-  // case: S-124.13, S-192.1, S-192.2, S-192.3, S-192.4, S-191.2
-  it("reloads the registered project runtime when its Commit lock changes", async () => {
+  // case: S-226.3, S-124.13, S-192.1, S-192.2, S-192.3, S-192.4, S-191.2
+  it("runs real project modules on ephemeral listeners before health and routes become ready", async () => {
     const project = await registered();
     execFileSync("git", ["init", "--quiet"], { cwd: project.root });
     await writeFile(join(project.root, "package.json"), JSON.stringify({
@@ -270,13 +354,28 @@ describe("kb-host project routing", () => {
     const previousKbHome = process.env.KB_HOME;
     process.env.KB_HOME = kbHome;
     let projectRuntime: RuntimeProcess | undefined;
+    let releaseFirstLaunch: () => void = () => {};
+    const firstLaunchGate = new Promise<void>((resolve) => {
+      releaseFirstLaunch = resolve;
+    });
+    let signalFirstLaunch!: () => void;
+    const firstLaunchRequested = new Promise<void>((resolve) => {
+      signalFirstLaunch = resolve;
+    });
+    let firstLaunch = true;
     try {
       const probe = createChildProcessLauncher({
         entry: PROJECT_RUNTIME_ENTRY,
         stopTimeoutMs: 1500,
       });
+      const probedPorts: number[] = [];
       const launcher: RuntimeLauncher = {
           launch: async runtimeProject => {
+            if (firstLaunch) {
+              firstLaunch = false;
+              signalFirstLaunch();
+              await firstLaunchGate;
+            }
             const runtime = await createChildProcessLauncher({
               entry: PROJECT_RUNTIME_ENTRY,
               env: {
@@ -291,7 +390,10 @@ describe("kb-host project routing", () => {
             projectRuntime = runtime;
             return runtime;
           },
-        probe: probe.probe,
+        probe: (runtime) => {
+          probedPorts.push(runtime.address.port);
+          return probe.probe(runtime);
+        },
       };
       running = await startTestHost(
         { host: {} },
@@ -304,19 +406,30 @@ describe("kb-host project routing", () => {
         },
       );
 
-      const unknownService = await running.fetchGateway(
+      const unknownService = await labelFetch("unknown project service", running.fetchGateway(
         `/api/v1/projects/${project.id}/unknown-service/health`,
-      );
+      ));
       expect(unknownService.status).toBe(404);
       expect((await unknownService.json() as PluginRouteBody).error?.code)
         .toBe("KB_PROJECT_SERVICE_NOT_FOUND");
-      const healthBeforeKnownService = await running.fetchGateway("/health");
+      const healthBeforeKnownService = await labelFetch("health before known service", running.fetchGateway("/health"));
       const healthBeforeBody = await readUxSuccessResult<HealthBody>(healthBeforeKnownService);
       expect(healthBeforeBody.projectRuntimes.runtimes).toEqual([]);
 
-      const response = await running.fetchGateway(
+      const routeRequest = labelFetch("initial project REST health route", running.fetchGateway(
         `/api/v1/projects/${project.id}/rest/health`,
+      ));
+      await firstLaunchRequested;
+      const startingHealth = await readUxSuccessResult<HealthBody>(
+        await labelFetch("health while project runtime starting", running.fetchGateway("/health")),
       );
+      expect(startingHealth.projectRuntimes.runtimes).toContainEqual(
+        expect.objectContaining({ projectId: project.id, state: "starting" }),
+      );
+      expect(probedPorts).toEqual([]);
+      releaseFirstLaunch();
+
+      const response = await routeRequest;
       const body = await response.json();
       if (response.status !== 200) {
         throw new Error(String((body as ErrorBody).error.message) + " | " +
@@ -325,24 +438,45 @@ describe("kb-host project routing", () => {
       }
       expect(body).toEqual(expect.any(Object));
 
+      expect(probedPorts.length).toBeGreaterThan(0);
+      expect(probedPorts.every((port) => port > 0)).toBe(true);
+      expect(projectRuntime?.address.port).toBeGreaterThan(0);
+      // The manager already reached route-ready only after authenticating the
+      // real guard health endpoint. Verify that same runtime remains probeable
+      // through the production child-process probe after serving a request.
+      expect(await probe.probe(projectRuntime!)).toBe(true);
+      // Prove the host listener is still serving requests before exercising the
+      // next runtime route; this distinguishes host shutdown from route failure.
+      let hostHealthAfterRuntime: Response;
+      try {
+        hostHealthAfterRuntime = await labelFetch("host health after runtime route", running.fetchGateway("/health"));
+      } catch (error) {
+        const gatewayStillListening = await isPortListening(running.gatewayPort);
+        throw new Error(
+          `GET /health failed after project runtime served a route; gateway port ${running.gatewayPort} listening=${gatewayStillListening}`,
+          { cause: error },
+        );
+      }
+      expect(hostHealthAfterRuntime.status).toBe(200);
+
       // case: S-192.6 — the real REST route table accepts its declared internal
       // base and rejects the former public path with a duplicated API version.
-      const leakedRestPrefix = await running.fetchGateway(
+      const leakedRestPrefix = await labelFetch("duplicate REST prefix health", running.fetchGateway(
         `/api/v1/projects/${project.id}/rest/api/v1/health`,
-      );
+      ));
       expect(leakedRestPrefix.status).toBe(404);
       expect((await leakedRestPrefix.json() as PluginRouteBody).error?.code)
         .toBe("KB_RUNTIME_RESOURCE_NOT_FOUND");
 
-      const analyticsResponse = await running.fetchGateway(
+      const analyticsResponse = await labelFetch("project analytics events", running.fetchGateway(
         `/api/v1/projects/${project.id}/rest/analytics/events`,
-      );
+      ));
       const analyticsBody = await analyticsResponse.json() as AnalyticsEventsBody;
       expect(analyticsResponse.status, JSON.stringify(analyticsBody)).toBe(200);
       expect(analyticsBody).toMatchObject({ ok: true, data: { events: expect.any(Array) } });
 
       const routePath = `/api/v1/projects/${project.id}/rest/plugins/commit/status`;
-      const absentBeforeInstall = await running.fetchGateway(routePath);
+      const absentBeforeInstall = await labelFetch("commit route before install", running.fetchGateway(routePath));
       expect(absentBeforeInstall.status).toBe(404);
       expect((await absentBeforeInstall.json() as PluginRouteBody).error?.code).toBe("KB_PLUGIN_NOT_INSTALLED");
 
@@ -355,22 +489,22 @@ describe("kb-host project routing", () => {
         },
       };
       await writeFile(projectLockPath, JSON.stringify(installedLock));
-      const installedRoute = await running.fetchGateway(routePath);
+      const installedRoute = await labelFetch("installed commit route", running.fetchGateway(routePath));
       const installedBody = await installedRoute.json() as PluginRouteBody;
       expect(installedRoute.status, JSON.stringify(installedBody)).toBe(200);
       expect(installedBody).toMatchObject({ ok: true, data: { scope: "root" } });
 
       // The Commit REST route is live, so this proves S-192.6 against the
       // registered plugin route rather than a generic or missing endpoint.
-      const leakedCommitPrefix = await running.fetchGateway(
+      const leakedCommitPrefix = await labelFetch("duplicate REST prefix commit route", running.fetchGateway(
         `/api/v1/projects/${project.id}/rest/api/v1/plugins/commit/status`,
-      );
+      ));
       expect(leakedCommitPrefix.status).toBe(404);
       expect((await leakedCommitPrefix.json() as PluginRouteBody).error?.code)
         .toBe("KB_RUNTIME_RESOURCE_NOT_FOUND");
 
       await writeFile(projectLockPath, JSON.stringify({ schema: "kb.marketplace/3", plugins: {} }));
-      const removedRoute = await running.fetchGateway(routePath);
+      const removedRoute = await labelFetch("commit route after uninstall", running.fetchGateway(routePath));
       expect(removedRoute.status).toBe(404);
       expect((await removedRoute.json() as PluginRouteBody).error).toMatchObject({
         code: "KB_PLUGIN_NOT_INSTALLED",
@@ -378,14 +512,25 @@ describe("kb-host project routing", () => {
       });
 
       await writeFile(projectLockPath, JSON.stringify(installedLock));
-      const reinstalledRoute = await running.fetchGateway(routePath);
+      const reinstalledRoute = await labelFetch("commit route after reinstall", running.fetchGateway(routePath));
       const reinstalledBody = await reinstalledRoute.json() as PluginRouteBody;
       expect(reinstalledRoute.status, JSON.stringify(reinstalledBody)).toBe(200);
       expect(reinstalledBody).toMatchObject({ ok: true, data: { scope: "root" } });
 
-      const directRestPort = runtimeModulePort(projectRuntime?.outputTail() ?? "", "rest");
-      expect(directRestPort, "the live child runtime must report its REST listener").toBeDefined();
-      const directCommand = await fetch(`http://127.0.0.1:${directRestPort}/api/v1/commands/execute`, {
+      const activeRuntimeOutput = projectRuntime?.outputTail() ?? "";
+      const directRestAddress = runtimeRestAddress(activeRuntimeOutput);
+      expect(
+        directRestAddress,
+        `the live child runtime must report its REST listener; structured REST logs=${runtimeRestLogSummary(activeRuntimeOutput)}`,
+      ).toBeDefined();
+      const directRestHost = directRestAddress!.host.includes(":")
+        ? `[${directRestAddress!.host}]`
+        : directRestAddress!.host;
+      const directRestUrl = new URL(
+        `/api/v1/commands/execute`,
+        `http://${directRestHost}:${directRestAddress!.port}`,
+      );
+      const directCommand = await labelFetch(`direct REST guard rejection at ${directRestUrl}`, fetch(directRestUrl, {
         method: "POST",
         headers: { "content-type": "application/json", "x-kb-project-id": project.id },
         body: JSON.stringify({
@@ -394,7 +539,7 @@ describe("kb-host project routing", () => {
           commandPath: "commit plan delete",
           input: { argv: [], flags: { json: true } },
         }),
-      });
+      }));
       expect(directCommand.status).toBe(403);
       expect(await directCommand.json()).toMatchObject({
         ok: false,
@@ -405,7 +550,7 @@ describe("kb-host project routing", () => {
       // are rejected at the integration boundary.
       // case: S-160.5 — exercise token delivery through the real child runtime,
       // runtime guard proof, REST setup closure, and CLI executor.
-      const commandExecution = await running.fetchGateway(
+      const commandExecution = await labelFetch("guarded command execution through gateway", running.fetchGateway(
         `/api/v1/projects/${project.id}/rest/commands/execute`,
         {
           method: "POST",
@@ -417,16 +562,17 @@ describe("kb-host project routing", () => {
             input: { argv: [], flags: { json: true } },
           }),
         },
-      );
+      ));
       expect(commandExecution.status).toBe(200);
       const commandEvents = (await commandExecution.text()).trim().split("\n").map((line) => JSON.parse(line) as { type: string; exitCode?: number });
       expect(commandEvents).toContainEqual(expect.objectContaining({ type: "execution:done", exitCode: 0 }));
 
-      const health = await readUxSuccessResult<HealthBody>(await running.fetchGateway("/health"));
+      const health = await readUxSuccessResult<HealthBody>(await labelFetch("final host health", running.fetchGateway("/health")));
       expect(health.projectRuntimes.runtimes).toContainEqual(
         expect.objectContaining({ projectId: project.id, state: "ready", restarts: 3 }),
       );
     } finally {
+      releaseFirstLaunch();
       const subject = running;
       running = undefined;
       try {
@@ -669,6 +815,7 @@ describe("kb-host project routing", () => {
     process.env.GATEWAY_BOOTSTRAP_TENANT_ID = "tenant-g71";
     process.env.KB_HOME = kbHome;
     let runtimeBaseUrl: string | undefined;
+    let runtimeAddress: (() => { host: string; port: number }) | undefined;
     let runtimeToken: string | undefined;
     try {
       const installedPlatformRoot = join(kbHome, "installed-platform");
@@ -737,7 +884,7 @@ describe("kb-host project routing", () => {
                 },
                 stopTimeoutMs: 1500,
               }).launch(runtimeProject);
-              runtimeBaseUrl = `http://${runtime.address.host}:${runtime.address.port}`;
+              runtimeAddress = () => runtime.address;
               runtimeToken = runtime.token;
               return runtime;
             },
@@ -805,7 +952,10 @@ describe("kb-host project routing", () => {
         expect.objectContaining({ name: "kb-labs__mcp_diagnostics" }),
       ]));
 
-      if (!runtimeBaseUrl || !runtimeToken) { throw new Error("Project runtime did not expose its internal address"); }
+      const publishedRuntimeAddress = runtimeAddress?.();
+      expect(publishedRuntimeAddress?.port).toBeGreaterThan(0);
+      if (!publishedRuntimeAddress || !runtimeToken) { throw new Error("Project runtime did not expose its internal address"); }
+      runtimeBaseUrl = `http://${publishedRuntimeAddress.host}:${publishedRuntimeAddress.port}`;
       for (const internalSecret of [undefined, "forged-internal-secret"]) {
         const forged = await fetch(`${runtimeBaseUrl}/mcp`, {
           method: "POST",
