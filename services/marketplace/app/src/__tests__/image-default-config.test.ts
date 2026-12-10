@@ -85,7 +85,11 @@ describe("Marketplace image default config", () => {
       { kind: "npm", url: "https://npm.example.test" },
     ];
     await fs.writeFile(configPath, JSON.stringify(generatedConfig));
-    mocks.createServer.mockResolvedValue({ listen: vi.fn(), close: vi.fn() });
+    mocks.createServer.mockResolvedValue({
+      listen: vi.fn(),
+      close: vi.fn(),
+      server: { address: () => ({ port: 5070 }) },
+    });
     mocks.MarketplaceService.mockImplementation(function (options) { return options; });
     mocks.createExtensionStore.mockReturnValue({});
 
