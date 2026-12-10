@@ -1,0 +1,43 @@
+---
+id: S-335
+title: Marketplace — browse Registry adapters and install one for the platform
+persona: platform-owner
+area: marketplace
+priority: P1
+status: planned
+release: false
+modes: [local, secured]
+surfaces: [api]
+---
+
+## User value
+
+A platform owner can find a public adapter in the configured Marketplace Registry
+and install its exact package into the platform without changing the active
+adapter binding.
+
+## Preconditions
+
+- [ ] The platform has an explicitly configured Registry Marketplace source with its signing public key.
+- [ ] The Registry contains one public adapter and one public plugin; a private package is available to verify visibility.
+- [ ] In secured mode, an administrator has `platform-settings:write` and a member does not.
+
+## Steps
+
+| # | Action | Expected |
+|---|---|---|
+| S-335.1 | Request `GET /api/v1/marketplace/registry/catalog/packages?q=adapter` through Gateway | The response lists only packages visible to the caller. Each adapter row includes its Registry-owned canonical identity, exact version, and `primaryKind: adapter`; catalog reads do not send a Registry install credential. |
+| S-335.2 | Request `GET /api/v1/marketplace/registry/catalog/packages/<handle>/<name>` for the public adapter | The response returns the Registry metadata and exact versions for that adapter. A private package is not returned as public catalog data. |
+| S-335.3 | As an administrator, post `{"spec":"<canonical-identity>@<exact-version>"}` to `/api/v1/marketplace/packages/adapters/install`, then inspect the install response, platform Marketplace lock, project lock, and platform config | The response identifies the exact Registry version, `primaryKind: adapter`, and platform scope. The platform lock records the adapter with verified integrity/signature provenance. No project lock, `platform.adapters`, or `platform.adapterOptions` value changes. |
+| S-335.4 | Submit the public Registry plugin identity to the adapter install endpoint | The operation returns HTTP 422 with `KB_MARKETPLACE_PACKAGE_INVALID`; it does not install the package or change either lock. |
+| S-335.5 | As a member without `platform-settings:write`, submit the same adapter install and attempt a generic platform-scope Marketplace install | Both requests return HTTP 403 with `KB_AUTH_FORBIDDEN`; neither package inventory nor lock changes. The generic install route cannot bypass the adapter endpoint's permission check. |
+| S-335.6 | Use a platform whose Marketplace source list contains npm only, request catalog status, then attempt an adapter install | Catalog status reports `trustedInstallAvailable: false`; adapter installation fails with a catalogued configuration error before any Registry or package-manager request. The fresh-install source order remains unchanged. |
+| S-335.7 | Attempt an adapter install with a Registry artifact whose package metadata or adapter manifest declares a different identity or version | Installation returns a catalogued invalid-package error and leaves any previously installed package and platform lock unchanged. |
+
+## Source
+
+Public package visibility and metadata are owned by the Marketplace Registry.
+Marketplace verifies the selected Registry artifact and adapter manifest before
+recording it in the platform lock. Installing an adapter does not select or
+configure that adapter; platform bindings remain an explicit configuration
+operation.
