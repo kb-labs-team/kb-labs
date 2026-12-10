@@ -260,7 +260,7 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
                         if isinstance(details, dict):
                             ids = [
                                 details.get(key)
-                                for key in ("upstream", "upstreamId", "serviceId")
+                                for key in ("upstream", "upstreamId", "serviceId", "dep", "target")
                             ]
                             allowed = sorted({item for item in ids if isinstance(item, str) and item in UPSTREAMS})
                             if allowed:

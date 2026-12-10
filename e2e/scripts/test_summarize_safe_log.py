@@ -155,7 +155,7 @@ class SafeReadinessProjectionTests(unittest.TestCase):
             "ok": False,
             "error": {
                 "code": "KB_RUNTIME_UNEXPECTED",
-                "details": {"serviceId": "marketplace-registry", "message": "secret"},
+                "details": {"serviceId": "marketplace-registry", "target": "marketplace", "message": "secret"},
             },
         }
         inner = safe_log_summary(
@@ -168,7 +168,7 @@ class SafeReadinessProjectionTests(unittest.TestCase):
             "httpStatus": "503",
             "bodyKind": "json-object",
             "errorCode": "KB_RUNTIME_UNEXPECTED",
-            "errorUpstreams": ["marketplace-registry"],
+            "errorUpstreams": ["marketplace", "marketplace-registry"],
         })
         self.assertNotIn("secret", json.dumps(result))
 
