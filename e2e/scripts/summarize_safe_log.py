@@ -239,7 +239,12 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
             value = json.loads(payload_line)
         except (json.JSONDecodeError, TypeError):
             continue
-        if not isinstance(value, dict) or not isinstance(value.get("ready"), bool):
+        if not isinstance(value, dict):
+            continue
+        nested_readiness = value.get("readiness")
+        if isinstance(nested_readiness, dict):
+            value = nested_readiness
+        if not isinstance(value.get("ready"), bool):
             continue
         readiness: dict[str, Any] = {"ready": value["ready"]}
         status = value.get("status")
@@ -248,6 +253,13 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
         reason = value.get("reason")
         if reason == "ready":
             readiness["reason"] = "ready"
+        elif reason == "upstream_unavailable":
+            readiness["reason"] = "upstream_unavailable"
+            ids = value.get("unavailableUpstreams")
+            if isinstance(ids, list):
+                allowed_ids = [item for item in ids if isinstance(item, str) and item in UPSTREAMS]
+                if allowed_ids:
+                    readiness["unavailableUpstreams"] = allowed_ids
         elif isinstance(reason, str) and reason.startswith("upstream_unavailable:"):
             ids = [part for part in reason.partition(":")[2].split(",") if part in UPSTREAMS]
             readiness["reason"] = "upstream_unavailable"

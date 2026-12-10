@@ -45,6 +45,19 @@ class SafeReadinessProjectionTests(unittest.TestCase):
         self.assertNotIn("credential", result)
         self.assertNotIn("url", json.dumps(result))
 
+    def test_recovers_readiness_from_nested_safe_summary(self) -> None:
+        response = {
+            "ready": False,
+            "status": "degraded",
+            "reason": "upstream_unavailable:marketplace-registry",
+            "components": {"upstream:marketplace-registry": {"ready": False, "status": "down"}},
+        }
+        inner = safe_log_summary(json.dumps(response).encode(), "platform-readiness")
+
+        result = safe_log_summary(f"platform-1 | {json.dumps(inner)}\n".encode(), "platform-startup")
+
+        self.assertEqual(result["readiness"], inner["readiness"])
+
 
 if __name__ == "__main__":
     unittest.main()
