@@ -1,0 +1,74 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RegistryCatalogClient } from './registry-catalog-client.js';
+
+describe('RegistryCatalogClient', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // case: S-335.1
+  it('reads public catalog summaries without Registry install credentials', async () => {
+    const packages = [{
+      handle: 'adapter-author',
+      name: 'cache',
+      fullName: 'adapter-author/cache',
+      version: '1.2.0',
+      primaryKind: 'adapter',
+    }];
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(packages), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new RegistryCatalogClient('https://api.example.test/api/v1/registry');
+
+    await expect(client.listPackages('adapter cache')).resolves.toEqual(packages);
+
+    expect(String(fetchMock.mock.calls[0]?.[0]))
+      .toBe('https://api.example.test/api/v1/registry/packages?q=adapter+cache');
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
+      headers: { Accept: 'application/json' },
+      redirect: 'manual',
+    });
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).not.toHaveProperty('Authorization');
+  });
+
+  // case: S-335.2
+  it('reads public package detail and keeps scoped names within one encoded path segment', async () => {
+    const detail = {
+      authorHandle: 'adapter-author',
+      name: '@vendor/cache',
+      primaryKind: 'adapter',
+      meta: { name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0' },
+      versions: [{ version: '1.2.0', meta: { identity: '@kb-labs/adapters-cache' } }],
+    };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(detail), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new RegistryCatalogClient('http://127.0.0.1:4000/api/v1/marketplace-registry');
+
+    await expect(client.getPackage('adapter-author', '@vendor/cache')).resolves.toEqual(detail);
+    expect(String(fetchMock.mock.calls[0]?.[0]))
+      .toBe('http://127.0.0.1:4000/api/v1/marketplace-registry/api/v1/packages/adapter-author/%40vendor%2Fcache');
+  });
+
+  // case: S-335.2
+  it('does not expose a private package returned as forbidden by the Registry', async () => {
+    const fetchMock = vi.fn(async () => new Response('', { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new RegistryCatalogClient('https://registry.example.test');
+
+    await expect(client.getPackage('private-author', 'plugin')).resolves.toBeNull();
+  });
+
+  // case: S-335.1
+  it('refuses redirects instead of following a catalog request to another origin', async () => {
+    const fetchMock = vi.fn(async () => new Response('', {
+      status: 302,
+      headers: { Location: 'https://attacker.example/collect' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new RegistryCatalogClient('https://registry.example.test');
+
+    await expect(client.listPackages()).rejects.toMatchObject({ code: 'TRANSPORT_FAILED' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: 'manual' });
+  });
+});

@@ -1,0 +1,152 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { generateKeyPairSync, sign, createHash } from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { readMarketplaceLock, DiagnosticCollector } from '@kb-labs/core-discovery';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import type { MarketplaceSource, ResolvedPackage, InstalledPackage } from '@kb-labs/marketplace-contracts';
+import { MarketplaceService } from '../marketplace-service.js';
+
+const keys = generateKeyPairSync('ed25519');
+const publicKey = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+
+describe('Registry adapter installation', () => {
+  let root: string | undefined;
+
+  afterEach(async () => {
+    if (root) { await fs.rm(root, { recursive: true, force: true }); root = undefined; }
+  });
+
+  // case: S-335.3, S-335.7
+  it('installs the Registry canonical adapter identity at platform scope', async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'marketplace-canonical-adapter-'));
+    const packageName = '@vendor/adapter-artifact';
+    const canonicalIdentity = '@kb-labs/adapters-cache';
+    const version = '1.2.0';
+    const packageRoot = path.join(root, 'artifact');
+    await fs.mkdir(path.join(packageRoot, 'dist'), { recursive: true });
+    await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({
+      name: packageName,
+      version,
+      type: 'module',
+      kb: { adapter: { manifest: './dist/manifest.js' } },
+    }));
+    await fs.writeFile(path.join(packageRoot, 'dist/manifest.js'), `export const manifest = ${JSON.stringify({
+      schema: 'kb.adapter/1',
+      manifestVersion: '1.0.0',
+      id: canonicalIdentity,
+      name: 'Cache adapter',
+      version,
+      type: 'core',
+      implements: 'ITestAdapter',
+      networkRequired: false,
+    })};`);
+
+    const integrity = `sha256-${createHash('sha256').update('artifact bytes').digest('base64')}`;
+    const signatureSubject = `adapter-author/${packageName}`;
+    const resolved: ResolvedPackage = {
+      id: packageName,
+      canonicalIdentity,
+      version,
+      integrity,
+      primaryKind: 'adapter',
+      source: 'marketplace',
+      signatureSubject,
+      signature: {
+        algorithm: 'ed25519',
+        value: sign(null, Buffer.from(JSON.stringify({ integrity, pkg: `${signatureSubject}@${version}` })), keys.privateKey).toString('base64'),
+        signer: 'test',
+        signedAt: new Date(0).toISOString(),
+        verifiedChecks: [],
+      },
+    };
+    const source: MarketplaceSource = {
+      kind: 'registry',
+      registrySourceUrl: 'https://registry.example.test',
+      verificationKey: publicKey,
+      resolveIdentity: vi.fn(async () => ({ status: 'found', package: resolved })),
+      resolve: vi.fn(async () => resolved),
+      install: vi.fn(async (): Promise<InstalledPackage> => ({ id: packageName, version, packageRoot, integrity })),
+      remove: vi.fn(async () => undefined),
+      commitInstall: vi.fn(async () => undefined),
+      rollbackInstall: vi.fn(async () => undefined),
+    };
+    const service = new MarketplaceService({
+      platformRoot: root,
+      sources: [source],
+      logger: new NoOpLogger(),
+      resolveSelectedAdapterSlot: async () => null,
+    });
+
+    const result = await service.installAdapter(`${canonicalIdentity}@${version}`);
+    const lock = await readMarketplaceLock(root, new DiagnosticCollector());
+
+    expect(result).toMatchObject({ scope: 'platform', installed: [{
+      id: canonicalIdentity,
+      version,
+      primaryKind: 'adapter',
+      source: 'registry',
+      signatureStatus: 'verified',
+    }] });
+    expect(lock?.adapters?.[canonicalIdentity]).toMatchObject({
+      version,
+      package: packageName,
+      integrity,
+      signatureStatus: 'verified',
+    });
+    expect(lock?.adapters?.[packageName]).toBeUndefined();
+    expect(source.install).toHaveBeenCalledWith(expect.objectContaining({ id: packageName, canonicalIdentity }), root, undefined);
+  });
+
+  // case: S-335.4, S-335.6
+  it('rejects a plugin package or an untrusted source before mutating platform state', async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'marketplace-invalid-adapter-'));
+    const packageId = '@kb-labs/test-plugin';
+    const install = vi.fn(async (): Promise<InstalledPackage> => ({
+      id: packageId, version: '1.0.0', packageRoot: root!, integrity: 'sha256-test',
+    }));
+    const registry: MarketplaceSource = {
+      kind: 'registry',
+      registrySourceUrl: 'https://registry.example.test',
+      verificationKey: publicKey,
+      resolveIdentity: async (): Promise<{ status: 'found'; package: ResolvedPackage }> => ({
+        status: 'found',
+        package: {
+          id: packageId,
+          canonicalIdentity: packageId,
+          version: '1.0.0',
+          integrity: 'sha256-test',
+          primaryKind: 'plugin',
+          source: 'marketplace',
+        },
+      }),
+      resolve: async (): Promise<ResolvedPackage> => ({
+        id: packageId, canonicalIdentity: packageId, version: '1.0.0', integrity: 'sha256-test',
+        primaryKind: 'plugin', source: 'marketplace',
+      }),
+      install,
+      remove: async () => undefined,
+      commitInstall: async () => undefined,
+      rollbackInstall: async () => undefined,
+    };
+    const service = new MarketplaceService({
+      platformRoot: root,
+      sources: [registry],
+      logger: new NoOpLogger(),
+      resolveSelectedAdapterSlot: async () => null,
+    });
+
+    await expect(service.installAdapter(packageId)).rejects.toMatchObject({ code: 'MARKETPLACE_NOT_AN_ENTITY' });
+    expect(install).not.toHaveBeenCalled();
+
+    const noRegistry = new MarketplaceService({
+      platformRoot: root,
+      sources: [],
+      logger: new NoOpLogger(),
+      resolveSelectedAdapterSlot: async () => null,
+    });
+    await expect(noRegistry.installAdapter(packageId)).rejects.toMatchObject({ envelope: { code: 'KB_CONFIG_INVALID' } });
+    expect(await readMarketplaceLock(root, new DiagnosticCollector())).toBeNull();
+  });
+});

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import type { ILogger, IContextLogger } from '@kb-labs/core-platform';
 import { createContextLogger } from '@kb-labs/core-platform';
+import { forwardedIdentityHeaders } from '@kb-labs/gateway-contracts';
 import type { PackageSource, MarketplaceSource, ResolvedPackage, InstalledPackage } from '@kb-labs/marketplace-contracts';
 import { MarketplaceInstallRollbackError, MarketplaceService, MarketplaceVersionError } from '@kb-labs/marketplace-core';
 import { NpmPackageSource, PackageInstallError, RegistryPackageSource } from '@kb-labs/marketplace-npm';
@@ -85,11 +86,72 @@ describe('Marketplace API error boundary', () => {
   const roots: string[] = [];
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     await Promise.all(servers.splice(0).map(server => server.close()));
     await Promise.all(httpServers.splice(0).map(server => new Promise<void>(resolve => {
       server.close(() => resolve());
     })));
     await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
+  });
+
+  // case: S-335.5
+  it('denies platform writes to a Gateway member without platform settings permission', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'marketplace-platform-write-auth-'));
+    roots.push(root);
+    const { logger } = makeContextLogger();
+    const resolve = vi.fn(async () => ({
+      id: '@kb-labs/test-adapter', version: '1.0.0', integrity: '',
+      source: 'marketplace' as const, primaryKind: 'adapter' as const,
+    }));
+    const install = vi.fn(async () => ({
+      id: '@kb-labs/test-adapter', version: '1.0.0', packageRoot: root, integrity: '',
+    }));
+    const service = makeMarketplaceService({
+      platformRoot: root,
+      logger,
+      source: {
+        resolve,
+        install,
+        remove: async () => undefined,
+        commitInstall: async () => undefined,
+        rollbackInstall: async () => undefined,
+      },
+    });
+    const server = await createServer({ service, logger });
+    servers.push(server);
+    const internalSecret = 'marketplace-route-internal-secret';
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', internalSecret);
+    const headers = forwardedIdentityHeaders({
+      type: 'user',
+      userId: 'member-1',
+      namespaceId: 'tenant-1',
+      tier: 'pro',
+      permissions: ['packages:read'],
+    }, internalSecret);
+
+    const adapterInstall = await server.inject({
+      method: 'POST',
+      url: '/api/v1/marketplace/packages/adapters/install',
+      headers,
+      payload: { spec: '@kb-labs/test-adapter@1.0.0' },
+    });
+    const genericPlatformWrites = await Promise.all([
+      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/install', headers, payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' } }),
+      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/uninstall', headers, payload: { packageIds: ['@kb-labs/test-adapter'], scope: 'platform' } }),
+      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/enable', headers, payload: { packageId: '@kb-labs/test-adapter', scope: 'platform' } }),
+      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/disable', headers, payload: { packageId: '@kb-labs/test-adapter', scope: 'platform' } }),
+      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/update', headers, payload: { packageIds: ['@kb-labs/test-adapter'], scope: 'platform' } }),
+      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/link', headers, payload: { path: root, scope: 'platform' } }),
+      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/unlink', headers, payload: { packageId: '@kb-labs/test-adapter', scope: 'platform' } }),
+    ]);
+
+    for (const response of [adapterInstall, ...genericPlatformWrites]) {
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
+    }
+    expect(resolve).not.toHaveBeenCalled();
+    expect(install).not.toHaveBeenCalled();
   });
 
   // case: S-051.2
