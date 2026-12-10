@@ -448,7 +448,7 @@ export interface CatalogTemplateParameters {
   "KB_PLUGIN_NAMESPACE_RESERVED": { "namespace": string };
   "KB_PLUGIN_NAMESPACE_TAKEN": { "namespace": string; "owner": string };
   "KB_PLUGIN_NOT_FOUND": { "plugin": string };
-  "KB_PLUGIN_NOT_INSTALLED": Record<never, never>;
+  "KB_PLUGIN_NOT_INSTALLED": { "scope": string; "scopeDescription": string };
   "KB_PLUGIN_PERMISSION_DENIED": { "permission": string; "plugin": string };
   "KB_PLUGIN_PLATFORM_DUPLICATE": { "package": string; "plugin": string };
   "KB_PLUGIN_SDK_INCOMPATIBLE": { "installed": string; "plugin": string; "required": string };
@@ -739,7 +739,7 @@ export interface CatalogProducerInputFor {
   "KB_PLUGIN_NAMESPACE_RESERVED": CatalogProducerCommon & ({ details: { "namespace": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "namespace": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "namespace": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "namespace"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PLUGIN_NAMESPACE_TAKEN": CatalogProducerCommon & ({ details: { "namespace": string; "owner": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "namespace": string; "owner": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "namespace"?: string; "owner"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "namespace"?: string; "owner"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PLUGIN_NOT_FOUND": CatalogProducerCommon & ({ details: { "plugin": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "plugin": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "plugin": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "plugin"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
-  "KB_PLUGIN_NOT_INSTALLED": CatalogProducerCommon & ({ details?: { "package"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "package"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_PLUGIN_NOT_INSTALLED": CatalogProducerCommon & ({ details: { "scope": string; "scopeDescription": string; "package"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "scope"?: string; "scopeDescription": string; "package"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "scope": string; "scopeDescription"?: string; "package"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "scope"?: string; "scopeDescription"?: string; "package"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PLUGIN_PERMISSION_DENIED": CatalogProducerCommon & ({ details: { "permission": string; "plugin": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "permission": string; "plugin": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "permission"?: string; "plugin"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "permission"?: string; "plugin"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PLUGIN_PLATFORM_DUPLICATE": CatalogProducerCommon & ({ details: { "package": string; "plugin": string; "ownCopy"?: string; "requester"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "package": string; "plugin": string; "ownCopy"?: string; "requester"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "package"?: string; "plugin"?: string; "ownCopy"?: string; "requester"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "plugin"?: string; "ownCopy"?: string; "requester"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PLUGIN_SDK_INCOMPATIBLE": CatalogProducerCommon & ({ details: { "installed": string; "plugin": string; "required": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "installed": string; "plugin": string; "required": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "installed"?: string; "plugin"?: string; "required"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "installed"?: string; "plugin"?: string; "required"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -1032,7 +1032,7 @@ export interface CatalogDetailsFor {
   "KB_PLUGIN_NAMESPACE_RESERVED": { "namespace": string };
   "KB_PLUGIN_NAMESPACE_TAKEN": { "namespace": string; "owner": string };
   "KB_PLUGIN_NOT_FOUND": { "plugin": string };
-  "KB_PLUGIN_NOT_INSTALLED": { "package"?: string };
+  "KB_PLUGIN_NOT_INSTALLED": { "scope": string; "scopeDescription": string; "package"?: string };
   "KB_PLUGIN_PERMISSION_DENIED": { "permission": string; "plugin": string };
   "KB_PLUGIN_PLATFORM_DUPLICATE": { "package": string; "plugin": string; "ownCopy"?: string; "requester"?: string };
   "KB_PLUGIN_SDK_INCOMPATIBLE": { "installed": string; "plugin": string; "required": string };
@@ -1352,7 +1352,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_PLUGIN_NAMESPACE_RESERVED": ["namespace"],
   "KB_PLUGIN_NAMESPACE_TAKEN": ["namespace","owner"],
   "KB_PLUGIN_NOT_FOUND": ["plugin"],
-  "KB_PLUGIN_NOT_INSTALLED": [],
+  "KB_PLUGIN_NOT_INSTALLED": ["scope","scopeDescription"],
   "KB_PLUGIN_PERMISSION_DENIED": ["permission","plugin"],
   "KB_PLUGIN_PLATFORM_DUPLICATE": ["package","plugin"],
   "KB_PLUGIN_SDK_INCOMPATIBLE": ["installed","plugin","required"],
@@ -1643,7 +1643,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_PLUGIN_NAMESPACE_RESERVED": ["namespace"],
   "KB_PLUGIN_NAMESPACE_TAKEN": ["namespace","owner"],
   "KB_PLUGIN_NOT_FOUND": ["plugin"],
-  "KB_PLUGIN_NOT_INSTALLED": [],
+  "KB_PLUGIN_NOT_INSTALLED": ["scopeDescription"],
   "KB_PLUGIN_PERMISSION_DENIED": ["permission","plugin"],
   "KB_PLUGIN_PLATFORM_DUPLICATE": ["package","plugin"],
   "KB_PLUGIN_SDK_INCOMPATIBLE": ["installed","plugin","required"],
@@ -1934,7 +1934,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_PLUGIN_NAMESPACE_RESERVED": ["namespace"],
   "KB_PLUGIN_NAMESPACE_TAKEN": [],
   "KB_PLUGIN_NOT_FOUND": ["plugin"],
-  "KB_PLUGIN_NOT_INSTALLED": [],
+  "KB_PLUGIN_NOT_INSTALLED": ["scope"],
   "KB_PLUGIN_PERMISSION_DENIED": [],
   "KB_PLUGIN_PLATFORM_DUPLICATE": [],
   "KB_PLUGIN_SDK_INCOMPATIBLE": [],
@@ -2225,7 +2225,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_PLUGIN_NAMESPACE_RESERVED": ["namespace"],
   "KB_PLUGIN_NAMESPACE_TAKEN": ["namespace","owner"],
   "KB_PLUGIN_NOT_FOUND": ["plugin"],
-  "KB_PLUGIN_NOT_INSTALLED": [],
+  "KB_PLUGIN_NOT_INSTALLED": ["scope","scopeDescription"],
   "KB_PLUGIN_PERMISSION_DENIED": ["permission","plugin"],
   "KB_PLUGIN_PLATFORM_DUPLICATE": ["package","plugin"],
   "KB_PLUGIN_SDK_INCOMPATIBLE": ["installed","plugin","required"],
@@ -2516,7 +2516,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_PLUGIN_NAMESPACE_RESERVED": ["namespace"],
   "KB_PLUGIN_NAMESPACE_TAKEN": ["namespace","owner"],
   "KB_PLUGIN_NOT_FOUND": ["plugin"],
-  "KB_PLUGIN_NOT_INSTALLED": [],
+  "KB_PLUGIN_NOT_INSTALLED": ["scopeDescription"],
   "KB_PLUGIN_PERMISSION_DENIED": ["permission","plugin"],
   "KB_PLUGIN_PLATFORM_DUPLICATE": ["package","plugin"],
   "KB_PLUGIN_SDK_INCOMPATIBLE": ["installed","plugin","required"],
@@ -2807,7 +2807,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_PLUGIN_NAMESPACE_RESERVED": ["namespace"],
   "KB_PLUGIN_NAMESPACE_TAKEN": [],
   "KB_PLUGIN_NOT_FOUND": ["plugin"],
-  "KB_PLUGIN_NOT_INSTALLED": [],
+  "KB_PLUGIN_NOT_INSTALLED": ["scope"],
   "KB_PLUGIN_PERMISSION_DENIED": [],
   "KB_PLUGIN_PLATFORM_DUPLICATE": [],
   "KB_PLUGIN_SDK_INCOMPATIBLE": [],
@@ -3098,7 +3098,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_PLUGIN_NAMESPACE_RESERVED": [],
   "KB_PLUGIN_NAMESPACE_TAKEN": [],
   "KB_PLUGIN_NOT_FOUND": [],
-  "KB_PLUGIN_NOT_INSTALLED": ["package"],
+  "KB_PLUGIN_NOT_INSTALLED": ["package","scope"],
   "KB_PLUGIN_PERMISSION_DENIED": [],
   "KB_PLUGIN_PLATFORM_DUPLICATE": ["ownCopy","requester"],
   "KB_PLUGIN_SDK_INCOMPATIBLE": [],
@@ -3389,7 +3389,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_PLUGIN_NAMESPACE_RESERVED": { "namespace": string };
   "KB_PLUGIN_NAMESPACE_TAKEN": { "namespace": string; "owner": string };
   "KB_PLUGIN_NOT_FOUND": { "plugin": string };
-  "KB_PLUGIN_NOT_INSTALLED": Record<never, never>;
+  "KB_PLUGIN_NOT_INSTALLED": { "scopeDescription": string };
   "KB_PLUGIN_PERMISSION_DENIED": { "permission": string; "plugin": string };
   "KB_PLUGIN_PLATFORM_DUPLICATE": { "package": string; "plugin": string };
   "KB_PLUGIN_SDK_INCOMPATIBLE": { "installed": string; "plugin": string; "required": string };
@@ -3680,7 +3680,7 @@ export interface CatalogHintTemplateParameters {
   "KB_PLUGIN_NAMESPACE_RESERVED": { "namespace": string };
   "KB_PLUGIN_NAMESPACE_TAKEN": Record<never, never>;
   "KB_PLUGIN_NOT_FOUND": { "plugin": string };
-  "KB_PLUGIN_NOT_INSTALLED": Record<never, never>;
+  "KB_PLUGIN_NOT_INSTALLED": { "scope": string };
   "KB_PLUGIN_PERMISSION_DENIED": Record<never, never>;
   "KB_PLUGIN_PLATFORM_DUPLICATE": Record<never, never>;
   "KB_PLUGIN_SDK_INCOMPATIBLE": Record<never, never>;

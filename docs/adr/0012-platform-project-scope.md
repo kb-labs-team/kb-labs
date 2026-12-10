@@ -17,8 +17,8 @@ KB Labs has two logically distinct workspace roots that matter at runtime:
 
 - **Platform root** — where the platform itself is installed (globally shared
   adapters, global plugins, shared API keys, `node_modules/@kb-labs/*`). In
-  dev it's the monorepo root; in installed mode it's `~/kb-platform` (or
-  whatever `platform.dir` / `KB_PLATFORM_ROOT` points to).
+  dev it is the checkout declared by its launcher; in installed mode it is the
+  owning platform package (or an explicit `KB_PLATFORM_ROOT`).
 - **Project root** — the user's project directory, where `.kb/kb.config.*`,
   project-specific plugins, and the project's `marketplace.lock` live.
 
@@ -51,19 +51,21 @@ config field, or a manifest knows which scope it's acting in.
 
 ### 1. Scope resolution
 
-- **Platform root**: `KB_PLATFORM_ROOT` → `platform.dir` in the project
-  config → `findPlatformMarkerRoot` walk-up → `findRepoRoot` fallback.
+- **Platform root**: explicit root → `KB_PLATFORM_ROOT` → launcher module
+  declaration or the owning installed package marker. The caller's project
+  directory and project configuration never select the platform root.
 - **Project root**: `KB_PROJECT_ROOT` → walk up from `cwd` looking for
   `.kb/kb.config.{jsonc,json}` (`findProjectConfigRoot`) → fallback to cwd.
 - In monorepo dev mode both typically resolve to the same directory
   (`sameLocation: true`). Code paths that care about scope treat this case
   as platform (the single config file plays both roles).
 
-Helpers live in `@kb-labs/core-workspace`:
-- `findPlatformMarkerRoot(startDir)` and `findProjectConfigRoot(startDir)`
-  are exported as low-level walk-up functions. They are the single source
-  of truth for "is this a project / a platform install?" — CLI, discovery,
-  marketplace CLI helpers, and the config loader all use them.
+Root resolution lives in `@kb-labs/core-workspace`. `resolvePlatformRoot`
+uses an explicit root, propagated `KB_PLATFORM_ROOT`, or the launching module
+URL. A checkout declares its CLI entrypoints in `.kb-platform-launch.json`; an
+installed package is resolved from its platform-owned marker. Project
+resolution continues to use the registered project registry and worktree
+ownership.
 
 ### 2. Config (`kb.config.jsonc`) — field-policy merge
 
@@ -71,7 +73,7 @@ Config fields are typed by scope policy. `core/runtime/src/config.ts`
 declares `CONFIG_FIELD_SCOPE`:
 
 ```
-platform         → project-only   (project declares the platform dir)
+platform         → project-only   (project platform settings; root is launcher-owned)
 adapters         → platform-only  (project configuration is rejected)
 adapterOptions   → platform-only  (project configuration is rejected)
 core             → platform-only  (project cannot override)
@@ -92,13 +94,8 @@ returns provenance:
 ```
 
 `loadPlatformConfig` uses this and exposes `sources.fields`,
-`sources.ignoredProjectFields`, and `sources.platformDirOverride` on its
-result.
-
-**`platform.dir` re-resolve:** when the project config sets
-`platform.dir`, the loader re-resolves `platformRoot` and re-reads the
-platform config from that location. Self-reference (project pointing at
-itself) is ignored.
+`sources.ignoredProjectFields` on its result. The launcher determines the
+platform root; `platform.dir` does not change it in the runtime loader.
 
 ### 3. Marketplace — two locks, explicit scope
 
@@ -220,9 +217,9 @@ Split only when concurrent writers in both scopes are a real concern.
 - **Provenance is observable.** `sources.fields`, `sources.ignoredProjectFields`,
   `DISCOVERY_SCOPE_COLLISION` and `MarketplaceDiagnostic` make the model
   debuggable — users can see why a field/plugin took the value it did.
-- **One scope helper, one policy.** `findProjectConfigRoot` and
-  `findPlatformMarkerRoot` are the single source of truth across config
-  loader, CLI scope-resolver, marketplace scope-resolver, and discovery.
+- **One scope helper, one policy.** `resolveRoots` is the single source of
+  truth across config loader, CLI scope-resolver, marketplace scope-resolver,
+  and discovery.
 
 ### Negative (accepted)
 
@@ -253,11 +250,11 @@ Delivered across 8 steps:
 
 1. `core/runtime/src/config.ts` — `PlatformDirConfig`, `CONFIG_FIELD_SCOPE`.
 2. `core/config/src/runtime/runtime.ts` — `mergeWithFieldPolicy<T>()`.
-3. `core/runtime/src/config-loader.ts` — policy-merge, `platform.dir`
-   re-resolve, per-field provenance.
-4. `core/workspace/src/workspace/root-resolver.ts` — export
-   `findProjectConfigRoot`, `findPlatformMarkerRoot`; fix walk-up to
-   accept both `kb.config.json` and `kb.config.jsonc`.
+3. `core/runtime/src/config-loader.ts` — policy-merge, launcher-owned root,
+   per-field provenance.
+4. `core/workspace/src/workspace/root-resolver.ts` — resolve the launcher-owned
+   platform and registered project separately, including registered git
+   worktrees.
 5. `services/marketplace/contracts/src/types.ts` — `MarketplaceScope`,
    `ScopeContext`, `QueryScopeContext`, `ScopedMarketplaceEntry`,
    `MarketplaceDiagnostic`.
@@ -310,7 +307,7 @@ kb marketplace install some-adapter --scope project
 Automated coverage:
 - `core/config` runtime tests (mergeWithFieldPolicy paths).
 - `core/runtime` config-loader tests (policy enforcement, platform.dir).
-- `core/workspace` root-resolver tests (walk-up both filenames).
+- `core/workspace` root-resolver tests (launcher declaration, installed marker).
 - `services/marketplace/core` — 41 service tests (scope-bound variants).
 - `cli/commands` — 99 tests (scope-aware discover/cache/dedup).
 - `cli/bin` — 98 tests (bootstrap threading).
