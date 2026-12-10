@@ -56,6 +56,34 @@ class SafeReadinessProjectionTests(unittest.TestCase):
         self.assertNotIn("private-value", json.dumps(result))
         self.assertNotIn("private-correlation", json.dumps(result))
 
+    def test_projects_safe_gateway_upstream_failure_evidence(self) -> None:
+        event = {
+            "event": "gateway.upstream.health",
+            "diagnosticEvent": "gateway.upstream.health",
+            "reasonCode": "upstream_unavailable",
+            "serviceId": "gateway",
+            "evidence": {
+                "upstreamId": "marketplaceRegistry",
+                "serviceId": "marketplace-registry",
+                "statusCode": 401,
+                "latencyMs": 25,
+                "url": "secret-url",
+            },
+        }
+
+        result = safe_log_summary(
+            f"gateway-1 | {json.dumps(event)}\n".encode(), "platform",
+        )
+
+        self.assertEqual(result["upstreamFailures"], [{
+            "upstreamId": "marketplaceRegistry",
+            "serviceId": "marketplace-registry",
+            "reasonCode": "upstream_unavailable",
+            "httpStatus": 401,
+            "count": 1,
+        }])
+        self.assertNotIn("secret-url", json.dumps(result))
+
     def test_projects_last_known_platform_startup_stage(self) -> None:
         sample = (
             "platform-1 | ==> [1/3] Installing KB Labs...\n"

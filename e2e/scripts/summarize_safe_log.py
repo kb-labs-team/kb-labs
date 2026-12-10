@@ -145,6 +145,45 @@ def safe_route_failure(line: str) -> dict[str, Any] | None:
     return error
 
 
+def safe_upstream_failure(line: str) -> dict[str, Any] | None:
+    payload_line = line.partition(" | ")[2] if " | " in line else line
+    try:
+        value = json.loads(payload_line)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(value, dict):
+        return None
+    event = value.get("diagnosticEvent", value.get("event"))
+    if event != "gateway.upstream.health" or value.get("reasonCode") != "upstream_unavailable":
+        return None
+    evidence = value.get("evidence")
+    if not isinstance(evidence, dict):
+        return None
+    upstream_id = evidence.get("upstreamId")
+    service_id = evidence.get("serviceId")
+    if not isinstance(upstream_id, str) or upstream_id not in UPSTREAMS:
+        return None
+    if not isinstance(service_id, str) or service_id not in UPSTREAMS:
+        return None
+    failure: dict[str, Any] = {
+        "upstreamId": upstream_id,
+        "serviceId": service_id,
+        "reasonCode": "upstream_unavailable",
+    }
+    status_code = evidence.get("statusCode")
+    if isinstance(status_code, int) and status_code in HTTP_STATUSES:
+        failure["httpStatus"] = status_code
+    error = value.get("err", value.get("error"))
+    if isinstance(error, dict):
+        error_type = error.get("type", error.get("name"))
+        if isinstance(error_type, str) and error_type in ERROR_TYPES:
+            failure["errorType"] = error_type
+        runtime_code = error.get("code")
+        if isinstance(runtime_code, str) and runtime_code in RUNTIME_ERROR_CODES:
+            failure["runtimeCode"] = runtime_code
+    return failure
+
+
 def safe_check_id(value: Any) -> bool:
     if not isinstance(value, str):
         return False
@@ -265,12 +304,16 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
         if match in CATALOG_CODES:
             codes[match] = codes.get(match, 0) + 1
     route_failures: dict[str, dict[str, Any]] = {}
+    upstream_failures: dict[str, dict[str, Any]] = {}
     for line in text.splitlines():
         failure = safe_route_failure(line)
-        if failure is None:
-            continue
-        key = json.dumps(failure, sort_keys=True)
-        route_failures[key] = {**failure, "count": route_failures.get(key, {}).get("count", 0) + 1}
+        if failure is not None:
+            key = json.dumps(failure, sort_keys=True)
+            route_failures[key] = {**failure, "count": route_failures.get(key, {}).get("count", 0) + 1}
+        failure = safe_upstream_failure(line)
+        if failure is not None:
+            key = json.dumps(failure, sort_keys=True)
+            upstream_failures[key] = {**failure, "count": upstream_failures.get(key, {}).get("count", 0) + 1}
     summary: dict[str, Any] = {
         "source": source,
         "present": True,
@@ -284,6 +327,8 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
         summary["httpStatus"] = http_statuses[-1]
     if route_failures:
         summary["routeFailures"] = sorted(route_failures.values(), key=lambda item: json.dumps(item, sort_keys=True))
+    if upstream_failures:
+        summary["upstreamFailures"] = sorted(upstream_failures.values(), key=lambda item: json.dumps(item, sort_keys=True))
     for line in text.splitlines():
         payload_line = line.partition(" | ")[2] if " | " in line else line
         try:
