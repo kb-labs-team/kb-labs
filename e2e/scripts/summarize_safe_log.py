@@ -33,7 +33,7 @@ ADAPTER_SLOTS = {
     "artifacts", "snapshotManager", "notifier",
 }
 UPSTREAMS = {
-    "gateway", "rest", "workflow", "marketplace", "marketplace-registry", "marketplace-state",
+    "gateway", "rest", "workflow", "marketplace", "marketplaceRegistry", "marketplace-registry", "marketplace-state",
     "state", "state-daemon", "mcp", "mcp-daemon", "studio", "registry",
 }
 ERROR_TYPES = {"AbortError", "Error", "FastifyError", "RangeError", "ReferenceError", "SyntaxError", "TimeoutError", "TypeError"}

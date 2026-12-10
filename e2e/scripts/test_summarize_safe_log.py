@@ -137,7 +137,10 @@ class SafeReadinessProjectionTests(unittest.TestCase):
     def test_projects_two_level_platform_probe_summaries(self) -> None:
         health_response = {
             "status": "degraded",
-            "upstreams": {"marketplace-registry": {"status": "down", "url": "secret"}},
+            "upstreams": {
+                "marketplace-registry": {"status": "down", "url": "secret"},
+                "marketplaceRegistry": {"status": "down", "url": "secret"},
+            },
         }
         readiness_response = {
             "ready": False,
@@ -162,7 +165,10 @@ class SafeReadinessProjectionTests(unittest.TestCase):
             "platform-health": {"httpStatus": "503", "bodyKind": "json-object"},
             "platform-readiness": {"httpStatus": "503", "bodyKind": "json-object"},
         })
-        self.assertEqual(result["health"]["upstreams"], {"marketplace-registry": {"status": "down"}})
+        self.assertEqual(result["health"]["upstreams"], {
+            "marketplace-registry": {"status": "down"},
+            "marketplaceRegistry": {"status": "down"},
+        })
         self.assertEqual(result["readiness"]["unavailableUpstreams"], ["marketplace-registry"])
         self.assertNotIn("secret", json.dumps(result))
 
