@@ -318,6 +318,17 @@ instead of a check that a reader may forget (F7). The Go writer in
 it already regenerates the whole file on every apply, so the platform lock
 self-heals on the next `kb-create update`.
 
+An explicitly marked dual-role KB Labs source checkout (`.kb-platform-launch.json`)
+can also be registered as a project under a different platform. In that case
+the platform-owned `.kb/marketplace.lock` remains unchanged and project-scoped
+plugin declarations live in `.kb/marketplace.project.lock`; its manifest cache
+is `.kb/marketplace.project.manifests.json`. The marker selects this location
+even before the overlay exists, so the first project write cannot overwrite the
+platform lock. Ordinary projects keep `.kb/marketplace.lock`. Platform tools,
+including `kb-create`, continue to read and write only the canonical platform
+lock. When platform and project roots are the same, existing same-root behavior
+continues to treat the canonical file as platform-owned.
+
 The other state files are not merged into it in stage 7. `.kb/plugins.json`
 (`crashes`, `permissions`, `linked`) stays runtime state; its `enabled/disabled`
 and the `plugins.allow` gate are removed because the lock is the only enable

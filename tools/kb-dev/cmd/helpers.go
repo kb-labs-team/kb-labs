@@ -63,6 +63,14 @@ func loadManager() (*manager.Manager, error) {
 	return mgr, nil
 }
 
+func prepareDeveloperStandSecret() error {
+	result, err := findScopedConfig()
+	if err != nil {
+		return err
+	}
+	return config.EnsureDevelopmentSecrets(result.ConfigPath)
+}
+
 // findScopedConfig preserves CWD as the default while allowing any command to
 // address a registered project from another worktree.
 func findScopedConfig() (config.DiscoverResult, error) {
@@ -165,7 +173,7 @@ func loadFleetManagers() ([]fleetManager, error) {
 		alias := "runtime:" + record.ProjectID
 		item := fleetManager{Alias: alias, Path: path}
 		result, discoverErr := config.Discover(path)
-		// Explicit --config launches (for example devservices.dev.yaml) are
+		// Explicit --config launches (for example devservices.stand.yaml) are
 		// not discoverable by the conventional filename walk. Prefer the
 		// recorded path when it still exists so fleet commands can recover the
 		// exact runtime definition from any cwd.

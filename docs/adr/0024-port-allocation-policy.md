@@ -54,8 +54,10 @@ Vendor-fixed ports that cannot move (e.g. Qdrant 6333, Redis 6379) are recorded 
 
 ### Sources of truth
 
-- **`.kb/devservices.yaml` / `.kb/devservices.dev.yaml`** remain the runtime truth — what
-  `kb-dev` actually starts and on which port. Unchanged in role.
+- **`.kb/devservices.yaml`** remains the installer-managed runtime truth. The workspace
+  development stand is defined by `.kb/devservices.stand.yaml`; optional release Verdaccio
+  runs from `.kb/devservices.verdaccio.yaml`. The former multiprocess `.kb/devservices.dev.yaml`
+  and `.kb/devservices.full.dev.yaml` configurations were retired on 2026-12-10.
 - **`infra/port-registry.yaml`** is new: it defines the ranges, their criteria, the exceptions,
   and the **production deployment contract** (`prod:` — which services deploy, on which port, in
   which container, with which smoke path).

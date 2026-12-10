@@ -13,9 +13,21 @@ export interface AddProjectParams {
   name?: string;
 }
 
+export interface CreateProjectParams {
+  /** Existing parent folder visible to the Host process. */
+  parentPath: string;
+  /** Name of the new child directory; must be one path segment. */
+  folderName: string;
+  /** Unique project alias; defaults to the new folder name. */
+  name?: string;
+}
+
 export interface ProjectsDataSource {
+  /** Opens a folder chooser on Host; null means that the user cancelled. */
+  pickFolder(): Promise<string | null>;
   listProjects(): Promise<ProjectEntry[]>;
   getProject(id: string): Promise<ProjectEntry>;
+  createProject(params: CreateProjectParams): Promise<ProjectEntry>;
   addProject(params: AddProjectParams): Promise<ProjectEntry>;
   removeProject(id: string): Promise<{ id: string }>;
 }

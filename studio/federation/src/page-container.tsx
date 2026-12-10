@@ -5,7 +5,7 @@ import { loadPageComponent } from './widget-loader.js';
 import { PageErrorBoundary } from './page-error-boundary.js';
 import { PluginErrorUI } from './plugin-error-ui.js';
 import { normalizeStudioFailure, recordStudioFailure, type StudioFailure } from './error-contract.js';
-import { PageContextProvider, type PageContext, getAntDesignTokens, getAntDesignComponents } from '@kb-labs/studio-hooks';
+import { PageContextProvider, ProjectScopeProvider, type PageContext, getAntDesignTokens, getAntDesignComponents } from '@kb-labs/studio-hooks';
 import { EventBusProvider } from '@kb-labs/studio-event-bus';
 
 export interface PageContainerProps {
@@ -17,6 +17,7 @@ export interface PageContainerProps {
   pluginId: string;
   config?: Record<string, unknown>;
   permissions?: string[];
+  projectId?: string | null;
 }
 
 /**
@@ -39,6 +40,7 @@ export function PageContainer({
   pluginId,
   config = {},
   permissions = [],
+  projectId = null,
 }: PageContainerProps) {
   const [PageComponent, setPageComponent] = useState<ComponentType<unknown> | null>(null);
   const [loadError, setLoadError] = useState<Error | null>(null);
@@ -76,7 +78,7 @@ export function PageContainer({
       });
 
     return () => { cancelled = true; };
-  }, [remoteName, entry, pageId, pluginId, retryKey]);
+  }, [remoteName, entry, remoteEntryUrl, pageId, pluginId, retryKey]);
 
   const handleRetry = useCallback(() => {
     setRetryKey((k) => k + 1);
@@ -123,14 +125,16 @@ export function PageContainer({
   const pageContext: PageContext = { pageId, pluginId, config, permissions };
 
   return (
-    <PageErrorBoundary pageId={pageId} pluginId={pluginId} key={retryKey}>
-      <ConfigProvider theme={themeConfig}>
-        <EventBusProvider>
-          <PageContextProvider value={pageContext}>
-            <PageComponent />
-          </PageContextProvider>
-        </EventBusProvider>
-      </ConfigProvider>
-    </PageErrorBoundary>
+    <ProjectScopeProvider projectId={projectId} key={projectId ?? 'no-active-project'}>
+      <PageErrorBoundary pageId={pageId} pluginId={pluginId} key={retryKey}>
+        <ConfigProvider theme={themeConfig}>
+          <EventBusProvider>
+            <PageContextProvider value={pageContext}>
+              <PageComponent />
+            </PageContextProvider>
+          </EventBusProvider>
+        </ConfigProvider>
+      </PageErrorBoundary>
+    </ProjectScopeProvider>
   );
 }

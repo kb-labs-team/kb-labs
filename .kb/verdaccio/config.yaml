@@ -1,7 +1,7 @@
 # Verdaccio config for the local release-checks staging registry.
 #
 # Checked in and mounted read-only into the `verdaccio` kb-dev service
-# (.kb/devservices.dev.yaml) — no manual one-time setup (no editing
+# (.kb/devservices.verdaccio.yaml) — no manual one-time setup (no editing
 # ~/.config/verdaccio/config.yaml, no ~/.npmrc auth token). Anonymous publish
 # is allowed on purpose: this registry only ever holds the release plan's
 # not-yet-published planned versions for the duration of one `release

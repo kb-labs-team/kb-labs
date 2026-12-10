@@ -48,7 +48,7 @@ If not running, start them:
   (wait 3s, then verify /health returns ok)
 
 Or use kb-dev if available:
-  kb-dev start --config .kb/devservices.dev.yaml
+  scripts/dev-stand.sh start
 
 ## Step 2 — Derive acceptance criteria from the issue
 

@@ -75,4 +75,45 @@ describe('SubprocessBackend platform module resolution', () => {
     expect(result.ok).toBe(true);
     expect(result.data).toBe('platform:hidden');
   });
+
+  it('executes a named handler export in the subprocess', async () => {
+    temporaryRoot = await mkdtemp(join(tmpdir(), 'kb-subprocess-named-handler-'));
+    const pluginRoot = join(temporaryRoot, 'plugin');
+    await mkdir(pluginRoot, { recursive: true });
+    await writeFile(join(pluginRoot, 'package.json'), JSON.stringify({ name: 'plugin', type: 'module' }));
+    await writeFile(
+      join(pluginRoot, 'handler.mjs'),
+      "export const createSessionHandler = { async execute() { return { sessionId: 'session-from-named-export' }; } };",
+    );
+
+    const platform = { logger: { info() {}, warn() {}, error() {}, debug() {}, trace() {}, fatal() {}, child() { return this; } } };
+    const backend = new SubprocessBackend({
+      platform: platform as never,
+      runner: new SubprocessRunnerAdapter(),
+    });
+    const request: ExecutionRequest = {
+      executionId: 'subprocess-named-handler',
+      descriptor: {
+        hostType: 'rest',
+        pluginId: '@kb-labs/test',
+        pluginVersion: '1.0.0',
+        requestId: 'subprocess-named-handler',
+        handlerId: 'test:create-session',
+        permissions: {},
+        hostContext: {
+          host: 'rest', method: 'POST', path: '/sessions', headers: {},
+          requestId: 'subprocess-named-handler', traceId: 'subprocess-named-handler',
+        },
+      },
+      pluginRoot,
+      handlerRef: 'handler.mjs#createSessionHandler',
+      input: {},
+      workspace: { cwd: temporaryRoot },
+    };
+
+    const result = await backend.execute(request);
+
+    expect(result.ok).toBe(true);
+    expect(result.data).toEqual({ sessionId: 'session-from-named-export' });
+  });
 });

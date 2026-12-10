@@ -1,0 +1,33 @@
+name: KB Labs Auxiliary Verdaccio Registry
+
+groups:
+  infra: [verdaccio]
+
+services:
+  verdaccio:
+    name: Verdaccio Registry
+    description: Local npm registry staging planned release versions for pack-install Checks
+    group: infra
+    type: docker
+    container: verdaccio
+    command: >-
+      name="verdaccio$KB_NET_OFFSET" &&
+      docker stop "$name" 2>/dev/null || true &&
+      docker rm "$name" 2>/dev/null || true &&
+      docker volume create "verdaccio-storage$KB_NET_OFFSET" >/dev/null &&
+      docker run --name "$name"
+      -p $((4873 + KB_NET_OFFSET)):4873
+      -v "$(pwd)/.kb/verdaccio/config.yaml:/verdaccio/conf/config.yaml:ro"
+      -v "verdaccio-storage$KB_NET_OFFSET:/verdaccio/storage"
+      verdaccio/verdaccio
+    stop_command: >-
+      name="verdaccio$KB_NET_OFFSET" && docker stop "$name"
+    health_check: http://localhost:4873/-/ping
+    port: 4873
+    optional: true
+
+settings:
+  logs_dir: .kb/logs/verdaccio
+  pid_dir: .kb/tmp/verdaccio
+  start_timeout_ms: 30000
+  health_check_interval_ms: 1000

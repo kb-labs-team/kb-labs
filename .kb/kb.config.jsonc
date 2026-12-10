@@ -19,27 +19,10 @@
         "baseDir": "storage"
       },
       "cache": {
-        "url": "http://127.0.0.1:7777",
         "namespace": "kb:"
       },
       "serviceTransport": {
-        "services": {
-          "rest": {
-            "url": "http://127.0.0.1:5050"
-          },
-          "workflow": {
-            "url": "http://127.0.0.1:7778"
-          },
-          "marketplace": {
-            "url": "http://127.0.0.1:5070"
-          },
-          "marketplace-registry": {
-            "url": "http://127.0.0.1:5071"
-          },
-          "mcp-daemon": {
-            "url": "http://127.0.0.1:7779"
-          }
-        }
+        "services": {}
       },
       "documentDatabase": {
         "filename": "database/kb.sqlite"
@@ -492,48 +475,7 @@
     },
     "port": 4000,
     "host": "127.0.0.1",
-    "upstreams": {
-      "rest": {
-        "serviceId": "rest",
-        "url": "http://localhost:5050",
-        "prefix": "/api/v1",
-        "websocket": true,
-        "description": "REST API — main platform BFF"
-      },
-      "workflow": {
-        "serviceId": "workflow",
-        "url": "http://localhost:7778",
-        "prefix": "/api/exec",
-        "rewritePrefix": "",
-        "description": "Workflow Daemon — direct access"
-      },
-      "marketplace": {
-        "serviceId": "marketplace",
-        "url": "http://localhost:5070",
-        "prefix": "/api/v1/marketplace",
-        "description": "Marketplace Service — unified entity management"
-      },
-      "widgets": {
-        "serviceId": "rest",
-        "url": "http://localhost:5050",
-        "prefix": "/plugins",
-        "description": "Plugin widget bundles — served by REST API"
-      },
-      "marketplace-registry": {
-        "serviceId": "marketplace-registry",
-        "url": "http://localhost:5071",
-        "prefix": "/api/v1/registry",
-        "rewritePrefix": "/api/v1",
-        "description": "Marketplace Registry — publish, share, install kb:handle/name packages"
-      },
-      "mcp": {
-        "serviceId": "mcp-daemon",
-        "url": "http://localhost:7779",
-        "prefix": "/api/v1/mcp",
-        "websocket": false,
-        "description": "MCP Daemon — plugin commands as tools for external agents"
-      }
-    },
+    "upstreams": {},
     "auth": {
       "enabled": false,
       "bootstrap": {
@@ -602,6 +544,12 @@
     }
   },
   "marketplace": {
+    "sources": [
+      {
+        "kind": "npm",
+        "url": "https://registry.npmjs.org"
+      }
+    ],
     "sync": {
       "include": [
         "plugins/*",

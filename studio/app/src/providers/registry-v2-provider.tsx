@@ -6,6 +6,7 @@
 
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path';
 import { initFederation, type StudioRegistryV2 } from '@kb-labs/studio-federation';
 import { studioConfig } from '../config/studio.config';
 
@@ -28,11 +29,11 @@ const RegistryV2Context = React.createContext<RegistryV2ContextValue>({
   error: null,
 });
 
-async function fetchRegistryV2(apiBaseUrl: string, token?: string): Promise<StudioRegistryV2> {
+async function fetchRegistryV2(url: string, signal: AbortSignal, token?: string): Promise<StudioRegistryV2> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (token) {headers['Authorization'] = `Bearer ${token}`;}
 
-  const res = await fetch(`${apiBaseUrl}/studio/registry`, { headers });
+  const res = await fetch(url, { headers, signal });
   if (!res.ok) {
     throw new Error(`Failed to fetch studio registry: ${res.status} ${res.statusText}`);
   }
@@ -46,14 +47,18 @@ async function fetchRegistryV2(apiBaseUrl: string, token?: string): Promise<Stud
 
 export function RegistryV2Provider({
   children,
-  apiBaseUrl = '/api/v1',
+  apiBaseUrl = studioConfig.apiBaseUrl,
+  projectId,
 }: {
   children: React.ReactNode;
   apiBaseUrl?: string;
+  projectId: string;
 }) {
+  const path = projectServicePath(projectId, 'rest', 'studio/registry');
+  const url = `${apiBaseUrl.replace(/\/$/, '')}${path.slice('/api/v1'.length)}`;
   const { data, isLoading, error } = useQuery({
-    queryKey: ['studio-registry-v2', apiBaseUrl],
-    queryFn: () => fetchRegistryV2(apiBaseUrl, studioConfig.gatewayToken),
+    queryKey: ['studio-registry-v2', url],
+    queryFn: ({ signal }) => fetchRegistryV2(url, signal, studioConfig.gatewayToken),
     staleTime: 10_000,
     gcTime: 60_000,
     retry: 2,
@@ -73,11 +78,9 @@ export function RegistryV2Provider({
   // Cache invalidation is handled lazily at navigation time via syncRemoteEntry()
   // inside loadPageComponent — so the running page is never disrupted mid-session.
   React.useEffect(() => {
-    if (!data) { return; }
+    if (!data?.plugins.length) { return; }
     if (!federationInitialized.current) {
-      if (data.plugins.length > 0) {
-        initFederation(data.plugins);
-      }
+      initFederation(data.plugins);
       federationInitialized.current = true;
     }
     setFederationReady(true);
@@ -86,7 +89,7 @@ export function RegistryV2Provider({
   const value = React.useMemo<RegistryV2ContextValue>(
     () => ({
       registry: data ?? EMPTY_REGISTRY,
-      loading: isLoading || !federationReady,
+      loading: isLoading || Boolean(data?.plugins.length && !federationReady),
       error: error instanceof Error ? error : null,
     }),
     [data, isLoading, error, federationReady],

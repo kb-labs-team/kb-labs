@@ -77,6 +77,30 @@ describe('manifest-cache', () => {
       expect(parsed.schema).toBe('kb.marketplace.manifests/1');
       expect(parsed.entries).toEqual({});
     });
+
+    it('keeps project manifest cache separate for a marked dual-role checkout', async () => {
+      await fs.writeFile(path.join(tmpDir, '.kb-platform-launch.json'), JSON.stringify({ launchers: ['cli/bin/dist/bin.js'] }));
+      await fs.mkdir(path.join(tmpDir, '.kb'), { recursive: true });
+      const platformCache = createEmptyManifestCache();
+      platformCache.entries.platform = {
+        manifestType: 'plugin', manifest: { id: 'platform' } as any,
+        cachedAt: '2026-01-01T00:00:00Z', integrity: 'sha256-platform',
+      };
+      await writeManifestCache(tmpDir, platformCache);
+
+      const projectCache = createEmptyManifestCache();
+      projectCache.entries.project = {
+        manifestType: 'plugin', manifest: { id: 'project' } as any,
+        cachedAt: '2026-01-01T00:00:00Z', integrity: 'sha256-project',
+      };
+      await writeManifestCache(tmpDir, projectCache, 'project');
+
+      expect((await readManifestCache(tmpDir))?.entries.platform).toBeDefined();
+      expect((await readManifestCache(tmpDir))?.entries.project).toBeUndefined();
+      expect((await readManifestCache(tmpDir, 'project'))?.entries.project).toBeDefined();
+      expect(await fs.readFile(path.join(tmpDir, '.kb', 'marketplace.manifests.json'), 'utf8'))
+        .toBe(JSON.stringify(platformCache, null, 2) + '\n');
+    });
   });
 
   describe('setCacheEntry', () => {

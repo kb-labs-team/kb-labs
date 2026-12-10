@@ -7,6 +7,8 @@ import { fs } from './recording-filesystem.js';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 const DISCOVERY_MARKETPLACE_LOCK = path.join('.kb', 'marketplace.lock');
+const DUAL_ROLE_PROJECT_MARKETPLACE_LOCK = path.join('.kb', 'marketplace.project.lock');
+const PLATFORM_WORKSPACE_MARKER = '.kb-platform-launch.json';
 import type {
   EntityKind, EntitySignature, MarketplaceLock, MarketplaceEntry,
   MarketplaceAdapterEntry, UserOwnedLinkPath, InstallOwnedRelativePath,
@@ -33,6 +35,30 @@ export type MarketplaceLockValidationResult =
   | { valid: true; lock: MarketplaceLock }
   | { valid: false; entry?: string; reasonCode: MarketplaceLockValidationReasonCode; reason: string };
 
+/** Resolve the lock file owned by a scope within a workspace. */
+export async function resolveMarketplaceLockPath(root: string, scope: MarketplaceLockScope): Promise<string> {
+  if (scope === 'project') {
+    try {
+      const marker = await fs.readFile(path.join(root, PLATFORM_WORKSPACE_MARKER));
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(marker.toString('utf-8'));
+      } catch {
+        throw new Error(`Invalid ${PLATFORM_WORKSPACE_MARKER}: expected a JSON launcher declaration.`);
+      }
+      if (!parsed || typeof parsed !== 'object' || !('launchers' in parsed)
+        || !Array.isArray(parsed.launchers) || parsed.launchers.length === 0
+        || parsed.launchers.some(launcher => typeof launcher !== 'string' || launcher.trim() === '')) {
+        throw new Error(`Invalid ${PLATFORM_WORKSPACE_MARKER}: expected a non-empty launchers array.`);
+      }
+      return path.join(root, DUAL_ROLE_PROJECT_MARKETPLACE_LOCK);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {throw error;}
+    }
+  }
+  return path.join(root, DISCOVERY_MARKETPLACE_LOCK);
+}
+
 // ---------------------------------------------------------------------------
 // Read
 // ---------------------------------------------------------------------------
@@ -46,7 +72,16 @@ export async function readMarketplaceLock(
   diag: DiagnosticCollector,
   scope: MarketplaceLockScope = 'platform',
 ): Promise<MarketplaceLock | null> {
-  const lockPath = path.join(root, DISCOVERY_MARKETPLACE_LOCK);
+  const lockPath = await resolveMarketplaceLockPath(root, scope);
+  return readMarketplaceLockAtPath(lockPath, diag, scope);
+}
+
+/** Read and validate a previously resolved marketplace lock target. */
+export async function readMarketplaceLockAtPath(
+  lockPath: string,
+  diag: DiagnosticCollector,
+  scope: MarketplaceLockScope,
+): Promise<MarketplaceLock | null> {
 
   let bytes: Buffer;
   try {
@@ -93,7 +128,9 @@ export async function readMarketplaceLock(
       filePath: lockPath,
       ...(needsProvenance && validation.entry
         ? { remediation: `Run "kb marketplace install ${validation.entry} --scope ${scope}" to record Marketplace provenance.` }
-        : { remediation: 'Run "kb marketplace sync" to regenerate .kb/marketplace.lock in schema v3.' }),
+        : { remediation: lockPath.endsWith(DUAL_ROLE_PROJECT_MARKETPLACE_LOCK)
+          ? `Run "kb marketplace sync --scope project" to regenerate ${path.basename(lockPath)} in schema v3.`
+          : 'Run "kb marketplace sync" to regenerate .kb/marketplace.lock in schema v3.' }),
     });
     return null;
   }
@@ -113,7 +150,16 @@ export async function writeMarketplaceLock(
   lock: MarketplaceLock,
   scope: MarketplaceLockScope = 'platform',
 ): Promise<void> {
-  const lockPath = path.join(root, DISCOVERY_MARKETPLACE_LOCK);
+  const lockPath = await resolveMarketplaceLockPath(root, scope);
+  await writeMarketplaceLockAtPath(lockPath, lock, scope);
+}
+
+/** Write a previously resolved marketplace lock target atomically. */
+export async function writeMarketplaceLockAtPath(
+  lockPath: string,
+  lock: MarketplaceLock,
+  scope: MarketplaceLockScope,
+): Promise<void> {
   const serialized = {
     schema: SCHEMA_VERSION,
     plugins: Object.fromEntries(Object.entries(lock.plugins).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([id, entry]) => [id,
@@ -180,8 +226,19 @@ export async function addToMarketplaceLock(
   entry: MarketplaceEntry,
   scope: MarketplaceLockScope = 'platform',
 ): Promise<MarketplaceLock> {
+  const lockPath = await resolveMarketplaceLockPath(root, scope);
+  return addToMarketplaceLockAtPath(lockPath, packageId, entry, scope);
+}
+
+/** Add or update an entry at a previously resolved lock path. */
+export async function addToMarketplaceLockAtPath(
+  lockPath: string,
+  packageId: string,
+  entry: MarketplaceEntry,
+  scope: MarketplaceLockScope,
+): Promise<MarketplaceLock> {
   const diag = new DiagnosticCollector();
-  const existing = await readMarketplaceLock(root, diag, scope) ?? createEmptyLock();
+  const existing = await readMarketplaceLockAtPath(lockPath, diag, scope) ?? createEmptyLock();
   if (entry.primaryKind === 'adapter') {
     if (!entry.resolvedPath) {
       throw new MarketplaceLockValidationError(`Marketplace adapter "${packageId}" requires a resolved installation path.`, packageId);
@@ -209,7 +266,7 @@ export async function addToMarketplaceLock(
       enabled: existingEntry?.enabled ?? entry.enabled,
     };
   }
-  await writeMarketplaceLock(root, existing, scope);
+  await writeMarketplaceLockAtPath(lockPath, existing, scope);
   return existing;
 }
 
@@ -222,14 +279,24 @@ export async function removeFromMarketplaceLock(
   packageId: string,
   scope: MarketplaceLockScope = 'platform',
 ): Promise<boolean> {
+  const lockPath = await resolveMarketplaceLockPath(root, scope);
+  return removeFromMarketplaceLockAtPath(lockPath, packageId, scope);
+}
+
+/** Remove an entry at a previously resolved lock path. */
+export async function removeFromMarketplaceLockAtPath(
+  lockPath: string,
+  packageId: string,
+  scope: MarketplaceLockScope,
+): Promise<boolean> {
   const diag = new DiagnosticCollector();
-  const existing = await readMarketplaceLock(root, diag, scope);
+  const existing = await readMarketplaceLockAtPath(lockPath, diag, scope);
   if (!existing || (!(packageId in existing.plugins) && !(packageId in (existing.adapters ?? {})))) {
     return false;
   }
   delete existing.plugins[packageId];
   if (existing.adapters) {delete existing.adapters[packageId];}
-  await writeMarketplaceLock(root, existing, scope);
+  await writeMarketplaceLockAtPath(lockPath, existing, scope);
   return true;
 }
 
@@ -285,14 +352,25 @@ async function setPluginEnabled(
   enabled: boolean,
   scope: MarketplaceLockScope,
 ): Promise<boolean> {
+  const lockPath = await resolveMarketplaceLockPath(root, scope);
+  return setPluginEnabledAtPath(lockPath, packageId, enabled, scope);
+}
+
+/** Set enabled at a previously resolved lock path. */
+export async function setPluginEnabledAtPath(
+  lockPath: string,
+  packageId: string,
+  enabled: boolean,
+  scope: MarketplaceLockScope,
+): Promise<boolean> {
   const diag = new DiagnosticCollector();
-  const existing = await readMarketplaceLock(root, diag, scope);
+  const existing = await readMarketplaceLockAtPath(lockPath, diag, scope);
   if (!existing || (!(packageId in existing.plugins) && !(packageId in (existing.adapters ?? {})))) {
     return false;
   }
   const entry = existing.plugins[packageId] ?? existing.adapters?.[packageId];
   if (entry) {entry.enabled = enabled;}
-  await writeMarketplaceLock(root, existing, scope);
+  await writeMarketplaceLockAtPath(lockPath, existing, scope);
   return true;
 }
 

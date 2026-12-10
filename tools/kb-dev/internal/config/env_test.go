@@ -8,6 +8,136 @@ import (
 	"github.com/kb-labs/clikit/secretstate"
 )
 
+func TestEnsureDevelopmentSecretsOnlyProvisionsDedicatedStandConfig(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, ".kb", "devservices.stand.yaml")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal("creating config directory failed")
+	}
+	if err := os.WriteFile(configPath, []byte("services:\n  gateway:\n    env:\n      GATEWAY_INTERNAL_SECRET: ${GATEWAY_INTERNAL_SECRET}\n"), 0o600); err != nil {
+		t.Fatal("writing stand config failed")
+	}
+	unsetEnvironmentForTest(t, "GATEWAY_INTERNAL_SECRET")
+
+	if err := EnsureDevelopmentSecrets(configPath); err != nil {
+		t.Fatal("preparing dedicated stand secret failed")
+	}
+	projection, err := secretstate.HostEnvironmentAtRoot(root)
+	if err != nil {
+		t.Fatal("loading generated secret state failed")
+	}
+	value, present := projection.Values["GATEWAY_INTERNAL_SECRET"]
+	if !present || len(value) != 64 {
+		t.Fatal("the dedicated stand secret was not generated")
+	}
+
+	// Other service configs are read-only and do not create launcher state.
+	otherRoot := t.TempDir()
+	otherConfig := filepath.Join(otherRoot, ".kb", "devservices.yaml")
+	if err := os.MkdirAll(filepath.Dir(otherConfig), 0o700); err != nil {
+		t.Fatal("creating ordinary config directory failed")
+	}
+	if err := os.WriteFile(otherConfig, []byte("env: ${GATEWAY_INTERNAL_SECRET}\n"), 0o600); err != nil {
+		t.Fatal("writing ordinary config failed")
+	}
+	if err := EnsureDevelopmentSecrets(otherConfig); err != nil {
+		t.Fatal("ordinary config check failed")
+	}
+	projection, err = secretstate.HostEnvironmentAtRoot(otherRoot)
+	if err != nil {
+		t.Fatal("reading ordinary config secret state failed")
+	}
+	if _, present := projection.Values["GATEWAY_INTERNAL_SECRET"]; present {
+		t.Fatal("ordinary config created a development secret")
+	}
+}
+
+func TestEnsureDevelopmentSecretsKeepsSuppliedValuesAndExistingSecrets(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, ".kb", "devservices.stand.yaml")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal("creating config directory failed")
+	}
+	if err := os.WriteFile(configPath, []byte("${GATEWAY_INTERNAL_SECRET}\n"), 0o600); err != nil {
+		t.Fatal("writing stand config failed")
+	}
+
+	// A process environment value remains authoritative and does not create a
+	// launcher secret record.
+	t.Setenv("GATEWAY_INTERNAL_SECRET", "provided-by-caller")
+	if err := EnsureDevelopmentSecrets(configPath); err != nil {
+		t.Fatal("environment-backed preparation failed")
+	}
+	projection, err := secretstate.HostEnvironmentAtRoot(root)
+	if err != nil {
+		t.Fatal("reading environment-backed secret state failed")
+	}
+	if _, present := projection.Values["GATEWAY_INTERNAL_SECRET"]; present {
+		t.Fatal("environment-backed preparation wrote a development secret")
+	}
+	t.Setenv("GATEWAY_INTERNAL_SECRET", "")
+	unsetEnvironmentForTest(t, "GATEWAY_INTERNAL_SECRET")
+
+	// A value already in the shared store is preserved across subsequent calls.
+	if _, err := secretstate.EnsureGeneratedRequirementAtRoot(root, "GATEWAY_INTERNAL_SECRET"); err != nil {
+		t.Fatal("creating existing shared secret failed")
+	}
+	before, err := secretstate.HostEnvironmentAtRoot(root)
+	if err != nil {
+		t.Fatal("reading existing secret state failed")
+	}
+	if err := EnsureDevelopmentSecrets(configPath); err != nil {
+		t.Fatal("existing-secret preparation failed")
+	}
+	after, err := secretstate.HostEnvironmentAtRoot(root)
+	if err != nil {
+		t.Fatal("rereading existing secret state failed")
+	}
+	if before.Values["GATEWAY_INTERNAL_SECRET"] != after.Values["GATEWAY_INTERNAL_SECRET"] {
+		t.Fatal("existing secret state changed")
+	}
+}
+
+func TestEnsureDevelopmentSecretsRespectsDotEnv(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, ".kb", "devservices.stand.yaml")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal("creating config directory failed")
+	}
+	if err := os.WriteFile(configPath, []byte("${GATEWAY_INTERNAL_SECRET}\n"), 0o600); err != nil {
+		t.Fatal("writing stand config failed")
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("GATEWAY_INTERNAL_SECRET=from-dotenv\n"), 0o600); err != nil {
+		t.Fatal("writing dotenv failed")
+	}
+	unsetEnvironmentForTest(t, "GATEWAY_INTERNAL_SECRET")
+	if err := EnsureDevelopmentSecrets(configPath); err != nil {
+		t.Fatal("dotenv-backed preparation failed")
+	}
+	projection, err := secretstate.HostEnvironmentAtRoot(root)
+	if err != nil {
+		t.Fatal("reading dotenv-backed secret state failed")
+	}
+	if _, present := projection.Values["GATEWAY_INTERNAL_SECRET"]; present {
+		t.Fatal("dotenv-backed preparation wrote a development secret")
+	}
+}
+
+func unsetEnvironmentForTest(t *testing.T, name string) {
+	t.Helper()
+	value, present := os.LookupEnv(name)
+	if err := os.Unsetenv(name); err != nil {
+		t.Fatal("clearing test environment failed")
+	}
+	t.Cleanup(func() {
+		if present {
+			_ = os.Setenv(name, value)
+		} else {
+			_ = os.Unsetenv(name)
+		}
+	})
+}
+
 // ── expandString ─────────────────────────────────────────────────────────────
 
 func TestExpandStringNoPlaceholder(t *testing.T) {

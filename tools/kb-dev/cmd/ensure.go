@@ -46,6 +46,9 @@ func runEnsure(cmd *cobra.Command, args []string) error {
 		return runEnsureScenario(cmd, scenarioPath)
 	}
 
+	if err := prepareDeveloperStandSecret(); err != nil {
+		return err
+	}
 	mgr, err := loadManager()
 	if err != nil {
 		return err
@@ -119,6 +122,9 @@ func runEnsureScenario(cmd *cobra.Command, scenarioPath string) error {
 		return emitEnsureResult(combined)
 	}
 
+	if err := prepareDeveloperStandSecret(); err != nil {
+		return err
+	}
 	mgr, err := loadManager()
 	if err != nil {
 		return err

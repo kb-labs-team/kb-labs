@@ -4,6 +4,8 @@ package secretstate
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"regexp"
 
 	"github.com/kb-labs/clikit/diag"
+	"github.com/kb-labs/clikit/operationlock"
 )
 
 const (
@@ -236,6 +239,102 @@ func ProjectHost(record Record) HostProjection {
 // HostEnvironmentAtRoot loads the active version's shared launcher secrets.
 func HostEnvironmentAtRoot(root string) (HostProjection, error) {
 	return HostEnvironment(filepath.Join(root, ".kb", "v2", "secret-state.json"))
+}
+
+// EnsureGeneratedRequirement stores a random requirement only when it is not
+// already present. lockPath must be the installation operation lock shared
+// with kb-create. The value is never returned, logged, or written outside the
+// private secret-state record.
+func EnsureGeneratedRequirement(path, lockPath, name string) (bool, error) {
+	if !environmentName.MatchString(name) {
+		return false, errors.New("secret requirement name is invalid")
+	}
+	lease, err := operationlock.Acquire(lockPath, "prepare development secret")
+	if err != nil {
+		return false, err
+	}
+	defer lease.Release()
+
+	var created bool
+	err = lease.With(func() error {
+		record, _, err := Load(path)
+		if err != nil {
+			return err
+		}
+		if _, present := record.Requirement(name); present {
+			return nil
+		}
+		random := make([]byte, 32)
+		if _, err := rand.Read(random); err != nil {
+			return err
+		}
+		record.SetRequirement(name, hex.EncodeToString(random))
+		current, _, err := Load(path)
+		if err != nil {
+			return err
+		}
+		if !record.AdvanceFrom(current) {
+			return errors.New("secret state changed while preparing a development secret")
+		}
+		data, err := Encode(record)
+		if err != nil {
+			return err
+		}
+		if err := writePrivateRecord(path, data); err != nil {
+			return err
+		}
+		created = true
+		return nil
+	})
+	return created, err
+}
+
+// EnsureGeneratedRequirementAtRoot stores a generated runtime requirement in
+// the active launcher's shared secret state using its installation lock.
+func EnsureGeneratedRequirementAtRoot(root, name string) (bool, error) {
+	return EnsureGeneratedRequirement(
+		filepath.Join(root, ".kb", "v2", "secret-state.json"),
+		filepath.Join(root, "installer", "host", "operation.lock"),
+		name,
+	)
+}
+
+func writePrivateRecord(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	target := path
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		resolved, resolveErr := filepath.EvalSymlinks(path)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		target = resolved
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(target), ".secret-state-*")
+	if err != nil {
+		return err
+	}
+	tempPath := file.Name()
+	defer func() { _ = os.Remove(tempPath) }()
+	if err := file.Chmod(0o600); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tempPath, target)
 }
 
 func unsupported() error {

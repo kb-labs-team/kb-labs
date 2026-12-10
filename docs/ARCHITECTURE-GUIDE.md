@@ -220,12 +220,12 @@ Supported inventory baseline:
 ### Start/Stop
 
 ```bash
-kb-dev start              # Start all
-kb-dev start backend      # Start group
-kb-dev start rest         # Start single + deps
-pnpm dev:stop               # Stop all
-pnpm dev:stop rest          # Stop single
-pnpm dev:restart gateway    # Restart + cascade dependents
+pnpm dev:start              # Start the workspace stand
+pnpm dev:start backend      # Start the stand group
+pnpm dev:start host         # Start Host
+pnpm dev:stop               # Stop all stand services
+pnpm dev:stop host          # Stop Host
+pnpm dev:restart host       # Restart Host + dependent services
 ```
 
 ### Status & Health
@@ -233,20 +233,19 @@ pnpm dev:restart gateway    # Restart + cascade dependents
 ```bash
 pnpm dev:status             # Table: alive/degraded/dead
 pnpm dev:status --json      # Machine-readable
-pnpm dev:health             # Health checks
-pnpm dev:logs rest          # Last 50 lines
-pnpm dev:logs rest 200      # Last 200 lines
+pnpm dev:logs host          # Host logs
+pnpm dev:logs studio        # Studio logs
 ```
 
 ### Troubleshooting
 
 ```bash
 # Service won't start (port conflict)
-./scripts/dev.sh start rest --force      # Kills whatever is on the port
+scripts/dev-stand.sh status --net-offset 20 # Check another configured stand
 
 # Service degraded
 pnpm dev:logs <service>                  # Check what happened
-./scripts/dev.sh restart <service> --force
+pnpm dev:restart <service>
 
 # Ghost host-agent daemons stealing CLI execution
 pkill -9 -f "host-agent-app/dist/index.js"

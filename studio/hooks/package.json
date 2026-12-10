@@ -25,7 +25,8 @@
   },
   "dependencies": {
     "@kb-labs/studio-event-bus": "workspace:*",
-    "@kb-labs/studio-ui-core": "workspace:*"
+    "@kb-labs/studio-ui-core": "workspace:*",
+    "@kb-labs/plugin-contracts": "workspace:*"
   },
   "devDependencies": {
     "@kb-labs/devkit": "workspace:*",

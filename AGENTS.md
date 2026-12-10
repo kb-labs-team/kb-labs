@@ -18,7 +18,7 @@
 - Creating a branch or naming a verification ref does not grant permission to push it. Never push directly to `master` or `develop`; follow the user's explicit and standing permissions.
 - Search before changing unfamiliar code. Prefer `rg`; use `pnpm kb mind ask --text "…" --agent` when semantic discovery is useful, but do not make it a mandatory gate for a small, well-scoped edit.
 - Build in dependency order: `kb-devkit run build` (or `pnpm build`). For incremental verification use `kb-devkit run build --affected`. Never use `pnpm -r run build`.
-- Start local services through `kb-dev`; do not invoke service entry points with `node`. The repository hook requires `--config <path>` and `--net-offset <N>` for `start`, `restart`, and `ensure`. Runtime config under `.kb/` is machine-local and may be absent in a fresh checkout.
+- Start the workspace development stand with `scripts/dev-stand.sh setup` (first run) or `scripts/dev-stand.sh start` (later runs); use `status` and `stop` to inspect/manage it. The stand uses `.kb/devservices.stand.yaml` and an isolated local state directory. Optional local release registry service uses `.kb/devservices.verdaccio.yaml`. Do not start the retired multiprocess dev configs. For other local service configurations, use `kb-dev`; its repository hook requires `--config <path>` and `--net-offset <N>` for `start`, `restart`, and `ensure`.
 - A bug fix needs a focused regression test when a practical test boundary exists. Do not add a test merely to satisfy a rule when the change is configuration or documentation only.
 - When choosing, diagnosing, or changing GitHub CI checks, follow [kb-labs-ci](.agents/skills/kb-labs-ci/SKILL.md).
 - Use the workspace CLI with `pnpm -s kb <command>`. The `kb` on PATH may target the installed platform. For JSON or pipelines, use `node ./cli/bin/dist/bin.js <command> --json` when built.
@@ -46,7 +46,7 @@ pnpm -s kb <command>
 node ./cli/bin/dist/bin.js <command> --json
 ```
 
-The normal runtime configs `.kb/devservices.yaml` and `.kb/devservices.dev.yaml` are machine-local and may be absent in a fresh checkout. Inspect available configuration before starting services; do not change port assignments to work around collisions.
+The installer-managed runtime config `.kb/devservices.yaml` is machine-local and may be absent in a fresh checkout. Inspect available configuration before starting services; do not change port assignments to work around collisions. The committed workspace development stand is `.kb/devservices.stand.yaml`; optional Verdaccio is `.kb/devservices.verdaccio.yaml`.
 
 Treat releases as explicit user-authorized operations. Use the `release-prepare` workflow with a named flow (`platform` or `sdk`) for an actual release. Do not publish, create/push a tag, or bypass release checks without explicit authorization.
 

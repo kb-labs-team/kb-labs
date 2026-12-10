@@ -474,11 +474,23 @@ test('install Commit, inspect real changes, generate a plan, and uninstall it @S
   )).toBe(true)
 
   await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId!)
+  const projectScopedCommitScopes = page.waitForRequest(request =>
+    new URL(request.url()).pathname === projectServicePath(projectId!, 'rest', 'plugins/commit/scopes'),
+  )
+  const projectScopedCommitStatus = page.waitForRequest(request =>
+    new URL(request.url()).pathname === projectServicePath(projectId!, 'rest', 'plugins/commit/git-status'),
+  )
   await page.goto(`${GATEWAY}/p/commit`)
+  expect(new URL((await projectScopedCommitScopes).url()).pathname).toBe(
+    projectServicePath(projectId!, 'rest', 'plugins/commit/scopes'),
+  )
   await expect(page.getByRole('tab', { name: 'Commit Plan', exact: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Files', exact: true })).toBeVisible()
   await page.getByRole('tab', { name: 'Files', exact: true }).click()
   await expect(page.getByText('studio-commit-journey.txt', { exact: true })).toBeVisible()
+  expect(new URL((await projectScopedCommitStatus).url()).pathname).toBe(
+    projectServicePath(projectId!, 'rest', 'plugins/commit/git-status'),
+  )
   await expect(page.getByText('Modified: 1', { exact: true })).toBeVisible()
 
   await page.getByRole('tab', { name: 'Commit Plan', exact: true }).click()

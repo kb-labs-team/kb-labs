@@ -5,6 +5,7 @@
  * Replaces both PluginRegistry (cli-core) and CliAPIImpl (cli-api).
  */
 
+import * as path from 'node:path';
 import type { ManifestV3 } from '@kb-labs/plugin-contracts';
 import type {
   IEntityRegistry,
@@ -308,11 +309,35 @@ export class EntityRegistry implements IEntityRegistry, IEntityRegistryWriter {
   // =========================================================================
 
   async enablePlugin(pluginId: string): Promise<void> {
-    await enablePluginState(this.root, pluginId);
+    const target = await this.resolvePluginStateTarget(pluginId);
+    await enablePluginState(target.root, target.packageId, target.scope);
   }
 
   async disablePlugin(pluginId: string): Promise<void> {
-    await disablePluginState(this.root, pluginId);
+    const target = await this.resolvePluginStateTarget(pluginId);
+    await disablePluginState(target.root, target.packageId, target.scope);
+  }
+
+  private async resolvePluginStateTarget(pluginId: string): Promise<{ root: string; scope: 'platform' | 'project'; packageId: string }> {
+    const platformRoot = this.opts.platformRoot ?? this.root;
+    const sharedRoot = path.resolve(platformRoot) === path.resolve(this.root);
+    const locks = await this.marketplaceLocks();
+    const findEntry = (root: string) => {
+      const lock = locks.get(root);
+      return Object.entries(lock?.plugins ?? {}).find(([id, entry]) =>
+        id === pluginId || (entry.source !== 'local' && entry.package === pluginId));
+    };
+
+    if (!sharedRoot) {
+      const projectEntry = findEntry(this.root);
+      if (projectEntry) {return { root: this.root, scope: 'project', packageId: projectEntry[0] };}
+    }
+    const platformEntry = findEntry(platformRoot);
+    if (platformEntry) {return { root: platformRoot, scope: 'platform', packageId: platformEntry[0] };}
+
+    // Keep the historical error path for unknown IDs; an entry that is
+    // currently disabled is still found above through the lock snapshot.
+    return { root: platformRoot, scope: 'platform', packageId: pluginId };
   }
 
   // =========================================================================

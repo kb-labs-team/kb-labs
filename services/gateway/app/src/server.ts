@@ -1,5 +1,6 @@
 import Fastify from "fastify";
 import type { RouteOptions } from 'fastify';
+import { createServer as createHttpServer } from "node:http";
 import fastifyCookie from "@fastify/cookie";
 import fastifyCors from "@fastify/cors";
 import fastifyHttpProxy from "@fastify/http-proxy";
@@ -79,6 +80,7 @@ import {
 } from "./webhook/router.js";
 import {
   registerProjectRoutes,
+  registerProjectWsRejectionCleanup,
   rewriteStaticProxyRequestHeaders,
   type ProjectRouting,
 } from "./project-routing.js";
@@ -156,6 +158,7 @@ export async function createServer(
   // with KB_HOST_STUDIO_ASSETS_MISSING before anything is bound.
   const studioEnabled = config.studio?.enabled === true;
   const access = resolveAccess(config);
+  const projectWsServer = projectServices ? createHttpServer() : undefined;
   const pressureConfig = resolveGatewayPressureConfig(config, access.authEnabled);
   const pressureGatewayConfig = pressureConfig
     ? { ...config, pressure: pressureConfig }
@@ -178,6 +181,7 @@ export async function createServer(
         }
       : {}),
   });
+  registerProjectWsRejectionCleanup(app);
   registerGatewayUxBoundary(app, gatewayLogger, { bodyLimitBytes });
   if (routeObserver) {
     app.addHook("onRoute", (route) => {
@@ -356,6 +360,7 @@ export async function createServer(
       projectServiceTransport ?? serviceTransport,
       config.projectRequestTimeoutMs ?? 30_000,
       { publicUrl: process.env.GATEWAY_PUBLIC_URL, authEnabled: access.authEnabled },
+      projectWsServer,
     );
     gatewayLogger.info(
       "Project routing enabled: /api/v1/projects/{projectId}/{serviceId}/*",
@@ -986,6 +991,7 @@ export async function createServer(
     logger,
     registry,
     socketWsUpstreams,
+    projectWsServer,
   );
 
   return app;

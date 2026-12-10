@@ -157,13 +157,16 @@ pnpm ws:fix              # auto-fix safe violations
 If your change involves backend services:
 
 ```bash
-pnpm dev:start           # start all services
-pnpm dev:start backend   # or just backend group
-pnpm dev:status          # check what's running
-pnpm dev:logs workflow   # tail logs
+scripts/dev-stand.sh setup       # clean checkout: install, build, and start
+pnpm dev:start                   # start the configured workspace stand
+pnpm dev:start backend           # or target a stand group
+pnpm dev:status                  # check what's running
+pnpm dev:logs host               # tail Host logs
 ```
 
-Standalone dev services may use configured ports; under `kb-create`, internal Marketplace and StateBroker ports are allocated by the host.
+The public `pnpm dev:*` lifecycle commands use `.kb/devservices.stand.yaml` and
+`KB_DEV_STAND_NET_OFFSET` (default `0`). Choose a free offset for a parallel
+stand and keep it consistent when starting, restarting, inspecting, or stopping.
 
 ## Architecture Decisions
 

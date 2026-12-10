@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { loadComposePorts, parseComposePorts } from './ports.mjs';
+import { loadComposePorts, loadDevservices, parseComposePorts } from './ports.mjs';
 
 test('compose service ports are container targets, independent of host override', () => {
   const ports = parseComposePorts({
@@ -13,6 +13,14 @@ test('compose service ports are container targets, independent of host override'
 
   assert.deepEqual(ports.get('gateway'), [4000]);
   assert.deepEqual(ports.get('registry'), [5071]);
+});
+
+test('workspace stand and auxiliary Verdaccio configs contribute documented ports', () => {
+  const services = loadDevservices();
+  assert.ok(services.some((service) => service.name === 'host' && service.port === 4000));
+  assert.ok(services.some((service) => service.name === 'studio' && service.port === 3000));
+  assert.ok(services.some((service) => service.name === 'verdaccio' && service.port === 4873));
+  assert.ok(services.some((service) => service.name === 'host' && service.source === 'workspace-stand'));
 });
 
 test('compose port validation reads service targets when host ports are configurable', () => {

@@ -103,6 +103,43 @@ test('reports the runtime project-scope rule for adapter sections', async () => 
   } finally { await rm(result.root, { recursive: true, force: true }); }
 });
 
+test('validates the separate project lock for a marked dual-role checkout', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'marketplace-lock-check-dual-'));
+  try {
+    await mkdir(join(root, '.kb'), { recursive: true });
+    await writeFile(join(root, '.kb-platform-launch.json'), JSON.stringify({ launchers: ['cli/bin/dist/bin.js'] }));
+    await writeFile(join(root, '.kb', 'marketplace.lock'), JSON.stringify({ schema: 'kb.marketplace/3', plugins: {}, adapters: { platform: {} } }));
+    await writeFile(join(root, '.kb', 'marketplace.project.lock'), JSON.stringify({ schema: 'kb.marketplace/3', plugins: {}, adapters: {} }));
+    const issues = await checkMarketplaceLock(root, { platformRoot: join(root, 'platform'), projectRoot: root });
+    assert.equal(issues.length, 1);
+    assert.equal(issues[0].file, '.kb/marketplace.project.lock');
+    assert.match(issues[0].message, /marketplace\.project\.lock/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('checker CLI resolves KB_MARKETPLACE_LOCK_ROOT as a registered project without a project env override', async () => {
+  const { createProjectRegistry } = await import(new URL('../../../core/project-registry/dist/index.js', import.meta.url));
+  const projectRoot = await mkdtemp(join(tmpdir(), 'marketplace-lock-check-registered-project-'));
+  const isolatedHome = await mkdtemp(join(tmpdir(), 'marketplace-lock-check-home-'));
+  try {
+    await mkdir(join(projectRoot, '.kb'), { recursive: true });
+    await writeFile(join(projectRoot, '.kb-platform-launch.json'), JSON.stringify({ launchers: ['cli/bin/dist/bin.js'] }));
+    await writeFile(join(projectRoot, '.kb', 'marketplace.lock'), JSON.stringify({ schema: 'kb.marketplace/3', plugins: {}, adapters: { platform: {} } }));
+    await writeFile(join(projectRoot, '.kb', 'marketplace.project.lock'), JSON.stringify({ schema: 'kb.marketplace/3', plugins: {}, adapters: {} }));
+    await createProjectRegistry({ env: { KB_HOME: isolatedHome } }).add(projectRoot);
+
+    const env = { ...process.env, HOME: isolatedHome, KB_HOME: isolatedHome, KB_MARKETPLACE_LOCK_ROOT: projectRoot };
+    delete env.KB_PLATFORM_ROOT;
+    delete env.KB_PROJECT_ROOT;
+    const result = spawnSync(process.execPath, [checker.pathname], { cwd: projectRoot, encoding: 'utf8', env });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /marketplace\.project\.lock/);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+    await rm(isolatedHome, { recursive: true, force: true });
+  }
+});
+
 test('rejects adapters in a genuine project lock while validating a shared root as platform scope', async () => {
   const root = await mkdtemp(join(tmpdir(), 'marketplace-lock-dual-role-'));
   try {

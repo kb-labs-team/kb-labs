@@ -172,7 +172,7 @@ func TestRuntimeCatalogRoundTrip(t *testing.T) {
 	info := NewPIDInfo("workflow", 1234, 1234, "node workflow.js")
 	info.ProjectID = "project-a"
 	info.ProjectRoot = "/tmp/project-a"
-	info.ConfigPath = "/tmp/project-a/.kb/devservices.dev.yaml"
+	info.ConfigPath = "/tmp/project-a/.kb/devservices.stand.yaml"
 	info.InstanceID = "instance-a"
 	info.NetOffset = 1200
 	if err := UpdateRuntime(info); err != nil {

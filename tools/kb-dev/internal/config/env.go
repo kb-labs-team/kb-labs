@@ -31,6 +31,42 @@ func expandEnv(yf *yamlFile, rootDir string) error {
 	return expandEnvWithProjection(yf, rootDir, projection)
 }
 
+// EnsureDevelopmentSecrets provisions only the shared gateway secret needed by
+// the dedicated workspace development stand. Ordinary devservices configs
+// remain read-only and continue to require their own secret configuration.
+func EnsureDevelopmentSecrets(configPath string) error {
+	absPath, err := filepath.Abs(configPath)
+	if err != nil {
+		return err
+	}
+	if filepath.Base(filepath.Dir(absPath)) != ".kb" || filepath.Base(absPath) != "devservices.stand.yaml" {
+		return nil
+	}
+	data, err := os.ReadFile(absPath)
+	if err != nil {
+		return fmt.Errorf("read developer stand config: %w", err)
+	}
+	if !strings.Contains(string(data), "${GATEWAY_INTERNAL_SECRET}") {
+		return nil
+	}
+	if _, present := os.LookupEnv("GATEWAY_INTERNAL_SECRET"); present {
+		return nil
+	}
+	rootDir := RootDir(absPath)
+	dotenv, err := loadDotEnv(filepath.Join(rootDir, ".env"))
+	if err != nil {
+		return fmt.Errorf("load .env: %w", err)
+	}
+	if _, present := dotenv["GATEWAY_INTERNAL_SECRET"]; present {
+		return nil
+	}
+	_, err = secretstate.EnsureGeneratedRequirementAtRoot(rootDir, "GATEWAY_INTERNAL_SECRET")
+	if err != nil {
+		return fmt.Errorf("prepare developer stand secret: %w", err)
+	}
+	return nil
+}
+
 func expandEnvWithProjection(yf *yamlFile, rootDir string, projection secretstate.HostProjection) error {
 	launcherSecrets := projection.Values
 	dotenv, err := loadDotEnv(filepath.Join(rootDir, ".env"))

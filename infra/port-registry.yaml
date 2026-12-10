@@ -4,7 +4,7 @@
 # Single source of truth for port RANGES and PRODUCTION deployment metadata.
 #
 # Runtime port assignments live in `.kb/devservices.yaml` (prod runtime) and
-# `.kb/devservices.dev.yaml` (dev runtime) — this file does NOT duplicate them.
+# `.kb/devservices.stand.yaml` (workspace stand) — this file does NOT duplicate them.
 # It defines which numeric range each service class belongs to, and the prod
 # deployment contract that `scripts/checks/check-ports.mjs` cross-validates
 # against `infra/docker-compose.backend.yml` and `.github/workflows/deploy.yml`.

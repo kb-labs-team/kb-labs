@@ -21,13 +21,14 @@ import { glob } from 'glob';
 import semver from 'semver';
 import type { MarketplaceLock, MarketplaceLockEntry, EntityKind } from '@kb-labs/plugin-contracts';
 import {
-  readMarketplaceLock,
-  writeMarketplaceLock,
+  readMarketplaceLockAtPath,
+  resolveMarketplaceLockPath,
+  writeMarketplaceLockAtPath,
+  addToMarketplaceLockAtPath,
+  removeFromMarketplaceLockAtPath,
   createEmptyLock,
   createMarketplaceEntry,
   createInstallOwnedRelativePath,
-  addToMarketplaceLock,
-  removeFromMarketplaceLock,
   enablePlugin,
   disablePlugin,
   DiagnosticCollector,
@@ -141,9 +142,11 @@ async function readLockOrThrow(
   root: string,
   scope: MarketplaceScope,
   readScope: MarketplaceScope = scope,
+  resolvedLockPath?: string,
 ): Promise<MarketplaceLock | null> {
   const diagnostics = new DiagnosticCollector();
-  const lock = await readMarketplaceLock(root, diagnostics, readScope);
+  const lockPath = resolvedLockPath ?? await resolveMarketplaceLockPath(root, scope);
+  const lock = await readMarketplaceLockAtPath(lockPath, diagnostics, readScope);
   const error = diagnostics.getEvents().find(event => event.severity === 'error');
   if (!error) {return lock;}
   if (error.code === 'MARKETPLACE_PROVENANCE_REQUIRED' && error.context?.pluginId) {
@@ -153,7 +156,7 @@ async function readLockOrThrow(
   }
   throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_LOCK_INVALID', {
     details: {
-      path: error.context?.filePath ?? path.join(root, '.kb/marketplace.lock'),
+      path: error.context?.filePath ?? lockPath,
       reason: error.message,
       scope,
     },
@@ -226,6 +229,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     specs: string[],
     opts?: { dev?: boolean; shareToken?: string },
     isUpdate = false,
+    resolvedLockPath?: string,
   ): Promise<InstallResult> {
     const installed: InstallResultEntry[] = [];
     const warnings: string[] = [];
@@ -237,7 +241,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         hint: 'Use the Marketplace package identity, for example "@scope/name", without the "kb:" prefix.',
       }));
     }
-    const lock = await readLockOrThrow(scopeRoot, ctx.scope);
+    const lockPath = resolvedLockPath ?? await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
+    const lock = await readLockOrThrow(scopeRoot, ctx.scope, ctx.scope, lockPath);
 
     for (const spec of specs) {
       let source: MarketplaceSource | undefined;
@@ -293,7 +298,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       // Platform adapters remain in the platform graph for runtime resolution.
       const usesExtensionStore = this.extensionStore !== undefined &&
         (ctx.scope === 'project' || resolved.primaryKind === 'plugin');
-      const marketplaceState = usesExtensionStore ? [] : await snapshotMarketplaceState(scopeRoot);
+      const marketplaceState = usesExtensionStore ? [] : await snapshotMarketplaceState(scopeRoot, ctx.scope, lockPath);
       const result = usesExtensionStore
         ? await this.installInStore(
           resolved,
@@ -359,11 +364,11 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         ? createMarketplaceEntry({ ...entryOptions, source: 'marketplace', package: result.id, resolvedPath: usesExtensionStore ? undefined : packagePath })
         : createMarketplaceEntry({ ...entryOptions, source: 'local', resolvedPath: packagePath });
 
-      await addToMarketplaceLock(scopeRoot, canonicalId, entry, ctx.scope);
+      await addToMarketplaceLockAtPath(lockPath, canonicalId, entry, ctx.scope);
 
       // Cache manifest
       if (!this.extensionStore) {
-        await this.cacheManifest(scopeRoot, canonicalId, result.packageRoot, primaryKind, result.integrity);
+        await this.cacheManifest(scopeRoot, canonicalId, result.packageRoot, primaryKind, result.integrity, undefined, ctx.scope, lockPath);
       }
 
       // Run post-install hook
@@ -424,9 +429,11 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   }
 
   private async uninstallInScope(ctx: ScopeContext, scopeRoot: string, packageIds: string[]): Promise<void> {
+    const lockPath = await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
     for (const id of packageIds) {
       // Look up the entry first — if not tracked we skip source removal (idempotent).
-      const entry = await this.getEntry(ctx, id);
+      const lock = await readLockOrThrow(scopeRoot, ctx.scope, ctx.scope, lockPath);
+      const entry = lock?.plugins[id] ?? lock?.adapters?.[id] ?? null;
 
       if (!entry) {
         throw pluginNotInstalled(id, ctx.scope);
@@ -442,8 +449,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
       const packageName = entry.source === 'local' ? undefined : ('package' in entry ? entry.package : id);
 
-      await removeFromMarketplaceLock(scopeRoot, id, ctx.scope);
-      await removeCacheEntry(scopeRoot, id);
+      await removeFromMarketplaceLockAtPath(lockPath, id, ctx.scope);
+      await removeCacheEntry(scopeRoot, id, ctx.scope, lockPath);
       if (!this.extensionStore && packageName) {
         const source = entry.source === 'marketplace' ? this.sources.find(item => item.kind === entry.marketplaceSource) : this.sources[0];
         if (source) { await source.remove(packageName, scopeRoot); }
@@ -466,6 +473,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     packagePath: string,
     sourceManifest?: unknown,
   ): Promise<InstallResultEntry> {
+    const lockPath = await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
     const absPath = path.resolve(scopeRoot, packagePath);
 
     // Path traversal guard — linked path must be within the scope root.
@@ -516,8 +524,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
     const resolvedId = manifest?.id ?? (strategy?.resolveId ? await strategy.resolveId(absPath) : null);
     const canonicalId = resolvedId ?? id;
-    await addToMarketplaceLock(scopeRoot, canonicalId, entry, ctx.scope);
-    await this.cacheManifest(scopeRoot, canonicalId, absPath, primaryKind, integrity, manifest);
+    await addToMarketplaceLockAtPath(lockPath, canonicalId, entry, ctx.scope);
+    await this.cacheManifest(scopeRoot, canonicalId, absPath, primaryKind, integrity, manifest, ctx.scope, lockPath);
 
     if (strategy?.afterInstall) {
       await strategy.afterInstall(canonicalId, absPath, this, ctx);
@@ -529,8 +537,9 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   async unlink(ctx: ScopeContext, packageId: string): Promise<void> {
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
     await this.withScopeMutation(scopeRoot, async () => {
-      await removeFromMarketplaceLock(scopeRoot, packageId, ctx.scope);
-      await removeCacheEntry(scopeRoot, packageId);
+      const lockPath = await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
+      await removeFromMarketplaceLockAtPath(lockPath, packageId, ctx.scope);
+      await removeCacheEntry(scopeRoot, packageId, ctx.scope, lockPath);
     });
   }
 
@@ -541,7 +550,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   async update(ctx: ScopeContext, packageIds?: string[]): Promise<InstallResult> {
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
     return this.withScopeMutation(scopeRoot, async () => {
-      const lock = await readLockOrThrow(scopeRoot, ctx.scope);
+      const lockPath = await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
+      const lock = await readLockOrThrow(scopeRoot, ctx.scope, ctx.scope, lockPath);
       if (!lock) {
         return { installed: [], warnings: ['No marketplace.lock found'], scope: ctx.scope };
       }
@@ -555,7 +565,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         return entry.package!;
       });
 
-      const result = await this.installInScope(ctx, scopeRoot, specs, undefined, true);
+      const result = await this.installInScope(ctx, scopeRoot, specs, undefined, true, lockPath);
       return { ...result, warnings: [...warnings, ...result.warnings] };
     });
   }
@@ -731,7 +741,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   ): Promise<SyncResult> {
     const autoEnable = opts.autoEnable ?? false;
     const readScope = ctx.scope === 'project' ? 'platform' : ctx.scope;
-    const lock = await readLockOrThrow(scopeRoot, ctx.scope, readScope) ?? createEmptyLock();
+    const lockPath = await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
+    const lock = await readLockOrThrow(scopeRoot, ctx.scope, readScope, lockPath) ?? createEmptyLock();
     if (ctx.scope === 'project') {
       delete lock.adapters;
     }
@@ -757,7 +768,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       await this._syncPackage(ctx.scope, scopeRoot, pkgDir, relPkgJson, existingIds, autoEnable, lock, added, skipped);
     }
 
-    await writeMarketplaceLock(scopeRoot, lock, ctx.scope);
+    await writeMarketplaceLockAtPath(lockPath, lock, ctx.scope);
 
     return { added, skipped, total: Object.keys(lock.plugins).length + Object.keys(lock.adapters ?? {}).length };
   }
@@ -991,6 +1002,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     primaryKind: EntityKind,
     integrity: string,
     sourceManifest?: ManifestV3,
+    scope: MarketplaceScope = 'platform',
+    lockPath?: string,
   ): Promise<void> {
     try {
       if (primaryKind === 'plugin') {
@@ -1000,7 +1013,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
             manifest: sourceManifest,
             cachedAt: new Date().toISOString(),
             integrity,
-          });
+          }, scope, lockPath);
           return;
         }
         const diag = new DiagnosticCollector();
@@ -1011,7 +1024,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
             manifest: result.loaded.manifest,
             cachedAt: new Date().toISOString(),
             integrity,
-          });
+          }, scope, lockPath);
         }
       } else if (primaryKind === 'adapter') {
         const distPath = path.join(packageRoot, 'dist', 'index.js');
@@ -1022,7 +1035,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
             manifest: mod.manifest,
             cachedAt: new Date().toISOString(),
             integrity,
-          });
+          }, scope, lockPath);
         }
       }
     } catch (err) {
@@ -1105,9 +1118,10 @@ interface MarketplaceStateFile {
   mode?: number;
 }
 
-async function snapshotMarketplaceState(root: string): Promise<MarketplaceStateFile[]> {
-  return Promise.all(['.kb/marketplace.lock', '.kb/marketplace.manifests.json'].map(async relativePath => {
-    const filePath = path.join(root, relativePath);
+async function snapshotMarketplaceState(root: string, scope: MarketplaceScope, resolvedLockPath?: string): Promise<MarketplaceStateFile[]> {
+  const lockPath = resolvedLockPath ?? await resolveMarketplaceLockPath(root, scope);
+  const manifestCachePath = lockPath.replace(/\.lock$/, '.manifests.json');
+  return Promise.all([lockPath, manifestCachePath].map(async filePath => {
     try {
       const [contents, stat] = await Promise.all([fs.readFile(filePath), fs.stat(filePath)]);
       return { path: filePath, contents, mode: stat.mode & 0o777 };

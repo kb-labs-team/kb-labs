@@ -208,10 +208,15 @@ export class SubprocessBackend implements RawExecutionBackend {
       try {
         this.activeSubprocesses++;
         subprocessStarted = true;
+        // The child runtime selects named ESM exports from the handlerPath
+        // fragment. Keep the fragment after resolving the physical file path;
+        // passing exportName as a separate backend field is not part of the
+        // subprocess IPC contract.
+        const exportSelector = hashIndex > 0 ? requestToExecute.handlerRef.slice(hashIndex) : '';
         runResult = await this.runner.runInSubprocess({
           descriptor: requestToExecute.descriptor,
           platform: this.platform as unknown as IPlatformAdapters,
-          handlerPath,
+          handlerPath: `${handlerPath}${exportSelector}`,
           exportName: requestToExecute.exportName,
           input: requestToExecute.input,
           platformRoot: requestToExecute.platformRoot,

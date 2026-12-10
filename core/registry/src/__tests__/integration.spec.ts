@@ -149,6 +149,54 @@ describe('Registry Integration', () => {
     }
   });
 
+  // case: S-179.52
+  it('updates project and platform plugin state in their own roots for a marked project', async () => {
+    const platformRoot = path.join(root, 'platform');
+    const projectRoot = path.join(root, 'project');
+    await fs.mkdir(platformRoot, { recursive: true });
+    await fs.mkdir(projectRoot, { recursive: true });
+    await fs.writeFile(path.join(projectRoot, '.kb-platform-launch.json'), JSON.stringify({ launchers: ['cli/bin/dist/bin.js'] }));
+
+    const platformPlugin = await createFakePlugin(platformRoot, '@test/platform-plugin');
+    const projectPlugin = await createFakePlugin(projectRoot, '@test/project-plugin');
+    await writeMarketplaceLock(platformRoot, {
+      ...createEmptyLock(),
+      plugins: {
+        '@test/platform-plugin': createMarketplaceEntry({
+          version: '1.0.0', integrity: platformPlugin.integrity, primaryKind: 'plugin', provides: ['plugin'],
+          source: 'local', resolvedPath: path.relative(platformRoot, platformPlugin.dir),
+        }),
+      },
+    }, 'platform');
+    await writeMarketplaceLock(projectRoot, {
+      ...createEmptyLock(),
+      plugins: {
+        '@test/project-plugin': createMarketplaceEntry({
+          version: '1.0.0', integrity: projectPlugin.integrity, primaryKind: 'plugin', provides: ['plugin'],
+          source: 'local', resolvedPath: path.relative(projectRoot, projectPlugin.dir),
+        }),
+      },
+    }, 'project');
+
+    const catalog = await openTestCatalog({ platformRoot, projectRoot }, { persistSnapshot: false });
+    try {
+      await catalog.disablePlugin('@test/project-plugin');
+      const platformBeforeProjectReenable = await fs.readFile(path.join(platformRoot, '.kb', 'marketplace.lock'), 'utf8');
+      await catalog.refresh();
+      await catalog.enablePlugin('@test/project-plugin');
+      expect(await fs.readFile(path.join(platformRoot, '.kb', 'marketplace.lock'), 'utf8')).toBe(platformBeforeProjectReenable);
+      await catalog.disablePlugin('@test/platform-plugin');
+    } finally {
+      await catalog.dispose();
+    }
+
+    const platformLock = JSON.parse(await fs.readFile(path.join(platformRoot, '.kb', 'marketplace.lock'), 'utf8'));
+    const projectLock = JSON.parse(await fs.readFile(path.join(projectRoot, '.kb', 'marketplace.project.lock'), 'utf8'));
+    expect(platformLock.plugins['@test/platform-plugin'].enabled).toBe(false);
+    expect(projectLock.plugins['@test/project-plugin'].enabled).toBe(true);
+    expect(await fs.stat(path.join(projectRoot, '.kb', 'marketplace.lock')).catch(() => null)).toBeNull();
+  });
+
   it('full lifecycle: install → discover → query → uninstall → refresh', async () => {
     // 1. Install: create plugin + write to marketplace.lock
     const { dir, integrity } = await createFakePlugin(root, '@kb-labs/greeter', {

@@ -4,7 +4,7 @@ const STORAGE_KEY = 'kb-studio-active-project';
 
 interface ProjectContextValue {
   projectId: string | null;
-  setProjectId: (projectId: string) => void;
+  setProjectId: (projectId: string | null) => void;
 }
 
 const ProjectContext = createContext<ProjectContextValue | null>(null);
@@ -24,7 +24,11 @@ export function ProjectContextProvider({ children }: { children: ReactNode }) {
     setProjectId: (nextProjectId) => {
       updateProjectId(nextProjectId);
       try {
-        window.localStorage.setItem(STORAGE_KEY, nextProjectId);
+        if (nextProjectId === null) {
+          window.localStorage.removeItem(STORAGE_KEY);
+        } else {
+          window.localStorage.setItem(STORAGE_KEY, nextProjectId);
+        }
       } catch {
         // The in-memory selection still works when browser storage is disabled.
       }
@@ -36,6 +40,8 @@ export function ProjectContextProvider({ children }: { children: ReactNode }) {
 
 export function useProjectContext(): ProjectContextValue {
   const context = useContext(ProjectContext);
-  if (!context) throw new Error('useProjectContext must be used within ProjectContextProvider');
+  if (!context) {
+    throw new Error('useProjectContext must be used within ProjectContextProvider');
+  }
   return context;
 }

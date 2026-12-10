@@ -840,6 +840,17 @@
       "httpStatus": 500
     },
     {
+      "code": "KB_HOST_FOLDER_PICKER_UNAVAILABLE",
+      "area": "host",
+      "stage": "add-project",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The Host could not open a native folder chooser.",
+      "hint": "Enter an absolute path visible to Host, or run Host in a desktop session. On Linux, install zenity or kdialog.",
+      "httpStatus": 503
+    },
+    {
       "code": "KB_RUNNER_SCHEDULER_ALREADY_RUNNING",
       "area": "runtime",
       "stage": "run",
@@ -2562,7 +2573,7 @@
       "retryable": true,
       "processExitClass": "operation-failure",
       "message": "The release registry is unreachable.",
-      "hint": "Run `./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.dev.yaml --net-offset <N>`, then retry.",
+      "hint": "Run `./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.verdaccio.yaml --net-offset <N>`, then retry.",
       "structuredDetailFields": [
         "check",
         "classification",

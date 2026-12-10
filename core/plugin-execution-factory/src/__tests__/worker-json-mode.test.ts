@@ -68,4 +68,24 @@ describe('worker JSON mode isolation', () => {
     expect(humanResult.ok, JSON.stringify(humanResult)).toBe(true);
     expect(humanLogs.join('')).toContain('worker-reused-progress');
   }, 15_000);
+
+  // case: S-337.1
+  it('executes a named handler export in the worker pool', async () => {
+    backend = new WorkerPoolBackend({
+      platform: { logger, getAdapter: () => undefined } as never,
+      workerScript,
+      min: 1,
+      max: 1,
+      healthCheckIntervalMs: 60_000,
+    });
+    await backend.start();
+    const namedRequest = request(false);
+    namedRequest.handlerRef = './named-handler-fixture.js#createSessionHandler';
+    namedRequest.pluginRoot = path.dirname(fileURLToPath(new URL('./fixtures/named-handler-fixture.js', import.meta.url)));
+
+    const result = await backend.execute(namedRequest);
+
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    expect(result.data).toEqual({ sessionId: 'named-export-session' });
+  }, 15_000);
 });

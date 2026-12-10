@@ -7,17 +7,21 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { ManifestCache, ManifestCacheEntry } from '@kb-labs/marketplace-contracts';
+import { resolveMarketplaceLockPath } from '@kb-labs/core-discovery';
 
-const CACHE_FILE = '.kb/marketplace.manifests.json';
 const SCHEMA_VERSION = 'kb.marketplace.manifests/1' as const;
+
+async function cachePath(root: string, scope: 'platform' | 'project', lockPath?: string): Promise<string> {
+  return (lockPath ?? await resolveMarketplaceLockPath(root, scope)).replace(/\.lock$/, '.manifests.json');
+}
 
 /**
  * Read the manifest cache from disk. Returns null if missing or invalid.
  */
-export async function readManifestCache(root: string): Promise<ManifestCache | null> {
-  const cachePath = path.join(root, CACHE_FILE);
+export async function readManifestCache(root: string, scope: 'platform' | 'project' = 'platform', lockPath?: string): Promise<ManifestCache | null> {
+  const resolvedPath = await cachePath(root, scope, lockPath);
   try {
-    const raw = await fs.readFile(cachePath, 'utf-8');
+    const raw = await fs.readFile(resolvedPath, 'utf-8');
     const parsed = JSON.parse(raw);
     if (parsed?.schema !== SCHEMA_VERSION) {return null;}
     return parsed as ManifestCache;
@@ -29,14 +33,14 @@ export async function readManifestCache(root: string): Promise<ManifestCache | n
 /**
  * Write the manifest cache atomically (tmp → rename).
  */
-export async function writeManifestCache(root: string, cache: ManifestCache): Promise<void> {
-  const cachePath = path.join(root, CACHE_FILE);
-  const dir = path.dirname(cachePath);
+export async function writeManifestCache(root: string, cache: ManifestCache, scope: 'platform' | 'project' = 'platform', lockPath?: string): Promise<void> {
+  const resolvedPath = await cachePath(root, scope, lockPath);
+  const dir = path.dirname(resolvedPath);
   await fs.mkdir(dir, { recursive: true });
 
-  const tmpPath = `${cachePath}.tmp.${randomUUID()}`;
+  const tmpPath = `${resolvedPath}.tmp.${randomUUID()}`;
   await fs.writeFile(tmpPath, JSON.stringify(cache, null, 2) + '\n', 'utf-8');
-  await fs.rename(tmpPath, cachePath);
+  await fs.rename(tmpPath, resolvedPath);
 }
 
 /**
@@ -53,10 +57,12 @@ export async function setCacheEntry(
   root: string,
   packageId: string,
   entry: ManifestCacheEntry,
+  scope: 'platform' | 'project' = 'platform',
+  lockPath?: string,
 ): Promise<void> {
-  const existing = await readManifestCache(root) ?? createEmptyManifestCache();
+  const existing = await readManifestCache(root, scope, lockPath) ?? createEmptyManifestCache();
   existing.entries[packageId] = entry;
-  await writeManifestCache(root, existing);
+  await writeManifestCache(root, existing, scope, lockPath);
 }
 
 /**
@@ -65,9 +71,11 @@ export async function setCacheEntry(
 export async function removeCacheEntry(
   root: string,
   packageId: string,
+  scope: 'platform' | 'project' = 'platform',
+  lockPath?: string,
 ): Promise<void> {
-  const existing = await readManifestCache(root);
+  const existing = await readManifestCache(root, scope, lockPath);
   if (!existing || !(packageId in existing.entries)) {return;}
   delete existing.entries[packageId];
-  await writeManifestCache(root, existing);
+  await writeManifestCache(root, existing, scope, lockPath);
 }

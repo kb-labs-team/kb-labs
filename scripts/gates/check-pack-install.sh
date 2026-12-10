@@ -158,7 +158,7 @@ if [[ -n "${RELEASE_PLAN_PATH:-}" ]]; then
     echo "" >&2
     echo "ERROR: local staging registry unreachable at $STAGING_REGISTRY" >&2
     echo "  pack-install needs the release plan's packages staged there first." >&2
-    echo "  Run: ./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.dev.yaml --net-offset ${KB_NET_OFFSET:-0}" >&2
+    echo "  Run: ./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.verdaccio.yaml --net-offset ${KB_NET_OFFSET:-0}" >&2
     echo "  Then re-run the staging step before Checks." >&2
     exit 1
   fi

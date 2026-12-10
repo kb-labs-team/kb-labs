@@ -116,7 +116,7 @@ def _ensure_only_plugins(packages: tuple[str, ...], *, cwd: Path, env: dict[str,
 def prepare_studio_fixtures(service_env: dict[str, str], *, project_b_id: str,
                             project_a: Path, project_b: Path,
                             runner=run_command) -> dict[str, str]:
-    """Prepare one project plugin and a real active greet workflow via the installed CLI."""
+    """Prepare project-specific plugin sets and a real active greet workflow."""
     if not project_b_id:
         raise RuntimeError("fixtures-installed state must contain a project B id for Studio project fixtures")
     if not project_a.is_dir() or not project_b.is_dir() or project_a.resolve() == project_b.resolve():
@@ -124,9 +124,11 @@ def prepare_studio_fixtures(service_env: dict[str, str], *, project_b_id: str,
 
     env = dict(os.environ)
     env.update(service_env)
+    _install("@kb-labs/agents", cwd=project_a, env=env, runner=runner)
     _install("@kb-labs/commit", cwd=project_b, env=env, runner=runner)
-    _ensure_only_plugins((), cwd=project_a, env=env, runner=runner)
-    _ensure_only_plugins(("@kb-labs/commit",), cwd=project_b, env=env, runner=runner)
+    _install("@kb-labs/agents", cwd=project_b, env=env, runner=runner)
+    _ensure_only_plugins(("@kb-labs/agents",), cwd=project_a, env=env, runner=runner)
+    _ensure_only_plugins(("@kb-labs/agents", "@kb-labs/commit"), cwd=project_b, env=env, runner=runner)
     workflow_dir = project_a / ".kb" / "workflows"
     workflow_dir.mkdir(parents=True, exist_ok=True)
     (workflow_dir / "greet.yml").write_text(GREET_WORKFLOW, encoding="utf-8")

@@ -37,6 +37,11 @@ export interface SocketWsUpstream {
   socketPath: string;
 }
 
+/** Separate Fastify upgrade dispatcher that runs project auth hooks. */
+export interface ProjectWsDispatcher {
+  emit(event: 'upgrade', req: IncomingMessage, socket: Duplex, head: Buffer): boolean;
+}
+
 /** Headers forwarded to the upstream WS handshake (auth, correlation, subprotocol). */
 const FORWARDED_WS_HEADERS = [
   'authorization',
@@ -103,6 +108,7 @@ export function attachGatewayWs(
   logger: ILogger,
   hostRegistry?: HostRegistry,
   socketWsUpstreams: SocketWsUpstream[] = [],
+  projectWsDispatcher?: ProjectWsDispatcher,
 ): void {
   const wss = new WebSocketServer({ noServer: true });
   const hostsHandler = createWsHandler(cache, jwtConfig, logger, hostRegistry);
@@ -115,7 +121,30 @@ export function attachGatewayWs(
   server.removeAllListeners('upgrade');
 
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const rawPath = (req.url ?? '/').split('?', 1)[0] ?? '/';
+
+    // Claim raw project paths before URL parsing can normalize dot segments or
+    // encoded separators into a legacy/global route.
+    if (rawPath === '/api/v1/projects' || rawPath.startsWith('/api/v1/projects/')) {
+      if (projectWsDispatcher) {
+        projectWsDispatcher.emit('upgrade', req, socket, head);
+      } else {
+        socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      }
+      return;
+    }
+    // Plugin channels are project runtime resources. Reject legacy unscoped
+    // WebSocket URLs instead of allowing an accidental platform-wide fallback.
+    if (rawPath.startsWith('/api/v1/ws/plugins/')) {
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+
     const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (pathname.startsWith('/api/v1/ws/plugins/')) {
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
 
     if (GATEWAY_WS_PATHS.has(pathname)) {
       // Gateway-own WS — handle directly with raw ws

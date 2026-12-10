@@ -3,7 +3,7 @@
  *   - scripts/checks/check-ports.mjs   (CI validation)
  *   - scripts/generate-ports-doc.mjs   (docs/ports.md generator)
  *
- * Parses the port registry, both devservices runtime files, the prod
+ * Parses the port registry, the runtime and workspace stand devservices, the prod
  * docker-compose, and the deploy workflow. All paths are resolved from the
  * monorepo root so the helpers work regardless of cwd.
  */
@@ -19,7 +19,8 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const PATHS = {
   registry: join(ROOT, 'infra', 'port-registry.yaml'),
   devProd: join(ROOT, '.kb', 'devservices.yaml'),
-  devDev: join(ROOT, '.kb', 'devservices.dev.yaml'),
+  devStand: join(ROOT, '.kb', 'devservices.stand.yaml'),
+  devVerdaccio: join(ROOT, '.kb', 'devservices.verdaccio.yaml'),
   compose: join(ROOT, 'infra', 'docker-compose.backend.yml'),
   deploy: join(ROOT, '.github', 'workflows', 'deploy.yml'),
   doc: join(ROOT, 'docs', 'ports.md'),
@@ -38,8 +39,8 @@ export function loadRegistry() {
 }
 
 /**
- * Merge both devservices files into a single list of runtime services.
- * A service is keyed by name; the dev file wins on overlap (richer config),
+ * Merge runtime, workspace stand and auxiliary devservices files.
+ * A service is keyed by name; later files win on overlap (richer config),
  * but ports must agree (a mismatch surfaces as DUPLICATE_PORT downstream only
  * if the numbers actually collide across distinct names).
  *
@@ -49,8 +50,9 @@ export function loadDevservices() {
   const out = new Map();
 
   for (const [file, source] of [
-    [PATHS.devProd, 'prod-runtime'],
-    [PATHS.devDev, 'dev-runtime'],
+    [PATHS.devProd, 'runtime'],
+    [PATHS.devStand, 'workspace-stand'],
+    [PATHS.devVerdaccio, 'verdaccio'],
   ]) {
     if (!existsSync(file)) continue;
     const doc = parseYaml(readFileSync(file, 'utf8'));
@@ -59,7 +61,7 @@ export function loadDevservices() {
       if (svc == null || typeof svc !== 'object') continue;
       if (svc.port == null) continue; // host-agent / runtime-server have no port
       const existing = out.get(name);
-      // dev-runtime overrides prod-runtime for display metadata
+      // The more specific stand or auxiliary file overrides runtime metadata.
       out.set(name, {
         name,
         displayName: svc.name ?? existing?.displayName ?? name,
@@ -119,9 +121,8 @@ export function loadComposeContainers() {
 }
 
 /**
- * Detect services declared in BOTH devservices files with disagreeing ports.
- * The prod-runtime (.kb/devservices.yaml) and dev-runtime (.kb/devservices.dev.yaml)
- * must agree on the port for any shared service name.
+ * Detect services declared in both the runtime and workspace stand configs
+ * with disagreeing ports.
  * Returns: [{ name, prodPort, devPort }]
  */
 export function findDevservicesPortConflicts() {
@@ -135,7 +136,7 @@ export function findDevservicesPortConflicts() {
     return out;
   };
   const prod = read(PATHS.devProd);
-  const dev = read(PATHS.devDev);
+  const dev = read(PATHS.devStand);
   const conflicts = [];
   for (const name of Object.keys(prod)) {
     if (name in dev && prod[name] !== dev[name]) {
@@ -233,7 +234,7 @@ export function renderDoc(registry, services) {
   // Runtime services
   lines.push('## Runtime Services');
   lines.push('');
-  lines.push('Ports declared in `.kb/devservices.yaml` / `.kb/devservices.dev.yaml`.');
+  lines.push('Ports declared in `.kb/devservices.yaml`, `.kb/devservices.stand.yaml`, and `.kb/devservices.verdaccio.yaml`.');
   lines.push('');
   lines.push('| Port | Service | Range | Scope | Group | Description |');
   lines.push('|------|---------|-------|-------|-------|-------------|');

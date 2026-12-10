@@ -44,7 +44,7 @@ export interface FailureVerdict {
   timedOut: boolean;
 }
 
-const REGISTRY_START_COMMAND = './tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.dev.yaml --net-offset <N>';
+const REGISTRY_START_COMMAND = './tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.verdaccio.yaml --net-offset <N>';
 
 export function isTimeoutSignal(s: FailureSignals): boolean {
   return /PROCESS_TIMEOUT|Process terminated: timeout|\btimed out\b/i.test(s.error ?? '');

@@ -1290,3 +1290,16 @@ rollback does not restore a run that was later deleted. Explicit custom storage,
 symlinks, malformed records, and conflicting scoped records are not imported.
 This covers stored workflow history only; log and live event backends need
 separate project-scoped isolation. Cases: S-198.9–S-198.10.
+
+## 2026-12-11
+
+### Marked platform checkouts use a separate project marketplace lock
+
+A KB Labs source checkout marked by `.kb-platform-launch.json` may serve as a
+project under another platform. Its canonical `.kb/marketplace.lock` remains
+platform-owned, including adapter entries. Project-scoped Marketplace state
+uses `.kb/marketplace.project.lock` and its matching manifest cache; the marker
+selects the alternate location before any file is created. Ordinary projects
+continue to use `.kb/marketplace.lock`, and same-root project operations retain
+the established platform-owned behavior. `kb-create` continues to manage only
+the canonical platform lock. Cases: S-179.36, S-179.50–S-179.51.

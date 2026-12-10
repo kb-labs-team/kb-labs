@@ -24,6 +24,7 @@ import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjects, useRemoveProject } from '@kb-labs/studio-data-client';
 import type { ProjectEntry, ProjectRuntimeState } from '@kb-labs/core-contracts';
 import { AddProjectModal } from '../components/add-project-modal';
+import { useProjectContext } from '@/providers/project-context-provider';
 
 const RUNTIME_TAG: Record<ProjectRuntimeState, { label: string; variant: 'success' | 'warning' | 'error' | 'info' | 'default' }> = {
   ready: { label: 'Running', variant: 'success' },
@@ -50,6 +51,7 @@ function RuntimeStatus({ project }: { project: ProjectEntry }) {
 
 export function ProjectsPage() {
   const { projects: projectsSource } = useDataSources();
+  const { setProjectId } = useProjectContext();
   const { data: projects, isLoading, refetch } = useProjects(projectsSource);
   const removeProject = useRemoveProject(projectsSource);
   const [addOpen, setAddOpen] = React.useState(false);
@@ -145,7 +147,8 @@ export function ProjectsPage() {
       <AddProjectModal
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        onAdded={() => {
+        onAdded={(project) => {
+          setProjectId(project.id);
           setAddOpen(false);
           void refetch();
         }}

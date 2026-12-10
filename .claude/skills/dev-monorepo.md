@@ -45,10 +45,10 @@ Layer 4: studio/* (consumes sdk, plugins expose pages)
 ## Running Services
 
 ```bash
-kb-dev start --config .kb/devservices.yaml --net-offset 0        # all services
-kb-dev start rest --config .kb/devservices.yaml --net-offset 0   # specific service
-kb-dev status          # health check
-kb-dev logs workflow   # service logs
+scripts/dev-stand.sh setup --net-offset 0  # install, build, and start the workspace stand
+scripts/dev-stand.sh start --net-offset 0  # start after setup
+scripts/dev-stand.sh status --net-offset 0 # health check
+./tools/kb-dev/kb-dev logs host --config .kb/devservices.stand.yaml --net-offset 0
 ```
 
 `start`/`restart`/`ensure` require `--config` and `--net-offset` — enforced by a `PreToolUse` hook in `.claude/settings.json`.
