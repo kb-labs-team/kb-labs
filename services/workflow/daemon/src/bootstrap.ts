@@ -138,7 +138,7 @@ export async function setup({
       });
     }
   } else {
-    bootstrapLogger.debug('Skipping legacy workflow history import because its storage origin was not proven', {
+    bootstrapLogger.info('Skipping legacy workflow history import because its storage origin was not proven', {
       reason: legacyStorageOrigin.refusalReason,
     });
   }
