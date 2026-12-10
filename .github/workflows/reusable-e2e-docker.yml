@@ -413,6 +413,22 @@ jobs:
 
       - name: Run e2e tests (${{ inputs.suite }})
         run: |
+          if [ "$E2E_SUITE" = studio ]; then
+            credentials=$(docker compose exec -T platform sh -lc \
+              'printf "%s\n%s\n" "$GATEWAY_BOOTSTRAP_ADMIN_EMAIL" "$GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"')
+            admin_email=$(printf '%s\n' "$credentials" | sed -n '1p')
+            admin_password=$(printf '%s\n' "$credentials" | sed -n '2p')
+            if [ -z "$admin_email" ] || [ -z "$admin_password" ]; then
+              echo "The Studio E2E platform did not expose its bootstrap admin credentials" >&2
+              exit 1
+            fi
+            echo "::add-mask::$admin_email"
+            echo "::add-mask::$admin_password"
+            export KB_ACCESS_MODE=secured
+            export KB_STUDIO_ADMIN_EMAIL="$admin_email"
+            export KB_STUDIO_ADMIN_PASSWORD="$admin_password"
+            unset credentials admin_email admin_password
+          fi
           chmod +x tools/kb-devkit/kb-devkit tools/kb-dev/kb-dev || true
           ./tools/kb-devkit/kb-devkit run e2e --packages "${{ inputs.e2e-package }}"
         env:
