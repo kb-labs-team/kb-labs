@@ -111,6 +111,28 @@ describe('RegistryService.publish', () => {
     await expect(svc.resolveIdentity('@other/unknown')).resolves.toEqual({ status: 'not-found-unowned' });
   });
 
+  // case: S-335.2, S-335.3, S-335.7
+  it('resolves an exact version using that version’s published canonical identity', async () => {
+    const svc = makeService();
+    await svc.publish(SMALL_TARBALL, makePkg({
+      name: '@vendor/adapter-artifact', version: '1.0.0', identity: '@kb-labs/adapters-old',
+    }), 'kirill', 'ns-kirill');
+    await svc.publish(SMALL_TARBALL, makePkg({
+      name: '@vendor/adapter-artifact', version: '2.0.0', identity: '@kb-labs/adapters-new',
+    }), 'kirill', 'ns-kirill');
+
+    await expect(svc.resolveIdentity('@kb-labs/adapters-old', { namespaceId: null, version: '1.0.0' }))
+      .resolves.toMatchObject({ status: 'found', package: {
+        canonicalIdentity: '@kb-labs/adapters-old', version: '1.0.0',
+      } });
+    await expect(svc.resolveIdentity('@kb-labs/adapters-new', { namespaceId: null, version: '2.0.0' }))
+      .resolves.toMatchObject({ status: 'found', package: {
+        canonicalIdentity: '@kb-labs/adapters-new', version: '2.0.0',
+      } });
+    await expect(svc.resolveIdentity('@kb-labs/adapters-old', { namespaceId: null, version: '2.0.0' }))
+      .resolves.toMatchObject({ status: 'not-found-owned' });
+  });
+
   // case: S-268.21
   it('signs private releases for an owner or share token without granting anonymous access', async () => {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
