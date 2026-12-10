@@ -393,9 +393,7 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         canonical_root = str(Path(project_root).resolve())
         responses = [
             (200, {"id": "prj_a", "path": canonical_root}, {}),
-            (200, {"status": "ok", "modules": {
-                "rest": "up", "workflow": "up", "mcp": "up",
-            }}, {}),
+            (200, {"status": "healthy", "components": []}, {}),
             (200, {"status": "healthy"}, {}),
             (200, {"projectRuntimes": {"runtimes": [{"projectId": "prj_a", "state": "ready"}]}}, {}),
         ]
@@ -424,16 +422,16 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         )
         self.assertEqual(request_mcp.call_args.args[0], "/api/v1/projects/prj_a/mcp/")
 
-    def test_registered_runtime_identity_rejects_a_down_module(self):
+    def test_registered_runtime_identity_rejects_a_runtime_that_is_not_ready(self):
         project_root = "/tmp/journey-project"
         canonical_root = str(Path(project_root).resolve())
         responses = [
             (200, {"id": "prj_a", "path": canonical_root}, {}),
-            (200, {"status": "degraded", "modules": {
-                "rest": "up", "workflow": "up", "mcp": "down",
-            }}, {}),
+            (200, {"status": "healthy", "components": []}, {}),
+            (200, {"status": "healthy"}, {}),
+            (200, {"projectRuntimes": {"runtimes": [{"projectId": "prj_a", "state": "starting"}]}}, {}),
         ]
-        journey = Journey("local", "runtime-identity-down-module")
+        journey = Journey("local", "runtime-identity-runtime-not-ready")
         graph = FlowGraph(journey, {name: spec["depends_on"] for name, spec in service_runner.SERVICE_GROUPS.items()},
                           groups=service_runner.SERVICE_GROUPS, states={
                               "host-running": {"passed": True, "evidence": "test host is running"},
@@ -445,10 +443,13 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         with patch("service_runner.project_service_path",
                    side_effect=lambda project_id, service, *parts:
                    f"/api/v1/projects/{project_id}/{service}/{'/'.join(parts)}"), \
+                patch("service_runner.request_mcp", return_value=(200, {
+                    "result": {"protocolVersion": "2025-03-26"},
+                }, {})), \
                 patch("service_runner.request_ux_success", side_effect=responses):
             self.assertEqual(
                 checks_by_name["registered project runtime identity"](),
-                "registered project runtime REST health reported a configured module down",
+                "host health did not list registered project prj_a as a ready runtime",
             )
 
     def test_project_health_claim_rejects_unhealthy_payload_and_accepts_service_health_status(self):

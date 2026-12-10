@@ -696,12 +696,6 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             return "registered project runtime REST health returned no JSON object"
         if body.get("status") not in {"ok", "healthy", "degraded"}:
             return "registered project runtime REST health payload has no recognized status"
-        modules = body.get("modules")
-        expected_modules = {"rest", "workflow", "mcp"}
-        if not isinstance(modules, dict) or not expected_modules <= modules.keys():
-            return "registered project runtime REST health payload omitted a configured module"
-        if any(modules[module_id] != "up" for module_id in expected_modules):
-            return "registered project runtime REST health reported a configured module down"
         workflow_error = expect_project_service_health(
             project_service_path(pid_value, "workflow", "health"),
             "workflow",
@@ -731,6 +725,9 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             or runtime.get(layout_value('sharedStateDirectory')) != "ready"
         ):
             return f"host health did not list registered project {pid_value} as a ready runtime"
+        # Host readiness is published only after the private token-authenticated
+        # runtime health probe confirms every ephemeral module address. The
+        # public /rest/health payload describes REST API components instead.
         return None
 
 
