@@ -242,8 +242,35 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
         if not isinstance(value, dict):
             continue
         nested_readiness = value.get("readiness")
+        nested_health = value.get("health")
+        is_health = False
         if isinstance(nested_readiness, dict):
             value = nested_readiness
+        elif isinstance(nested_health, dict):
+            value = nested_health
+            is_health = True
+        elif isinstance(value.get("upstreams"), dict):
+            is_health = True
+        if is_health:
+            health: dict[str, Any] = {}
+            status = value.get("status")
+            if isinstance(status, str) and status in {"healthy", "degraded", "unhealthy"}:
+                health["status"] = status
+            upstreams = value.get("upstreams")
+            if isinstance(upstreams, dict):
+                projected_upstreams = {}
+                for key, upstream in upstreams.items():
+                    if key not in UPSTREAMS or not isinstance(upstream, dict):
+                        continue
+                    state = upstream.get("status")
+                    if isinstance(state, str) and state in {"up", "down"}:
+                        projected_upstreams[key] = {"status": state}
+                if projected_upstreams:
+                    health["upstreams"] = projected_upstreams
+            if health:
+                summary["health"] = health
+            if not isinstance(value.get("ready"), bool):
+                continue
         if not isinstance(value.get("ready"), bool):
             continue
         readiness: dict[str, Any] = {"ready": value["ready"]}

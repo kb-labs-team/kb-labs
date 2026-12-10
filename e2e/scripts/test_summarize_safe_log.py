@@ -58,6 +58,27 @@ class SafeReadinessProjectionTests(unittest.TestCase):
 
         self.assertEqual(result["readiness"], inner["readiness"])
 
+    def test_projects_allowlisted_gateway_health_upstreams(self) -> None:
+        response = {
+            "status": "degraded",
+            "upstreams": {
+                "marketplace": {"status": "up", "latencyMs": 2},
+                "marketplace-registry": {"status": "down", "url": "http://secret.invalid"},
+                "unknown": {"status": "down"},
+            },
+        }
+
+        result = safe_log_summary(json.dumps(response).encode(), "platform-health")
+
+        self.assertEqual(result["health"], {
+            "status": "degraded",
+            "upstreams": {
+                "marketplace": {"status": "up"},
+                "marketplace-registry": {"status": "down"},
+            },
+        })
+        self.assertNotIn("url", json.dumps(result))
+
 
 if __name__ == "__main__":
     unittest.main()
