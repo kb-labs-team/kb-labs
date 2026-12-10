@@ -57,7 +57,7 @@ test('inspect Commit details in available plugins @S-182.2', async ({ page }) =>
   await expect(page.locator('.plugin-status-strip').getByText('v0.1.0', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: 'Overview', exact: true }).click()
   await expect(page.getByText('Plugin ID', { exact: true })).toBeVisible()
-  await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
+  await expect(page.getByRole('code').filter({ hasText: /^@kb-labs\/commit$/ })).toBeVisible()
   await page.getByRole('tab', { name: 'Permissions', exact: true }).click()
   await expect(page.getByText('Filesystem Permissions', { exact: true })).toBeVisible()
 })

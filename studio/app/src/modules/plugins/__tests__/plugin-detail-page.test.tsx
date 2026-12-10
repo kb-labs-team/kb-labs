@@ -13,7 +13,7 @@ const commit: PluginManifestEntry = {
   manifest: {
     schema: 'kb.plugin/3',
     id: '@kb-labs/commit',
-    version: '2.120.1',
+    version: '0.1.0',
     display: { name: 'Commit' },
   },
   pluginRoot: '/marketplace/commit',
@@ -26,7 +26,7 @@ describe('PluginDetailPage installation', () => {
     vi.unstubAllGlobals();
   });
 
-  it('installs the selected catalog version for the selected registered project', async () => {
+  it('resolves the package release for the selected registered project', async () => {
     localStorage.setItem('kb-studio-active-project', 'project-a');
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
       matches: false,
@@ -75,7 +75,7 @@ describe('PluginDetailPage installation', () => {
     await waitFor(() => expect(installButton.getAttribute('disabled')).toBeNull());
     fireEvent.click(installButton);
 
-    await waitFor(() => expect(installPlugin).toHaveBeenCalledWith('project-a', '@kb-labs/commit@2.120.1'));
+    await waitFor(() => expect(installPlugin).toHaveBeenCalledWith('project-a', '@kb-labs/commit'));
     expect((await screen.findByRole('status')).textContent).toContain('Installed Commit for Project A');
   });
 });
