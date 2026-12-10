@@ -290,10 +290,15 @@ jobs:
           mkdir -p /tmp/e2e-logs
           configured_services="$(docker compose config --services 2>/dev/null || true)"
           running_services="$(docker compose ps --services --status running 2>/dev/null || true)"
+          registry_container_id="$(docker compose ps -a -q marketplace-registry 2>/dev/null | head -n 1)"
           registry_configured=false
           registry_running=false
+          registry_state='{"status":"missing"}'
           if printf '%s\n' "$configured_services" | grep -Fxq marketplace-registry; then registry_configured=true; fi
           if printf '%s\n' "$running_services" | grep -Fxq marketplace-registry; then registry_running=true; fi
+          if [ -n "$registry_container_id" ]; then
+            registry_state="$(docker inspect "$registry_container_id" | jq -c '.[0] | .State as $state | {status: (if (["created", "restarting", "running", "paused", "exited", "dead"] | index($state.Status)) then $state.Status else "unknown" end), exitCode: (if (($state.ExitCode | type) == "number" and $state.ExitCode >= 0 and $state.ExitCode <= 255) then $state.ExitCode else null end), oomKilled: ($state.OOMKilled == true), restartCount: (if (.RestartCount | type) == "number" and .RestartCount >= 0 and .RestartCount <= 100000 then .RestartCount else 0 end)}' 2>/dev/null || printf '%s' '{"status":"unknown"}')"
+          fi
           probe_output="$(docker compose exec -T platform node -e '
             const dns = require("node:dns/promises");
             const base = process.env.KB_E2E_REGISTRY_UPSTREAM;
@@ -350,13 +355,13 @@ jobs:
             });
           ' 2>/dev/null || true)"
           if [ -n "$probe_output" ]; then
-            printf '%s\n' "$probe_output" | jq -c --argjson registryConfigured "$registry_configured" --argjson registryRunning "$registry_running" \
-              '. + {composeRegistryConfigured: $registryConfigured, composeRegistryRunning: $registryRunning}' \
+            printf '%s\n' "$probe_output" | jq -c --argjson registryConfigured "$registry_configured" --argjson registryRunning "$registry_running" --argjson registryState "$registry_state" \
+              '. + {composeRegistryConfigured: $registryConfigured, composeRegistryRunning: $registryRunning, composeRegistryState: $registryState}' \
               | tee /tmp/e2e-logs/registry-auth-probe.json
           else
             printf '%s\n' '{"probe":"marketplaceRegistry","errorType":"ProbeExecutionFailed"}' \
-              | jq -c --argjson registryConfigured "$registry_configured" --argjson registryRunning "$registry_running" \
-                '. + {composeRegistryConfigured: $registryConfigured, composeRegistryRunning: $registryRunning}' \
+              | jq -c --argjson registryConfigured "$registry_configured" --argjson registryRunning "$registry_running" --argjson registryState "$registry_state" \
+                '. + {composeRegistryConfigured: $registryConfigured, composeRegistryRunning: $registryRunning, composeRegistryState: $registryState}' \
               | tee /tmp/e2e-logs/registry-auth-probe.json
           fi
 

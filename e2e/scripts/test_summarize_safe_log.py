@@ -5,6 +5,35 @@ from e2e.scripts.summarize_safe_log import safe_log_summary
 
 
 class SafeReadinessProjectionTests(unittest.TestCase):
+    def test_projects_allowlisted_registry_startup_failure_without_message(self) -> None:
+        log = (
+            'marketplace-registry-1 | {"level":50,"err":{"type":"Error",'
+            '"code":"KB_CONFIG_SECRET_MISSING","message":"GATEWAY_INTERNAL_SECRET missing: private-value"}}\n'
+        )
+
+        result = safe_log_summary(log.encode(), "registry-fixture")
+
+        self.assertEqual(result["startupFailures"], [{
+            "errorType": "Error",
+            "runtimeCode": "KB_CONFIG_SECRET_MISSING",
+            "messageKind": "missing-required-secret",
+            "count": 1,
+        }])
+        self.assertNotIn("private-value", json.dumps(result))
+
+    def test_projects_registry_console_type_error_without_message(self) -> None:
+        result = safe_log_summary(
+            b"marketplace-registry-1 | TypeError: Cannot read properties of undefined (secret-value)\n",
+            "registry-fixture",
+        )
+
+        self.assertEqual(result["startupFailures"], [{
+            "errorType": "TypeError",
+            "messageKind": "undefined-value",
+            "count": 1,
+        }])
+        self.assertNotIn("secret-value", json.dumps(result))
+
     def test_projects_allowlisted_gateway_error_kind_without_message(self) -> None:
         event = {
             "msg": "HTTP route failed",

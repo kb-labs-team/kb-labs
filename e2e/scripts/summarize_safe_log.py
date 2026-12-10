@@ -41,6 +41,8 @@ RUNTIME_ERROR_CODES = {
     "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "ERR_HTTP_HEADERS_SENT",
     "ERR_INVALID_ARG_TYPE", "ERR_STREAM_WRITE_AFTER_END", "FST_ERR_REP_ALREADY_SENT",
     "FST_ERR_REP_INVALID_PAYLOAD_TYPE", "FST_ERR_RESPONSE_SERIALIZATION",
+    "EADDRINUSE", "EACCES", "ENOTFOUND", "ERR_INVALID_URL", "ERR_MODULE_NOT_FOUND",
+    "MODULE_NOT_FOUND", "KB_CONFIG_SECRET_MISSING",
 }
 HTTP_STATUSES = {400, 401, 403, 404, 409, 413, 429, 500, 502, 503, 504}
 AUTH_ISSUES = {"no_active_admin"}
@@ -191,6 +193,67 @@ def safe_upstream_failure(line: str) -> dict[str, Any] | None:
     return failure
 
 
+def safe_service_startup_failure(line: str) -> dict[str, Any] | None:
+    payload_line = line.partition(" | ")[2] if " | " in line else line
+    value: dict[str, Any] | None = None
+    try:
+        candidate = json.loads(payload_line)
+    except (json.JSONDecodeError, TypeError):
+        candidate = None
+        for marker in ("TypeError: ", "ReferenceError: ", "SyntaxError: ", "RangeError: ", "Error: "):
+            if marker in payload_line:
+                payload_line = payload_line[payload_line.find(marker):]
+                break
+    if isinstance(candidate, dict):
+        value = candidate
+
+    error = value.get("err", value.get("error")) if value is not None else None
+    if not isinstance(error, dict):
+        error = {}
+    message = error.get("message", value.get("msg", value.get("message")) if value is not None else payload_line)
+    stack = error.get("stack")
+    error_type = error.get("type", error.get("name"))
+    if not isinstance(error_type, str) and isinstance(stack, str):
+        stack_type = re.match(r"^([A-Za-z]+Error):", stack)
+        if stack_type:
+            error_type = stack_type.group(1)
+    if not isinstance(error_type, str):
+        stack_type = re.match(r"^([A-Za-z]+Error):", payload_line)
+        if stack_type:
+            error_type = stack_type.group(1)
+    if not isinstance(error_type, str) or error_type not in ERROR_TYPES:
+        error_type = None
+
+    runtime_code = error.get("code")
+    diagnostic = " ".join(part for part in (message, stack, payload_line) if isinstance(part, str))
+    if not isinstance(runtime_code, str):
+        runtime_code = next((code for code in RUNTIME_ERROR_CODES if re.search(rf"\b{re.escape(code)}\b", diagnostic)), None)
+    if not isinstance(runtime_code, str) or runtime_code not in RUNTIME_ERROR_CODES:
+        runtime_code = None
+
+    message_kind = None
+    lowered = diagnostic.lower()
+    if "gateway_internal_secret" in lowered and any(marker in lowered for marker in ("missing", "required", "not set", "undefined")):
+        message_kind = "missing-required-secret"
+    elif runtime_code in {"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND"} or "cannot find module" in lowered or "cannot find package" in lowered:
+        message_kind = "module-resolution"
+    elif runtime_code in {"EADDRINUSE", "EACCES"}:
+        message_kind = "listen-failure"
+    elif any(marker in lowered for marker in ("cannot read", "cannot destructure", "undefined is not", "null is not")):
+        message_kind = "undefined-value"
+    elif any(marker in lowered for marker in ("econnrefused", "econnreset", "etimedout", "ehostunreach", "enotfound", "socket hang up")):
+        message_kind = "transport"
+
+    failure = {}
+    if error_type is not None:
+        failure["errorType"] = error_type
+    if runtime_code is not None:
+        failure["runtimeCode"] = runtime_code
+    if message_kind is not None:
+        failure["messageKind"] = message_kind
+    return failure or None
+
+
 def safe_check_id(value: Any) -> bool:
     if not isinstance(value, str):
         return False
@@ -312,6 +375,7 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
             codes[match] = codes.get(match, 0) + 1
     route_failures: dict[str, dict[str, Any]] = {}
     upstream_failures: dict[str, dict[str, Any]] = {}
+    startup_failures: dict[str, dict[str, Any]] = {}
     for line in text.splitlines():
         failure = safe_route_failure(line)
         if failure is not None:
@@ -321,6 +385,11 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
         if failure is not None:
             key = json.dumps(failure, sort_keys=True)
             upstream_failures[key] = {**failure, "count": upstream_failures.get(key, {}).get("count", 0) + 1}
+        if source == "registry-fixture":
+            failure = safe_service_startup_failure(line)
+            if failure is not None:
+                key = json.dumps(failure, sort_keys=True)
+                startup_failures[key] = {**failure, "count": startup_failures.get(key, {}).get("count", 0) + 1}
     summary: dict[str, Any] = {
         "source": source,
         "present": True,
@@ -336,6 +405,8 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
         summary["routeFailures"] = sorted(route_failures.values(), key=lambda item: json.dumps(item, sort_keys=True))
     if upstream_failures:
         summary["upstreamFailures"] = sorted(upstream_failures.values(), key=lambda item: json.dumps(item, sort_keys=True))
+    if startup_failures:
+        summary["startupFailures"] = sorted(startup_failures.values(), key=lambda item: json.dumps(item, sort_keys=True))
     for line in text.splitlines():
         payload_line = line.partition(" | ")[2] if " | " in line else line
         try:
