@@ -32,6 +32,7 @@ import { AVAILABLE_ICONS, KBPageLayout, KBStatusBar, type NavigationItem, Status
 import { dashboardRoutes, dashboardNavigation } from './modules/dashboard/routes';
 import { projectsRoutes, projectsNavigation } from './modules/projects/routes';
 import { pluginsRoutes, pluginsNavigation } from './modules/plugins/routes';
+import { projectPluginsRoutes } from './modules/project-plugins/routes';
 import { analyticsRoutes, analyticsNavigation } from './modules/analytics/routes';
 import { observabilityRoutes, observabilityNavigation } from './modules/observability/routes';
 import { settingsRoutes, settingsNavigation } from './modules/settings/routes';
@@ -272,6 +273,7 @@ export const router = createBrowserRouter([
     children: [
       ...dashboardRoutes,
       ...projectsRoutes,
+      ...projectPluginsRoutes,
       ...pluginsRoutes,
       ...analyticsRoutes,
       ...observabilityRoutes,

@@ -3,8 +3,9 @@
  * Plugins module routing configuration
  */
 
-import { Navigate, type RouteObject } from 'react-router-dom';
+import type { RouteObject } from 'react-router-dom';
 import { PluginsPage } from '../pages/marketplace-page';
+import { AvailablePluginsPage } from '../pages/available-plugins-page';
 import { PluginDetailPage } from '../pages/plugin-detail-page';
 import { ErrorBoundary } from '../../../components/error-boundary';
 import { renderIcon } from '../../../routes/helpers';
@@ -13,6 +14,7 @@ import type { NavigationItem } from '@/components/ui';
 // Route paths
 const PATHS = {
   ROOT: '/marketplace',
+  AVAILABLE: '/marketplace/catalog',
   DETAIL: '/marketplace/:pluginId',
   DETAIL_TAB: '/marketplace/:pluginId/:tab',
 } as const;
@@ -32,8 +34,9 @@ export const pluginsRoutes: RouteObject[] = [
     errorElement: <ErrorBoundary />,
   },
   {
-    path: '/plugins',
-    element: <Navigate to="/marketplace" replace />,
+    path: PATHS.AVAILABLE,
+    element: <AvailablePluginsPage />,
+    errorElement: <ErrorBoundary />,
   },
   {
     path: PATHS.DETAIL,
