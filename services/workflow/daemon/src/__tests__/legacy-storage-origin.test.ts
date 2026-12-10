@@ -72,10 +72,19 @@ describe('trusted legacy project storage origin', () => {
     await mkdir(join(root, 'project'))
     const projectRoot = await realpath(join(root, 'project'))
     const projectId = deriveProjectId(projectRoot)
+    const defaultStorageRoot = join(kbHome, 'state', projectId, 'storage')
 
     await expect(
       trustedLegacyProjectStorageRoot(runtimeEvidence(projectRoot), projectId),
-    ).resolves.toBe(join(kbHome, 'state', projectId, 'storage'))
+    ).resolves.toBe(defaultStorageRoot)
+    await expect(
+      trustedLegacyProjectStorageRoot(
+        runtimeEvidence(projectRoot, {
+          adapterOptions: { storage: { baseDir: defaultStorageRoot } },
+        }),
+        projectId,
+      ),
+    ).resolves.toBe(defaultStorageRoot)
   })
 
   it('rejects a project ID that does not match the canonical root', async () => {

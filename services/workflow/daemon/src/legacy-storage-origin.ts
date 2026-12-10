@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import {
   canonicalizeProjectPath,
   deriveProjectId,
@@ -44,6 +44,17 @@ export async function trustedLegacyProjectStorageRoot(
   )
     {return null}
 
+  let platformStateRoot: string
+  try {
+    platformStateRoot = await realpath(resolveKbHome())
+  } catch {
+    return null
+  }
+  const defaultStorageRoot = join(
+    projectStateDir(platformStateRoot, projectId),
+    'storage',
+  )
+
   const selected = configuredAdapterForSlot(
     'storage',
     runtime.platformConfig.adapters ?? {},
@@ -68,8 +79,14 @@ export async function trustedLegacyProjectStorageRoot(
     typeof storageOptions === 'object' &&
     !Array.isArray(storageOptions) &&
     Object.hasOwn(storageOptions, 'baseDir')
-  )
-    {return null}
+  ) {
+    const configuredBaseDir = (storageOptions as Record<string, unknown>).baseDir
+    if (
+      typeof configuredBaseDir !== 'string' ||
+      resolve(configuredBaseDir) !== defaultStorageRoot
+    )
+      {return null}
+  }
 
   const actualStorage = runtime.startupReport.adapters.find(
     (adapter) => adapter.slot === 'storage',
@@ -81,11 +98,5 @@ export async function trustedLegacyProjectStorageRoot(
     return null
   }
 
-  let platformStateRoot: string
-  try {
-    platformStateRoot = await realpath(resolveKbHome())
-  } catch {
-    return null
-  }
-  return join(projectStateDir(platformStateRoot, projectId), 'storage')
+  return defaultStorageRoot
 }
