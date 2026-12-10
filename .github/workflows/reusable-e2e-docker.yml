@@ -75,7 +75,6 @@ on:
         default: read-write
 
 permissions:
-  actions: read
   contents: read
 
 env:
