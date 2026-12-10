@@ -82,7 +82,7 @@ test('RG-A04: POST /publish returns 400 when X-Author-Handle missing', async ({ 
 
 // ── Publish lifecycle ─────────────────────────────────────────────────────────
 
-test('RG-P01: publish public package → appears in public listing', async ({ request }) => {
+test('RG-P01: publish public package → appears in public listing @S-034.4', async ({ request }) => {
   const token = await getAccessToken()
   const pkgName = uniquePkg('e2e-pub')
 
