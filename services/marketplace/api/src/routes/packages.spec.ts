@@ -8,8 +8,27 @@ import { forwardedIdentityHeaders } from '@kb-labs/gateway-contracts';
 import type { PackageSource, MarketplaceSource, ResolvedPackage, InstalledPackage } from '@kb-labs/marketplace-contracts';
 import { MarketplaceInstallRollbackError, MarketplaceService, MarketplaceVersionError } from '@kb-labs/marketplace-core';
 import { NpmPackageSource, PackageInstallError, RegistryPackageSource } from '@kb-labs/marketplace-npm';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from '../server.js';
+
+const internalSecret = 'marketplace-route-internal-secret';
+const platformAdminHeaders = forwardedIdentityHeaders({
+  type: 'user',
+  userId: 'admin-1',
+  namespaceId: 'tenant-1',
+  tier: 'pro',
+  permissions: ['platform-settings:write'],
+}, internalSecret);
+
+type MarketplaceServer = Awaited<ReturnType<typeof createServer>>;
+type InjectOptions = Parameters<MarketplaceServer['inject']>[0];
+
+function injectAsPlatformAdmin(server: MarketplaceServer, options: InjectOptions) {
+  return server.inject({
+    ...options,
+    headers: { ...platformAdminHeaders, ...options.headers },
+  });
+}
 
 function makeMarketplaceService(options: { platformRoot: string; logger: ILogger; source: PackageSource; notFound?: boolean }): MarketplaceService {
   const { withShareToken: _withShareToken, ...base } = options.source;
@@ -95,6 +114,8 @@ describe('Marketplace API error boundary', () => {
     await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
   });
 
+  beforeEach(() => vi.stubEnv('GATEWAY_INTERNAL_SECRET', internalSecret));
+
   // case: S-335.5
   it('denies platform writes to a Gateway member without platform settings permission', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'marketplace-platform-write-auth-'));
@@ -120,8 +141,6 @@ describe('Marketplace API error boundary', () => {
     });
     const server = await createServer({ service, logger });
     servers.push(server);
-    const internalSecret = 'marketplace-route-internal-secret';
-    vi.stubEnv('GATEWAY_INTERNAL_SECRET', internalSecret);
     const headers = forwardedIdentityHeaders({
       type: 'user',
       userId: 'member-1',
@@ -130,20 +149,20 @@ describe('Marketplace API error boundary', () => {
       permissions: ['packages:read'],
     }, internalSecret);
 
-    const adapterInstall = await server.inject({
+    const adapterInstall = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/adapters/install',
       headers,
       payload: { spec: '@kb-labs/test-adapter@1.0.0' },
     });
     const genericPlatformWrites = await Promise.all([
-      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/install', headers, payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' } }),
-      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/uninstall', headers, payload: { packageIds: ['@kb-labs/test-adapter'], scope: 'platform' } }),
-      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/enable', headers, payload: { packageId: '@kb-labs/test-adapter', scope: 'platform' } }),
-      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/disable', headers, payload: { packageId: '@kb-labs/test-adapter', scope: 'platform' } }),
-      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/update', headers, payload: { packageIds: ['@kb-labs/test-adapter'], scope: 'platform' } }),
-      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/link', headers, payload: { path: root, scope: 'platform' } }),
-      server.inject({ method: 'POST', url: '/api/v1/marketplace/packages/unlink', headers, payload: { packageId: '@kb-labs/test-adapter', scope: 'platform' } }),
+      injectAsPlatformAdmin(server, { method: 'POST', url: '/api/v1/marketplace/packages/install', headers, payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' } }),
+      injectAsPlatformAdmin(server, { method: 'POST', url: '/api/v1/marketplace/packages/uninstall', headers, payload: { packageIds: ['@kb-labs/test-adapter'], scope: 'platform' } }),
+      injectAsPlatformAdmin(server, { method: 'POST', url: '/api/v1/marketplace/packages/enable', headers, payload: { packageId: '@kb-labs/test-adapter', scope: 'platform' } }),
+      injectAsPlatformAdmin(server, { method: 'POST', url: '/api/v1/marketplace/packages/disable', headers, payload: { packageId: '@kb-labs/test-adapter', scope: 'platform' } }),
+      injectAsPlatformAdmin(server, { method: 'POST', url: '/api/v1/marketplace/packages/update', headers, payload: { packageIds: ['@kb-labs/test-adapter'], scope: 'platform' } }),
+      injectAsPlatformAdmin(server, { method: 'POST', url: '/api/v1/marketplace/packages/link', headers, payload: { path: root, scope: 'platform' } }),
+      injectAsPlatformAdmin(server, { method: 'POST', url: '/api/v1/marketplace/packages/unlink', headers, payload: { packageId: '@kb-labs/test-adapter', scope: 'platform' } }),
     ]);
 
     for (const response of [adapterInstall, ...genericPlatformWrites]) {
@@ -152,6 +171,52 @@ describe('Marketplace API error boundary', () => {
     }
     expect(resolve).not.toHaveBeenCalled();
     expect(install).not.toHaveBeenCalled();
+  });
+
+  // case: S-335.1, S-335.2, S-335.3
+  it('serves Registry catalog projections and installs an adapter through the fixed platform route', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'marketplace-registry-catalog-route-'));
+    roots.push(root);
+    const { logger } = makeContextLogger();
+    const source = createFailingSource(new Error('catalog route should not use generic source install'), true);
+    const service = makeMarketplaceService({ platformRoot: root, logger, source });
+    const summary = {
+      handle: 'adapter-author', name: '@vendor/cache', fullName: 'adapter-author/@vendor/cache',
+      version: '1.2.0', primaryKind: 'adapter',
+    };
+    const detail = {
+      handle: 'adapter-author', name: '@vendor/cache', primaryKind: 'adapter',
+      meta: { name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0' },
+      versions: [{ version: '1.2.0', publishedAt: '2026-01-01T00:00:00Z', integrity: 'sha256-test', primaryKind: 'adapter', meta: {
+        name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0',
+      } }],
+    };
+    vi.spyOn(service, 'registryCatalogStatus').mockReturnValue({ trustedInstallAvailable: true });
+    vi.spyOn(service, 'listRegistryCatalogPackages').mockResolvedValue([summary]);
+    vi.spyOn(service, 'getRegistryCatalogPackage').mockResolvedValueOnce(detail).mockResolvedValueOnce(null);
+    const installAdapter = vi.spyOn(service, 'installAdapter').mockResolvedValue({ installed: [], warnings: [], scope: 'platform' });
+    const server = await createServer({ service, logger });
+    servers.push(server);
+
+    const status = await server.inject({ method: 'GET', url: '/api/v1/marketplace/registry/catalog/status' });
+    const packages = await server.inject({ method: 'GET', url: '/api/v1/marketplace/registry/catalog/packages?q=adapter' });
+    const publicDetail = await server.inject({ method: 'GET', url: '/api/v1/marketplace/registry/catalog/packages/adapter-author/%40vendor%2Fcache' });
+    const privateDetail = await server.inject({ method: 'GET', url: '/api/v1/marketplace/registry/catalog/packages/private-author/hidden' });
+    const installed = await injectAsPlatformAdmin(server, {
+      method: 'POST',
+      url: '/api/v1/marketplace/packages/adapters/install',
+      payload: { spec: '@kb-labs/adapters-cache@1.2.0' },
+    });
+
+    expect(status.json()).toEqual({ trustedInstallAvailable: true });
+    expect(packages.json()).toEqual([summary]);
+    expect(publicDetail.json()).toEqual(detail);
+    expect(privateDetail.statusCode).toBe(404);
+    expect(privateDetail.json()).toMatchObject({ ok: false, error: { code: 'KB_PLUGIN_NOT_FOUND' } });
+    expect(installAdapter).toHaveBeenCalledWith('@kb-labs/adapters-cache@1.2.0');
+    expect(installed.statusCode).toBe(201);
+    expect(installed.json()).toMatchObject({ ok: true, data: { scope: 'platform' } });
+    expect(source.install).not.toHaveBeenCalled();
   });
 
   // case: S-051.2
@@ -168,7 +233,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['journey-not-published'], scope: 'platform' },
@@ -224,7 +289,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' },
@@ -269,7 +334,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST', url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['@kb-labs/private'], scope: 'platform' },
     });
@@ -301,7 +366,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' },
@@ -354,7 +419,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' },
@@ -409,7 +474,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' },
@@ -463,7 +528,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST', url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' },
     });
@@ -502,7 +567,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['@kb-labs/test-adapter@1.0.0'], scope: 'platform' },
@@ -555,7 +620,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['@kb-labs/test-adapter@1.0.0'], scope: 'platform' },
@@ -591,7 +656,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['@kb-labs/test-adapter@1.0.0'], scope: 'platform' },
@@ -633,7 +698,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['@kb-labs/test-plugin@1.4.0'], scope: 'platform' },
@@ -669,7 +734,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/install',
       payload: { scope: 'platform' },
@@ -697,7 +762,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' },
@@ -746,7 +811,7 @@ describe('Marketplace API error boundary', () => {
     const server = await createServer({ service, logger });
     servers.push(server);
 
-    const response = await server.inject({
+    const response = await injectAsPlatformAdmin(server, {
       method: 'POST',
       url: '/api/v1/marketplace/packages/install',
       payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' },

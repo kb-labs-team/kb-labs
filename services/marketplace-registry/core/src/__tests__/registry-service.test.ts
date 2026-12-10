@@ -121,15 +121,15 @@ describe('RegistryService.publish', () => {
       name: '@vendor/adapter-artifact', version: '2.0.0', identity: '@kb-labs/adapters-new',
     }), 'kirill', 'ns-kirill');
 
-    await expect(svc.resolveIdentity('@kb-labs/adapters-old', { namespaceId: null, version: '1.0.0' }))
+    await expect(svc.resolveIdentity('@kb-labs/adapters-old', null, null, '1.0.0'))
       .resolves.toMatchObject({ status: 'found', package: {
         canonicalIdentity: '@kb-labs/adapters-old', version: '1.0.0',
       } });
-    await expect(svc.resolveIdentity('@kb-labs/adapters-new', { namespaceId: null, version: '2.0.0' }))
+    await expect(svc.resolveIdentity('@kb-labs/adapters-new', null, null, '2.0.0'))
       .resolves.toMatchObject({ status: 'found', package: {
         canonicalIdentity: '@kb-labs/adapters-new', version: '2.0.0',
       } });
-    await expect(svc.resolveIdentity('@kb-labs/adapters-old', { namespaceId: null, version: '2.0.0' }))
+    await expect(svc.resolveIdentity('@kb-labs/adapters-old', null, null, '2.0.0'))
       .resolves.toMatchObject({ status: 'not-found-owned' });
   });
 

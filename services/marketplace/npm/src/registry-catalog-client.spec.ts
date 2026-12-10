@@ -38,13 +38,21 @@ describe('RegistryCatalogClient', () => {
       name: '@vendor/cache',
       primaryKind: 'adapter',
       meta: { name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0' },
-      versions: [{ version: '1.2.0', meta: { identity: '@kb-labs/adapters-cache' } }],
+      versions: [{ version: '1.2.0', publishedAt: '2026-01-01T00:00:00Z', integrity: 'sha256-test', primaryKind: 'adapter', meta: {
+        name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0',
+      } }],
     };
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(detail), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const client = new RegistryCatalogClient('http://127.0.0.1:4000/api/v1/marketplace-registry');
 
-    await expect(client.getPackage('adapter-author', '@vendor/cache')).resolves.toEqual(detail);
+    await expect(client.getPackage('adapter-author', '@vendor/cache')).resolves.toEqual({
+      handle: 'adapter-author',
+      name: '@vendor/cache',
+      primaryKind: 'adapter',
+      meta: detail.meta,
+      versions: detail.versions,
+    });
     expect(String(fetchMock.mock.calls[0]?.[0]))
       .toBe('http://127.0.0.1:4000/api/v1/marketplace-registry/api/v1/packages/adapter-author/%40vendor%2Fcache');
   });
