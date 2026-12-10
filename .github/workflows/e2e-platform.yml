@@ -13,6 +13,19 @@ on:
     types: [completed]
     branches: [master]
   workflow_dispatch:
+    inputs:
+      registry-diagnostic-run-id:
+        description: Completed run containing the immutable PR E2E bundle
+        required: false
+        type: string
+      registry-diagnostic-source-sha:
+        description: Commit SHA recorded by the E2E bundle
+        required: false
+        type: string
+      registry-diagnostic-log-tool-ref:
+        description: Revision containing the allowlisted Registry log projector
+        required: false
+        type: string
   schedule:
     - cron: '0 9 * * 1'
 
@@ -43,7 +56,7 @@ jobs:
           fi
 
   prepare:
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs.registry-diagnostic-run-id == '' }}
     uses: ./.github/workflows/reusable-e2e-platform-build.yml
     needs: [validate-source-sha]
     with:
@@ -57,7 +70,7 @@ jobs:
 
   e2e:
     needs: prepare
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs.registry-diagnostic-run-id == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -78,7 +91,7 @@ jobs:
 
   e2e-mcp:
     needs: prepare
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs.registry-diagnostic-run-id == '' }}
     uses: ./.github/workflows/reusable-e2e-docker.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref }}
@@ -97,7 +110,7 @@ jobs:
   # label, which calls this workflow.
   e2e-auth:
     needs: prepare
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs.registry-diagnostic-run-id == '' }}
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref }}
@@ -118,7 +131,7 @@ jobs:
 
   e2e-oauth:
     needs: prepare
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs.registry-diagnostic-run-id == '' }}
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref }}
@@ -138,10 +151,29 @@ jobs:
     permissions:
       contents: read
 
+  registry-startup-diagnostic:
+    name: E2E / marketplace-registry / startup diagnostic
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.registry-diagnostic-run-id != '' }}
+    uses: ./.github/workflows/reusable-e2e-docker.yml
+    with:
+      checkout-ref: ${{ inputs.registry-diagnostic-source-sha }}
+      suite: marketplace-registry
+      e2e-package: "@kb-labs/e2e-marketplace-registry"
+      health-url: http://localhost:4000/ready
+      health-steps: 30
+      compose-project: kb-e2e-registry-diagnostic-${{ github.run_id }}
+      prebuilt-artifact: pr-affected-e2e-${{ inputs.registry-diagnostic-run-id }}
+      prebuilt-artifact-run-id: ${{ inputs.registry-diagnostic-run-id }}
+      safe-log-tool-ref: ${{ inputs.registry-diagnostic-log-tool-ref }}
+      cache-mode: off
+    permissions:
+      actions: read
+      contents: read
+
   aggregate:
     name: Platform E2E
     needs: [e2e, e2e-mcp, e2e-auth, e2e-oauth]
-    if: always()
+    if: ${{ always() && inputs.registry-diagnostic-run-id == '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
