@@ -3,14 +3,14 @@ import { execFile } from 'node:child_process'
 import { mkdir, rm } from 'node:fs/promises'
 import { request as playwrightRequest, test, expect, type APIRequestContext } from '@playwright/test'
 import { promisify } from 'node:util'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 import { GATEWAY, REGISTRY } from '@kb-labs/e2e-shared/urls.js'
 import { loginAdmin } from '@kb-labs/e2e-shared/auth.js'
 import { createRegistryIdentity } from '../../../../marketplace-registry/fixtures/identity.js'
 import { createTestAdapterTarball } from '../../../../marketplace-registry/fixtures/create-test-tarball.js'
 
 const REGISTRY_HANDLE = 'e2e-mi-author'
-const WORKSPACE_ROOT = fileURLToPath(new URL('../../../../../', import.meta.url))
+const WORKSPACE_ROOT = resolve(process.cwd(), '../..')
 const PLATFORM_SCOPE = '/api/v1/marketplace/packages?scope=platform'
 const runFile = promisify(execFile)
 
