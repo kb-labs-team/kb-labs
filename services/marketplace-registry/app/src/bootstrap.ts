@@ -42,7 +42,7 @@ function errorCause(value: unknown, record: Record<string, unknown> | undefined)
 }
 
 function appendSafeFrames(stack: string, frames: SafeStackFrame[]): void {
-  const framePattern = /\bat\s+(?:[^\n(]+\s+\()?([^/\\\s()]+):(\d+):(\d+)\)?/g;
+  const framePattern = /\bat\s+(?:[^\n(]+\s+\()?(?:[^\s()]*\/)?([^/\s()]+):(\d+):(\d+)\)?/g;
   for (const match of stack.slice(0, 12000).matchAll(framePattern)) {
     const [, file, rawLine, rawColumn] = match;
     const line = Number(rawLine);
