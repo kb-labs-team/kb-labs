@@ -474,6 +474,18 @@ class WorkflowJourneyTests(unittest.TestCase):
                         "id": "prj_0000000000000001",
                         "stateDir": str(kb_home / "state" / "prj_0000000000000001"),
                     }}}
+                elif args[:2] == ["config", "get"] and args[-1] == "--json":
+                    output = {"ok": True, "data": {"found": False}}
+                elif args == ["adapter", "unbind", "storage", "--json"]:
+                    output = {"ok": True, "data": {"slot": "storage", "changed": False}}
+                elif args == ["adapter", "list", "--json"]:
+                    kb_home = Path(env.get("KB_HOME", Path(env.get("HOME", str(Path.home()))) / ".kb"))
+                    output = {"ok": True, "data": {"adapters": [{
+                        "slot": "storage",
+                        "mode": "real",
+                        "implementation": "@kb-labs/adapters-fs",
+                        "baseDir": str(kb_home / "state" / "prj_0000000000000001" / "storage"),
+                    }]}}
                 elif args[:2] == ["marketplace", "install"]:
                     marketplace_install_calls.append(args)
                     output = {"ok": True, "data": {"installed": [{"id": "@kb-labs/steward"}]}}
@@ -709,6 +721,7 @@ class WorkflowJourneyTests(unittest.TestCase):
         self.assertEqual(result.status, "PASS", result.first_failure)
         self.assertEqual(marketplace_install_calls, [["marketplace", "install", "@kb-labs/steward", "--json"]])
         self.assertEqual(restart_calls, [
+            "kb-create restart --platform-root <platform>",
             "kb-create restart --platform-root <platform>",
             "kb-create restart --platform-root <platform>",
             "kb-create restart --platform-root <platform>",
