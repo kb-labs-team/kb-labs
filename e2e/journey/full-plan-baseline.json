@@ -1736,6 +1736,7 @@
     "platform readiness (gateway + project workflow)",
     "project registration",
     "registered project runtime identity",
+    "project runtime active work across restart",
     "project plugin settings isolation and clean repositories",
     "workflow discovery",
     "workflow execution endpoint",
