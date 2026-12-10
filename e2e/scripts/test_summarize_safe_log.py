@@ -65,7 +65,7 @@ class SafeReadinessProjectionTests(unittest.TestCase):
             "level": 50,
             "msg": "private log message",
             "err": {"name": "TypeError", "message": "secret payload", "cause": {"code": "ENOTFOUND", "host": "private.invalid"}},
-            "userControlledField": "never project",
+            "secretHost": "never project",
         }
 
         result = safe_log_summary(

@@ -44,11 +44,6 @@ RUNTIME_ERROR_CODES = {
     "EADDRINUSE", "EACCES", "ENOTFOUND", "ERR_INVALID_URL", "ERR_MODULE_NOT_FOUND",
     "MODULE_NOT_FOUND", "KB_CONFIG_SECRET_MISSING",
 }
-SAFE_ERROR_SHAPE_KEYS = {
-    "applicationId", "cause", "code", "context", "details", "diagnostic", "err", "error",
-    "errorCode", "event", "fields", "fatal", "level", "message", "msg", "name", "reason",
-    "serviceId", "stack", "statusCode", "time", "type",
-}
 HTTP_STATUSES = {400, 401, 403, 404, 409, 413, 429, 500, 502, 503, 504}
 AUTH_ISSUES = {"no_active_admin"}
 SIGNATURES = {
@@ -299,19 +294,26 @@ def safe_error_shape(line: str) -> dict[str, Any] | None:
         return None
 
     fields: set[str] = set()
+    denied_key_fragments = ("secret", "token", "password", "credential", "authorization", "apikey", "url", "host", "path", "query")
+
+    def safe_key(key: Any) -> bool:
+        return (
+            isinstance(key, str)
+            and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,31}", key) is not None
+            and not any(fragment in key.lower() for fragment in denied_key_fragments)
+        )
 
     def visit(item: Any, path: str, depth: int) -> None:
         if depth > 5 or len(fields) >= 48:
             return
         if isinstance(item, dict):
             for key, child in item.items():
-                if key not in SAFE_ERROR_SHAPE_KEYS:
+                if not safe_key(key):
                     continue
                 child_path = f"{path}.{key}"
                 child_type = "null" if child is None else "object" if isinstance(child, dict) else "array" if isinstance(child, list) else "boolean" if isinstance(child, bool) else "number" if isinstance(child, (int, float)) else "string" if isinstance(child, str) else "other"
                 fields.add(f"{child_path}:{child_type}")
-                if key in {"cause", "err", "error", "diagnostic", "context", "details", "fields", "reason"}:
-                    visit(child, child_path, depth + 1)
+                visit(child, child_path, depth + 1)
         elif isinstance(item, list):
             for child in item[:4]:
                 visit(child, path + "[]", depth + 1)
