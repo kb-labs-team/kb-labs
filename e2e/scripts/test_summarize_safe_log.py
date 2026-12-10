@@ -1,0 +1,38 @@
+import json
+import unittest
+
+from e2e.scripts.summarize_safe_log import safe_log_summary
+
+
+class SafeReadinessProjectionTests(unittest.TestCase):
+    def test_projects_only_allowlisted_readiness_fields(self) -> None:
+        response = {
+            "ready": False,
+            "status": "degraded",
+            "reason": "upstream_unavailable:rest,marketplace,attacker-controlled-value",
+            "components": {
+                "upstream:rest": {"ready": False, "status": "down", "url": "http://secret.invalid"},
+                "upstream:marketplace": {"ready": True, "status": "up"},
+                "unknown-component": {"ready": False, "status": "down"},
+            },
+            "credential": "do-not-project",
+        }
+
+        result = safe_log_summary(f"platform-1 | {json.dumps(response)}\n".encode(), "platform-startup")
+
+        self.assertEqual(result["readiness"], {
+            "ready": False,
+            "status": "degraded",
+            "reason": "upstream_unavailable",
+            "unavailableUpstreams": ["rest", "marketplace"],
+            "components": {
+                "upstream:rest": {"ready": False, "status": "down"},
+                "upstream:marketplace": {"ready": True, "status": "up"},
+            },
+        })
+        self.assertNotIn("credential", result)
+        self.assertNotIn("url", json.dumps(result))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -205,7 +205,7 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
     for match in CODE_PATTERN.findall(text):
         if match in CATALOG_CODES:
             codes[match] = codes.get(match, 0) + 1
-    return {
+    summary: dict[str, Any] = {
         "source": source,
         "present": True,
         "bytesSampled": len(sample),
@@ -213,6 +213,50 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
         "signatures": {name: len(pattern.findall(text)) for name, pattern in SIGNATURES.items()},
         "catalogCodes": codes,
     }
+    # The platform entrypoint prints the Gateway /ready response on startup
+    # timeout. Project only its stable readiness fields and allowlisted
+    # upstream identifiers so CI can distinguish an unavailable dependency
+    # without retaining request bodies, URLs, or arbitrary log text.
+    for line in reversed(text.splitlines()):
+        # `docker compose logs` prefixes each line with `<service> | `.
+        payload_line = line.partition(" | ")[2] if " | " in line else line
+        try:
+            value = json.loads(payload_line)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(value, dict) or not isinstance(value.get("ready"), bool):
+            continue
+        readiness: dict[str, Any] = {"ready": value["ready"]}
+        status = value.get("status")
+        if isinstance(status, str) and status in {"ready", "degraded", "initializing"}:
+            readiness["status"] = status
+        reason = value.get("reason")
+        if reason == "ready":
+            readiness["reason"] = "ready"
+        elif isinstance(reason, str) and reason.startswith("upstream_unavailable:"):
+            ids = [part for part in reason.partition(":")[2].split(",") if part in UPSTREAMS]
+            readiness["reason"] = "upstream_unavailable"
+            if ids:
+                readiness["unavailableUpstreams"] = ids
+        components = value.get("components")
+        if isinstance(components, dict):
+            projected = {}
+            for key, component in components.items():
+                if not safe_check_id(key) or not isinstance(component, dict):
+                    continue
+                item: dict[str, Any] = {}
+                if isinstance(component.get("ready"), bool):
+                    item["ready"] = component["ready"]
+                state = component.get("status")
+                if isinstance(state, str) and state in {"up", "down", "ready", "degraded", "initializing"}:
+                    item["status"] = state
+                if item:
+                    projected[key] = item
+            if projected:
+                readiness["components"] = projected
+        summary["readiness"] = readiness
+        break
+    return summary
 
 
 def main() -> int:
