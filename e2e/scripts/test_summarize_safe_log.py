@@ -72,7 +72,7 @@ class SafeReadinessProjectionTests(unittest.TestCase):
         }
 
         result = safe_log_summary(
-            f"gateway-1 | {json.dumps(event)}\n".encode(), "platform",
+            f"gateway-1 | [WARN] Gateway upstream health probe failed {json.dumps(event)}\n".encode(), "platform",
         )
 
         self.assertEqual(result["upstreamFailures"], [{

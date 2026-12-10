@@ -150,7 +150,14 @@ def safe_upstream_failure(line: str) -> dict[str, Any] | None:
     try:
         value = json.loads(payload_line)
     except (json.JSONDecodeError, TypeError):
-        return None
+        marker = "Gateway upstream health probe failed "
+        marker_position = payload_line.find(marker)
+        if marker_position < 0:
+            return None
+        try:
+            value = json.loads(payload_line[marker_position + len(marker):])
+        except (json.JSONDecodeError, TypeError):
+            return None
     if not isinstance(value, dict):
         return None
     event = value.get("diagnosticEvent", value.get("event"))
