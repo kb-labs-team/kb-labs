@@ -1,5 +1,7 @@
 # Implementation Plan: Declarative Delivery and Fleet Distribution (ADR-0014)
 
+> **Historical plan:** ADR-0014 is marked superseded by [ADR-0037](../adr/0037-containers-are-canonical-cloud-delivery.md), though ADR-0037 itself remains proposed. This plan is retained for context; its commands, decisions and implementation steps are not current instructions. Resolve the ADR status inconsistency before relying on either as an accepted decision.
+
 **ADR:** [docs/adr/0014-declarative-delivery-and-fleet-distribution.md](../adr/0014-declarative-delivery-and-fleet-distribution.md)
 **Date:** 2026-04-22
 **Status:** Proposed — ready for review

@@ -10,7 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parent))
 
 import workflow_steps
-from installed_fixture import configure_hermetic_cli_fixture
+from installed_fixture import configure_hermetic_cli_fixture, layout_value
 from journey_selection import read_journey_selection
 from service_steps import Journey
 from invocations import catalogued_error_hint, catalogued_error_message
@@ -247,6 +247,93 @@ class WorkflowJourneyTests(unittest.TestCase):
             workflow_steps.run_cli = old_run_cli
             workflow_steps.run_pty_command = old_pty
 
+    def test_s198_9_import_case_is_registered_and_checks_installed_history(self):
+        with tempfile.TemporaryDirectory(prefix="journey-legacy-history-") as directory:
+            root = Path(directory)
+            project = root / "project"
+            project.mkdir()
+            home = root / "home"
+            kb_home = home / ".kb"
+            kb_home.mkdir(parents=True)
+            state_dir = root / "platform" / "state" / "home" / "state" / "prj_0000000000000001"
+            env = {"HOME": str(home), "KB_HOME": str(kb_home)}
+            restarted = []
+            calls = []
+
+            def fake_run(args, *, env, cwd, timeout=120, input_text=None):
+                calls.append(args)
+                if args == ["config", "get", "--scope", "platform", "platform.adapters.storage", "--json"]:
+                    data = {"found": True, "value": "@kb-labs/adapters-fs"}
+                elif args == ["config", "get", "--scope", "platform", "platform.adapterOptions.storage", "--json"]:
+                    data = {"found": True, "value": {"baseDir": "storage"}}
+                elif args == ["adapter", "unbind", "storage", "--json"]:
+                    data = {"slot": "storage", "changed": True}
+                elif args[:4] == ["config", "set", "--scope", "platform"] and args[-1] == "--json":
+                    data = {"key": args[4], "value": json.loads(args[5])}
+                elif args == ["project", "show", "--json"]:
+                    data = {"project": {"id": "prj_0000000000000001",
+                                         "stateDir": str(state_dir)}}
+                elif args == ["adapter", "list", "--json"]:
+                    data = {"adapters": [{
+                        "slot": "storage",
+                        "mode": "real",
+                        "implementation": "@kb-labs/adapters-fs",
+                        "baseDir": str(state_dir / "storage"),
+                    }]}
+                elif args == ["workflow", "runs", "list", "--limit=100", "--json"]:
+                    legacy_dir = state_dir / "storage" / "workflows"
+                    record = next(legacy_dir.glob("journey-legacy-*.json"))
+                    stored = json.loads(record.read_text(encoding="utf-8"))
+                    self.assertEqual(stored.get("metadata", {}).get("workflowId"), "legacy-history-journey")
+                    data = [{"id": record.stem, "name": "legacy-history-journey", "status": "success"}]
+                else:
+                    self.fail(f"unexpected CLI invocation for S-198.9: {args!r}")
+                return CompletedProcess(args, 0, json.dumps({"ok": True, "data": data}))
+
+            previous_run_cli = workflow_steps.run_cli
+            workflow_steps.run_cli = fake_run
+            try:
+                journey = Journey("local", "legacy-history-import",
+                                  selection=read_journey_selection({"KB_JOURNEY_CASES": "S-198.9"}))
+                prerequisite = "discover installed project workflow definitions"
+                journey.prerequisite_steps.add(prerequisite)
+                journey.step(prerequisite, "workflow", lambda: None)
+                def fake_restart():
+                    restarted.append(True)
+                    legacy_dir = state_dir / "storage" / "workflows"
+                    records = list(legacy_dir.glob("journey-legacy-*.json"))
+                    if not records:
+                        return
+                    record = records[0]
+                    storage_root = legacy_dir.parent
+                    project_key = "prj_0000000000000001".encode("utf-8").hex()
+                    scoped = storage_root / "workflow" / "projects" / f"project-{project_key}" / "runs" / record.name
+                    scoped.parent.mkdir(parents=True, exist_ok=True)
+                    scoped.write_bytes(record.read_bytes())
+
+                workflow_steps._legacy_history_import_case(
+                    journey, env=env, project=project, restart_host=fake_restart)
+            finally:
+                workflow_steps.run_cli = previous_run_cli
+
+            result = journey.result()
+            imported_step = next(step for step in result.steps
+                                 if step["name"] == "import owner-proven legacy workflow history")
+            self.assertEqual(imported_step["status"], "PASS", imported_step)
+            self.assertEqual(imported_step["cases"], ["S-198.9"])
+            self.assertEqual(calls, [["config", "get", "--scope", "platform", "platform.adapters.storage", "--json"],
+                                     ["config", "get", "--scope", "platform", "platform.adapterOptions.storage", "--json"],
+                                     ["adapter", "unbind", "storage", "--json"],
+                                     ["project", "show", "--json"],
+                                     ["adapter", "list", "--json"],
+                                     ["workflow", "runs", "list", "--limit=100", "--json"],
+                                     ["config", "set", "--scope", "platform", "platform.adapters.storage",
+                                      '"@kb-labs/adapters-fs"', "--json"],
+                                     ["config", "set", "--scope", "platform", "platform.adapterOptions.storage",
+                                      '{"baseDir":"storage"}', "--json"]])
+            self.assertEqual(restarted, [True, True])
+            self.assertEqual(list((state_dir / "storage" / "workflows").glob("*.json")), [])
+
     def test_secured_plugin_commands_are_gated_and_admin_login_recovers(self):
         authenticated = [False]
         calls = []
@@ -383,6 +470,24 @@ class WorkflowJourneyTests(unittest.TestCase):
                 output = {}
                 if args == ["workflow", "health", "--json"]:
                     output = {"ok": True, "data": {"status": "ok", "service": "workflow", "ts": 1795220000000}}
+                elif args == ["project", "show", "--json"]:
+                    kb_home = Path(env.get("KB_HOME", Path(env.get("HOME", str(Path.home()))) / ".kb"))
+                    output = {"ok": True, "data": {"project": {
+                        "id": "prj_0000000000000001",
+                        "stateDir": str(kb_home / "state" / "prj_0000000000000001"),
+                    }}}
+                elif args[:2] == ["config", "get"] and args[-1] == "--json":
+                    output = {"ok": True, "data": {"found": False}}
+                elif args == ["adapter", "unbind", "storage", "--json"]:
+                    output = {"ok": True, "data": {"slot": "storage", "changed": False}}
+                elif args == ["adapter", "list", "--json"]:
+                    kb_home = Path(env.get("KB_HOME", Path(env.get("HOME", str(Path.home()))) / ".kb"))
+                    output = {"ok": True, "data": {"adapters": [{
+                        "slot": "storage",
+                        "mode": "real",
+                        "implementation": "@kb-labs/adapters-fs",
+                        "baseDir": str(kb_home / "state" / "prj_0000000000000001" / "storage"),
+                    }]}}
                 elif args[:2] == ["marketplace", "install"]:
                     marketplace_install_calls.append(args)
                     output = {"ok": True, "data": {"installed": [{"id": "@kb-labs/steward"}]}}
@@ -482,6 +587,19 @@ class WorkflowJourneyTests(unittest.TestCase):
                             "hint": "Run kb workflow runs list to see available runs"}}))
                     run_id = "rerun-failed" if "--failed-only" in args else "rerun-one"
                     output = {"ok": True, "data": {"runId": run_id, "status": "queued"}}
+                elif args == ["workflow", "runs", "list", "--limit=100", "--json"]:
+                    kb_home = Path(env.get("KB_HOME", Path(env.get("HOME", str(Path.home()))) / ".kb"))
+                    storage_root = kb_home / "state" / "prj_0000000000000001" / "storage"
+                    project_key = "prj_0000000000000001".encode("utf-8").hex()
+                    runs_dir = storage_root / "workflow" / "projects" / f"project-{project_key}" / "runs"
+                    imported_runs = [
+                        {"id": record.stem, "name": "legacy-history-journey", "status": "success"}
+                        for record in runs_dir.glob("journey-legacy-*.json")
+                    ]
+                    output = {"ok": True, "data": imported_runs or [
+                        {"id": "ok-run", "name": "journey-hello", "status": "success", "createdAt": "now"},
+                        {"id": "failed-run", "name": "journey-fails", "status": "failed", "createdAt": "now"},
+                    ]}
                 elif args[:3] == ["workflow", "runs", "list"]:
                     workflow_arg = next((arg.split("=", 1)[1] for arg in args if arg.startswith("--workflow=")), None)
                     if workflow_arg is None:
@@ -571,11 +689,23 @@ class WorkflowJourneyTests(unittest.TestCase):
                 journey = Journey("local", "workflow-fixture", selection=read_journey_selection(
                     {"KB_JOURNEY_RUNNER_SELECTOR": "service-local:explore"}))
                 journey_env = {"HOME": directory}
+
+                def fake_restart():
+                    restart_calls.append("kb-create restart --platform-root <platform>")
+                    kb_home = Path(journey_env.get("KB_HOME", Path(journey_env["HOME"]) / ".kb"))
+                    storage_root = kb_home / "state" / "prj_0000000000000001" / "storage"
+                    legacy_dir = storage_root / "workflows"
+                    project_key = "prj_0000000000000001".encode("utf-8").hex()
+                    runs_dir = storage_root / "workflow" / "projects" / f"project-{project_key}" / "runs"
+                    for source in legacy_dir.glob("journey-legacy-*.json"):
+                        destination = runs_dir / source.name
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        destination.write_bytes(source.read_bytes())
                 workflow_steps.run_workflow_journey(
                     journey,
                     env=journey_env,
                     project=project,
-                    restart_host=lambda: restart_calls.append("kb-create restart --platform-root <platform>"),
+                    restart_host=fake_restart,
                     clock=lambda: clock[0],
                     sleep=fake_sleep,
                 )
@@ -595,6 +725,8 @@ class WorkflowJourneyTests(unittest.TestCase):
         self.assertEqual(restart_calls, [
             "kb-create restart --platform-root <platform>",
             "kb-create restart --platform-root <platform>",
+            "kb-create restart --platform-root <platform>",
+            "kb-create restart --platform-root <platform>",
         ])
         claims = {claim["claimId"] for claim in result.case_run["claims"]}
         self.assertEqual(claims, {
@@ -604,6 +736,7 @@ class WorkflowJourneyTests(unittest.TestCase):
             "S-027.1", "S-027.2", "S-027.3", "S-028.1", "S-028.2", "S-028.3",
             "S-143.1", "S-143.2", "S-143.3", "S-143.4",
             "S-006.3", "S-007.1", "S-007.2", "S-007.3", "S-009.1", "S-009.2", "S-009.3", "S-009.4", "PC-002.5",
+            "S-198.9",
             "S-029.1", "S-029.2", "S-029.3", "S-029.4", "S-044.1", "S-044.2", "S-044.3", "S-044.4",
             "S-044.5", "S-044.6", "S-044.7", "S-044.8", "S-044.9",
             "S-056.1", "S-056.2", "S-056.3",

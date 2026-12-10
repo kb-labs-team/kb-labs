@@ -23,6 +23,8 @@ import { requireProjectContext } from "@kb-labs/core-runtime";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createWorkflowActiveWorkProvider } from "./active-work.js";
+import { importLegacyWorkflowHistory } from "./legacy-history-importer.js";
+import { inspectLegacyProjectStorageOrigin } from "./legacy-storage-origin.js";
 
 /**
  * Bootstrap workflow daemon.
@@ -108,6 +110,37 @@ export async function setup({
       "[WORKFLOW_DEBUG=true] Verbose debug logging is ON — step inputs, outputs, and expr contexts will be logged. " +
         "Disable in production (unset WORKFLOW_DEBUG or set to false).",
     );
+  }
+
+  const legacyStorageOrigin = await inspectLegacyProjectStorageOrigin(runtime, projectId);
+  const trustedLegacyStorageRoot = legacyStorageOrigin.storageRoot;
+  if (trustedLegacyStorageRoot) {
+    const migration = await importLegacyWorkflowHistory(trustedLegacyStorageRoot, projectId);
+    if (migration.status === 'retryable-failure' || migration.status === 'blocked' || migration.status === 'conflict' ||
+        migration.skipped > 0 || migration.conflicts > 0) {
+      bootstrapLogger.warn('Legacy workflow history import did not fully migrate every record', {
+        status: migration.status,
+        imported: migration.imported,
+        alreadyPresent: migration.alreadyPresent,
+        alreadyDecided: migration.alreadyDecided,
+        skipped: migration.skipped,
+        conflicts: migration.conflicts,
+        ...(migration.reason ? { reason: migration.reason } : {}),
+      });
+      if (migration.status === 'retryable-failure' || migration.status === 'blocked') {
+        throw new Error('Workflow legacy history migration could not complete safely; refusing to start.');
+      }
+    } else if (migration.status === 'imported' && migration.imported > 0) {
+      bootstrapLogger.info('Imported legacy workflow history into project-scoped storage', {
+        imported: migration.imported,
+        alreadyPresent: migration.alreadyPresent,
+        alreadyDecided: migration.alreadyDecided,
+      });
+    }
+  } else {
+    bootstrapLogger.info('Skipping legacy workflow history import because its storage origin was not proven', {
+      reason: legacyStorageOrigin.refusalReason,
+    });
   }
 
   const createWorkflowLogger = (

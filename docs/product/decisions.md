@@ -1292,3 +1292,16 @@ correlation ID. S-203.26 therefore uses a packaged journey fixture plugin to
 prove the second-process structured-log round trip for that contract. Uncatalogued
 platform failures remain `KB_RUNTIME_UNEXPECTED` and are tested at the platform
 error boundary. Cases: S-203.3, S-203.26.
+
+## 2026-12-10
+
+### Import only owner-proven legacy workflow history
+
+Legacy unscoped workflow records are copied into project-scoped history only
+when the daemon can prove the registered project root and the built-in
+filesystem adapter's default project-private state path. Import validates each
+record, preserves the source, and records a durable per-run decision so a
+rollback does not restore a run that was later deleted. Explicit custom storage,
+symlinks, malformed records, and conflicting scoped records are not imported.
+This covers stored workflow history only; log and live event backends need
+separate project-scoped isolation. Cases: S-198.9–S-198.10.

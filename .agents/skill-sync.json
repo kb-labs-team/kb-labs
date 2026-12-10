@@ -2,13 +2,36 @@
   "claude": {
     "agent-guidance": {},
     "docs-authoring": {
-      "paths": ["**/*.md", "**/*.mdx"]
+      "paths": [
+        "**/*.md",
+        "**/*.mdx"
+      ]
     },
     "docs-source-sync": {},
     "intent-flow": {
-      "paths": ["docs/qa/scenarios/**", "docs/product/**"]
+      "paths": [
+        "docs/qa/scenarios/**",
+        "docs/product/**"
+      ]
     },
-    "kb-labs-ci": {}
+    "kb-labs-ci": {},
+    "kb-labs-create-plugin": {},
+    "kb-labs-create-product": {},
+    "kb-labs-explore": {},
+    "kb-labs-quickstart": {},
+    "kb-labs-service-diagnostics": {},
+    "kb-labs-troubleshoot": {},
+    "kb-labs-update": {}
   },
-  "claudeInstructionDirs": ["infra/devkit"]
+  "claudeInstructionDirs": [
+    "infra/devkit"
+  ],
+  "claudeAssetSkills": [
+    "kb-labs-create-plugin",
+    "kb-labs-create-product",
+    "kb-labs-explore",
+    "kb-labs-quickstart",
+    "kb-labs-troubleshoot",
+    "kb-labs-update"
+  ]
 }

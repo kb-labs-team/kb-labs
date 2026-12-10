@@ -122,8 +122,10 @@ Found a vulnerability? Please **do not open a public issue**. Follow the
 pnpm install
 pnpm build
 pnpm check
-kb-dev start
+kb-dev start --config .kb/devservices.dev.yaml --net-offset 0
 ```
+
+The service configuration under `.kb/` is machine-local and may need to be prepared first. Use a different network offset when running an isolated stack.
 
 Start with [open issues](https://github.com/kb-labs-team/kb-labs/issues). Repository
 conventions are in [`AGENTS.md`](AGENTS.md); architecture decisions are in
