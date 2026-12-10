@@ -3,14 +3,15 @@
  *
  * In-process service topology for modules the host runs itself.
  *
- * The host picks a loopback port for every internal module, builds the
- * `serviceTransport` services map from that, and installs it on the platform,
- * so nobody has to write `adapterOptions.serviceTransport.services` by hand.
+ * The host publishes each internal module's bound loopback address into its
+ * generated `serviceTransport`, so nobody has to write
+ * `adapterOptions.serviceTransport.services` by hand.
  * A transport already configured (explicit routes in kb.config) stays
  * authoritative for the service ids it knows.
  */
 
 import { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
+import { isIP } from "node:net";
 import type {
   IServiceTransport,
   ServiceConnectionInfo,
@@ -23,13 +24,18 @@ import { LOOPBACK_HOST } from "@kb-labs/shared-daemon";
 
 export const INTERNAL_BIND_HOST = LOOPBACK_HOST;
 
-/** Builds the transport for the host-owned services: `serviceId -> loopback port`. */
+export function formatServiceAddressUrl(host: string, port: number): string {
+  const authorityHost = isIP(host) === 6 ? `[${host}]` : host;
+  return `http://${authorityHost}:${port}`;
+}
+
+/** Builds the initially empty transport for host-owned services. */
 export function createGeneratedTransport(
   ports: Readonly<Record<string, number>>,
 ): HttpServiceTransport {
   const services: Record<string, { url: string }> = {};
   for (const [serviceId, port] of Object.entries(ports)) {
-    services[serviceId] = { url: `http://${INTERNAL_BIND_HOST}:${port}` };
+    services[serviceId] = { url: formatServiceAddressUrl(INTERNAL_BIND_HOST, port) };
   }
   // offset 0: these ports are already free ephemeral ports; the local network
   // shift applies to configured (well-known) ports only.
@@ -68,7 +74,28 @@ export class HostServiceTransport implements IServiceTransport {
   }
 
   listenAddress(serviceId: string): ServiceListenAddress | undefined {
-    return this.pick(serviceId).listenAddress?.(serviceId);
+    const transport = this.pick(serviceId);
+    const address = transport.listenAddress?.(serviceId);
+    if (
+      !address ||
+      !("port" in address) ||
+      !["marketplace", "state-daemon"].includes(serviceId)
+    ) {
+      return address;
+    }
+    if (address.host !== undefined) {
+      return address;
+    }
+    const connection = transport.connectionInfo(serviceId);
+    if (!connection || connection.socketPath) {
+      return address;
+    }
+    try {
+      const routeHost = new URL(connection.baseUrl).hostname.replace(/^\[|\]$/g, "");
+      return { ...address, host: routeHost };
+    } catch {
+      return address;
+    }
   }
 
   call(

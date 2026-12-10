@@ -30,6 +30,8 @@ export interface ServiceContext {
   /** Host-only credential supplied to the project REST module for guard proof verification. */
   projectRuntimeToken?: string;
   activeWork: ActiveWorkRegistry;
+  /** Publishes the address the service actually bound, for in-process routing. */
+  publishListenAddress(address: { host: string; port: number }): Promise<void>;
 }
 
 type ServiceSetup = (
@@ -117,6 +119,11 @@ export interface HostConfig {
   platform: PlatformLaunchOptions;
   /** Started in array order, torn down in reverse order. */
   modules: readonly HostModule[];
+  /** Receives the address a module reports after binding its server. */
+  publishListenAddress?: (
+    module: HostModule,
+    address: { host: string; port: number },
+  ) => Promise<void>;
 }
 
 function resolveNetwork(
@@ -236,7 +243,10 @@ export async function runHost(config: HostConfig): Promise<void> {
         platformRoot: runtime.roots.platformRoot,
         projectId: config.projectId,
         activeWork,
-        projectRuntimeToken: module.projectRuntimeToken,
+projectRuntimeToken: module.projectRuntimeToken,
+        publishListenAddress: async (address) => {
+          await config.publishListenAddress?.(module, address);
+        },
       });
       started.push({ id: module.id, teardown });
     } catch (error) {
