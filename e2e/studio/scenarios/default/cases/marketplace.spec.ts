@@ -4,6 +4,8 @@ const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/
 const enabled = process.env.KB_STUDIO_MARKETPLACE_JOURNEY === '1'
 const accessMode = process.env.KB_ACCESS_MODE ?? 'local'
 
+test.describe.configure({ mode: 'serial' })
+
 async function signInIfSecured(page: import('@playwright/test').Page) {
   if (accessMode !== 'secured') return
   const email = process.env.KB_STUDIO_ADMIN_EMAIL
@@ -23,19 +25,34 @@ async function openMarketplace(page: import('@playwright/test').Page) {
   await signInIfSecured(page)
   await page.goto(`${GATEWAY}/marketplace`)
   await expect(page.getByRole('heading', { name: 'Marketplace', exact: true })).toBeVisible()
+}
+
+async function openAvailablePlugins(page: import('@playwright/test').Page) {
+  await page.getByRole('button', { name: 'Browse available plugins', exact: true }).click()
+  await expect(page).toHaveURL(/\/marketplace\/catalog$/)
   await page.getByPlaceholder('Search extensions...').fill('@kb-labs/commit')
   await expect(page.getByText('@kb-labs/commit', { exact: true }).first()).toBeVisible()
 }
 
-test('find Commit in the Studio Marketplace @S-182.1', async ({ page }) => {
+async function selectProject(page: import('@playwright/test').Page, name: string) {
+  await page.getByRole('combobox', { name: 'Active project', exact: true }).click()
+  await page.getByRole('option', { name, exact: true }).click()
+}
+
+test('Marketplace opens on installed packages @S-182.1', async ({ page }) => {
   await openMarketplace(page)
-  await expect(page.getByText(/available version/i)).toBeVisible()
+  await selectProject(page, 'Project A')
+  await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Adapters', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Browse available plugins', exact: true })).toBeVisible()
 })
 
-test('inspect Commit details before installation @S-182.2', async ({ page }) => {
+test('inspect Commit details in available plugins @S-182.2', async ({ page }) => {
   await openMarketplace(page)
+  await openAvailablePlugins(page)
   await page.getByText('@kb-labs/commit', { exact: true }).first().click()
   await expect(page.getByRole('heading', { name: '@kb-labs/commit', exact: true })).toBeVisible()
+  await expect(page.getByText(/available version/i)).toBeVisible()
   await page.getByRole('tab', { name: 'Overview', exact: true }).click()
   await expect(page.getByText('Package details', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: 'Permissions', exact: true }).click()
@@ -44,12 +61,14 @@ test('inspect Commit details before installation @S-182.2', async ({ page }) => 
 
 test('install Commit into project A from its Marketplace detail @S-182.3', async ({ page }) => {
   await openMarketplace(page)
+  await openAvailablePlugins(page)
   await page.getByText('@kb-labs/commit', { exact: true }).first().click()
   await page.getByRole('combobox', { name: 'Project', exact: true }).click()
   await page.getByText('Project A', { exact: true }).last().click()
   await page.getByRole('button', { name: 'Install Commit', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('Installed Commit for Project A')
-  await page.getByRole('menuitem', { name: /Plugins$/ }).click()
+  await page.goto(`${GATEWAY}/marketplace`)
+  await selectProject(page, 'Project A')
   await expect(page.getByRole('row').filter({ hasText: '@kb-labs/commit' })).toContainText(/\d+\.\d+\.\d+/)
   await page.getByRole('menuitem', { name: /Commit$/ }).click()
   await expect(page.getByRole('heading', { name: 'Commit', exact: true })).toBeVisible()
@@ -57,25 +76,71 @@ test('install Commit into project A from its Marketplace detail @S-182.3', async
 
 test('keep project B unchanged after selecting it @S-182.4', async ({ page }) => {
   await openMarketplace(page)
+  await openAvailablePlugins(page)
   await page.getByText('@kb-labs/commit', { exact: true }).first().click()
   await page.getByRole('combobox', { name: 'Project', exact: true }).click()
   await page.getByText('Project B', { exact: true }).last().click()
-  await page.getByRole('menuitem', { name: /Plugins$/ }).click()
+  await page.getByRole('link', { name: 'Marketplace', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: '@kb-labs/commit' })).toHaveCount(0)
-  await page.getByRole('menuitem', { name: /Marketplace$/ }).click()
-  await page.getByPlaceholder('Search extensions...').fill('@kb-labs/commit')
-  await page.getByText('@kb-labs/commit', { exact: true }).first().click()
-  await expect(page.getByRole('button', { name: 'Install Commit', exact: true })).toBeVisible()
 })
 
 test('show actionable error when installing an unknown package @S-182.5', async ({ page }) => {
-  await openMarketplace(page)
+  test.skip(!enabled, 'Enabled by the installed Studio marketplace journey hook')
+  await signInIfSecured(page)
+  await page.goto(`${GATEWAY}/plugins`)
   await page.getByRole('combobox', { name: 'Active project', exact: true }).click()
   await page.getByText('Project A', { exact: true }).last().click()
-  await page.getByRole('menuitem', { name: /Plugins$/ }).click()
   await page.getByLabel('Plugin package and version').fill('@kb-labs/unknown-package')
   await page.getByRole('button', { name: 'Install', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText(/package.*not found/i)
   await expect(page.getByRole('alert')).toContainText(/kb marketplace search/i)
   await expect(page.getByRole('row').filter({ hasText: '@kb-labs/unknown-package' })).toHaveCount(0)
+})
+
+test('manage installed Commit from Marketplace @S-182.6', async ({ page }) => {
+  await openMarketplace(page)
+  await selectProject(page, 'Project A')
+  const commitRow = page.getByRole('row').filter({ hasText: '@kb-labs/commit' })
+  await expect(commitRow).toBeVisible()
+  await commitRow.getByRole('switch').click()
+  await expect(commitRow.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+  await commitRow.getByRole('switch').click()
+  await expect(commitRow.getByRole('switch')).toHaveAttribute('aria-checked', 'true')
+  await commitRow.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(commitRow).toHaveCount(0)
+})
+
+test('show unavailable plugins and retry the installed inventory @S-182.7', async ({ page }) => {
+  test.skip(!enabled, 'Enabled by the installed Studio marketplace journey hook')
+  let shouldFail = true
+  await page.route('**/api/v1/plugins?projectId=*', async (route) => {
+    if (shouldFail) {
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'temporary failure' }) })
+      return
+    }
+    await route.continue()
+  })
+  await signInIfSecured(page)
+  await page.goto(`${GATEWAY}/marketplace`)
+  await selectProject(page, 'Project A')
+  await expect(page.getByText('Plugins unavailable', { exact: true })).toBeVisible()
+  shouldFail = false
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.getByText('No plugins installed', { exact: true })).toBeVisible()
+})
+
+test('show installed platform adapters without project actions @S-182.8', async ({ page }) => {
+  await openMarketplace(page)
+  const response = await page.request.get(`${GATEWAY}/api/v1/marketplace/packages`, {
+    params: { scope: 'platform', kind: 'adapter' },
+  })
+  expect(response.ok()).toBeTruthy()
+  const inventory = await response.json() as { entries: Array<{ id: string; version: string }> }
+  expect(inventory.entries.length, 'The fixture must install a platform adapter').toBeGreaterThan(0)
+  const adapter = inventory.entries[0]!
+  const row = page.getByRole('row').filter({ hasText: adapter.id })
+  await expect(row).toContainText(adapter.version)
+  await expect(row.getByRole('switch')).toHaveCount(0)
+  await expect(row.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0)
 })
