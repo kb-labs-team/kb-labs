@@ -3,6 +3,7 @@ FROM node:24-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
+ENV KB_PLATFORM_ROOT=/app
 # StateDaemonServer binds "localhost" by default (src/bootstrap.ts) — must be
 # overridden for the process to accept traffic from outside the container.
 ENV KB_STATE_DAEMON_HOST=0.0.0.0
