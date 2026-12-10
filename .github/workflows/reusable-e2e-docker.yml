@@ -45,6 +45,14 @@ on:
         description: 'Optional immutable build bundle produced by a prepare job'
         type: string
         default: ''
+      prebuilt-artifact-run-id:
+        description: 'Completed workflow run that owns the immutable build bundle'
+        type: string
+        default: ''
+      safe-log-tool-ref:
+        description: 'Optional revision to use for safe log projection'
+        type: string
+        default: ''
       fast-build:
         description: 'Build Docker images directly without shared Buildx layer caches'
         type: boolean
@@ -67,6 +75,7 @@ on:
         default: read-write
 
 permissions:
+  actions: read
   contents: read
 
 env:
@@ -88,6 +97,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.checkout-ref || github.sha }}
+          persist-credentials: false
+      - name: Checkout safe log projector
+        if: inputs.safe-log-tool-ref != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.safe-log-tool-ref }}
+          path: e2e-diagnostics
           persist-credentials: false
       - name: Verify checkout revision
         env:
@@ -134,11 +150,19 @@ jobs:
       # ── Install + build monorepo ─────────────────────────────────────────
 
       - name: Restore immutable prebuilt E2E bundle
-        if: inputs.prebuilt-artifact != '' || inputs.prebuilt-files-artifact != ''
+        if: (inputs.prebuilt-artifact != '' || inputs.prebuilt-files-artifact != '') && inputs.prebuilt-artifact-run-id == ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: ${{ inputs.prebuilt-artifact != '' && inputs.prebuilt-artifact || inputs.prebuilt-files-artifact }}
           path: /tmp/e2e-prebuilt
+
+      - name: Restore E2E bundle from completed run
+        if: inputs.prebuilt-artifact-run-id != '' && inputs.prebuilt-artifact != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.prebuilt-artifact-run-id }}
+          ARTIFACT_NAME: ${{ inputs.prebuilt-artifact }}
+        run: gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT_NAME" --dir /tmp/e2e-prebuilt
 
       - name: Verify immutable E2E bundle source
         if: ${{ (inputs.prebuilt-artifact != '' || inputs.prebuilt-files-artifact != '') && inputs.checkout-ref != '' }}
@@ -377,7 +401,7 @@ jobs:
             if [ "$i" = "${{ inputs.health-steps }}" ] ||
               [ -n "$(docker compose ps --all --status exited --quiet platform)" ]; then
               echo "Platform failed to start — emitting allowlisted log summary"
-              docker compose logs --no-color platform 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source platform-startup
+              docker compose logs --no-color platform 2>/dev/null | tail -c 1048576 | python3 "${{ inputs.safe-log-tool-ref != '' && 'e2e-diagnostics/e2e/scripts/summarize_safe_log.py' || 'e2e/scripts/summarize_safe_log.py' }}" --stdin --source platform-startup
               exit 1
             fi
             sleep 5
@@ -471,11 +495,12 @@ jobs:
         if: always()
         run: |
           mkdir -p /tmp/e2e-logs
-          docker compose logs --no-color platform 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source platform > /tmp/e2e-logs/platform-log-summary.json || true
-          docker compose logs --no-color verdaccio 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source verdaccio > /tmp/e2e-logs/verdaccio-log-summary.json || true
+          safe_log_script="${{ inputs.safe-log-tool-ref != '' && 'e2e-diagnostics/e2e/scripts/summarize_safe_log.py' || 'e2e/scripts/summarize_safe_log.py' }}"
+          docker compose logs --no-color platform 2>/dev/null | tail -c 1048576 | python3 "$safe_log_script" --stdin --source platform > /tmp/e2e-logs/platform-log-summary.json || true
+          docker compose logs --no-color verdaccio 2>/dev/null | tail -c 1048576 | python3 "$safe_log_script" --stdin --source verdaccio > /tmp/e2e-logs/verdaccio-log-summary.json || true
           if [ "${{ inputs.suite }}" = marketplace-registry ] || [ "${{ inputs.suite }}" = marketplace ]; then
-            docker compose logs --no-color marketplace-registry 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source registry-fixture > /tmp/e2e-logs/registry-log-summary.json || true
-            docker compose logs --no-color marketplace-state 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source registry-fixture > /tmp/e2e-logs/state-log-summary.json || true
+            docker compose logs --no-color marketplace-registry 2>/dev/null | tail -c 1048576 | python3 "$safe_log_script" --stdin --source registry-fixture > /tmp/e2e-logs/registry-log-summary.json || true
+            docker compose logs --no-color marketplace-state 2>/dev/null | tail -c 1048576 | python3 "$safe_log_script" --stdin --source registry-fixture > /tmp/e2e-logs/state-log-summary.json || true
           fi
           docker compose ps -a -q 2>/dev/null | xargs -r docker inspect 2>/dev/null | jq '[.[] | .State as $state | {state: {status: ($state.Status as $status | if (["created", "restarting", "running", "removing", "paused", "exited", "dead"] | index($status)) then $status else "unknown" end), running: ($state.Running == true), exitCode: (if (($state.ExitCode | type) == "number" and $state.ExitCode >= 0 and $state.ExitCode <= 255) then $state.ExitCode else null end), oomKilled: ($state.OOMKilled == true)}, restartCount: (if (.RestartCount | type) == "number" and .RestartCount >= 0 and .RestartCount <= 100000 then .RestartCount else 0 end)}] | {containerCount: length, runningCount: (map(select(.state.running == true)) | length), stoppedCount: (map(select(.state.running == false)) | length), oomKilledCount: (map(select(.state.oomKilled == true)) | length), restartCount: (map(.restartCount) | add // 0), exitCodes: (map(.state.exitCode | select(. != null)) | group_by(.) | map({code: .[0], count: length}))]' \
             > /tmp/e2e-logs/compose-inspect.json 2>/dev/null || true
