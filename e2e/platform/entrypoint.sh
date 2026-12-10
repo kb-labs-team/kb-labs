@@ -205,7 +205,8 @@ until curl -sf http://localhost:4000/ready > /dev/null 2>&1; do
   if [ "$ATTEMPTS" -ge 60 ]; then
     echo "ERROR: Platform /ready did not pass after 120s — upstreams still down"
     kb-create status --platform-root "$PLATFORM_ROOT" || true
-    curl -s http://localhost:4000/ready || true
+    curl -s http://localhost:4000/ready | \
+      python3 /workspace/e2e-host/scripts/summarize_safe_log.py --stdin --source platform-readiness || true
     exit 1
   fi
   sleep 2
