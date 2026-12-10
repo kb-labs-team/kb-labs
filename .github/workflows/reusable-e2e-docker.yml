@@ -199,7 +199,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "${{ inputs.checkout-ref }}"
           pnpm --filter @kb-labs/marketplace-registry-app build
           test -s services/marketplace-registry/app/dist/bootstrap.js
-          rg -q 'registry-bootstrap-failure' services/marketplace-registry/app/dist/bootstrap.js
+          grep -q 'registry-bootstrap-failure' services/marketplace-registry/app/dist/bootstrap.js
 
       # ── Phase 1 of ADR-0017: persist kb-devkit CAS across runs ──────────
 
