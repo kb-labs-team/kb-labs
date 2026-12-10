@@ -598,12 +598,16 @@ class ServiceJourneyTests(unittest.TestCase):
                 return 200, {"status": "ready"}, {}
             if path.endswith("/workflow/health"):
                 return 200, {"status": "healthy"}, {}
+            if path.endswith("/mcp/"):
+                return 200, {"result": {"protocolVersion": "2025-03-26"}}, {}
             if path == "/api/v1/projects/project-123":
                 return 200, {"path": "/work/project"}, {}
             if path == "/health":
                 return 200, {"projectRuntimes": {"runtimes": [{"projectId": "project-123", "state": "ready"}]}}, {}
             if path.endswith("/rest/health"):
-                return 200, {"status": "healthy"}, {}
+                return 200, {"status": "ok", "modules": {
+                    "rest": "up", "workflow": "up", "mcp": "up",
+                }}, {}
             self.fail(f"unexpected request {path}")
 
         journey, graph, requests = self._selected_service_checks("secured", responses)
@@ -614,6 +618,7 @@ class ServiceJourneyTests(unittest.TestCase):
         self.assertIn(("/auth/me", "synthetic-service-token"), requests)
         self.assertTrue(any(token == "synthetic-service-token" for path, token in requests
                             if path != "/auth/me"))
+        self.assertIn(("/api/v1/projects/project-123/mcp/", "synthetic-service-token"), requests)
 
     def test_service_api_session_uses_runner_environment_credentials(self):
         import service_runner
@@ -662,18 +667,23 @@ class ServiceJourneyTests(unittest.TestCase):
                 return 200, {"status": "ready"}, {}
             if path.endswith("/workflow/health"):
                 return 200, {"status": "healthy"}, {}
+            if path.endswith("/mcp/"):
+                return 200, {"result": {"protocolVersion": "2025-03-26"}}, {}
             if path == "/api/v1/projects/project-123":
                 return 200, {"path": "/work/project"}, {}
             if path == "/health":
                 return 200, {"projectRuntimes": {"runtimes": [{"projectId": "project-123", "state": "ready"}]}}, {}
             if path.endswith("/rest/health"):
-                return 200, {"status": "healthy"}, {}
+                return 200, {"status": "ok", "modules": {
+                    "rest": "up", "workflow": "up", "mcp": "up",
+                }}, {}
             self.fail(f"unexpected request {path}")
 
         journey, graph, requests = self._selected_service_checks("local", responses)
         self.assertTrue(graph.states["service-api-session"]["passed"])
         self.assertFalse(any(path == "/auth/login/cli" for path, _token in requests))
         self.assertTrue(any(path.endswith("/workflow/health") and not token for path, token in requests))
+        self.assertIn(("/api/v1/projects/project-123/mcp/", None), requests)
         selected = [step for step in journey.steps if step.cases and set(step.cases) & {"PC-002.3", "PC-002.8"}]
         self.assertEqual([step.status for step in selected], ["PASS", "PASS"])
 
