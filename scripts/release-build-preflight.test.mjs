@@ -24,6 +24,17 @@ test('preflight canary versions keep an all-numeric leading-zero SHA prefix SemV
   assert.equal(semver.valid(plan.packages[0].nextVersion), plan.packages[0].nextVersion);
 });
 
+test('candidate canary versions keep an all-numeric leading-zero SHA prefix SemVer-valid', () => {
+  const plan = {
+    packages: [{ name: '@kb-labs/cli', nextVersion: '2.121.0-canary.4' }],
+  };
+
+  rewriteCanaryPlanVersions(plan, '0123456789abcdef0123456789abcdef01234567', 'candidate');
+
+  assert.equal(plan.packages[0].nextVersion, '2.121.0-canary.sha012345678');
+  assert.equal(semver.valid(plan.packages[0].nextVersion), plan.packages[0].nextVersion);
+});
+
 test('candidate job expands the shared build once and leaves only hosted-only steps afterward', () => {
   const workflow = loadYaml(readFileSync(candidateWorkflowPath, 'utf8'));
   const steps = workflow.jobs.build.steps;
