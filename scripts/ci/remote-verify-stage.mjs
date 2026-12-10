@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resourcePeaks, sampleRunnerResources } from './remote-build-resources.mjs';
 import { devkitCasSizeBytes } from './devkit-cas-size.mjs';
+import { buildPrerequisitesForTestPackages } from './affected-test-shards.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const profile = JSON.parse(readFileSync(new URL('./verification-profile.json', import.meta.url), 'utf8'));
@@ -14,6 +15,27 @@ function failingNames(log) {
 
 export function boundedTail(log) {
   return log.split(/\r?\n/).slice(-80).join('\n').slice(-12_000);
+}
+
+function testFixtureBuildFailure(result, expectedPackages) {
+  let envelope;
+  try {
+    envelope = JSON.parse(result.stdout ?? '');
+  } catch (error) {
+    return `kb-devkit fixture build returned invalid JSON: ${error.message}`;
+  }
+  const summary = envelope?.data?.summary;
+  const results = envelope?.data?.results;
+  if (result.status !== 0 || envelope?.ok !== true || !Array.isArray(results)
+      || !summary || summary.failed !== 0 || summary.blocked !== 0) {
+    return `kb-devkit fixture build failed for ${expectedPackages.join(', ')}.`;
+  }
+  for (const packageName of expectedPackages) {
+    if (!results.some((item) => item?.Package === packageName && item?.Task === 'build' && item.OK === true)) {
+      return `kb-devkit fixture build omitted a successful build task for ${packageName}.`;
+    }
+  }
+  return undefined;
 }
 
 function internalToolCommandOutput(outcome) {
@@ -129,7 +151,23 @@ export async function runStage({
   persistPartial();
   let result;
   try {
-    if (internalToolStage) {
+    if (stage === profile.packageTestStage) {
+      const prerequisites = buildPrerequisitesForTestPackages(packageNames);
+      if (prerequisites.length > 0) {
+        const fixtureBuild = await runCommand(devkitExecutable ?? './tools/kb-devkit/kb-devkit', [
+          'run', 'build', '--packages', prerequisites.join(','), '--concurrency', '2', '--json',
+        ], { cwd: root, env: {} });
+        const fixtureBuildFailure = testFixtureBuildFailure(fixtureBuild, prerequisites);
+        if (fixtureBuildFailure) {
+          result = {
+            status: 1,
+            stdout: fixtureBuild.stdout ?? '',
+            stderr: `FAILED test fixture prerequisite build: ${fixtureBuildFailure}${fixtureBuild.stderr ? `\n${fixtureBuild.stderr}` : ''}`,
+          };
+        }
+      }
+    }
+    if (result === undefined && internalToolStage) {
       const commands = [
         ['internal-tool build', './tools/kb-devkit/kb-devkit', ['run', 'build', '--packages', packageNames.join(','), '--concurrency', '1', '--json']],
         ['internal-tool test', './tools/kb-devkit/kb-devkit', ['run', 'test', '--packages', packageNames.join(','), '--concurrency', '1', '--json']],
@@ -146,7 +184,7 @@ export async function runStage({
         stderr: outcomes.map((outcome) => `${outcome.label} (exit ${outcome.status})\n${outcome.stderr ?? outcome.error?.message ?? ''}`).filter((output) => output.trim()).join('\n'),
         internalToolFailures: outcomes.filter((outcome) => outcome.status !== 0).map((outcome) => `${outcome.label} exited ${outcome.status}: ${boundedTail(internalToolCommandOutput(outcome))}`),
       };
-    } else {
+    } else if (result === undefined) {
       result = await runCommand(command, args, { cwd: root, env: {} });
     }
   } finally {
