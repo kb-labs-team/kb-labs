@@ -1582,7 +1582,21 @@ def _run_marketplace_lifecycle_steps(journey: Journey, project_root: str | Path,
         if _platform_snapshot(platform_root) != sealed_platform_before:
             raise RuntimeError("marketplace install changed the platform receipt or installed package versions")
     def prepare_clean_scopes_for_s010() -> None:
-        for scope in ("platform", "project"):
+        scope_locks = (
+            ("platform", active_platform_root(platform_root) / ".kb" / "marketplace.lock"),
+            ("project", lock_file),
+        )
+        for scope, scope_lock_file in scope_locks:
+            if not scope_lock_file.is_file():
+                continue
+            scope_lock = json.loads(scope_lock_file.read_text())
+            if not isinstance(scope_lock, dict):
+                raise RuntimeError(f"S-010 {scope} marketplace lock is not an object")
+            plugins = scope_lock.get("plugins", {})
+            if not isinstance(plugins, dict):
+                raise RuntimeError(f"S-010 {scope} marketplace lock has an invalid plugins collection")
+            if commit_package not in plugins:
+                continue
             command = ["marketplace", "uninstall", commit_package, "--scope", scope, "--json"]
             _output(cli(command), command)
         platform_lock = json.loads((active_platform_root(platform_root) / ".kb" / "marketplace.lock").read_text())
@@ -2035,6 +2049,89 @@ def run_marketplace_steps(journey: Journey, project_root: str | Path, project_id
     project = Path(project_root).resolve()
     base_env = dict(os.environ if env is None else env)
     export_project_identity_to_child_environment(base_env, project_root=str(project))
+
+    def installed_root_case(*, redirected_platform_dir: bool = False,
+                            sync_project_lock: bool = False) -> str | None:
+        platform_root_value = base_env.get("KB_JOURNEY_PLATFORM_ROOT")
+        if not platform_root_value:
+            return "installed platform root is not available to the Journey harness"
+        platform_root = active_platform_root(Path(platform_root_value)).resolve()
+        platform_lock = platform_root / ".kb" / "marketplace.lock"
+        platform_lock_before = platform_lock.read_bytes() if platform_lock.is_file() else None
+        fixture_env = dict(base_env)
+        fixture_env.pop("KB_PLATFORM_ROOT", None)
+        export_project_identity_to_child_environment(
+            fixture_env, project_id="", project_root="", project_b_id="", project_b_root="")
+        with tempfile.TemporaryDirectory(prefix="kb-marketplace-root-") as temporary:
+            fixture = Path(temporary)
+            project = fixture / "project"
+            project.mkdir()
+            (project / "pnpm-workspace.yaml").write_text("packages: []\n", encoding="utf-8")
+            initialized = run_command(["git", "init", "--quiet", str(project)],
+                                      cwd=fixture, env=fixture_env, timeout=30)
+            if initialized.returncode != 0:
+                return f"could not initialize disposable root-resolution project: {initialized.stderr.strip()}"
+            add = kb_command(["project", "add", str(project), "--json"])
+            added = _run(add, cwd=project, env=fixture_env, runner=runner)
+            try:
+                registration = _json(added, add)
+            except (RuntimeError, ValueError) as error:
+                return f"kb project add failed for root-resolution fixture: {error}"
+            registered = registration.get("project") if isinstance(registration, dict) else None
+            identifier = registered.get("id") if isinstance(registered, dict) else None
+            if not isinstance(identifier, str) or not identifier:
+                return "kb project add returned no project ID for root-resolution fixture"
+            try:
+                config: dict = {
+                    "platform": {"mode": "development"},
+                    "marketplace": {"sync": {"include": ["plugins/*"]}},
+                }
+                if redirected_platform_dir:
+                    config["platform"]["dir"] = str(fixture / "redirected-platform")
+                project_config = project / ".kb" / "kb.config.jsonc"
+                project_config.parent.mkdir(parents=True, exist_ok=True)
+                project_config.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+
+                show = kb_command(["config", "show", "--json"])
+                shown = _json(_run(show, cwd=project, env=fixture_env, runner=runner), show)
+                reported_platform_root = shown.get("platformRoot")
+                if (not isinstance(reported_platform_root, str)
+                        or Path(reported_platform_root).resolve() != platform_root
+                        or shown.get("projectRoot") != str(project.resolve())
+                        or shown.get("sameLocation") is not False):
+                    return ("installed config show did not retain distinct platform and registered project roots: "
+                            f"platformRoot={shown.get('platformRoot')!r}, "
+                            f"projectRoot={shown.get('projectRoot')!r}, "
+                            f"sameLocation={shown.get('sameLocation')!r}")
+                if redirected_platform_dir and shown.get("platformRoot") == config["platform"]["dir"]:
+                    return "project platform.dir redirected installed platform root resolution"
+                if sync_project_lock:
+                    sync = kb_command(["marketplace", "sync", "--json"])
+                    synced = _json(_run(sync, cwd=project, env=fixture_env, runner=runner), sync)
+                    project_lock = project / ".kb" / "marketplace.lock"
+                    if not project_lock.is_file():
+                        return "marketplace sync did not write the registered project's lock"
+                    if platform_lock.is_file() != (platform_lock_before is not None):
+                        return "marketplace sync changed the installed platform lock's presence"
+                    if platform_lock_before is not None and platform_lock.read_bytes() != platform_lock_before:
+                        return "marketplace sync changed the installed platform lock"
+                    if isinstance(synced, dict) and synced.get("scope") not in (None, "project"):
+                        return f"marketplace sync reported unexpected scope {synced.get('scope')!r}"
+                return None
+            finally:
+                remove = kb_command(["project", "remove", identifier, "--yes", "--json"])
+                removed = _run(remove, cwd=project, env=fixture_env, runner=runner)
+                if removed.returncode != 0:
+                    raise RuntimeError(
+                        "could not remove temporary root-resolution project registration: "
+                        f"{(removed.stderr or removed.stdout).strip()}")
+
+    journey.step("resolve installed platform root from a registered project", "marketplace-root-resolution",
+                 lambda: installed_root_case(sync_project_lock=True),
+                 cases=["S-287.1"])
+    journey.step("ignore project platform.dir when resolving installed root", "marketplace-root-resolution",
+                 lambda: installed_root_case(redirected_platform_dir=True),
+                 cases=["S-287.9"])
 
     def restore_fixture() -> None:
         if not isinstance(fixture_entry, dict):
