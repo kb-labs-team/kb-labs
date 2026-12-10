@@ -4535,6 +4535,9 @@ importers:
       '@kb-labs/core-runtime':
         specifier: workspace:*
         version: link:../../../core/runtime
+      '@kb-labs/gateway-contracts':
+        specifier: workspace:*
+        version: link:../../../core/gateway-contracts
       '@kb-labs/mcp-app':
         specifier: workspace:*
         version: link:../../mcp/app
