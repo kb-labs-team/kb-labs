@@ -216,6 +216,17 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
     http_statuses = re.findall(r"(?m)^HTTP_STATUS:(\d{3})$", text)
     if http_statuses:
         summary["httpStatus"] = http_statuses[-1]
+    for line in text.splitlines():
+        payload_line = line.partition(" | ")[2] if " | " in line else line
+        try:
+            value = json.loads(payload_line)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(value, dict) or value.get("source") not in {"platform-health", "platform-readiness"}:
+            continue
+        http_status = value.get("httpStatus")
+        if isinstance(http_status, str) and re.fullmatch(r"\d{3}", http_status):
+            summary.setdefault("probes", {})[value["source"]] = {"httpStatus": http_status}
     startup_markers = (
         ("==> [1/3] Installing KB Labs", "installing"),
         ("==> [2/3] Bootstrapping project", "bootstrapping"),
@@ -312,7 +323,6 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
             if projected:
                 readiness["components"] = projected
         summary["readiness"] = readiness
-        break
     return summary
 
 

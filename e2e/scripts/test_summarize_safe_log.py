@@ -83,6 +83,38 @@ class SafeReadinessProjectionTests(unittest.TestCase):
         result = safe_log_summary(b"HTTP_STATUS:503\n", "platform-readiness")
         self.assertEqual(result["httpStatus"], "503")
 
+    def test_projects_two_level_platform_probe_summaries(self) -> None:
+        health_response = {
+            "status": "degraded",
+            "upstreams": {"marketplace-registry": {"status": "down", "url": "secret"}},
+        }
+        readiness_response = {
+            "ready": False,
+            "status": "degraded",
+            "reason": "upstream_unavailable:marketplace-registry",
+            "components": {"upstream:marketplace-registry": {"ready": False, "status": "down"}},
+        }
+        health_inner = safe_log_summary(
+            (json.dumps(health_response) + "\nHTTP_STATUS:503\n").encode(), "platform-health",
+        )
+        readiness_inner = safe_log_summary(
+            (json.dumps(readiness_response) + "\nHTTP_STATUS:503\n").encode(), "platform-readiness",
+        )
+        compose_logs = (
+            f"platform-1 | {json.dumps(health_inner)}\n"
+            f"platform-1 | {json.dumps(readiness_inner)}\n"
+        ).encode()
+
+        result = safe_log_summary(compose_logs, "platform-startup")
+
+        self.assertEqual(result["probes"], {
+            "platform-health": {"httpStatus": "503"},
+            "platform-readiness": {"httpStatus": "503"},
+        })
+        self.assertEqual(result["health"]["upstreams"], {"marketplace-registry": {"status": "down"}})
+        self.assertEqual(result["readiness"]["unavailableUpstreams"], ["marketplace-registry"])
+        self.assertNotIn("secret", json.dumps(result))
+
 
 if __name__ == "__main__":
     unittest.main()
