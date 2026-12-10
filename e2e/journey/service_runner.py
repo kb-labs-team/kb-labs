@@ -849,6 +849,8 @@ def _checks(mode: str, graph: FlowGraph | None = None):
                 return None
             return payload if isinstance(payload, dict) else None
 
+        run_id = ""
+        run_cancelled = False
         try:
             started = run_cli([
                 "workflow", "run", "--workflow-id=journey-runtime-active-work", "--json",
@@ -862,6 +864,7 @@ def _checks(mode: str, graph: FlowGraph | None = None):
                 return f"workflow run returned an invalid success envelope: {error}"
             run_id = run_data.get("runId") if isinstance(run_data, dict) else None
             if not isinstance(run_id, str) or not run_id:
+                run_id = ""
                 return "workflow run returned no active run ID"
 
             deadline = time.monotonic() + 30
@@ -910,16 +913,24 @@ def _checks(mode: str, graph: FlowGraph | None = None):
                 return "host active-work response preceded a ready replacement runtime child"
 
             release_marker.touch(exist_ok=True)
+            cancelled = run_cli(["workflow", "runs", "cancel", run_id], timeout=30)
+            cancellation_output = (cancelled.stdout or "") + (cancelled.stderr or "")
+            if (cancelled.returncode != 0 or run_id not in cancellation_output
+                    or "cancellation" not in cancellation_output.lower()):
+                return f"workflow cancellation was not confirmed after runtime recovery: {cancellation_output[-500:]}"
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 view = workflow_view(run_id)
-                if isinstance(view, dict) and view.get("status") == "success":
+                if isinstance(view, dict) and view.get("status") == "cancelled":
+                    run_cancelled = True
                     return None
                 time.sleep(0.5)
-            return "project runtime did not finish the held workflow after its release marker was published"
+            return "project runtime did not persist the cancellation state after runtime recovery"
         finally:
             release_marker.touch(exist_ok=True)
             workflow_path.unlink(missing_ok=True)
+            if run_id and not run_cancelled:
+                run_cli(["workflow", "runs", "cancel", run_id], timeout=30)
 
     yield service_check(
         "project runtime active work across restart",
