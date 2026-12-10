@@ -5,6 +5,32 @@ from e2e.scripts.summarize_safe_log import safe_log_summary
 
 
 class SafeReadinessProjectionTests(unittest.TestCase):
+    def test_projects_allowlisted_gateway_error_kind_without_message(self) -> None:
+        event = {
+            "msg": "HTTP route failed",
+            "statusCode": 503,
+            "errorCode": "KB_RUNTIME_UNEXPECTED",
+            "err": {
+                "type": "FastifyError",
+                "code": "FST_ERR_RESPONSE_SERIALIZATION",
+                "message": "response schema validation failed: secret-value",
+                "stack": "private stack",
+            },
+        }
+
+        result = safe_log_summary(f"platform-1 | {json.dumps(event)}\n".encode(), "platform-startup")
+
+        self.assertEqual(result["routeFailures"], [{
+            "httpStatus": 503,
+            "errorCode": "KB_RUNTIME_UNEXPECTED",
+            "errorType": "FastifyError",
+            "runtimeCode": "FST_ERR_RESPONSE_SERIALIZATION",
+            "messageKind": "response-serialization",
+            "count": 1,
+        }])
+        self.assertNotIn("secret-value", json.dumps(result))
+        self.assertNotIn("private stack", json.dumps(result))
+
     def test_projects_last_known_platform_startup_stage(self) -> None:
         sample = (
             "platform-1 | ==> [1/3] Installing KB Labs...\n"

@@ -36,6 +36,13 @@ UPSTREAMS = {
     "gateway", "rest", "workflow", "marketplace", "marketplace-registry", "marketplace-state",
     "state", "state-daemon", "mcp", "mcp-daemon", "studio", "registry",
 }
+ERROR_TYPES = {"AbortError", "Error", "FastifyError", "RangeError", "ReferenceError", "SyntaxError", "TimeoutError", "TypeError"}
+RUNTIME_ERROR_CODES = {
+    "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "ERR_HTTP_HEADERS_SENT",
+    "ERR_INVALID_ARG_TYPE", "ERR_STREAM_WRITE_AFTER_END", "FST_ERR_REP_ALREADY_SENT",
+    "FST_ERR_REP_INVALID_PAYLOAD_TYPE", "FST_ERR_RESPONSE_SERIALIZATION",
+}
+HTTP_STATUSES = {400, 401, 403, 404, 409, 413, 429, 500, 502, 503, 504}
 AUTH_ISSUES = {"no_active_admin"}
 SIGNATURES = {
     "ECONNRESET": re.compile(r"\bECONNRESET\b", re.IGNORECASE),
@@ -84,6 +91,41 @@ def read_tail(path: str | None) -> bytes:
 
 def valid_code(value: Any) -> bool:
     return isinstance(value, str) and value in CATALOG_CODES
+
+
+def safe_route_failure(line: str) -> dict[str, Any] | None:
+    payload_line = line.partition(" | ")[2] if " | " in line else line
+    try:
+        value = json.loads(payload_line)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(value, dict) or value.get("msg") != "HTTP route failed":
+        return None
+    status = value.get("statusCode")
+    code = value.get("errorCode")
+    if not isinstance(status, int) or status not in HTTP_STATUSES or not valid_code(code):
+        return None
+    error: dict[str, Any] = {"httpStatus": status, "errorCode": code}
+    err = value.get("err")
+    if isinstance(err, dict):
+        error_type = err.get("type", err.get("name"))
+        if isinstance(error_type, str) and error_type in ERROR_TYPES:
+            error["errorType"] = error_type
+        runtime_code = err.get("code")
+        if isinstance(runtime_code, str) and runtime_code in RUNTIME_ERROR_CODES:
+            error["runtimeCode"] = runtime_code
+        message = err.get("message")
+        if isinstance(message, str):
+            lowered = message.lower()
+            if "response" in lowered and ("schema" in lowered or "serializ" in lowered):
+                error["messageKind"] = "response-serialization"
+            elif any(marker in lowered for marker in ("econnrefused", "econnreset", "etimedout", "ehostunreach", "socket hang up")):
+                error["messageKind"] = "transport"
+            elif "timeout" in lowered or "timed out" in lowered:
+                error["messageKind"] = "timeout"
+            elif any(marker in lowered for marker in ("cannot read", "cannot destructure", "undefined is not", "null is not")):
+                error["messageKind"] = "undefined-value"
+    return error
 
 
 def safe_check_id(value: Any) -> bool:
@@ -205,6 +247,13 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
     for match in CODE_PATTERN.findall(text):
         if match in CATALOG_CODES:
             codes[match] = codes.get(match, 0) + 1
+    route_failures: dict[str, dict[str, Any]] = {}
+    for line in text.splitlines():
+        failure = safe_route_failure(line)
+        if failure is None:
+            continue
+        key = json.dumps(failure, sort_keys=True)
+        route_failures[key] = {**failure, "count": route_failures.get(key, {}).get("count", 0) + 1}
     summary: dict[str, Any] = {
         "source": source,
         "present": True,
@@ -216,6 +265,8 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
     http_statuses = re.findall(r"(?m)^HTTP_STATUS:(\d{3})$", text)
     if http_statuses:
         summary["httpStatus"] = http_statuses[-1]
+    if route_failures:
+        summary["routeFailures"] = sorted(route_failures.values(), key=lambda item: json.dumps(item, sort_keys=True))
     for line in text.splitlines():
         payload_line = line.partition(" | ")[2] if " | " in line else line
         try:
