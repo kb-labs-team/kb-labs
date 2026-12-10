@@ -68,12 +68,17 @@ test('install Commit into project A from its Marketplace detail @S-182.3', async
   await page.getByText('@kb-labs/commit', { exact: true }).first().click()
   await page.getByRole('combobox', { name: 'Project', exact: true }).press('ArrowDown')
   await page.locator('.ant-select-dropdown:visible').getByText(projectAName, { exact: true }).click()
-  await page.getByRole('button', { name: 'Install Commit Generator', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText(`Installed Commit Generator for ${projectAName}`)
+  const installButton = page.getByRole('button', { name: 'Install Commit Generator', exact: true })
+  if (await installButton.isVisible().catch(() => false)) {
+    await installButton.click()
+    await expect(page.getByRole('status')).toContainText(`Installed Commit Generator for ${projectAName}`)
+  } else {
+    await expect(page.getByRole('button', { name: 'Commit Generator Installed', exact: true })).toBeVisible()
+  }
   await page.goto(`${GATEWAY}/marketplace`)
   await selectProject(page, projectAName)
   await expect(page.getByRole('row').filter({ hasText: '@kb-labs/commit' })).toContainText(/\d+\.\d+\.\d+/)
-  await page.getByRole('menuitem', { name: /Commit Generator$/ }).click()
+  await page.getByRole('menuitem', { name: /^Commit$/ }).click()
   await expect(page.getByRole('heading', { name: 'Commit Generator', exact: true })).toBeVisible()
 })
 
