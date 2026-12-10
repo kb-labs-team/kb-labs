@@ -288,7 +288,8 @@ jobs:
         if: inputs.suite == 'marketplace-registry' || inputs.suite == 'marketplace'
         run: |
           mkdir -p /tmp/e2e-logs
-          probe_output="$(docker compose run --rm --no-deps --entrypoint node platform -e '
+          probe_output="$(docker compose exec -T platform node -e '
+            const dns = require("node:dns/promises");
             const base = process.env.KB_E2E_REGISTRY_UPSTREAM;
             const secret = process.env.GATEWAY_INTERNAL_SECRET;
             const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -306,27 +307,36 @@ jobs:
                 return safeError(error);
               }
             };
+            const resolveService = async () => {
+              try {
+                await dns.lookup(new URL(base).hostname);
+                return { resolves: true };
+              } catch (error) {
+                return { resolves: false, ...safeError(error) };
+              }
+            };
             (async () => {
               let result;
               if (!base || !secret) {
                 result = { upstreamConfigured: Boolean(base), secretPresent: Boolean(secret) };
               }
-              let lastRequests;
+              let lastProbe;
               for (let attempt = 0; attempt < 30; attempt++) {
                 if (result) break;
-                const [anonymous, authenticated] = await Promise.all([
+                const [dnsResult, anonymous, authenticated] = await Promise.all([
+                  resolveService(),
                   probe(undefined),
                   probe({ "x-internal-secret": secret }),
                 ]);
-                lastRequests = { anonymous, authenticated };
-                if (typeof anonymous.status === "number" && typeof authenticated.status === "number") {
-                  result = { anonymousStatus: anonymous.status, authenticatedStatus: authenticated.status };
+                lastProbe = { dns: dnsResult, anonymous, authenticated };
+                if (dnsResult.resolves && typeof anonymous.status === "number" && typeof authenticated.status === "number") {
+                  result = lastProbe;
                   break;
                 }
                 await delay(500);
               }
               if (!result) {
-                result = lastRequests;
+                result = lastProbe;
               }
               console.log(JSON.stringify({ probe: "marketplaceRegistry", upstreamConfigured: Boolean(base), secretPresent: Boolean(secret), ...result }));
             })().catch(() => {
