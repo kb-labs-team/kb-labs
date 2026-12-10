@@ -5,6 +5,18 @@ from e2e.scripts.summarize_safe_log import safe_log_summary
 
 
 class SafeReadinessProjectionTests(unittest.TestCase):
+    def test_projects_last_known_platform_startup_stage(self) -> None:
+        sample = (
+            "platform-1 | ==> [1/3] Installing KB Labs...\n"
+            "platform-1 | ==> [2/3] Bootstrapping project...\n"
+            "platform-1 | private value should never be projected\n"
+        ).encode()
+
+        result = safe_log_summary(sample, "platform-startup")
+
+        self.assertEqual(result["startupStage"], "bootstrapping")
+        self.assertNotIn("private value", json.dumps(result))
+
     def test_projects_only_allowlisted_readiness_fields(self) -> None:
         response = {
             "ready": False,

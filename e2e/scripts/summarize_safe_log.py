@@ -213,6 +213,21 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
         "signatures": {name: len(pattern.findall(text)) for name, pattern in SIGNATURES.items()},
         "catalogCodes": codes,
     }
+    startup_markers = (
+        ("==> [1/3] Installing KB Labs", "installing"),
+        ("==> [2/3] Bootstrapping project", "bootstrapping"),
+        ("==> [3/3] Registering the project", "registering_project"),
+        ("Waiting for gateway process to start", "waiting_for_gateway"),
+        ("Gateway process up", "waiting_for_ready"),
+        ("Waiting for the host to be ready", "waiting_for_ready"),
+        ("Platform /ready did not pass", "ready_timeout"),
+        ("Platform ready with registered project", "ready"),
+    )
+    for line in reversed(text.splitlines()):
+        stage = next((name for marker, name in startup_markers if marker in line), None)
+        if stage is not None:
+            summary["startupStage"] = stage
+            break
     # The platform entrypoint prints the Gateway /ready response on startup
     # timeout. Project only its stable readiness fields and allowlisted
     # upstream identifiers so CI can distinguish an unavailable dependency
