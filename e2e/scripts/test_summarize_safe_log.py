@@ -79,6 +79,10 @@ class SafeReadinessProjectionTests(unittest.TestCase):
         })
         self.assertNotIn("url", json.dumps(result))
 
+    def test_projects_http_status_marker_without_response_body(self) -> None:
+        result = safe_log_summary(b"HTTP_STATUS:503\n", "platform-readiness")
+        self.assertEqual(result["httpStatus"], "503")
+
 
 if __name__ == "__main__":
     unittest.main()

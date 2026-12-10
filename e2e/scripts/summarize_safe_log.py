@@ -213,6 +213,9 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
         "signatures": {name: len(pattern.findall(text)) for name, pattern in SIGNATURES.items()},
         "catalogCodes": codes,
     }
+    http_statuses = re.findall(r"(?m)^HTTP_STATUS:(\d{3})$", text)
+    if http_statuses:
+        summary["httpStatus"] = http_statuses[-1]
     startup_markers = (
         ("==> [1/3] Installing KB Labs", "installing"),
         ("==> [2/3] Bootstrapping project", "bootstrapping"),
