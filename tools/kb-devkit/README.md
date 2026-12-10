@@ -198,7 +198,9 @@ kb-devkit sync            # apply
 
 The `agent-guidance` source generates Claude Code entry points at the workspace
 root. Its manifest selects canonical skills under `.agents/skills/` and
-directories whose local `AGENTS.md` should also be imported. In `devkit.yaml`,
+directories whose local `AGENTS.md` should also be imported. It can also
+generate distributable Claude skill copies from the same sources. Codex and
+Gemini CLI discover canonical `.agents/skills/` directly. In `devkit.yaml`,
 set the source's `path` to the workspace-relative manifest and its target's
 `to` to `.`.
 
@@ -212,6 +214,9 @@ The check exits with status 1 when generated files are missing, changed, or
 retired. Applying the sync updates owned generated files and removes retired
 generated skill wrappers. Remove a generated scoped `CLAUDE.md` in the same
 change that removes its directory from the manifest.
+The synchronizer refuses to overwrite an unmanaged file unless its exact
+SHA-256 is listed in the manifest's `adopt` map. Inspect the old contents
+before adoption, then remove the temporary entry after generation.
 
 ### `watch` — file watcher
 

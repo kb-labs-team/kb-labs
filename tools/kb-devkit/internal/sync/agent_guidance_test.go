@@ -1,6 +1,8 @@
 package sync
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +12,7 @@ import (
 )
 
 const guidanceConfig = `{"claude":{"sample":{"paths":["docs/**"]}},"claudeInstructionDirs":["infra/devkit"]}`
-const canonicalSkill = "---\nname: sample\ndescription: Sample skill.\n---\n\n# Sample\n"
+const canonicalSkill = "---\nname: sample\ndescription: Sample skill.\nargument-hint: query\nuser-invocable: false\ndisable-model-invocation: true\nallowed-tools: [Read, Grep]\n---\n\n# Sample\n"
 
 func setupGuidanceRoot(t *testing.T, cfg string) string {
 	t.Helper()
@@ -52,7 +54,7 @@ func TestApplyAgentGuidanceGeneratesAdaptersAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"name: sample", "description: Sample skill.", "paths:", "docs/**", "../../../.agents/skills/sample/SKILL.md"} {
+	for _, want := range []string{"name: sample", "description: Sample skill.", "argument-hint: query", "user-invocable: false", "disable-model-invocation: true", "allowed-tools:", "- Read", "- Grep", "paths:", "docs/**", "../../../.agents/skills/sample/SKILL.md", "$ARGUMENTS"} {
 		if !strings.Contains(string(wrapper), want) {
 			t.Errorf("skill wrapper missing %q:\n%s", want, wrapper)
 		}
@@ -127,6 +129,40 @@ func TestApplyAgentGuidanceRejectsSymlinkedOutputPath(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
 		t.Fatalf("outside dir changed: entries=%v err=%v", entries, err)
+	}
+}
+
+// case: S-334.4
+func TestApplyAgentGuidanceCopiesCanonicalDevkitAssetWithHashAdoption(t *testing.T) {
+	root := setupGuidanceRoot(t, `{"claude":{}}`)
+	destRel := "infra/devkit/assets/claude/skills/sample/SKILL.md"
+	destination := filepath.Join(root, filepath.FromSlash(destRel))
+	old := []byte("---\nname: sample\ndescription: Old text\n---\n\n# Old\n")
+	writeSyncFile(t, destination, string(old))
+	digest := fmt.Sprintf("%x", sha256.Sum256(old))
+	writeSyncFile(t, filepath.Join(root, ".agents", "skill-sync.json"), fmt.Sprintf(`{"claude":{},"claudeAssetSkills":["sample"],"adopt":{"%s":"%s"}}`, destRel, digest))
+	s := &Syncer{root: root}
+	if _, err := s.applyAgentGuidance(guidanceSource(), guidanceTarget(), Options{}); err != nil {
+		t.Fatalf("apply with exact adoption hash: %v", err)
+	}
+	content, err := os.ReadFile(destination)
+	if err != nil || !isAgentGuidanceOwned(content) || !strings.Contains(string(content), "description: Sample skill.") {
+		t.Fatalf("asset was not synchronized and marked: %q, %v", content, err)
+	}
+}
+
+// case: S-334.4
+func TestApplyAgentGuidanceRejectsChangedAdoptionTarget(t *testing.T) {
+	root := setupGuidanceRoot(t, `{"claude":{}}`)
+	destRel := "infra/devkit/assets/claude/skills/sample/SKILL.md"
+	destination := filepath.Join(root, filepath.FromSlash(destRel))
+	old := []byte("managed elsewhere")
+	writeSyncFile(t, destination, string(old))
+	digest := fmt.Sprintf("%x", sha256.Sum256(old))
+	writeSyncFile(t, filepath.Join(root, ".agents", "skill-sync.json"), fmt.Sprintf(`{"claude":{},"claudeAssetSkills":["sample"],"adopt":{"%s":"%s"}}`, destRel, digest))
+	writeSyncFile(t, destination, string(append(old, []byte(" changed")...)))
+	if _, err := (&Syncer{root: root}).applyAgentGuidance(guidanceSource(), guidanceTarget(), Options{}); err == nil || !strings.Contains(err.Error(), "unowned") {
+		t.Fatalf("apply error = %v, want changed adoption target refusal", err)
 	}
 }
 

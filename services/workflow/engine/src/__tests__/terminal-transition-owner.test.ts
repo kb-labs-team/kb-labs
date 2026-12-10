@@ -6,6 +6,7 @@ import { InMemoryCache, InMemoryEventBus } from '@kb-labs/core-platform/inmemory
 import { mockLogger, mockStorage } from '@kb-labs/shared-testing';
 import { EnvSecretProvider } from '../secrets.js';
 import { WorkflowEngine } from '../engine.js';
+import { workflowRunRecordPath } from '../project-run-storage.js';
 
 describe('single owner for run terminal transitions', () => {
   it('persists every terminal status through the terminal transition owner', async () => {
@@ -48,7 +49,9 @@ describe('single owner for run terminal transitions', () => {
       const observedTransitions: Array<{ runId: string; status: string }> = [];
       const lastStatusByRun = new Map<string, WorkflowRun['status']>();
       for (const [path, payload] of writes) {
-        if (!path.startsWith('workflows/')) { continue; }
+        if (path !== workflowRunRecordPath('prj_0000000000000001', run.id)) {
+          continue;
+        }
         const parsed = RunSchema.safeParse(JSON.parse(payload.toString('utf8')));
         if (!parsed.success) { continue; }
         const previousStatus = lastStatusByRun.get(parsed.data.id);

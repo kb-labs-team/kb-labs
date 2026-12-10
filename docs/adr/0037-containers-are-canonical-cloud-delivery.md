@@ -6,6 +6,8 @@
 **Last Reviewed:** 2026-07-31
 **Tags:** deployment, delivery, architecture, distribution, marketplace
 
+> **Status inconsistency:** this ADR is marked proposed, while ADR-0014 is marked superseded by it. The decision status needs reconciliation; neither marker alone establishes acceptance or implementation.
+
 > **Supersedes:** [ADR-0014 — Declarative Delivery and Fleet Distribution](./0014-declarative-delivery-and-fleet-distribution.md)
 > **References:** [ADR-0001 — Config Overlays](../../core/config/docs/adr/0001-config-overlays.md), [ADR-0012 — Platform / Project Scope](./0012-platform-project-scope.md), [ADR-0013 — Installer Config Placement](./0013-installer-config-placement.md)
 

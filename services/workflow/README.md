@@ -73,12 +73,20 @@ kb workflow runs rerun <runId>         # resubmit with same inputs
 ```
 
 The daemon stores each run through the project's storage adapter at
-`workflows/<runId>.json`. The record includes run status, trigger and metadata,
-jobs, steps, artifact references, and step outputs. The filesystem adapter is
+`workflow/projects/project-<registered-project-id-as-utf8-hex>/runs/<runId>.json`.
+The record includes run status, trigger and metadata, jobs, steps, artifact
+references, and step outputs. The filesystem adapter is
 the default in the built-in adapter pack. The cache coordinates live work but
 does not provide workflow history. Completed shell stdout/stderr are retained
 in step outputs so `kb workflow runs logs <runId>` can still show them after a
 host restart.
+
+Legacy `workflows/<runId>.json` records are imported only when the daemon can
+prove the built-in filesystem adapter uses the default project-private state
+path. The importer validates each run and copies it without deleting or
+rewriting its source. Explicit custom storage, symlinks, invalid records, and
+conflicting scoped records are left untouched. This migration covers run
+history storage only; it does not isolate platform log or live event backends.
 
 ### Running workflows
 
