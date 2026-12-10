@@ -1172,6 +1172,7 @@ def _legacy_history_import_case(journey: Journey, *, env: dict[str, str], projec
                 "name": "legacy-history-journey",
                 "version": "1.0.0",
                 "status": "success",
+                "metadata": {"workflowId": "legacy-history-journey"},
                 "eventSequence": 0,
                 "createdAt": "2026-01-01T00:00:00.000Z",
                 "queuedAt": "2026-01-01T00:00:00.000Z",

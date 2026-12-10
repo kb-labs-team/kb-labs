@@ -283,6 +283,8 @@ class WorkflowJourneyTests(unittest.TestCase):
                 elif args == ["workflow", "runs", "list", "--limit=100", "--json"]:
                     legacy_dir = state_dir / "storage" / "workflows"
                     record = next(legacy_dir.glob("journey-legacy-*.json"))
+                    stored = json.loads(record.read_text(encoding="utf-8"))
+                    self.assertEqual(stored.get("metadata", {}).get("workflowId"), "legacy-history-journey")
                     data = [{"id": record.stem, "name": "legacy-history-journey", "status": "success"}]
                 else:
                     self.fail(f"unexpected CLI invocation for S-198.9: {args!r}")
