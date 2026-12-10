@@ -6261,6 +6261,9 @@ importers:
 
   studio/hooks:
     dependencies:
+      '@kb-labs/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../core/plugin-contracts
       '@kb-labs/studio-event-bus':
         specifier: workspace:*
         version: link:../event-bus
