@@ -36,7 +36,7 @@ UPSTREAMS = {
     "gateway", "rest", "workflow", "marketplace", "marketplaceRegistry", "marketplace-registry", "marketplace-state",
     "state", "state-daemon", "mcp", "mcp-daemon", "studio", "registry",
 }
-ERROR_TYPES = {"AbortError", "Error", "FastifyError", "RangeError", "ReferenceError", "SyntaxError", "TimeoutError", "TypeError"}
+ERROR_TYPES = {"AbortError", "AggregateError", "Error", "FastifyError", "RangeError", "ReferenceError", "SyntaxError", "TimeoutError", "TypeError"}
 RUNTIME_ERROR_CODES = {
     "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "ERR_HTTP_HEADERS_SENT",
     "ERR_INVALID_ARG_TYPE", "ERR_STREAM_WRITE_AFTER_END", "FST_ERR_REP_ALREADY_SENT",
@@ -214,6 +214,40 @@ def safe_service_startup_failure(line: str) -> dict[str, Any] | None:
                 break
     if isinstance(candidate, dict):
         value = candidate
+
+    if value is not None and value.get("event") == "marketplace_registry.bootstrap_failure":
+        failure: dict[str, Any] = {}
+        error_type = value.get("errorType")
+        if isinstance(error_type, str) and error_type in ERROR_TYPES:
+            failure["errorType"] = error_type
+        cause_code = value.get("causeCode")
+        if isinstance(cause_code, str) and cause_code in RUNTIME_ERROR_CODES:
+            failure["runtimeCode"] = cause_code
+        category = value.get("category")
+        if isinstance(category, str) and category in {
+            "listen-failure", "missing-required-secret", "module-resolution", "startup-error",
+            "transport", "undefined-value",
+        }:
+            failure["messageKind"] = category
+        stack_frames = value.get("stackFrames")
+        if isinstance(stack_frames, list):
+            projected_frames = []
+            for frame in stack_frames[:5]:
+                if not isinstance(frame, dict):
+                    continue
+                filename = frame.get("file")
+                line_number = frame.get("line")
+                column_number = frame.get("column")
+                if (
+                    isinstance(filename, str)
+                    and filename in {"bootstrap.js", "daemon.js", "index.js", "main.js", "platform-launch.js", "registry-service.js", "server.js"}
+                    and isinstance(line_number, int) and 0 < line_number <= 1_000_000
+                    and isinstance(column_number, int) and 0 < column_number <= 1_000_000
+                ):
+                    projected_frames.append({"file": filename, "line": line_number, "column": column_number})
+            if projected_frames:
+                failure["stackFrames"] = projected_frames
+        return failure or None
 
     error = value.get("err", value.get("error")) if value is not None else None
     if not isinstance(error, dict):

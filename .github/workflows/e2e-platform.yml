@@ -56,7 +56,7 @@ jobs:
           fi
 
   prepare:
-    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs['registry-diagnostic-run-id'] == '' }}
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs['registry-diagnostic-source-sha'] == '' }}
     uses: ./.github/workflows/reusable-e2e-platform-build.yml
     needs: [validate-source-sha]
     with:
@@ -70,7 +70,7 @@ jobs:
 
   e2e:
     needs: prepare
-    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs['registry-diagnostic-run-id'] == '' }}
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs['registry-diagnostic-source-sha'] == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -91,7 +91,7 @@ jobs:
 
   e2e-mcp:
     needs: prepare
-    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs['registry-diagnostic-run-id'] == '' }}
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs['registry-diagnostic-source-sha'] == '' }}
     uses: ./.github/workflows/reusable-e2e-docker.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref }}
@@ -110,7 +110,7 @@ jobs:
   # label, which calls this workflow.
   e2e-auth:
     needs: prepare
-    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs['registry-diagnostic-run-id'] == '' }}
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs['registry-diagnostic-source-sha'] == '' }}
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref }}
@@ -131,7 +131,7 @@ jobs:
 
   e2e-oauth:
     needs: prepare
-    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs['registry-diagnostic-run-id'] == '' }}
+    if: ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') && inputs['registry-diagnostic-source-sha'] == '' }}
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref }}
@@ -153,7 +153,7 @@ jobs:
 
   registry-startup-diagnostic:
     name: E2E / marketplace-registry / startup diagnostic
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs['registry-diagnostic-run-id'] != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs['registry-diagnostic-source-sha'] != '' }}
     uses: ./.github/workflows/reusable-e2e-docker.yml
     with:
       checkout-ref: ${{ inputs['registry-diagnostic-source-sha'] }}
@@ -162,7 +162,7 @@ jobs:
       health-url: http://localhost:4000/ready
       health-steps: 30
       compose-project: kb-e2e-registry-diagnostic-${{ github.run_id }}
-      prebuilt-artifact: pr-affected-e2e-${{ inputs['registry-diagnostic-run-id'] }}
+      prebuilt-artifact: ${{ inputs['registry-diagnostic-run-id'] != '' && format('pr-affected-e2e-{0}', inputs['registry-diagnostic-run-id']) || '' }}
       prebuilt-artifact-run-id: ${{ inputs['registry-diagnostic-run-id'] }}
       safe-log-tool-ref: ${{ inputs['registry-diagnostic-log-tool-ref'] }}
       cache-mode: off
@@ -173,7 +173,7 @@ jobs:
   aggregate:
     name: Platform E2E
     needs: [e2e, e2e-mcp, e2e-auth, e2e-oauth]
-    if: ${{ always() && inputs['registry-diagnostic-run-id'] == '' }}
+    if: ${{ always() && inputs['registry-diagnostic-source-sha'] == '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

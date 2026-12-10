@@ -82,6 +82,33 @@ class SafeReadinessProjectionTests(unittest.TestCase):
         self.assertNotIn("private", json.dumps(result))
         self.assertNotIn("host", json.dumps(result))
 
+    def test_projects_safe_registry_bootstrap_fingerprint(self) -> None:
+        event = {
+            "event": "marketplace_registry.bootstrap_failure",
+            "errorType": "TypeError",
+            "causeCode": "ENOTFOUND",
+            "category": "transport",
+            "stackFrames": [
+                {"file": "bootstrap.js", "line": 41, "column": 9},
+                {"file": "private.js", "line": 2, "column": 1},
+            ],
+            "message": "secret payload",
+        }
+
+        result = safe_log_summary(
+            f"marketplace-registry-1 | {json.dumps(event)}\\n".encode(), "registry-fixture",
+        )
+
+        self.assertEqual(result["startupFailures"], [{
+            "errorType": "TypeError",
+            "runtimeCode": "ENOTFOUND",
+            "messageKind": "transport",
+            "stackFrames": [{"file": "bootstrap.js", "line": 41, "column": 9}],
+            "count": 1,
+        }])
+        self.assertNotIn("secret payload", json.dumps(result))
+        self.assertNotIn("private.js", json.dumps(result))
+
     def test_projects_allowlisted_gateway_error_kind_without_message(self) -> None:
         event = {
             "msg": "HTTP route failed",
