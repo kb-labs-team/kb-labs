@@ -19,6 +19,7 @@ vi.mock("@kb-labs/marketplace-core", () => ({ MarketplaceService: mocks.Marketpl
 vi.mock("@kb-labs/core-extension-store", () => ({ createExtensionStore: mocks.createExtensionStore }));
 vi.mock("@kb-labs/marketplace-npm", () => ({
   NpmPackageSource: class NpmPackageSource { constructor(public options: unknown) {} },
+  RegistryCatalogClient: class RegistryCatalogClient { constructor(public url: string) {} },
   RegistryPackageSource: class RegistryPackageSource { constructor(public options: unknown) {} },
 }));
 
@@ -60,6 +61,50 @@ describe("Marketplace image default config", () => {
         registryUrl: generatedConfig.marketplace.sources[0]?.url,
         redactSensitiveValues: expect.any(Function),
       }) })],
+    }));
+  });
+
+  // case: S-335.3
+  it("provides the configured Registry catalog alongside the ordered install sources", async () => {
+    tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "kb-marketplace-registry-catalog-"));
+    const configPath = path.join(tempRoot, ".kb", "kb.config.json");
+    execFileSync(process.execPath, [producerPath, configPath], { cwd: workspaceRoot });
+    const generatedConfig = JSON.parse(await fs.readFile(configPath, "utf8")) as {
+      marketplace: { sources: Array<Record<string, unknown>> };
+    };
+    generatedConfig.marketplace.sources = [
+      { kind: "registry", url: "https://registry.example.test", signingPublicKey: "test-public-key" },
+      { kind: "npm", url: "https://npm.example.test" },
+    ];
+    await fs.writeFile(configPath, JSON.stringify(generatedConfig));
+    mocks.createServer.mockResolvedValue({ listen: vi.fn(), close: vi.fn() });
+    mocks.MarketplaceService.mockImplementation(function (options) { return options; });
+    mocks.createExtensionStore.mockReturnValue({});
+
+    const { setup } = await import("../bootstrap.js");
+    const context = {
+      logger: { info: vi.fn(), redactSensitiveValues: (value: string) => value },
+      port: 5070,
+      host: "127.0.0.1",
+      platformRoot: tempRoot,
+      netOffset: 0,
+      platform: {},
+      runtime: {},
+    } as unknown as Parameters<typeof setup>[0];
+    await expect(setup(context)).resolves.toBeTypeOf("function");
+
+    expect(mocks.MarketplaceService).toHaveBeenCalledWith(expect.objectContaining({
+      sources: [
+        expect.objectContaining({ options: expect.objectContaining({
+          registryUrl: "https://registry.example.test",
+          signingPublicKey: "test-public-key",
+        }) }),
+        expect.objectContaining({ options: expect.objectContaining({
+          registryUrl: "https://npm.example.test",
+          redactSensitiveValues: expect.any(Function),
+        }) }),
+      ],
+      registryCatalog: expect.objectContaining({ url: "https://registry.example.test" }),
     }));
   });
 });
