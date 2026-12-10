@@ -8,6 +8,8 @@ import {
 } from '@kb-labs/workflow-constants'
 import type { EngineLogger } from './types'
 import { withLock } from './lock'
+import { requireWorkflowProjectId } from './project-scoped-cache.js'
+import { isSafeWorkflowRunId, workflowProjectRunPrefix, workflowRunRecordPath } from './project-run-storage.js'
 
 /**
  * How long a daemon's liveness claim on this shared state store stays valid
@@ -51,14 +53,19 @@ export class StateStore {
   private readonly cache: ICache
   private readonly storage: IStorage
   private readonly pendingRecords: Map<string, Promise<void>>
+  private readonly projectId: string
+  private readonly projectRunPrefix: string
 
   constructor(
     cache: ICache,
     storage: IStorage,
     private readonly logger: EngineLogger,
+    projectId: string,
   ) {
     this.cache = cache
     this.storage = storage
+    this.projectId = requireWorkflowProjectId(projectId)
+    this.projectRunPrefix = workflowProjectRunPrefix(this.projectId)
     this.pendingRecords = recordQueues.get(storage) ?? new Map()
     recordQueues.set(storage, this.pendingRecords)
   }
@@ -79,7 +86,7 @@ export class StateStore {
   }
 
   async saveRun(run: WorkflowRun): Promise<void> {
-    const path = runRecordPath(run.id)
+    const path = workflowRunRecordPath(this.projectId, run.id)
     this.logger.debug('Persisting workflow run', { runId: run.id, path })
     const data = Buffer.from(JSON.stringify(run), 'utf8')
     await this.accessRecord(path, () => this.storage.write(path, data))
@@ -94,7 +101,7 @@ export class StateStore {
   }
 
   async getRun(runId: string): Promise<WorkflowRun | null> {
-    const path = runRecordPath(runId)
+    const path = workflowRunRecordPath(this.projectId, runId)
     const payload = await this.accessRecord(path, () => this.storage.read(path))
     if (!payload) {
       return null
@@ -116,7 +123,7 @@ export class StateStore {
   }
 
   async deleteRun(runId: string): Promise<void> {
-    const path = runRecordPath(runId)
+    const path = workflowRunRecordPath(this.projectId, runId)
     await this.accessRecord(path, () => this.storage.delete(path))
     try {
       await this.cache.zrem('workflow:runs:index', runId)
@@ -129,10 +136,11 @@ export class StateStore {
   }
 
   async getAllRunIds(): Promise<string[]> {
-    const paths = await this.storage.list('workflows/')
+    const paths = await this.storage.list(this.projectRunPrefix)
     const ids = paths.flatMap((path) => {
-      const match = /^workflows\/([^/]+)\.json$/.exec(path)
-      return match?.[1] ? [match[1]] : []
+      const scopedPath = path.startsWith(this.projectRunPrefix) ? path.slice(this.projectRunPrefix.length) : ''
+      const match = /^([^/]+)\.json$/.exec(scopedPath)
+      return match?.[1] && isSafeWorkflowRunId(match[1]) ? [match[1]] : []
     })
     let indexed: string[] = []
     try {
@@ -147,8 +155,9 @@ export class StateStore {
     }
 
     const records = await Promise.all(paths.flatMap((path) => {
-      const match = /^workflows\/([^/]+)\.json$/.exec(path)
-      if (!match?.[1]) { return [] }
+      const scopedPath = path.startsWith(this.projectRunPrefix) ? path.slice(this.projectRunPrefix.length) : ''
+      const match = /^([^/]+)\.json$/.exec(scopedPath)
+      if (!match?.[1] || !isSafeWorkflowRunId(match[1])) { return [] }
       return [this.accessRecord(path, () => this.storage.read(path)).then((payload) => {
         if (!payload) { return null }
         try {
@@ -439,13 +448,6 @@ export class StateStore {
 
     return resolved
   }
-}
-
-function runRecordPath(runId: string): string {
-  if (!runId || runId.includes('/') || runId.includes('\\') || runId === '.' || runId === '..') {
-    throw new Error(`Invalid workflow run ID: ${runId}`)
-  }
-  return `workflows/${runId}.json`
 }
 
 function clone<T>(value: T): T {

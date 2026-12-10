@@ -6,11 +6,13 @@ import shlex
 import tempfile
 import time
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
 
 from service_steps import Journey
+from installed_fixture import layout_value
 from kb_invocation import kb_command, kb_login_shell
 from steps.auth import assert_cli_session_absent, assert_platform_auth_required
 from invocations import (
@@ -1092,6 +1094,115 @@ def _cron_case(journey: Journey, *, env: dict[str, str], cwd: Path,
     schedule_file.unlink(missing_ok=True)
 
 
+def _legacy_history_import_case(journey: Journey, *, env: dict[str, str], project: Path,
+                                restart_host: Callable[[], None]) -> None:
+    def import_legacy_record() -> None:
+        missing = object()
+
+        def read_platform_value(key: str) -> object:
+            data = _contract_object(
+                _case_json_cli(
+                    "S-198.9",
+                    ["config", "get", "--scope", "platform", key, "--json"],
+                    env=env,
+                    cwd=project,
+                ),
+                f"kb config get --scope platform {key} --json",
+            )
+            if data.get("found") is True:
+                if "value" not in data:
+                    raise AssertionError(f"platform config read omitted the value for {key}")
+                return data["value"]
+            if data.get("found") is False:
+                return missing
+            raise AssertionError(f"platform config read did not report whether {key} was set")
+
+        original_binding = read_platform_value("platform.adapters.storage")
+        original_options = read_platform_value("platform.adapterOptions.storage")
+
+        def restore_platform_config() -> None:
+            try:
+                for key, value in (
+                    ("platform.adapters.storage", original_binding),
+                    ("platform.adapterOptions.storage", original_options),
+                ):
+                    if value is missing:
+                        continue
+                    _case_json_cli(
+                        "S-198.9",
+                        ["config", "set", "--scope", "platform", key,
+                         json.dumps(value, separators=(",", ":")), "--json"],
+                        env=env,
+                        cwd=project,
+                    )
+            finally:
+                restart_host()
+
+        try:
+            _case_json_cli("S-198.9", ["adapter", "unbind", "storage", "--json"], env=env, cwd=project)
+            project_data = _case_json_cli("S-198.9", ["project", "show", "--json"], env=env, cwd=project)
+            project_info = _contract_object(project_data, "kb project show --json").get("project")
+            project_id = _contract_string(project_info, "id", "kb project show --json")
+            state_dir = Path(_contract_string(project_info, "stateDir", "kb project show --json"))
+            storage_root = state_dir / "storage"
+            adapter_data = _contract_object(
+                _case_json_cli("S-198.9", ["adapter", "list", "--json"], env=env, cwd=project),
+                "kb adapter list --json",
+            )
+            adapter_rows = adapter_data.get("adapters")
+            storage_adapter = next(
+                (row for row in adapter_rows if isinstance(row, dict) and row.get("slot") == "storage"),
+                None,
+            ) if isinstance(adapter_rows, list) else None
+            if (
+                not isinstance(storage_adapter, dict)
+                or storage_adapter.get("mode") != "real"
+                or storage_adapter.get("implementation") != "@kb-labs/adapters-fs"
+                or storage_adapter.get("baseDir") != str(storage_root)
+            ):
+                raise AssertionError("S-198.9 did not resolve filesystem storage to the project-private default path")
+            run_id = f"journey-legacy-{uuid.uuid4().hex}"
+            source = storage_root / "workflows" / f"{run_id}.json"
+            project_key = project_id.encode("utf-8").hex()
+            scoped = storage_root / "workflow" / "projects" / f"project-{project_key}" / "runs" / f"{run_id}.json"
+            decision = storage_root / "workflow" / "projects" / f"project-{project_key}" / "migrations" / "legacy-history-v1" / f"{run_id}.json"
+            raw = json.dumps({
+                "id": run_id,
+                "tenantId": "default",
+                "name": "legacy-history-journey",
+                "version": "1.0.0",
+                "status": "success",
+                "metadata": {"workflowId": "legacy-history-journey"},
+                "eventSequence": 0,
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "queuedAt": "2026-01-01T00:00:00.000Z",
+                "trigger": {"type": "manual"},
+                "jobs": [],
+            }, separators=(",", ":")).encode("utf-8")
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(raw)
+            try:
+                restart_host()
+                runs = _workflow_run_list_data(_case_json_cli(
+                    "S-198.9", ["workflow", "runs", "list", "--limit=100", "--json"], env=env, cwd=project,
+                ))
+                if not any(run.get("id") == run_id for run in runs):
+                    raise AssertionError(f"project history did not include safely imported legacy run {run_id}")
+                if not scoped.is_file() or scoped.read_bytes() != raw:
+                    raise AssertionError("legacy record was not copied byte-for-byte into project-scoped history")
+                if not source.is_file() or source.read_bytes() != raw:
+                    raise AssertionError("legacy source record was modified or removed during import")
+            finally:
+                source.unlink(missing_ok=True)
+                scoped.unlink(missing_ok=True)
+                decision.unlink(missing_ok=True)
+        finally:
+            restore_platform_config()
+
+    journey.step("import owner-proven legacy workflow history", "workflow", import_legacy_record,
+                 cases=["S-198.9"], requires=("step:discover installed project workflow definitions",))
+
+
 def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path,
                          restart_host: Callable[[], None],
                          clock: Callable[[], float] = time.monotonic,
@@ -1124,6 +1235,8 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
                              discover_fixtures, cases=["S-006.3"])
     if discovery.status != "PASS":
         return
+
+    _legacy_history_import_case(journey, env=env, project=project, restart_host=restart_host)
 
     def inspect_health() -> None:
         with invocation_context(step_id="S-007.5"):
