@@ -3,14 +3,14 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createWarmBuildIdentity, verifyWarmBuildFiles } from './warm-build-artifact.mjs';
+import { createWarmBuildIdentity, WarmBuildImageVersionMismatch, verifyWarmBuildFiles } from './warm-build-artifact.mjs';
 
 export function verifyAdvisoryWarmProducer(manifest, expected, producerSha, { distPath = process.env.WARM_BUILD_DIST, casPath = process.env.WARM_BUILD_CAS } = {}) {
+  if (!producerSha || manifest?.producerSha !== producerSha) throw new Error('warm build producer SHA differs from advisory checkout');
   verifyWarmBuildFiles(manifest, expected, {
     distPath,
     casPath,
   });
-  if (!producerSha || manifest.producerSha !== producerSha) throw new Error('warm build producer SHA differs from advisory checkout');
   return true;
 }
 
@@ -94,5 +94,17 @@ function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  try { main(); } catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 1; }
+  try {
+    main();
+  } catch (error) {
+    if (error instanceof WarmBuildImageVersionMismatch) {
+      const message = `${error.message}; warm artifact was not imported and the consumer must perform a clean affected build`;
+      if (process.env.GITHUB_OUTPUT) writeFileSync(process.env.GITHUB_OUTPUT, 'image_version_mismatch=true\n', { flag: 'a' });
+      if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${message}\n`, { flag: 'a' });
+      process.stdout.write(`${message}\n`);
+    } else {
+      process.stderr.write(`${error.message}\n`);
+      process.exitCode = 1;
+    }
+  }
 }

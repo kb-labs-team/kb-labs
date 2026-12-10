@@ -160,6 +160,12 @@ async function readLockOrThrow(
   }));
 }
 
+function pluginNotInstalled(id: string, scope: MarketplaceScope): ErrorEnvelopeError {
+  return new ErrorEnvelopeError(createErrorEnvelope('KB_PLUGIN_NOT_INSTALLED', {
+    details: { package: id, scope, scopeDescription: scope === 'project' ? 'this project' : 'the platform' },
+  }));
+}
+
 // ---------------------------------------------------------------------------
 // Service
 // ---------------------------------------------------------------------------
@@ -423,10 +429,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       const entry = await this.getEntry(ctx, id);
 
       if (!entry) {
-        // Package not in lock — nothing to uninstall. Remove any stale cache entries
-        // but do not call source.remove (pnpm would fail on an unknown package).
-        await removeCacheEntry(scopeRoot, id);
-        continue;
+        throw pluginNotInstalled(id, ctx.scope);
       }
 
       // Run pre-uninstall hook
@@ -566,9 +569,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     await this.withScopeMutation(scopeRoot, async () => {
       const ok = await enablePlugin(scopeRoot, packageId, ctx.scope);
       if (!ok) {
-        throw new ErrorEnvelopeError(createErrorEnvelope('KB_PLUGIN_NOT_INSTALLED', {
-          details: { package: packageId },
-        }));
+        throw pluginNotInstalled(packageId, ctx.scope);
       }
     });
   }
@@ -578,9 +579,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     await this.withScopeMutation(scopeRoot, async () => {
       const ok = await disablePlugin(scopeRoot, packageId, ctx.scope);
       if (!ok) {
-        throw new ErrorEnvelopeError(createErrorEnvelope('KB_PLUGIN_NOT_INSTALLED', {
-          details: { package: packageId },
-        }));
+        throw pluginNotInstalled(packageId, ctx.scope);
       }
     });
   }
@@ -790,7 +789,9 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       return;
     }
 
-    const primaryKind = await this.detectKind(pkgDir);
+    const primaryKind = scope === 'project'
+      ? await this.strategies.get('plugin')?.detectKind(pkgDir) ?? null
+      : await this.detectKind(pkgDir);
     // Not a KB Labs entity — skip silently during scan (unlike install/link,
     // scanning node_modules legitimately encounters many non-entity packages).
     if (primaryKind === null) { return; }

@@ -13,7 +13,6 @@ from journey_resources import resource_root
 
 import argparse
 from contextlib import ExitStack
-import hashlib
 import http.cookiejar
 import json
 import os
@@ -28,7 +27,6 @@ from typing import MutableMapping
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone
 from urllib.request import build_opener, HTTPCookieProcessor
 
 from service_steps import FlowGraph, Journey, JourneyResult
@@ -63,7 +61,8 @@ from installed_cli_contract_steps import run_installed_cli_contract_steps
 from worktree_steps import run_worktree_steps
 from project_identity_steps import (run_project_identity_steps, run_project_registration_case_steps,
                                     run_project_registry_corruption_case_step, run_project_registry_steps)
-from workspace_steps import run_workspace_cli_steps, workspace_checkout_problem
+from workspace_steps import (record_workspace_checkout_preflight,
+                             record_workspace_cli_blocked_claims, run_workspace_cli_steps)
 from plugin_isolation_steps import run_project_plugin_availability_steps
 from unexpected_error_steps import run_unexpected_error_steps
 from mcp_project_steps import (
@@ -1260,7 +1259,8 @@ SERVICE_GROUPS = {
                        "produces": ("agent-plugin-installed",)},
     "project-registry": {"capabilities": {"project-registry"}, "depends_on": ("host-running", "project-registered")},
     "project-identity": {"capabilities": {"project-identity"}, "depends_on": ("host-running", "project-registered")},
-    "workspace": {"capabilities": {"workspace"}, "depends_on": ("host-running",)},
+    "workspace": {"capabilities": {"workspace"}, "depends_on": ("host-running",),
+                   "produces": ("workspace-checkout",)},
     "plugin-availability": {"capabilities": {"plugin-availability"},
                             "depends_on": ("project-registered", "fixtures-installed")},
     "adapters": {"capabilities": {"adapter"}, "depends_on": ("host-running", "project-registered"),
@@ -1348,6 +1348,23 @@ def restore_secured_cli_login(kb_path: str | Path, env: dict[str, str], *, runne
         raise RuntimeError(f"`kb auth login` failed while restoring the secured service journey session{suffix}")
 
 
+def _run_workspace_flows(journey: Journey, graph: FlowGraph) -> None:
+    workspace_root = Path(journey_value("KB_JOURNEY_WORKSPACE_ROOT", resource_root()))
+
+    def run_workspace_flows() -> None:
+        problem = record_workspace_checkout_preflight(journey, workspace_root)
+        if problem:
+            record_workspace_cli_blocked_claims(journey, problem)
+            return
+        run_project_identity_steps(journey, workspace_root)
+        run_workspace_cli_steps(journey, workspace_root, prechecked=True)
+
+    graph.flow("workspace CLI flows", "workspace", "workspace",
+               run_workspace_flows,
+               cases=["S-179.2", "S-179.3", "S-179.4", "S-179.5", "S-179.13", "S-179.33",
+                      "S-142.5", "S-203.1", "S-203.19", "S-204.7"], record_empty_success=False)
+
+
 def _run_installed_flows(journey: Journey, project_root: str, registry: str, graph: FlowGraph) -> None:
     env = os.environ.copy()
     graph.flow(
@@ -1381,28 +1398,6 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
                       "S-124.5", "S-124.6", "S-124.8", "S-124.9", "S-124.12", "S-051.1",
                       "S-320.1", "S-320.2"],
                record_empty_success=False)
-    workspace_root = Path(journey_value("KB_JOURNEY_WORKSPACE_ROOT", resource_root()))
-
-    def run_workspace_flows() -> None:
-        problem = workspace_checkout_problem(workspace_root)
-        if problem:
-            journey.step(
-                "workspace checkout is staged and built",
-                "workspace-cli",
-                lambda: problem,
-                cases=[
-                    "S-179.2", "S-179.3", "S-179.4", "S-179.5", "S-179.13", "S-179.33",
-                    "S-142.5", "S-203.1", "S-203.19", "S-204.7",
-                ],
-            )
-            return
-        run_project_identity_steps(journey, workspace_root)
-        run_workspace_cli_steps(journey, workspace_root, prechecked=True)
-
-    graph.flow("workspace CLI flows", "workspace", "workspace",
-               run_workspace_flows,
-               cases=["S-179.2", "S-179.3", "S-179.4", "S-179.5", "S-179.13", "S-179.33",
-                      "S-142.5", "S-203.1", "S-203.19", "S-204.7"], record_empty_success=False)
     project_b_root = (service_project_b(graph).get("projectBRoot", "")
                       if graph.states.get("fixtures-installed", {}).get("passed") is True else "")
     def run_project_plugin_availability() -> str | None:
@@ -1535,8 +1530,8 @@ def cleanup_registry_install_project(project_id: str, project_root: str,
         shutil.rmtree(target)
 
 
-def _write_mcp_commit_plan(project_root: Path, env: dict[str, str]) -> dict[str, object]:
-    """Prepare the staged note commit required by S-140.2 in the isolated KB state."""
+def _write_mcp_commit_plan(project_root: Path, env: dict[str, str], runner=run_command) -> dict[str, object]:
+    """Generate the staged note's plan through Commit's canonical storage flow."""
     def git(*args: str) -> CompletedProcess[str]:
         command = ["git", "-C", str(project_root), *args]
         result = run_command(command, cwd=project_root, env=env, timeout=30)
@@ -1552,39 +1547,70 @@ def _write_mcp_commit_plan(project_root: Path, env: dict[str, str]) -> dict[str,
         result = git(*args)
         return [line for line in result.stdout.splitlines() if line]
 
-    status = {
-        "staged": git_files("diff", "--cached", "--name-only"),
-        "unstaged": git_files("diff", "--name-only"),
-        "untracked": git_files("ls-files", "--others", "--exclude-standard"),
-    }
-    files = [*status["staged"], *status["unstaged"], *status["untracked"]]
-    if not status["staged"]:
+    staged = git_files("diff", "--cached", "--name-only")
+    if not staged:
         raise RuntimeError("S-140.2 requires a staged project A change before preparing the Commit plan")
 
-    project_id = "prj_" + hashlib.sha256(str(project_root.resolve()).encode("utf-8")).hexdigest()[:16]
-    kb_home_override = env.get("KB_HOME", "").strip()
-    kb_home = Path(kb_home_override) if kb_home_override else Path(env["HOME"]) / ".kb"
-    kb_home = kb_home.expanduser().resolve()
-    plan_path = (kb_home / layout_value('sharedStateDirectory') / project_id / "commit" / "plans" / "root" /
-                 layout_value('currentLink') / "plan.json")
-    plan_path.parent.mkdir(parents=True, exist_ok=True)
-    plan = {
-        "schemaVersion": "1.0",
-        "createdAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "repoRoot": str(project_root.resolve()),
-        "gitStatus": status,
-        "commits": [{
-            "id": "journey-commit",
-            "type": "chore",
-            "message": "Add journey fixture",
-            "files": files,
-            "releaseHint": "none",
-            "breaking": False,
-        }],
-        "metadata": {"totalFiles": len(files), "totalCommits": 1, "llmUsed": False},
-    }
-    plan_path.write_text(json.dumps(plan, indent=2) + "\n")
-    return {"path": str(plan_path), "planId": "journey-commit", "totalCommits": len(plan["commits"])}
+    command = kb_command(["commit", "plan", "create", "--scope", "root", "--json"])
+    generation_env = dict(env)
+    generated = runner(command, cwd=str(project_root), env=generation_env, capture_output=True,
+                       text=True, timeout=300)
+    _output(generated, command)
+    try:
+        result = decode_ux_success_result(read_ux_cli_result(generated))
+    except (json.JSONDecodeError, ValueError) as error:
+        raise RuntimeError("Commit plan creation returned an invalid UX result") from error
+    plan = result.get("plan") if isinstance(result, dict) else None
+    plan_path = result.get("planPath") if isinstance(result, dict) else None
+    commits = plan.get("commits") if isinstance(plan, dict) else None
+    if not isinstance(plan_path, str) or not Path(plan_path).is_absolute() or not isinstance(commits, list):
+        raise RuntimeError("Commit plan creation returned no absolute plan path or commit list")
+    if len(commits) != 1 or not isinstance(commits[0], dict) or not isinstance(commits[0].get("id"), str):
+        raise RuntimeError("S-140.2 fixture must produce exactly one identified commit")
+    plan_file = Path(plan_path)
+    if not plan_file.is_file():
+        raise RuntimeError("Commit plan creation did not persist its plan at the returned path")
+    try:
+        persisted_plan = json.loads(plan_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError("Commit plan creation returned an unreadable persisted plan") from error
+    if persisted_plan != plan:
+        raise RuntimeError("Commit plan creation output did not match the persisted plan")
+    plan_files = {file for commit in commits if isinstance(commit, dict)
+                  for file in commit.get("files", []) if isinstance(file, str)}
+    if not set(staged).issubset(plan_files):
+        raise RuntimeError("Commit plan creation omitted a staged project A change")
+    return {"path": plan_path, "planId": commits[0]["id"], "totalCommits": len(commits)}
+
+
+def _configure_journey_commit_llm(project_root: Path, env: dict[str, str], runner=run_command) -> None:
+    """Point the disposable journey host at its deterministic OpenAI fixture."""
+    mock_base = journey_value("KB_JOURNEY_LLM_MOCK_BASE_URL", "http://mock-llm:8317")
+    settings = [
+        ("platform.adapters.llm", "@kb-labs/adapters-openai"),
+        ("platform.adapterOptions.llm.apiKey", "${OPENAI_API_KEY}"),
+        ("platform.adapterOptions.llm.baseURL", f"{mock_base}/v1"),
+        ("platform.adapterOptions.llm.model", "journey-mock-model"),
+    ]
+    for path, value in settings:
+        command = kb_command(["config", "set", "--scope", "platform", path, value, "--json"])
+        result = runner(command, cwd=str(project_root), env=env, capture_output=True,
+                        text=True, timeout=120)
+        _output(result, command)
+        try:
+            decode_ux_success_result(read_ux_cli_result(result))
+        except (json.JSONDecodeError, ValueError) as error:
+            raise RuntimeError(f"configuring journey Commit LLM setting {path} returned invalid JSON") from error
+
+    platform_root = Path(env.get("KB_JOURNEY_PLATFORM_ROOT", Path.home() / "kb-platform")).resolve()
+    command = ["kb-create", "restart", "--platform-root", str(platform_root), "--json"]
+    result = runner(command, cwd=str(project_root), env=env, capture_output=True,
+                    text=True, timeout=300)
+    _output(result, command)
+    try:
+        decode_ux_success_result(read_ux_cli_result(result))
+    except (json.JSONDecodeError, ValueError) as error:
+        raise RuntimeError("restarting the journey host with its mock LLM returned invalid JSON") from error
 
 
 def prepare_mcp_projects(project_root: str, registry: str, env: dict[str, str],
@@ -1603,7 +1629,8 @@ def prepare_mcp_projects(project_root: str, registry: str, env: dict[str, str],
     installed = runner(install, cwd=str(project_a), env=env, capture_output=True,
                        text=True, timeout=300)
     _output(installed, install)
-    plan_preparation_result = _write_mcp_commit_plan(project_a, env)
+    _configure_journey_commit_llm(project_a, env, runner)
+    plan_preparation_result = _write_mcp_commit_plan(project_a, env, runner)
 
     review_package = "@kb-labs/review"
     review_version = _registry_version(review_package, registry, project_a, env, runner)
@@ -1891,7 +1918,8 @@ def main() -> int:
                    cases=["S-189.1"])
         if project_root:
             _run_installed_flows(journey, project_root, registry, graph)
-        else:
+        _run_workspace_flows(journey, graph)
+        if not project_root:
             reason = ("blocked by state project-registered: "
                       + graph.state_failure("project-registered"))
             journey.blocked("marketplace and adapter user flows", "marketplace", reason,

@@ -721,14 +721,37 @@ test('ordinary PR advisory quality checks consume only the optional warm build a
   assert.equal(checks.strategy.matrix, '${{ fromJSON(needs.advisory-test-plan.outputs.checks_matrix) }}');
   assert.ok(checks.steps.some(step => step.uses?.startsWith('actions/download-artifact@') && step.with.name === '${{ needs.warm-build.outputs.artifact_name }}'),
     'consumer downloads the exact warm artifact from this workflow run');
-  assert.ok(checks.steps.some(step => /import-warm-build\.mjs/.test(step.run ?? '')),
+  const warmDownload = checks.steps.find(step => step.uses?.startsWith('actions/download-artifact@') && step.with.name === '${{ needs.warm-build.outputs.artifact_name }}');
+  assert.equal(warmDownload.uses, 'actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c',
+    'warm artifact consumer uses the repository-pinned download action revision');
+  const warmNode = checks.steps.find(step => step.name === 'Read exact warm-build Node version');
+  const nodeSetup = checks.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
+  assert.ok(warmNode && nodeSetup, 'consumer reads the producer Node patch from the downloaded manifest');
+  assert.ok(checks.steps.indexOf(warmDownload) < checks.steps.indexOf(warmNode)
+    && checks.steps.indexOf(warmNode) < checks.steps.indexOf(nodeSetup),
+  'the same-run warm artifact is available before Node is pinned');
+  assert.match(warmNode.run, /\.toolchain\.node/);
+  assert.match(warmNode.run, /\^v24\\\\\./, 'unsupported or malformed Node versions fail closed');
+  assert.equal(nodeSetup.with['node-version'], '${{ steps.warm-node.outputs.version }}',
+    'the advisory consumer uses the exact Node version that produced the artifact');
+  const warmImport = checks.steps.find(step => /import-warm-build\.mjs/.test(step.run ?? ''));
+  assert.ok(warmImport,
     'consumer verifies and safely imports the matching build output');
-  assert.ok(!runs(checks).some(step => /run build\b/.test(step.run)), 'advisory consumer must not rebuild');
-  assert.ok(checks.steps.some(step => /run-affected-advisory\.mjs/.test(step.run)));
-  assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.RUN_TYPE_CHECK, undefined);
-  assert.equal(checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run)).env.ADVISORY_LANE, '${{ matrix.lane }}');
+  const imageFallback = checks.steps.find(step => step.name === 'Clean and rebuild affected packages after runner image drift');
+  assert.ok(imageFallback, 'consumer has a cold-build fallback for verified hosted image-version drift');
+  assert.equal(warmImport.id, 'warm-import');
+  assert.equal(imageFallback.if, "steps.warm-import.outputs.image_version_mismatch == 'true'");
+  assert.match(imageFallback.run, /find .* -name dist .* -exec rm -rf/);
+  assert.match(imageFallback.run, /run build --affected --diff-only/);
+  const advisoryTasks = checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run ?? ''));
+  assert.ok(checks.steps.indexOf(warmImport) < checks.steps.indexOf(imageFallback)
+    && checks.steps.indexOf(imageFallback) < checks.steps.indexOf(advisoryTasks),
+  'only a verified image-version mismatch rebuilds before the assigned tests');
+  assert.equal(checks.steps.filter(step => /run build\b/.test(step.run ?? '')).length, 1,
+    'no fallback build runs for other warm artifact mismatches');
+  assert.equal(advisoryTasks.env.RUN_TYPE_CHECK, undefined);
+  assert.equal(advisoryTasks.env.ADVISORY_LANE, '${{ matrix.lane }}');
   const corepackWarmup = checks.steps.find(step => step.name === 'Prepare pinned Corepack pnpm cache');
-  const advisoryTasks = checks.steps.find(step => /run-affected-advisory\.mjs/.test(step.run));
   assert.equal(corepackWarmup.run, 'corepack pnpm --version');
   assert.ok(checks.steps.indexOf(corepackWarmup) < checks.steps.indexOf(advisoryTasks),
     'the advisory consumer seeds the same pinned Corepack pnpm cache before tests');
@@ -859,4 +882,20 @@ test('master checks its own snapshot and release candidate keeps strict workspac
     step.run === './tools/kb-devkit/kb-devkit check'));
   assert.deepEqual(profile.stages['kb-devkit-check'].args, ['check']);
   assert.ok(profile.buildDependentTestStages.candidate.includes('kb-devkit-check'));
+});
+
+// case: S-334.2
+test('workspace check workflows fail when generated agent guidance drifts', () => {
+  const ciPr = load(readFileSync(join(root, '.github/workflows/ci-pr.yml'), 'utf8'));
+  const ci = load(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8'));
+  const nightly = load(readFileSync(join(root, '.github/workflows/reusable-nightly-workspace.yml'), 'utf8'));
+  const prJob = ciPr.jobs['agent-guidance-sync'];
+  const ciStep = ci.jobs['devkit-checks'].steps.find((step) => step.name === 'Check shared agent guidance drift');
+  const nightlyStep = nightly.jobs['full-workspace'].steps.find((step) => step.name === 'Check shared agent guidance drift');
+  const prStep = prJob.steps.find((step) => step.name === 'Check shared agent guidance drift');
+
+  assert.deepEqual(prJob.needs, ['build-tools']);
+  assert.equal(prStep.run, './tools/kb-devkit/kb-devkit sync --source agent-guidance --check --verbose');
+  assert.equal(ciStep.run, './tools/kb-devkit/kb-devkit sync --source agent-guidance --check --verbose');
+  assert.equal(nightlyStep.run, prStep.run);
 });
