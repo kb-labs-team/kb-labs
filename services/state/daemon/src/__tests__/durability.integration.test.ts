@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -101,7 +101,7 @@ describe('StateDaemon durability', () => {
       await expect(stat(flockPath)).resolves.toBeDefined();
     } finally {
       await Promise.all(children.map(({ child }) => stopChildIfRunning(child)));
-      await stopChildIfRunning(direct?.child);
+      if (direct) {await stopChildIfRunning(direct.child);}
       for (const child of children) {child.lines.close();}
       direct?.lines.close();
     }
@@ -316,7 +316,7 @@ describe('StateDaemon durability', () => {
 });
 
 type StateDaemonChild = {
-  child: ChildProcess;
+  child: ChildProcessWithoutNullStreams;
   stdin: NodeJS.WritableStream;
   lines: ReturnType<typeof createInterface>;
   seen: Set<string>;
@@ -353,7 +353,7 @@ function startDaemonProcess(
       STATE_PORT: String(port),
       STATE_ROLE: role,
     },
-    stdio: ['pipe', 'pipe', 'pipe'] as const,
+    stdio: ['pipe', 'pipe', 'pipe'],
   };
   const child = flockPath
     ? spawn('/bin/sh', [
