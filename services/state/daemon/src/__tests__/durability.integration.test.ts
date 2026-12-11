@@ -1,5 +1,9 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
+import { createInterface } from 'node:readline';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -54,6 +58,91 @@ async function getValue(port: number, key: string): Promise<Response> {
 }
 
 describe('StateDaemon durability', () => {
+  // case: S-341.1, S-341.2
+  it('serializes Linux daemon writers and recovers after the locked process is killed', async ({ skip }) => {
+    if (process.platform !== 'linux') {skip();}
+    const root = await makeRoot();
+    const stateDirectory = path.join(root, 'state-broker');
+    const flockPath = path.join(stateDirectory, 'journal.jsonl.flock');
+    await mkdir(stateDirectory, { recursive: true });
+    const firstPort = await getFreePort();
+    const secondPort = await getFreePort();
+    const first = startDaemonProcess(root, firstPort, 'first', flockPath);
+    const children = [first];
+    let second: StateDaemonChild | undefined;
+    let direct: StateDaemonChild | undefined;
+
+    try {
+      await first.waitForLine('ready-first');
+      expect((await setValue(firstPort, 'crash-recovery', { answer: 42 }, 60_000)).status).toBe(204);
+
+      second = startDaemonProcess(root, secondPort, 'second', flockPath);
+      children.push(second);
+      await second.waitForLine('attempting-lock-second');
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+      expect(second.seen.has('ready-second')).toBe(false);
+      expect((await getValue(firstPort, 'crash-recovery')).status).toBe(200);
+      await expect(getValue(secondPort, 'crash-recovery')).rejects.toThrow();
+
+      direct = startDaemonProcess(root, await getFreePort(), 'direct');
+      const [directCode] = await waitForChildExit(direct.child);
+      await waitForChildStderr(direct.child);
+      expect(directCode).not.toBe(0);
+      expect(Buffer.concat(direct.stderr).toString('utf8')).toContain('exists but is not held by this process');
+
+      first.child.kill('SIGKILL');
+      await waitForChildExit(first.child);
+      await second.waitForLine('ready-second');
+      const restored = await getValue(secondPort, 'crash-recovery');
+      expect(restored.status).toBe(200);
+      await expect(restored.json()).resolves.toEqual({ answer: 42 });
+      second.stdin.write('stop\n');
+      await second.waitForLine('stopped-second');
+      await expect(stat(flockPath)).resolves.toBeDefined();
+    } finally {
+      await Promise.all(children.map(({ child }) => stopChildIfRunning(child)));
+      await stopChildIfRunning(direct?.child);
+      for (const child of children) {child.lines.close();}
+      direct?.lines.close();
+    }
+  });
+
+  // case: S-341.3
+  it.each([
+    ['legacy PID lock marker', 'journal.jsonl.lock'],
+    ['stale reclaim gate', 'journal.jsonl.lock.reclaim'],
+  ])('refuses a %s without changing it', async (_description, legacyName, { skip }) => {
+    if (process.platform !== 'linux') {skip();}
+    const root = await makeRoot();
+    const stateDirectory = path.join(root, 'state-broker');
+    const flockPath = path.join(stateDirectory, 'journal.jsonl.flock');
+    const legacyPath = path.join(stateDirectory, legacyName);
+    const legacyMarker = JSON.stringify({ pid: 1, token: 'legacy-owner' });
+    await mkdir(stateDirectory, { recursive: true });
+    if (legacyName.endsWith('.reclaim')) {
+      await mkdir(legacyPath);
+    } else {
+      await writeFile(legacyPath, legacyMarker, 'utf8');
+    }
+
+    const child = startDaemonProcess(root, await getFreePort(), 'legacy', flockPath);
+    try {
+      const [code] = await waitForChildExit(child.child);
+      await waitForChildStderr(child.child);
+      expect(code).not.toBe(0);
+      expect(Buffer.concat(child.stderr).toString('utf8')).toContain('legacy PID lock marker');
+      expect(Buffer.concat(child.stderr).toString('utf8')).toContain(legacyName);
+      if (legacyName.endsWith('.reclaim')) {
+        await expect(readdir(legacyPath)).resolves.toEqual([]);
+      } else {
+        await expect(readFile(legacyPath, 'utf8')).resolves.toBe(legacyMarker);
+      }
+    } finally {
+      await stopChildIfRunning(child.child);
+      child.lines.close();
+    }
+  });
+
   // case: S-280.8
   it('releases the durable broker after listener startup fails', async () => {
     const root = await makeRoot();
@@ -216,3 +305,140 @@ describe('StateDaemon durability', () => {
     expect(files.every((file) => !path.isAbsolute(file))).toBe(true);
   });
 });
+
+type StateDaemonChild = {
+  child: ChildProcess;
+  stdin: NodeJS.WritableStream;
+  lines: ReturnType<typeof createInterface>;
+  seen: Set<string>;
+  stderr: Buffer[];
+  waitForLine(line: string): Promise<void>;
+};
+
+function startDaemonProcess(
+  root: string,
+  port: number,
+  role: string,
+  flockPath?: string,
+): StateDaemonChild {
+  const moduleUrl = new URL('../bootstrap.ts', import.meta.url).href;
+  const vitestPath = createRequire(import.meta.url).resolve('vitest');
+  const vitePath = createRequire(vitestPath).resolve('vite');
+  const tsxLoader = createRequire(vitePath).resolve('tsx/esm');
+  const childCode = `
+    import { setup } from ${JSON.stringify(moduleUrl)};
+    const stop = await setup({
+      port: Number(process.env.STATE_PORT),
+      host: '127.0.0.1',
+      platformRoot: '/ignored-by-explicit-data-root',
+    }, undefined);
+    process.stdout.write('ready-' + process.env.STATE_ROLE + '\\n');
+    await new Promise((resolve) => process.stdin.once('data', resolve));
+    await stop();
+    process.stdout.write('stopped-' + process.env.STATE_ROLE + '\\n');
+  `;
+  const options = {
+    env: {
+      ...process.env,
+      KB_STATE_DAEMON_DATA_ROOT: root,
+      STATE_PORT: String(port),
+      STATE_ROLE: role,
+    },
+    stdio: ['pipe', 'pipe', 'pipe'] as const,
+  };
+  const child = flockPath
+    ? spawn('/bin/sh', [
+      '-c', 'printf "attempting-lock-%s\\n" "$STATE_ROLE"; exec flock --no-fork --exclusive "$1" "$2" --import "$3" --input-type=module -e "$4"',
+      'sh', flockPath, process.execPath, tsxLoader, childCode,
+    ], options)
+    : spawn(process.execPath, ['--import', tsxLoader, '--input-type=module', '-e', childCode], options);
+  const { stdin, stdout, stderr } = child;
+  if (!stdin || !stdout || !stderr) {throw new Error('state daemon worker has no piped stdio');}
+
+  const lines = createInterface({ input: stdout });
+  const seen = new Set<string>();
+  const waiters = new Map<string, Array<{ resolve(): void; reject(error: Error): void }>>();
+  const stderrChunks: Buffer[] = [];
+  stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
+  lines.on('line', (value) => {
+    seen.add(value);
+    for (const waiter of waiters.get(value) ?? []) {waiter.resolve();}
+    waiters.delete(value);
+  });
+  child.once('close', (code, signal) => {
+    if (code === 0) {return;}
+    const failure = new Error(`state daemon worker exited (${code ?? signal}): ${Buffer.concat(stderrChunks).toString('utf8')}`);
+    for (const waiting of waiters.values()) {for (const waiter of waiting) {waiter.reject(failure);}}
+    waiters.clear();
+  });
+
+  return {
+    child,
+    stdin,
+    lines,
+    seen,
+    stderr: stderrChunks,
+    waitForLine: (line) => waitForChildLine(child, seen, waiters, line),
+  };
+}
+
+async function getFreePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') {throw new Error('temporary listener has no TCP port');}
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  });
+  return address.port;
+}
+
+function waitForChildLine(
+  child: ChildProcess,
+  seen: Set<string>,
+  waiters: Map<string, Array<{ resolve(): void; reject(error: Error): void }>>,
+  line: string,
+): Promise<void> {
+  if (seen.has(line)) {return Promise.resolve();}
+  return new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error(`timed out waiting for StateDaemon worker signal: ${line}`)), 10_000);
+    const waiting = waiters.get(line) ?? [];
+    waiting.push({
+      resolve: () => { clearTimeout(timeout); resolve(); },
+      reject: (error) => { clearTimeout(timeout); reject(error); },
+    });
+    waiters.set(line, waiting);
+    child.once('error', (error) => { clearTimeout(timeout); reject(error); });
+  });
+}
+
+function waitForChildExit(child: ChildProcess): Promise<[number | null, NodeJS.Signals | null]> {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return Promise.resolve([child.exitCode, child.signalCode]);
+  }
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('timed out waiting for StateDaemon worker to exit')), 5_000);
+    child.once('close', (code, signal) => {
+      clearTimeout(timeout);
+      resolve([code, signal]);
+    });
+    child.once('error', (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+  });
+}
+
+async function waitForChildStderr(child: ChildProcess): Promise<void> {
+  if (child.stderr?.readableEnded) {return;}
+  if (child.stderr) {await once(child.stderr, 'end');}
+}
+
+async function stopChildIfRunning(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) {return;}
+  child.kill();
+  await waitForChildExit(child);
+}
