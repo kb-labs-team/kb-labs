@@ -16,6 +16,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -38,14 +39,17 @@ type Lock struct {
 }
 
 type Item struct {
-	Version           string `json:"version"`
-	Integrity         string `json:"integrity"`
-	ResolvedPath      string `json:"resolvedPath,omitempty"`
-	Package           string `json:"package,omitempty"`
-	Source            string `json:"source"`
-	MarketplaceSource string `json:"marketplaceSource,omitempty"`
-	SignatureStatus   string `json:"signatureStatus,omitempty"`
-	Enabled           bool   `json:"enabled"`
+	Version                         string `json:"version"`
+	Integrity                       string `json:"integrity"`
+	ResolvedPath                    string `json:"resolvedPath,omitempty"`
+	Package                         string `json:"package,omitempty"`
+	Source                          string `json:"source"`
+	MarketplaceSource               string `json:"marketplaceSource,omitempty"`
+	SignatureStatus                 string `json:"signatureStatus,omitempty"`
+	MarketplaceSourceURL            string `json:"marketplaceSourceUrl,omitempty"`
+	MarketplaceSourceChannel        string `json:"marketplaceSourceChannel,omitempty"`
+	MarketplaceSourceKeyFingerprint string `json:"marketplaceSourceKeyFingerprint,omitempty"`
+	Enabled                         bool   `json:"enabled"`
 }
 
 // WriteLock regenerates .kb/marketplace.lock at platformRoot from the exact
@@ -211,8 +215,12 @@ func readLock(platformRoot string) (*Lock, error) {
 }
 
 func validateLockItem(kind, id string, item Item) error {
+	hasProvenance := item.MarketplaceSourceURL != "" || item.MarketplaceSourceChannel != "" || item.MarketplaceSourceKeyFingerprint != ""
 	switch item.Source {
 	case "platform":
+		if hasProvenance {
+			return fmt.Errorf("invalid marketplace lock %s %q: platform entries cannot contain Marketplace provenance", kind, id)
+		}
 		if kind == "plugin" && item.Package == "" {
 			return fmt.Errorf("invalid marketplace lock %s %q: platform entries require a package", kind, id)
 		}
@@ -223,7 +231,21 @@ func validateLockItem(kind, id string, item Item) error {
 		if item.SignatureStatus != "verified" && item.SignatureStatus != "unsigned" {
 			return fmt.Errorf("invalid marketplace lock %s %q: Marketplace entries require signature status", kind, id)
 		}
+		if hasProvenance {
+			if !validMarketplaceSourceURL(item.MarketplaceSourceURL) {
+				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace source URL", kind, id)
+			}
+			if item.MarketplaceSourceChannel != "ordered" && item.MarketplaceSourceChannel != "catalog" {
+				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace source channel", kind, id)
+			}
+			if !validMarketplaceKeyFingerprint(item.MarketplaceSourceKeyFingerprint) {
+				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace signing-key fingerprint", kind, id)
+			}
+		}
 	case "local":
+		if hasProvenance {
+			return fmt.Errorf("invalid marketplace lock %s %q: local entries cannot contain Marketplace provenance", kind, id)
+		}
 		if item.ResolvedPath == "" {
 			return fmt.Errorf("invalid marketplace lock %s %q: local entries require a resolved path", kind, id)
 		}
@@ -231,6 +253,24 @@ func validateLockItem(kind, id string, item Item) error {
 		return fmt.Errorf("invalid marketplace lock %s %q: unknown source %q", kind, id, item.Source)
 	}
 	return nil
+}
+
+func validMarketplaceSourceURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Hostname() != "" && parsed.User == nil && parsed.Opaque == ""
+}
+
+func validMarketplaceKeyFingerprint(value string) bool {
+	const prefix = "sha256-"
+	if !strings.HasPrefix(value, prefix) || len(value) != len(prefix)+64 {
+		return false
+	}
+	for _, char := range value[len(prefix):] {
+		if !(char >= '0' && char <= '9') && !(char >= 'a' && char <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // MarketplacePins returns exact identities owned by the installed Marketplace lock.

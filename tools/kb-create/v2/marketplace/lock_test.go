@@ -130,6 +130,52 @@ func TestWriteLockCarriesMarketplacePluginIdentityAcrossPlatformUpdate(t *testin
 	}
 }
 
+// case: S-343.1
+func TestWriteLockPreservesMarketplaceProvenanceAcrossPlatformUpdate(t *testing.T) {
+	activeRoot, targetRoot := t.TempDir(), t.TempDir()
+	writeRawJSON(t, activeRoot, `{"schema":"kb.marketplace/3","plugins":{"@kb-labs/commit":{"version":"2.1.0","integrity":"sha256-commit","package":"@kb-labs/commit","source":"marketplace","marketplaceSource":"registry","signatureStatus":"verified","marketplaceSourceUrl":"https://registry.example.test","marketplaceSourceChannel":"catalog","marketplaceSourceKeyFingerprint":"sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","enabled":true}}}`)
+	if err := WriteLock(targetRoot, activeRoot, nil, time.Now()); err != nil {
+		t.Fatalf("WriteLock: %v", err)
+	}
+	var got map[string]any
+	data, err := os.ReadFile(filepath.Join(targetRoot, ".kb", "marketplace.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	entry := got["plugins"].(map[string]any)["@kb-labs/commit"].(map[string]any)
+	for key, want := range map[string]string{
+		"marketplaceSourceUrl":            "https://registry.example.test",
+		"marketplaceSourceChannel":        "catalog",
+		"marketplaceSourceKeyFingerprint": "sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	} {
+		if entry[key] != want {
+			t.Errorf("%s = %v, want %q", key, entry[key], want)
+		}
+	}
+}
+
+// case: S-343.2
+func TestMarketplaceLockRejectsInvalidOrMisplacedProvenance(t *testing.T) {
+	for name, item := range map[string]string{
+		"invalid URL":         `"marketplaceSourceUrl":"file:///tmp/registry"`,
+		"invalid channel":     `"marketplaceSourceChannel":"fallback"`,
+		"invalid fingerprint": `"marketplaceSourceKeyFingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"`,
+		"platform provenance": `"source":"platform","package":"@example/plugin","marketplaceSourceUrl":"https://registry.example.test"`,
+		"local provenance":    `"source":"local","resolvedPath":"plugins/example","marketplaceSourceChannel":"ordered"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeRawJSON(t, root, `{"schema":"kb.marketplace/3","plugins":{"plugin":{"version":"1.0.0","integrity":"sha256-test","source":"marketplace","marketplaceSource":"registry","signatureStatus":"verified","enabled":true,`+item+`}}}`)
+			if _, err := MarketplacePins(root); err == nil {
+				t.Fatal("expected invalid Marketplace lock to be rejected")
+			}
+		})
+	}
+}
+
 func TestWriteLock_PreservesDisabledAcrossReapply(t *testing.T) {
 	root := t.TempDir()
 	writePackageJSON(t, root, "@kb-labs/plugin-commit", `{"name":"@kb-labs/plugin-commit"}`)
@@ -218,6 +264,16 @@ func writeRaw(t *testing.T, root string, lock Lock) {
 	}
 	if err := os.WriteFile(filepath.Join(root, ".kb", "marketplace.lock"), data, 0o600); err != nil {
 		t.Fatalf("write lock: %v", err)
+	}
+}
+
+func writeRawJSON(t *testing.T, root, contents string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".kb", "marketplace.lock"), []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
