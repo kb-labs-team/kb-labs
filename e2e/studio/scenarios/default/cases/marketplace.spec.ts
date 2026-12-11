@@ -103,7 +103,7 @@ test('show actionable error when installing an unknown package @S-182.5', async 
   await page.getByLabel('Plugin package and version').fill('@kb-labs/unknown-package')
   await page.getByRole('button', { name: 'Install', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText(/package.*not found/i)
-  await expect(page.getByRole('alert')).toContainText(/kb marketplace search/i)
+  await expect(page.getByRole('alert')).toContainText(/kb marketplace install @kb-labs\/unknown-package/i)
   await expect(page.getByRole('row').filter({ hasText: '@kb-labs/unknown-package' })).toHaveCount(0)
 })
 
