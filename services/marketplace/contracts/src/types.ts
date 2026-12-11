@@ -113,6 +113,8 @@ export interface MarketplaceSource extends PackageSource {
   dependencyRegistryUrl?: string;
   /** Public verification key resolved from this Registry source's config. */
   verificationKey?: string;
+  /** Configured Registry source URL, used to pin provenance in the Marketplace lock. */
+  registrySourceUrl?: string;
   resolveIdentity(identity: string): Promise<MarketplaceSourceResolution>;
   withShareToken?(token: string): MarketplaceSource;
 }
