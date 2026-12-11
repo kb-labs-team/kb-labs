@@ -39,17 +39,17 @@ type Lock struct {
 }
 
 type Item struct {
-	Version           string `json:"version"`
-	Integrity         string `json:"integrity"`
-	ResolvedPath      string `json:"resolvedPath,omitempty"`
-	Package           string `json:"package,omitempty"`
-	Source            string `json:"source"`
-	MarketplaceSource string `json:"marketplaceSource,omitempty"`
-	SignatureStatus   string `json:"signatureStatus,omitempty"`
-	MarketplaceSourceURL             string `json:"marketplaceSourceUrl,omitempty"`
-	MarketplaceSourceChannel         string `json:"marketplaceSourceChannel,omitempty"`
+	Version                         string `json:"version"`
+	Integrity                       string `json:"integrity"`
+	ResolvedPath                    string `json:"resolvedPath,omitempty"`
+	Package                         string `json:"package,omitempty"`
+	Source                          string `json:"source"`
+	MarketplaceSource               string `json:"marketplaceSource,omitempty"`
+	SignatureStatus                 string `json:"signatureStatus,omitempty"`
+	MarketplaceSourceURL            string `json:"marketplaceSourceUrl,omitempty"`
+	MarketplaceSourceChannel        string `json:"marketplaceSourceChannel,omitempty"`
 	MarketplaceSourceKeyFingerprint string `json:"marketplaceSourceKeyFingerprint,omitempty"`
-	Enabled           bool   `json:"enabled"`
+	Enabled                         bool   `json:"enabled"`
 }
 
 // WriteLock regenerates .kb/marketplace.lock at platformRoot from the exact

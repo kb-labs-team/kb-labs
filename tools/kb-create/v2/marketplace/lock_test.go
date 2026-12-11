@@ -147,8 +147,8 @@ func TestWriteLockPreservesMarketplaceProvenanceAcrossPlatformUpdate(t *testing.
 	}
 	entry := got["plugins"].(map[string]any)["@kb-labs/commit"].(map[string]any)
 	for key, want := range map[string]string{
-		"marketplaceSourceUrl": "https://registry.example.test",
-		"marketplaceSourceChannel": "catalog",
+		"marketplaceSourceUrl":            "https://registry.example.test",
+		"marketplaceSourceChannel":        "catalog",
 		"marketplaceSourceKeyFingerprint": "sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 	} {
 		if entry[key] != want {
@@ -160,11 +160,11 @@ func TestWriteLockPreservesMarketplaceProvenanceAcrossPlatformUpdate(t *testing.
 // case: S-341.2
 func TestMarketplaceLockRejectsInvalidOrMisplacedProvenance(t *testing.T) {
 	for name, item := range map[string]string{
-		"invalid URL": `"marketplaceSourceUrl":"file:///tmp/registry"`,
-		"invalid channel": `"marketplaceSourceChannel":"fallback"`,
+		"invalid URL":         `"marketplaceSourceUrl":"file:///tmp/registry"`,
+		"invalid channel":     `"marketplaceSourceChannel":"fallback"`,
 		"invalid fingerprint": `"marketplaceSourceKeyFingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"`,
 		"platform provenance": `"source":"platform","package":"@example/plugin","marketplaceSourceUrl":"https://registry.example.test"`,
-		"local provenance": `"source":"local","resolvedPath":"plugins/example","marketplaceSourceChannel":"ordered"`,
+		"local provenance":    `"source":"local","resolvedPath":"plugins/example","marketplaceSourceChannel":"ordered"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
