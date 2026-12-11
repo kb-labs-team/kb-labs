@@ -113,6 +113,77 @@ class StudioAnalyticsFixtureEnvironmentTests(unittest.TestCase):
         self.assertEqual(studio_analytics_fixture_environment({"eventType": "incomplete"}), {})
 
 
+class StudioBrowserClaimSelectionTests(unittest.TestCase):
+    def test_browser_grep_keeps_oauth_claims_in_the_selected_suite(self):
+        self.assertEqual(
+            runner.studio_browser_grep(["S-347.1", "S-109.2"]),
+            r"@S\-347\.1|@S\-109\.2",
+        )
+
+    def _journey(self, case_id: str) -> Journey:
+        step_name = "Studio analytics overview shows local event totals after restart"
+        selection = JourneySelection(
+            requested=(case_id,), claims=frozenset({case_id}), owning_steps={step_name: (case_id,)},
+            prerequisite_steps=frozenset({"Studio late browser verdict"}),
+            prerequisite_flows=frozenset(), capabilities=frozenset({"studio"}),
+            runner_selector="service-local:explore", requested_runners="",
+            completion_owners={step_name: (case_id,)},
+        )
+        return Journey("local", f"studio-claim-{case_id}", selection=selection)
+
+    def test_selected_analytics_claims_record_only_their_own_browser_verdict(self):
+        journey = self._journey("S-347.1")
+        verdict = {"ran": True, "case_results": {"S-347.1": True, "S-347.2": False}}
+        claims = runner.selected_studio_claims(
+            journey, ["S-347.1", "S-347.2"], selection_active=True)
+
+        self.assertEqual(claims, ["S-347.1"])
+        for case_id in claims:
+            runner.record_studio_analytics_case_claim(journey, case_id, verdict)
+
+        statuses = {claim["claimId"]: claim["status"]
+                    for claim in journey.result().case_run["claims"]}
+        self.assertEqual(statuses, {"S-347.1": "PASS"})
+
+    def test_selected_browser_case_without_explicit_pass_fails_instead_of_passing(self):
+        journey = self._journey("S-347.2")
+        verdict = {"ran": True, "case_results": {"S-347.1": True}}
+        claims = runner.selected_studio_claims(
+            journey, ["S-347.1", "S-347.2"], selection_active=True)
+
+        self.assertEqual(claims, ["S-347.2"])
+        for case_id in claims:
+            runner.record_studio_analytics_case_claim(journey, case_id, verdict)
+
+        statuses = {claim["claimId"]: claim["status"]
+                    for claim in journey.result().case_run["claims"]}
+        self.assertEqual(statuses, {"S-347.2": "FAIL"})
+
+    def test_s122_workflow_list_claim_keeps_its_explicit_browser_pass(self):
+        step_name = "Studio workflow run list shows project scope and completion time"
+        selection = JourneySelection(
+            requested=("S-122.1",), claims=frozenset({"S-122.1"}),
+            owning_steps={step_name: ("S-122.1",)},
+            prerequisite_steps=frozenset({"Studio late browser verdict"}),
+            prerequisite_flows=frozenset(), capabilities=frozenset({"studio"}),
+            runner_selector="service-local:explore", requested_runners="",
+            completion_owners={step_name: ("S-122.1",)},
+        )
+        journey = Journey("local", "studio-claim-S-122.1", selection=selection)
+        claims = runner.selected_studio_claims(
+            journey, ["S-122.1"], selection_active=True)
+        self.assertEqual(claims, ["S-122.1"])
+
+        for case_id in claims:
+            runner.record_studio_browser_case_claim(
+                journey, case_id,
+                {"ran": True, "case_results": {"S-122.1": True}})
+
+        statuses = {claim["claimId"]: claim["status"]
+                    for claim in journey.result().case_run["claims"]}
+        self.assertEqual(statuses, {"S-122.1": "PASS"})
+
+
 class WorkflowHostStateBoundaryTests(unittest.TestCase):
     def test_commit_first_use_claims_select_their_isolated_service_group(self):
         from service_runner import service_selection_groups

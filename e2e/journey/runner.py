@@ -801,6 +801,92 @@ def studio_browser_case_outcome(verdict: dict, case_id: str) -> str | None:
     return None
 
 
+def selected_studio_claims(journey: Journey, candidates: list[str], *, selection_active: bool) -> list[str]:
+    """Keep selected Studio evidence scoped to claims the current runner owns."""
+    return journey.filter_selected_claims(candidates) if selection_active else list(candidates)
+
+
+def studio_browser_owner_cases(mode: str) -> list[str]:
+    """Studio browser owners split by the product mode of their cases."""
+    if mode == "local":
+        return ["S-270.4"]
+    if mode == "secured":
+        return ["S-106.1", "S-106.2", "S-106.3", "S-106.4", "S-106.5", "S-106.6",
+                "S-107.1", "S-107.2", "S-107.3"]
+    raise ValueError(f"unsupported Studio browser mode: {mode!r}")
+
+
+def studio_browser_grep(case_ids: list[str]) -> str:
+    """Select only Playwright specs whose titles carry one of the requested case tags."""
+    return "|".join(f"@{re.escape(case_id)}" for case_id in case_ids)
+
+
+def record_studio_browser_case_claim(journey: Journey, case_id: str, verdict: dict) -> None:
+    """Record one browser claim only after its own case has an explicit Playwright PASS."""
+    check = lambda: studio_browser_case_outcome(verdict, case_id)
+    if case_id == "S-270.4":
+        journey.step("Studio browser result for S-270.4", "studio", check,
+                     cases=["S-270.4"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore",))
+    elif case_id == "S-106.1":
+        journey.step("Studio browser result for S-106.1", "studio", check,
+                     cases=["S-106.1"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-106.2":
+        journey.step("Studio browser result for S-106.2", "studio", check,
+                     cases=["S-106.2"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-106.3":
+        journey.step("Studio browser result for S-106.3", "studio", check,
+                     cases=["S-106.3"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-106.4":
+        journey.step("Studio browser result for S-106.4", "studio", check,
+                     cases=["S-106.4"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-106.5":
+        journey.step("Studio browser result for S-106.5", "studio", check,
+                     cases=["S-106.5"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-106.6":
+        journey.step("Studio browser result for S-106.6", "studio", check,
+                     cases=["S-106.6"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-107.1":
+        journey.step("Studio browser result for S-107.1", "studio", check,
+                     cases=["S-107.1"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-107.2":
+        journey.step("Studio browser result for S-107.2", "studio", check,
+                     cases=["S-107.2"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-107.3":
+        journey.step("Studio browser result for S-107.3", "studio", check,
+                     cases=["S-107.3"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-122.1":
+        journey.step("Studio workflow run list shows project scope and completion time", "studio", check,
+                     cases=["S-122.1"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore", "service-secured:explore"))
+    else:
+        raise ValueError(f"unregistered Studio browser case {case_id!r}")
+
+
+def record_studio_analytics_case_claim(journey: Journey, case_id: str, verdict: dict) -> None:
+    """Record only the selected local analytics claim with its own browser verdict."""
+    check = lambda: studio_browser_case_outcome(verdict, case_id)
+    if case_id == "S-347.1":
+        journey.step("Studio analytics overview shows local event totals after restart", "studio", check,
+                     cases=["S-347.1"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore",))
+    elif case_id == "S-347.2":
+        journey.step("Studio analytics overview shows local event totals after restart", "studio", check,
+                     cases=["S-347.2"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore",))
+    else:
+        raise ValueError(f"unregistered Studio analytics case {case_id!r}")
+
+
 def studio_analytics_fixture_environment(fixture: dict) -> dict[str, str]:
     """Export required event fixture values while keeping model usage optional."""
     fields = {
@@ -3210,11 +3296,22 @@ def _main(*, update_variant_runner=None):
                     studio_env["KB_STUDIO_PROJECT_B_CRON_ID"] = "studio-b"
                     studio_env.pop("KB_STUDIO_EMPTY_PROJECT_PHASE", None)
                     studio_env.pop("KB_STUDIO_EMPTY_PROJECT_B_PHASE", None)
-                def run_studio_browser_group(studio_cases: tuple[str, ...]) -> str | None:
-                    s347_ids = {"S-347.1", "S-347.2"}
-                    s347_claims = (outer_graph.journey.filter_selected_claims(sorted(s347_ids))
-                                   if outer_graph.selection_active else sorted(s347_ids))
-                    browser_claims = ([*studio_cases] if mode == "secured" else s347_claims) + ["S-122.1", "S-270.4"]
+                def run_studio_browser_group(_studio_cases: tuple[str, ...]) -> str | None:
+                    owner_candidates = studio_browser_owner_cases(mode)
+                    owner_claims = selected_studio_claims(
+                        outer_graph.journey, owner_candidates,
+                        selection_active=outer_graph.selection_active)
+                    analytics_candidates = ["S-347.1", "S-347.2"] if mode == "local" else []
+                    analytics_claims = selected_studio_claims(
+                        outer_graph.journey, analytics_candidates,
+                        selection_active=outer_graph.selection_active)
+                    workflow_list_claims = selected_studio_claims(
+                        outer_graph.journey, ["S-122.1"],
+                        selection_active=outer_graph.selection_active)
+                    browser_claims = list(dict.fromkeys(
+                        [*owner_claims, *analytics_claims, *workflow_list_claims]))
+                    if not browser_claims:
+                        return None
                     studio_claims = ",".join([*browser_claims, *oauth_claims])
                     with tempfile.TemporaryDirectory(prefix=f"kb-studio-browser-{mode}-", dir="/tmp") as private_dir:
                         suite_json = Path(private_dir) / "playwright.json"
@@ -3227,9 +3324,10 @@ def _main(*, update_variant_runner=None):
                             studio_passed, studio_elapsed, studio_message = run_studio_browser_step([
                                 "/opt/kb-studio-playwright/node_modules/.bin/playwright", "test",
                                 "--config=/opt/kb-studio-playwright/playwright.config.mjs",
+                                "--grep", studio_browser_grep([*browser_claims, *oauth_claims]),
                                 "--grep-invert", r"@S-120\.1|@S-021\.5|@S-046\.(1|2|3)|@S-196\.5",
                             ], browser_env, service_report, mode, studio_shell_passed,
-                                cases=browser_claims, timeout=660)
+                            cases=browser_claims, project_claims_to_report=False, timeout=660)
                         TIMES["Studio browser journey"] = studio_elapsed
                         browser_case_results = {
                             case_id: playwright_case_passed(suite_json, case_id)
@@ -3242,6 +3340,8 @@ def _main(*, update_variant_runner=None):
                             studio_message = (
                                 "Studio Playwright exited successfully without PASS for every selected "
                                 "case and the installed Project B analytics scope case")
+                    for case_id in [*owner_claims, *workflow_list_claims]:
+                        record_studio_browser_case_claim(CASE_JOURNEY, case_id, studio_browser_verdict)
                     outcome = record_studio_browser_outcome(studio_passed, studio_message)
                     studio_browser_verdict["message"] = outcome
                     return outcome
@@ -3259,11 +3359,7 @@ def _main(*, update_variant_runner=None):
         if studio_late_browser_required:
             outer_graph.flow(
                 "Studio browser journey", "studio", "studio", None,
-                cases=[
-                    "S-106.1", "S-106.2", "S-106.3", "S-106.4", "S-106.5", "S-106.6",
-                    "S-107.1", "S-107.2", "S-107.3", "S-270.4",
-                    "S-347.1", "S-347.2",
-                ], runners=("service-local:explore", "service-secured:explore"),
+                cases=[], record_empty_success=False,
                 selection_requires=(
                     "step:Studio shell", "step:install plugin cron fixture",
                     "step:inspect failed step and error",
@@ -3296,29 +3392,11 @@ def _main(*, update_variant_runner=None):
         )
         capture_case_failure()
 
-        CASE_JOURNEY.step(
-            "Studio workflow run list shows project scope and completion time",
-            "studio", lambda: studio_browser_case_outcome(studio_browser_verdict, "S-122.1"),
-            cases=["S-122.1"],
-            selection_requires=("step:Studio late browser verdict",),
-            runners=("service-local:explore", "service-secured:explore"),
-        )
-        capture_case_failure()
-
-        def studio_analytics_case_outcome() -> str | None:
-            claims = CASE_JOURNEY.filter_selected_claims(["S-347.1", "S-347.2"])
-            for case_id in claims or ["S-347.1", "S-347.2"]:
-                if message := studio_browser_case_outcome(studio_browser_verdict, case_id):
-                    return message
-            return None
-
-        CASE_JOURNEY.step(
-            "Studio analytics overview shows local event totals after restart",
-            "studio", studio_analytics_case_outcome,
-            cases=["S-347.1", "S-347.2"],
-            selection_requires=("step:Studio late browser verdict",),
-            runners=("service-local:explore", "service-secured:explore"),
-        )
+        analytics_claims = selected_studio_claims(
+            CASE_JOURNEY, ["S-347.1", "S-347.2"],
+            selection_active=outer_graph.selection_active)
+        for case_id in analytics_claims:
+            record_studio_analytics_case_claim(CASE_JOURNEY, case_id, studio_browser_verdict)
         capture_case_failure()
     update_variants_selected = outer_graph.group_selected("update-variants")
     variant_gate = "SKIPPED"

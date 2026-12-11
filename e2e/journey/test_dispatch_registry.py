@@ -982,11 +982,10 @@ class DispatchRegistryTests(unittest.TestCase):
         source = "e2e/journey/runner.py"
         line, declaration = next(
             (line, item) for line, item in _case_declarations(source, root).items()
-            if item.get("name") == "Studio browser journey" and "S-270.4" in item.get("cases", ())
+            if item.get("name") == "Studio browser result for S-270.4"
+            and "S-270.4" in item.get("cases", ())
         )
-        self.assertEqual(set(declaration["runners"]), {
-            "service-local:explore", "service-secured:explore",
-        })
+        self.assertEqual(declaration["runners"], ["service-local:explore"])
         coverage = [{"mode": "local", "cases": [{"id": "S-270", "status": "planned", "release": True, "steps": [{
             "stepId": "S-270.4", "claims": [{"source": source, "kind": "journey", "line": line}],
         }]}]}]
@@ -994,6 +993,25 @@ class DispatchRegistryTests(unittest.TestCase):
         self.assertEqual(resolved["runners"], ["service-local:explore"])
         self.assertIn(source, resolved["stepSources"])
         self.assertTrue(resolved["prerequisiteSteps"], "Studio browser prerequisites must remain selected")
+
+    def test_s347_studio_analytics_claims_are_local_and_individually_registered(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/runner.py"
+        for case_id in ("S-347.1", "S-347.2"):
+            with self.subTest(case=case_id):
+                line, declaration = next(
+                    (line, item) for line, item in _case_declarations(source, root).items()
+                    if case_id in (item.get("cases") or ())
+                    and item.get("name") == "Studio analytics overview shows local event totals after restart"
+                )
+                self.assertEqual(declaration["cases"], [case_id])
+                self.assertEqual(declaration["runners"], ["service-local:explore"])
+                coverage = [{"mode": "local", "cases": [{"id": "S-347", "status": "planned",
+                    "release": True, "steps": [{"stepId": case_id, "claims": [{
+                        "source": source, "kind": "journey", "line": line,
+                    }]}]}]}]
+                resolved = selection_from_coverage(coverage, case_id, mode="local")
+                self.assertEqual(resolved["runners"], ["service-local:explore"])
 
     def test_s196_cli_claims_route_to_the_service_runner_that_executes_them(self):
         root = Path(__file__).resolve().parents[2]

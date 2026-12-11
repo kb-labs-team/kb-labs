@@ -1387,7 +1387,17 @@ SERVICE_GROUPS = {
     "agent-session": {"capabilities": {"agent-session"},
                        "depends_on": ("host-running", "project-registered", "agent-plugin-installed", "service-api-session"),
                        "produces": ("agent-plugin-installed",)},
-    "project-registry": {"capabilities": {"project-registry"}, "depends_on": ("host-running", "project-registered")},
+    "project-registry": {
+        "capabilities": {"project-registry"},
+        "cases": ("S-196.1", "S-196.2", "S-196.3", "S-196.4"),
+        "steps": (
+            "register isolated project A and B",
+            "list and select each current project",
+            "resolve effective config from each project subdirectory",
+            "reject unknown project context and keep local CLI commands available",
+        ),
+        "depends_on": ("host-running", "project-registered"),
+    },
     "project-identity": {"capabilities": {"project-identity"}, "depends_on": ("host-running", "project-registered")},
     "workspace": {"capabilities": {"workspace"}, "depends_on": ("host-running",),
                    "produces": ("workspace-checkout",)},
@@ -1530,7 +1540,8 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
                             project_id,
                             service_api_token(graph) or "",
                             lambda path, token: request(path, token=token))),
-               cases=["S-043.1", "S-196.1", "S-124.1", "S-124.2", "S-124.3", "S-124.4",
+               cases=["S-043.1", "S-196.1", "S-196.2", "S-196.3", "S-196.4",
+                      "S-124.1", "S-124.2", "S-124.3", "S-124.4",
                       "S-124.5", "S-124.6", "S-124.8", "S-124.9", "S-124.12", "S-051.1",
                       "S-320.1", "S-320.2"],
                record_empty_success=False)

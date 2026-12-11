@@ -235,6 +235,61 @@ class ServiceJourneyTests(unittest.TestCase):
                                   for claim in journey.result().case_run["claims"]},
                                  {"S-022.5": "PASS"})
 
+    def test_s196_selected_owner_invokes_the_project_registry_flow(self):
+        root = Path(__file__).resolve().parents[2]
+        owner_steps = {
+            "S-196.1": "register isolated project A and B",
+            "S-196.2": "list and select each current project",
+            "S-196.3": "resolve effective config from each project subdirectory",
+            "S-196.4": "reject unknown project context and keep local CLI commands available",
+        }
+        outer_cases = ["S-043.1", "S-196.1", "S-196.2", "S-196.3", "S-196.4",
+                       "S-124.1", "S-124.2", "S-124.3", "S-124.4",
+                       "S-124.5", "S-124.6", "S-124.8", "S-124.9", "S-124.12", "S-051.1",
+                       "S-320.1", "S-320.2"]
+        selected_runners = ("service-local:explore", "service-secured:explore")
+        for case_id, selected_step in owner_steps.items():
+            with self.subTest(case=case_id):
+                groups = service_selection_groups(root, runner_selector="service-local:explore")
+                project_registry = groups["project-registry"]
+                self.assertIn(case_id, project_registry["cases"])
+                self.assertIn(selected_step, project_registry["steps"])
+                selection = JourneySelection(
+                    requested=(case_id,), claims=frozenset({case_id}),
+                    owning_steps={selected_step: (case_id,)},
+                    prerequisite_steps=frozenset(
+                        {"register isolated project A and B"} if case_id != "S-196.1" else set()),
+                    prerequisite_flows=frozenset(), capabilities=frozenset({"projects"}),
+                    runner_selector="service-local:explore", requested_runners="",
+                    completion_owners={selected_step: (case_id,)},
+                )
+                journey = Journey("local", f"s196-flow-{case_id}", selection=selection)
+                graph = FlowGraph(
+                    journey, {name: spec.get("depends_on", ()) for name, spec in groups.items()},
+                    states={state: {"passed": True, "evidence": "fixture prerequisite"}
+                            for state in project_registry["depends_on"]},
+                    state_producers=STATE_PRODUCERS, groups=groups,
+                )
+                calls = []
+
+                def invoke_project_registry_steps():
+                    calls.append("run_project_registry_steps")
+                    for registered_case, name in owner_steps.items():
+                        journey.step(name, "projects", lambda: None, cases=[registered_case],
+                                     runners=selected_runners)
+
+                status = graph.flow(
+                    "project registry and current-project flows", "project-registry", "projects",
+                    invoke_project_registry_steps, cases=outer_cases, record_empty_success=False,
+                )
+
+                self.assertTrue(graph.group_selected("project-registry"))
+                self.assertEqual(calls, ["run_project_registry_steps"])
+                self.assertEqual(status, "PASS")
+                statuses = {claim["claimId"]: claim["status"]
+                            for claim in journey.result().case_run["claims"]}
+                self.assertEqual(statuses[case_id], "PASS")
+
     def test_s292_vibeproxy_install_claim_is_owned_and_selected_without_neighbor_claims(self):
         root = Path(__file__).resolve().parents[2]
         source = "e2e/journey/gateway_steps.py"
