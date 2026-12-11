@@ -61,12 +61,59 @@ from journey_resources import active_platform_root, case_catalog_root
 
 
 class OptionalComponentPromptTests(unittest.TestCase):
+    def test_s348_profile_environment_discards_inherited_project_and_platform_overrides(self):
+        with tempfile.TemporaryDirectory(prefix="s348-env-") as directory:
+            home = Path(directory) / "home"
+            project = home / "project"
+            project.mkdir(parents=True)
+            inherited = {
+                "HOME": "/shared/home",
+                "KB_HOME": "/shared/kb",
+                "KB_PLATFORM_ROOT": "/shared/platform",
+                "KB_PROJECT_ROOT": "/shared/project",
+                "KB_PROJECT_ID": "prj_shared",
+                "KB_NET_OFFSET": "200",
+                "OPENAI_API_KEY": "inherited-key",
+                "PATH": "/usr/bin",
+            }
+            child = installer_case_steps.component_profile_environment(
+                inherited, home, project, "s348-isolated")
+            self.assertEqual(child["HOME"], str(home.resolve()))
+            self.assertEqual(child["KB_PROJECT_ROOT"], str(project.resolve()))
+            self.assertNotIn("KB_PROJECT_ID", child)
+            for key in ("KB_HOME", "KB_PLATFORM_ROOT", "KB_NET_OFFSET", "OPENAI_API_KEY"):
+                self.assertNotIn(key, child)
+
     def test_installed_matrix_covers_each_public_optional_selection_once(self):
         self.assertEqual(installer_case_steps.optional_component_selection_matrix(), (
             (), ("workflow",), ("mcp",), ("studio",),
             ("workflow", "mcp"), ("workflow", "studio"),
             ("mcp", "studio"), ("workflow", "mcp", "studio"),
         ))
+
+    def test_s348_studio_browser_profiles_match_only_the_case_profiles(self):
+        profiles = {
+            selection: installer_case_steps.studio_component_browser_profile(selection)
+            for selection in installer_case_steps.optional_component_selection_matrix()
+        }
+        self.assertEqual(profiles[()], None)
+        self.assertEqual(profiles[("studio",)], "studio-only")
+        self.assertEqual(profiles[("workflow", "studio")], "workflow-studio")
+        self.assertEqual(profiles[("workflow", "mcp", "studio")], "all")
+        for selection in (("workflow",), ("mcp",), ("mcp", "studio"), ("workflow", "mcp")):
+            self.assertIsNone(profiles[selection], selection)
+
+    def test_s348_health_url_must_be_a_loopback_http_origin(self):
+        for health_url in ("http://127.0.0.1:45000/health", "http://[::1]:45000/health",
+                           "http://localhost:45000/health"):
+            with self.subTest(health_url=health_url):
+                self.assertEqual(installer_case_steps.loopback_gateway_origin(health_url),
+                                 health_url.split("/health")[0])
+        for health_url in ("http://example.test:45000/health", "http://0.0.0.0:45000/health",
+                           "file:///tmp/health", "http://user:pass@127.0.0.1:45000/health",
+                           "http://127.0.0.1:not-a-port/health", None, {"url": "http://127.0.0.1"}):
+            with self.subTest(health_url=health_url), self.assertRaises(ValueError):
+                installer_case_steps.loopback_gateway_origin(health_url)
 
     def test_selected_service_graph_includes_transitive_dependencies(self):
         bundle = {

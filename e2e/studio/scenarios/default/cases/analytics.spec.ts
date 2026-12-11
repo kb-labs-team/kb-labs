@@ -73,9 +73,11 @@ test('Installed analytics overview shows persisted activity and distinguishes ab
   await page.goto(`${GATEWAY}/analytics/overview`)
   await expect(page.getByRole('heading', { name: 'Analytics Overview', exact: true })).toBeVisible()
   await expect(page.getByText('Total Events', { exact: true })).toBeVisible()
+  const totalEventsMetric = page.getByText('Total Events', { exact: true }).locator('..')
+  await expect(totalEventsMetric).toHaveCount(1)
   const stats = await (await statsResponse).json() as { data?: { totalEvents?: number } }
   expect(stats.data?.totalEvents, 'The overview stats must include the recorded fixture event').toBeGreaterThan(0)
-  await expect(page.getByText(String(stats.data?.totalEvents), { exact: true })).toBeVisible()
+  await expect(totalEventsMetric.getByText(String(stats.data?.totalEvents), { exact: true })).toBeVisible()
 
   const llm = await (await llmResponse).json() as { data?: { totalRequests?: number } }
   const verifyUsage = async (requests: number | undefined) => {
@@ -117,7 +119,11 @@ test('Installed analytics overview shows persisted activity and distinguishes ab
   await expect(page.getByRole('heading', { name: 'Analytics Overview', exact: true })).toBeVisible()
   const afterStats = await (await afterStatsResponse).json() as { data?: { totalEvents?: number } }
   expect(afterStats.data?.totalEvents).toBeGreaterThanOrEqual(stats.data?.totalEvents ?? 0)
-  await expect(page.getByText(String(afterStats.data?.totalEvents), { exact: true })).toBeVisible()
+  const totalEventsMetricAfterRestart = page.getByText('Total Events', { exact: true }).locator('..')
+  await expect(totalEventsMetricAfterRestart).toHaveCount(1)
+  await expect(totalEventsMetricAfterRestart.getByText(
+    String(afterStats.data?.totalEvents), { exact: true },
+  )).toBeVisible()
   const afterLlm = await (await afterLlmResponse).json() as { data?: { totalRequests?: number } }
   await verifyUsage(afterLlm.data?.totalRequests)
 })

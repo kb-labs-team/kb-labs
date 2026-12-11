@@ -8,6 +8,7 @@ import json
 import hashlib
 import base64
 import copy
+import ipaddress
 import errno
 import os
 import platform
@@ -88,6 +89,41 @@ def optional_component_selection_matrix() -> tuple[tuple[str, ...], ...]:
             ("mcp", "studio"), ("workflow", "mcp", "studio"))
 
 
+def studio_component_browser_profile(components: Sequence[str]) -> str | None:
+    """Return the Studio browser profile explicitly required by S-348."""
+    selected = set(components)
+    if selected == {"studio"}:
+        return "studio-only"
+    if selected == {"workflow", "studio"}:
+        return "workflow-studio"
+    if selected == {"workflow", "mcp", "studio"}:
+        return "all"
+    return None
+
+
+def loopback_gateway_origin(health_url: str) -> str:
+    """Validate the installer's health URL before the Journey contacts its host."""
+    if not isinstance(health_url, str):
+        raise ValueError("Gateway health URL must be a string")
+    parsed = urlsplit(health_url)
+    try:
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("Gateway health URL has an invalid authority") from error
+    if (parsed.scheme not in {"http", "https"} or not hostname or not parsed.netloc
+            or parsed.username is not None or parsed.password is not None
+            or port is None or not 1 <= port <= 65535):
+        raise ValueError("Gateway health URL must be an HTTP(S) loopback URL with a valid port")
+    try:
+        is_loopback = ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        is_loopback = hostname.lower().rstrip(".") == "localhost"
+    if not is_loopback:
+        raise ValueError("Gateway health URL host must be loopback")
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
 def selected_component_service_ids(platform_bundle: dict, components: Sequence[str]) -> set[str]:
     """Resolve selected and baseline services through the sealed default graph."""
     metadata = platform_bundle.get("serviceSelection", {})
@@ -120,6 +156,26 @@ def selected_component_service_ids(platform_bundle: dict, components: Sequence[s
     for service_id in roots:
         include(service_id)
     return selected
+
+
+def component_profile_environment(base: Mapping[str, str], home: Path, project: Path,
+                                  label: str) -> dict[str, str]:
+    """Build a profile env that cannot inherit another Journey project or platform."""
+    home = Path(home).expanduser().resolve()
+    project = Path(project).expanduser().resolve()
+    child_env = dict(base)
+    child_env.update({
+        "HOME": str(home),
+        "XDG_DATA_HOME": str(home / ".local" / "share"),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+        "KB_JOURNEY_HOME_LABEL": label,
+        "KB_PROJECT_ROOT": str(project),
+    })
+    for key in ("KB_HOME", "KB_PLATFORM_ROOT", "KB_PROJECT_ID", "KB_NET_OFFSET", "OPENAI_API_KEY"):
+        child_env.pop(key, None)
+    child_env["PATH"] = str(home / ".local" / "bin") + os.pathsep + child_env.get("PATH", "")
+    return child_env
 
 
 def start_historical_workflow_port_holder(port: int = 7778) -> subprocess.Popen[str] | None:
@@ -230,15 +286,8 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                 root = home / "platform"
                 project = home / "project"
                 project.mkdir()
-                child_env = dict(env)
-                child_env["HOME"] = str(home)
-                child_env["XDG_DATA_HOME"] = str(home / ".local" / "share")
-                child_env["XDG_CONFIG_HOME"] = str(home / ".config")
-                child_env["XDG_CACHE_HOME"] = str(home / ".cache")
-                child_env["KB_JOURNEY_HOME_LABEL"] = f"s348-profile-{profile_index}"
-                for key in ("KB_HOME", "KB_PLATFORM_ROOT", "KB_NET_OFFSET", "OPENAI_API_KEY"):
-                    child_env.pop(key, None)
-                child_env["PATH"] = str(home / ".local" / "bin") + os.pathsep + child_env.get("PATH", "")
+                child_env = component_profile_environment(
+                    env, home, project, f"s348-profile-{profile_index}")
                 answered: set[str] = set()
 
                 def answer_prompts(transcript: str) -> str | None:
@@ -324,11 +373,14 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                             or json.loads(local_access_patch.get("json", "null")) != "local"):
                         raise RuntimeError(f"{components!r} install did not resolve the local no-login scope")
                     health_url = plan.get("host", {}).get("healthUrl")
-                    parsed_health = urlsplit(health_url or "")
-                    if not parsed_health.scheme or not parsed_health.netloc:
+                    try:
+                        gateway_url = loopback_gateway_origin(health_url or "")
+                    except ValueError:
                         raise RuntimeError(f"{components!r} plan omitted a loopback host health URL")
-                    gateway_url = f"{parsed_health.scheme}://{parsed_health.netloc}"
                     project_id = receipt.get("projectId")
+                    if not isinstance(project_id, str) or not project_id:
+                        raise RuntimeError(f"{components!r} install receipt omitted its registered project ID")
+                    child_env["KB_PROJECT_ID"] = project_id
 
                     # The baseline REST route starts the registered project's runtime. All
                     # missing-capability probes below use the same local, tokenless scope.
@@ -445,7 +497,8 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         except Exception as error:
                             raise RuntimeError(f"selected MCP project fixture failed: {error}") from error
 
-                    if "studio" in components:
+                    profile = studio_component_browser_profile(components)
+                    if profile is not None:
                         from studio_steps import playwright_case_passed, run_studio_browser_step
 
                         other_project = home / "other-project"
@@ -459,7 +512,6 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         other_id = other_payload.get("project", {}).get("id")
                         if not isinstance(other_id, str) or not other_id or other_id == project_id:
                             raise RuntimeError("Studio project-selection fixture did not register a distinct project")
-                        profile = "all" if set(components) == {"workflow", "mcp", "studio"} else "studio-only"
                         studio_env = dict(child_env)
                         studio_env.update({
                             "GATEWAY_URL": gateway_url,

@@ -20,7 +20,9 @@ describe('AnalyticsOverviewPage', () => {
     const sources = {
       analytics,
       adapters: {
-        getLLMUsage: vi.fn().mockResolvedValue({}),
+        // Deliberately duplicate Total Events so the assertion proves the value
+        // is scoped to its metric rather than selected globally.
+        getLLMUsage: vi.fn().mockResolvedValue({ totalRequests: 3 }),
         getEmbeddingsUsage: vi.fn().mockResolvedValue({}),
       },
     } as unknown as DataSources;
@@ -37,8 +39,9 @@ describe('AnalyticsOverviewPage', () => {
     );
 
     expect(await screen.findByText('Analytics Overview', {}, { timeout: 10_000 })).toBeDefined();
-    expect(await screen.findByText('Total Events', { exact: true })).toBeDefined();
-    expect(screen.getByText('3', { exact: true })).toBeDefined();
+    const totalEventsMetric = (await screen.findByText('Total Events', { exact: true })).parentElement;
+    expect(totalEventsMetric).not.toBeNull();
+    expect(await within(totalEventsMetric as HTMLElement).findByText('3', { exact: true })).toBeDefined();
     expect(await screen.findByText(notice.message, { exact: true })).toBeDefined();
     expect(await screen.findByText(notice.hint, { exact: true })).toBeDefined();
   });

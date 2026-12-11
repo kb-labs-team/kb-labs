@@ -120,9 +120,9 @@ test('selected project workflow history shows its successful and failed runs @S-
   await expect(page.getByText('FAILED', { exact: true })).toBeVisible();
 });
 
-test('all selected capabilities expose successful and catalogued failed run details @S-348.4', async ({ page }) => {
-  test.skip(process.env.KB_STUDIO_COMPONENT_SELECTION_PROFILE !== 'all',
-    'Enabled for the installed all-components profile')
+test('selected Workflow and Studio expose successful and catalogued failed run details @S-348.4', async ({ page }) => {
+  test.skip(!['all', 'workflow-studio'].includes(process.env.KB_STUDIO_COMPONENT_SELECTION_PROFILE ?? ''),
+    'Enabled for installed profiles that select Workflow and Studio')
   expect(projectId, 'the installed project ID must be provided').toBeTruthy()
   expect(healthyRunId, 'the installed Workflow run must provide a successful run ID').toBeTruthy()
   expect(failedRunId, 'the installed Workflow run must provide a failed run ID').toBeTruthy()
