@@ -217,7 +217,7 @@ export async function registerRoutes(
 
   registerMetricsRoutes(server, config);
 
-  await registerPluginSnapshotRoutes(server, config, registry);
+  await registerPluginSnapshotRoutes(server, config, registry, projectExecution?.projectId);
 
   // Workflow SSE streaming (long-lived connections that can't go through plugin execution)
   // All CRUD operations are handled by the project-scoped workflow service route.

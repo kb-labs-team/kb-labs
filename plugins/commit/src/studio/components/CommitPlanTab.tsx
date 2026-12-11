@@ -2,7 +2,7 @@
  * CommitPlanTab — commit plan viewer with generate/apply/push/reset actions.
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { theme } from 'antd';
 import {
   useData, useMutateData, useNotification, useTheme, useElapsedTimer,
@@ -71,6 +71,12 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
   const [genStartedAt, setGenStartedAt] = useState<string | undefined>(undefined);
   const [phraseIdx, setPhraseIdx] = useState(0);
   const [llmAdapterMissing, setLlmAdapterMissing] = useState(false);
+  const pendingSecretConfirm = useRef<ReturnType<typeof UIModalConfirm> | null>(null);
+
+  useEffect(() => () => {
+    pendingSecretConfirm.current?.destroy();
+    pendingSecretConfirm.current = null;
+  }, []);
 
   const { data: statusData, isLoading: statusLoading, refetch: refetchStatus } = useData<StatusData>(
     '/v1/plugins/commit/status', { params: { scope }, enabled: !!scope },
@@ -111,13 +117,18 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
   const handleGenerate = () => {
     setLlmAdapterMissing(false);
     if (allowSecrets) {
-      UIModalConfirm({
+      pendingSecretConfirm.current?.destroy();
+      pendingSecretConfirm.current = UIModalConfirm({
         title: 'Allow Secrets?',
         icon: <UIIcon name="ExclamationCircleOutlined" />,
         content: 'Files may contain secrets. This bypasses security checks.',
         okText: 'Proceed',
         okType: 'danger',
-        onOk: () => generate.mutate({ scope, allowSecrets: true, autoConfirm: true }, { onSuccess: refetchAll }),
+        onOk: () => {
+          pendingSecretConfirm.current = null;
+          generate.mutate({ scope, allowSecrets: true, autoConfirm: true }, { onSuccess: refetchAll });
+        },
+        onCancel: () => { pendingSecretConfirm.current = null; },
       });
     } else {
       generate.mutate({ scope, allowSecrets: false, autoConfirm: false }, {

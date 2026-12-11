@@ -56,6 +56,33 @@ func TestWriteLock_PluginsAndAdaptersOnly(t *testing.T) {
 	}
 }
 
+func TestWriteLockLeavesDualRoleProjectOverlayUntouched(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".kb-platform-launch.json"), []byte(`{"launchers":["cli/bin/dist/bin.js"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	overlayPath := filepath.Join(root, ".kb", "marketplace.project.lock")
+	overlay := []byte("project overlay fixture\n")
+	if err := os.WriteFile(overlayPath, overlay, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writePackageJSON(t, root, "@kb-labs/plugin-commit", `{"name":"@kb-labs/plugin-commit"}`)
+	artifacts := []contracts.Artifact{{ID: "@kb-labs/plugin-commit", Kind: "plugin", Package: "@kb-labs/plugin-commit", Version: "1.0.0"}}
+
+	if err := WriteLock(root, root, artifacts, time.Now()); err != nil {
+		t.Fatalf("WriteLock: %v", err)
+	}
+	if got, err := os.ReadFile(overlayPath); err != nil || string(got) != string(overlay) {
+		t.Fatalf("project overlay changed: got %q, err=%v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".kb", "marketplace.lock")); err != nil {
+		t.Fatalf("canonical platform lock was not written: %v", err)
+	}
+}
+
 func TestReadLockRejectsPluginWithoutPackage(t *testing.T) {
 	root := t.TempDir()
 	lockPath := filepath.Join(root, ".kb", "marketplace.lock")

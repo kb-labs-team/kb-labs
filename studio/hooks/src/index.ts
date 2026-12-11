@@ -1,5 +1,6 @@
 // Page context
 export { PageContextProvider, usePageContext, type PageContext } from './page-context.js';
+export { ProjectScopeProvider, useProjectScope } from './project-scope-context.js';
 
 // Hooks
 export { usePage } from './use-page.js';

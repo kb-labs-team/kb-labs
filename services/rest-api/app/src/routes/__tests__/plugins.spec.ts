@@ -84,7 +84,7 @@ vi.mock('node:fs', async (importOriginal) => ({
   // Real module underneath: the state-dir resolver reached through core-registry needs realpath.
   ...(await importOriginal<typeof import('node:fs')>()),
   existsSync: vi.fn().mockReturnValue(true),
-  statSync: vi.fn().mockReturnValue({ isFile: () => true, size: 42 }),
+  statSync: vi.fn().mockReturnValue({ isFile: () => true, size: 42, mtimeMs: 42 }),
   createReadStream: vi.fn().mockReturnValue(Buffer.from('fake-chunk')),
 }));
 
@@ -1069,7 +1069,7 @@ describe('registerPluginSnapshotRoutes', () => {
     function makeWidgetSnapshot(pluginRoot: string) {
       const manifest = createMockManifest({
         id: '@kb-labs/workflow',
-        studio: { version: 2 } as ManifestV3['studio'],
+        studio: { version: 2, remoteName: 'workflowPlugin', pages: [], menus: [] },
       });
       return createMockSnapshot([
         { pluginId: '@kb-labs/workflow', manifest, pluginRoot, source: 'workspace' },
@@ -1087,6 +1087,26 @@ describe('registerPluginSnapshotRoutes', () => {
 
       expect(response.statusCode).toBe(200);
       expect(response.headers['cache-control']).toBe('public, max-age=10, must-revalidate');
+    });
+
+    // case: S-123.2
+    it('serves project widgets within the REST service prefix and advertises the Gateway URL', async () => {
+      const cliApi = { snapshot: vi.fn(() => makeWidgetSnapshot(pluginRoot)) } as unknown as IEntityRegistry;
+      await registerPluginSnapshotRoutes(app, BASE_CONFIG, cliApi, 'project-a');
+
+      const registry = await app.inject('/api/v1/studio/registry');
+      expect(registry.statusCode, registry.body).toBe(200);
+      expect(registry.json().data.plugins[0].remoteEntryUrl).toMatch(
+        /^\/api\/v1\/projects\/project-a\/rest\/plugins\/@kb-labs\/workflow\/widgets\/remoteEntry\.js\?v=1\.0\.0-\d+$/,
+      );
+      const widget = await app.inject('/api/v1/plugins/@kb-labs/workflow/widgets/remoteEntry.js');
+      expect(widget.statusCode).toBe(200);
+      expect(widget.headers['cache-control']).toBe('private, max-age=10, must-revalidate');
+      expect(fsSync.createReadStream).toHaveBeenCalledWith(path.join(pluginRoot, 'dist', 'widgets', 'remoteEntry.js'));
+
+      const chunk = await app.inject('/api/v1/plugins/@kb-labs/workflow/widgets/162.js');
+      expect(chunk.statusCode).toBe(200);
+      expect(chunk.headers['cache-control']).toBe('private, no-cache');
     });
 
     it('serves non-entry chunk with no-cache in dev (was immutable — broke MF hot reload)', async () => {

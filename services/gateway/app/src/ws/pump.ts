@@ -44,7 +44,7 @@ function safeClose(ws: WebSocket, code?: number, reason?: Buffer | string): void
   }
 }
 
-export function pumpBidirectional(client: WebSocket, upstream: WebSocket, logger: ILogger): void {
+export function pumpBidirectional(client: WebSocket, upstream: WebSocket, logger: Pick<ILogger, 'info' | 'warn'>): void {
   const pending: Array<{ data: RawData; binary: boolean }> = [];
   let upstreamOpen = false;
   let closed = false;

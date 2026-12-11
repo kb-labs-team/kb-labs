@@ -11,6 +11,7 @@ import type { RestApiConfig } from "@kb-labs/rest-api-core";
 import type { IEntityRegistry, RegistrySnapshot } from '@kb-labs/plugin-contracts';
 import type { ManifestV3 } from "@kb-labs/plugin-contracts";
 import { resolvePluginBasePath, validateManifest } from "@kb-labs/plugin-contracts";
+import { projectServicePath } from "@kb-labs/plugin-contracts/project-service-path";
 import { mountRoutes } from "@kb-labs/plugin-execution/http";
 import {
   mountEventStreams,
@@ -658,11 +659,16 @@ export async function registerPluginSnapshotRoutes(
   server: FastifyInstance,
   config: RestApiConfig,
   registry: IEntityRegistry,
+  projectId?: string,
 ): Promise<void> {
   const basePath = config.basePath;
 
   await registerPluginRegistryRoutes(server, {
     apiBasePath: basePath,
+    ...(projectId ? {
+      widgetsBasePath: `${basePath.replace(/\/$/, '')}/plugins`,
+      widgetsPublicBasePath: projectServicePath(projectId, 'rest', 'plugins'),
+    } : {}),
     includePluginDocs: false,
     getSnapshot: () => restDomainOperationMetrics.observeOperation(
       "plugin.registry.snapshot",

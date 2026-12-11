@@ -42,8 +42,10 @@ export interface PluginRegistryRoutesOptions {
   getSnapshot: () => RegistrySnapshot | Promise<RegistrySnapshot>;
   /** API prefix owned by this service, e.g. `/api/v1`. */
   apiBasePath: string;
-  /** Public URL prefix used by Studio widgets. Defaults to `/plugins`. */
+  /** Route prefix served by this process. Defaults to `/plugins`. */
   widgetsBasePath?: string;
+  /** Authenticated Gateway prefix advertised when widgets are served through a project runtime. */
+  widgetsPublicBasePath?: string;
   /** Register raw README and changelog routes for each discovered plugin. Defaults to true. */
   includePluginDocs?: boolean;
   /** Wrap JSON success responses, for example with the host `{ok,data}` envelope. */
@@ -91,12 +93,13 @@ export function manifestToStudioRegistryEntry(
   if (!studio || studio.version !== 2) { return null; }
 
   const widgetBundleDir = join(pluginRoot, 'dist', 'widgets');
+  const widgetVersion = `${encodeURIComponent(manifest.version)}-${remoteEntryVersion(widgetBundleDir)}`;
   return {
     pluginId: manifest.id,
     ...(manifest.display?.name ? { displayName: manifest.display.name } : {}),
     pluginVersion: manifest.version,
     remoteName: studio.remoteName,
-    remoteEntryUrl: `${widgetsBasePath.replace(/\/$/, '')}/${manifest.id}/widgets/remoteEntry.js?v=${remoteEntryVersion(widgetBundleDir)}`,
+    remoteEntryUrl: `${widgetsBasePath.replace(/\/$/, '')}/${manifest.id}/widgets/remoteEntry.js?v=${widgetVersion}`,
     pages: studio.pages ?? [],
     menus: studio.menus ?? [],
   };
@@ -271,6 +274,14 @@ export async function registerPluginRegistryRoutes(
   options: PluginRegistryRoutesOptions,
 ): Promise<void> {
   const widgetsBasePath = options.widgetsBasePath ?? '/plugins';
+  const widgetsPublicBasePath = options.widgetsPublicBasePath ?? widgetsBasePath;
+  const entryCache = options.widgetsPublicBasePath
+    ? 'private, max-age=10, must-revalidate'
+    : 'public, max-age=10, must-revalidate';
+  // Projects can change plugin versions while chunks retain their filenames.
+  const chunkCache = options.widgetsPublicBasePath
+    ? 'private, no-cache'
+    : process.env.NODE_ENV === 'production' ? 'public, max-age=31536000, immutable' : 'no-cache';
   const sendSuccess = options.sendSuccess ?? ((_reply, value) => value);
   const sendFailure = options.sendFailure ?? ((reply, error) => reply.code(500).send({
     error: 'Failed to load plugin registry',
@@ -301,7 +312,7 @@ export async function registerPluginRegistryRoutes(
     },
   }, async (_request, reply) => {
     try {
-      return sendSuccess(reply, buildStudioRegistry(await options.getSnapshot(), widgetsBasePath));
+      return sendSuccess(reply, buildStudioRegistry(await options.getSnapshot(), widgetsPublicBasePath));
     } catch (error) {
       return sendFailure(reply, error);
     }
@@ -369,11 +380,7 @@ export async function registerPluginRegistryRoutes(
         return reply
           .type(MIME[extname(realTarget)] ?? 'application/octet-stream')
           .header('Content-Length', fileStat.size)
-          .header('Cache-Control', isEntry
-            ? 'public, max-age=10, must-revalidate'
-            : process.env.NODE_ENV === 'production'
-              ? 'public, max-age=31536000, immutable'
-              : 'no-cache')
+          .header('Cache-Control', isEntry ? entryCache : chunkCache)
           .send(createReadStream(realTarget));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') {

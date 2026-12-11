@@ -18,10 +18,15 @@
 
 import {
   request as httpRequest,
+  type Server,
   type IncomingHttpHeaders,
   type IncomingMessage,
 } from "node:http";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import fastifyWebsocket from "@fastify/websocket";
+import WebSocket from "ws";
+import { FORWARDED_IDENTITY_HEADER_NAMES } from "@kb-labs/gateway-contracts";
+import { pumpBidirectional } from "./ws/pump.js";
 import { createErrorEnvelope, getCatalogEntry, isErrorCode, isErrorEnvelope, normalizeHttpFailure, type ErrorEnvelope } from "@kb-labs/core-platform";
 import type { IServiceTransport, ProjectServiceConnectionInfo } from "@kb-labs/core-platform";
 import { validateProjectServiceDeclarations, type ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
@@ -30,6 +35,25 @@ import { isTrustedGatewayOrigin, type ProjectOriginTrustOptions } from "./projec
 
 /** Path prefix under which project-scoped APIs are served. */
 export const PROJECT_ROUTE_PREFIX = "/api/v1/projects";
+
+/** Close project upgrade sockets rejected before the scoped websocket plugin hook runs. */
+export function registerProjectWsRejectionCleanup(app: FastifyInstance): void {
+  const projectUpgradeRequests = new WeakSet<object>();
+  app.addHook("onRequest", (request, _reply, done) => {
+    const rawPath = (request.raw.url ?? request.url).split("?", 1)[0] ?? "/";
+    if (request.headers.upgrade?.toLowerCase() === "websocket" &&
+      (rawPath === PROJECT_ROUTE_PREFIX || rawPath.startsWith(`${PROJECT_ROUTE_PREFIX}/`))) {
+      projectUpgradeRequests.add(request.raw);
+    }
+    done();
+  });
+  app.addHook("onResponse", (request, _reply, done) => {
+    // The scoped @fastify/websocket hook cannot mark request.ws if a root auth
+    // hook rejects first; close its raw upgraded socket after the HTTP reply.
+    if (projectUpgradeRequests.has(request.raw)) { request.raw.socket.destroy(); }
+    done();
+  });
+}
 
 /** Where to send one request, plus what to tell the runtime. */
 export interface ProjectUpstream {
@@ -319,23 +343,40 @@ export async function registerProjectRoutes(
   projectTransport: Pick<IServiceTransport, "resolveProjectService">,
   timeoutMs = 30_000,
   originTrust: ProjectOriginTrustOptions = { publicUrl: process.env.GATEWAY_PUBLIC_URL, authEnabled: true },
+  websocketServer?: Server,
 ): Promise<void> {
   validateProjectServiceDeclarations(services);
   await app.register(async function projectRoutes(scope) {
+    const pendingWebSocketLeases = new WeakMap<FastifyRequest, { upstream: ProjectServiceConnectionInfo; release(): void }>();
+    if (websocketServer) {
+      await scope.register(fastifyWebsocket, {
+        options: {
+          server: websocketServer,
+          maxPayload: 16 * 1024 * 1024,
+          handleProtocols(protocols) { return protocols.values().next().value ?? false; },
+        },
+        preClose(done) {
+          for (const client of this.websocketServer.clients) { client.terminate(); }
+          websocketServer.removeAllListeners("upgrade");
+          this.websocketServer.close(done);
+        },
+      });
+      scope.addHook("onResponse", (request, _reply, done) => {
+        const lease = pendingWebSocketLeases.get(request);
+        if (lease) {
+          pendingWebSocketLeases.delete(request);
+          lease.release();
+        }
+        done();
+      });
+    }
     // The body is streamed to the runtime as-is: no parsing, no size cap here.
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", (_request, payload, done) => {
       done(null, payload);
     });
 
-    const registerProjectRoute = (url: string) => scope.route<{ Params: { projectId: string; serviceId: string } }>({
-      // HEAD is exposed by Fastify for the GET route and reaches the same handler.
-      method: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      url,
-      schema: {
-        hide: true,
-      },
-      handler: async (request, reply) => {
+    const projectHandler = async (request: FastifyRequest<{ Params: { projectId: string; serviceId: string } }>, reply: FastifyReply) => {
         const { projectId, serviceId } = request.params;
         const suppressTrustedOrigin = isTrustedGatewayOrigin({
           origin: typeof request.headers.origin === "string" ? request.headers.origin : undefined,
@@ -536,9 +577,181 @@ export async function registerProjectRoutes(
           }
         }
         return reply.code(response.statusCode ?? 502).send(response);
-      },
-    });
-    registerProjectRoute(`${PROJECT_ROUTE_PREFIX}/:projectId/:serviceId`);
-    registerProjectRoute(`${PROJECT_ROUTE_PREFIX}/:projectId/:serviceId/*`);
+      };
+
+    const registerProjectRoute = (url: string, supportsWebSocket: boolean) => {
+      const common = {
+        url,
+        schema: { hide: true },
+        handler: projectHandler,
+      };
+      if (supportsWebSocket && websocketServer) {
+        scope.route<{ Params: { projectId: string; serviceId: string } }>({
+          ...common,
+          method: "GET",
+          preHandler: async (request, reply) => {
+            if (request.headers.upgrade?.toLowerCase() !== "websocket") {return;}
+            if (!request.authContext) {
+              return reply.code(401).send({ ok: false, error: { code: "KB_AUTH_REQUIRED", message: "Authentication is required." } });
+            }
+            const rawUrl = request.raw.url ?? request.url;
+            if (!projectPluginWebSocketPath(rawUrl, request.params.projectId, request.params.serviceId)) {
+              return reply.code(404).send({ ok: false, error: { code: "KB_PROJECT_SERVICE_NOT_FOUND", message: "Project WebSocket route was not found." } });
+            }
+            const origin = typeof request.headers.origin === "string" ? request.headers.origin : undefined;
+            if (request.userAuthContext?.source === "cookie" && !origin) {
+              return reply.code(403).send({ ok: false, error: { code: "KB_AUTH_FORBIDDEN", message: "A trusted Origin is required for cookie-authenticated WebSocket connections." } });
+            }
+            if (origin && !isTrustedGatewayOrigin({
+              origin,
+              host: typeof request.raw.headers.host === "string" ? request.raw.headers.host : undefined,
+              peerAddress: request.raw.socket.remoteAddress,
+              localPort: request.raw.socket.localPort,
+            }, originTrust)) {
+              return reply.code(403).send({ ok: false, error: { code: "KB_AUTH_FORBIDDEN", message: "The WebSocket Origin is not trusted." } });
+            }
+            const service = services.find((candidate) => candidate.serviceId === request.params.serviceId);
+            if (!service || service.serviceId !== "rest") {
+              return reply.code(404).send({ ok: false, error: { code: "KB_PROJECT_SERVICE_NOT_FOUND", message: "Project WebSocket service was not found." } });
+            }
+            let upstream: ProjectServiceConnectionInfo | undefined;
+            try {
+              upstream = await projectTransport.resolveProjectService(request.params.projectId, service.serviceId);
+            } catch (error) {
+              return sendError(reply, request, error, request.params.projectId, service.serviceId);
+            }
+            if (!upstream) {
+              return sendError(reply, request, new ProjectRoutingError(createErrorEnvelope(
+                "KB_HOST_SERVICE_ADDRESS_MISSING",
+                { details: { service: service.serviceId, project: request.params.projectId }, correlationId: String(request.id) },
+              )), request.params.projectId, service.serviceId);
+            }
+            let released = false;
+            const release = (): void => {
+              if (released) {return;}
+              released = true;
+              upstream.release?.();
+            };
+            if (request.raw.socket.destroyed) {
+              release();
+              return;
+            }
+            pendingWebSocketLeases.set(request, { upstream, release });
+            request.raw.socket.once("close", () => {
+              pendingWebSocketLeases.delete(request);
+              release();
+            });
+          },
+          wsHandler: async (client, request) => {
+            const route = projectPluginWebSocketPath(request.raw.url ?? request.url, request.params.projectId, request.params.serviceId);
+            if (!route) { client.close(1008, "Project WebSocket route not found"); return; }
+            const service = services.find((candidate) => candidate.serviceId === request.params.serviceId);
+            if (!service || service.serviceId !== "rest") { client.close(1008, "Project WebSocket service not found"); return; }
+            const pending = pendingWebSocketLeases.get(request);
+            pendingWebSocketLeases.delete(request);
+            if (!pending) {client.close(1011, "Project WebSocket lease unavailable"); return;}
+
+            const clientSocket = client as unknown as WebSocket;
+            const projectUpstream = pending.upstream;
+            const release = pending.release;
+            let projectWs: WebSocket | undefined;
+            let clientClosed = false;
+            clientSocket.once("close", () => {
+              clientClosed = true;
+              projectWs?.terminate();
+              release();
+            });
+            clientSocket.once("error", () => {
+              clientClosed = true;
+              projectWs?.terminate();
+              release();
+            });
+
+            try {
+              if (clientClosed || clientSocket.readyState !== WebSocket.OPEN) {release(); return;}
+              const serviceBase = service.rewritePrefix === "/" ? "" : service.rewritePrefix;
+              const targetPath = `${projectUpstream.pathPrefix ?? ""}${serviceBase}${route.path}${route.query ? `?${route.query}` : ""}`;
+              const target = new URL(targetPath, projectUpstream.baseUrl);
+              target.protocol = target.protocol === "https:" ? "wss:" : "ws:";
+              const identityHeaders: Record<string, string> = {};
+              for (const name of FORWARDED_IDENTITY_HEADER_NAMES) {
+                const value = request.headers[name];
+                if (typeof value === "string") { identityHeaders[name] = value; }
+              }
+              const protocols = clientSocket.protocol ? [clientSocket.protocol] : [];
+              projectWs = new WebSocket(target, protocols, {
+                headers: {
+                  ...identityHeaders,
+                  ...projectUpstream.headers,
+                  "x-request-id": String(request.id),
+                  "x-trace-id": typeof request.headers["x-trace-id"] === "string" ? request.headers["x-trace-id"] : String(request.id),
+                },
+                handshakeTimeout: 10_000,
+                maxPayload: 16 * 1024 * 1024,
+              });
+              clientSocket.pause();
+              pumpBidirectional(clientSocket, projectWs, request.kbLogger ?? {
+                info: (message: string, meta?: Record<string, unknown>) => request.log.info(meta, message),
+                warn: (message: string, meta?: Record<string, unknown>) => request.log.warn(meta, message),
+              });
+              projectWs.once("open", () => {
+                clientSocket.resume();
+              });
+              projectWs.once("close", release);
+              projectWs.once("error", () => {
+                if (clientSocket.readyState === WebSocket.OPEN) {clientSocket.close(1011, "Project WebSocket unavailable");}
+                release();
+              });
+              projectWs.once("unexpected-response", (upstreamRequest, response) => {
+                request.log.warn({ statusCode: response.statusCode }, "Project WebSocket upstream rejected the upgrade");
+                response.destroy();
+                upstreamRequest.destroy();
+                projectWs?.terminate();
+                if (clientSocket.readyState === WebSocket.OPEN) {clientSocket.close(1011, "Project WebSocket unavailable");}
+                release();
+              });
+            } catch (error) {
+              release();
+              request.kbLogger?.warn("Project WebSocket upstream could not be resolved", {
+                error: error instanceof Error ? error.message : String(error),
+              });
+              if (clientSocket.readyState === WebSocket.OPEN) {clientSocket.close(1011, "Project WebSocket unavailable");}
+            }
+          },
+        });
+        scope.route<{ Params: { projectId: string; serviceId: string } }>({ ...common, method: ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"] });
+        return;
+      }
+      scope.route<{ Params: { projectId: string; serviceId: string } }>({
+        ...common,
+        // HEAD is exposed by Fastify for the GET route and reaches the same handler.
+        method: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      });
+    };
+    registerProjectRoute(`${PROJECT_ROUTE_PREFIX}/:projectId/:serviceId`, false);
+    registerProjectRoute(`${PROJECT_ROUTE_PREFIX}/:projectId/:serviceId/*`, true);
   });
+}
+
+interface ProjectWebSocketRoute {
+  path: string;
+  query: string;
+}
+
+function projectPluginWebSocketPath(
+  rawUrl: string,
+  projectId: string,
+  serviceId: string,
+): ProjectWebSocketRoute | undefined {
+  if (serviceId !== "rest") {return undefined;}
+  const queryIndex = rawUrl.indexOf("?");
+  const pathname = queryIndex < 0 ? rawUrl : rawUrl.slice(0, queryIndex);
+  if (pathname.split("/").some((part) => part === "." || part === "..")) {return undefined;}
+  const prefix = `${PROJECT_ROUTE_PREFIX}/${projectId}/rest`;
+  if (!pathname.startsWith(`${prefix}/ws/plugins/`)) {return undefined;}
+  if (!/^\/api\/v1\/projects\/[A-Za-z0-9_-]+\/rest\/ws\/plugins\/[A-Za-z0-9._~@-]+(?:\/[A-Za-z0-9._~-]+)*$/.test(pathname)) {return undefined;}
+  const query = queryIndex < 0 ? "" : rawUrl.slice(queryIndex + 1);
+  const search = new URLSearchParams(query);
+  search.delete("access_token");
+  return { path: pathname.slice(prefix.length), query: search.toString() };
 }

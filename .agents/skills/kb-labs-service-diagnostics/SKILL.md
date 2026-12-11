@@ -56,8 +56,8 @@ Use structured records as evidence. Do not infer a cause from a single message, 
    a suspected aggregation failure:
 
    ```bash
-   ./tools/kb-dev/kb-dev status --config .kb/devservices.dev.yaml
-   ./tools/kb-dev/kb-dev logs <service> --lines 200 --config .kb/devservices.dev.yaml
+   ./tools/kb-dev/kb-dev status --config .kb/devservices.stand.yaml --net-offset 0
+   ./tools/kb-dev/kb-dev logs <service> --lines 200 --config .kb/devservices.stand.yaml --net-offset 0
    ```
 
    This is **raw process output**, not a replacement read-path. If it contains
@@ -66,11 +66,10 @@ Use structured records as evidence. Do not infer a cause from a single message, 
    reproducer; stop following afterwards. Use `--all` only when a bounded tail
    cannot establish the lifecycle.
 
-   For workspace development, always pass `--config .kb/devservices.dev.yaml`
-   to `kb-dev`. It launches workspace `dist` artifacts. The default manifest
-   may launch an installed platform instead and is not valid evidence for a
-   workspace code change. Preserve central logs before `restart`: it cascades
-   to dependent services.
+   For workspace development, use the [local development stand](../kb-labs-dev-stand/SKILL.md)
+   and always pass `--config .kb/devservices.stand.yaml` and the stand's explicit
+   `--net-offset` to `kb-dev`. It launches workspace artifacts. Preserve central
+   logs before `restart`: it cascades to dependent services.
 
 ## Investigation order
 

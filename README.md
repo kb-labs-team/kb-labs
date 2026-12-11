@@ -118,14 +118,31 @@ Found a vulnerability? Please **do not open a public issue**. Follow the
 
 ## Contributing
 
+For a clean checkout, install Node.js 24.x, Corepack, and Go 1.25 or newer
+(the Go tools select toolchain 1.25.13). The repository pins pnpm 11.4.0 and
+the dev-stand script invokes it through Corepack.
+
 ```bash
-pnpm install
-pnpm build
-pnpm check
-kb-dev start --config .kb/devservices.dev.yaml --net-offset 0
+scripts/dev-stand.sh setup
 ```
 
-The service configuration under `.kb/` is machine-local and may need to be prepared first. Use a different network offset when running an isolated stack.
+The first setup installs frozen dependencies, builds the Go tools and workspace,
+then starts the local development stand. `kb-dev` prepares its local-only
+secret on first start. Later, use `scripts/dev-stand.sh start` for a fast restart
+without reinstalling or rebuilding; `stop` and `status` manage and inspect the
+stand. The default network offset is `0`; use `--net-offset N` (or set
+`KB_DEV_STAND_NET_OFFSET`) to isolate a parallel stand. To run repository
+checks, use `pnpm check` separately.
+
+After setup, `pnpm dev:start`, `pnpm dev:status`, `pnpm dev:restart`,
+`pnpm dev:stop`, and `pnpm dev:logs [service]` manage that same stand and keep
+the selected `KB_DEV_STAND_NET_OFFSET`. For example, `pnpm dev:logs studio`.
+
+The stand uses `.kb/devservices.stand.yaml`; the retired multiprocess recipes
+have been removed. Use `scripts/dev-stand.sh` for workspace development.
+Optional Verdaccio remains available separately with
+`./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.verdaccio.yaml --net-offset 0`;
+it is not required by the developer stand.
 
 Start with [open issues](https://github.com/kb-labs-team/kb-labs/issues). Repository
 conventions are in [`AGENTS.md`](AGENTS.md); architecture decisions are in

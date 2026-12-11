@@ -20,7 +20,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, waitFor } from '@testing-library/react';
+import { render, cleanup, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -69,7 +69,7 @@ function renderWithChildGatedOnLoading() {
 
   render(
     <QueryClientProvider client={queryClient}>
-      <RegistryV2Provider apiBaseUrl="/api/v1">
+      <RegistryV2Provider apiBaseUrl="/api/v1" projectId="project-a">
         <Consumer />
       </RegistryV2Provider>
     </QueryClientProvider>,
@@ -96,5 +96,42 @@ describe('RegistryV2Provider — federation init race', () => {
     // The child's effect must observe initFederation() as already called —
     // not race ahead of it.
     expect(callCountsWhenChildEffectRuns[0]).toBe(1);
+  });
+
+  // case: S-123.2
+  it('switches the registry and cache together when the active project changes', async () => {
+    const fetchMock = vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => ({ data: {
+        ...REGISTRY_RESPONSE,
+        plugins: url.includes('/project-a/') ? REGISTRY_RESPONSE.plugins : [],
+      } }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Consumer() {
+      const { registry, loading } = useRegistryV2();
+      return <div>{loading ? 'Loading' : (registry.plugins[0]?.pluginId ?? 'No plugins')}</div>;
+    }
+    function Project({ id }: { id: string }) {
+      return (
+        <QueryClientProvider client={client}>
+          <RegistryV2Provider apiBaseUrl="/api/v1" projectId={id}>
+            <Consumer />
+          </RegistryV2Provider>
+        </QueryClientProvider>
+      );
+    }
+    const view = render(<Project id="project-a" />);
+    await screen.findByText('workflow');
+    view.rerender(<Project id="project-b" />);
+    expect(screen.queryByText('workflow')).toBeNull();
+    await screen.findByText('No plugins');
+    view.rerender(<Project id="project-a" />);
+    await screen.findByText('workflow');
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/projects/project-a/rest/studio/registry',
+      '/api/v1/projects/project-b/rest/studio/registry',
+    ]);
   });
 });

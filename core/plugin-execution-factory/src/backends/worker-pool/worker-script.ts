@@ -186,7 +186,7 @@ async function handleExecute(message: ExecuteMessage): Promise<void> {
     const adapterMiddlewares = middlewaresPromise ? await middlewaresPromise : [];
 
     // Resolve handler path — strip export name (#default, #namedExport) before fs check
-    const [handlerRef = request.handlerRef] = request.handlerRef.split('#');
+    const [handlerRef = request.handlerRef, exportName] = request.handlerRef.split('#', 2);
     let handlerPath = path.resolve(request.pluginRoot, handlerRef);
 
     // Fallback: try dist/<handlerRef> if the direct path doesn't exist (plugin built into dist/)
@@ -200,6 +200,9 @@ async function handleExecute(message: ExecuteMessage): Promise<void> {
     if (!fs.existsSync(handlerPath)) {
       sendError(requestId, normalizeExecutionFailure(new Error(`Handler not found: ${handlerPath}`), request).error);
       return;
+    }
+    if (exportName) {
+      handlerPath = `${handlerPath}#${exportName}`;
     }
 
     // Pre-initialize EmbeddingsProxy dimensions via IPC (cached after first call).

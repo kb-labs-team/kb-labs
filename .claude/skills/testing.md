@@ -218,7 +218,7 @@ pnpm --filter @kb-labs/workflow-entry run test:cli
 kb-devkit run test:cli
 
 # SSE + WS tests (need live daemon)
-kb-dev start --config .kb/devservices.yaml --net-offset 0
+scripts/dev-stand.sh start --net-offset 0
 cd e2e/workflows && pnpm e2e
 
 # Full e2e suite

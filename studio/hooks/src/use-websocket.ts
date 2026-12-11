@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
+import { useProjectScope } from './project-scope-context.js';
+import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path';
 
 // ─── Types ─────────────────────────────────────────────────────────
 
@@ -85,6 +87,9 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
   url: string | null,
   options: UseWebSocketOptions<TReceive> = {},
 ): UseWebSocketReturn<TSend, TReceive> {
+  const projectId = useProjectScope();
+  const resolvedUrl = url ? resolveProjectWsUrl(url, projectId) : null;
+  const projectScopeError = Boolean(projectId && url && !resolvedUrl && isPluginWebSocketUrl(url));
   const {
     enabled = true,
     reconnect = false,
@@ -130,13 +135,19 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
       reconnectTimer.current = null;
     }
     if (wsRef.current) {
-      wsRef.current.close();
+      const socket = wsRef.current;
       wsRef.current = null;
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      socket.close();
     }
   }, []);
 
   const doConnect = useCallback(() => {
-    if (!url) { return; }
+    const targetUrl = resolvedUrl ?? '';
+    if (targetUrl.length === 0) { return; }
 
     cleanup();
     closedByUser.current = false;
@@ -146,11 +157,11 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
     let attempt = 0;
 
     function open() {
-      const resolvedUrl = resolveWsUrl(url!);
-      const ws = protocols ? new WebSocket(resolvedUrl, protocols) : new WebSocket(resolvedUrl);
+      const ws = protocols ? new WebSocket(targetUrl, protocols) : new WebSocket(targetUrl);
       wsRef.current = ws;
 
       ws.onopen = (e) => {
+        if (wsRef.current !== ws) {return;}
         attempt = 0;
         setReconnectCount(0);
         setStatus('connected');
@@ -159,6 +170,7 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
       };
 
       ws.onmessage = (e: MessageEvent) => {
+        if (wsRef.current !== ws) {return;}
         try {
           const data = parseRef.current(e.data as string) as TReceive;
           setLatest(data);
@@ -173,6 +185,7 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
       };
 
       ws.onclose = (e) => {
+        if (wsRef.current !== ws) {return;}
         wsRef.current = null;
         setStatus('disconnected');
         onCloseRef.current?.(e);
@@ -189,6 +202,7 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
       };
 
       ws.onerror = (e) => {
+        if (wsRef.current !== ws) {return;}
         setStatus('error');
         setError(e);
         onErrorRef.current?.(e);
@@ -196,7 +210,7 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
     }
 
     open();
-  }, [url, protocols, reconnect, maxReconnects, reconnectIntervalMs, maxMessages, cleanup]);
+  }, [resolvedUrl, protocols, reconnect, maxReconnects, reconnectIntervalMs, maxMessages, cleanup]);
 
   const disconnect = useCallback((code?: number, reason?: string) => {
     closedByUser.current = true;
@@ -205,8 +219,13 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
       reconnectTimer.current = null;
     }
     if (wsRef.current) {
-      wsRef.current.close(code, reason);
+      const socket = wsRef.current;
       wsRef.current = null;
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      socket.close(code, reason);
     }
     setStatus('disconnected');
   }, []);
@@ -230,7 +249,15 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
 
   // Auto-connect on mount / url change
   useEffect(() => {
-    if (!url || !enabled) {
+    if (projectScopeError) {
+      cleanup();
+      setMessages([]);
+      setLatest(undefined);
+      setStatus('error');
+      setError(new ErrorEvent('error', { message: 'Could not route the plugin WebSocket through the selected project.' }));
+      return;
+    }
+    if (!resolvedUrl || !enabled) {
       cleanup();
       setStatus('disconnected');
       return;
@@ -245,7 +272,7 @@ export function useWebSocket<TSend = unknown, TReceive = unknown>(
       cleanup();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, enabled]);
+  }, [resolvedUrl, enabled, projectScopeError, cleanup]);
 
   return {
     send,
@@ -270,6 +297,48 @@ function defaultParse<T>(raw: string): T {
 
 function defaultSerialize(data: unknown): string {
   return JSON.stringify(data);
+}
+
+/** Resolve relative paths and transparently add the active project service route. */
+export function resolveProjectWsUrl(url: string, projectId?: string | null): string | null {
+  const resolvedUrl = resolveWsUrl(url);
+  if (!projectId) {return resolvedUrl;}
+  try {
+    const parsed = new URL(resolvedUrl);
+    const legacyPluginPath = parsed.pathname.startsWith('/api/v1/ws/plugins/')
+      ? parsed.pathname.slice('/api/v1/'.length)
+      : undefined;
+    const alreadyScopedPluginPath = /^\/api\/v1\/projects\/[^/]+\/rest\/(ws\/plugins\/.+)$/.exec(parsed.pathname)?.[1];
+    const pluginPath = legacyPluginPath ?? alreadyScopedPluginPath;
+    if (!pluginPath) {return resolvedUrl;}
+    if (!isStudioGatewayWebSocket(parsed)) {return null;}
+    parsed.pathname = projectServicePath(projectId, 'rest', pluginPath);
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function isPluginWebSocketUrl(url: string): boolean {
+  try {
+    const path = new URL(resolveWsUrl(url)).pathname;
+    return path.startsWith('/api/v1/ws/plugins/') || /^\/api\/v1\/projects\/[^/]+\/rest\/ws\/plugins\//.test(path);
+  } catch {
+    return false;
+  }
+}
+
+function isStudioGatewayWebSocket(target: URL): boolean {
+  if (typeof window === 'undefined') {return false;}
+  const config = (window as unknown as Record<string, unknown>)['__KB_STUDIO_CONFIG__'] as Record<string, string> | undefined;
+  let gateway: URL;
+  try {
+    gateway = new URL(config?.KB_API_BASE_URL ?? '/api/v1', window.location.origin);
+  } catch {
+    return false;
+  }
+  const expectedProtocol = gateway.protocol === 'https:' ? 'wss:' : 'ws:';
+  return target.protocol === expectedProtocol && target.host === gateway.host;
 }
 
 /** Resolve relative paths to ws:// or wss:// using the configured API origin */

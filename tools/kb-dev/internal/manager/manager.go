@@ -76,7 +76,7 @@ func (m *Manager) SetNetOffset(offset int) { m.netOffset = offset }
 
 // SetConfigPath records the exact service definition used for this instance.
 // It lets fleet inspection recover runtimes started with an explicit config
-// such as .kb/devservices.dev.yaml after the worktree is no longer cwd.
+// such as .kb/devservices.stand.yaml after the worktree is no longer cwd.
 func (m *Manager) SetConfigPath(path string) { m.configPath = path }
 
 // StateDir returns the effective directory for a state category (PIDDir,

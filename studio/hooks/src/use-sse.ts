@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
+import { useProjectScope } from './project-scope-context.js';
+import { resolvePluginApiPath } from './project-api-path.js';
 
 // ─── Types ─────────────────────────────────────────────────────────
 
@@ -83,6 +85,8 @@ export function useSSE<T = unknown>(
   endpoint: string | null,
   options: UseSSEOptions<T> = {},
 ): UseSSEReturn<T> {
+  const projectId = useProjectScope();
+  const scopedEndpoint = endpoint ? resolvePluginApiPath(endpoint, projectId) : null;
   const {
     events: eventNames = 'message',
     doneEvent,
@@ -151,7 +155,7 @@ export function useSSE<T = unknown>(
   }, []);
 
   useEffect(() => {
-    if (!endpoint || !enabled) {
+    if (!scopedEndpoint || !enabled) {
       // Clean up if we were connected
       if (esRef.current) {
         esRef.current.close();
@@ -173,7 +177,7 @@ export function useSSE<T = unknown>(
     let attempt = 0;
 
     function connect() {
-      const url = buildSSEUrl(endpoint!, params);
+      const url = buildSSEUrl(scopedEndpoint!, params);
       const es = new EventSource(url);
       esRef.current = es;
 
@@ -268,7 +272,7 @@ export function useSSE<T = unknown>(
       }
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endpoint, enabled, doneEvent, reconnect, maxReconnects, reconnectIntervalMs, maxEvents, eventNamesKey, paramsKey, terminalEventsKey]);
+  }, [scopedEndpoint, enabled, doneEvent, reconnect, maxReconnects, reconnectIntervalMs, maxEvents, eventNamesKey, paramsKey, terminalEventsKey]);
 
   return { events: items, latest, isConnected, connectionStatus, closedClean, error, close, clear, reconnectCount };
 }

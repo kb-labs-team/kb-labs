@@ -38,13 +38,12 @@ requires Gateway to be running.
 
 ## Usage
 
-Gateway is a platform service and does not need to be installed separately.
-Start it with a prepared machine-local service configuration; choose a different
-network offset for an isolated stack.
+Gateway runs inside the local Host in the workspace development stand. Start
+the complete stand from the workspace root with `scripts/dev-stand.sh setup`
+(first run) or `scripts/dev-stand.sh start` (later runs).
 
 ```bash
-kb-dev start --config .kb/devservices.dev.yaml --net-offset 0
-kb-dev status        # verify gateway is running
+scripts/dev-stand.sh status
 ```
 
 Health check: `GET http://localhost:4000/health`

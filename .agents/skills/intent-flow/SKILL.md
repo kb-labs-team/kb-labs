@@ -33,11 +33,13 @@ Keep the case change identifiable as the first stage. Create commits only when a
 
 Start with the journey or Playwright step that proves the user outcome, then add the integration and unit tests that pin the mechanics. Run them and confirm they fail for the right reason. Journey unit tests run with `python3 -m unittest discover -s e2e/journey -p 'test_*.py'`. The full journey needs the local gate (`scripts/local-gate.sh batch`).
 
+When a case needs live workspace services for E2E or manual verification, use the [local development stand](../kb-labs-dev-stand/SKILL.md). Its `scripts/dev-stand.sh` launcher uses `.kb/devservices.stand.yaml` and an explicit `--net-offset`; starting the stand is only needed for checks that require live services.
+
 Keep the tests identifiable as the second stage.
 
 ## 4. Implement
 
-Write the smallest change that turns the tests green. User-facing failures use the ADR-0049 error envelope (`code`, `message`, `hint`). Build in dependency order with `kb-devkit run build --affected` (or `pnpm build`), then run the relevant type-check and tests. No legacy aliases or compatibility readers: the product has one consumer, so breaks are clean.
+Write the smallest change that turns the tests green. User-facing failures use the ADR-0049 error envelope (`code`, `message`, `hint`). Build in dependency order with `kb-devkit run build --affected` (or `pnpm build`), then run the relevant type-check and tests. Use the [local development stand](../kb-labs-dev-stand/SKILL.md) only when the verification needs live workspace services. No legacy aliases or compatibility readers: the product has one consumer, so breaks are clean.
 
 When the case's steps pass, change `status: planned` to `active`. The implementation is the third stage.
 

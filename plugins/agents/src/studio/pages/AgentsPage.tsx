@@ -206,7 +206,7 @@ function AgentsPage() {
   const [agentMode, setAgentMode] = useState<'execute' | 'plan'>('execute');
   const [inputFocused, setInputFocused] = useState(false);
 
-  const agentId = 'mind-assistant';
+  const agentId = 'orchestrator';
   const wsUrl = currentSessionId ? buildAgentWsUrl(currentSessionId, resumeAfterSeq) : null;
 
   const startRunMutation = useMutateData<RunRequest, RunResponse>('/v1/plugins/agents/run', 'POST');

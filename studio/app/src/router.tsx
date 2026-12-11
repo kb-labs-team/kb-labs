@@ -3,7 +3,7 @@ import { createBrowserRouter, Outlet, useLocation, useNavigate } from 'react-rou
 // Use real auth provider (ADR-0020); old providers/auth-provider kept for migration.
 import { useAuth } from './auth/auth-provider';
 import { RequireAuth } from './auth/guards';
-import { useRegistryV2 } from './providers/registry-v2-provider';
+import { RegistryV2Provider, useRegistryV2 } from './providers/registry-v2-provider';
 import { CommandPaletteProvider, useCommandPalette } from './providers/command-palette-provider';
 import { useNotifications } from '@kb-labs/studio-data-client';
 import { useDataSources } from './providers/data-sources-provider';
@@ -26,6 +26,8 @@ import type { StudioRegistryV2 } from '@kb-labs/studio-federation';
 import { NavigationItemsProvider } from './providers/navigation-items-provider';
 import { applyNavigationCategories } from './utils/apply-navigation-categories';
 import { ProjectContextSelector } from './components/project-context-selector';
+import { ProjectBootstrapGate } from './providers/project-bootstrap-gate';
+import { useProjectContext } from './providers/project-context-provider';
 import { AVAILABLE_ICONS, KBPageLayout, KBStatusBar, type NavigationItem, StatusBarItem, StatusBarPresets } from '@/components/ui';
 
 // Module routes
@@ -242,10 +244,15 @@ function LayoutContent() {
 }
 
 function Layout() {
+  const { projectId } = useProjectContext();
+  if (!projectId) { return null; }
+
   return (
-    <CommandPaletteProvider>
-      <LayoutContent />
-    </CommandPaletteProvider>
+    <RegistryV2Provider projectId={projectId}>
+      <CommandPaletteProvider>
+        <LayoutContent />
+      </CommandPaletteProvider>
+    </RegistryV2Provider>
   );
 }
 
@@ -268,7 +275,7 @@ export const router = createBrowserRouter([
   },
   // Protected routes (RequireAuth gate before Layout renders)
   {
-    element: <RequireAuth><Layout /></RequireAuth>,
+    element: <RequireAuth><ProjectBootstrapGate><Layout /></ProjectBootstrapGate></RequireAuth>,
     errorElement: <ErrorBoundary />,
     children: [
       ...dashboardRoutes,

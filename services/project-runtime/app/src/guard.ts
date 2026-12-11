@@ -24,8 +24,10 @@ import {
   type ServerResponse,
 } from "node:http";
 import { connect } from "node:net";
+import type { Duplex } from "node:stream";
 import type { IContextLogger } from "@kb-labs/core-platform";
 import type { ActiveWorkItem } from "@kb-labs/shared-daemon";
+import { FORWARDED_IDENTITY_HEADER_NAMES } from "@kb-labs/gateway-contracts";
 import { createProjectCommandExecutionProof, PROJECT_COMMAND_EXECUTION_PROOF_HEADER } from "@kb-labs/shared-daemon";
 import {
   RUNTIME_ACTIVE_WORK_PATH,
@@ -65,6 +67,20 @@ const HOP_BY_HOP = new Set([
   "transfer-encoding",
   "upgrade",
 ]);
+
+const WS_FORWARD_HEADERS = new Set<string>([
+  ...FORWARDED_IDENTITY_HEADER_NAMES,
+  "x-request-id",
+  "x-trace-id",
+  "sec-websocket-key",
+  "sec-websocket-version",
+  "sec-websocket-protocol",
+  "sec-websocket-extensions",
+]);
+
+const WS_PLUGIN_PATH = /^\/rest\/api\/v1\/ws\/plugins\/[A-Za-z0-9._~@-]+(?:\/[A-Za-z0-9._~-]+)*$/;
+const WS_HANDSHAKE_TIMEOUT_MS = 10_000;
+const MAX_WS_HANDSHAKE_BYTES = 16 * 1024;
 
 function digest(value: string): Buffer {
   return createHash("sha256").update(value).digest();
@@ -143,6 +159,7 @@ function isReachable(address: GuardModuleAddress): Promise<boolean> {
 export function createRuntimeGuard(options: RuntimeGuardOptions): RuntimeGuard {
   const { token, projectId, projectRoot, modules, logger } = options;
   const startedAt = Date.now();
+  const upgradedSockets = new Set<Duplex>();
 
   const health = async (res: ServerResponse): Promise<void> => {
     const entries = await Promise.all(
@@ -231,9 +248,137 @@ export function createRuntimeGuard(options: RuntimeGuardOptions): RuntimeGuard {
     proxy(req, res, address, `${match[2] ?? "/"}${query}`);
   });
 
-  // Streams other than plain HTTP (WebSocket upgrades) are not proxied yet.
-  server.on("upgrade", (_req, socket) => {
-    socket.end("HTTP/1.1 501 Not Implemented\r\nConnection: close\r\n\r\n");
+  // Only Gateway-authenticated project plugin channels may be upgraded. The
+  // runtime token is checked here and stripped before the request reaches the
+  // REST module; browser credentials and Origin never cross this boundary.
+  server.on("upgrade", (req, socket, head) => {
+    upgradedSockets.add(socket);
+    socket.on("error", () => { /* a rejected or disconnected peer has no HTTP response channel */ });
+    socket.once("close", () => upgradedSockets.delete(socket));
+    const reject = (status: number, message: string): void => {
+      if (!socket.destroyed) {
+        socket.end(`HTTP/1.1 ${status} ${message}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      }
+    };
+    if (!tokenMatches(token, req.headers[RUNTIME_TOKEN_HEADER]) || req.headers[RUNTIME_PROJECT_HEADER] !== projectId) {
+      reject(403, "Forbidden");
+      return;
+    }
+    const rawUrl = req.url ?? "/";
+    const queryIndex = rawUrl.indexOf("?");
+    const rawPath = queryIndex < 0 ? rawUrl : rawUrl.slice(0, queryIndex);
+    if (!WS_PLUGIN_PATH.test(rawPath) || req.method !== "GET" ||
+      rawPath.split("/").some((part) => part === "." || part === "..") ||
+      req.headers.upgrade?.toLowerCase() !== "websocket" ||
+      typeof req.headers["sec-websocket-key"] !== "string" ||
+      req.headers["sec-websocket-version"] !== "13") {
+      reject(404, "Not Found");
+      return;
+    }
+    const address = modules.rest;
+    if (!address) {
+      reject(404, "Not Found");
+      return;
+    }
+
+    const query = queryIndex < 0 ? "" : rawUrl.slice(queryIndex + 1);
+    const params = new URLSearchParams(query);
+    params.delete("access_token");
+    const safeQuery = params.toString();
+    const modulePath = rawPath.slice("/rest".length) + (safeQuery ? `?${safeQuery}` : "");
+    const forwarded: Record<string, string> = {
+      host: `${address.host}:${address.port}`,
+      connection: "Upgrade",
+      upgrade: "websocket",
+      [RUNTIME_PROJECT_HEADER]: projectId,
+    };
+    for (const [name, value] of Object.entries(req.headers)) {
+      if (WS_FORWARD_HEADERS.has(name.toLowerCase()) && typeof value === "string") {
+        forwarded[name.toLowerCase()] = value;
+      }
+    }
+
+    socket.pause();
+    const upstream = connect({ host: address.host, port: address.port });
+    upgradedSockets.add(upstream);
+    upstream.once("close", () => upgradedSockets.delete(upstream));
+    let settled = false;
+    let responseBytes = Buffer.alloc(0);
+    let handshakeComplete = false;
+    const timeout = setTimeout(() => {
+      if (!handshakeComplete) {
+        settled = true;
+        reject(504, "Gateway Timeout");
+        upstream.destroy();
+      }
+    }, WS_HANDSHAKE_TIMEOUT_MS);
+    timeout.unref();
+    const closeBoth = (): void => {
+      clearTimeout(timeout);
+      if (!socket.destroyed) { socket.destroy(); }
+      if (!upstream.destroyed) { upstream.destroy(); }
+    };
+    socket.once("error", closeBoth);
+    socket.once("close", closeBoth);
+    upstream.once("error", (error) => {
+      if (!settled && !socket.destroyed) {
+        settled = true;
+        clearTimeout(timeout);
+        reject(502, "Bad Gateway");
+      }
+      logger.warn("Runtime guard could not reach REST WebSocket module", { error: error.message, path: modulePath });
+      closeBoth();
+    });
+    const onUpstreamData = (chunk: Buffer): void => {
+      if (handshakeComplete) { return; }
+      responseBytes = Buffer.concat([responseBytes, chunk]);
+      const headerEnd = responseBytes.indexOf("\r\n\r\n");
+      if (headerEnd < 0) {
+        if (responseBytes.byteLength > MAX_WS_HANDSHAKE_BYTES) {
+          settled = true;
+          clearTimeout(timeout);
+          upstream.destroy();
+          reject(502, "Bad Gateway");
+        }
+        return;
+      }
+      if (headerEnd > MAX_WS_HANDSHAKE_BYTES) {
+        settled = true;
+        clearTimeout(timeout);
+        upstream.destroy();
+        reject(502, "Bad Gateway");
+        return;
+      }
+      settled = true;
+      handshakeComplete = true;
+      clearTimeout(timeout);
+      upstream.off("data", onUpstreamData);
+      const statusLine = responseBytes.subarray(0, headerEnd).toString("latin1").split("\r\n", 1)[0] ?? "";
+      if (!/^HTTP\/1\.[01] 101(?: |$)/.test(statusLine)) {
+        upstream.destroy();
+        socket.end(responseBytes);
+        return;
+      }
+      socket.write(responseBytes);
+      if (head.length > 0) { upstream.write(head); }
+      socket.pipe(upstream);
+      upstream.pipe(socket);
+      socket.resume();
+    };
+    upstream.on("data", onUpstreamData);
+    upstream.once("connect", () => {
+      const requestHeaders = Object.entries(forwarded)
+        .map(([name, value]) => `${name}: ${value}`)
+        .join("\r\n");
+      upstream.write(`GET ${modulePath} HTTP/1.1\r\n${requestHeaders}\r\n\r\n`);
+    });
+    upstream.once("close", () => {
+      if (!handshakeComplete && !settled && !socket.destroyed) {
+        settled = true;
+        clearTimeout(timeout);
+        reject(502, "Bad Gateway");
+      }
+    });
   });
 
   return {
@@ -252,6 +397,7 @@ export function createRuntimeGuard(options: RuntimeGuardOptions): RuntimeGuard {
       }),
     close: () =>
       new Promise((resolve) => {
+        for (const socket of upgradedSockets) { socket.destroy(); }
         server.close(() => resolve());
         server.closeAllConnections();
       }),

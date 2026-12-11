@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import { resolveRuntimeStatePath } from '@kb-labs/core-project-registry';
+import type { IEntityRegistry, IEntityRegistryWriter } from '@kb-labs/plugin-contracts';
 
 import {
   createEmptyLock,
@@ -30,6 +31,15 @@ import {
 
 function openTestCatalog(scope: Parameters<typeof openCatalog>[0], options: Omit<Parameters<typeof openCatalog>[1], 'resolvePlatformVersion'> = {}) {
   return openCatalog(scope, { ...options, resolvePlatformVersion: async () => 'test' });
+}
+
+function assertRegistryWriter(registry: IEntityRegistry): asserts registry is IEntityRegistry & IEntityRegistryWriter {
+  if (
+    !('enablePlugin' in registry) || typeof registry.enablePlugin !== 'function' ||
+    !('disablePlugin' in registry) || typeof registry.disablePlugin !== 'function'
+  ) {
+    throw new Error('Expected the registry to expose plugin state writers');
+  }
 }
 
 async function createFakePlugin(root: string, id: string, opts?: {
@@ -147,6 +157,55 @@ describe('Registry Integration', () => {
       await fs.rm(kbHome, { recursive: true, force: true });
       await fs.rm(scopeRoot, { recursive: true, force: true });
     }
+  });
+
+  // case: S-179.52
+  it('updates project and platform plugin state in their own roots for a marked project', async () => {
+    const platformRoot = path.join(root, 'platform');
+    const projectRoot = path.join(root, 'project');
+    await fs.mkdir(platformRoot, { recursive: true });
+    await fs.mkdir(projectRoot, { recursive: true });
+    await fs.writeFile(path.join(projectRoot, '.kb-platform-launch.json'), JSON.stringify({ launchers: ['cli/bin/dist/bin.js'] }));
+
+    const platformPlugin = await createFakePlugin(platformRoot, '@test/platform-plugin');
+    const projectPlugin = await createFakePlugin(projectRoot, '@test/project-plugin');
+    await writeMarketplaceLock(platformRoot, {
+      ...createEmptyLock(),
+      plugins: {
+        '@test/platform-plugin': createMarketplaceEntry({
+          version: '1.0.0', integrity: platformPlugin.integrity, primaryKind: 'plugin', provides: ['plugin'],
+          source: 'local', resolvedPath: path.relative(platformRoot, platformPlugin.dir),
+        }),
+      },
+    }, 'platform');
+    await writeMarketplaceLock(projectRoot, {
+      ...createEmptyLock(),
+      plugins: {
+        '@test/project-plugin': createMarketplaceEntry({
+          version: '1.0.0', integrity: projectPlugin.integrity, primaryKind: 'plugin', provides: ['plugin'],
+          source: 'local', resolvedPath: path.relative(projectRoot, projectPlugin.dir),
+        }),
+      },
+    }, 'project');
+
+    const catalog = await openTestCatalog({ platformRoot, projectRoot }, { persistSnapshot: false });
+    assertRegistryWriter(catalog);
+    try {
+      await catalog.disablePlugin('@test/project-plugin');
+      const platformBeforeProjectReenable = await fs.readFile(path.join(platformRoot, '.kb', 'marketplace.lock'), 'utf8');
+      await catalog.refresh();
+      await catalog.enablePlugin('@test/project-plugin');
+      expect(await fs.readFile(path.join(platformRoot, '.kb', 'marketplace.lock'), 'utf8')).toBe(platformBeforeProjectReenable);
+      await catalog.disablePlugin('@test/platform-plugin');
+    } finally {
+      await catalog.dispose();
+    }
+
+    const platformLock = JSON.parse(await fs.readFile(path.join(platformRoot, '.kb', 'marketplace.lock'), 'utf8'));
+    const projectLock = JSON.parse(await fs.readFile(path.join(projectRoot, '.kb', 'marketplace.project.lock'), 'utf8'));
+    expect(platformLock.plugins['@test/platform-plugin'].enabled).toBe(false);
+    expect(projectLock.plugins['@test/project-plugin'].enabled).toBe(true);
+    expect(await fs.stat(path.join(projectRoot, '.kb', 'marketplace.lock')).catch(() => null)).toBeNull();
   });
 
   it('full lifecycle: install → discover → query → uninstall → refresh', async () => {

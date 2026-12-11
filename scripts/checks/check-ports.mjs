@@ -13,7 +13,7 @@ import { writeCheckResult } from './lib/check-result.mjs';
  * Rules (all severity: error):
  *   UNKNOWN_RANGE              port from devservices is outside every range and not an exception
  *   DUPLICATE_PORT             two distinct services declare the same port
- *   DEVSERVICES_PORT_DISAGREE  same service name has different ports across the two devservices files
+ *   DEVSERVICES_PORT_DISAGREE  same service name has different ports across runtime and stand devservices
  *   PROD_NO_COMPOSE_PORT       prod service (compose:true) has no matching ports: in docker-compose
  *   PROD_CONTAINER_MISMATCH    registry container name != docker-compose container_name
  *   PROD_NO_SMOKE_TEST         prod service has no smoke test in deploy.yml
@@ -60,7 +60,7 @@ function validate() {
         check: CHECK_NAME,
         severity: 'error',
         message: `Service "${svc.name}" port ${svc.port} is outside all defined ranges`,
-        file: rel(PATHS.devDev),
+      file: rel(PATHS.devStand),
         fix: `Move it into a range, or add an entry to "exceptions" in ${rel(PATHS.registry)} with a reason`,
       });
     }
@@ -85,14 +85,14 @@ function validate() {
     }
   }
 
-  // Rule: DEVSERVICES_PORT_DISAGREE — prod-runtime vs dev-runtime port drift
+  // Rule: DEVSERVICES_PORT_DISAGREE — runtime vs workspace stand port drift
   for (const c of findDevservicesPortConflicts()) {
     issues.push({
       check: CHECK_NAME,
       severity: 'error',
-      message: `Service "${c.name}" has different ports across devservices files: ${c.prodPort} (prod-runtime) vs ${c.devPort} (dev-runtime)`,
+      message: `Service "${c.name}" has different ports across devservices files: ${c.prodPort} (runtime) vs ${c.devPort} (workspace stand)`,
       file: rel(PATHS.devProd),
-      fix: `Make the port for "${c.name}" agree in ${rel(PATHS.devProd)} and ${rel(PATHS.devDev)}`,
+      fix: `Make the port for "${c.name}" agree in ${rel(PATHS.devProd)} and ${rel(PATHS.devStand)}`,
     });
   }
 

@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { connect } from "node:net";
+import type { Duplex } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { createContextLogger } from "@kb-labs/core-platform";
 import { NoOpLogger } from "@kb-labs/core-platform/noop";
@@ -25,11 +27,14 @@ interface Seen {
 
 describe("runtime guard", () => {
   const servers: Server[] = [];
+  const upgradedModuleSockets = new Set<Duplex>();
   let guard: RuntimeGuard | undefined;
 
   afterEach(async () => {
     await guard?.close();
     guard = undefined;
+    for (const socket of upgradedModuleSockets) { socket.destroy(); }
+    upgradedModuleSockets.clear();
     await Promise.all(
       servers.splice(0).map(
         (server) =>
@@ -178,26 +183,103 @@ describe("runtime guard", () => {
     });
   });
 
-  it("does not proxy WebSocket upgrades yet", async () => {
-    const { base } = await start(true);
+  it("proxies an authenticated project plugin WebSocket upgrade to the REST module", async () => {
+    const [guardPort, restPort, downPort] = await reserveLoopbackPorts(3);
+    const seen: Seen[] = [];
+    const module = createServer();
+    module.on("upgrade", (req, socket) => {
+      upgradedModuleSockets.add(socket);
+      socket.once("close", () => upgradedModuleSockets.delete(socket));
+      socket.resume();
+      seen.push({ method: req.method, url: req.url, headers: req.headers, body: "" });
+      const key = String(req.headers["sec-websocket-key"] ?? "");
+      const accept = createHash("sha1")
+        .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest("base64");
+      socket.write(
+        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+      );
+      socket.write(Buffer.from([0x81, 5, ...Buffer.from("ready")]));
+    });
+    servers.push(module);
+    await new Promise<void>((resolve) => { module.listen(restPort, HOST, resolve); });
+    guard = createRuntimeGuard({
+      token: TOKEN,
+      projectId: "prj_0123456789abcdef",
+      projectRoot: "/some/project",
+      modules: { rest: { host: HOST, port: restPort! }, workflow: { host: HOST, port: downPort! } },
+      listActiveWork: async () => [],
+      logger: createContextLogger(new NoOpLogger(), {
+        applicationId: "guard-test", serviceId: "guard-test", instanceId: "test", layer: "service",
+      }),
+    });
+    await guard.listen({ host: HOST, port: guardPort! });
+    const base = `http://${HOST}:${guardPort}`;
     const url = new URL(base);
 
-    const status = await new Promise<string>((resolve, reject) => {
+    const response = await new Promise<string>((resolve, reject) => {
       const socket = connect({ host: url.hostname, port: Number(url.port) });
       let data = "";
+      const timer = setTimeout(() => {
+        socket.destroy();
+        reject(new Error(`Timed out waiting for proxied WS response: ${data.split("\\r\\n", 1)[0]}`));
+      }, 3000);
       socket.on("connect", () => {
         socket.write(
-          `GET /rest/ws HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n${RUNTIME_TOKEN_HEADER}: ${TOKEN}\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+          `GET /rest/api/v1/ws/plugins/agents/session/session-a?afterSeq=7&access_token=must-not-forward HTTP/1.1\r\n` +
+            `Host: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n${RUNTIME_TOKEN_HEADER}: ${TOKEN}\r\n` +
+            `${RUNTIME_PROJECT_HEADER}: prj_0123456789abcdef\r\nX-Internal-Secret: forged-secret\r\n` +
+            `X-Kb-Auth-Type: user\r\nX-Kb-Auth-User-Id: user-a\r\n` +
+            `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
         );
       });
       socket.on("data", (chunk) => {
         data += chunk.toString("utf8");
+        if (data.includes("\r\n\r\n") && data.includes("ready")) {
+          clearTimeout(timer);
+          socket.destroy();
+          resolve(data);
+        }
       });
-      socket.on("end", () => resolve(data.split("\r\n")[0] ?? ""));
-      socket.on("error", reject);
+      socket.on("error", (error) => { clearTimeout(timer); reject(error); });
     });
 
-    expect(status).toContain("501");
+    expect(response.split("\r\n", 1)[0]).toBe("HTTP/1.1 101 Switching Protocols");
+    expect(response).toContain("ready");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toBe("/api/v1/ws/plugins/agents/session/session-a?afterSeq=7");
+    expect(seen[0]?.headers[RUNTIME_TOKEN_HEADER]).toBeUndefined();
+    expect(seen[0]?.headers[RUNTIME_PROJECT_HEADER]).toBe("prj_0123456789abcdef");
+    expect(seen[0]?.headers["x-internal-secret"]).toBeUndefined();
+    expect(seen[0]?.headers["x-kb-auth-user-id"]).toBe("user-a");
+  });
+
+  it("rejects invalid project tokens and non-plugin upgrade paths before the REST module", async () => {
+    const { base, seen } = await start(true);
+    const url = new URL(base);
+    const status = (path: string, token: string, projectId: string): Promise<string> => new Promise((resolve, reject) => {
+      const socket = connect({ host: url.hostname, port: Number(url.port) });
+      const timer = setTimeout(() => { socket.destroy(); reject(new Error("Timed out waiting for guard rejection")); }, 2000);
+      let response = "";
+      socket.on("connect", () => socket.write(
+        `GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
+          `${RUNTIME_TOKEN_HEADER}: ${token}\r\n${RUNTIME_PROJECT_HEADER}: ${projectId}\r\n` +
+          `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+      ));
+      socket.on("data", (chunk) => {
+        response += chunk.toString("utf8");
+        if (response.includes("\r\n")) { clearTimeout(timer); socket.destroy(); resolve(response.split("\r\n", 1)[0] ?? ""); }
+      });
+      socket.on("error", (error) => { clearTimeout(timer); reject(error); });
+    });
+
+    expect(await status("/rest/api/v1/ws/plugins/agents/session/s", "wrong-token", "prj_0123456789abcdef"))
+      .toBe("HTTP/1.1 403 Forbidden");
+    expect(await status("/rest/api/v1/ws/plugins/agents/session/s", TOKEN, "other-project"))
+      .toBe("HTTP/1.1 403 Forbidden");
+    expect(await status("/rest/api/v1/events", TOKEN, "prj_0123456789abcdef"))
+      .toBe("HTTP/1.1 404 Not Found");
+    expect(seen).toEqual([]);
   });
 });
 

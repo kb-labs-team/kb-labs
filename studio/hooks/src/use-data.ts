@@ -1,4 +1,6 @@
 import { useQuery, useMutation, type UseQueryOptions, type MutateOptions } from '@tanstack/react-query';
+import { useProjectScope } from './project-scope-context.js';
+import { resolvePluginApiPath } from './project-api-path.js';
 
 // ─── useData ────────────────────────────────────────────────────────
 
@@ -38,7 +40,9 @@ export function useData<T = unknown>(
   endpoint: string,
   options?: UseDataOptions<T>,
 ): UseDataReturn<T> {
-  const url = buildUrl(endpoint, options?.params);
+  const projectId = useProjectScope();
+  const scopedEndpoint = resolvePluginApiPath(endpoint, projectId);
+  const url = buildUrl(scopedEndpoint, options?.params);
 
   const query = useQuery<unknown, Error, T>({
     queryKey: ['studio-data', url],
@@ -97,6 +101,7 @@ export function useMutateData<TInput = unknown, TOutput = unknown>(
   endpoint: string | ((input: TInput) => string),
   methodOrOptions: 'POST' | 'PUT' | 'PATCH' | 'DELETE' | MutateDataOptions<TInput> = 'POST',
 ): UseMutateDataReturn<TInput, TOutput> {
+  const projectId = useProjectScope();
   const opts = typeof methodOrOptions === 'string'
     ? { method: methodOrOptions } as MutateDataOptions<TInput>
     : methodOrOptions;
@@ -105,7 +110,8 @@ export function useMutateData<TInput = unknown, TOutput = unknown>(
 
   const mutation = useMutation<TOutput, Error, TInput>({
     mutationFn: async (input: TInput) => {
-      const url = typeof endpoint === 'function' ? endpoint(input) : endpoint;
+      const requestEndpoint = typeof endpoint === 'function' ? endpoint(input) : endpoint;
+      const url = resolvePluginApiPath(requestEndpoint, projectId);
       const payload = mapBody ? mapBody(input) : input;
       const hasBody = payload !== undefined && payload !== null;
       const res = await fetch(`${getApiOrigin()}/api${url}`, {

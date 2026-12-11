@@ -29,18 +29,13 @@ Otherwise                        → services  (5000–5999)
 
 ## Runtime Services
 
-Ports declared in `.kb/devservices.yaml` / `.kb/devservices.dev.yaml`.
+Ports declared in `.kb/devservices.yaml`, `.kb/devservices.stand.yaml`, and `.kb/devservices.verdaccio.yaml`.
 
 | Port | Service | Range | Scope | Group | Description |
 |------|---------|-------|-------|-------|-------------|
-| 3000 | Studio Web App | `frontend` | dev | backend | Web UI for KB Labs platform |
-| 4000 | Gateway | `gateway` | prod | backend | Central router — aggregates REST API, Workflow, Marketplace |
+| 3000 | Studio Web App | `frontend` | dev | backend | Workspace Studio with hot reload, proxied to the local Host |
+| 4000 | KB Labs Host | `gateway` | dev | backend | Workspace-built Host with project runtimes and dynamic internal services |
 | 4873 | Verdaccio Registry | `test` | dev | infra | Local npm registry staging planned release versions for pack-install Checks |
-| 5050 | REST API | `services` | dev | backend | Main platform REST API |
-| 5070 | Marketplace Service | `services` | dev | backend | Unified entity marketplace — install, manage, discover |
-| 6379 | Redis Cache | `exception` | dev | infra | State cache + workflow distributed lock backing store |
-| 7777 | State Daemon | `daemons` | dev | infra | Distributed state management |
-| 7778 | Workflow Daemon | `daemons` | dev | backend | Workflow engine REST API |
 
 ## Exceptions
 

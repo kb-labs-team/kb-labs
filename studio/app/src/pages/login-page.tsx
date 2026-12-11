@@ -58,8 +58,13 @@ export function LoginPage() {
 
   // Destination after successful auth: the protected page that redirected here
   // (passed via React Router state by RequireAuth), or '/' as fallback.
-  const from =
-    (location.state as { from?: { pathname?: string } } | null)?.from?.pathname ?? '/';
+  const from = (() => {
+    const target = (location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null)?.from;
+    if (!target?.pathname) {
+      return '/';
+    }
+    return `${target.pathname}${target.search ?? ''}${target.hash ?? ''}`;
+  })();
 
   const { login } = auth;
 

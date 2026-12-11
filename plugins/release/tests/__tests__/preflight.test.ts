@@ -145,7 +145,7 @@ describe('runReleasePreflight', () => {
     expect(seen).toContain('http://localhost:4973/-/ping');
     expect(f?.id).toBe('staging-registry');
     expect(f?.error?.code).toBe('KB_RELEASE_REGISTRY_UNREACHABLE');
-    expect(f?.error?.hint).toContain('./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.dev.yaml --net-offset 100');
+    expect(f?.error?.hint).toContain('./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.verdaccio.yaml --net-offset 100');
     expect(shell.calls.every(c => !c.includes('kb-dev'))).toBe(true);
   });
 

@@ -14,6 +14,7 @@
         "docs/product/**"
       ]
     },
+    "kb-labs-dev-stand": {},
     "kb-labs-ci": {},
     "kb-labs-create-plugin": {},
     "kb-labs-create-product": {},
@@ -29,6 +30,7 @@
   "claudeAssetSkills": [
     "kb-labs-create-plugin",
     "kb-labs-create-product",
+    "kb-labs-dev-stand",
     "kb-labs-explore",
     "kb-labs-quickstart",
     "kb-labs-troubleshoot",

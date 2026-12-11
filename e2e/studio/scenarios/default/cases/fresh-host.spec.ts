@@ -20,18 +20,40 @@ async function signIn(page: import('@playwright/test').Page, email: string, pass
   await expect(page).toHaveURL(`${GATEWAY}/`)
 }
 
-test('registered project exposes its Commit plugin', async ({ page }) => {
+test('Studio lists and loads the selected project’s Commit contribution @S-123.2', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the project registered by the fresh-install journey').toBeTruthy()
   const projectBName = process.env.KB_STUDIO_PROJECT_B_NAME
+  const projectAName = process.env.KB_STUDIO_PROJECT_A_NAME
+  const projectBId = process.env.KB_STUDIO_PROJECT_B_ID
+  expect(projectAName, 'KB_STUDIO_PROJECT_A_NAME must come from real fixture setup').toBeTruthy()
   expect(projectBName, 'KB_STUDIO_PROJECT_B_NAME must come from real fixture setup').toBeTruthy()
+  expect(projectBId, 'KB_STUDIO_PROJECT_B_ID must come from real fixture setup').toBeTruthy()
+  const registryRequests: string[] = []
+  page.on('request', request => {
+    const { pathname } = new URL(request.url())
+    if (pathname.endsWith('/studio/registry')) { registryRequests.push(pathname) }
+  })
   await openAdminStudio(page)
   const activeProject = page.getByRole('combobox', { name: 'Active project' })
   await activeProject.press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText(projectAName!, { exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Commit', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'Agent', exact: true })).toBeVisible()
+  await activeProject.press('ArrowDown')
   await page.locator('.ant-select-dropdown:visible').getByText(projectBName!, { exact: true }).click()
   await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectBName! }).first()).toHaveText(projectBName!)
-  await page.goto(`${GATEWAY}/plugins`)
-  await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
+  const widget = page.waitForResponse(response => new URL(response.url()).pathname ===
+    projectServicePath(projectBId!, 'rest', 'plugins/@kb-labs/commit/widgets/remoteEntry.js'))
+  await page.getByRole('menuitem', { name: 'Commit', exact: true }).click()
+  expect((await widget).ok()).toBe(true)
+  await expect(page.getByRole('tab', { name: 'Commit Plan', exact: true })).toBeVisible()
+  await activeProject.press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText(projectAName!, { exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Commit', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Commit Plan', exact: true })).toHaveCount(0)
+  expect(registryRequests).toContain(projectServicePath(projectBId!, 'rest', 'studio/registry'))
+  expect(registryRequests).not.toContain('/api/v1/studio/registry')
 })
 
 async function openAdminStudio(page: import('@playwright/test').Page) {
@@ -307,20 +329,119 @@ test('project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3', as
   await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectAName! }).first()).toHaveText(projectAName!)
   await page.goto(`${GATEWAY}/plugins`)
   await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
-  await expect(page.getByText('No plugins found', { exact: true })).toBeVisible()
+  await expect(page.getByText('@kb-labs/agents', { exact: true })).toBeVisible()
+  await expect(page.getByText('@kb-labs/commit', { exact: true })).toHaveCount(0)
   await expect(page.getByText(projectAName!, { exact: true }).first()).toBeVisible()
-  await expect(page.getByRole('row')).toHaveCount(0)
+  await expect(page.getByRole('row')).toHaveCount(2)
   await expect(page.getByText(/adapter settings/i)).toHaveCount(0)
   await activeProject.press('ArrowDown')
   await page.locator('.ant-select-dropdown:visible').getByText(projectBName!, { exact: true }).click()
   await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectBName! }).first()).toHaveText(projectBName!)
   await page.goto(`${GATEWAY}/plugins`)
   await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
+  await expect(page.getByText('@kb-labs/agents', { exact: true })).toBeVisible()
   await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
   await expect(page.getByText(projectBName!, { exact: true }).first()).toBeVisible()
-  await expect(page.getByRole('row')).toHaveCount(2)
+  await expect(page.getByRole('row')).toHaveCount(3)
   await expect(page.getByText(/adapter settings/i)).toHaveCount(0)
 })
+
+test('Agents WebSocket follows the selected project @S-337.1 @S-337.2 @S-337.3', async ({ page }) => {
+  test.skip(!enabled, 'Enabled by the fresh-install journey hook')
+  expect(projectId, 'KB_STUDIO_PROJECT_ID must identify project A').toBeTruthy()
+  const projectBId = process.env.KB_STUDIO_PROJECT_B_ID
+  const projectAName = process.env.KB_STUDIO_PROJECT_A_NAME
+  const projectBName = process.env.KB_STUDIO_PROJECT_B_NAME
+  expect(projectBId, 'KB_STUDIO_PROJECT_B_ID must identify project B').toBeTruthy()
+  expect(projectAName, 'KB_STUDIO_PROJECT_A_NAME must identify project A').toBeTruthy()
+  expect(projectBName, 'KB_STUDIO_PROJECT_B_NAME must identify project B').toBeTruthy()
+
+  const agentsRestPaths: string[] = []
+  page.on('request', request => {
+    const pathname = new URL(request.url()).pathname
+    if (request.method() === 'GET' && pathname.includes('/plugins/agents/')) agentsRestPaths.push(pathname)
+  })
+  await page.addInitScript((id) => {
+    if (!localStorage.getItem('kb-studio-active-project')) {
+      localStorage.setItem('kb-studio-active-project', id)
+    }
+  }, projectId)
+  await openAdminStudio(page)
+  const sessionA = await createAgentsSession(page, projectId!, `scope-a-${Date.now()}`)
+  const sessionB = await createAgentsSession(page, projectBId!, `scope-b-${Date.now()}`)
+  const activeProject = page.getByRole('combobox', { name: 'Active project' })
+  await activeProject.press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText(projectAName!, { exact: true }).click()
+
+  const { socket: socketA, receivedFrames: framesA } = await openAgentsSessionSocket(page, projectId!, sessionA)
+  await expectAgentsSnapshot(framesA, sessionA)
+  expect(agentsRestPaths.some(path => path.startsWith(projectServicePath(projectId!, 'rest', 'plugins/agents/')))).toBe(true)
+  expect(agentsRestPaths.some(path => path.startsWith('/api/v1/plugins/agents/'))).toBe(false)
+
+  const closedA = socketA.waitForEvent('close')
+  await activeProject.press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText(projectBName!, { exact: true }).click()
+  await closedA
+  const { socket: socketB, receivedFrames: framesB } = await openAgentsSessionSocket(page, projectBId!, sessionB)
+  await expectAgentsSnapshot(framesB, sessionB)
+  expect(agentsRestPaths.some(path => path.startsWith(projectServicePath(projectBId!, 'rest', 'plugins/agents/')))).toBe(true)
+  expect(agentsRestPaths.some(path => path.startsWith('/api/v1/plugins/agents/'))).toBe(false)
+
+  const closedB = socketB.waitForEvent('close')
+  await activeProject.press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText(projectAName!, { exact: true }).click()
+  await closedB
+  const { receivedFrames: framesAAgain } = await openAgentsSessionSocket(page, projectId!, sessionA)
+  await expectAgentsSnapshot(framesAAgain, sessionA)
+})
+
+async function createAgentsSession(page: import('@playwright/test').Page, selectedProjectId: string, task: string) {
+  const response = await page.evaluate(async ({ path, task: sessionTask }) => {
+    const result = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ agentId: 'orchestrator', task: sessionTask }),
+    })
+    return { status: result.status, body: await result.json() }
+  }, { path: projectServicePath(selectedProjectId, 'rest', 'plugins/agents/sessions'), task })
+  expect(response.status, `Creating an Agents fixture session for ${selectedProjectId}`).toBeLessThan(300)
+  const data = response.body?.data ?? response.body
+  const session = data?.session ?? data
+  expect(session?.id, 'Agents must return a session ID for the fixture').toEqual(expect.any(String))
+  return session.id as string
+}
+
+async function openAgentsSessionSocket(page: import('@playwright/test').Page, selectedProjectId: string, sessionId: string) {
+  const expectedPath = projectServicePath(
+    selectedProjectId,
+    'rest',
+    `ws/plugins/agents/session/${encodeURIComponent(sessionId)}`,
+  )
+  let receivedFrames: string[] = []
+  const socket = page.waitForEvent('websocket', candidate => {
+    if (new URL(candidate.url()).pathname !== expectedPath) return false
+    receivedFrames = []
+    candidate.on('framereceived', ({ payload }) => {
+      receivedFrames.push(typeof payload === 'string' ? payload : Buffer.from(payload).toString('utf8'))
+    })
+    return true
+  })
+  await page.goto(`${GATEWAY}/p/agent?session=${encodeURIComponent(sessionId)}`)
+  const opened = await socket
+  expect(new URL(opened.url()).pathname).toBe(expectedPath)
+  return { socket: opened, receivedFrames }
+}
+
+async function expectAgentsSnapshot(receivedFrames: string[], sessionId: string) {
+  await expect.poll(() => receivedFrames.some(frame => {
+    try {
+      const message = JSON.parse(frame)
+      return message.type === 'conversation:snapshot' && message.payload?.sessionId === sessionId
+    } catch {
+      return false
+    }
+  }), { message: `Agents WebSocket should deliver the ${sessionId} snapshot` }).toBe(true)
+}
 
 async function openGreetDefinitions(page: import('@playwright/test').Page) {
   expect(process.env.KB_STUDIO_GREET_WORKFLOW_ID, 'Studio fixture must install greet').toBe('greet')

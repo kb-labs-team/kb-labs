@@ -25,6 +25,9 @@ func init() {
 }
 
 func runStart(cmd *cobra.Command, args []string) error {
+	if err := prepareDeveloperStandSecret(); err != nil {
+		return err
+	}
 	mgr, err := loadManager()
 	if err != nil {
 		return err

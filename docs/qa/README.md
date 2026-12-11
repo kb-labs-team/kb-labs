@@ -127,6 +127,7 @@ Each case uses `id`, `title`, `persona`, `area`, `priority` (`P0`/`P1`/`P2`), `s
 | [S-338](scenarios/S-338-marketplace-registry-adapter-catalog-install.md) | Marketplace — browse Registry adapters and install one for the platform | platform-owner | P1 | planned | false | [local, secured] | [api] | — |
 | [S-341](scenarios/S-341-state-daemon-linux-single-writer.md) | Linux StateDaemon keeps one durable journal writer | platform-team | P1 | planned | false | [local] | [cli] | — |
 | [S-344](scenarios/S-344-filesystem-storage-atomic-replacement.md) | Filesystem storage atomically replaces file contents | plugin-author | P1 | active | false | [local] | [api] | — |
+| [S-345](scenarios/S-345-workspace-dev-stand.md) | Workspace developer stand runs Studio and a project workflow | developer | P1 | planned | false | [local] | [cli, studio] | — |
 ## Manual run records
 
 Manual observations can be recorded in `runs/YYYY-MM-DD.md` with the release/index identity, mode, case and step IDs, observed results, and linked defects. Run records are evidence; they do not replace claims or the catalog.

@@ -1784,6 +1784,35 @@ describe('MarketplaceService', () => {
       expect(lock?.adapters?.['@kb-labs/shared-adapter']).toBeDefined();
     });
 
+    // case: S-179.50
+    it('syncs a marked project checkout into its overlay without modifying its platform lock', async () => {
+      const platformRoot = path.join(tmpDir, 'platform');
+      const projectRoot = path.join(tmpDir, 'project');
+      await fs.mkdir(path.join(platformRoot, '.kb'), { recursive: true });
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(projectRoot, '.kb-platform-launch.json'), JSON.stringify({ launchers: ['cli/bin/dist/bin.js'] }));
+      await createPluginDir(projectRoot, 'source-plugin', '@kb-labs/source-plugin');
+
+      const canonicalPlatformLock = JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: { '@kb-labs/platform-adapter': {
+          source: 'platform', version: '1.0.0', integrity: 'sha256-platform', resolvedPath: 'node_modules/@kb-labs/platform-adapter', enabled: true,
+        } },
+      }, null, 2) + '\n';
+      await fs.writeFile(path.join(projectRoot, '.kb', 'marketplace.lock'), canonicalPlatformLock);
+      const service = makeMarketplaceService({ platformRoot, projectRoot, source: createMockSource(new Map()) });
+
+      const result = await service.sync({ scope: 'project', projectRoot }, { include: ['packages/*'], autoEnable: true });
+
+      expect(result.total).toBe(1);
+      expect(await fs.readFile(path.join(projectRoot, '.kb', 'marketplace.lock'), 'utf8')).toBe(canonicalPlatformLock);
+      const projectLock = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+      expect(projectLock?.plugins['@kb-labs/source-plugin']).toBeDefined();
+      expect(projectLock?.adapters).toBeUndefined();
+      expect((await service.list({ scope: 'project', projectRoot })).map(entry => entry.id)).toContain('@kb-labs/source-plugin');
+    });
+
     it('skips packages already in lock', async () => {
       const { dir, integrity } = await createPluginDir(tmpDir, 'existing', '@kb-labs/existing');
       const source = createMockSource(

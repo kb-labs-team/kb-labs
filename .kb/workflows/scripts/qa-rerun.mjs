@@ -25,7 +25,7 @@ ${files}
 Working directory: ${cwd}
 
 The agent has attempted to fix previously reported bugs. Re-run your attacks.
-Start relevant services if needed: /Users/kirillbaranov/Desktop/kb-labs-workspace/tools/kb-dev/kb-dev start --config .kb/devservices.dev.yaml 2>/dev/null
+Start relevant services if needed: scripts/dev-stand.sh start (from the workspace root)
 
 Focus on:
 1. Were the specific bugs from the previous report actually fixed?

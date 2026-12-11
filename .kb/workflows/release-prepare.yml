@@ -136,7 +136,7 @@ jobs:
           set -e
           NET_OFFSET="${KB_NET_OFFSET:-0}"
           REGISTRY="http://localhost:$((4873 + NET_OFFSET))"
-          ./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.dev.yaml --net-offset "$NET_OFFSET"
+          ./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.verdaccio.yaml --net-offset "$NET_OFFSET"
           pnpm kb release candidate publish --flow ${{ inputs.flow }} --plan-path "$RELEASE_PLAN_PATH" --registry "$REGISTRY" --json
           echo "::kb-output::{\"stagingRegistry\":\"$REGISTRY\"}"
 

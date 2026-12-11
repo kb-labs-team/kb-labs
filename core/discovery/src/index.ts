@@ -22,9 +22,14 @@ export type { FilesystemObservation } from './recording-filesystem.js';
 // Marketplace lock CRUD
 export {
   readMarketplaceLock,
+  readMarketplaceLockAtPath,
+  resolveMarketplaceLockPath,
   writeMarketplaceLock,
+  writeMarketplaceLockAtPath,
   addToMarketplaceLock,
+  addToMarketplaceLockAtPath,
   removeFromMarketplaceLock,
+  removeFromMarketplaceLockAtPath,
   createEmptyLock,
   createMarketplaceEntry,
   createInstallOwnedRelativePath,
@@ -32,6 +37,7 @@ export {
   validateMarketplaceLock,
   enablePlugin,
   disablePlugin,
+  setPluginEnabledAtPath,
 } from './marketplace-lock.js';
 export type { MarketplaceLockScope, MarketplaceLockValidationResult } from './marketplace-lock.js';
 export { resolveMarketplaceLockScope, validateMarketplaceLockAtRoot } from './marketplace-lock-scope.js';

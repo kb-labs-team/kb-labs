@@ -73,11 +73,37 @@ overrides:
 importers:
 
   .:
-    dependencies:
+    devDependencies:
+      '@kb-labs/adapters-analytics-sqlite':
+        specifier: workspace:*
+        version: link:adapters/analytics-sqlite
+      '@kb-labs/adapters-eventbus-cache':
+        specifier: workspace:*
+        version: link:adapters/eventbus-cache
+      '@kb-labs/adapters-fs':
+        specifier: workspace:*
+        version: link:adapters/fs
       '@kb-labs/adapters-log-document':
         specifier: workspace:*
         version: link:adapters/log-document
-    devDependencies:
+      '@kb-labs/adapters-log-ringbuffer':
+        specifier: workspace:*
+        version: link:adapters/log-ringbuffer
+      '@kb-labs/adapters-pino':
+        specifier: workspace:*
+        version: link:adapters/pino
+      '@kb-labs/adapters-service-transport-http':
+        specifier: workspace:*
+        version: link:adapters/service-transport-http
+      '@kb-labs/adapters-sqlite':
+        specifier: workspace:*
+        version: link:adapters/sqlite
+      '@kb-labs/adapters-state-broker':
+        specifier: workspace:*
+        version: link:adapters/state-broker
+      '@kb-labs/studio-app':
+        specifier: workspace:*
+        version: link:studio/app
       '@kb-labs/core-discovery':
         specifier: workspace:*
         version: link:core/discovery
@@ -4512,6 +4538,9 @@ importers:
       '@kb-labs/core-runtime':
         specifier: workspace:*
         version: link:../../../core/runtime
+      '@kb-labs/gateway-contracts':
+        specifier: workspace:*
+        version: link:../../gateway/contracts
       '@kb-labs/mcp-app':
         specifier: workspace:*
         version: link:../../mcp/app
@@ -6238,6 +6267,9 @@ importers:
 
   studio/hooks:
     dependencies:
+      '@kb-labs/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../core/plugin-contracts
       '@kb-labs/studio-event-bus':
         specifier: workspace:*
         version: link:../event-bus

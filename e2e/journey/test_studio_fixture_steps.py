@@ -60,11 +60,12 @@ class StudioFixtureStepTests(unittest.TestCase):
             self.assertIn("required: true", manifest)
             self.assertIn("type: string", manifest)
             installs = [command for command in commands if command[1:3] == ["marketplace", "install"]]
-            self.assertEqual(len(installs), 1)
-            self.assertEqual(installs[0][0], "/opt/kb/bin/kb")
+            self.assertEqual(len(installs), 3)
+            self.assertTrue(all(command[0] == "/opt/kb/bin/kb" for command in installs))
             self.assertTrue(all(command[0] == "/opt/kb/bin/kb" for command in commands))
             self.assertFalse(any("@kb-labs/workflow-entry" in command for command in commands))
-            self.assertTrue(any("@kb-labs/commit" in command for command in installs))
+            self.assertEqual({command[3] for command in installs}, {"@kb-labs/agents", "@kb-labs/commit"})
+            self.assertEqual(sum(command[3] == "@kb-labs/agents" for command in installs), 2)
             self.assertIn(["/opt/kb/bin/kb", "marketplace", "uninstall", "@kb-labs/qa", "--json"], commands)
 
     def test_cli_fixture_failure_does_not_export_values(self):

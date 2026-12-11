@@ -1,4 +1,6 @@
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
+import { useProjectScope } from './project-scope-context.js';
+import { resolvePluginApiPath } from './project-api-path.js';
 
 // ─── Types ─────────────────────────────────────────────────────────
 
@@ -71,6 +73,8 @@ export function useInfiniteData<T = unknown, TCursor = string>(
   endpoint: string,
   options: UseInfiniteDataOptions<T, TCursor>,
 ): UseInfiniteDataReturn<T> {
+  const projectId = useProjectScope();
+  const scopedEndpoint = resolvePluginApiPath(endpoint, projectId);
   const {
     getNextCursor,
     params,
@@ -81,9 +85,9 @@ export function useInfiniteData<T = unknown, TCursor = string>(
   } = options;
 
   const query = useInfiniteQuery<T, Error, InfiniteData<T, TCursor>, unknown[], TCursor>({
-    queryKey: ['studio-infinite', endpoint, params],
+    queryKey: ['studio-infinite', scopedEndpoint, params],
     queryFn: async ({ pageParam }) => {
-      const url = buildInfiniteUrl(endpoint, params, cursorParam, pageParam);
+      const url = buildInfiniteUrl(scopedEndpoint, params, cursorParam, pageParam);
       return fetchPage<T>(url);
     },
     initialPageParam: initialCursor as TCursor,

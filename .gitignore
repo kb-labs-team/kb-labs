@@ -68,6 +68,8 @@ _private/
 # ───────────────
 # KB Labs runtime data
 # ───────────────
+.kb/dev-stand/
+.kb/data/
 .kb/cache/
 .kb/logs/
 .kb/tmp/
@@ -112,8 +114,12 @@ deploy/docker/
 .kb/storage/
 .kb/tmp/
 .kb/logs/
-# installer-managed — use .kb/devservices.dev.yaml for local dev
+# installer-managed; workspace development uses .kb/devservices.stand.yaml
 .kb/devservices.yaml
+# Local launcher secret state and atomic replacement files.
+.kb/v2/secret-state.json
+.kb/v2/.secret-state-*
+installer/host/operation.lock
 # installer-managed overlay state
 .kb/generated/
 # end-kb-labs-ignore

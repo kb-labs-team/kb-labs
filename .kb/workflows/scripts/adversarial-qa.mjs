@@ -50,7 +50,7 @@ PART 1 — Test coverage audit:
 
 PART 2 — Adversarial attacks:
 1. Read the changed files to understand exactly what was implemented
-2. Start relevant services if not running (use /Users/kirillbaranov/kb-platform/bin/kb-dev start --config .kb/devservices.dev.yaml)
+2. Start relevant services if not running (use `scripts/dev-stand.sh start` from the workspace root)
 3. Try to break it — attack vectors:
    - Invalid / empty / null inputs
    - Boundary values (0, -1, max int, empty string, very long strings)

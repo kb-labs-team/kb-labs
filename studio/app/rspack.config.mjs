@@ -5,6 +5,7 @@ import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
 import { HtmlRspackPlugin } from '@rspack/core';
 import RefreshPlugin from '@rspack/plugin-react-refresh';
 import { STUDIO_SHARED_DEPS } from '@kb-labs/studio-plugin-tools';
+import { createGatewayOriginRewriter } from './rspack-proxy-origin.mjs';
 
 const isDev = process.env.NODE_ENV !== 'production';
 const __filename = fileURLToPath(import.meta.url);
@@ -12,6 +13,7 @@ const __dirname = path.dirname(__filename);
 
 // Gateway URL for proxying API and plugin widget requests
 const proxyTarget = process.env.API_PROXY_TARGET || 'http://localhost:4000';
+const rewriteGatewayOrigin = createGatewayOriginRewriter(proxyTarget);
 
 // Dev server port — override via PORT (e.g. isolated worktree/parallel envs)
 const devServerPort = Number(process.env.PORT) || 3000;
@@ -119,9 +121,9 @@ export default defineConfig({
     historyApiFallback: true,
     proxy: [
       // Gateway own auth routes live at /auth/* — rewrite /api/auth/* → /auth/*
-      { context: ['/api/auth'], target: proxyTarget, changeOrigin: true, pathRewrite: { '^/api': '' } },
-      { context: ['/api'], target: proxyTarget, changeOrigin: true, ws: true },
-      { context: ['/plugins'], target: proxyTarget, changeOrigin: true },
+      { context: ['/api/auth'], target: proxyTarget, changeOrigin: true, pathRewrite: { '^/api': '' }, on: { proxyReq: rewriteGatewayOrigin } },
+      { context: ['/api'], target: proxyTarget, changeOrigin: true, ws: true, on: { proxyReq: rewriteGatewayOrigin, proxyReqWs: rewriteGatewayOrigin } },
+      { context: ['/plugins'], target: proxyTarget, changeOrigin: true, on: { proxyReq: rewriteGatewayOrigin } },
     ],
   },
   builtins: {

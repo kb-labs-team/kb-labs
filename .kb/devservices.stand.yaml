@@ -1,0 +1,44 @@
+name: KB Labs Workspace Development Stand
+
+# One machine Host owns Gateway, Marketplace and State. Studio remains on the
+# workspace dev server so frontend changes keep hot reload.
+groups:
+  backend: [host, studio]
+
+services:
+  host:
+    name: KB Labs Host
+    description: Workspace-built Host with project runtimes and dynamic internal services
+    group: backend
+    type: node
+    command: >-
+      env KB_HOME="$(pwd)/.kb/dev-stand/home"
+      node ./services/host/app/dist/bin.js
+    health_check: http://localhost:4000/ready
+    port: 4000
+    url: http://localhost:4000
+    env:
+      GATEWAY_INTERNAL_SECRET: "${GATEWAY_INTERNAL_SECRET}"
+      GATEWAY_PORT: "4000"
+
+  studio:
+    name: Studio Web App
+    description: Workspace Studio with hot reload, proxied to the local Host
+    group: backend
+    type: node
+    command: >-
+      cd studio/app &&
+      PORT=$((3000 + KB_NET_OFFSET))
+      API_PROXY_TARGET="http://localhost:$((4000 + KB_NET_OFFSET))"
+      corepack pnpm dev
+    health_check: http://localhost:3000/
+    port: 3000
+    url: http://localhost:3000
+    highlight: true
+    depends_on: [host]
+
+settings:
+  logs_dir: .kb/logs/stand
+  pid_dir: .kb/tmp/stand
+  start_timeout_ms: 60000
+  health_check_interval_ms: 1000

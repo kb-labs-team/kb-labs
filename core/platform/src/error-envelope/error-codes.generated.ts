@@ -65,6 +65,7 @@ export type CatalogErrorCode =
   | "KB_HOST_CONTROL_UNAUTHORIZED"
   | "KB_HOST_CONTROL_UNAVAILABLE"
   | "KB_HOST_EXPOSURE_REFUSED"
+  | "KB_HOST_FOLDER_PICKER_UNAVAILABLE"
   | "KB_HOST_IDENTITY_MISMATCH"
   | "KB_HOST_OPERATION_LOCK_UNSUPPORTED"
   | "KB_HOST_PROCESS_IDENTITY_STALE"
@@ -356,6 +357,7 @@ export interface CatalogTemplateParameters {
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<never, never>;
   "KB_HOST_CONTROL_UNAVAILABLE": Record<never, never>;
   "KB_HOST_EXPOSURE_REFUSED": Record<never, never>;
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": Record<never, never>;
   "KB_HOST_IDENTITY_MISMATCH": { "actualInstallationId": string; "expectedInstallationId": string; "expectedPlatformRoot": string };
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": Record<never, never>;
   "KB_HOST_PROCESS_IDENTITY_STALE": Record<never, never>;
@@ -647,6 +649,7 @@ export interface CatalogProducerInputFor {
   "KB_HOST_CONTROL_UNAUTHORIZED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_CONTROL_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_EXPOSURE_REFUSED": CatalogProducerCommon & ({ details?: { "bindHost"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "bindHost"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "bindHost"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "bindHost"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_IDENTITY_MISMATCH": CatalogProducerCommon & ({ details: { "actualInstallationId": string; "expectedInstallationId": string; "expectedPlatformRoot": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "actualInstallationId": string; "expectedInstallationId": string; "expectedPlatformRoot": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "actualInstallationId"?: string; "expectedInstallationId"?: string; "expectedPlatformRoot": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "actualInstallationId"?: string; "expectedInstallationId"?: string; "expectedPlatformRoot"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_PROCESS_IDENTITY_STALE": CatalogProducerCommon & ({ details?: { "gatewayUrl"?: string; "pid"?: string; "platformRoot"?: string; "record"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "gatewayUrl"?: string; "pid"?: string; "platformRoot"?: string; "record"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "gatewayUrl"?: string; "pid"?: string; "platformRoot"?: string; "record"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "gatewayUrl"?: string; "pid"?: string; "platformRoot"?: string; "record"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -940,6 +943,7 @@ export interface CatalogDetailsFor {
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<string, never>;
   "KB_HOST_CONTROL_UNAVAILABLE": Record<string, never>;
   "KB_HOST_EXPOSURE_REFUSED": { "bindHost"?: string };
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": Record<string, never>;
   "KB_HOST_IDENTITY_MISMATCH": { "actualInstallationId": string; "expectedInstallationId": string; "expectedPlatformRoot": string };
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": Record<string, never>;
   "KB_HOST_PROCESS_IDENTITY_STALE": { "gatewayUrl"?: string; "pid"?: string; "platformRoot"?: string; "record"?: string };
@@ -1260,6 +1264,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": [],
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": ["actualInstallationId","expectedInstallationId","expectedPlatformRoot"],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": [],
@@ -1551,6 +1556,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": [],
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": ["actualInstallationId","expectedInstallationId","expectedPlatformRoot"],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": [],
@@ -1842,6 +1848,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": [],
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": ["expectedPlatformRoot"],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": [],
@@ -2133,6 +2140,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": [],
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": ["actualInstallationId","expectedInstallationId","expectedPlatformRoot"],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": [],
@@ -2424,6 +2432,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": [],
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": ["actualInstallationId","expectedInstallationId","expectedPlatformRoot"],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": [],
@@ -2715,6 +2724,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": [],
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": ["expectedPlatformRoot"],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": [],
@@ -3006,6 +3016,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": ["bindHost"],
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": [],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": ["gatewayUrl","pid","platformRoot","record"],
@@ -3297,6 +3308,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<never, never>;
   "KB_HOST_CONTROL_UNAVAILABLE": Record<never, never>;
   "KB_HOST_EXPOSURE_REFUSED": Record<never, never>;
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": Record<never, never>;
   "KB_HOST_IDENTITY_MISMATCH": { "actualInstallationId": string; "expectedInstallationId": string; "expectedPlatformRoot": string };
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": Record<never, never>;
   "KB_HOST_PROCESS_IDENTITY_STALE": Record<never, never>;
@@ -3588,6 +3600,7 @@ export interface CatalogHintTemplateParameters {
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<never, never>;
   "KB_HOST_CONTROL_UNAVAILABLE": Record<never, never>;
   "KB_HOST_EXPOSURE_REFUSED": Record<never, never>;
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": Record<never, never>;
   "KB_HOST_IDENTITY_MISMATCH": { "expectedPlatformRoot": string };
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": Record<never, never>;
   "KB_HOST_PROCESS_IDENTITY_STALE": Record<never, never>;
@@ -3879,6 +3892,7 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<never, never>;
   "KB_HOST_CONTROL_UNAVAILABLE": Record<never, never>;
   "KB_HOST_EXPOSURE_REFUSED": Record<never, never>;
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": Record<never, never>;
   "KB_HOST_IDENTITY_MISMATCH": Record<never, never>;
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": Record<never, never>;
   "KB_HOST_PROCESS_IDENTITY_STALE": Record<never, never>;

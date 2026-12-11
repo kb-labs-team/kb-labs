@@ -12,7 +12,10 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ProjectEntry } from '@kb-labs/core-contracts';
 import type { DataSources } from '@kb-labs/studio-data-client';
+import { KBError } from '@kb-labs/studio-data-client';
 import { DataSourcesContext } from '../../../providers/data-sources-provider';
+import { ProjectContextProvider } from '../../../providers/project-context-provider';
+import { ProjectContextSelector } from '../../../components/project-context-selector';
 import { ProjectsPage } from '../pages/projects-page';
 
 function makeEntry(overrides: Partial<ProjectEntry>): ProjectEntry {
@@ -31,12 +34,15 @@ function makeEntry(overrides: Partial<ProjectEntry>): ProjectEntry {
   };
 }
 
-function renderPage(sources: Partial<DataSources>) {
+function renderPage(sources: Partial<DataSources>, showProjectSelector = false) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <DataSourcesContext.Provider value={sources as DataSources}>
-        <ProjectsPage />
+        <ProjectContextProvider>
+          <ProjectsPage />
+          {showProjectSelector && <ProjectContextSelector />}
+        </ProjectContextProvider>
       </DataSourcesContext.Provider>
     </QueryClientProvider>,
   );
@@ -44,6 +50,7 @@ function renderPage(sources: Partial<DataSources>) {
 
 describe('ProjectsPage', () => {
   beforeEach(() => {
+    window.localStorage.clear();
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
       matches: false,
       media: query,
@@ -97,7 +104,7 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(removeProject).toHaveBeenCalledWith('prj_1'));
   });
 
-  it('opens the add-project modal and registers a folder', async () => {
+  it('connects an existing folder through the registration API', async () => {
     const listProjects = vi.fn().mockResolvedValue([]);
     const addProject = vi.fn().mockResolvedValue(makeEntry({}));
     renderPage({ projects: { listProjects, addProject } as never });
@@ -105,16 +112,159 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(screen.getByText(/no projects registered/i)).toBeDefined());
 
     fireEvent.click(screen.getAllByRole('button', { name: /add project/i })[0]!);
-    await waitFor(() => expect(screen.getByLabelText(/folder path/i)).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: /connect existing/i }));
+    await waitFor(() => expect(screen.getByLabelText(/project folder/i)).toBeDefined());
 
-    fireEvent.change(screen.getByLabelText(/folder path/i), { target: { value: '/workspace/demo' } });
+    fireEvent.change(screen.getByLabelText(/project folder/i), { target: { value: '/workspace/demo' } });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^register$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^connect project$/i }));
     });
 
     await waitFor(() =>
       expect(addProject).toHaveBeenCalledWith({ path: '/workspace/demo', name: undefined }),
     );
+  });
+
+  it('creates a project folder through Host and makes the project active', async () => {
+    const listProjects = vi.fn().mockResolvedValue([]);
+    const created = makeEntry({ name: 'new-app', path: '/workspace/new project' });
+    const createProject = vi.fn().mockResolvedValue(created);
+    renderPage({ projects: { listProjects, createProject } as never });
+
+    await waitFor(() => expect(screen.getByText(/no projects registered/i)).toBeDefined());
+    fireEvent.click(screen.getAllByRole('button', { name: /add project/i })[0]!);
+    fireEvent.change(screen.getByLabelText(/project name/i), { target: { value: 'not a valid alias' } });
+    fireEvent.change(screen.getByLabelText(/parent folder/i), { target: { value: '/workspace' } });
+    fireEvent.change(screen.getByLabelText(/new folder name/i), { target: { value: 'new project' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^create project$/i }));
+    });
+
+    expect(screen.getByRole('alert').textContent).toContain('Project name must start with a letter or number');
+    expect(createProject).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/project name/i), { target: { value: 'new-app' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^create project$/i }));
+    });
+
+    await waitFor(() => expect(createProject).toHaveBeenCalledWith({
+      parentPath: '/workspace',
+      folderName: 'new project',
+      name: 'new-app',
+    }));
+    await waitFor(() => expect(window.localStorage.getItem('kb-studio-active-project')).toBe(created.id));
+  });
+
+  it('keeps connecting an existing folder on the registration API', async () => {
+    const listProjects = vi.fn().mockResolvedValue([]);
+    const connected = makeEntry({ name: 'existing-app', path: '/workspace/existing-app' });
+    const addProject = vi.fn().mockResolvedValue(connected);
+    renderPage({ projects: { listProjects, addProject } as never });
+
+    await waitFor(() => expect(screen.getByText(/no projects registered/i)).toBeDefined());
+    fireEvent.click(screen.getAllByRole('button', { name: /add project/i })[0]!);
+    fireEvent.click(screen.getByRole('button', { name: /connect existing/i }));
+    fireEvent.change(screen.getByLabelText(/project name/i), { target: { value: 'existing-app' } });
+    fireEvent.change(screen.getByLabelText(/project folder/i), { target: { value: '/workspace/existing-app' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^connect project$/i }));
+    });
+
+    await waitFor(() => expect(addProject).toHaveBeenCalledWith({
+      path: '/workspace/existing-app',
+      name: 'existing-app',
+    }));
+    await waitFor(() => expect(window.localStorage.getItem('kb-studio-active-project')).toBe(connected.id));
+  });
+
+  it('shows Host creation errors inline and clears them when the form changes', async () => {
+    const listProjects = vi.fn().mockResolvedValue([]);
+    const createProject = vi.fn().mockRejectedValue(new KBError(
+      'KB_RUNTIME_INPUT_INVALID',
+      'The project destination already exists.',
+      400,
+      undefined,
+      'Choose a new folder name or connect the existing folder instead.',
+    ));
+    renderPage({ projects: { listProjects, createProject } as never });
+
+    await waitFor(() => expect(screen.getByText(/no projects registered/i)).toBeDefined());
+    fireEvent.click(screen.getAllByRole('button', { name: /add project/i })[0]!);
+    fireEvent.change(screen.getByLabelText(/parent folder/i), { target: { value: '/workspace' } });
+    fireEvent.change(screen.getByLabelText(/new folder name/i), { target: { value: 'taken' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^create project$/i }));
+    });
+
+    expect((await screen.findByRole('alert')).textContent).toContain('The project destination already exists.');
+    expect(screen.getByRole('alert').textContent).toContain('Choose a new folder name or connect the existing folder instead.');
+    fireEvent.change(screen.getByLabelText(/new folder name/i), { target: { value: 'available' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('uses the Host folder picker, preserves values on cancel, and leaves manual fallback available', async () => {
+    const listProjects = vi.fn().mockResolvedValue([]);
+    const pickFolder = vi.fn()
+      .mockResolvedValueOnce('/workspace/selected-parent')
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error('Host picker unavailable'))
+      .mockResolvedValueOnce('/workspace/existing-project');
+    renderPage({ projects: { listProjects, pickFolder } as never });
+
+    await waitFor(() => expect(screen.getByText(/no projects registered/i)).toBeDefined());
+    fireEvent.click(screen.getAllByRole('button', { name: /add project/i })[0]!);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Choose parent folder' })));
+    expect((screen.getByLabelText(/parent folder/i) as HTMLInputElement).value).toBe('/workspace/selected-parent');
+
+    fireEvent.change(screen.getByLabelText(/parent folder/i), { target: { value: '/workspace/manual-parent' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Choose parent folder' })));
+    expect((screen.getByLabelText(/parent folder/i) as HTMLInputElement).value).toBe('/workspace/manual-parent');
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Choose parent folder' })));
+    expect(screen.getByRole('alert').textContent).toBe('Folder picker unavailable on this Host. Enter an absolute path visible to Host.');
+    expect((screen.getByLabelText(/parent folder/i) as HTMLInputElement).value).toBe('/workspace/manual-parent');
+    expect(screen.getByLabelText(/parent folder/i).hasAttribute('disabled')).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect existing' }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Choose project folder' })));
+    expect((screen.getByLabelText(/project folder/i) as HTMLInputElement).value).toBe('/workspace/existing-project');
+    expect(pickFolder).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps the newly connected project active when replacing a stale project list', async () => {
+    const created = makeEntry({ id: 'prj_created', name: 'created-project', path: '/workspace/created' });
+    const connected = makeEntry({ id: 'prj_connected', name: 'connected-project', path: '/workspace/connected' });
+    let registeredProjects: ProjectEntry[] = [];
+    const listProjects = vi.fn().mockImplementation(async () => [...registeredProjects]);
+    const createProject = vi.fn().mockImplementation(async () => {
+      registeredProjects = [...registeredProjects, created];
+      return created;
+    });
+    const addProject = vi.fn().mockImplementation(async () => {
+      registeredProjects = [...registeredProjects, connected];
+      return connected;
+    });
+    renderPage({ projects: { listProjects, createProject, addProject } as never }, true);
+
+    await waitFor(() => expect(screen.getByText(/no projects registered/i)).toBeDefined());
+    fireEvent.click(screen.getAllByRole('button', { name: /add project/i })[0]!);
+    fireEvent.change(screen.getByLabelText(/parent folder/i), { target: { value: '/workspace' } });
+    fireEvent.change(screen.getByLabelText(/new folder name/i), { target: { value: 'created' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /^create project$/i })));
+    await waitFor(() => expect(screen.getByText('created-project', { selector: '.ant-select-selection-item' })).toBeDefined());
+
+    fireEvent.click(screen.getAllByRole('button', { name: /add project/i })[0]!);
+    fireEvent.click(screen.getByRole('button', { name: /connect existing/i }));
+    fireEvent.change(screen.getByLabelText(/project folder/i), { target: { value: '/workspace/connected' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /^connect project$/i })));
+
+    await waitFor(() => expect(screen.getByText('connected-project', { selector: '.ant-select-selection-item' })).toBeDefined());
+    expect(window.localStorage.getItem('kb-studio-active-project')).toBe(connected.id);
   });
 });

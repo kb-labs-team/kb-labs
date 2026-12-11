@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { readMarketplaceLock, writeMarketplaceLock, createEmptyLock, addToMarketplaceLock, removeFromMarketplaceLock, validateMarketplaceLock } from '../marketplace-lock.js';
+import { readMarketplaceLock, writeMarketplaceLock, createEmptyLock, addToMarketplaceLock, removeFromMarketplaceLock, resolveMarketplaceLockPath, validateMarketplaceLock, createInstallOwnedRelativePath } from '../marketplace-lock.js';
 import { DiagnosticCollector } from '../diagnostics.js';
 
 const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../');
@@ -56,6 +56,27 @@ describe('marketplace-lock v3', () => {
       reason: 'project lock must not contain adapters',
     });
     expect(validateMarketplaceLock(lock, 'platform').valid).toBe(true);
+  });
+
+  // case: S-179.50
+  it('resolves a marked dual-role checkout to separate platform and project lock files', async () => {
+    await fs.mkdir(path.join(tmpDir, '.kb'), { recursive: true });
+    await fs.writeFile(path.join(tmpDir, '.kb-platform-launch.json'), JSON.stringify({ launchers: ['cli/bin/dist/bin.js'] }));
+
+    expect(await resolveMarketplaceLockPath(tmpDir, 'platform')).toBe(path.join(tmpDir, '.kb', 'marketplace.lock'));
+    expect(await resolveMarketplaceLockPath(tmpDir, 'project')).toBe(path.join(tmpDir, '.kb', 'marketplace.project.lock'));
+
+    const platformLock = {
+      schema: 'kb.marketplace/3' as const,
+      plugins: {},
+      adapters: { adapter: { source: 'platform' as const, version: '1.0.0', integrity: 'sha256-fixture', resolvedPath: createInstallOwnedRelativePath('node_modules/adapter'), enabled: true } },
+    };
+    await writeMarketplaceLock(tmpDir, platformLock, 'platform');
+    await writeMarketplaceLock(tmpDir, createEmptyLock(), 'project');
+
+    expect(JSON.parse(await fs.readFile(path.join(tmpDir, '.kb', 'marketplace.lock'), 'utf8'))).toEqual(platformLock);
+    expect(JSON.parse(await fs.readFile(path.join(tmpDir, '.kb', 'marketplace.project.lock'), 'utf8'))).toEqual(createEmptyLock());
+    expect(await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'project')).toEqual(createEmptyLock());
   });
 
   it('rejects platform plugin entries in project scope with the offending ID and reason', () => {

@@ -27,7 +27,7 @@ const REGISTRY_DOWN: CheckResult['details'] = {
   stderr:
     '\nERROR: local staging registry unreachable at http://localhost:4873\n' +
     "  pack-install needs the release plan's packages staged there first.\n" +
-    '  Run: ./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.dev.yaml --net-offset 0\n',
+    '  Run: ./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.verdaccio.yaml --net-offset 0\n',
 };
 const WORKSPACE_PROTOCOL: CheckResult['details'] = {
   packagePath: '/repo/plugins/release/src/core',

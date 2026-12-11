@@ -11,6 +11,7 @@ import {
   enablePlugin as enableInLock,
   disablePlugin as disableInLock,
 } from '@kb-labs/core-discovery';
+import type { MarketplaceLockScope } from '@kb-labs/core-discovery';
 
 export interface PluginState {
   enabled: string[];
@@ -76,8 +77,8 @@ export function isPluginEnabled(state: PluginState, packageName: string, default
  * Enable a plugin — sets `enabled: true` in marketplace.lock.
  * Throws if the plugin is not registered in the lock.
  */
-export async function enablePlugin(root: string, packageName: string): Promise<void> {
-  const ok = await enableInLock(root, packageName);
+export async function enablePlugin(root: string, packageName: string, scope: MarketplaceLockScope = 'platform'): Promise<void> {
+  const ok = await enableInLock(root, packageName, scope);
   if (!ok) {
     throw new Error(`Plugin "${packageName}" is not registered in marketplace.lock — run "kb marketplace install ${packageName}" first`);
   }
@@ -87,8 +88,8 @@ export async function enablePlugin(root: string, packageName: string): Promise<v
  * Disable a plugin — sets `enabled: false` in marketplace.lock.
  * Throws if the plugin is not registered in the lock.
  */
-export async function disablePlugin(root: string, packageName: string): Promise<void> {
-  const ok = await disableInLock(root, packageName);
+export async function disablePlugin(root: string, packageName: string, scope: MarketplaceLockScope = 'platform'): Promise<void> {
+  const ok = await disableInLock(root, packageName, scope);
   if (!ok) {
     throw new Error(`Plugin "${packageName}" is not registered in marketplace.lock — run "kb marketplace install ${packageName}" first`);
   }

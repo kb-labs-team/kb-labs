@@ -4,7 +4,7 @@
 
 import type { ProjectEntry } from '@kb-labs/core-contracts';
 import { KBError, errorCodes } from '../errors/kb-error';
-import type { AddProjectParams, ProjectsDataSource } from '../sources/projects-source';
+import type { AddProjectParams, CreateProjectParams, ProjectsDataSource } from '../sources/projects-source';
 
 function makeEntry(overrides: Partial<ProjectEntry>): ProjectEntry {
   const now = new Date().toISOString();
@@ -45,12 +45,33 @@ export class MockProjectsSource implements ProjectsDataSource {
     return [...this.projects];
   }
 
+  async pickFolder(): Promise<string | null> {
+    return '/workspace';
+  }
+
   async getProject(id: string): Promise<ProjectEntry> {
     const found = this.projects.find((p) => p.id === id);
     if (!found) {
       throw new KBError(errorCodes.NOT_FOUND, `No registered project matches "${id}".`, 404);
     }
     return found;
+  }
+
+  async createProject(params: CreateProjectParams): Promise<ProjectEntry> {
+    const path = `${params.parentPath.replace(/\/+$/, '')}/${params.folderName}`;
+    if (this.projects.some((project) => project.path === path)) {
+      throw new KBError(errorCodes.CONFLICT, `The project folder ${path} already exists.`, 400);
+    }
+    const id = `prj_${Math.random().toString(16).slice(2).padEnd(16, '0')}`;
+    const entry = makeEntry({
+      id,
+      name: params.name ?? params.folderName,
+      path,
+      declaration: 'missing',
+      stateDir: `/home/user/.kb/state/${id}`,
+    });
+    this.projects = [...this.projects, entry];
+    return entry;
   }
 
   async addProject(params: AddProjectParams): Promise<ProjectEntry> {

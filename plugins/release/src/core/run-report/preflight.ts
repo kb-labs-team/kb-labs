@@ -186,7 +186,7 @@ export async function runReleasePreflight(opts: PreflightOptions): Promise<Prefl
       const r = await ping(staging);
       if (!r.ok) {
         const offset = opts.netOffset ?? 0;
-        return { ok: false, message: `${staging} unreachable`, request: { code: 'KB_RELEASE_REGISTRY_UNREACHABLE', cause: `Local staging registry ${staging} did not answer /-/ping (${r.reason}).`, hint: `Start it: \`./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.dev.yaml --net-offset ${offset}\`, then \`${rerun}\`.`, details: { target: 'staging', registry: staging } } };
+        return { ok: false, message: `${staging} unreachable`, request: { code: 'KB_RELEASE_REGISTRY_UNREACHABLE', cause: `Local staging registry ${staging} did not answer /-/ping (${r.reason}).`, hint: `Start it: \`./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.verdaccio.yaml --net-offset ${offset}\`, then \`${rerun}\`.`, details: { target: 'staging', registry: staging } } };
       }
       return { ok: true, message: `${staging} reachable` };
     }],
