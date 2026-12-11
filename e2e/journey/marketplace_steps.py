@@ -985,7 +985,7 @@ def prepare_registry_commit_project_fixture(journey: Journey, project_root: str 
             share_data = _sensitive_cli_success_data(share_result)
             share_token = share_data.get("token")
             expires_at = share_data.get("expiresAt")
-            if (not isinstance(share_token, str) or not re.fullmatch(r"kbrt_[0-9a-f]{32}", share_token)
+            if (not isinstance(share_token, str) or not re.fullmatch(r"kbrt_[A-Za-z0-9_-]{43}", share_token)
                     or not isinstance(expires_at, str)):
                 raise RuntimeError("Marketplace share command returned no valid temporary link")
             try:

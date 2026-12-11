@@ -160,6 +160,7 @@ test('MI-02: deny a separate consumer access to a private Registry package', asy
 
 // ── Private Registry install with an explicit share grant ────────────────────
 
+// case: S-340.1
 test('MI-03: a different consumer installs a private package with its share token', async () => {
   const publisher = await createRegistryIdentity()
   const consumer = await createRegistryIdentity()
@@ -181,7 +182,7 @@ test('MI-03: a different consumer installs a private package with its share toke
     expect(grant.status()).toBe(201)
     const grantBody = await grant.json()
     const shareToken: string = grantBody.token ?? grantBody.shareToken ?? grantBody.data?.token
-    expect(/^kbrt_[0-9a-f]{32}$/.test(shareToken), 'Registry returned a malformed share token').toBe(true)
+    expect(/^kbrt_[A-Za-z0-9_-]{43}$/.test(shareToken), 'Registry returned a malformed share token').toBe(true)
 
     const install = await consumerRequest.post(`${MARKETPLACE}/api/v1/marketplace/packages/install`, {
       data: { specs: [identity], token: shareToken },
