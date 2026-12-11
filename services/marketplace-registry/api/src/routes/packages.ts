@@ -191,7 +191,10 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
         });
       }
 
-      const { tarball, signature } = await registry.getTarball(handle, name, version);
+      const { tarball, signature } = await registry.getTarball(handle, name, version, {
+        namespaceId: callerNs,
+        shareToken: resolvedToken,
+      });
       await registry.incrementInstalls(handle, name, version);
 
       return reply

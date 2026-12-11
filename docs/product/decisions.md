@@ -11,6 +11,15 @@ kernel lock for the daemon lifetime, serializing writers and releasing the lock
 on process death. The daemon fails closed if legacy PID-lock markers remain and
 never removes them automatically. Case: S-341.
 
+### Registry updates preserve the installed trust source
+
+Marketplace locks record the Registry URL, selection channel, and signing-key
+fingerprint used for a Registry install. Updates resolve only through that same
+configured source and channel, and refuse a changed trust source or canonical
+identity before replacing installed files. Registry locks created before these
+fields exist require an explicit reinstall before they can be updated. Cases:
+S-338.3, S-339.1–S-339.4.
+
 ## 2026-12-10
 
 ### Registry catalog browsing uses only an explicitly configured Marketplace source
