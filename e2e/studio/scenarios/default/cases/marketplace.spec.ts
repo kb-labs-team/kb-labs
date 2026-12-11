@@ -81,7 +81,7 @@ test('install Commit into project A from its Marketplace detail @S-182.3', async
   await selectProject(page, projectAName)
   await expect(page.getByRole('row').filter({ hasText: '@kb-labs/commit' })).toContainText(/\d+\.\d+\.\d+/)
   await page.getByRole('menuitem', { name: /Commit$/ }).click()
-  await expect(page.getByRole('heading', { name: 'Commit Generator', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Commit', exact: true })).toBeVisible()
 })
 
 test('keep project B unchanged after selecting it @S-182.4', async ({ page }) => {
