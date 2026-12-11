@@ -27,6 +27,9 @@ S-338.3, S-339.1–S-339.4.
 Marketplace may expose the public catalog of the configured Registry source,
 but it does not add a production Registry URL to a fresh install or change the
 default npm source order. Catalog reads send no Registry install credential.
+The Gateway exposes the configured Registry's package list and public package
+details as anonymous GET reads at `/api/v1/registry/packages`; write methods
+remain behind Gateway authentication. Case: S-338.9.
 Registry-selected adapter installation is a separate platform-only operation
 that requires `platform-settings:write`, validates Registry package kind and
 manifest identity, and records the adapter in the platform lock without
