@@ -37,7 +37,7 @@ export function useInstallRegistryProjectPlugin(source: MarketplaceRegistryDataS
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (spec: string) => {
-      if (!projectId) throw new Error('Select a project before installing a plugin.');
+      if (!projectId) { throw new Error('Select a project before installing a plugin.'); }
       return source.installPlugin(projectId, spec);
     },
     onSuccess: () => { void queryClient.invalidateQueries({ queryKey: qk.projectPlugins.list(projectId ?? '') }); },

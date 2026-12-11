@@ -130,7 +130,7 @@ test('install Commit into project A from its Marketplace detail @S-182.3', async
   await expect(page.getByRole('status')).toContainText('Installed Commit Generator')
 })
 
-test('browse the public Registry catalog and inspect canonical identity @S-322.1 @S-322.2', async ({ page }) => {
+test('browse the public Registry catalog and inspect canonical identity @S-339.1 @S-339.2', async ({ page }) => {
   await mockMarketplaceHost(page)
   await mockRegistryCatalog(page)
   await openMarketplace(page)
@@ -143,7 +143,7 @@ test('browse the public Registry catalog and inspect canonical identity @S-322.1
   await expect(page.getByText('Canonical identity', { exact: false })).toContainText('@kb-labs/commit')
 })
 
-test('install a Registry plugin using its canonical identity @S-322.3', async ({ page }) => {
+test('install a Registry plugin using its canonical identity @S-339.3', async ({ page }) => {
   await mockMarketplaceHost(page)
   await mockRegistryCatalog(page)
   let installRequest: { projectId?: string; spec?: string } | undefined
@@ -161,7 +161,7 @@ test('install a Registry plugin using its canonical identity @S-322.3', async ({
   expect(installRequest).toMatchObject({ projectId: expect.any(String), spec: '@kb-labs/commit@1.2.3' })
 })
 
-test('install a Registry adapter using its canonical identity @S-322.4', async ({ page }) => {
+test('install a Registry adapter using its canonical identity @S-339.4', async ({ page }) => {
   await mockMarketplaceHost(page)
   await mockRegistryCatalog(page)
   let installRequest: { spec?: string } | undefined

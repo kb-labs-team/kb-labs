@@ -396,7 +396,7 @@ installation is enabled only when the host can verify that the configured
 trusted Registry is the same source as the displayed catalog. Catalog-selected
 plugins install through the Registry-only project API; adapters use the
 Registry-only platform API. Neither path silently falls back to npm, and the
-generic Marketplace source order remains unchanged. Case: S-322.
+generic Marketplace source order remains unchanged. Case: S-339.
 
 ## 2026-10-21
 
