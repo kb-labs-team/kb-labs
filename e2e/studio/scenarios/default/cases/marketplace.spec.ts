@@ -193,7 +193,7 @@ test('browse the Registry catalog when trusted installation is unavailable @S-34
   })
   await openMarketplace(page)
   await page.getByRole('button', { name: 'Browse Registry catalog', exact: true }).click()
-  await expect(page.getByText('@kb-labs/commit', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('kb-labs/commit', { exact: true }).first()).toBeVisible()
   await page.getByRole('button', { name: 'View package', exact: true }).first().click()
   await expect(page.getByText(/This host has no trusted Marketplace Registry source configured\. Configure a trusted Registry URL and signing key to enable installs\./)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Install plugin', exact: true })).toBeDisabled()
