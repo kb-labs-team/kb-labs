@@ -128,6 +128,11 @@ class ProjectIdentityStepsTest(unittest.TestCase):
                     return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {"project": row}}), "")
                 if args[:2] == ["config", "set"]:
                     root = next((path for path in registrations if cwd == path or path in cwd.parents), cwd)
+                    if "@kb-labs/commit" not in locks.get(root, {}):
+                        return subprocess.CompletedProcess(command, 1, json.dumps({"ok": False, "error": {
+                            "code": "KB_PLUGIN_SETTINGS_SCHEMA_INVALID",
+                            "message": "The settings schema for plugin commit could not be loaded.",
+                        }}), "")
                     project_configs[root] = json.loads(args[3])
                     return subprocess.CompletedProcess(command, 0, '{"ok":true}', "")
                 if args[:2] == ["config", "show"]:
@@ -183,8 +188,12 @@ class ProjectIdentityStepsTest(unittest.TestCase):
                         return subprocess.run(command, **kwargs)
                     with patch("project_identity_steps.run_with_runner", side_effect=lambda _runner, command, **opts: fake_runner(command, **opts)), \
                             patch("project_identity_steps.active_platform_root", side_effect=lambda path: Path(path)), \
+                            patch("project_identity_steps.project_service_path",
+                                  side_effect=lambda project_id, service: f"http://localhost:4000/api/v1/projects/{project_id}/{service}"), \
                             patch("project_identity_steps.run_command", side_effect=node_version_or_real_command):
                         run_project_registry_steps(green, "kb", env, "http://registry.test", runner=fake_runner)
+                        self.assertTrue(all("@kb-labs/commit" in locks.get(project, {})
+                                            for project in registrations))
                         expected_cwd = next(iter(registrations)).parent
                         self.assertEqual(project_add_cwds, [expected_cwd, expected_cwd])
 
