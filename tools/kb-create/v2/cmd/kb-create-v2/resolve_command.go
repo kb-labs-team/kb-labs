@@ -228,6 +228,9 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 	if registrySource == "" {
 		registrySource = os.Getenv("npm_config_registry")
 	}
+	if registrySource == "" {
+		registrySource = os.Getenv("NPM_CONFIG_REGISTRY")
+	}
 	if registrySource == "" && registryRoot != "" {
 		activeRoot, activeErr := activePlatformRoot(registryRoot)
 		if activeErr == nil {
