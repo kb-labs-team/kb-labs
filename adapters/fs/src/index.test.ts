@@ -120,6 +120,18 @@ describe("FilesystemStorageAdapter", () => {
   });
 
   describe("Security", () => {
+    // case: S-335.1
+    it("rejects sibling paths whose names share the configured root prefix", async () => {
+      const baseDir = join(tmpDir, "storage");
+      const siblingDir = join(tmpDir, "storage-evil");
+      const confinedStorage = createAdapter({ baseDir });
+
+      await expect(
+        confinedStorage.write("../storage-evil/escape.txt", Buffer.from("outside")),
+      ).rejects.toThrow("Path traversal detected");
+      expect(existsSync(join(siblingDir, "escape.txt"))).toBe(false);
+    });
+
     it("should prevent directory traversal attacks", async () => {
       await expect(
         storage.write("../outside.txt", Buffer.from("bad")),
