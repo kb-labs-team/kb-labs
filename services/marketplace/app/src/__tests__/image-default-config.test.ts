@@ -72,7 +72,7 @@ describe("Marketplace image default config", () => {
     }));
   });
 
-  // case: S-335.3
+  // case: S-338.3
   it("provides the configured Registry catalog alongside the ordered install sources", async () => {
     tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "kb-marketplace-registry-catalog-"));
     const configPath = path.join(tempRoot, ".kb", "kb.config.json");

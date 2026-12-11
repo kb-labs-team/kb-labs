@@ -123,7 +123,8 @@ Each case uses `id`, `title`, `persona`, `area`, `priority` (`P0`/`P1`/`P2`), `s
 | [S-330](scenarios/S-330-scoped-qa-workflow.md) | QA — scope workflow checks to selected workspace packages | developer | P1 | active | false | [local] | [cli] | — |
 | [S-331](scenarios/S-331-isolated-worktrees-excluded-from-qa-claims.md) | QA — exclude isolated worktrees from source claim scans | platform-team | P1 | active | false | [local] | [cli] | — |
 | [S-333](scenarios/S-333-workflow-qa-devkit-path.md) | QA — resolve DevKit from the owning project in workflow worktrees and reject case ID collisions | developer | P1 | planned | false | [local] | [cli] | — |
-| [S-335](scenarios/S-335-marketplace-registry-adapter-catalog-install.md) | Marketplace — browse Registry adapters and install one for the platform | platform-owner | P1 | planned | false | [local, secured] | [api] | — |
+| [S-335](scenarios/S-335-filesystem-storage-confines-paths.md) | Filesystem storage — confine paths to the configured storage root | plugin-author | P1 | active | false | [local] | [api] | — |
+| [S-338](scenarios/S-338-marketplace-registry-adapter-catalog-install.md) | Marketplace — browse Registry adapters and install one for the platform | platform-owner | P1 | planned | false | [local, secured] | [api] | — |
 ## Manual run records
 
 Manual observations can be recorded in `runs/YYYY-MM-DD.md` with the release/index identity, mode, case and step IDs, observed results, and linked defects. Run records are evidence; they do not replace claims or the catalog.

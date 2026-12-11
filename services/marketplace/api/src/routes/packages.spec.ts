@@ -121,7 +121,7 @@ describe('Marketplace API error boundary', () => {
 
   beforeEach(() => vi.stubEnv('GATEWAY_INTERNAL_SECRET', internalSecret));
 
-  // case: S-335.5
+  // case: S-338.5
   it('denies platform writes to a Gateway member without platform settings permission', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'marketplace-platform-write-auth-'));
     roots.push(root);
@@ -178,7 +178,7 @@ describe('Marketplace API error boundary', () => {
     expect(install).not.toHaveBeenCalled();
   });
 
-  // case: S-335.1, S-335.2, S-335.3
+  // case: S-338.1, S-338.2, S-338.3
   it('serves Registry catalog projections and installs an adapter through the fixed platform route', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'marketplace-registry-catalog-route-'));
     roots.push(root);

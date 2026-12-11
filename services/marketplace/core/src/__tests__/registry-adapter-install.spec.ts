@@ -18,7 +18,7 @@ describe('Registry adapter installation', () => {
     if (root) { await fs.rm(root, { recursive: true, force: true }); root = undefined; }
   });
 
-  // case: S-335.3, S-335.7
+  // case: S-338.3, S-338.7
   it('installs the Registry canonical adapter identity at platform scope', async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'marketplace-canonical-adapter-'));
     const packageName = '@vendor/adapter-artifact';
@@ -105,7 +105,7 @@ describe('Registry adapter installation', () => {
     expect(source.install).toHaveBeenCalledWith(expect.objectContaining({ id: packageName, canonicalIdentity }), root, undefined);
   });
 
-  // case: S-335.4, S-335.6
+  // case: S-338.4, S-338.6
   it('rejects a plugin package or an untrusted source before mutating platform state', async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'marketplace-invalid-adapter-'));
     const packageId = '@kb-labs/test-plugin';
@@ -161,7 +161,7 @@ describe('Registry adapter installation', () => {
     expect(await readMarketplaceLock(root, new DiagnosticCollector())).toBeNull();
   });
 
-  // case: S-335.8
+  // case: S-338.8
   it('restores a previously installed artifact and lock when manifest identity differs from Registry identity', async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'marketplace-canonical-adapter-mismatch-'));
     const packageName = '@vendor/adapter-artifact';

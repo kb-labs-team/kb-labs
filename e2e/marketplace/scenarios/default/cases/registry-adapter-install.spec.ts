@@ -27,11 +27,11 @@ type MarketplaceEntry = {
 }
 
 function makeAdapterTarball(packageName: string, version: string, manifestId: string): Buffer {
-  return createTestAdapterTarball({ name: packageName, version, description: 'S-335 Registry adapter E2E' }, {
+  return createTestAdapterTarball({ name: packageName, version, description: 'S-338 Registry adapter E2E' }, {
     schema: 'kb.adapter/1',
     manifestVersion: '1.0.0',
     id: manifestId,
-    name: `S-335 adapter ${version}`,
+    name: `S-338 adapter ${version}`,
     version,
     type: 'core',
     implements: 'ITestAdapter',
@@ -61,7 +61,7 @@ async function publishAdapter(
           name: packageName,
           identity: canonicalIdentity,
           version,
-          description: 'S-335 Registry adapter E2E',
+          description: 'S-338 Registry adapter E2E',
           keywords: ['adapter', 's-335'],
         },
         primaryKind: 'adapter',
@@ -109,7 +109,7 @@ async function platformConfig(admin: APIRequestContext) {
   return { adapters: body.data.adapters, adapterOptions: body.data.adapterOptions }
 }
 
-test('MI-05 @S-335.1 @S-335.2 @S-335.3 @S-335.7 @S-335.8: install an exact signed Registry adapter and preserve it on identity mismatch', async () => {
+test('MI-05 @S-338.1 @S-338.2 @S-338.3 @S-338.7 @S-338.8: install an exact signed Registry adapter and preserve it on identity mismatch', async () => {
   test.setTimeout(180_000)
   const publisherActor = await createRegistryIdentity()
   const publisher = await playwrightRequest.newContext()

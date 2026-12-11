@@ -111,7 +111,7 @@ describe('RegistryService.publish', () => {
     await expect(svc.resolveIdentity('@other/unknown')).resolves.toEqual({ status: 'not-found-unowned' });
   });
 
-  // case: S-335.2, S-335.3, S-335.7
+  // case: S-338.2, S-338.3, S-338.7
   it('resolves an exact version using that version’s published canonical identity', async () => {
     const svc = makeService();
     await svc.publish(SMALL_TARBALL, makePkg({

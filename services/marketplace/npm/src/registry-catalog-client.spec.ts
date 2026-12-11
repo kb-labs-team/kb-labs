@@ -4,7 +4,7 @@ import { RegistryCatalogClient } from './registry-catalog-client.js';
 describe('RegistryCatalogClient', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  // case: S-335.1
+  // case: S-338.1
   it('reads public catalog summaries without Registry install credentials', async () => {
     const packages = [{
       handle: 'adapter-author',
@@ -31,7 +31,7 @@ describe('RegistryCatalogClient', () => {
     expect(fetchMock.mock.calls[0]?.[1]?.headers).not.toHaveProperty('Authorization');
   });
 
-  // case: S-335.2
+  // case: S-338.2
   it('reads public package detail and keeps scoped names within one encoded path segment', async () => {
     const detail = {
       authorHandle: 'adapter-author',
@@ -60,7 +60,7 @@ describe('RegistryCatalogClient', () => {
       .toBe('http://127.0.0.1:4000/api/v1/marketplace-registry/api/v1/packages/adapter-author/%40vendor%2Fcache');
   });
 
-  // case: S-335.2
+  // case: S-338.2
   it('does not expose a private package returned as forbidden by the Registry', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response('', { status: 403 }));
     vi.stubGlobal('fetch', fetchMock);
@@ -69,7 +69,7 @@ describe('RegistryCatalogClient', () => {
     await expect(client.getPackage('private-author', 'plugin')).resolves.toBeNull();
   });
 
-  // case: S-335.1
+  // case: S-338.1
   it('refuses redirects instead of following a catalog request to another origin', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response('', {
       status: 302,
