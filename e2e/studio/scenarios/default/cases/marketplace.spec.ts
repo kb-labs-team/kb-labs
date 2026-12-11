@@ -145,6 +145,7 @@ test('browse the public Registry catalog and inspect canonical identity @S-342.1
   await page.getByLabel('Search Marketplace Registry').fill('@kb-labs/commit')
   await page.getByRole('button', { name: 'View package', exact: true }).first().click()
   await expect(page.locator('p').filter({ hasText: 'Canonical identity' })).toContainText('@kb-labs/commit')
+  await expect(page.locator('p').filter({ hasText: 'Version' })).toContainText('1.2.3')
 })
 
 test('install a Registry plugin using its canonical identity @S-342.3', async ({ page }) => {
@@ -161,8 +162,9 @@ test('install a Registry plugin using its canonical identity @S-342.3', async ({
   await page.getByRole('button', { name: 'View package', exact: true }).first().click()
   await selectProject(page, 'Project A')
   await page.getByRole('button', { name: 'Install plugin', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('Installed @kb-labs/commit')
+  await expect.poll(() => installRequest).toBeDefined()
   expect(installRequest).toMatchObject({ projectId: expect.any(String), spec: '@kb-labs/commit@1.2.3' })
+  await expect(page.getByRole('alert')).toContainText('Installed @kb-labs/commit')
 })
 
 test('install a Registry adapter using its canonical identity @S-342.4', async ({ page }) => {
@@ -178,8 +180,22 @@ test('install a Registry adapter using its canonical identity @S-342.4', async (
   await page.getByLabel('Search Marketplace Registry').fill('@kb-labs/adapters-vibeproxy')
   await page.getByRole('button', { name: 'View package', exact: true }).first().click()
   await page.getByRole('button', { name: 'Install adapter', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('@kb-labs/adapters-vibeproxy')
+  await expect(page.getByRole('alert')).toContainText('@kb-labs/adapters-vibeproxy')
   expect(installRequest).toMatchObject({ spec: '@kb-labs/adapters-vibeproxy@2.3.4' })
+})
+
+test('browse the Registry catalog when trusted installation is unavailable @S-342.5', async ({ page }) => {
+  await mockMarketplaceHost(page)
+  await mockRegistryCatalog(page)
+  await page.route('**/api/v1/marketplace/registry/catalog/status', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ trustedInstallAvailable: false }) })
+  })
+  await openMarketplace(page)
+  await page.getByRole('button', { name: 'Browse Registry catalog', exact: true }).click()
+  await expect(page.getByText('@kb-labs/commit', { exact: true }).first()).toBeVisible()
+  await page.getByRole('button', { name: 'View package', exact: true }).first().click()
+  await expect(page.getByText(/This host has no trusted Marketplace Registry source configured\. Configure a trusted Registry URL and signing key to enable installs\./)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Install plugin', exact: true })).toBeDisabled()
 })
 
 test('keep project B unchanged in Marketplace @S-182.4', async ({ page }) => {

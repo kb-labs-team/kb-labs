@@ -179,7 +179,7 @@ function MarketplacePackageDetail({ handle, name }: { handle: string; name: stri
         <p><strong>Version</strong>: {pkg.meta.version}</p>
         <p><strong>Canonical identity</strong>: <code>{pkg.meta.identity}</code></p>
         {pkg.meta.permissions?.length ? <p><strong>Permissions</strong>: {pkg.meta.permissions.join(', ')}</p> : null}
-        {trustedInstallAvailable === false && <UIAlert variant="warning" message="Installation is unavailable" description="This host has no trusted Marketplace Registry source configured." showIcon />}
+        {trustedInstallAvailable === false && <UIAlert variant="warning" message="Installation is unavailable" description="This host has no trusted Marketplace Registry source configured. Configure a trusted Registry URL and signing key to enable installs." showIcon />}
         {trustedInstallAvailable === null && <UIAlert variant="warning" message="Installation is unavailable" description="The host could not verify its trusted Registry configuration." showIcon />}
         <UIButton variant="primary" loading={installing || installPlugin.isPending} disabled={trustedInstallAvailable !== true || (pkg.primaryKind === 'plugin' && !projectId)} onClick={onInstall}>
           Install {pkg.primaryKind}
