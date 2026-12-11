@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -316,7 +316,7 @@ describe('StateDaemon durability', () => {
 });
 
 type StateDaemonChild = {
-  child: ChildProcessWithoutNullStreams;
+  child: ChildProcess;
   stdin: NodeJS.WritableStream;
   lines: ReturnType<typeof createInterface>;
   seen: Set<string>;
@@ -346,7 +346,7 @@ function startDaemonProcess(
     await stop();
     process.stdout.write('stopped-' + process.env.STATE_ROLE + '\\n');
   `;
-  const options = {
+  const options: SpawnOptions = {
     env: {
       ...process.env,
       KB_STATE_DAEMON_DATA_ROOT: root,
