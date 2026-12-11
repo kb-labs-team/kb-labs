@@ -2283,16 +2283,43 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                     json.dumps({"ok": True, "data": {"installed": True, "running": True,
                         "reachable": True, "platform": {"ok": True}}}), ""), 0.0),
             ]
+            expected_commands = [
+                ["kb-create", "doctor", "--platform-root", str(platform), "--json"],
+                ["kb-create", "doctor", "--platform-root", str(platform)],
+                ["kb-create", "doctor", "--platform-root", str(platform), "--json"],
+            ]
+            hidden_receipt = receipt.with_name("receipt.journey-hidden.json")
+            run_calls = []
+
+            def checked_run(args, *, env, timeout):
+                index = len(run_calls)
+                self.assertLess(index, len(expected_commands), "unexpected extra doctor invocation")
+                self.assertEqual(args, expected_commands[index])
+                self.assertEqual(timeout, 120)
+                self.assertEqual(env.get("KB_JOURNEY_DOCTOR_SECRET"), secret)
+                self.assertNotIn(secret, args, "the configured secret must not be passed in CLI arguments")
+                self.assertEqual(json.loads(secret_state.read_text(encoding="utf-8"))
+                                 .get("requirements", {}).get("gateway.internalSecret"), secret)
+                if index < 2:
+                    self.assertFalse(receipt.exists(), "doctor must run after the active receipt is hidden")
+                    self.assertEqual(hidden_receipt.read_bytes(), b'{"receipt":"test"}')
+                else:
+                    self.assertTrue(receipt.is_file(), "recovery doctor must run after receipt restoration")
+                    self.assertFalse(hidden_receipt.exists())
+                run_calls.append(args)
+                return responses[index]
+
             with (patch.object(runner, "PLATFORM", platform),
                   patch.object(runner, "PLATFORM_CURRENT", current),
                   patch.object(runner, "PROJECT", project),
-                  patch.object(runner, "run", side_effect=responses),
+                  patch.object(runner, "run", side_effect=checked_run),
                   patch.object(runner, "fail", side_effect=failures.append),
                   patch.object(runner, "record_case", side_effect=lambda *args, **kwargs:
                                recorded.append((args, kwargs)))):
                 runner.verify_broken_install_doctor("kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret})
 
             self.assertEqual(failures, [])
+            self.assertEqual(run_calls, expected_commands)
             self.assertEqual(note.read_bytes(), b"journey first value\n")
             self.assertTrue(receipt.is_file())
             claims = {case_id for _, kwargs in recorded for case_id in kwargs.get("cases", [])}
@@ -2303,8 +2330,17 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
 
     def test_base_claim_is_independent_of_secret_and_s349_claim_detects_leaks(self):
         runner = importlib.import_module("runner")
-        for secret_value, leak in ((None, False), ("doctor-test-secret-sentinel", True)):
-            with self.subTest(secret_configured=secret_value is not None, leak=leak):
+        secret = "doctor-test-secret-sentinel"
+        scenarios = (
+            (None, None),
+            (secret, None),
+            (secret, "json.stdout"),
+            (secret, "json.stderr"),
+            (secret, "human.stdout"),
+            (secret, "human.stderr"),
+        )
+        for secret_value, leak_location in scenarios:
+            with self.subTest(secret_configured=secret_value is not None, leak_location=leak_location):
                 with tempfile.TemporaryDirectory(prefix="journey-doctor-claims-") as temp:
                     root = Path(temp)
                     platform, current = root / "platform", root / "platform/current"
@@ -2328,14 +2364,25 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                         "KB_INSTALL_RECEIPT_UNAVAILABLE: No active installation receipt was found.\n"
                         f"Hint: {hint}\ncorrelationId: human-corr-test\n"
                     )
-                    if leak:
-                        human_text += f"debug value: {secret_value}\n"
+                    json_error = {"ok": False, "error": {
+                        "code": "KB_INSTALL_RECEIPT_UNAVAILABLE",
+                        "message": "No active installation receipt was found.",
+                        "hint": hint, "correlationId": "json-corr-test"}}
+                    json_stdout = json.dumps(json_error)
+                    json_stderr = ""
+                    human_stdout, human_stderr = human_text, ""
+                    if leak_location == "json.stdout":
+                        json_error["meta"] = {"diagnosticFixture": secret_value}
+                        json_stdout = json.dumps(json_error)
+                    elif leak_location == "json.stderr":
+                        json_stderr = f"debug value: {secret_value}\n"
+                    elif leak_location == "human.stdout":
+                        human_stdout += f"debug value: {secret_value}\n"
+                    elif leak_location == "human.stderr":
+                        human_stderr = f"debug value: {secret_value}\n"
                     responses = [
-                        (subprocess.CompletedProcess(["doctor", "--json"], 1, json.dumps({"ok": False, "error": {
-                            "code": "KB_INSTALL_RECEIPT_UNAVAILABLE",
-                            "message": "No active installation receipt was found.",
-                            "hint": hint, "correlationId": "json-corr-test"}}), ""), 0.0),
-                        (subprocess.CompletedProcess(["doctor"], 1, human_text, ""), 0.0),
+                        (subprocess.CompletedProcess(["doctor", "--json"], 1, json_stdout, json_stderr), 0.0),
+                        (subprocess.CompletedProcess(["doctor"], 1, human_stdout, human_stderr), 0.0),
                         (subprocess.CompletedProcess(["doctor", "--json"], 0, json.dumps({"ok": True, "data": {
                             "installed": True, "running": True, "reachable": True, "platform": {"ok": True}}}), ""), 0.0),
                     ]
@@ -2352,7 +2399,7 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                     base = next(args for args, kwargs in recorded if kwargs.get("cases") == ["PC-003.2", "S-203.11"])
                     s349 = next(args for args, kwargs in recorded if kwargs.get("cases") == ["S-349.2"])
                     self.assertTrue(base[1])
-                    self.assertEqual(s349[1], bool(secret_value) and not leak)
+                    self.assertEqual(s349[1], bool(secret_value) and leak_location is None)
 
 
 class DoctorStackTraceDetectionTests(unittest.TestCase):
