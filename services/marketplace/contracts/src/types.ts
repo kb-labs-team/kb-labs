@@ -107,12 +107,41 @@ export type MarketplaceSourceResolution = MarketplaceIdentityResolution;
 
 export interface MarketplaceSource extends PackageSource {
   kind: MarketplaceSourceKind;
+  /** Configured Registry source URL used to bind public catalog picks to installs. */
+  registrySourceUrl?: string;
   /** npm registry used for project-scope package dependency resolution. */
   dependencyRegistryUrl?: string;
   /** Public verification key resolved from this Registry source's config. */
   verificationKey?: string;
   resolveIdentity(identity: string): Promise<MarketplaceSourceResolution>;
   withShareToken?(token: string): MarketplaceSource;
+}
+
+export interface RegistryCatalogSummary {
+  handle: string;
+  name: string;
+  fullName: string;
+  version: string;
+  primaryKind: EntityKind;
+  description?: string;
+}
+
+export interface RegistryCatalogVersion {
+  version: string;
+  publishedAt: string;
+  integrity: string;
+  primaryKind: EntityKind;
+  yanked?: boolean;
+  meta?: { name: string; identity: string; version: string; description?: string };
+}
+
+/** Public, allowlist-free Registry projection for Marketplace consumers. */
+export interface RegistryCatalogPackage {
+  handle: string;
+  name: string;
+  primaryKind: EntityKind;
+  meta: { name: string; identity: string; version: string; description?: string };
+  versions: RegistryCatalogVersion[];
 }
 
 // ---------------------------------------------------------------------------
@@ -193,6 +222,13 @@ export interface MarketplaceServiceAPI {
   list(ctx: QueryScopeContext, filter?: { kind?: EntityKind }): Promise<ScopedMarketplaceEntry[]>;
   /** Get a single entry by package ID */
   getEntry(ctx: ScopeContext, packageId: string): Promise<MarketplaceLockEntry | null>;
+}
+
+/** Public Registry catalog reader, configured separately from install sources. */
+export interface MarketplaceRegistryCatalog {
+  registryUrl: string;
+  listPackages(query?: string): Promise<RegistryCatalogSummary[]>;
+  getPackage(handle: string, name: string): Promise<RegistryCatalogPackage | null>;
 }
 
 /**

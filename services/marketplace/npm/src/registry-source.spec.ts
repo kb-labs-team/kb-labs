@@ -20,6 +20,32 @@ describe('RegistryPackageSource', () => {
     expect(resolved).toMatchObject({ status: 'found', package: { id: '@kb-labs/test', version: '1.0.0', primaryKind: 'plugin' } });
   });
 
+  it('passes an exact requested version and preserves canonical Registry identity', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
+      status: 'found',
+      package: {
+        id: '@vendor/adapter-artifact', canonicalIdentity: '@kb-labs/adapters-cache',
+        version: '1.2.0', integrity: 'sha256-fixture', primaryKind: 'adapter',
+        signatureSubject: 'adapter-author/@vendor/adapter-artifact',
+        downloadUrl: 'https://registry.test/test.tgz',
+      },
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const source = new RegistryPackageSource({ registryUrl: 'https://registry.test/', signingPublicKey: 'test-key' });
+
+    await expect(source.resolveIdentity('@kb-labs/adapters-cache@1.2.0')).resolves.toMatchObject({
+      status: 'found', package: {
+        id: '@vendor/adapter-artifact', canonicalIdentity: '@kb-labs/adapters-cache', version: '1.2.0',
+        downloadUrl: 'https://registry.test/api/v1/packages/adapter-author/%40vendor%2Fadapter-artifact/1.2.0/tarball',
+      },
+    });
+    expect(source.registrySourceUrl).toBe('https://registry.test');
+    const requested = new URL(String(fetchMock.mock.calls[0]?.[0]));
+    expect(requested.pathname).toBe('/api/v1/resolve');
+    expect(requested.searchParams.get('identity')).toBe('@kb-labs/adapters-cache');
+    expect(requested.searchParams.get('version')).toBe('1.2.0');
+  });
+
   it('provides share-token headers only for artifacts on its configured Registry origin', () => {
     const source = new RegistryPackageSource({ registryUrl: 'https://registry.test/api/v1/marketplace-registry', signingPublicKey: 'test-key' });
     const shareToken = `kbrt_${randomBytes(16).toString('hex')}`;

@@ -9,7 +9,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { resolveRoots } from '../../../../../core/workspace/src/workspace/root-resolver.js';
 import { createProjectRegistry } from '../../../../../core/project-registry/src/index.js';
 import type { PackageSource, MarketplaceSource, InstalledPackage, ResolvedPackage, MarketplaceEntryWithId } from '@kb-labs/marketplace-contracts';
@@ -26,8 +26,6 @@ import { MarketplaceService, mergeScopedEntries, type MarketplaceServiceOptions 
 
 const marketplaceServiceTestKeys = crypto.generateKeyPairSync('ed25519');
 const marketplaceServiceTestPublicKey = marketplaceServiceTestKeys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
-const marketplaceServiceTestWorkspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
-
 type TestServiceOptions = Omit<MarketplaceServiceOptions, 'logger' | 'sources' | 'resolveSelectedAdapterSlot'> & {
   sources?: MarketplaceSource[];
   source?: PackageSource;
@@ -298,7 +296,7 @@ describe('MarketplaceService', () => {
 
     // case: S-268.14
     it('installs the npm artifact under the same identity recorded in the Marketplace lock', async () => {
-      const sourceDir = path.join(marketplaceServiceTestWorkspaceRoot, 'plugins/commit');
+      const { dir: sourceDir } = await createPluginDir(tmpDir, 'commit-artifact', '@kb-labs/commit');
       const packageJson = JSON.parse(await fs.readFile(path.join(sourceDir, 'package.json'), 'utf8')) as { name: string; version: string };
       const dir = path.join(tmpDir, 'node_modules', '@kb-labs', 'commit');
       await fs.mkdir(path.dirname(dir), { recursive: true });

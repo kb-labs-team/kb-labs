@@ -39,6 +39,8 @@ import { isManifestV3, type ManifestV3 } from '@kb-labs/plugin-contracts';
 
 import type {
   MarketplaceSource,
+  MarketplaceSourceKind,
+  MarketplaceRegistryCatalog,
   PackageSource,
   EntityKindStrategy,
   MarketplaceServiceAPI,
@@ -75,6 +77,8 @@ export interface MarketplaceServiceOptions {
   projectRoot?: string;
   /** Ordered identity sources from platform config; Registry precedes npm when configured. */
   sources: MarketplaceSource[];
+  /** Public Registry catalog endpoint paired with an explicitly configured source. */
+  registryCatalog?: MarketplaceRegistryCatalog;
   /** Shared machine store. When set, packages never enter project node_modules. */
   extensionStore?: IExtensionStore;
   /** Platform logger used by lifecycle strategies. */
@@ -173,6 +177,7 @@ function pluginNotInstalled(id: string, scope: MarketplaceScope): ErrorEnvelopeE
 export class MarketplaceService implements MarketplaceServiceAPI {
   private readonly roots: ServiceRoots;
   private readonly sources: MarketplaceSource[];
+  private readonly registryCatalog?: MarketplaceRegistryCatalog;
   private readonly extensionStore?: IExtensionStore;
   private readonly logger: ILogger;
   private readonly strategies = new Map<EntityKind, EntityKindStrategy>();
@@ -188,6 +193,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   constructor(opts: MarketplaceServiceOptions) {
     this.roots = { platformRoot: opts.platformRoot, projectRoot: opts.projectRoot };
     this.sources = opts.sources;
+    this.registryCatalog = opts.registryCatalog;
     this.extensionStore = opts.extensionStore;
     this.logger = opts.logger;
 
@@ -207,6 +213,35 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     this.strategies.set(strategy.kind, strategy);
   }
 
+  registryCatalogStatus(): { trustedInstallAvailable: boolean } {
+    return { trustedInstallAvailable: this.hasTrustedRegistryInstallSource() };
+  }
+
+  listRegistryCatalogPackages(query?: string) {
+    if (!this.registryCatalog) { return Promise.reject(this.registryCatalogConfigurationError()); }
+    return this.registryCatalog.listPackages(query);
+  }
+
+  getRegistryCatalogPackage(handle: string, name: string) {
+    if (!this.registryCatalog) { return Promise.reject(this.registryCatalogConfigurationError()); }
+    return this.registryCatalog.getPackage(handle, name);
+  }
+
+  private hasTrustedRegistryInstallSource(): boolean {
+    const catalogUrl = this.registryCatalog?.registryUrl;
+    if (!catalogUrl) { return false; }
+    const normalizedCatalogUrl = normalizeSourceUrl(catalogUrl);
+    if (!normalizedCatalogUrl) { return false; }
+    return this.sources.some(source => source.kind === 'registry' && source.verificationKey?.trim() &&
+      source.registrySourceUrl && normalizeSourceUrl(source.registrySourceUrl) === normalizedCatalogUrl);
+  }
+
+  private registryCatalogConfigurationError(): ErrorEnvelopeError {
+    return new ErrorEnvelopeError(createErrorEnvelope('KB_CONFIG_INVALID', {
+      details: { path: 'marketplace.sources' },
+    }));
+  }
+
   // -------------------------------------------------------------------------
   // Install
   // -------------------------------------------------------------------------
@@ -220,12 +255,29 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     return this.withScopeMutation(scopeRoot, () => this.installInScope(ctx, scopeRoot, specs, opts, false));
   }
 
+  /** Install one exact Registry adapter release into the platform graph. */
+  async installAdapter(spec: string): Promise<InstallResult> {
+    this.requireTrustedRegistryInstallSource();
+    if (!getExactSpecVersion(spec)) {
+      throw new InvalidEntityError('Registry adapter installation requires a canonical identity and exact version.');
+    }
+    const ctx: ScopeContext = { scope: 'platform' };
+    const scopeRoot = resolveScopeRoot(this.roots, ctx);
+    return this.withScopeMutation(scopeRoot, () => this.installInScope(ctx, scopeRoot, [spec], undefined, false, 'adapter', 'registry'));
+  }
+
+  private requireTrustedRegistryInstallSource(): void {
+    if (!this.hasTrustedRegistryInstallSource()) { throw this.registryCatalogConfigurationError(); }
+  }
+
   private async installInScope(
     ctx: ScopeContext,
     scopeRoot: string,
     specs: string[],
     opts?: { dev?: boolean; shareToken?: string },
     isUpdate = false,
+    expectedKind?: EntityKind,
+    requiredSource?: MarketplaceSourceKind,
   ): Promise<InstallResult> {
     const installed: InstallResultEntry[] = [];
     const warnings: string[] = [];
@@ -244,6 +296,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       let resolved: Awaited<ReturnType<MarketplaceSource['resolve']>> | undefined;
       const sourceResults: string[] = [];
       for (const configuredSource of this.sources) {
+        if (requiredSource && configuredSource.kind !== requiredSource) { continue; }
         const candidateSource = opts?.shareToken && configuredSource.withShareToken
           ? configuredSource.withShareToken(opts.shareToken)
           : configuredSource;
@@ -266,6 +319,17 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           cause: sourceResults.join('; '),
         }));
       }
+      if (expectedKind && resolved.primaryKind !== expectedKind) {
+        throw new InvalidEntityError(`Marketplace ${expectedKind} installation requires a Registry package classified as "${expectedKind}"; "${resolved.id}" is "${resolved.primaryKind ?? 'unknown'}".`);
+      }
+      const expectedRegistryIdentity = resolved.canonicalIdentity ?? resolved.id;
+      if (requiredSource === 'registry' && stripSpecVersion(spec) !== expectedRegistryIdentity) {
+        throw new InvalidEntityError(`Registry resolved "${expectedRegistryIdentity}" for requested identity "${stripSpecVersion(spec)}".`);
+      }
+      const requestedVersion = getExactSpecVersion(spec);
+      if (requiredSource === 'registry' && requestedVersion !== resolved.version) {
+        throw new InvalidEntityError(`Registry resolved version "${resolved.version}" for explicitly requested version "${requestedVersion ?? ''}".`);
+      }
       if (!resolved.primaryKind) {
         throw new PackageClassificationError(
           resolved.id,
@@ -273,7 +337,11 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         );
       }
       const verification = verifyResolvedArtifact(resolved, source, ctx.scope);
-      const installedPin = findInstalledPin(lock, resolved.id);
+      const installedPin = findInstalledPin(
+        lock,
+        resolved.id,
+        requiredSource === 'registry' ? expectedRegistryIdentity : undefined,
+      );
       if (installedPin) {
         const installedVersion = installedPin.version;
         if (!semver.valid(installedVersion) || !semver.valid(resolved.version)) {
@@ -319,6 +387,9 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         );
       }
       this.assertScopeAllowsKind(ctx.scope, primaryKind);
+      if (expectedKind && primaryKind !== expectedKind) {
+        throw new InvalidEntityError(`Marketplace ${expectedKind} installation requires an installed manifest classified as "${expectedKind}"; "${result.id}" is "${primaryKind}".`);
+      }
 
       const strategy = this.strategies.get(primaryKind);
       canonicalId = strategy?.resolveId
@@ -330,10 +401,11 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           'Declare the ID in its KB manifest and retry the install.',
         );
       }
-      if (canonicalId !== resolved.id) {
+      const expectedCanonicalId = requiredSource === 'registry' ? expectedRegistryIdentity : resolved.id;
+      if (canonicalId !== expectedCanonicalId) {
         throw new InvalidEntityError(
-          `Package requested as "${resolved.id}" declares manifest identity "${canonicalId}". ` +
-          `Publish the package with matching npm name and manifest ID, then rerun "kb marketplace install ${spec}".`,
+          `Package requested as "${expectedCanonicalId}" declares manifest identity "${canonicalId}". ` +
+          `Publish the package with matching Registry identity and manifest ID, then rerun "kb marketplace install ${spec}".`,
         );
       }
       const provides = strategy
@@ -1034,16 +1106,46 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 function findInstalledPin(
   lock: MarketplaceLock | null,
   packageId: string,
+  canonicalIdentity?: string,
 ): { version: string; integrity: string } | undefined {
   if (!lock) { return undefined; }
+  const identities = new Set([packageId, canonicalIdentity].filter((value): value is string => !!value));
   const plugin = Object.entries(lock.plugins).find(([id, entry]) =>
-    id === packageId || (entry.source !== 'local' && entry.package === packageId),
+    identities.has(id) || (entry.source !== 'local' && identities.has(entry.package)),
   )?.[1];
   if (plugin && plugin.source !== 'local') {
     return { version: plugin.version, integrity: plugin.integrity };
   }
-  const adapter = lock.adapters?.[packageId];
+  const adapter = Object.entries(lock.adapters ?? {}).find(([id]) => identities.has(id))?.[1];
   return adapter ? { version: adapter.version, integrity: adapter.integrity } : undefined;
+}
+
+function getExactSpecVersion(spec: string): string | undefined {
+  const separator = spec.startsWith('@') ? spec.lastIndexOf('@') : spec.indexOf('@');
+  const scopeSeparator = spec.startsWith('@') ? spec.indexOf('/') : -1;
+  if (separator <= 0 || (spec.startsWith('@') && separator <= scopeSeparator)) { return undefined; }
+  const version = spec.slice(separator + 1);
+  return semver.valid(version) === version ? version : undefined;
+}
+
+function stripSpecVersion(spec: string): string {
+  const separator = spec.startsWith('@') ? spec.lastIndexOf('@') : spec.indexOf('@');
+  const scopeSeparator = spec.startsWith('@') ? spec.indexOf('/') : -1;
+  return separator > 0 && (!spec.startsWith('@') || separator > scopeSeparator)
+    ? spec.slice(0, separator)
+    : spec;
+}
+
+function normalizeSourceUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    url.search = '';
+    url.hash = '';
+    url.pathname = url.pathname.replace(/\/+$/, '');
+    return url.toString().replace(/\/$/, '');
+  } catch {
+    return '';
+  }
 }
 
 // ---------------------------------------------------------------------------

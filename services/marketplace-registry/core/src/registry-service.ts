@@ -561,6 +561,7 @@ export class RegistryService {
       status: 'found',
       package: {
         id: meta.name,
+        canonicalIdentity: meta.identity,
         version: latest.version,
         integrity: latest.integrity,
         ...(latest.signature ? { signature: latest.signature } : {}),

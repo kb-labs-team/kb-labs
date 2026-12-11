@@ -1,5 +1,20 @@
 # Product decisions log
 
+## 2026-12-10
+
+### Registry catalog browsing uses only an explicitly configured Marketplace source
+
+Marketplace may expose the public catalog of the configured Registry source,
+but it does not add a production Registry URL to a fresh install or change the
+default npm source order. Catalog reads send no Registry install credential.
+Registry-selected adapter installation is a separate platform-only operation
+that requires `platform-settings:write`, validates Registry package kind and
+manifest identity, and records the adapter in the platform lock without
+changing its active binding. For a Registry package, the package.json name is
+the artifact name; the Registry canonical identity must match the installed
+adapter manifest ID and is the identity recorded in the platform lock. Cases:
+S-338.
+
 ## 2026-12-06
 
 ### Scoped QA schedules selected tasks and their build prerequisites

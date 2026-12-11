@@ -284,6 +284,87 @@ jobs:
       - name: Start platform
         run: docker compose up -d --no-build platform
 
+      - name: Probe private Registry from platform network
+        if: inputs.suite == 'marketplace-registry' || inputs.suite == 'marketplace'
+        run: |
+          mkdir -p /tmp/e2e-logs
+          configured_services="$(docker compose config --services 2>/dev/null || true)"
+          running_services="$(docker compose ps --services --status running 2>/dev/null || true)"
+          registry_container_id="$(docker compose ps -a -q marketplace-registry 2>/dev/null | head -n 1)"
+          registry_configured=false
+          registry_running=false
+          registry_state='{"status":"missing"}'
+          if printf '%s\n' "$configured_services" | grep -Fxq marketplace-registry; then registry_configured=true; fi
+          if printf '%s\n' "$running_services" | grep -Fxq marketplace-registry; then registry_running=true; fi
+          if [ -n "$registry_container_id" ]; then
+            registry_state="$(docker inspect "$registry_container_id" | jq -c '.[0] | .State as $state | {status: (if (["created", "restarting", "running", "paused", "exited", "dead"] | index($state.Status)) then $state.Status else "unknown" end), exitCode: (if (($state.ExitCode | type) == "number" and $state.ExitCode >= 0 and $state.ExitCode <= 255) then $state.ExitCode else null end), oomKilled: ($state.OOMKilled == true), restartCount: (if (.RestartCount | type) == "number" and .RestartCount >= 0 and .RestartCount <= 100000 then .RestartCount else 0 end)}' 2>/dev/null || printf '%s' '{"status":"unknown"}')"
+          fi
+          probe_output="$(docker compose exec -T platform node -e '
+            const dns = require("node:dns/promises");
+            const base = process.env.KB_E2E_REGISTRY_UPSTREAM;
+            const secret = process.env.GATEWAY_INTERNAL_SECRET;
+            const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+            const safeCode = error => [error?.code, error?.cause?.code]
+              .find(code => ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EHOSTUNREACH", "ENOTFOUND"].includes(code));
+            const safeError = error => ({
+              errorType: error instanceof Error ? error.name : "unknown",
+              ...(safeCode(error) ? { transportCode: safeCode(error) } : {}),
+            });
+            const probe = async headers => {
+              try {
+                const response = await fetch(new URL("/health", base), { headers, signal: AbortSignal.timeout(2000) });
+                return { status: response.status };
+              } catch (error) {
+                return safeError(error);
+              }
+            };
+            const resolveService = async () => {
+              try {
+                await dns.lookup(new URL(base).hostname);
+                return { resolves: true };
+              } catch (error) {
+                return { resolves: false, ...safeError(error) };
+              }
+            };
+            (async () => {
+              let result;
+              if (!base || !secret) {
+                result = { upstreamConfigured: Boolean(base), secretPresent: Boolean(secret) };
+              }
+              let lastProbe;
+              for (let attempt = 0; attempt < 30; attempt++) {
+                if (result) break;
+                const [dnsResult, anonymous, authenticated] = await Promise.all([
+                  resolveService(),
+                  probe(undefined),
+                  probe({ "x-internal-secret": secret }),
+                ]);
+                lastProbe = { dns: dnsResult, anonymous, authenticated };
+                if (dnsResult.resolves && typeof anonymous.status === "number" && typeof authenticated.status === "number") {
+                  result = lastProbe;
+                  break;
+                }
+                await delay(500);
+              }
+              if (!result) {
+                result = lastProbe;
+              }
+              console.log(JSON.stringify({ probe: "marketplaceRegistry", upstreamConfigured: Boolean(base), secretPresent: Boolean(secret), ...result }));
+            })().catch(() => {
+              console.log(JSON.stringify({ probe: "marketplaceRegistry", errorType: "ProbeFailed" }));
+            });
+          ' 2>/dev/null || true)"
+          if [ -n "$probe_output" ]; then
+            printf '%s\n' "$probe_output" | jq -c --argjson registryConfigured "$registry_configured" --argjson registryRunning "$registry_running" --argjson registryState "$registry_state" \
+              '. + {composeRegistryConfigured: $registryConfigured, composeRegistryRunning: $registryRunning, composeRegistryState: $registryState}' \
+              | tee /tmp/e2e-logs/registry-auth-probe.json
+          else
+            printf '%s\n' '{"probe":"marketplaceRegistry","errorType":"ProbeExecutionFailed"}' \
+              | jq -c --argjson registryConfigured "$registry_configured" --argjson registryRunning "$registry_running" --argjson registryState "$registry_state" \
+                '. + {composeRegistryConfigured: $registryConfigured, composeRegistryRunning: $registryRunning, composeRegistryState: $registryState}' \
+              | tee /tmp/e2e-logs/registry-auth-probe.json
+          fi
+
       - name: Wait for platform to be healthy
         run: |
           echo "Waiting for platform (up to ${{ inputs.health-steps }} × 5s)..."
@@ -393,7 +474,8 @@ jobs:
           docker compose logs --no-color platform 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source platform > /tmp/e2e-logs/platform-log-summary.json || true
           docker compose logs --no-color verdaccio 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source verdaccio > /tmp/e2e-logs/verdaccio-log-summary.json || true
           if [ "${{ inputs.suite }}" = marketplace-registry ] || [ "${{ inputs.suite }}" = marketplace ]; then
-            docker compose logs --no-color marketplace-registry marketplace-state 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source registry-fixture > /tmp/e2e-logs/registry-log-summary.json || true
+            docker compose logs --no-color marketplace-registry 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source registry-fixture > /tmp/e2e-logs/registry-log-summary.json || true
+            docker compose logs --no-color marketplace-state 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source registry-fixture > /tmp/e2e-logs/state-log-summary.json || true
           fi
           docker compose ps -a -q 2>/dev/null | xargs -r docker inspect 2>/dev/null | jq '[.[] | .State as $state | {state: {status: ($state.Status as $status | if (["created", "restarting", "running", "removing", "paused", "exited", "dead"] | index($status)) then $status else "unknown" end), running: ($state.Running == true), exitCode: (if (($state.ExitCode | type) == "number" and $state.ExitCode >= 0 and $state.ExitCode <= 255) then $state.ExitCode else null end), oomKilled: ($state.OOMKilled == true)}, restartCount: (if (.RestartCount | type) == "number" and .RestartCount >= 0 and .RestartCount <= 100000 then .RestartCount else 0 end)}] | {containerCount: length, runningCount: (map(select(.state.running == true)) | length), stoppedCount: (map(select(.state.running == false)) | length), oomKilledCount: (map(select(.state.oomKilled == true)) | length), restartCount: (map(.restartCount) | add // 0), exitCodes: (map(.state.exitCode | select(. != null)) | group_by(.) | map({code: .[0], count: length}))]' \
             > /tmp/e2e-logs/compose-inspect.json 2>/dev/null || true
