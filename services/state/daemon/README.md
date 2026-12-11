@@ -54,6 +54,7 @@ KB_STATE_DAEMON_HOST=0.0.0.0 KB_STATE_DAEMON_PORT=7777 kb-state-daemon
 |----------|---------|-------------|
 | `KB_STATE_DAEMON_PORT` | Required for standalone runs; assigned by the host in host-managed runs | HTTP server port |
 | `KB_STATE_DAEMON_HOST` | `localhost` | HTTP server host (use `0.0.0.0` for network access) |
+| `KB_STATE_DAEMON_DATA_ROOT` | Unset | Optional durable storage directory for standalone runs; a host-resolved platform root takes precedence |
 
 ### Programmatic Usage
 
@@ -75,8 +76,23 @@ process.on('SIGTERM', () => {
 ```
 
 Host-managed startup supplies the data root resolved from the platform layout
-contract. Standalone examples above omit that host-owned value and therefore
-keep state in memory.
+contract. Standalone examples omit that value and keep state in memory unless
+`KB_STATE_DAEMON_DATA_ROOT` points to a durable directory:
+
+```bash
+KB_STATE_DAEMON_PORT=7777 \
+KB_STATE_DAEMON_DATA_ROOT=/var/lib/kb/state \
+kb-state-daemon
+```
+
+For Linux containers with a persistent root, use the image entrypoint. It holds
+an exclusive `flock(2)` lock on a stable sidecar for the daemon lifetime, so a
+second container cannot open the same journal concurrently and the kernel
+releases the lock after a hard stop. Keep the sidecar on the same persistent
+volume as the journal. Startup refuses legacy `journal.jsonl.lock` or
+`journal.jsonl.lock.reclaim` markers without deleting them; stop every legacy
+writer and resolve those markers offline before upgrading. Do not override the
+image entrypoint for this mode.
 
 ## HTTP API
 

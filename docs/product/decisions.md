@@ -2,6 +2,15 @@
 
 ## 2026-12-11
 
+### Standalone Linux StateDaemon uses a persistent single-writer journal
+
+Standalone StateDaemon runs may opt into durable storage with
+`KB_STATE_DAEMON_DATA_ROOT`; a platform-layout root supplied by the host always
+takes precedence. On Linux containers, the image entrypoint holds an exclusive
+kernel lock for the daemon lifetime, serializing writers and releasing the lock
+on process death. The daemon fails closed if legacy PID-lock markers remain and
+never removes them automatically. Case: S-341.
+
 ### Registry updates preserve the installed trust source
 
 Marketplace locks record the Registry URL, selection channel, and signing-key
