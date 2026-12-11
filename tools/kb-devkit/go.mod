@@ -2,7 +2,7 @@ module github.com/kb-labs/devkit
 
 go 1.22.0
 
-toolchain go1.25.13
+toolchain go1.26.12
 
 require (
 	github.com/bmatcuk/doublestar/v4 v4.6.1

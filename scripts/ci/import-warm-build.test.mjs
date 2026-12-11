@@ -19,7 +19,7 @@ function fixture() {
   writeFileSync(distPath, 'dist archive');
   writeFileSync(casPath, 'cas archive');
   const expected = createWarmBuildIdentity({
-    base: baseSha, tree, node: 'v24.13.0', go: 'go version go1.26.11 linux/amd64', pnpm: '10.23.0',
+    base: baseSha, tree, node: 'v24.13.0', go: 'go version go1.26.12 linux/amd64', pnpm: '10.23.0',
     os: 'Linux', arch: 'X64', imageOS: 'ubuntu24', imageVersion: '20261204.1',
     paths: ['plugins/example/src/index.ts'], buildPackages: ['@p/example'],
   });
@@ -40,7 +40,7 @@ test('warm import permits fallback only for image-version drift after producer S
   const f = fixture();
   t.after(() => rmSync(f.dir, { recursive: true, force: true }));
   const currentRunner = createWarmBuildIdentity({
-    base: baseSha, tree, node: 'v24.13.0', go: 'go version go1.26.11 linux/amd64', pnpm: '10.23.0',
+    base: baseSha, tree, node: 'v24.13.0', go: 'go version go1.26.12 linux/amd64', pnpm: '10.23.0',
     os: 'Linux', arch: 'X64', imageOS: 'ubuntu24', imageVersion: '20261205.1',
     paths: ['plugins/example/src/index.ts'], buildPackages: ['@p/example'],
   });

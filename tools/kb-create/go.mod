@@ -2,7 +2,7 @@ module github.com/kb-labs/create
 
 go 1.24.2
 
-toolchain go1.25.13
+toolchain go1.26.12
 
 require (
 	github.com/charmbracelet/x/term v0.2.1
