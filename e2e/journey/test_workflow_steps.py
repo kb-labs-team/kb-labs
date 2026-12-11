@@ -18,6 +18,13 @@ import jsonl
 
 
 class WorkflowJourneyTests(unittest.TestCase):
+    def test_s351_input_log_check_requires_the_step_output_marker(self):
+        self.assertTrue(workflow_steps._workflow_input_marker_present(
+            "journey-input=hello\n", "hello"))
+        for unrelated in ("journey-hello\n", "other hello-workflow\n", "journey-input=hello-world\n"):
+            with self.subTest(logs=unrelated):
+                self.assertFalse(workflow_steps._workflow_input_marker_present(unrelated, "hello"))
+
     def test_s270_workflow_log_query_requires_exact_filters_and_distinct_step_execution_ids(self):
         plugin_id = "@kb-labs/journey-workflow-command"
         run_id = "workflow-run-1"
@@ -605,7 +612,7 @@ class WorkflowJourneyTests(unittest.TestCase):
                         }]}]
                 elif args[:3] == ["workflow", "runs", "logs"]:
                     run_id = args[3]
-                    message = "hello hello-workflow" if run_id == "ok-run" else "journey-failure-diagnostic"
+                    message = "journey-input=hello" if run_id == "ok-run" else "journey-failure-diagnostic"
                     if run_id == "real-run":
                         marker = cwd / ".kb" / "workflow-marker"
                         marker.write_text("done")

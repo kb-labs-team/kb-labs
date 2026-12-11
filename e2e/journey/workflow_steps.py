@@ -628,6 +628,10 @@ def _logs(run_id: str, *, env: dict[str, str], cwd: Path) -> str:
     return (result.stdout or "") + (result.stderr or "")
 
 
+def _workflow_input_marker_present(logs: str, expected: str) -> bool:
+    return f"journey-input={expected}" in logs.splitlines()
+
+
 def _write_workflows(project: Path) -> None:
     workflows = project / ".kb" / "workflows"
     workflows.mkdir(parents=True, exist_ok=True)
@@ -636,7 +640,7 @@ def _write_workflows(project: Path) -> None:
         "inputs:\n  message:\n    type: string\n    required: true\n"
         "on:\n  manual: true\njobs:\n  smoke:\n    runsOn: local\n    steps:\n"
         "      - name: Echo supplied message\n        id: echo-message\n        uses: builtin:shell\n"
-        "        with:\n          command: 'echo ${{ inputs.message }} && echo \"::kb-output::{\\\"commit\\\":\\\"studio-artifact-visible\\\"}\"'\n"
+        "        with:\n          command: 'echo journey-input=${{ inputs.message }} && echo \"::kb-output::{\\\"commit\\\":\\\"studio-artifact-visible\\\"}\"'\n"
         "        artifacts:\n          commit:\n            type: json\n            source: steps.echo-message.outputs.commit\n            label: Studio artifact commit\n"
         "          all-outputs:\n            type: json\n            source: steps.echo-message.outputs\n            label: Studio artifact outputs\n",
         encoding="utf-8",
@@ -1295,8 +1299,8 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
     def inspect_success_logs() -> None:
         with invocation_context(step_id="S-007.3"):
             logs = _logs(successful_id, env=env, cwd=project)
-        if "hello" not in logs:
-            raise AssertionError("workflow logs did not contain the submitted value hello")
+        if not _workflow_input_marker_present(logs, "hello"):
+            raise AssertionError("workflow logs did not contain the step output journey-input=hello")
     journey.step("verify input appears in workflow log", "workflow", inspect_success_logs, cases=["S-007.3", "S-351.3"])
 
     def start_failure() -> None:
