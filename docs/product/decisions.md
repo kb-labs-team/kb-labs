@@ -1295,6 +1295,19 @@ error boundary. Cases: S-203.3, S-203.26.
 
 ## 2026-12-10
 
+### Studio Marketplace opens on installed packages
+
+Studio's Marketplace page opens on the selected project's installed plugins and
+the platform's installed adapters. Project plugins can be enabled, disabled, or
+removed from that view; platform adapters are read-only there. **Browse
+available plugins** opens the existing Gateway plugin-registry projection and
+its detail pages at `/marketplace/catalog`; this is not the public Registry
+package catalog, which remains a separate capability. The legacy `/plugins`
+route remains available for package-spec installation and error recovery even
+when it is not shown as a separate sidebar item. Failed inventory requests
+remain visible as unavailable states with retry. Cases: S-120.1, S-120.9,
+S-182.1–S-182.8.
+
 ### Import only owner-proven legacy workflow history
 
 Legacy unscoped workflow records are copied into project-scoped history only

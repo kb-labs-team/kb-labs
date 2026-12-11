@@ -449,8 +449,69 @@ jobs:
               ;;
           esac
 
+      - name: Prepare installed Marketplace projects
+        if: inputs.suite == 'studio'
+        run: |
+          docker compose exec -T platform sh -lc '
+            set -eu
+            fixture_root=/tmp/kb-e2e-studio-marketplace
+            cookie_jar="$fixture_root/session.cookies"
+            mkdir -p "$fixture_root/Project A" "$fixture_root/Project B"
+            : > "$cookie_jar"
+            chmod 600 "$cookie_jar"
+            login_payload=$(jq -cn \
+              --arg email "$GATEWAY_BOOTSTRAP_ADMIN_EMAIL" \
+              --arg password "$GATEWAY_BOOTSTRAP_ADMIN_PASSWORD" \
+              --arg tenantId "$GATEWAY_BOOTSTRAP_TENANT_ID" \
+              "{email:\$email,password:\$password,tenantId:\$tenantId}")
+            curl -fsS -c "$cookie_jar" -b "$cookie_jar" \
+              -H "content-type: application/json" \
+              --data "$login_payload" http://localhost:4000/auth/login >/dev/null
+          '
+          create_marketplace_project() {
+            docker compose exec -T platform sh -lc '
+              set -eu
+              fixture_root=/tmp/kb-e2e-studio-marketplace
+              cookie_jar="$fixture_root/session.cookies"
+              payload=$(jq -cn --arg path "$1" --arg name "$2" "{path:\$path,name:\$name}")
+              curl -fsS -c "$cookie_jar" -b "$cookie_jar" \
+                -H "content-type: application/json" \
+                --data "$payload" http://localhost:4000/api/v1/projects | jq -er ".data.id"
+            ' sh "$1" "$2"
+          }
+          project_a=$(create_marketplace_project "/tmp/kb-e2e-studio-marketplace/Project A" "Project-A")
+          if ! [[ "$project_a" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "Platform did not register the installed Marketplace Project A fixture" >&2
+            exit 1
+          fi
+          echo "KB_STUDIO_MARKETPLACE_PROJECT_A_ID=$project_a" >> "$GITHUB_ENV"
+          echo "KB_STUDIO_MARKETPLACE_PROJECT_A_NAME=Project-A" >> "$GITHUB_ENV"
+          project_b=$(create_marketplace_project "/tmp/kb-e2e-studio-marketplace/Project B" "Project-B")
+          if ! [[ "$project_b" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "Platform did not register the installed Marketplace Project B fixture" >&2
+            exit 1
+          fi
+          echo "KB_STUDIO_MARKETPLACE_PROJECT_B_ID=$project_b" >> "$GITHUB_ENV"
+          echo "KB_STUDIO_MARKETPLACE_PROJECT_B_NAME=Project-B" >> "$GITHUB_ENV"
+
       - name: Run e2e tests (${{ inputs.suite }})
         run: |
+          if [ "$E2E_SUITE" = studio ]; then
+            credentials=$(docker compose exec -T platform sh -lc \
+              'printf "%s\n%s\n" "$GATEWAY_BOOTSTRAP_ADMIN_EMAIL" "$GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"')
+            admin_email=$(printf '%s\n' "$credentials" | sed -n '1p')
+            admin_password=$(printf '%s\n' "$credentials" | sed -n '2p')
+            if [ -z "$admin_email" ] || [ -z "$admin_password" ]; then
+              echo "The Studio E2E platform did not expose its bootstrap admin credentials" >&2
+              exit 1
+            fi
+            echo "::add-mask::$admin_email"
+            echo "::add-mask::$admin_password"
+            export KB_ACCESS_MODE=secured
+            export KB_STUDIO_ADMIN_EMAIL="$admin_email"
+            export KB_STUDIO_ADMIN_PASSWORD="$admin_password"
+            unset credentials admin_email admin_password
+          fi
           chmod +x tools/kb-devkit/kb-devkit tools/kb-dev/kb-dev || true
           ./tools/kb-devkit/kb-devkit run e2e --packages "${{ inputs.e2e-package }}"
         env:
@@ -459,7 +520,26 @@ jobs:
           CI: "true"
           KB_DEBUG: "true"
           E2E_SUITE:      ${{ inputs.suite }}
+          KB_STUDIO_MARKETPLACE_JOURNEY: ${{ inputs.suite == 'studio' && '1' || '' }}
           KB_DEV_BIN: ${{ github.workspace }}/tools/scripts/kb-dev-docker.sh
+
+      - name: Remove installed Marketplace project fixtures
+        if: always() && inputs.suite == 'studio'
+        run: |
+          docker compose exec -T \
+            -e "KB_STUDIO_MARKETPLACE_PROJECT_A_ID=${KB_STUDIO_MARKETPLACE_PROJECT_A_ID:-}" \
+            -e "KB_STUDIO_MARKETPLACE_PROJECT_B_ID=${KB_STUDIO_MARKETPLACE_PROJECT_B_ID:-}" \
+            platform sh -lc '
+            fixture_root=/tmp/kb-e2e-studio-marketplace
+            cookie_jar="$fixture_root/session.cookies"
+            for project_id in "$KB_STUDIO_MARKETPLACE_PROJECT_A_ID" "$KB_STUDIO_MARKETPLACE_PROJECT_B_ID"; do
+              if [ -n "$project_id" ] && [ -f "$cookie_jar" ]; then
+                curl -fsS -b "$cookie_jar" -c "$cookie_jar" \
+                  -X DELETE "http://localhost:4000/api/v1/projects/$project_id" >/dev/null || true
+              fi
+            done
+            rm -rf -- "$fixture_root"
+          ' || true
 
       - name: Clean ROOT-03 secondary project
         if: always() && inputs.suite == 'platform'
