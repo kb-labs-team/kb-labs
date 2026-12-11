@@ -1,11 +1,15 @@
 import json
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
 from adapter_author_steps import (PACKAGE, SUBJECT, _adapter_source, _find_plan,
-                                  _manifest_declares_llm, _resolved_generated_llm)
-from runner import outer_selection_groups
+                                  _adapter_workspace_dir, _manifest_declares_llm,
+                                  _resolved_generated_llm)
+from dispatch_registry import runners_for_source
+from installed_fixture import active_platform_root
+from select_from_cases import _case_declarations, resolve_selection
 from service_runner import service_selection_groups
 
 
@@ -56,12 +60,43 @@ class AdapterAuthorJourneyTests(unittest.TestCase):
     # case: S-346.1
     def test_all_s346_steps_route_to_installed_adapter_author_group(self):
         expected = {f"S-346.{step}" for step in range(1, 7)}
-        outer = outer_selection_groups()["adapter-author"]
         service = service_selection_groups(runner_selector="service-local:explore")["adapter-author"]
-        self.assertEqual(expected, set(outer["cases"]))
         self.assertEqual(expected, set(service["cases"]))
         self.assertIn("marketplace-available", service["depends_on"])
         self.assertNotIn("fixtures-installed", service["depends_on"])
+
+        source = "e2e/journey/adapter_author_steps.py"
+        claims = {}
+        for declaration in _case_declarations(source, Path(__file__).resolve().parents[2]).values():
+            for case_id in declaration.get("cases", []):
+                if case_id in expected:
+                    claims.setdefault(case_id, declaration)
+        self.assertEqual(set(claims), expected)
+        owners_by_step = {}
+        for case_id, declaration in claims.items():
+            selectors = declaration["runners"] or sorted(runners_for_source(source, "local"))
+            owners_by_step[case_id] = {selector: {case_id} for selector in selectors}
+        resolved = resolve_selection(
+            sorted(expected),
+            {case_id: {source} for case_id in expected},
+            {case_id: [declaration] for case_id, declaration in claims.items()},
+            {},
+            owners_by_step,
+        )
+        self.assertEqual(resolved["runners"], ["service-local:explore"])
+        service_claims = resolved["selectedOwningStepsByRunner"]["service-local:explore"]
+        self.assertEqual({claim for claims in service_claims.values() for claim in claims}, expected)
+
+    # case: S-346.1
+    def test_scaffold_output_path_is_relative_to_platform_root_not_active_version(self):
+        with tempfile.TemporaryDirectory(prefix="s346-platform-root-") as temporary:
+            root = Path(temporary)
+            version = root / "versions" / "v1"
+            version.mkdir(parents=True)
+            (root / "current").symlink_to(Path("versions") / "v1")
+            output = _adapter_workspace_dir(root)
+            self.assertEqual(output, root.resolve() / "adapters" / "demo-adapter")
+            self.assertNotEqual(output, active_platform_root(root) / "adapters" / "demo-adapter")
 
 
 if __name__ == "__main__":

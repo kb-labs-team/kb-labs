@@ -70,6 +70,11 @@ def _platform_config_path(platform_root: Path) -> Path:
         "sharedRuntimePaths.kb_kb_config_jsonc.platformPath")
 
 
+def _adapter_workspace_dir(platform_root: Path) -> Path:
+    """Resolve the scaffold's platform-root-relative output directory."""
+    return Path(platform_root).expanduser().resolve() / "adapters" / "demo-adapter"
+
+
 def _adapter_source() -> str:
     response = {
         "needsMoreContext": False,
@@ -137,8 +142,7 @@ def run_adapter_author_steps(
 ) -> None:
     """Run S-346 against the installed platform and the S-350 Commit package pin."""
     platform = Path(platform_root).expanduser().resolve()
-    platform_content = active_platform_root(platform)
-    adapter_dir = platform_content / "adapters" / "demo-adapter"
+    adapter_dir = _adapter_workspace_dir(platform)
     config_path = _platform_config_path(platform)
     original_config = config_path.read_bytes() if config_path.is_file() else None
     commit_package = commit_fixture.get("package") if isinstance(commit_fixture, dict) else None
@@ -187,7 +191,8 @@ def run_adapter_author_steps(
         if package.get("name") != PACKAGE or not _manifest_declares_llm(manifest):
             raise RuntimeError("S-346.1 scaffold identity or ILLM capability does not match the requested adapter")
 
-    journey.step("scaffold standalone local adapter", "adapter-author", scaffold, cases=["S-346.1"])
+    journey.step("scaffold standalone local adapter", "adapter-author", scaffold, cases=["S-346.1"],
+                 runners=("service-local:explore",))
 
     def install_and_build_default() -> None:
         install = ["pnpm", "install"]
@@ -200,14 +205,16 @@ def run_adapter_author_steps(
             raise RuntimeError("S-346.2 generated adapter build did not emit its entry point and manifest")
 
     journey.step("install dependencies and build generated adapter", "adapter-author", install_and_build_default,
-                 cases=["S-346.2"], requires=("step:scaffold standalone local adapter",))
+                 cases=["S-346.2"], requires=("step:scaffold standalone local adapter",),
+                 runners=("service-local:explore",))
 
     def implement_adapter() -> None:
         source_path = adapter_dir / "src" / "llm.ts"
         source_path.write_text(_adapter_source(), encoding="utf-8")
 
     journey.step("implement deterministic Commit plan in ILLM adapter", "adapter-author", implement_adapter,
-                 cases=["S-346.3"], requires=("step:install dependencies and build generated adapter",))
+                 cases=["S-346.3"], requires=("step:install dependencies and build generated adapter",),
+                 runners=("service-local:explore",))
 
     def build_link_bind_and_restart() -> None:
         build = ["pnpm", "build"]
@@ -242,7 +249,8 @@ def run_adapter_author_steps(
             raise RuntimeError("S-346.4 restarted host did not load the generated llm adapter binding")
 
     journey.step("build link bind and restart local adapter", "adapter-author", build_link_bind_and_restart,
-                 cases=["S-346.4"], requires=("step:implement deterministic Commit plan in ILLM adapter",))
+                 cases=["S-346.4"], requires=("step:implement deterministic Commit plan in ILLM adapter",),
+                 runners=("service-local:explore",))
 
     def prepare_commit_fixture() -> None:
         _git_output(project, base_env, command_runner, "init", "--quiet")
@@ -298,7 +306,8 @@ def run_adapter_author_steps(
             raise RuntimeError("S-346.5 dry-run changed HEAD, staged index, or the Git working tree")
 
     journey.step("run Commit dry-run through the generated platform adapter", "adapter-author", commit_dry_run,
-                 cases=["S-346.5"], requires=("step:prepare isolated project with S-350 Commit fixture",))
+                 cases=["S-346.5"], requires=("step:prepare isolated project with S-350 Commit fixture",),
+                 runners=("service-local:explore",))
 
     def adapter_list() -> None:
         args = ["adapter", "list", "--json"]
@@ -313,7 +322,8 @@ def run_adapter_author_steps(
             raise RuntimeError("S-346.6 adapter list omitted other platform adapter slots")
 
     journey.step("verify resolved adapter and remaining slots", "adapter-author", adapter_list,
-                 cases=["S-346.6"], requires=("step:run Commit dry-run through the generated platform adapter",))
+                 cases=["S-346.6"], requires=("step:run Commit dry-run through the generated platform adapter",),
+                 runners=("service-local:explore",))
 
     def cleanup() -> None:
         cleanup_errors: list[str] = []
