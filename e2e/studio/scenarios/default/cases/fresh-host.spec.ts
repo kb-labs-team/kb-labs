@@ -166,9 +166,10 @@ test('Studio filters the installed plugin failure record @S-270.4', async ({ pag
   expect(correlationId, 'The installed Journey must pass the real correlation ID').toBeTruthy()
   expect(message, 'The installed Journey must pass the real log message').toBeTruthy()
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
-  await page.addInitScript((id) => localStorage.setItem('kb.workflow.projectId', id), projectId)
+  await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId)
   await openAdminStudio(page)
 
+  const projectLogsPath = projectServicePath(projectId!, 'rest', 'logs')
   const query = new URLSearchParams({
     mode: 'history',
     projectId: projectId!,
@@ -177,7 +178,7 @@ test('Studio filters the installed plugin failure record @S-270.4', async ({ pag
   })
   const initialQuery = page.waitForResponse(response => {
     const url = new URL(response.url())
-    return url.pathname.endsWith('/rest/logs')
+    return url.pathname === projectLogsPath
       && url.searchParams.get('executionId') === executionId
       && url.searchParams.get('runId') === (runId || null)
   })
@@ -187,7 +188,7 @@ test('Studio filters the installed plugin failure record @S-270.4', async ({ pag
 
   const filteredQuery = page.waitForResponse(response => {
     const url = new URL(response.url())
-    return url.pathname.endsWith('/rest/logs')
+    return url.pathname === projectLogsPath
       && url.searchParams.get('plugin') === pluginId
       && url.searchParams.get('executionId') === executionId
       && url.searchParams.get('runId') === (runId || null)
