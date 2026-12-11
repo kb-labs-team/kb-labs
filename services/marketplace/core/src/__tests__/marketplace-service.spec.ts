@@ -607,6 +607,10 @@ describe('MarketplaceService', () => {
       info.version = '1.5.0';
       const result = await service.update({ scope: 'project', projectRoot }, [packageId]);
       const lock = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+      const previousEntry = lockAfterInstall?.plugins[packageId];
+      if (!previousEntry || previousEntry.source !== 'marketplace' || previousEntry.marketplaceSource !== 'registry') {
+        throw new Error('Expected the installed Registry package to have a marketplace lock entry');
+      }
 
       expect(result.installed[0]).toMatchObject({ id: packageId, version: '1.5.0', source: 'registry' });
       expect(lock?.plugins[packageId]).toMatchObject({
@@ -617,9 +621,9 @@ describe('MarketplaceService', () => {
         marketplaceSourceKeyFingerprint: `sha256-${crypto.createHash('sha256').update(marketplaceServiceTestPublicKey).digest('hex')}`,
       });
       expect(lock?.plugins[packageId]).toMatchObject({
-        marketplaceSourceUrl: lockAfterInstall?.plugins[packageId]?.marketplaceSourceUrl,
-        marketplaceSourceChannel: lockAfterInstall?.plugins[packageId]?.marketplaceSourceChannel,
-        marketplaceSourceKeyFingerprint: lockAfterInstall?.plugins[packageId]?.marketplaceSourceKeyFingerprint,
+        marketplaceSourceUrl: previousEntry.marketplaceSourceUrl,
+        marketplaceSourceChannel: previousEntry.marketplaceSourceChannel,
+        marketplaceSourceKeyFingerprint: previousEntry.marketplaceSourceKeyFingerprint,
       });
     });
 
