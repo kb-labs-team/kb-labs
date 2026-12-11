@@ -65,7 +65,7 @@ test('bootstrap reuses reproducible kb-devkit by source and ABI, with a safe bui
 
   assert.equal(cache.uses, 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
   assert.equal(cache.with.path, 'go-tools-cache/kb-devkit');
-  assert.match(cache.with.key, /runner\.os.*runner\.arch.*go1\.26\.11.*hashFiles/);
+  assert.match(cache.with.key, /runner\.os.*runner\.arch.*go1\.26\.12.*hashFiles/);
   assert.doesNotMatch(cache.with.key, /github\.sha/);
   for (const source of ['tools/kb-devkit/**/*', 'tools/clikit/**/*', 'scripts/ci/build-kb-devkit-bootstrap.sh', 'go.work', 'go.work.sum']) {
     assert.ok(cache.with.key.includes(source), `cache key must include ${source}`);

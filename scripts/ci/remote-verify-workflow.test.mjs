@@ -272,7 +272,7 @@ test('trusted master cache seed is manual, master-only, and builds through the s
   const toolchain = steps.find((step) => step.uses === 'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020');
   const go = steps.find((step) => step.uses === 'actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e');
   assert.equal(toolchain.with['node-version'], 24);
-  assert.equal(go.with['go-version'], '1.26.11');
+  assert.equal(go.with['go-version'], '1.26.12');
   const filter = steps.find((step) => step.name === 'Retain build-only trusted cache entries');
   assert.match(filter.run, /devkit-cas-build-only\.mjs/);
   assert.equal(filter.env.DEVKIT_CAS_STORE_PATH, '${{ steps.devkit-cas.outputs.store-path }}');

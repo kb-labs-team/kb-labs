@@ -119,7 +119,7 @@ Found a vulnerability? Please **do not open a public issue**. Follow the
 ## Contributing
 
 For a clean checkout, install Node.js 24.x, Corepack, and Go 1.25 or newer
-(the Go tools select toolchain 1.25.13). The repository pins pnpm 11.4.0 and
+(the Go tools select toolchain 1.26.12). The repository pins pnpm 11.4.0 and
 the dev-stand script invokes it through Corepack.
 
 ```bash

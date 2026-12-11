@@ -16,7 +16,7 @@ deploying or operating a production installation.
 
 Check that Node.js 24.x, Corepack, and Go 1.25 or newer are available. The
 workspace pins pnpm 11.4.0, invoked through Corepack; Go tools select toolchain
-1.25.13. On a clean checkout, run:
+1.26.12. On a clean checkout, run:
 
 ```bash
 scripts/dev-stand.sh setup

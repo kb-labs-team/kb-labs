@@ -12,7 +12,7 @@ import {
 } from './warm-build-artifact.mjs';
 
 const source = {
-  base: 'a'.repeat(40), tree: 'c'.repeat(40), node: 'v24.0.0', go: 'go1.26.11',
+  base: 'a'.repeat(40), tree: 'c'.repeat(40), node: 'v24.0.0', go: 'go1.26.12',
   pnpm: '10.0.0', os: 'Linux', arch: 'X64', imageOS: 'ubuntu24', imageVersion: '20261201.1', buildPackages: ['@kb-labs/core'], paths: 'packages/a/src/index.ts\npackages/a/test/a.test.ts\n',
 };
 
