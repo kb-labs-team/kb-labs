@@ -1440,7 +1440,7 @@ def verify_broken_install_doctor(launcher: str, env: dict[str, str]) -> None:
             for output in (human_stdout, human_stderr)
         )
         human_correlation_match = re.search(
-            r"(?im)^\s*correlation(?:Id| ID)\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._-]{7,127})\s*$",
+            r"(?im)^\s*(?:↳\s*)?correlation(?:Id| ID)\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._-]{7,127})\s*$",
             human_output,
         )
         human_correlation_id = human_correlation_match.group(1) if human_correlation_match else None

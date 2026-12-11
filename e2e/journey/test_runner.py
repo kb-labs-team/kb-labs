@@ -2383,7 +2383,7 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                 (subprocess.CompletedProcess(
                     ["kb-create", "doctor"], 1,
                     f"KB_INSTALL_RECEIPT_UNAVAILABLE: No active installation receipt was found.\nHint: {hint}\n"
-                    "correlationId: human-corr-test\n", ""), 0.0),
+                    "    ↳ correlationId: human-corr-test\n", ""), 0.0),
                 (subprocess.CompletedProcess(
                     ["kb-create", "doctor", "--json"], 0,
                     json.dumps({"ok": True, "data": {"installed": True, "running": True,
@@ -2433,6 +2433,8 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             self.assertIn("S-349.2", claims)
             base_claim = next(args for args, kwargs in recorded if kwargs.get("cases") == ["PC-003.2", "S-203.11"])
             self.assertTrue(base_claim[1])
+            s349_claim = next(args for args, kwargs in recorded if kwargs.get("cases") == ["S-349.2"])
+            self.assertTrue(s349_claim[1])
 
     def test_base_claim_is_independent_of_secret_and_s349_claim_detects_leaks(self):
         runner = importlib.import_module("runner")
@@ -2476,7 +2478,7 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                     hint = "Run `kb-create install` to create the platform, then retry `kb-create doctor`."
                     human_text = (
                         "KB_INSTALL_RECEIPT_UNAVAILABLE: No active installation receipt was found.\n"
-                        f"Hint: {hint}\ncorrelationId: human-corr-test\n"
+                        f"    ↳ Hint: {hint}\n    ↳ correlationId: human-corr-test\n"
                     )
                     json_error = {"ok": False, "error": {
                         "code": "KB_INSTALL_RECEIPT_UNAVAILABLE",
