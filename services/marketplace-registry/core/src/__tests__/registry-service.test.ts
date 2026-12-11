@@ -1107,6 +1107,7 @@ describe('RegistryService.shareToken', () => {
     expect(cacheGet).not.toHaveBeenCalled();
   });
 
+  // case: S-340.1
   it('RS-50: createShareToken + resolveShareToken round trip', async () => {
     const svc = makeService();
     await svc.publish(SMALL_TARBALL, makePkg(), 'kirill', 'ns-kirill');
