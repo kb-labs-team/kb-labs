@@ -4,14 +4,13 @@ import { mkdir, rm } from 'node:fs/promises'
 import { request as playwrightRequest, test, expect, type APIRequestContext } from '@playwright/test'
 import { promisify } from 'node:util'
 import { resolve } from 'node:path'
-import { GATEWAY, REGISTRY } from '@kb-labs/e2e-shared/urls.js'
+import { GATEWAY, REGISTRY, REST } from '@kb-labs/e2e-shared/urls.js'
 import { loginAdmin } from '@kb-labs/e2e-shared/auth.js'
 import { createRegistryIdentity } from '../../../../marketplace-registry/fixtures/identity.js'
 import { createTestAdapterTarball } from '../../../../marketplace-registry/fixtures/create-test-tarball.js'
 
 const REGISTRY_HANDLE = 'e2e-mi-author'
 const WORKSPACE_ROOT = resolve(process.cwd(), '../..')
-const PLATFORM_REST = process.env.PLATFORM_REST_URL ?? 'http://localhost:5050'
 const PLATFORM_SCOPE = '/api/v1/marketplace/packages?scope=platform'
 const runFile = promisify(execFile)
 
@@ -104,7 +103,7 @@ async function removeProjectRoot(path: string): Promise<void> {
 }
 
 async function platformConfig(admin: APIRequestContext) {
-  const response = await admin.get(`${PLATFORM_REST}/api/v1/platform/config`)
+  const response = await admin.get(`${REST}/platform/config`)
   expect(response.status(), await response.text()).toBe(200)
   const body = await response.json()
   return { adapters: body.data.adapters, adapterOptions: body.data.adapterOptions }
