@@ -12,9 +12,14 @@ export function PluginsPage() {
         title="Marketplace"
         description="Manage installed packages for the selected project."
         actions={(
-          <UIButton variant="primary" onClick={() => navigate('/marketplace/catalog')}>
-            Browse available plugins
-          </UIButton>
+          <>
+            <UIButton onClick={() => navigate('/marketplace/catalog')}>
+              Browse available plugins
+            </UIButton>
+            <UIButton variant="primary" onClick={() => navigate('/marketplace/registry')}>
+              Browse Registry catalog
+            </UIButton>
+          </>
         )}
       />
       <InstalledProjectPlugins />

@@ -631,7 +631,7 @@ export async function createHostConfig(
         ? [
             createPluginsRoutes({
               registry,
-              marketplace: new MarketplaceClient(marketplaceBaseUrl),
+              marketplace: new MarketplaceClient(marketplaceBaseUrl, process.env.GATEWAY_INTERNAL_SECRET),
             }),
           ]
         : [];
