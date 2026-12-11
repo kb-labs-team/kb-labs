@@ -243,11 +243,14 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   }
 
   private registryUpdateConfigurationError(entry: MarketplaceLock['plugins'][string], packageId: string): ErrorEnvelopeError {
-    const url = entry.marketplaceSourceUrl ?? '(missing URL)';
-    const fingerprint = entry.marketplaceSourceKeyFingerprint ?? '(missing key fingerprint)';
+    const url = 'marketplaceSourceUrl' in entry ? entry.marketplaceSourceUrl ?? '(missing URL)' : '(missing URL)';
+    const fingerprint = 'marketplaceSourceKeyFingerprint' in entry
+      ? entry.marketplaceSourceKeyFingerprint ?? '(missing key fingerprint)'
+      : '(missing key fingerprint)';
+    const channel = 'marketplaceSourceChannel' in entry ? entry.marketplaceSourceChannel ?? 'missing channel' : 'missing channel';
     return new ErrorEnvelopeError(createErrorEnvelope('KB_CONFIG_INVALID', {
       details: { path: 'marketplace.sources' },
-      message: `The configured Registry no longer matches the source recorded for "${packageId}" (${url}, ${fingerprint}, ${entry.marketplaceSourceChannel ?? 'missing channel'}).`,
+      message: `The configured Registry no longer matches the source recorded for "${packageId}" (${url}, ${fingerprint}, ${channel}).`,
       hint: `Restore the recorded Registry source and ordered channel, or reinstall "${packageId}" from its intended source.`,
     }));
   }
