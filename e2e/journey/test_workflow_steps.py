@@ -18,6 +18,30 @@ import jsonl
 
 
 class WorkflowJourneyTests(unittest.TestCase):
+    def test_s270_workflow_log_query_requires_exact_filters_and_distinct_step_execution_ids(self):
+        plugin_id = "@kb-labs/journey-workflow-command"
+        run_id = "workflow-run-1"
+        matching = {"pluginId": plugin_id, "runId": run_id, "level": "error",
+                    "executionId": "step-execution-1"}
+        envelope = {"data": {"data": {"logs": [matching]}}}
+
+        self.assertEqual(workflow_steps._workflow_failure_log_records(
+            envelope, plugin_id=plugin_id, run_id=run_id), [matching])
+
+        invalid_records = (
+            [matching, None],
+            [{**matching, "pluginId": "@other/plugin"}],
+            [{**matching, "runId": "another-run"}],
+            [{**matching, "level": "info"}],
+            [{**matching, "executionId": run_id}],
+            [{key: value for key, value in matching.items() if key != "executionId"}],
+        )
+        for records in invalid_records:
+            with self.subTest(records=records):
+                with self.assertRaises(AssertionError):
+                    workflow_steps._workflow_failure_log_records(
+                        {"data": {"data": {"logs": records}}}, plugin_id=plugin_id, run_id=run_id)
+
     def test_local_process_probe_uses_the_shared_harness_process_owner(self):
         with patch("workflow_steps.probe_harness_command") as probe:
             probe.return_value = CompletedProcess(["ps"], 0, "S\n", "")

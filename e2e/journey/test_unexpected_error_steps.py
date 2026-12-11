@@ -24,6 +24,42 @@ class RecordingJourney:
 
 
 class UnexpectedErrorJourneyTests(unittest.TestCase):
+    def test_s270_log_queries_require_success_envelope_and_object_records(self):
+        result = subprocess.CompletedProcess(
+            ["kb", "logs", "query", "--json"], 0,
+            json.dumps({"ok": True, "data": {"data": {"logs": [{"msg": "failure"}]}}}), "")
+        self.assertEqual(unexpected_error_steps._logs_query_records(result), [{"msg": "failure"}])
+
+        invalid_results = (
+            subprocess.CompletedProcess(["kb"], 0,
+                                        json.dumps({"data": {"data": {"logs": [{"msg": "failure"}]}}}), ""),
+            subprocess.CompletedProcess(["kb"], 0,
+                                        json.dumps({"ok": True, "data": {"data": {"logs": [{}, None]}}}), ""),
+            subprocess.CompletedProcess(["kb"], 1,
+                                        json.dumps({"ok": True, "data": {"data": {"logs": [{"msg": "failure"}]}}}), ""),
+        )
+        for invalid in invalid_results:
+            with self.subTest(result=invalid):
+                with self.assertRaises(ValueError):
+                    unexpected_error_steps._logs_query_records(invalid)
+
+    def test_s270_human_log_query_must_display_the_matching_record(self):
+        record = {"msg": "fixture failure [REDACTED]"}
+
+        self.assertTrue(unexpected_error_steps._human_log_query_contains_record(
+            "[00:00:00] ERROR [cli-plugin-execution] fixture failure [REDACTED]", record))
+        self.assertFalse(unexpected_error_steps._human_log_query_contains_record("No logs found", record))
+
+    def test_s270_unfiltered_query_checks_standard_fields_on_every_entry(self):
+        plugin_record = {"time": "2026-01-01T00:00:00Z", "level": "error",
+                         "source": "plugin", "msg": "failure"}
+        platform_record = {"time": "2026-01-01T00:00:01Z", "level": "info",
+                           "source": "host", "msg": "ready"}
+
+        self.assertTrue(unexpected_error_steps._records_have_query_fields([plugin_record, platform_record]))
+        self.assertFalse(unexpected_error_steps._records_have_query_fields(
+            [plugin_record, {"level": "info", "source": "host", "msg": "ready"}]))
+
     def test_installs_fixture_and_queries_plugin_handler_failure_for_both_host_states(self):
         journey = RecordingJourney('local')
         commands = []

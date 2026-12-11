@@ -20,7 +20,6 @@ from invocations import (
     catalogued_error_hint,
     decode_ux_error_result,
     invocation_context,
-    logs_from_query_envelope,
     probe_harness_command,
     read_ux_cli_result,
     run_command,
@@ -424,6 +423,21 @@ def _cancellation_case(journey: Journey, *, env: dict[str, str], project: Path,
 
 def _run_id(result: object) -> str:
     return _contract_string(_workflow_run_start_data(result), "runId", "kb workflow run --json")
+
+
+def _workflow_failure_log_records(envelope: dict, *, plugin_id: str, run_id: str) -> list[dict]:
+    command_data = envelope.get("data")
+    query_data = command_data.get("data") if isinstance(command_data, dict) else None
+    records = query_data.get("logs") if isinstance(query_data, dict) else None
+    if not isinstance(records, list) or not records or any(not isinstance(record, dict) for record in records):
+        raise AssertionError("workflow run log query omitted its data.logs object records")
+    if any(record.get("pluginId") != plugin_id or record.get("runId") != run_id
+           or record.get("level") != "error" for record in records):
+        raise AssertionError("workflow run log filter returned records outside the selected plugin/run/error scope")
+    if any(not isinstance(record.get("executionId"), str) or not record["executionId"]
+           or record["executionId"] == run_id for record in records):
+        raise AssertionError("workflow run log query omitted step execution IDs distinct from the run ID")
+    return records
 
 
 def _terminal_run(run_id: str, *, env: dict[str, str], cwd: Path,
@@ -1366,14 +1380,8 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
         if query.returncode != 0:
             raise AssertionError(f"workflow run log query exited {query.returncode}: {query.stdout[-500:]}")
         log_envelope = read_ux_cli_result(query)
-        log_records = logs_from_query_envelope(log_envelope)
-        if not log_records or any(
-            record.get("pluginId") != "@kb-labs/journey-workflow-command"
-            or record.get("runId") != structured_command_run_id
-            or record.get("level") != "error"
-            for record in log_records
-        ):
-            raise AssertionError("workflow run log filter returned no exact plugin/error matches for the selected run")
+        log_records = _workflow_failure_log_records(
+            log_envelope, plugin_id="@kb-labs/journey-workflow-command", run_id=structured_command_run_id)
         env["KB_STUDIO_LOG_RUN_ID"] = structured_command_run_id
         env["KB_STUDIO_LOG_PLUGIN_ID"] = "@kb-labs/journey-workflow-command"
         env["KB_STUDIO_LOG_EXECUTION_ID"] = str(log_records[0].get("executionId", ""))
