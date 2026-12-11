@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { readMarketplaceLock, writeMarketplaceLock, createEmptyLock, addToMarketplaceLock, removeFromMarketplaceLock, resolveMarketplaceLockPath, validateMarketplaceLock } from '../marketplace-lock.js';
+import { readMarketplaceLock, writeMarketplaceLock, createEmptyLock, addToMarketplaceLock, removeFromMarketplaceLock, resolveMarketplaceLockPath, validateMarketplaceLock, createInstallOwnedRelativePath } from '../marketplace-lock.js';
 import { DiagnosticCollector } from '../diagnostics.js';
 
 const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../');
@@ -69,7 +69,7 @@ describe('marketplace-lock v3', () => {
     const platformLock = {
       schema: 'kb.marketplace/3' as const,
       plugins: {},
-      adapters: { adapter: { source: 'platform', version: '1.0.0', integrity: 'sha256-fixture', resolvedPath: 'node_modules/adapter', enabled: true } },
+      adapters: { adapter: { source: 'platform' as const, version: '1.0.0', integrity: 'sha256-fixture', resolvedPath: createInstallOwnedRelativePath('node_modules/adapter'), enabled: true } },
     };
     await writeMarketplaceLock(tmpDir, platformLock, 'platform');
     await writeMarketplaceLock(tmpDir, createEmptyLock(), 'project');
