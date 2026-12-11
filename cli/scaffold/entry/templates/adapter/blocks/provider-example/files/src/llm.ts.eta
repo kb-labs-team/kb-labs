@@ -21,13 +21,18 @@ import type {
 export class <%= it.name.replace(/(^|-)(\w)/g, (_, _s, c) => c.toUpperCase()) %>LLM implements ILLM, IDisposable {
   constructor(private readonly config: { apiKey?: string } = {}) {}
 
-  async complete(options: LLMOptions): Promise<LLMResponse> {
+  async complete(prompt: string, _options?: LLMOptions): Promise<LLMResponse> {
     // TODO: call your provider here.
     return {
-      text: `(stub) <%= it.name %> would answer: ${options.prompt}`,
+      content: `(stub) <%= it.name %> would answer: ${prompt}`,
       model: 'stub',
-      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+      usage: { promptTokens: 0, completionTokens: 0 },
     };
+  }
+
+  async *stream(prompt: string, options?: LLMOptions): AsyncIterable<string> {
+    const response = await this.complete(prompt, options);
+    yield response.content;
   }
 
   async dispose(): Promise<void> {

@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { readMarketplaceLock, writeMarketplaceLock, createEmptyLock, addToMarketplaceLock, removeFromMarketplaceLock, resolveMarketplaceLockPath, validateMarketplaceLock, createInstallOwnedRelativePath } from '../marketplace-lock.js';
+import { readMarketplaceLock, writeMarketplaceLock, createEmptyLock, addToMarketplaceLock, removeFromMarketplaceLock, resolveMarketplaceLockPath, validateMarketplaceLock, createInstallOwnedRelativePath, isUserOwnedLinkPath } from '../marketplace-lock.js';
 import { DiagnosticCollector } from '../diagnostics.js';
 
 const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../');
@@ -56,6 +56,30 @@ describe('marketplace-lock v3', () => {
       reason: 'project lock must not contain adapters',
     });
     expect(validateMarketplaceLock(lock, 'platform').valid).toBe(true);
+  });
+
+  // case: S-294.3
+  it('stores a local adapter as a user-owned link and removes it without install pins', async () => {
+    const packageId = '@kb-labs/adapters-local-test';
+    const link = 'packages/adapters/local-test';
+    if (!isUserOwnedLinkPath(link)) {throw new Error('test link path should be valid');}
+    const localEntry = {
+      source: 'local' as const,
+      link,
+      primaryKind: 'adapter' as const,
+      provides: ['adapter'],
+    };
+
+    await addToMarketplaceLock(tmpDir, packageId, localEntry, 'platform');
+
+    const lock = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+    expect(lock?.adapters?.[packageId]).toEqual({
+      source: 'local', link, enabled: true,
+    });
+    expect(JSON.parse(await fs.readFile(path.join(tmpDir, '.kb', 'marketplace.lock'), 'utf8')).adapters[packageId])
+      .toEqual({ source: 'local', link, enabled: true });
+    expect(await removeFromMarketplaceLock(tmpDir, packageId, 'platform')).toBe(true);
+    expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.[packageId]).toBeUndefined();
   });
 
   // case: S-179.50
@@ -155,6 +179,11 @@ describe('marketplace-lock v3', () => {
     }
 
     for (const [id, entry] of Object.entries(lock?.adapters ?? {})) {
+      if (entry.source === 'local') {
+        const packageJson = await readWorkspacePackage(entry.link);
+        expect(packageJson.kb?.adapter?.manifest, `${id} must resolve to a package declaring an adapter manifest`).toBeTypeOf('string');
+        continue;
+      }
       const packageJson = await readWorkspacePackage(entry.resolvedPath);
       expect(packageJson.kb?.adapter?.manifest, `${id} must resolve to a package declaring an adapter manifest`).toBeTypeOf('string');
     }

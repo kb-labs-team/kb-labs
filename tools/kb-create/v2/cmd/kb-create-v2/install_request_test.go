@@ -22,6 +22,10 @@ func TestInstallWizardPreservesCallerRequestFields(t *testing.T) {
 		PlatformRoot: "/tmp/platform", ProjectRoot: canonicalProjectRoot,
 		Platform: contracts.VersionSelector{Channel: contracts.ChannelStable}, ServiceProfile: "default",
 	}
+	canonicalPlatformRoot, err := contracts.CanonicalPath(base.PlatformRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
 	request, err := mergeDirectRequest(base, directRequest{
 		GatewayURL: "http://127.0.0.1:4700", PlatformVersion: "2.4.1", SDKVersion: "3.2.0",
 	})
@@ -31,7 +35,7 @@ func TestInstallWizardPreservesCallerRequestFields(t *testing.T) {
 	if request.GatewayURL != "http://127.0.0.1:4700" || request.Platform.Version != "2.4.1" || request.SDK.Version != "3.2.0" {
 		t.Fatalf("caller fields were lost during wizard request compilation: %#v", request)
 	}
-	if request.PlatformRoot != base.PlatformRoot || request.ProjectRoot != canonicalProjectRoot || request.ServiceProfile != base.ServiceProfile {
+	if request.PlatformRoot != canonicalPlatformRoot || request.ProjectRoot != canonicalProjectRoot || request.ServiceProfile != base.ServiceProfile || request.Components == nil || len(*request.Components) != 0 {
 		t.Fatalf("scenario request fields were lost during merge: %#v", request)
 	}
 }

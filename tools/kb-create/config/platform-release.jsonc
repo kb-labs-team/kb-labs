@@ -22,7 +22,6 @@
           "gateway": { "url": "http://127.0.0.1:4000" },
           "rest": { "url": "http://127.0.0.1:5050" },
           "workflow": { "url": "http://127.0.0.1:7778" },
-          "marketplace": { "url": "http://127.0.0.1:5070" },
           "mcp-daemon": { "url": "http://127.0.0.1:7779" }
         }
       },
@@ -74,6 +73,20 @@
           "flows": {
             "platform": {
               "platformRequires": ["llm"],
+              "serviceSelection": {
+                "baselineServices": [
+                  "gateway",
+                  "marketplace",
+                  "marketplace-registry",
+                  "rest",
+                  "state-daemon"
+                ],
+                "optionalComponents": {
+                  "workflow": ["workflow"],
+                  "mcp": ["mcp-daemon"],
+                  "studio": ["studio"]
+                }
+              },
               "platformMembers": [
                 "@kb-labs/cli-bin",
                 "@kb-labs/scaffold",

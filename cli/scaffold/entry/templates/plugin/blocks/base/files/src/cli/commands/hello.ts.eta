@@ -17,7 +17,8 @@ type HelloFlags = {
  *
  * See src/utils/error.ts to extend handleError() for your API error class.
  */
-export default defineCommand({
+type HelloCommand = ReturnType<typeof defineCommand<unknown, CLIInput<HelloFlags>, unknown>>;
+const helloCommand: HelloCommand = defineCommand<unknown, CLIInput<HelloFlags>, unknown>({
   id: '<%= it.name %>:hello',
   description: 'Say hello from <%= it.name %>',
 
@@ -47,3 +48,4 @@ export default defineCommand({
     },
   },
 });
+export default helloCommand;

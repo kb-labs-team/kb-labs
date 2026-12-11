@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/kb-labs/clikit/diag"
+	"github.com/kb-labs/create/v2/artifacts"
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/gateway"
@@ -470,6 +471,8 @@ func newInstallationWithRoot(t *testing.T, launcher, fakehost, root, kbHome stri
 	}
 	t.Setenv(host.KBHomeEnv, kbHome)
 	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(artifacts.BinarySourceEnv, "")
 	state, err := host.StateHome(root)
 	if err != nil {
 		t.Fatal(err)
@@ -491,6 +494,8 @@ func newEmptyInstallation(t *testing.T) installation {
 	kbHome := t.TempDir()
 	home := t.TempDir()
 	t.Setenv(host.KBHomeEnv, kbHome)
+	t.Setenv("HOME", home)
+	t.Setenv(artifacts.BinarySourceEnv, "")
 	state, err := host.StateHome(root)
 	if err != nil {
 		t.Fatal(err)

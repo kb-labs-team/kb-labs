@@ -216,6 +216,7 @@ export type MarketplaceEntry = MarketplaceEntryMetadata & (
 );
 
 export type MarketplaceAdapterEntry =
+  | { source: 'local'; link: UserOwnedLinkPath; enabled: boolean }
   | { source: 'platform'; version: string; integrity: string; resolvedPath: InstallOwnedRelativePath; enabled: boolean }
   | { source: 'marketplace'; version: string; integrity: string; resolvedPath: InstallOwnedRelativePath; enabled: boolean; marketplaceSource: 'registry' | 'npm'; marketplaceSourceUrl?: string; marketplaceSourceChannel?: 'ordered' | 'catalog'; marketplaceSourceKeyFingerprint?: string; signatureStatus: 'verified' | 'unsigned' };
 export type MarketplaceLockEntry = MarketplaceEntry | MarketplaceAdapterEntry;

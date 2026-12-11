@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kb-labs/clikit/diag"
@@ -24,6 +25,30 @@ func TestRunSealsNormalizedReleaseExport(t *testing.T) {
 	sealed, err := catalog.LoadFile(output)
 	if err != nil || sealed.Digest == "" {
 		t.Fatalf("sealed/error = %#v / %v", sealed, err)
+	}
+}
+
+func TestRunRejectsReleaseWithoutComponentSelectionMetadata(t *testing.T) {
+	input, output, manifestRoot := validReleaseSealerFixture(t)
+	data, err := os.ReadFile(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var source catalog.Catalog
+	if err := json.Unmarshal(data, &source); err != nil {
+		t.Fatal(err)
+	}
+	source.Platforms[0].ServiceSelection = nil
+	data, err = json.Marshal(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(input, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = run(input, output, manifestRoot)
+	if err == nil || !strings.Contains(err.Error(), "no release-owned service selection metadata") {
+		t.Fatalf("run() error = %v, want missing release component-selection metadata", err)
 	}
 }
 
@@ -121,7 +146,7 @@ func validReleaseSealerFixture(t *testing.T) (input, output, manifestRoot string
 	input, output = filepath.Join(dir, "export.json"), filepath.Join(dir, "release", "index.json")
 	manifestRoot = filepath.Join(dir, "staging")
 	var source catalog.Catalog
-	if err := json.Unmarshal([]byte(`{"channels":{"stable":"2.0.0"},"compatibility":{"schema":"kb.release-compatibility/2","labels":[{"id":"platform@2.0.0","kind":"platform","artifactId":"platform","version":"2.0.0","status":"prepared","validatedBy":["stage"]}]},"platforms":[{"id":"platform","version":"2.0.0","package":"@kb/platform","tarball":"https://example.test/platform.tgz","sha256":"artifact","host":{"command":"node_modules/.bin/kb-host","healthUrl":"http://127.0.0.1:4000/health"},"profiles":{"default":{}}}]}`), &source); err != nil {
+	if err := json.Unmarshal([]byte(`{"channels":{"stable":"2.0.0"},"compatibility":{"schema":"kb.release-compatibility/2","labels":[{"id":"platform@2.0.0","kind":"platform","artifactId":"platform","version":"2.0.0","status":"prepared","validatedBy":["stage"]}]},"platforms":[{"id":"platform","version":"2.0.0","package":"@kb/platform","tarball":"https://example.test/platform.tgz","sha256":"artifact","host":{"command":"node_modules/.bin/kb-host","healthUrl":"http://127.0.0.1:4000/health"},"profiles":{"default":{"services":[{"id":"gateway"},{"id":"marketplace"},{"id":"marketplace-registry"},{"id":"rest"},{"id":"state-daemon"},{"id":"workflow"},{"id":"mcp-daemon"},{"id":"studio"}]}},"serviceSelection":{"baselineServices":["gateway","marketplace","marketplace-registry","rest","state-daemon"],"optionalComponents":{"workflow":["workflow"],"mcp":["mcp-daemon"],"studio":["studio"]}}}]}`), &source); err != nil {
 		t.Fatal(err)
 	}
 	source.SDKs = []catalog.Component{{ID: "sdk", Version: "2.0.0", Package: "@kb/sdk", Tarball: "https://example.test/sdk.tgz", SHA256: "sdk"}}

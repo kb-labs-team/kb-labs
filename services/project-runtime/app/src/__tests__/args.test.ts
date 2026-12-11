@@ -73,6 +73,16 @@ describe("parseRuntimeArgs", () => {
     });
   });
 
+  // case: S-348.7
+  it("preserves an explicit empty component snapshot and rejects unknown component ids", async () => {
+    const { root, id } = await project();
+    const base = ["--project-root", root, "--project-id", id, "--listen", "127.0.0.1:5123"];
+    await expect(parseRuntimeArgs([...base, "--components", "[]"], {}, TOKEN))
+      .resolves.toMatchObject({ components: [] });
+    await expect(parseRuntimeArgs([...base, "--components", '["workflow","wat"]'], {}, TOKEN))
+      .rejects.toThrow(/Unknown component.*platform\.components/);
+  });
+
   it("resolves a symlinked or differently spelled root to the canonical one", async () => {
     const { root, id } = await project();
 

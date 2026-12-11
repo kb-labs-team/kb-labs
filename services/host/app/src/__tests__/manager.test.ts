@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PlatformComponent } from "@kb-labs/core-contracts";
 import { createChildProcessLauncher } from "../project-runtime/launcher.js";
 import { ProjectRuntimeError, runtimeStartFailed } from "../project-runtime/errors.js";
 import {
@@ -19,10 +20,11 @@ import {
 } from "./testkit.js";
 
 /** The real child-process launcher, counting how often it is asked to launch. */
-function countingLauncher(): RuntimeLauncher & { launches: number; previousExitCauses: Array<string | undefined> } {
+function countingLauncher(components?: readonly PlatformComponent[]): RuntimeLauncher & { launches: number; previousExitCauses: Array<string | undefined> } {
   const inner = createChildProcessLauncher({
     entry: FAKE_RUNTIME_ENTRY,
     stopTimeoutMs: 1500,
+    ...(components !== undefined ? { components } : {}),
   });
   const counted = {
     launches: 0,
@@ -124,6 +126,18 @@ describe("ProjectRuntimeManager (real child processes, fake runtime script)", ()
     expect(lease.address.port).toBeGreaterThan(1023);
     const [entry] = subject.status().runtimes;
     expect(entry).toMatchObject({ projectId: a.id, state: "ready", inflight: 1 });
+    lease.release();
+  });
+
+  // case: S-348.4
+  it("passes the host component snapshot to the child runtime over argv", async () => {
+    const a = await project();
+    const subject = manager({}, countingLauncher(["mcp"]));
+    const lease = await subject.acquire(a);
+    const reply = (await (await callRuntime(lease, "/rest/hello")).json()) as FakeRuntimeReply & {
+      components: string[] | null;
+    };
+    expect(reply.components).toEqual(["mcp"]);
     lease.release();
   });
 

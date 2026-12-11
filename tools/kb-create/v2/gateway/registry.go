@@ -30,10 +30,6 @@ const (
 	AllocatedGatewayPortStep = 100
 )
 
-// The lower conventional ephemeral boundary is shared by Linux and macOS;
-// derived service ports must remain below it.
-const firstEphemeralPort = 32768
-
 type Root struct {
 	PlatformRoot   string `json:"platformRoot"`
 	InstallationID string `json:"installationId"`
@@ -229,13 +225,10 @@ func (r Registry) AllocateWithKnown(platformRoot, defaultURL, explicitURL string
 	if baseGatewayPort < 1 {
 		return "", fmt.Errorf("service graph has no valid Gateway port for allocation")
 	}
-	if !inAllocatedGatewayDomain(port) || !derivedServicePortsAreAllocatable(port, baseGatewayPort, graph.Services) {
+	if !inAllocatedGatewayDomain(port) {
 		port = AllocatedGatewayPortMin
 	}
 	for ; port <= AllocatedGatewayPortMax; port += AllocatedGatewayPortStep {
-		if !derivedServicePortsAreAllocatable(port, baseGatewayPort, graph.Services) {
-			continue
-		}
 		candidate := *parsed
 		candidate.Host = strings.TrimSuffix(parsed.Host, ":"+parsed.Port()) + ":" + strconv.Itoa(port)
 		origin := candidate.String()
@@ -249,19 +242,6 @@ func (r Registry) AllocateWithKnown(platformRoot, defaultURL, explicitURL string
 func inAllocatedGatewayDomain(port int) bool {
 	return port >= AllocatedGatewayPortMin && port <= AllocatedGatewayPortMax &&
 		(port-AllocatedGatewayPortMin)%AllocatedGatewayPortStep == 0
-}
-
-func derivedServicePortsAreAllocatable(gatewayPort, baseGatewayPort int, services []contracts.Service) bool {
-	for _, service := range services {
-		if service.Port == 0 {
-			continue
-		}
-		port := gatewayPort + service.Port - baseGatewayPort
-		if port < 1 || port > 65535 || port >= firstEphemeralPort {
-			return false
-		}
-	}
-	return true
 }
 
 func (r Registry) Claimant(platformRoot, gatewayURL string) (Root, bool, error) {

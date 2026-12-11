@@ -135,6 +135,17 @@ describe("studio hosting enabled", () => {
     );
   });
 
+  // case: S-348.4
+  it("publishes selected platform components to Studio and preserves an explicit empty selection", async () => {
+    const app = await studioApp({ components: ["studio"] });
+    const response = await app.inject({ method: "GET", url: "/" });
+    expect(response.body).toContain('"KB_PLATFORM_COMPONENTS":"[\\"studio\\"]"');
+
+    const empty = await studioApp({ components: [] });
+    const emptyResponse = await empty.inject({ method: "GET", url: "/" });
+    expect(emptyResponse.body).toContain('"KB_PLATFORM_COMPONENTS":"[]"');
+  });
+
   it("escapes the config so it cannot close the script tag", async () => {
     const app = await studioApp({ apiBaseUrl: "/x</script><b>" });
     const res = await app.inject({ method: "GET", url: "/" });

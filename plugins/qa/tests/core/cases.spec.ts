@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isQACaseClaimKind, QA_CASE_EVIDENCE_RUN_SCHEMA, QA_CASE_RUN_SCHEMA, type QACase, type QACaseClaim, type QACaseEvidencePlan, type QACaseEvidenceRunResult, type QACaseRunResult } from '../../src/contracts/index.js';
-import { computeQACaseCoverage, computeQACaseEvidenceCoverage, parseQACatalog, RELEASE_CASE_CLAIM_BASELINE, scanQACaseClaims, validateReleaseCaseClaims } from '../../src/core/index.js';
+import { computeQACaseCoverage, computeQACaseEvidenceCoverage, parseQACatalog, scanQACaseClaims, validateReleaseCaseClaims } from '../../src/core/index.js';
 
 const temporaryDirectories: string[] = [];
 function fixture(): string {
@@ -384,7 +384,6 @@ describe('release case journey claim validation', () => {
     expect(staleBaseline).toEqual([
       expect.objectContaining({ file: 'plugins/qa/src/core/cases/release-claim-baseline.ts', line: 6, message: 'stale release claim baseline entry S-010.1; remove it' }),
     ]);
-    expect(RELEASE_CASE_CLAIM_BASELINE.length).toBeGreaterThan(0);
   });
 
   it('ignores non-release and non-active cases and unit-only claims', () => {

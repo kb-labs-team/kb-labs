@@ -25,12 +25,16 @@ go -C tools/kb-create run ./v2/cmd/kb-create-release-index provenance \
 
 config_json="$(node --input-type=module -e '
   import { readPlatformReleaseConfig } from "./tools/kb-create/scripts/platform-release-config.mjs";
-  process.stdout.write(JSON.stringify(readPlatformReleaseConfig("./.kb/kb.config.jsonc")));
+  process.stdout.write(JSON.stringify(readPlatformReleaseConfig("./tools/kb-create/config/platform-release.jsonc")));
 ')"
 platform_members="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8")); process.stdout.write(d.platformMembers.join(","));' <<< "$config_json")"
 platform_requires="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8")); process.stdout.write(d.platformRequires.join(","));' <<< "$config_json")"
 platform_adapters="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8")); process.stdout.write(JSON.stringify(d.adapters));' <<< "$config_json")"
 platform_adapter_options="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8")); process.stdout.write(JSON.stringify(d.adapterOptions));' <<< "$config_json")"
+release_config_args=()
+if [[ "$FLOW" == platform ]]; then
+  release_config_args=(--release-config tools/kb-create/config/platform-release.jsonc)
+fi
 
 node tools/kb-create/scripts/prepare-release-index.mjs \
   --flow "$FLOW" \
@@ -42,6 +46,7 @@ node tools/kb-create/scripts/prepare-release-index.mjs \
   --platform-requires "$platform_requires" \
   --platform-adapter-config "$platform_adapters" \
   --platform-adapter-options "$platform_adapter_options" \
+  "${release_config_args[@]}" \
   --output "$RELEASE_INDEX_PATH"
 
 version="$(node --input-type=module -e '

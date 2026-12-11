@@ -527,18 +527,20 @@ func TestExecuteInstallThenStatusUsesTheInstallRootIdentity(t *testing.T) {
 func TestPlanAutomaticallyAllocatesGatewayFromInstalledRootIndex(t *testing.T) {
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
+	gatewayPort := freeAllocatedGatewayPortWithOffsets(t, 0, gateway.AllocatedGatewayPortStep)
 	rootA, rootB := filepath.Join(t.TempDir(), "platform-a"), filepath.Join(t.TempDir(), "platform-b")
 	writeVersionedReceipt(t, rootA, contracts.InstallReceipt{ID: "registered-gateway-root",
-		Plan: contracts.ResolvedInstallPlan{Host: &contracts.HostSpec{HealthURL: "http://127.0.0.1:4000/health"},
+		Plan: contracts.ResolvedInstallPlan{Host: &contracts.HostSpec{HealthURL: fmt.Sprintf("http://127.0.0.1:%d/health", gatewayPort)},
 			ServiceGraph: contracts.ServiceGraph{PlatformVersion: "1.0.0"}}})
 	registry := gateway.Registry{Path: filepath.Join(data, "kb-create", "gateway-roots.json")}
-	if err := registry.Writer(gateway.Apply).Register(rootA, "http://127.0.0.1:4000"); err != nil {
+	if err := registry.Writer(gateway.Apply).Register(rootA, fmt.Sprintf("http://127.0.0.1:%d", gatewayPort)); err != nil {
 		t.Fatal(err)
 	}
 	source := testReleaseCatalog(t, "2.0.0")
-	source.Platforms[0].Profiles = map[string]contracts.ServiceGraph{"default": {PlatformVersion: "2.0.0", Services: []contracts.Service{{ID: "gateway", Port: 4000}}}}
+	source.Platforms[0].Host.HealthURL = fmt.Sprintf("http://127.0.0.1:%d/health", gatewayPort)
+	source.Platforms[0].Profiles = map[string]contracts.ServiceGraph{"default": {PlatformVersion: "2.0.0", Services: []contracts.Service{{ID: "gateway", Port: gatewayPort}}}}
 	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "platform.adapterOptions", Path: "/platform/adapterOptions",
-		Default: `{"serviceTransport":{"services":{"gateway":{"url":"http://127.0.0.1:4000"}}}}`}}
+		Default: fmt.Sprintf(`{"serviceTransport":{"services":{"gateway":{"url":"http://127.0.0.1:%d"}}}}`, gatewayPort)}}
 	release, err := sealTestCatalog(t, source)
 	if err != nil {
 		t.Fatal(err)
@@ -583,8 +585,9 @@ func TestPlanAutomaticallyAllocatesGatewayFromInstalledRootIndex(t *testing.T) {
 		t.Fatalf("status wrote registry: %v", err)
 	}
 	plan := payload.Data.Plan
-	if plan.Request.GatewayURL != "http://127.0.0.1:4100" || plan.Host.HealthURL != "http://127.0.0.1:4100/health" ||
-		plan.ServiceGraph.Services[0].Port != 4100 {
+	wantPort := gatewayPort + gateway.AllocatedGatewayPortStep
+	if plan.Request.GatewayURL != fmt.Sprintf("http://127.0.0.1:%d", wantPort) || plan.Host.HealthURL != fmt.Sprintf("http://127.0.0.1:%d/health", wantPort) ||
+		plan.ServiceGraph.Services[0].Port != wantPort {
 		t.Fatalf("automatic Gateway address not applied: %#v", plan)
 	}
 }
@@ -673,6 +676,7 @@ func TestPlanLeavesPlatformRootByteIdentical(t *testing.T) {
 	source := testReleaseCatalog(t, "2.0.0")
 	source.Platforms[0].Profiles = map[string]contracts.ServiceGraph{"default": {PlatformVersion: "2.0.0"}}
 	source.Platforms[0].Host = testHostOnFreePort(t)
+	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`}}
 	release, err := sealTestCatalog(t, source)
 	if err != nil {
 		t.Fatal(err)
@@ -686,7 +690,7 @@ func TestPlanLeavesPlatformRootByteIdentical(t *testing.T) {
 	}
 	before := snapshotTree(t, root)
 	_, failure, code, _ := executeForTest(t, operationTestSetup{Operation: "plan", Index: index, Direct: directRequest{PlatformRoot: root,
-		PlatformVersion: "2.0.0", Policy: string(contracts.PolicyCompatible)}, JSON: true})
+		PlatformVersion: "2.0.0", Policy: string(contracts.PolicyCompatible), GatewayURL: freeTestGatewayURL(t)}, JSON: true})
 	if code != 0 || failure != nil {
 		t.Fatalf("plan exit code = %d: %v", code, failure)
 	}
@@ -728,6 +732,7 @@ func TestUpdatePlanPreservesLivePlatformDatabaseFiles(t *testing.T) {
 	source := testReleaseCatalog(t, "2.0.0")
 	source.Platforms[0].Profiles = map[string]contracts.ServiceGraph{"default": {PlatformVersion: "2.0.0"}}
 	source.Platforms[0].Host = testHostOnFreePort(t)
+	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`}}
 	release, err := sealTestCatalog(t, source)
 	if err != nil {
 		t.Fatal(err)
@@ -740,7 +745,7 @@ func TestUpdatePlanPreservesLivePlatformDatabaseFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, failure, code, output := executeForTest(t, operationTestSetup{Operation: "plan", Index: index, Direct: directRequest{
-		PlatformRoot: inst.root, PlatformVersion: "2.0.0", Policy: string(contracts.PolicyCompatible),
+		PlatformRoot: inst.root, PlatformVersion: "2.0.0", Policy: string(contracts.PolicyCompatible), GatewayURL: freeTestGatewayURL(t),
 	}, JSON: true})
 	if code != 0 || failure != nil {
 		t.Fatalf("update plan failed with live platform data: code=%d diagnostic=%#v output=%s", code, failure, output)
@@ -1030,12 +1035,6 @@ func TestInstallCommandClassifiesInstallRootTargets(t *testing.T) {
 		t.Fatal("default service graph has no Gateway port")
 	}
 	source.Platforms[0].Host = testHostOnFreePortWithPortHeadroom(t, highestServicePort)
-	serviceOffsets := make([]int, 0, len(graph.Services))
-	for _, service := range graph.Services {
-		if service.Port != 0 {
-			serviceOffsets = append(serviceOffsets, service.Port-baseGatewayPort)
-		}
-	}
 	release, err := sealTestCatalog(t, source)
 	if err != nil {
 		t.Fatal(err)
@@ -1061,7 +1060,7 @@ func TestInstallCommandClassifiesInstallRootTargets(t *testing.T) {
 
 	runInstall := func(t *testing.T, root string) (int, string) {
 		t.Helper()
-		gatewayPort := freeAllocatedGatewayPortWithOffsets(t, serviceOffsets...)
+		gatewayPort := freeAllocatedGatewayPortWithOffsets(t)
 		if gatewayPort == baseGatewayPort {
 			t.Fatalf("test Gateway allocation reused default port %d", baseGatewayPort)
 		}
@@ -1106,7 +1105,7 @@ func TestInstallCommandClassifiesInstallRootTargets(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				assertServicePortsAvoidDefaultGraph(t, installed.Plan.ServiceGraph, defaultServices)
+				assertOnlyGatewayPortIsAllocated(t, installed.Plan.ServiceGraph, defaultServices)
 			}
 			layout, err := versionroot.New(root)
 			if err != nil {
@@ -1133,7 +1132,7 @@ func TestInstallCommandClassifiesInstallRootTargets(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		assertServicePortsAvoidDefaultGraph(t, installedPartial.Plan.ServiceGraph, defaultServices)
+		assertOnlyGatewayPortIsAllocated(t, installedPartial.Plan.ServiceGraph, defaultServices)
 	}
 	if err := partialLayout.Validate(); err != nil {
 		t.Fatalf("install retry did not recover the declared initial handoff: %v", err)
@@ -1258,12 +1257,15 @@ func TestExecuteShimOwnershipSurvivesOtherInstallationRemoval(t *testing.T) {
 	}
 	source.Provenance = nil
 	graph := source.Platforms[0].Profiles["default"]
-	gatewayPort := 0
-	for _, service := range graph.Services {
+	gatewayPort := freeAllocatedGatewayPortWithOffsets(t, 0, 100, 200)
+	for i := range graph.Services {
+		service := &graph.Services[i]
 		if service.ID == "gateway" {
-			gatewayPort = service.Port
+			service.Port = gatewayPort
 		}
 	}
+	source.Platforms[0].Profiles["default"] = graph
+	source.Platforms[0].Host.HealthURL = fmt.Sprintf("http://127.0.0.1:%d/health", gatewayPort)
 	release, err := sealTestCatalog(t, source)
 	if err != nil {
 		t.Fatal(err)
@@ -1366,14 +1368,14 @@ func TestExecuteShimOwnershipSurvivesOtherInstallationRemoval(t *testing.T) {
 		rootAPorts[service.ID] = service.Port
 	}
 	for _, service := range rootBReceipt.Plan.ServiceGraph.Services {
-		if service.Port == 0 {
+		if service.ID == "gateway" {
+			if service.Port != rootAPorts[service.ID]+100 {
+				t.Fatalf("root-b Gateway port = %d, root-a Gateway port = %d; registry allocation must advance the external Gateway by 100", service.Port, rootAPorts[service.ID])
+			}
 			continue
 		}
-		if rootAPorts[service.ID] == 0 || service.Port != rootAPorts[service.ID]+100 {
-			t.Fatalf("root-b service %s port = %d, root-a port = %d; registry allocation must shift the graph by 100", service.ID, service.Port, rootAPorts[service.ID])
-		}
-		if service.Port >= 32768 {
-			t.Fatalf("root-b service %s port %d is inside the conventional Linux ephemeral range", service.ID, service.Port)
+		if service.Port != rootAPorts[service.ID] {
+			t.Fatalf("root-b service %s metadata port = %d, root-a metadata port = %d; internal runtime metadata must not be offset", service.ID, service.Port, rootAPorts[service.ID])
 		}
 	}
 	var secondaryStatus struct {
@@ -1660,7 +1662,10 @@ func TestInstallRegistersSelectedProjectAndReportsBothResults(t *testing.T) {
 	source := testReleaseCatalog(t, "2.0.0")
 	source.Platforms[0].Host = testHostOnFreePort(t)
 	source.Platforms[0].Profiles = map[string]contracts.ServiceGraph{"default": {PlatformVersion: "2.0.0"}}
-	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "gateway.access.mode", Path: "/gateway/access/mode", Default: `"local"`}}
+	source.Platforms[0].Config = []catalog.ConfigRequirement{
+		{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`},
+		{ID: "gateway.access.mode", Path: "/gateway/access/mode", Default: `"local"`},
+	}
 	source.Plugins = []catalog.Component{{ID: "@kb-labs/commit", Version: "1.0.0", Package: "@kb/commit", Tarball: "https://example.test/commit.tgz", SHA256: "commit"}}
 	release, err := sealTestCatalog(t, source)
 	if err != nil {
@@ -1683,7 +1688,7 @@ func TestInstallRegistersSelectedProjectAndReportsBothResults(t *testing.T) {
 	var registered string
 	var screen bytes.Buffer
 	installData, failure, code, _ := executeForTest(t, operationTestSetup{
-		Operation: "install", Index: index, Direct: directRequest{PlatformRoot: platformRoot, ProjectRoot: projectRoot},
+		Operation: "install", Index: index, Direct: directRequest{PlatformRoot: platformRoot, ProjectRoot: projectRoot, GatewayURL: freeTestGatewayURL(t)},
 		Executable: launcher, InstallInput: strings.NewReader(strings.Repeat("\n", 12)), InstallOutput: &screen,
 		RuntimeDeps:   &runtime.Dependencies{Artifacts: installArtifacts{root: platformRoot, release: verifiedFixtureCatalogFile(t, index)}, Host: installHost{}},
 		Marketplace:   recordingMarketplaceInstaller{},
@@ -1713,7 +1718,7 @@ func TestInstallRegistersSelectedProjectAndReportsBothResults(t *testing.T) {
 	var failedScreen bytes.Buffer
 	_, failure, failedCode, _ := executeForTest(t, operationTestSetup{
 		Operation: "install", Index: index,
-		Direct:        directRequest{PlatformRoot: failedRoot, ProjectRoot: projectRoot},
+		Direct:        directRequest{PlatformRoot: failedRoot, ProjectRoot: projectRoot, GatewayURL: freeTestGatewayURL(t)},
 		InstallInput:  strings.NewReader(strings.Repeat("\n", 12)),
 		InstallOutput: &failedScreen,
 		RuntimeDeps:   &runtime.Dependencies{Artifacts: installArtifacts{root: failedRoot, release: verifiedFixtureCatalogFile(t, index)}, Host: installHost{}},
@@ -1806,7 +1811,10 @@ func writeJSONInstallFixture(t *testing.T, home string) string {
 	source := testReleaseCatalog(t, "2.0.0")
 	source.Platforms[0].Host = testHostOnFreePortWithPortHeadroom(t, 100)
 	source.Platforms[0].Profiles = map[string]contracts.ServiceGraph{"default": {PlatformVersion: "2.0.0"}}
-	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "gateway.access.mode", Path: "/gateway/access/mode", Default: `"local"`}}
+	source.Platforms[0].Config = []catalog.ConfigRequirement{
+		{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`},
+		{ID: "gateway.access.mode", Path: "/gateway/access/mode", Default: `"local"`},
+	}
 	source.Adapters = []catalog.Adapter{{Component: catalog.Component{ID: "sqlite-stores", Version: "1.0.0",
 		Package: "@kb/sqlite-stores", Tarball: "https://example.test/sqlite-stores.tgz", SHA256: "sqlite-stores"},
 		Provides: []string{"documentDatabase"}}}
@@ -1841,7 +1849,7 @@ func TestJSONScenarioInstallRegistersCanonicalProject(t *testing.T) {
 	_, failure, code, raw := executeForTest(t, operationTestSetup{
 		Operation: "install", JSON: true, Index: index, ScenarioID: "custom",
 		ScenarioAnswers: `{"access.mode":"local"}`,
-		Direct:          directRequest{PlatformRoot: root, ProjectRoot: project},
+		Direct:          directRequest{PlatformRoot: root, ProjectRoot: project, GatewayURL: freeTestGatewayURL(t)},
 		RuntimeDeps:     &runtime.Dependencies{Artifacts: installArtifacts{root: root, release: verifiedFixtureCatalogFile(t, index)}, Host: installHost{}},
 		NodePreflight:   func() error { return nil },
 		ProjectRegistrar: func(path string) (projectRegistrationResult, error) {
@@ -1984,7 +1992,7 @@ func TestJSONRequestFileInstallRegistersCanonicalProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := contracts.InstallRequest{Schema: contracts.RequestSchema, PlatformRoot: root,
-		ProjectRoot: project, ServiceProfile: "default", Source: contracts.SourceRegistry}
+		ProjectRoot: project, ServiceProfile: "default", Source: contracts.SourceRegistry, GatewayURL: freeTestGatewayURL(t)}
 	requestData, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
@@ -2145,6 +2153,13 @@ func testListenerWithPortHeadroom(t *testing.T, headroom int) net.Listener {
 
 func sealTestCatalog(t *testing.T, source catalog.Catalog) (catalog.Catalog, error) {
 	t.Helper()
+	for index := range source.Platforms {
+		// Command fixtures often specialize the default graph after
+		// testReleaseCatalog builds its baseline fixture. Rebuild the release
+		// metadata from the final graph so the test index always models v1.
+		source.Platforms[index].ServiceSelection = nil
+	}
+	testfixtures.WithSyntheticServiceSelection(&source)
 	withProvenance, err := testfixtures.SealCatalog(source)
 	if err != nil {
 		return catalog.Catalog{}, err
@@ -2262,13 +2277,14 @@ func TestSavedReleaseIndexUsesLauncherDataDirectory(t *testing.T) {
 func TestStatusDoesNotWriteGatewayRegistry(t *testing.T) {
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
+	port := freeAllocatedGatewayPortWithOffsets(t, 0)
 	root := filepath.Join(t.TempDir(), "platform")
 	writeVersionedReceipt(t, root, contracts.InstallReceipt{ID: "status-gateway-root", Plan: contracts.ResolvedInstallPlan{
-		Host:         &contracts.HostSpec{HealthURL: "http://127.0.0.1:4000/health"},
+		Host:         &contracts.HostSpec{HealthURL: fmt.Sprintf("http://127.0.0.1:%d/health", port)},
 		ServiceGraph: contracts.ServiceGraph{PlatformVersion: "1.0.0"},
 	}})
 	registry := gateway.Registry{Path: gateway.RegistryPath("")}
-	if err := registry.Writer(gateway.Apply).Register(root, "http://127.0.0.1:4000"); err != nil {
+	if err := registry.Writer(gateway.Apply).Register(root, fmt.Sprintf("http://127.0.0.1:%d", port)); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(registry.Path)

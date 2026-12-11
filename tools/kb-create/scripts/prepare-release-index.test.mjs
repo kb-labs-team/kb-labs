@@ -24,6 +24,86 @@ const digestTool = join(digestToolDirectory, 'kb-create-release-index');
 execFileSync('go', ['build', '-trimpath', '-o', digestTool, './v2/cmd/kb-create-release-index'], {
   cwd: resolve(dirname(fileURLToPath(import.meta.url)), '..'),
 });
+const genericSealerSource = join(digestToolDirectory, 'generic-sealer.go');
+const genericSealer = join(digestToolDirectory, 'generic-sealer');
+writeFileSync(genericSealerSource, `package main
+import (
+  "encoding/json"
+  "errors"
+  "flag"
+  "fmt"
+  "os"
+  "sort"
+  "github.com/kb-labs/create/v2/catalog"
+  "github.com/kb-labs/create/v2/contracts"
+  "github.com/kb-labs/create/v2/release"
+)
+func main() {
+  input := flag.String("input", "", "")
+  output := flag.String("output", "", "")
+  manifestRoot := flag.String("manifest-root", "", "")
+  flag.Parse()
+  data, err := os.ReadFile(*input); must(err)
+  var source catalog.Catalog
+  must(json.Unmarshal(data, &source))
+  source, err = release.EnrichWithManifests(source, *manifestRoot)
+  if err != nil {
+    hint := "Fix the manifest named in the cause, then rerun release-index preparation."
+    var rule *release.ManifestRuleError
+    if errors.As(err, &rule) { hint = rule.Hint }
+    fail("manifest validation", err, hint)
+  }
+  withSyntheticSelection(&source)
+  for _, platform := range source.Platforms { if err := catalog.CheckLauncher(platform, ""); err != nil { fail("release-index validation", err, "Fix the release inputs named in the cause, then rerun release-index preparation.") } }
+  sealed, err := catalog.Seal(source); must(err)
+  encoded, err := json.MarshalIndent(sealed, "", "  "); must(err)
+  must(os.WriteFile(*output, append(encoded, '\\n'), 0o600))
+}
+func must(err error) { if err != nil { panic(err) } }
+func fail(gate string, err error, hint string) {
+  message := map[string]any{"error": map[string]any{
+    "code":"KB_RELEASE_INDEX_SEAL_FAILED", "area":"release", "stage":"resolve", "severity":"error", "retryable":false,
+    "message":"could not seal V2 release index", "cause":err.Error(), "hint":hint,
+    "details":map[string]any{"gate":gate,"rule":err.Error()},
+  }, "ok":false}
+  encoded, _ := json.Marshal(message)
+  fmt.Fprintln(os.Stderr, string(encoded))
+  os.Exit(1)
+}
+func withSyntheticSelection(source *catalog.Catalog) {
+  for index := range source.Platforms {
+    platform := &source.Platforms[index]
+    graph, ok := platform.Profiles["default"]
+    if !ok { continue }
+    services := map[string]contracts.Service{}
+    baseline := []string{}
+    for _, service := range graph.Services {
+      services[service.ID] = service
+      if service.ID != "workflow" && service.ID != "mcp-daemon" && service.ID != "studio" { baseline = append(baseline, service.ID) }
+    }
+    if len(baseline) == 0 { baseline = append(baseline, "test-baseline"); services["test-baseline"] = contracts.Service{ID: "test-baseline", Required: true} }
+    optional := map[string][]string{}
+    for capability, id := range map[string]string{"workflow":"workflow", "mcp":"mcp-daemon", "studio":"studio"} {
+      if _, ok := services[id]; !ok { services[id] = contracts.Service{ID:id, Required:true} }
+      optional[capability] = []string{id}
+    }
+    sort.Strings(baseline)
+    graph.Services = graph.Services[:0]
+    for _, service := range services { graph.Services = append(graph.Services, service) }
+    sort.Slice(graph.Services, func(i, j int) bool { return graph.Services[i].ID < graph.Services[j].ID })
+    platform.Profiles["default"] = graph
+    platform.ServiceSelection = &catalog.ServiceSelectionMetadata{BaselineServices: baseline, OptionalComponents: optional}
+  }
+}
+`);
+execFileSync('go', ['build', '-trimpath', '-o', genericSealer, genericSealerSource], {
+  cwd: resolve(dirname(fileURLToPath(import.meta.url)), '..'),
+});
+const unitBuilderScript = join(digestToolDirectory, 'prepare-release-index-unit.mjs');
+writeFileSync(unitBuilderScript, `import { spawnSync } from 'node:child_process';
+const result = spawnSync(process.execPath, [${JSON.stringify(script.pathname)}, ...process.argv.slice(2), '--sealer-bin', ${JSON.stringify(genericSealer)}], { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`);
 
 test('dropping the provenance manifest refuses release-index production', () => {
   const root = temporaryRoot('kb-release-index-required-provenance-');
@@ -52,6 +132,13 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
     // ID must come from the manifest's own id, not a package-name heuristic.
     packageArtifact(root, packageRoot, stage, '@kb-labs/release', '2.0.0', JSON.stringify({ schema: 'kb.plugin/3', id: '@kb-labs/release', version: '2.0.0' })),
     packageArtifact(root, packageRoot, stage, '@kb-labs/workflow-daemon', '2.0.0', '{"schema":"kb.service/1","id":"workflow","runtime":{"port":7778,"healthCheck":"/health"}}', { bin: { 'kb-workflow': './dist/index.js' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/gateway-app', '2.0.0', '{"schema":"kb.service/1","id":"gateway","dependsOn":["rest"],"runtime":{"port":4000,"healthCheck":"/health"}}', { bin: { 'gateway-app': './dist/index.js' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/rest-api-app', '2.0.0', '{"schema":"kb.service/1","id":"rest","runtime":{"port":5050,"healthCheck":"/health"}}', { bin: { 'rest-api-app': './dist/index.js' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/marketplace-app', '2.0.0', '{"schema":"kb.service/1","id":"marketplace","runtime":{"port":5070,"healthCheck":"/health"}}', { bin: { 'marketplace-app': './dist/index.js' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/marketplace-registry-app', '2.0.0', '{"schema":"kb.service/1","id":"marketplace-registry","dependsOn":["state-daemon"],"runtime":{"port":5071,"healthCheck":"/health"}}', { bin: { 'marketplace-registry-app': './dist/index.js' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/state-daemon', '2.0.0', '{"schema":"kb.service/1","id":"state-daemon","runtime":{"healthCheck":"/health"}}', { bin: { 'kb-state-daemon': './dist/index.js' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/mcp-daemon', '2.0.0', '{"schema":"kb.service/1","id":"mcp-daemon","runtime":{"port":7779,"healthCheck":"/health"}}', { bin: { 'mcp-app': './dist/index.js' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/studio-app', '2.0.0', '{"schema":"kb.service/1","id":"studio","dependsOn":["rest","gateway"],"runtime":{"port":3000,"healthCheck":"/"}}', { bin: { 'studio-app': './dist/index.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-pino', '2.0.0', '{"schema":"kb.adapter/1","id":"pino-logger","implements":["ILogger"],"defaultFor":{"logger":[] }}'),
     packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-service-transport-http', '2.0.0', '{"schema":"kb.adapter/1","id":"service-transport-http","implements":["IServiceTransport"]}'),
     packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-sqlite', '2.0.0', '{"schema":"kb.adapter/1","id":"sqlite-stores","implements":["IDocumentDatabase","IKVStore"],"defaultFor":{"documentDatabase":[],"kvStore":["kv"]}}'),
@@ -61,6 +148,8 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [{ id: 'kb-create', version: '2.0.0', os: 'linux', arch: 'amd64', url: 'https://example.test/kb-create', filename: 'kb-create-linux-amd64', sha256: 'binary-sha' }] }));
   const output = join(root, 'release-index.json');
+  const releaseConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
+  const serviceSelection = readPlatformReleaseConfig(releaseConfigPath).serviceSelection;
   execFileSync(process.execPath, [script.pathname, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-requires', 'serviceTransport', '--platform-adapter-config', '{"serviceTransport":"@kb-labs/adapters-service-transport-http","kvStore":"@kb-labs/adapters-sqlite/kv","llm":"@kb-labs/adapters-openai"}', '--platform-adapter-options', '{"serviceTransport":{"services":{"workflow":{"url":"http://127.0.0.1:7778"}}},"llm":{"apiKey":"${OPENAI_API_KEY}"}}', '--platform-member-packages', '@kb-labs/core-contracts,@kb-labs/scaffold,@kb-labs/release', '--release-notes', 'Candidate release notes from the journey fixture.', '--output', output], { stdio: 'pipe' });
   assert.equal(existsSync(join(stage, 'v2-manifest-root')), false, 'release-index inspection files must stay out of the staged npm artifact directory');
   assert.equal(existsSync(join(stage, 'manifest-export.json')), false, 'release-index input files must stay out of the staged npm artifact directory');
@@ -77,6 +166,7 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
   assert.equal(index.channels.canary, '2.0.0');
   assert.equal(index.platforms[0].releaseNotes, 'Candidate release notes from the journey fixture.');
   assert.ok(index.platforms[0].sizeBytes > 0, 'platform bundle must carry its sealed tarball size');
+  assert.deepEqual(index.platforms[0].serviceSelection, serviceSelection, 'the sealed release index must include release-owned service selection metadata');
   assert.equal(index.plugins[0].id, '@kb-labs/commit');
   assert.equal(index.plugins.find(p => p.package === '@kb-labs/release')?.id, '@kb-labs/release');
   // The launcher runs the platform as one host process; the index must say how.
@@ -101,7 +191,7 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
     { id: 'platform.adapterOptions', path: '/platform/adapterOptions', default: '{"serviceTransport":{"services":{"workflow":{"url":"http://127.0.0.1:7778"}}}}' },
     { id: 'marketplace.sources', path: '/marketplace/sources', default: '[{"kind":"npm","url":"https://registry.npmjs.org"}]' },
   ]);
-  assert.deepEqual(index.platforms[0].members.map(({ package: packageName }) => packageName), ['@kb-labs/workflow-daemon', '@kb-labs/host-app', '@kb-labs/core-contracts', '@kb-labs/scaffold', '@kb-labs/release', '@kb-labs/adapters-service-transport-http', '@kb-labs/adapters-sqlite', '@kb-labs/adapters-openai']);
+  assert.deepEqual(index.platforms[0].members.map(({ package: packageName }) => packageName), ['@kb-labs/workflow-daemon', '@kb-labs/gateway-app', '@kb-labs/rest-api-app', '@kb-labs/marketplace-app', '@kb-labs/marketplace-registry-app', '@kb-labs/state-daemon', '@kb-labs/mcp-daemon', '@kb-labs/studio-app', '@kb-labs/host-app', '@kb-labs/core-contracts', '@kb-labs/scaffold', '@kb-labs/release', '@kb-labs/adapters-service-transport-http', '@kb-labs/adapters-sqlite', '@kb-labs/adapters-openai']);
   // Regression coverage for the members[]-id divergence bug: this array used
   // to re-derive each member's catalog id from its package name (falling
   // back to idFor() whenever the package wasn't a staged service or adapter),
@@ -227,7 +317,7 @@ test('seals the runtime range from the packed workspace SDK contract', () => {
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [] }));
   const output = join(root, 'release-index.json');
-  execFileSync(process.execPath, [script.pathname, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage),
+  execFileSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage),
     '--binary-manifest', binaryManifest,
     '--platform-member-packages', releaseConfig.platformMembers.join(','),
     '--platform-requires', releaseConfig.platformRequires.join(','),
@@ -283,7 +373,7 @@ test('filesystem adapter contributes the project storage directory default to th
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [{ id: 'kb-create', version: '2.0.0', os: 'linux', arch: 'amd64', url: 'https://example.test/kb-create', filename: 'kb-create-linux-amd64', sha256: 'binary-sha' }] }));
   const output = join(root, 'release-index.json');
-  execFileSync(process.execPath, [script.pathname, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-requires', 'storage', '--platform-adapter-config', '{"storage":"@kb-labs/adapters-fs"}', '--output', output], { stdio: 'pipe' });
+  execFileSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-requires', 'storage', '--platform-adapter-config', '{"storage":"@kb-labs/adapters-fs"}', '--output', output], { stdio: 'pipe' });
 
   const index = JSON.parse(readFileSync(output, 'utf8'));
   const storage = index.adapters.find(adapter => adapter.package === '@kb-labs/adapters-fs');
@@ -305,7 +395,7 @@ test('fails closed when a configured platform adapter is not staged', () => {
   writeStageManifest(root, packageRoot, stage, artifacts);
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [{ id: 'kb-create', version: '2.0.0', os: 'linux', arch: 'amd64', url: 'https://example.test/kb-create', filename: 'kb-create-linux-amd64', sha256: 'binary-sha' }] }));
-  const result = spawnSync(process.execPath, [script.pathname, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-adapter-config', '{"cache":"@kb-labs/adapters-redis"}', '--output', join(root, 'release-index.json')], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-adapter-config', '{"cache":"@kb-labs/adapters-redis"}', '--output', join(root, 'release-index.json')], { encoding: 'utf8' });
   assert.notEqual(result.status, 0);
   assert.match(`${result.stdout}\n${result.stderr}`, /configured platform adapter @kb-labs\/adapters-redis is absent/);
 });
@@ -325,7 +415,7 @@ test('derives the platform compatibility range from the SDK runtime dependency',
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [] }));
   const output = join(root, 'release-index.json');
-  const result = spawnSync(process.execPath, [script.pathname, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', output], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', output], { encoding: 'utf8' });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   const index = JSON.parse(readFileSync(output, 'utf8'));
   assert.deepEqual(index.compatibility.labels[0].requires, [{ label: 'sdk@2.0.0', constraint: '^2.0.0' }]);
@@ -345,7 +435,7 @@ test('records the SDK and platform versions without a second range compatibility
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [{ id: 'kb-create', version: '2.0.0', os: 'linux', arch: 'amd64', url: 'https://example.test/kb-create', filename: 'kb-create-linux-amd64', sha256: 'binary-sha' }] }));
   const output = join(root, 'release-index.json');
-  const result = spawnSync(process.execPath, [script.pathname, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', output], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', output], { encoding: 'utf8' });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   const index = JSON.parse(readFileSync(output, 'utf8'));
   assert.deepEqual(index.compatibility.labels[0], {
@@ -381,7 +471,7 @@ test('each staged plugin must have its declared platform peers provided by the p
   writeStageManifest(root, packageRoot, stage, artifacts);
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [] }));
-  const args = [script.pathname, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage),
+  const args = [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage),
     '--binary-manifest', binaryManifest,
     '--platform-member-packages', '@kb-labs/cli-bin,@kb-labs/workflow-entry',
     '--output', join(root, 'release-index.json')];
@@ -407,7 +497,7 @@ test('fails closed when a required platform member was not staged', () => {
   writeStageManifest(root, packageRoot, stage, artifacts);
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [{ id: 'kb-create', version: '2.0.0', os: 'linux', arch: 'amd64', url: 'https://example.test/kb-create', filename: 'kb-create-linux-amd64', sha256: 'binary-sha' }] }));
-  const result = spawnSync(process.execPath, [script.pathname, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-member-packages', '@kb-labs/cli-bin', '--output', join(root, 'release-index.json')], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-member-packages', '@kb-labs/cli-bin', '--output', join(root, 'release-index.json')], { encoding: 'utf8' });
   assert.notEqual(result.status, 0);
   assert.match(`${result.stdout}\n${result.stderr}`, /required platform member @kb-labs\/cli-bin is absent/);
 });
@@ -429,7 +519,7 @@ test('reads the structured service port from the emitted manifest artifact', () 
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [{ id: 'kb-create', version: '2.0.0', os: 'linux', arch: 'amd64', url: 'https://example.test/kb-create', filename: 'kb-create-linux-amd64', sha256: 'binary-sha' }] }));
   const output = join(root, 'release-index.json');
-  execFileSync(process.execPath, [script.pathname, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', output], { stdio: 'pipe' });
+  execFileSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', output], { stdio: 'pipe' });
   const index = JSON.parse(readFileSync(output, 'utf8'));
   assert.equal(index.platforms[0].profiles.default.services[0].id, 'gateway');
   assert.equal(index.platforms[0].profiles.default.services[0].port, 4000);
@@ -533,7 +623,7 @@ test('the default platform.adapters baseline keeps the credential-free logger an
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [{ id: 'kb-create', version: '2.0.0', os: 'linux', arch: 'amd64', url: 'https://example.test/kb-create', filename: 'kb-create-linux-amd64', sha256: 'binary-sha' }] }));
   const output = join(root, 'release-index.json');
-  execFileSync(process.execPath, [script.pathname, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-requires', 'serviceTransport,logger,logRingBuffer', '--platform-adapter-config', '{"serviceTransport":"@kb-labs/adapters-service-transport-http","logger":"@kb-labs/adapters-pino","logRingBuffer":"@kb-labs/adapters-log-ringbuffer","llm":"@kb-labs/adapters-openai"}', '--platform-adapter-options', '{"serviceTransport":{"services":{"workflow":{"url":"http://127.0.0.1:7778"}}}}', '--platform-member-packages', '@kb-labs/workflow-daemon', '--output', output], { stdio: 'pipe' });
+  execFileSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-requires', 'serviceTransport,logger,logRingBuffer', '--platform-adapter-config', '{"serviceTransport":"@kb-labs/adapters-service-transport-http","logger":"@kb-labs/adapters-pino","logRingBuffer":"@kb-labs/adapters-log-ringbuffer","llm":"@kb-labs/adapters-openai"}', '--platform-adapter-options', '{"serviceTransport":{"services":{"workflow":{"url":"http://127.0.0.1:7778"}}}}', '--platform-member-packages', '@kb-labs/workflow-daemon', '--output', output], { stdio: 'pipe' });
   const index = JSON.parse(readFileSync(output, 'utf8'));
   const adaptersDefault = JSON.parse(index.platforms[0].config.find(entry => entry.id === 'platform.adapters').default);
   assert.deepEqual(adaptersDefault, {
@@ -577,7 +667,7 @@ test('the release index requires and binds the persistent fresh-install defaults
     analytics: { dbPath: 'analytics/analytics.sqlite' },
   };
   const output = join(root, 'release-index.json');
-  execFileSync(process.execPath, [script.pathname, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage),
+  execFileSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage),
     '--binary-manifest', binaryManifest,
     '--platform-requires', [...Object.keys(bindings), 'llm'].join(','),
     '--platform-adapter-config', JSON.stringify(bindings),
@@ -610,7 +700,7 @@ function prepareWithGateway(files) {
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [{ id: 'kb-create', version: '2.0.0', os: 'linux', arch: 'amd64', url: 'https://example.test/kb-create', filename: 'kb-create-linux-amd64', sha256: 'binary-sha' }] }));
   const output = join(root, 'release-index.json');
-  const result = spawnSync(process.execPath, [script.pathname, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', output], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', output], { encoding: 'utf8' });
   return { result, output, text: `${result.stdout}\n${result.stderr}` };
 }
 
@@ -731,7 +821,7 @@ function versionFixture(prefix, sdkVersion) {
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [{ id: 'kb-create', version: '2.0.0', os: 'linux', arch: 'amd64', url: 'https://example.test/kb-create', filename: 'kb-create-linux-amd64', sha256: 'binary-sha' }] }));
   const output = join(root, 'release-index.json');
-  const base = [script.pathname, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', output];
+  const base = [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', output];
   return { base, output };
 }
 
@@ -750,7 +840,7 @@ test('fails preparation when a staged package declares a manifest but lacks the 
   writeStageManifest(root, packageRoot, stage, artifacts);
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [] }));
-  const result = spawnSync(process.execPath, [script.pathname, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', join(root, 'release-index.json')], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', join(root, 'release-index.json')], { encoding: 'utf8' });
   assert.notEqual(result.status, 0);
   assert.match(`${result.stdout}\n${result.stderr}`, /@kb-labs\/adapters-missing-artifact declares kb\.adapter\.manifest but its build did not emit dist\/manifest\.json/);
 });
@@ -781,7 +871,7 @@ test('writes minLauncherVersion on the platform entry only when requested', () =
 test('declares no recovery tool when the host package does not ship one', () => {
   const { root, stage } = hostFixture({ bin: { 'kb-host': './dist/bin.js' } });
   const output = join(root, 'release-index.json');
-  execFileSync(process.execPath, [script.pathname, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', join(root, 'binary-manifest.json'), '--output', output], { stdio: 'pipe' });
+  execFileSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', join(root, 'binary-manifest.json'), '--output', output], { stdio: 'pipe' });
   const { host } = JSON.parse(readFileSync(output, 'utf8')).platforms[0];
   assert.deepEqual(host, { command: 'node_modules/.bin/kb-host', healthUrl: 'http://127.0.0.1:4000/health' });
 });
@@ -789,14 +879,14 @@ test('declares no recovery tool when the host package does not ship one', () => 
 test('takes the host health endpoint from the release, not from the launcher', () => {
   const { root, stage } = hostFixture({ bin: { 'kb-host': './dist/bin.js' } });
   const output = join(root, 'release-index.json');
-  execFileSync(process.execPath, [script.pathname, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', join(root, 'binary-manifest.json'), '--host-health-url', 'http://127.0.0.1:4100/health', '--output', output], { stdio: 'pipe' });
+  execFileSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', join(root, 'binary-manifest.json'), '--host-health-url', 'http://127.0.0.1:4100/health', '--output', output], { stdio: 'pipe' });
   assert.equal(JSON.parse(readFileSync(output, 'utf8')).platforms[0].host.healthUrl, 'http://127.0.0.1:4100/health');
 });
 
 test('fails closed when the host package is not staged or has no kb-host executable', () => {
   for (const [hostExtra, expected] of [[undefined, /host package @kb-labs\/host-app is absent/], [{ bin: { other: './x.js' } }, /must declare a kb-host executable/]]) {
     const { root, stage } = hostFixture(hostExtra);
-    const result = spawnSync(process.execPath, [script.pathname, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', join(root, 'binary-manifest.json'), '--output', join(root, 'release-index.json')], { encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', join(root, 'binary-manifest.json'), '--output', join(root, 'release-index.json')], { encoding: 'utf8' });
     assert.notEqual(result.status, 0);
     assert.match(`${result.stdout}
 ${result.stderr}`, expected);

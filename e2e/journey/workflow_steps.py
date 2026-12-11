@@ -1257,7 +1257,7 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
                          env=env, cwd=project)
         successful_id = _run_id(data)
 
-    journey.step("start workflow with input", "workflow", start_success, cases=["S-007.1"])
+    journey.step("start workflow with input", "workflow", start_success, cases=["S-007.1", "S-351.1"])
 
     success_detail: dict = {}
 
@@ -1274,7 +1274,7 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
         env["KB_STUDIO_PROJECT_A_HEALTHY_RUN_ID"] = successful_id
 
     journey.step("verify terminal status and submitted input", "workflow", inspect_success,
-                 cases=["S-007.2", "S-056.1", "PC-002.5"],
+                 cases=["S-007.2", "S-351.2", "S-056.1", "PC-002.5"],
                  requires=("step:discover installed project workflow definitions",
                            "step:start workflow with input"))
     def inspect_success_logs() -> None:
@@ -1282,7 +1282,7 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
             logs = _logs(successful_id, env=env, cwd=project)
         if "hello" not in logs:
             raise AssertionError("workflow logs did not contain the submitted value hello")
-    journey.step("verify input appears in workflow log", "workflow", inspect_success_logs, cases=["S-007.3"])
+    journey.step("verify input appears in workflow log", "workflow", inspect_success_logs, cases=["S-007.3", "S-351.3"])
 
     def start_failure() -> None:
         nonlocal failed_id

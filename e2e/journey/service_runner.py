@@ -1248,6 +1248,8 @@ SERVICE_GROUPS = {
                      "depends_on": ("host-running", "project-registered", "service-api-session")},
     "marketplace-lifecycle": {"capabilities": {"commit-plugin"},
                               "depends_on": ("host-running", "project-registered", "marketplace-available", "service-api-session")},
+    "commit-first-use": {"capabilities": {"commit-plugin"},
+                         "depends_on": ("host-running", "project-registered", "marketplace-available", "fixtures-installed", "service-api-session")},
     "marketplace-registry": {"capabilities": {"marketplace-registry"},
                              "depends_on": ("host-running", "project-registered", "service-api-session")},
     "marketplace-fixtures": {"capabilities": set(),
@@ -1288,6 +1290,12 @@ def service_selection_groups(root: Path | None = None, runner_selector: str = ""
     # The imported source closure includes unrelated runner owners. Case IDs identify
     # marketplace flows without making those cross-module step names select this group.
     groups[group_name] = group
+    commit_declaration = journey_source_group_declaration(
+        "e2e/journey/commit_first_use_steps.py", source_root, runner_selector)
+    commit_group = dict(groups["commit-first-use"])
+    commit_group["cases"] = tuple(sorted(set(commit_group.get("cases", ())) | set(commit_declaration["cases"])))
+    commit_group["steps"] = tuple(sorted(set(commit_group.get("steps", ())) | set(commit_declaration["steps"])))
+    groups["commit-first-use"] = commit_group
     adapter_declaration = journey_source_group_declaration(
         "e2e/journey/adapter_defaults_steps.py", source_root, runner_selector)
     adapter_group = dict(groups["adapters"])
@@ -1826,6 +1834,14 @@ def main() -> int:
         graph.flow("marketplace lifecycle assertions", "marketplace-lifecycle", "marketplace",
                    marketplace_lifecycle,
                    record_empty_success=False)
+
+        def commit_first_use() -> None:
+            from commit_first_use_steps import run_commit_first_use_steps
+            run_commit_first_use_steps(journey, project_root, Path.home() / ".local/bin/kb",
+                                       registry, run_command, env.copy(), fixture_entry)
+
+        graph.flow("Commit plugin first use", "commit-first-use", "commit-plugin",
+                   commit_first_use, record_empty_success=False)
 
         def registry_marketplace_lane() -> str | None:
             if not project_root:

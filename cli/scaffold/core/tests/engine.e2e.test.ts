@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadEntity } from '../src/loader/load-entity.js';
 import { build } from '../src/engine.js';
@@ -174,6 +175,45 @@ describe('engine e2e: plugin/base block', () => {
     }
     const llmSrc = result.files.find((f) => f.path === 'src/llm.ts')!;
     expect(llmSrc.contents).toContain("from '@kb-labs/sdk/adapters'");
+
+    // Compile the actual rendered adapter against the platform interfaces
+    // re-exported by @kb-labs/sdk/adapters. This catches signature and response
+    // shape drift that checking template strings would miss.
+    const adapterTypecheckDir = await mkdtemp(join(tmpdir(), 'scaffold-adapter-types-'));
+    const workspaceRoot = resolve(here, '../../../..');
+    const platformAdapters = resolve(workspaceRoot, 'core/platform/src/adapters');
+    const adapterTypesPath = relative(adapterTypecheckDir, platformAdapters).replaceAll('\\', '/');
+    const sdkAdapterModule = [
+      `export type { ILLM, LLMOptions, LLMResponse } from './${adapterTypesPath}/llm.js';`,
+      `export type { IDisposable } from './${adapterTypesPath}/disposable.js';`,
+      '',
+    ].join('\n');
+    const tsconfig = {
+      compilerOptions: {
+        target: 'ES2022',
+        module: 'NodeNext',
+        moduleResolution: 'NodeNext',
+        strict: true,
+        noEmit: true,
+        baseUrl: '.',
+        paths: { '@kb-labs/sdk/adapters': ['./sdk-adapters.ts'] },
+      },
+      files: ['llm.ts', 'sdk-adapters.ts'],
+    };
+
+    try {
+      await writeFile(join(adapterTypecheckDir, 'llm.ts'), llmSrc.contents);
+      await writeFile(join(adapterTypecheckDir, 'sdk-adapters.ts'), sdkAdapterModule);
+      await writeFile(join(adapterTypecheckDir, 'tsconfig.json'), JSON.stringify(tsconfig));
+
+      execFileSync(
+        process.execPath,
+        [join(workspaceRoot, 'node_modules/typescript/bin/tsc'), '--project', join(adapterTypecheckDir, 'tsconfig.json')],
+        { cwd: workspaceRoot, stdio: 'pipe' },
+      );
+    } finally {
+      await rm(adapterTypecheckDir, { recursive: true, force: true });
+    }
   });
 
   it('actually writes the tree to disk', async () => {

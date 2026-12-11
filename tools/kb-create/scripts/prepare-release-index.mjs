@@ -60,7 +60,12 @@ const platformAdapterOptions = value('--platform-adapter-options')
   ? JSON.parse(value('--platform-adapter-options'))
   : undefined;
 const releaseConfigPath = resolve(value('--release-config') ?? fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url)));
-const marketplaceSources = readPlatformReleaseConfig(releaseConfigPath).marketplaceSources;
+const releaseConfig = readPlatformReleaseConfig(releaseConfigPath);
+const marketplaceSources = releaseConfig.marketplaceSources;
+const serviceSelection = flow === 'platform' ? releaseConfig.serviceSelection : undefined;
+if (serviceSelection !== undefined) {
+  if (flow !== 'platform') throw new Error('release serviceSelection metadata is supported only for platform releases');
+}
 if (flow === 'platform' && (!Array.isArray(marketplaceSources) || marketplaceSources.length === 0)) {
   throw new Error('platform release config must declare marketplace.sources for every platform install');
 }
@@ -398,6 +403,7 @@ const exportValue = {
       default: { platformVersion: platform.version, services: services.map(({ packageName, ...service }) => service) },
       client: { profile: 'client', platformVersion: platform.version, services: [] },
     },
+    ...(serviceSelection !== undefined ? { serviceSelection } : {}),
     binaries,
     members: [...platformMemberArtifacts].filter(packageName => packageName !== sdk.name).map(packageName => {
       const item = byName.get(packageName);

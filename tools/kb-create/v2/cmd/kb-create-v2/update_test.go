@@ -58,7 +58,25 @@ type recordingInstaller struct {
 func TestBuiltCLIApplySecondaryRootRecordsAllocatedGateway(t *testing.T) {
 	_, fakehost := binaries(t)
 	inst := newEmptyInstallation(t)
-	inst.port = freeAllocatedGatewayPortWithOffsets(t, 100)
+	for {
+		candidate := freeAllocatedGatewayPortWithOffsets(t, 100)
+		secondaryPort := candidate + gateway.AllocatedGatewayPortStep
+		// macOS ControlCenter owns port 7000 on wildcard IPv4 and IPv6
+		// listeners. Keep both allocator slots above it so this integration
+		// test does not depend on the timing of the loopback-port probe.
+		if candidate <= 7000 {
+			continue
+		}
+		secondaryPlan := contracts.ResolvedInstallPlan{
+			Request: contracts.InstallRequest{PlatformRoot: inst.root},
+			Host:    &contracts.HostSpec{HealthURL: fmt.Sprintf("http://127.0.0.1:%d/health", secondaryPort)},
+		}
+		if err := host.CheckPorts(secondaryPlan, "apply"); err != nil {
+			continue
+		}
+		inst.port = candidate
+		break
+	}
 
 	binary := []byte("built CLI fixture binary")
 	binaryDigest := sha256.Sum256(binary)

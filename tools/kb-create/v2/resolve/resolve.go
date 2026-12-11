@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"github.com/kb-labs/clikit/diag"
 	"maps"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -172,9 +171,18 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 	if err := catalog.CheckLauncher(platform, options.LauncherVersion); err != nil {
 		return contracts.ResolvedInstallPlan{}, err
 	}
+	if platform.ServiceSelection == nil {
+		return contracts.ResolvedInstallPlan{}, incompatible("components", "selection", platform.Version, "optional component selection", "the platform release index does not declare component selection metadata")
+	}
 	graph, ok := platform.Profiles[request.ServiceProfile]
 	if !ok {
 		return contracts.ResolvedInstallPlan{}, incompatible("service profile", request.ServiceProfile, platform.Version, "service profile "+request.ServiceProfile, "is not supplied by platform "+platform.Version)
+	}
+	if request.Components != nil {
+		graph, err = selectedServiceGraph(platform, request.ServiceProfile, *request.Components)
+		if err != nil {
+			return contracts.ResolvedInstallPlan{}, incompatible("components", "selection", platform.Version, "optional component selection", err.Error())
+		}
 	}
 	graph.PlatformVersion, graph.Profile = platform.Version, request.ServiceProfile
 	artifacts := []contracts.Artifact{{ID: platform.ID, Kind: "platform", Package: platform.Package, Version: platform.Version, SHA256: platform.SHA256, Tarball: platform.Tarball, SizeBytes: platform.SizeBytes, Config: platform.Config}}
@@ -327,7 +335,7 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 		return contracts.ResolvedInstallPlan{}, err
 	}
 	bindings = uniqueBindings(bindings)
-	patches, err := configPatches(platform, artifacts, bindings, source, request, allowMissingRequiredInputs)
+	patches, err := configPatches(platform, artifacts, bindings, source, request, graph, allowMissingRequiredInputs)
 	if err != nil {
 		return contracts.ResolvedInstallPlan{}, err
 	}
@@ -443,18 +451,10 @@ func configureGatewayAddress(address string, graph *contracts.ServiceGraph, host
 	if baseGatewayPort < 1 || baseGatewayPort > 65535 {
 		return resolutionDiag(contracts.CodeConfigRequired, "the selected service profile does not declare a valid Gateway port", map[string]string{"field": "gatewayUrl"})
 	}
-	offset := port - baseGatewayPort
-	ports := make(map[string]int, len(graph.Services))
 	for index := range graph.Services {
-		if graph.Services[index].Port == 0 {
-			continue
+		if graph.Services[index].ID == "gateway" {
+			graph.Services[index].Port = port
 		}
-		resolvedPort := graph.Services[index].Port + offset
-		if resolvedPort < 1 || resolvedPort > 65535 {
-			return resolutionDiag(contracts.CodeInputRequired, "the declared Gateway port shifts a platform service outside the valid port range", map[string]string{"gatewayUrl": address, "service": graph.Services[index].ID})
-		}
-		graph.Services[index].Port = resolvedPort
-		ports[graph.Services[index].ID] = resolvedPort
 	}
 	configured := false
 	for index := range patches {
@@ -476,22 +476,6 @@ func configureGatewayAddress(address string, graph *contracts.ServiceGraph, host
 		if !ok {
 			return resolutionDiag(contracts.CodeConfigRequired, "serviceTransport does not declare service addresses", map[string]string{"field": patches[index].Path})
 		}
-		for serviceID, resolvedPort := range ports {
-			settings, ok := services[serviceID].(map[string]any)
-			if !ok {
-				continue
-			}
-			currentAddress, ok := settings["url"].(string)
-			if !ok {
-				continue
-			}
-			serviceURL, err := url.Parse(currentAddress)
-			if err != nil || serviceURL.Hostname() == "" {
-				return resolutionDiag(contracts.CodeConfigRequired, "serviceTransport contains an invalid service URL", map[string]string{"field": patches[index].Path})
-			}
-			serviceURL.Host = net.JoinHostPort(serviceURL.Hostname(), strconv.Itoa(resolvedPort))
-			settings["url"] = serviceURL.String()
-		}
 		gateway, ok := services["gateway"].(map[string]any)
 		if !ok {
 			gateway = make(map[string]any)
@@ -511,7 +495,9 @@ func configureGatewayAddress(address string, graph *contracts.ServiceGraph, host
 	if host.Env == nil {
 		host.Env = map[string]string{}
 	}
-	host.Env["KB_NET_OFFSET"] = strconv.Itoa(offset)
+	// The configured Gateway URL is the full bind address. Host and project
+	// runtime modules publish their own ephemeral loopback addresses.
+	host.Env["KB_NET_OFFSET"] = "0"
 	host.HealthURL = address + "/health"
 	return nil
 }
@@ -779,7 +765,7 @@ func uniqueBindings(values []contracts.ProviderBinding) []contracts.ProviderBind
 	sort.Slice(result, func(i, j int) bool { return result[i].Capability < result[j].Capability })
 	return result
 }
-func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifact, bindings []contracts.ProviderBinding, source catalog.Catalog, request contracts.InstallRequest, allowMissingRequiredInputs bool) ([]contracts.ConfigPatch, error) {
+func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifact, bindings []contracts.ProviderBinding, source catalog.Catalog, request contracts.InstallRequest, selectedGraph contracts.ServiceGraph, allowMissingRequiredInputs bool) ([]contracts.ConfigPatch, error) {
 	result := []contracts.ConfigPatch{{Path: "/platform/version", Value: platform.Version, Owner: "platform"}}
 	for _, v := range bindings {
 		result = append(result, contracts.ConfigPatch{Path: "/platform/adapters/" + v.Capability, Value: v.Package + "@" + v.Version, Owner: "adapter:" + v.AdapterID})
@@ -804,6 +790,11 @@ func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifa
 				requirements = append(requirements, adapter.Config...)
 			}
 		}
+	}
+	var err error
+	requirements, err = scopeConfigRequirements(request, requirements, platform.Profiles[request.ServiceProfile], selectedGraph)
+	if err != nil {
+		return nil, err
 	}
 	known := map[string]bool{}
 	secrets := map[string]bool{}
@@ -874,6 +865,15 @@ func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifa
 	}
 	if err := validateSecretInputIDs(request.SecretInputs, func(id string) bool { return known[id] && secrets[id] }); err != nil {
 		return nil, err
+	}
+	componentSelectionPatch, err := componentSelectionConfigPatch(request)
+	if err != nil {
+		return nil, fmt.Errorf("encode component selection config: %w", err)
+	}
+	if componentSelectionPatch != nil {
+		// Keep the request as the source of truth if a manifest default or
+		// request value targets the same reserved config path.
+		result = append(result, *componentSelectionPatch)
 	}
 	return result, nil
 }
