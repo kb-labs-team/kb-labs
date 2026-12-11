@@ -412,7 +412,9 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
                     payload = _cli_success(result)
                 except ValueError as error:
                     return f"config show returned an invalid UX result from {project.name} subdirectory: {error}"
-                rows = payload.get("rows", []) if isinstance(payload, dict) else []
+                # `kb config show --json` exposes its flattened config rows as
+                # `fields` in the public success payload.
+                rows = payload.get("fields", []) if isinstance(payload, dict) else []
                 scopes = next((row for row in rows if isinstance(row, dict)
                                and row.get("field") == "plugins.commit.scope.scopes"), None)
                 if (not isinstance(scopes, dict) or scopes.get("source") not in ("project", "both")

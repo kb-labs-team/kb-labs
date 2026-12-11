@@ -144,8 +144,8 @@ class ProjectIdentityStepsTest(unittest.TestCase):
                         }}), "")
                     return subprocess.CompletedProcess(command, 0, json.dumps({
                         "ok": True, "data": {"project": {"id": registrations[root]},
-                            "rows": [{"field": "plugins.commit.scope.scopes", "source": "project",
-                                      "value": project_configs[root]}]},
+                            "fields": [{"field": "plugins.commit.scope.scopes", "source": "project",
+                                        "value": project_configs[root]}]},
                     }), "")
                 if args[:3] == ["mcp", "config", "codex"]:
                     return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {
