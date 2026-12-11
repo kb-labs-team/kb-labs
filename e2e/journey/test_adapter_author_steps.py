@@ -3,13 +3,20 @@ import re
 import unittest
 from pathlib import Path
 
-from adapter_author_steps import (PACKAGE, SUBJECT, _adapter_source,
+from adapter_author_steps import (PACKAGE, SUBJECT, _adapter_source, _find_plan,
                                   _manifest_declares_llm, _resolved_generated_llm)
 from runner import outer_selection_groups
 from service_runner import service_selection_groups
 
 
 class AdapterAuthorJourneyTests(unittest.TestCase):
+    def test_s346_preview_accepts_only_the_top_level_commit_run_plan(self):
+        plan = {"metadata": {"llmUsed": True}, "commits": []}
+
+        self.assertIs(_find_plan({"plan": plan, "applied": False}), plan)
+        self.assertIsNone(_find_plan({"diagnostics": {"plan": plan}, "applied": False}))
+        self.assertIsNone(_find_plan({"diagnostics": [{"plan": plan}], "applied": False}))
+
     def test_scaffold_manifest_check_requires_the_actual_illm_property(self):
         self.assertTrue(_manifest_declares_llm("export const manifest = {\n  implements: 'ILLM',\n};\n"))
         self.assertFalse(_manifest_declares_llm("// implements: 'ILLM'\nexport const manifest = {};\n"))

@@ -9,6 +9,7 @@ from typing import Callable
 
 from installed_fixture import active_platform_root, layout_value
 from kb_invocation import kb_command
+from commit_first_use_steps import _find_plan
 from service_steps import Journey
 from invocations import (CompletedProcess, decode_ux_success_result, invocation_context,
                          read_ux_cli_result, run_with_runner)
@@ -49,23 +50,6 @@ def _payload(result: CompletedProcess[str], command: list[str]) -> dict:
     if not isinstance(value, dict):
         raise RuntimeError(f"{' '.join(command)} returned no JSON object")
     return value
-
-
-def _find_plan(value: object) -> dict | None:
-    if isinstance(value, dict):
-        plan = value.get("plan")
-        if isinstance(plan, dict):
-            return plan
-        for nested in value.values():
-            found = _find_plan(nested)
-            if found is not None:
-                return found
-    elif isinstance(value, list):
-        for nested in value:
-            found = _find_plan(nested)
-            if found is not None:
-                return found
-    return None
 
 
 def _manifest_declares_llm(manifest: str) -> bool:
