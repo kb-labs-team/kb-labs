@@ -108,15 +108,16 @@ describe('StateDaemon durability', () => {
   });
 
   // case: S-341.3
-  for (const [description, legacyName] of [
-    ['legacy PID lock marker', 'journal.jsonl.lock'],
-    ['stale reclaim gate', 'journal.jsonl.lock.reclaim'],
-  ] as const) {
-    it(`refuses a ${description} without changing it`, async ({ skip }) => {
-      if (process.platform !== 'linux') {skip();}
-      await expectLegacyMarkerToRemainUnchanged(legacyName);
-    });
-  }
+  it('refuses a legacy PID lock marker without changing it', async ({ skip }) => {
+    if (process.platform !== 'linux') {skip();}
+    await expectLegacyMarkerToRemainUnchanged('journal.jsonl.lock');
+  });
+
+  // case: S-341.3
+  it('refuses a stale reclaim gate without changing it', async ({ skip }) => {
+    if (process.platform !== 'linux') {skip();}
+    await expectLegacyMarkerToRemainUnchanged('journal.jsonl.lock.reclaim');
+  });
 });
 
 async function expectLegacyMarkerToRemainUnchanged(legacyName: string): Promise<void> {
