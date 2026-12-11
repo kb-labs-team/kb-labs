@@ -45,6 +45,64 @@ describe('Gateway global auth gate', () => {
     lastUpstreamIdentityKind = undefined;
   });
 
+  // case: S-338.9
+  it('proxies only anonymous Registry catalog reads and keeps writes behind Gateway auth', async () => {
+    const seen: Array<{ method: string; url: string; authorization?: string; identity: string }> = [];
+    upstream = createHttpServer((request, response) => {
+      seen.push({
+        method: request.method ?? '',
+        url: request.url ?? '',
+        authorization: request.headers.authorization as string | undefined,
+        identity: readForwardedIdentity(request.headers, 'gateway-internal-secret').kind,
+      });
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ packages: [{ handle: 'acme', name: 'adapter', visibility: 'public' }] }));
+    });
+    await new Promise<void>((resolve) => { upstream!.listen(0, '127.0.0.1', resolve); });
+    const upstreamPort = (upstream.address() as { port: number }).port;
+    previousInternalSecret = process.env.GATEWAY_INTERNAL_SECRET;
+    process.env.GATEWAY_INTERNAL_SECRET = 'gateway-internal-secret';
+
+    const logger = {
+      info: () => undefined, warn: () => undefined, error: () => undefined, debug: () => undefined,
+      fatal: () => undefined, trace: () => undefined, child: () => logger,
+    } as unknown as ILogger;
+    const serviceTransport = {
+      connectionInfo: () => ({ baseUrl: `http://127.0.0.1:${upstreamPort}` }),
+      call: async () => ({ ok: true, statusCode: 200, payload: null }),
+      stream: async () => { throw new Error('unused'); },
+    } as unknown as IServiceTransport;
+    app = await createServer(
+      GatewayConfigSchema.parse({
+        port: 0,
+        upstreams: { registry: { serviceId: 'marketplace-registry', prefix: '/api/v1/registry', rewritePrefix: '/api/v1' } },
+        staticTokens: {},
+        auth: AuthConfigSchema.parse({ enabled: true }),
+      }),
+      cache(),
+      logger,
+      { secret: 'test-secret-at-least-32-chars-long!' },
+      undefined,
+      serviceTransport,
+    );
+
+    const catalog = await app.inject({ method: 'GET', url: '/api/v1/registry/packages?q=adapter' });
+    expect(catalog.statusCode).toBe(200);
+    expect(catalog.json()).toMatchObject({ packages: [{ visibility: 'public' }] });
+    const detail = await app.inject({ method: 'GET', url: '/api/v1/registry/packages/acme/adapter' });
+    expect(detail.statusCode).toBe(200);
+    expect(seen).toEqual([
+      { method: 'GET', url: '/api/v1/packages?q=adapter', identity: 'service' },
+      { method: 'GET', url: '/api/v1/packages/acme/adapter', identity: 'service' },
+    ]);
+    expect(seen.every((request) => request.authorization === undefined)).toBe(true);
+
+    const publish = await app.inject({ method: 'POST', url: '/api/v1/registry/packages/acme/adapter/publish' });
+    expect(publish.statusCode).toBe(401);
+    expect(publish.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_REQUIRED' } });
+    expect(seen).toHaveLength(2);
+  });
+
   // case: S-142.2, S-142.3
   it('returns the registered host descriptors and preserves canonical failures', async () => {
     const values = new Map<string, unknown>();

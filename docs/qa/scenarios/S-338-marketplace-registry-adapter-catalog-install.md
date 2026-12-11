@@ -34,6 +34,7 @@ adapter binding.
 | S-338.6 | Use a platform whose Marketplace source list contains npm only, request catalog status, then attempt an adapter install | Catalog status reports `trustedInstallAvailable: false`; adapter installation fails with a catalogued configuration error before any Registry or package-manager request. The fresh-install source order remains unchanged. |
 | S-338.7 | Install a Registry adapter whose package.json name differs from its canonical `meta.identity`, with an adapter manifest whose ID matches that canonical identity | The install succeeds using the Registry canonical identity; the platform lock key and result ID match the adapter manifest ID, while the installed artifact retains its package name. |
 | S-338.8 | Attempt an adapter install with a Registry artifact whose adapter manifest ID differs from `meta.identity` | Installation returns a catalogued invalid-package error and leaves any previously installed package and platform lock unchanged. |
+| S-338.9 | Through the secured Gateway, request `GET /api/v1/registry/packages?q=adapter` and `GET /api/v1/registry/packages/<handle>/<name>` without a Gateway session or Registry install credential, then attempt `POST /api/v1/registry/packages/<handle>/<name>/publish` without authorization | The public catalog list and package detail return only public package metadata. The write request returns HTTP 401 with `KB_AUTH_REQUIRED` and is not forwarded to the Registry. |
 
 ## Source
 
