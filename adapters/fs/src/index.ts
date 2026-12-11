@@ -19,6 +19,7 @@
 
 import fs from "fs-extra";
 import { randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
 import fg from "fast-glob";
@@ -89,7 +90,7 @@ export class FilesystemStorageAdapter implements IStorage {
 
     await fs.ensureDir(directory);
 
-    let existingStats: Awaited<ReturnType<typeof fs.lstat>> | undefined;
+    let existingStats: Stats | undefined;
     try {
       existingStats = await fs.lstat(absolutePath);
     } catch (error) {
