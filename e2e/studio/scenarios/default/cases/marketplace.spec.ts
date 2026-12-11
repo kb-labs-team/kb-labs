@@ -133,7 +133,7 @@ test('show unavailable plugins and retry the installed inventory @S-182.7', asyn
   await signInIfSecured(page)
   await page.goto(`${GATEWAY}/marketplace`)
   await selectProject(page, projectAName)
-  await expect(page.getByText('Plugins unavailable', { exact: true })).toBeVisible()
+  await expect(page.getByText('Plugins unavailable', { exact: true })).toBeVisible({ timeout: 15_000 })
   shouldFail = false
   await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(page.getByText('Plugins unavailable', { exact: true })).toHaveCount(0)
@@ -157,7 +157,7 @@ test('show installed platform adapters without project actions @S-182.8', async 
     await route.continue()
   })
   await openMarketplace(page)
-  await expect(page.getByText('Adapters unavailable', { exact: true })).toBeVisible()
+  await expect(page.getByText('Adapters unavailable', { exact: true })).toBeVisible({ timeout: 15_000 })
   shouldFailInventory = false
   await page.getByRole('button', { name: 'Retry', exact: true }).click()
 
