@@ -317,14 +317,14 @@ class CaseJourneySelectionTests(unittest.TestCase):
                 "prerequisiteSteps": [], "prerequisiteFlows": [],
                 "stepSources": ["e2e/journey/service_runner.py"], "capabilities": ["gateway"],
                 "composeProfiles": [],
-                "selectedOwningSteps": {"platform readiness (gateway + project workflow)": ["S-042.1"]},
+                "selectedOwningSteps": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
                 "selectedOwningStepsByRunner": {
                     "service-local:explore": {
-                        "platform readiness (gateway + project workflow)": ["S-042.1"]},
+                        "platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
                     "service-secured:explore": {
-                        "platform readiness (gateway + project workflow)": ["S-042.1"]},
+                        "platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
                 },
-                "selectedClaimOwners": {"platform readiness (gateway + project workflow)": ["S-042.1"]},
+                "selectedClaimOwners": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
             })
 
     # case: S-262.8
@@ -773,12 +773,12 @@ class CaseJourneySelectionTests(unittest.TestCase):
             "prerequisiteSteps": [], "prerequisiteFlows": [],
             "stepSources": ["e2e/journey/service_runner.py"], "capabilities": ["gateway"],
             "composeProfiles": [],
-            "selectedOwningSteps": {"platform readiness (gateway + project workflow)": ["S-042.1"]},
+            "selectedOwningSteps": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
             "selectedOwningStepsByRunner": {
-                "service-local:explore": {"platform readiness (gateway + project workflow)": ["S-042.1"]},
-                "service-secured:explore": {"platform readiness (gateway + project workflow)": ["S-042.1"]},
+                "service-local:explore": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
+                "service-secured:explore": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
             },
-            "selectedClaimOwners": {"platform readiness (gateway + project workflow)": ["S-042.1"]},
+            "selectedClaimOwners": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
         })
 
     def test_rejects_unknown_case_or_step_id_by_name(self):
