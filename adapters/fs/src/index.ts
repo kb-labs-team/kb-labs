@@ -18,6 +18,9 @@
  */
 
 import fs from "fs-extra";
+import { randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
+import { open } from "node:fs/promises";
 import path from "node:path";
 import fg from "fast-glob";
 import {
@@ -82,11 +85,61 @@ export class FilesystemStorageAdapter implements IStorage {
 
   async write(filepath: string, data: Buffer): Promise<void> {
     const absolutePath = this.resolvePath(filepath);
+    const directory = path.dirname(absolutePath);
+    const temporaryPath = path.join(directory, `.kb-${randomUUID()}.tmp`);
 
-    // Ensure directory exists
-    await fs.ensureDir(path.dirname(absolutePath));
+    await fs.ensureDir(directory);
 
-    await fs.writeFile(absolutePath, data);
+    let existingStats: Stats | undefined;
+    try {
+      existingStats = await fs.lstat(absolutePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") { throw error; }
+    }
+
+    // Preserve the existing follow-through behavior for links and special files.
+    // Regular files can be replaced atomically with a same-directory rename.
+    if (existingStats && !existingStats.isFile()) {
+      await fs.writeFile(absolutePath, data);
+      return;
+    }
+
+    // fs.writeFile keeps an existing file's permission bits. Match that behavior
+    // while publishing a new inode; for a new file, open() applies the process umask.
+    const mode = existingStats ? existingStats.mode & 0o777 : 0o666;
+    let fileHandle: Awaited<ReturnType<typeof open>> | undefined;
+    let ownsTemporary = false;
+    try {
+      fileHandle = await open(temporaryPath, "wx", mode);
+      ownsTemporary = true;
+      if (existingStats) { await fileHandle.chmod(mode); }
+      await fileHandle.writeFile(data);
+      await fileHandle.sync();
+      await fileHandle.close();
+      fileHandle = undefined;
+
+      await fs.rename(temporaryPath, absolutePath);
+      ownsTemporary = false;
+
+      // Sync the rename and any newly-created nested directory entries.
+      let currentDirectory = directory;
+      while (true) {
+        const directoryHandle = await open(currentDirectory, "r");
+        try {
+          await directoryHandle.sync();
+        } finally {
+          await directoryHandle.close();
+        }
+        if (currentDirectory === this.baseDir) { break; }
+        currentDirectory = path.dirname(currentDirectory);
+      }
+    } finally {
+      try {
+        await fileHandle?.close();
+      } finally {
+        if (ownsTemporary) { await fs.remove(temporaryPath); }
+      }
+    }
   }
 
   async delete(filepath: string): Promise<void> {
