@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import semver from 'semver';
 import { applyVersionStrategy, applyCanarySuffix } from '../../src/core/versioning-strategies';
 import type { PackageVersion } from '../../src/core/types';
 
@@ -20,6 +21,13 @@ describe('applyCanarySuffix', () => {
     const packages = [pkg({ nextVersion: '1.1.0' })];
     const result = applyCanarySuffix(packages, 'abc1234');
     expect(result[0]!.nextVersion).toBe('1.1.0-canary.abc1234');
+  });
+
+  it('keeps an all-numeric leading-zero short SHA valid as a canary version', () => {
+    const result = applyCanarySuffix([pkg({ nextVersion: '1.1.0' })], '0123456');
+    const version = result[0]!.nextVersion;
+    expect(version).toBe('1.1.0-canary.sha0123456');
+    expect(semver.valid(version)).toBe(version);
   });
 
   it('applies the suffix independently for patch/minor/major base versions', () => {
