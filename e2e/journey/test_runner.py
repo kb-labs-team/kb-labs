@@ -1121,7 +1121,7 @@ thread.join()
                 "PC-001.2,PC-002.3,PC-002.8": {
                     "candidate provenance": ["PC-001.2", "PC-002.3", "PC-002.8"],
                     "clean install leaves a running host and reports its resolved plan": ["PC-001.2"],
-                    "platform readiness (gateway + project workflow)": ["PC-002.3"],
+                    "platform readiness (gateway + baseline project and selected services)": ["PC-002.3"],
                     "registered project runtime identity": ["PC-002.8"],
                 },
                 "S-140.5": {"project MCP cross-project isolation": ["S-140.5"]},
@@ -1268,13 +1268,13 @@ thread.join()
                 output_path = Path(argv[argv.index("--output") + 1])
                 if failed_project_probe:
                     service_steps = [
-                        {"name": "platform readiness (gateway + project workflow)", "status": "BLOCKED",
+                        {"name": "platform readiness (gateway + baseline project and selected services)", "status": "BLOCKED",
                          "message": "blocked by state project-registered: kb project show exited 7: secondary shim missing",
                          "cases": ["PC-002.3"]},
                         {"name": "independent auth check", "status": "PASS", "cases": ["PC-002.8"]},
                     ]
                 else:
-                    service_steps = ([{"name": "platform readiness (gateway + project workflow)", "status": "PASS",
+                    service_steps = ([{"name": "platform readiness (gateway + baseline project and selected services)", "status": "PASS",
                                        "cases": ["PC-002.3"]},
                                       {"name": "registered project runtime identity", "status": "PASS",
                                        "cases": ["PC-002.8"]}]
@@ -1841,7 +1841,7 @@ thread.join()
             code, output, service, _outer, _observed = self._run_selected_main(
                 Path(temporary), "local", selection="PC-002.3,PC-002.8",
                 selected_owners={
-                    "platform readiness (gateway + project workflow)": ["PC-002.3"],
+                    "platform readiness (gateway + baseline project and selected services)": ["PC-002.3"],
                     "registered project runtime identity": ["PC-002.8"],
                 },
                 failed_project_probe=True,
@@ -1851,7 +1851,7 @@ thread.join()
             self.assertTrue((Path(temporary) / "reports" / "journey-summary.md").is_file())
             self.assertIs(service["states"]["project-registered"]["passed"], False)
             dependent = next(step for step in service["steps"]
-                             if step["name"] == "platform readiness (gateway + project workflow)")
+                             if step["name"] == "platform readiness (gateway + baseline project and selected services)")
             independent = next(step for step in service["steps"]
                                if step["name"] == "independent auth check")
             self.assertEqual(dependent["status"], "BLOCKED")

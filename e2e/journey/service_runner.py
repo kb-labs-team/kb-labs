@@ -93,6 +93,65 @@ ADMIN_PASSWORD = journey_value("KB_JOURNEY_ADMIN_PASSWORD", "")
 HTTP = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
+def platform_components_for_journey() -> list[str]:
+    """Read v1 selection from the installed receipt and verify its config patch.
+
+    An omitted request component list is the empty selection. The selection in
+    the recorded install request must agree with the recorded
+    ``/platform/components`` patch; runtime HTTP probes then verify the required
+    baseline endpoints and Workflow when selected.
+    """
+    platform_root_value = journey_value("KB_JOURNEY_PLATFORM_ROOT", "")
+    if not platform_root_value:
+        raise RuntimeError("installed platform root is unavailable for component readiness")
+    active_root = active_platform_root(Path(platform_root_value))
+    receipt_path = active_root / ".kb" / "v2" / "receipt.json"
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"installed receipt cannot be read for component readiness: {error}") from error
+    if not isinstance(receipt, dict) or not isinstance(receipt.get("plan"), dict):
+        raise RuntimeError("installed receipt has no install plan for component readiness")
+    request = receipt["plan"].get("request", {})
+    if not isinstance(request, dict):
+        raise RuntimeError("installed receipt has an invalid install request for component readiness")
+    requested = request.get("components", [])
+    if not isinstance(requested, list) or any(not isinstance(item, str) for item in requested):
+        raise RuntimeError("installed receipt components must be an array of component IDs")
+    if len(set(requested)) != len(requested):
+        raise RuntimeError("installed receipt components must not contain duplicates")
+    allowed = {"workflow", "mcp", "studio"}
+    unknown = sorted(set(requested) - allowed)
+    if unknown:
+        raise RuntimeError("installed receipt has unknown components: " + ", ".join(unknown))
+    selected = list(dict.fromkeys(requested))
+
+    patches = receipt["plan"].get("configPatches")
+    if not isinstance(patches, list):
+        raise RuntimeError("installed receipt has no config patch plan for component readiness")
+    components_patches = [patch for patch in patches if isinstance(patch, dict)
+                          and patch.get("path") == "/platform/components"]
+    if len(components_patches) != 1:
+        raise RuntimeError("installed plan must contain exactly one /platform/components config patch")
+    components_patch = components_patches[0]
+    if not isinstance(components_patch.get("json"), str):
+        raise RuntimeError("installed plan has an invalid /platform/components config patch")
+    try:
+        projected = json.loads(components_patch["json"])
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"installed plan has invalid /platform/components patch: {error}") from error
+    if not isinstance(projected, list) or any(not isinstance(item, str) for item in projected):
+        raise RuntimeError("installed plan /platform/components patch must be an array of component IDs")
+    if len(set(projected)) != len(projected):
+        raise RuntimeError("installed plan components must not contain duplicates")
+    unknown = sorted(set(projected) - allowed)
+    if unknown:
+        raise RuntimeError("installed plan has unknown components: " + ", ".join(unknown))
+    if set(projected) != set(selected):
+        raise RuntimeError("installed receipt selection does not match /platform/components plan")
+    return selected
+
+
 def repository_git_status(project: Path) -> str | None:
     result = run_command(
         ["git", "status", "--porcelain", "--untracked-files=all"], cwd=project,
@@ -659,12 +718,18 @@ def _checks(mode: str, graph: FlowGraph | None = None):
 
     def platform_readiness() -> str | None:
         gateway_error = expect_json("/ready", "gateway readiness")
-        workflow_error = expect_project_service_health(
-            project_service_path(project_id(), "workflow", "health"), "workflow", token=auth_token())
-        errors = [error for error in (gateway_error, workflow_error) if error]
+        rest_error = expect_project_service_health(
+            project_service_path(project_id(), "rest", "health"), "rest", token=auth_token())
+        errors = [error for error in (gateway_error, rest_error) if error]
+        components = platform_components_for_journey()
+        if "workflow" in components:
+            workflow_error = expect_project_service_health(
+                project_service_path(project_id(), "workflow", "health"), "workflow", token=auth_token())
+            if workflow_error:
+                errors.append(workflow_error)
         return "; ".join(errors) if errors else None
 
-    yield service_check("platform readiness (gateway + project workflow)", "gateway", platform_readiness,
+    yield service_check("platform readiness (gateway + baseline project and selected services)", "gateway", platform_readiness,
                         cases=["PC-002.3"])
 
     project = lambda: expect(f"/api/v1/projects/{project_id()}", {200}, "project registry lookup", token=auth_token())
@@ -696,16 +761,6 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             return "registered project runtime REST health returned no JSON object"
         if body.get("status") not in {"ok", "healthy", "degraded"}:
             return "registered project runtime REST health payload has no recognized status"
-        workflow_error = expect_project_service_health(
-            project_service_path(pid_value, "workflow", "health"),
-            "workflow",
-            token=auth_token(),
-        )
-        if workflow_error:
-            return workflow_error
-        mcp_error = mcp_initialize(pid_value, auth_token())
-        if mcp_error:
-            return mcp_error
         try:
             health_status, health_body, _ = request_ux_success("/health", token=auth_token())
         except ValueError as error:
@@ -732,7 +787,7 @@ def _checks(mode: str, graph: FlowGraph | None = None):
 
 
     yield service_check("registered project runtime identity", "projects", project_runtime_identity,
-                        cases=["PC-002.8", "S-124.11", "S-124.13", "S-226.3"])
+                        cases=["PC-002.8", "S-124.11", "S-124.13"])
 
     def project_runtime_active_work_restart() -> str | None:
         project_info = project_data()
