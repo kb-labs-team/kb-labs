@@ -165,7 +165,7 @@ test('install a Registry plugin using its canonical identity @S-342.3', async ({
   await page.getByRole('button', { name: 'Install plugin', exact: true }).click()
   await expect.poll(() => installRequest).toBeDefined()
   expect(installRequest).toMatchObject({ projectId: expect.any(String), spec: '@kb-labs/commit@1.2.3' })
-  await expect(page.getByRole('alert')).toContainText('Installed @kb-labs/commit')
+  await expect(page.getByRole('status')).toContainText('Installed @kb-labs/commit')
 })
 
 test('install a Registry adapter using its canonical identity @S-342.4', async ({ page }) => {
@@ -181,7 +181,7 @@ test('install a Registry adapter using its canonical identity @S-342.4', async (
   await page.getByLabel('Search Marketplace Registry').fill('@kb-labs/adapters-vibeproxy')
   await page.getByRole('button', { name: 'View package', exact: true }).first().click()
   await page.getByRole('button', { name: 'Install adapter', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('@kb-labs/adapters-vibeproxy')
+  await expect(page.getByRole('status')).toContainText('@kb-labs/adapters-vibeproxy')
   expect(installRequest).toMatchObject({ spec: '@kb-labs/adapters-vibeproxy@2.3.4' })
 })
 

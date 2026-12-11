@@ -126,6 +126,7 @@ function MarketplacePackageDetail({ handle, name }: { handle: string; name: stri
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [installing, setInstalling] = useState(false);
+  const [installStatus, setInstallStatus] = useState<string | null>(null);
   const [trustedInstallAvailable, setTrustedInstallAvailable] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -157,10 +158,11 @@ function MarketplacePackageDetail({ handle, name }: { handle: string; name: stri
     const spec = `${pkg.meta.identity}@${pkg.meta.version}`;
     try {
       setInstalling(true);
+      setInstallStatus(null);
       if (pkg.primaryKind === 'adapter') await marketplaceRegistry.installAdapter(spec);
       else if (pkg.primaryKind === 'plugin' && projectId) await installPlugin.mutateAsync(spec);
       else throw new Error('Select a project before installing a plugin.');
-      UIMessage.success(`Installed ${pkg.meta.identity}`);
+      setInstallStatus(`Installed ${pkg.meta.identity}`);
     } catch (err) {
       UIMessage.error(err instanceof Error ? err.message : 'Package installation failed.');
     } finally { setInstalling(false); }
@@ -184,6 +186,7 @@ function MarketplacePackageDetail({ handle, name }: { handle: string; name: stri
         <UIButton variant="primary" loading={installing || installPlugin.isPending} disabled={trustedInstallAvailable !== true || (pkg.primaryKind === 'plugin' && !projectId)} onClick={onInstall}>
           Install {pkg.primaryKind}
         </UIButton>
+        {installStatus && <p role="status">{installStatus}</p>}
       </UICard>
     </UIPage>
   );
