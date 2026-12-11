@@ -8,7 +8,7 @@ For regular files, `IStorage.write` writes and fsyncs a temporary file in the
 destination directory before atomically renaming it over the target, then
 fsyncs the containing directory chain within the configured storage root. A
 write that fails before rename leaves the previous complete value intact.
-Case: S-342.
+Case: S-344.
 
 ### Standalone Linux StateDaemon uses a persistent single-writer journal
 

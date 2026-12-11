@@ -64,7 +64,7 @@ describe("FilesystemStorageAdapter", () => {
       expect(result?.toString()).toBe("Hello, World!");
     });
 
-    // case: S-342.1
+    // case: S-344.1
     it("keeps the previous complete file when atomic replacement fails", async () => {
       const previous = Buffer.from('{"version":1}');
       await storage.write("registry/meta.json", previous);
@@ -81,7 +81,7 @@ describe("FilesystemStorageAdapter", () => {
       expect(await readdir(join(tmpDir, "registry"))).toEqual(["meta.json"]);
     });
 
-    // case: S-342.2
+    // case: S-344.2
     it("publishes a complete replacement with a same-directory rename", async () => {
       await storage.write("registry/meta.json", Buffer.from('{"version":1}'));
       await fs.chmod(join(tmpDir, "registry/meta.json"), 0o640);
@@ -106,7 +106,7 @@ describe("FilesystemStorageAdapter", () => {
       expect(await readdir(join(tmpDir, "registry"))).toEqual(["meta.json"]);
     });
 
-    // case: S-342.3
+    // case: S-344.3
     it("writes valid long filenames using a bounded temporary name", async () => {
       const filepath = `${"f".repeat(240)}.json`;
       const content = Buffer.from("complete");
