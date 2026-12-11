@@ -38,6 +38,7 @@ from invocations import (
     decode_ux_error_result,
     decode_ux_success_result,
     export_project_identity_to_child_environment,
+    invocation_context,
     open_http,
     print_report_text,
     read_ux_cli_result,
@@ -527,6 +528,57 @@ def request_mcp(path: str, *, step: str, method="POST", payload=None, token="",
 def request_raw(path: str, *, accept="application/json") -> tuple[int, bytes, dict[str, str]]:
     status, body, headers = request(path, accept=accept, response_kind="raw")
     return status, body, headers
+
+
+S0225_PRIVATE_UPSTREAM_MARKER = "s022-upstream-marker.invalid"
+S0225_UNTRUSTED_ORIGIN = f"https://{S0225_PRIVATE_UPSTREAM_MARKER}"
+S0225_PRIVATE_QUERY_MARKER = "S0225_PRIVATE_QUERY_MARKER"
+
+
+def _s0225_gateway_error_problem(status: int, raw: bytes) -> str | None:
+    if status != 500:
+        return f"Gateway returned HTTP {status}, expected upstream HTTP 500"
+    try:
+        envelope = read_ux_http_result(raw, status)
+        error = decode_ux_error_result(envelope)
+    except ValueError as failure:
+        return f"Gateway HTTP 500 response was not a catalogued UX error: {failure}"
+    details = error.get("details") if isinstance(error, dict) else None
+    if not isinstance(error, dict) or error.get("code") != "KB_RUNTIME_COMMAND_FAILED":
+        return "Gateway did not return KB_RUNTIME_COMMAND_FAILED for the workflow upstream failure"
+    if not isinstance(details, dict):
+        return "Gateway error omitted its details object"
+    if details.get("route") != "POST /workflow/api/v1/workflows/greet/runs":
+        return "Gateway error did not identify POST /workflow/api/v1/workflows/greet/runs"
+    if details.get("upstreamStatus") != "500":
+        return "Gateway error did not include upstream status 500"
+    if not isinstance(error.get("message"), str) or not error["message"].strip():
+        return "Gateway catalog error omitted its message"
+    if not isinstance(error.get("hint"), str) or not error["hint"].strip():
+        return "Gateway catalog error omitted its recovery hint"
+    serialized = raw.decode("utf-8", errors="replace")
+    if S0225_PRIVATE_QUERY_MARKER in serialized:
+        return "Gateway error exposed the request query value"
+    if S0225_PRIVATE_UPSTREAM_MARKER in serialized:
+        return "Gateway error exposed the upstream response body"
+    return None
+
+
+def verify_s0225_gateway_error(project_id: str, token: str | None, *, opener=HTTP.open) -> str | None:
+    """POST through the active installed Gateway and require its sanitized workflow 500."""
+    route = project_service_path(project_id, "workflow", "workflows/greet/runs")
+    url = f"{BASE_URL}{route}?journeyMarker={S0225_PRIVATE_QUERY_MARKER}"
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Origin": S0225_UNTRUSTED_ORIGIN,
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, data=b"{}", headers=headers, method="POST")
+    with invocation_context(step_id="S-022.5"):
+        status, raw, _ = open_http(opener, request, timeout=15, env=os.environ)
+    return _s0225_gateway_error_problem(status, raw)
 
 
 def expect_html(path: str, capability: str) -> str | None:
@@ -1328,6 +1380,9 @@ SERVICE_GROUPS = {
     "analytics": {"capabilities": {"analytics"}, "cases": ("S-347.1", "S-347.2"),
                   "depends_on": ("host-running", "project-registered", "fixtures-installed", "service-api-session")},
     "gateway-extra": {"capabilities": {"gateway-extra"}, "depends_on": ("host-running", "session", "service-api-session")},
+    "gateway-origin-contract": {"capabilities": {"gateway-origin-contract"},
+                                "cases": ("S-022.5",),
+                                "depends_on": ("host-running", "project-registered", "service-api-session")},
     "vibeproxy-install": {"capabilities": set(), "depends_on": ("host-running",)},
     "agent-session": {"capabilities": {"agent-session"},
                        "depends_on": ("host-running", "project-registered", "agent-plugin-installed", "service-api-session"),
@@ -1975,6 +2030,17 @@ def main() -> int:
         export_project_state_to_child_environment(graph)
         declared_steps = list(checks(args.mode, graph))
         run_service_steps(journey, declared_steps, args.mode, graph=graph)
+
+        def verify_gateway_workflow_error_case() -> str | None:
+            if not project_id:
+                return "project-registered state did not provide a project ID"
+            return verify_s0225_gateway_error(project_id, service_api_token(graph))
+
+        graph.flow("Gateway sanitizes unstructured project workflow failure",
+                   "gateway-origin-contract", "gateway-origin-contract",
+                   verify_gateway_workflow_error_case, cases=["S-022.5"],
+                   runners=("service-local:explore", "service-secured:explore"))
+
         def install_project_agent_plugin() -> str | None:
             if not project_root:
                 return "project-registered state did not provide a project root"

@@ -29,6 +29,9 @@ from service_runner import (SERVICE_GROUPS, STATE_PRODUCERS, checks, service_sel
                             prepare_mcp_projects, prepare_registry_install_project,
                             cleanup_registry_install_project,
                             request as request_result,
+                            S0225_PRIVATE_QUERY_MARKER, S0225_PRIVATE_UPSTREAM_MARKER,
+                            S0225_UNTRUSTED_ORIGIN, _s0225_gateway_error_problem,
+                            verify_s0225_gateway_error,
                             project_plugin_settings_isolation, repository_git_status,
                             _prepare_mcp_projects, _write_mcp_commit_plan,
                             journey_result_exit_code, main as service_main, mcp_probe,
@@ -135,6 +138,103 @@ class UninstallShimResultTest(unittest.TestCase):
 
 
 class ServiceJourneyTests(unittest.TestCase):
+    def test_s0225_requires_the_catalogued_sanitized_gateway_failure(self):
+        def body(*, code="KB_RUNTIME_COMMAND_FAILED", route="POST /workflow/api/v1/workflows/greet/runs",
+                 upstream_status="500", hint="Inspect the workflow service and retry."):
+            return json.dumps({"ok": False, "error": {
+                "code": code, "message": "Workflow command failed", "hint": hint,
+                "details": {"route": route, "upstreamStatus": upstream_status},
+            }}).encode()
+
+        self.assertIsNone(_s0225_gateway_error_problem(500, body()))
+        invalid_responses = (
+            (502, body()),
+            (500, body(code="KB_RUNTIME_UNEXPECTED")),
+            (500, body(route="POST /api/v1/workflows/greet/runs")),
+            (500, body(route="POST /api/v1/other")),
+            (500, body(upstream_status="502")),
+            (500, body(hint="")),
+            (500, body() + S0225_PRIVATE_QUERY_MARKER.encode()),
+            (500, body() + S0225_PRIVATE_UPSTREAM_MARKER.encode()),
+            (500, b"plain upstream error"),
+        )
+        for status, raw in invalid_responses:
+            with self.subTest(status=status, raw=raw[-40:]):
+                self.assertIsNotNone(_s0225_gateway_error_problem(status, raw))
+
+    def test_s0225_posts_through_gateway_with_untrusted_origin_and_private_query_marker(self):
+        gateway_error = json.dumps({"ok": False, "error": {
+            "code": "KB_RUNTIME_COMMAND_FAILED", "message": "Workflow command failed",
+            "hint": "Inspect the workflow service and retry.",
+            "details": {"route": "POST /workflow/api/v1/workflows/greet/runs", "upstreamStatus": "500"},
+        }}).encode()
+        with tempfile.TemporaryDirectory() as invocations, \
+                patch.dict(os.environ, {"KB_JOURNEY_INVOCATIONS": invocations}, clear=False), \
+                patch("service_runner.open_http", return_value=(500, gateway_error, {})) as open_http, \
+                patch("service_runner.project_service_path",
+                      return_value="/api/v1/projects/prj_fixture/workflow/workflows/greet/runs"):
+            problem = verify_s0225_gateway_error("prj_fixture", "service-token-fixture")
+
+        self.assertIsNone(problem)
+        request = open_http.call_args.args[1]
+        self.assertEqual(request.method, "POST")
+        self.assertEqual(request.full_url.split("?", 1)[0],
+                         "http://127.0.0.1:4000/api/v1/projects/prj_fixture/workflow/workflows/greet/runs")
+        self.assertEqual(request.get_header("Origin"), S0225_UNTRUSTED_ORIGIN)
+        self.assertIn(S0225_PRIVATE_QUERY_MARKER, request.full_url)
+        self.assertEqual(request.get_header("Authorization"), "Bearer service-token-fixture")
+        self.assertEqual(request.data, b"{}")
+
+    def test_s0225_claim_selects_an_isolated_gateway_flow_in_both_modes(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/service_runner.py"
+        from select_from_cases import _case_declarations, selection_from_coverage
+
+        declarations = _case_declarations(source, root)
+        claim_line = next((line for line, declaration in declarations.items()
+                           if "S-022.5" in (declaration.get("cases") or ())), None)
+        self.assertIsNotNone(claim_line, f"S-022.5 has no owning declaration in {source}")
+        for mode, runner in (("local", "service-local:explore"),
+                             ("secured", "service-secured:explore")):
+            with self.subTest(mode=mode):
+                resolved = selection_from_coverage([{
+                    "mode": mode,
+                    "cases": [{"id": "S-022", "status": "active", "release": True,
+                               "steps": [{"stepId": "S-022.5", "claims": [{
+                                   "kind": "journey", "source": source, "line": claim_line,
+                               }]}]}],
+                }], "S-022.5", mode=mode)
+                self.assertEqual(resolved["runners"], [runner])
+                self.assertEqual(resolved["capabilities"], ["gateway-origin-contract"])
+
+                groups = service_selection_groups(root, runner_selector=runner)
+                group = groups["gateway-origin-contract"]
+                self.assertEqual(group["cases"], ("S-022.5",))
+                self.assertEqual(group["depends_on"],
+                                 ("host-running", "project-registered", "service-api-session"))
+                self.assertNotIn("S-022.5", groups["gateway-extra"].get("cases", ()))
+
+                name = "Gateway sanitizes unstructured project workflow failure"
+                selection = JourneySelection(
+                    requested=("S-022.5",), claims=frozenset({"S-022.5"}),
+                    owning_steps={}, prerequisite_steps=frozenset(), prerequisite_flows=frozenset(),
+                    capabilities=frozenset({"gateway-origin-contract"}), runner_selector=runner,
+                    requested_runners="", completion_owners={name: ("S-022.5",)},
+                )
+                journey = Journey(mode, f"s0225-{mode}", selection=selection)
+                graph = FlowGraph(
+                    journey, {key: spec["depends_on"] for key, spec in groups.items()},
+                    states={state: {"passed": True, "evidence": "fixture prerequisite"}
+                            for state in group["depends_on"]},
+                    state_producers=STATE_PRODUCERS, groups=groups,
+                )
+                graph.flow(name, "gateway-origin-contract", "gateway-origin-contract",
+                           lambda: None, cases=["S-022.5"],
+                           runners=("service-local:explore", "service-secured:explore"))
+                self.assertEqual({claim["claimId"]: claim["status"]
+                                  for claim in journey.result().case_run["claims"]},
+                                 {"S-022.5": "PASS"})
+
     def test_s292_vibeproxy_install_claim_is_owned_and_selected_without_neighbor_claims(self):
         root = Path(__file__).resolve().parents[2]
         source = "e2e/journey/gateway_steps.py"
@@ -1380,6 +1480,10 @@ raise SystemExit(1)
                             patch("service_runner.run_analytics_steps"),
                             patch("service_runner.run_gateway_steps"),
                             patch("service_runner.run_project_identity_steps"),
+                            # Keep this dispatch-closure test independent of built workspace
+                            # artifacts; checkout preflight has its own focused coverage.
+                            patch("service_runner.record_workspace_checkout_preflight",
+                                  return_value=None),
                             patch("workspace_steps.run_command", side_effect=capture_workspace_command),
                             patch("service_runner.archive_service_logs"),
                             patch.dict(os.environ, env, clear=True),

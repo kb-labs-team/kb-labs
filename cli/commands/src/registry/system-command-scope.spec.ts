@@ -24,7 +24,7 @@ describe('system command scope declarations', () => {
       type: 'system-cmd', cmd: { scope: 'project' },
     });
     expect(registry.resolve(['scaffold', 'run'])).toMatchObject({
-      type: 'system-cmd', cmd: { scope: 'project' },
+      type: 'system-cmd', cmd: { scope: 'platform' },
     });
     expect(registry.resolve(['scaffold', 'doctor'])).toMatchObject({
       type: 'system-cmd', cmd: { scope: 'project' },

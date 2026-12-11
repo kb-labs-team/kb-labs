@@ -17,6 +17,7 @@ from kb_invocation import kb_command
 import project_identity_steps
 from project_identity_steps import (run_project_identity_steps, run_project_registration_case_steps,
                                     run_project_registry_corruption_case_step, run_project_registry_steps)
+from journey_selection import JourneySelection
 from service_steps import Journey
 
 
@@ -156,7 +157,13 @@ class ProjectIdentityStepsTest(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, "command help\n", "")
 
             with patch("project_identity_steps._registry_version", return_value="2.120.1"):
-                    red = Journey("local", "project-registry-red")
+                    service_selection = JourneySelection(
+                        requested=(), claims=frozenset(), owning_steps={},
+                        prerequisite_steps=frozenset(), prerequisite_flows=frozenset(),
+                        capabilities=frozenset(), runner_selector="service-local:explore",
+                        requested_runners="",
+                    )
+                    red = Journey("local", "project-registry-red", selection=service_selection)
                     def fail_add(command, **kwargs):
                         if command[1:3] == ["project", "add"]:
                             return subprocess.CompletedProcess(command, 1, "", "fake registration failure")
@@ -169,7 +176,7 @@ class ProjectIdentityStepsTest(unittest.TestCase):
 
                     registrations.clear()
                     locks.clear()
-                    green = Journey("local", "project-registry-green")
+                    green = Journey("local", "project-registry-green", selection=service_selection)
                     def node_version_or_real_command(command, **kwargs):
                         if command == ["node", "--version"]:
                             return subprocess.CompletedProcess(command, 0, "v24.1.0\n", "")

@@ -875,6 +875,14 @@ thread.join()
         self.assertEqual(setup["installer"], "commit")
         self.assertEqual(setup["marketplace_packages"], ())
         self.assertEqual(setup["command_help_paths"], (("commit", "commit", "--help"),))
+        self.assertEqual(setup["components"], ())
+
+    def test_explore_installs_components_for_both_access_modes(self):
+        runner = importlib.import_module("runner")
+        for secured in (False, True):
+            with self.subTest(secured=secured):
+                setup = runner.runner_scenario("explore", secured=secured)
+                self.assertEqual(setup["components"], ("workflow", "mcp", "studio"))
 
     def test_secured_project_state_is_probed_only_after_initial_login(self):
         runner = importlib.import_module("runner")
@@ -1394,8 +1402,10 @@ thread.join()
                 events.append(name)
                 journey = Journey(mode, name)
                 if claim:
-                    journey.step("selected isolated installer claim", "platform.install",
-                                 lambda: None, cases=[claim])
+                    step_name = ("install and verify all eight optional-component profiles"
+                                 if claim == "S-348.4" else "selected isolated installer claim")
+                    runners = ("service-local:explore", "service-secured:explore") if claim == "S-348.4" else ()
+                    journey.step(step_name, "platform.install", lambda: None, cases=[claim], runners=runners)
                 return journey
 
             def fake_doctor_root_isolation_step(**kwargs):
@@ -1423,7 +1433,8 @@ thread.join()
                 ("runner.verify_broken_install_doctor", {}),
                 ("runner.verify_listener_ownership", {}),
                 ("runner.run_installer_case_steps", {"side_effect": lambda **_kwargs:
-                    fixture_result("run_installer_case_steps", "PC-001.4")}),
+                    fixture_result("run_installer_case_steps",
+                                   "S-348.4" if "S-348.4" in selection.split(",") else "PC-001.4")}),
                 ("runner.run_apply_scenario_step", {"side_effect": lambda **_kwargs:
                     fixture_result("run_apply_scenario_step")}),
                 ("runner.run_invalid_request_step", {"side_effect": lambda **_kwargs:
@@ -1895,6 +1906,21 @@ thread.join()
         claim_status = {claim["claimId"]: claim["status"] for claim in outer["case_run"]["claims"]}
         self.assertEqual(claim_status["PC-001.4"], "PASS")
 
+    # case: S-348.4
+    def test_main_selected_component_profile_runs_installer_fixture_in_local_service_journey(self):
+        runner = importlib.import_module("runner")
+        installer_group = runner.INSTALLER_CASE_GROUP.__name__
+        with tempfile.TemporaryDirectory(prefix="journey-main-s348-installer-") as temporary:
+            code, output, _service, outer, observed = self._run_selected_main(
+                Path(temporary), "local", selection="S-348.4", selector="service-local:explore",
+                selected_owners={"install and verify all eight optional-component profiles": ["S-348.4"]})
+        self.assertEqual(observed["fixture_calls"], [installer_group])
+        self.assertIn(installer_group, observed["events"])
+        self.assertEqual(output.count(f"SKIPPED {installer_group}: not selected"), 0)
+        self.assertEqual(code, 0, output)
+        claims = {claim["claimId"]: claim["status"] for claim in outer["case_run"]["claims"]}
+        self.assertEqual(claims["S-348.4"], "PASS")
+
     @staticmethod
     def _project_command(command, **_kwargs):
         if command[0] == "bash":
@@ -2248,12 +2274,17 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             root = Path(temp)
             platform = root / "platform"
             current = platform / "current"
+            active = platform / "versions" / "2.120.1"
+            active.mkdir(parents=True)
+            current.symlink_to(Path("versions") / "2.120.1")
             receipt = current / ".kb/v2/receipt.json"
-            secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+            secret_state = active / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+            decoy_secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
             project = root / "project"
             note = project / "note.txt"
             receipt.parent.mkdir(parents=True)
-            secret_state.parent.mkdir(parents=True)
+            secret_state.parent.mkdir(parents=True, exist_ok=True)
+            decoy_secret_state.parent.mkdir(parents=True, exist_ok=True)
             project.mkdir()
             receipt.write_text('{"receipt":"test"}', encoding="utf-8")
             secret = "doctor-test-secret-sentinel"
@@ -2262,6 +2293,10 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                 "generation": 1,
                 "requirements": {"gateway.internalSecret": secret},
                 "bootstrap": {},
+            }), encoding="utf-8")
+            decoy_secret_state.write_text(json.dumps({
+                "schema": 2, "generation": 1,
+                "requirements": {"gateway.internalSecret": "different-decoy-value"},
             }), encoding="utf-8")
             note.write_bytes(b"journey first value\n")
             failures = []
@@ -2332,30 +2367,38 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
         runner = importlib.import_module("runner")
         secret = "doctor-test-secret-sentinel"
         scenarios = (
-            (None, None),
-            (secret, None),
-            (secret, "json.stdout"),
-            (secret, "json.stderr"),
-            (secret, "human.stdout"),
-            (secret, "human.stderr"),
+            (None, None, True),
+            (secret, None, True),
+            (secret, None, False),
+            (secret, "json.stdout", True),
+            (secret, "json.stderr", True),
+            (secret, "human.stdout", True),
+            (secret, "human.stderr", True),
         )
-        for secret_value, leak_location in scenarios:
-            with self.subTest(secret_configured=secret_value is not None, leak_location=leak_location):
+        for secret_value, leak_location, stored_at_active_version in scenarios:
+            with self.subTest(secret_configured=secret_value is not None, leak_location=leak_location,
+                              stored_at_active_version=stored_at_active_version):
                 with tempfile.TemporaryDirectory(prefix="journey-doctor-claims-") as temp:
                     root = Path(temp)
                     platform, current = root / "platform", root / "platform/current"
+                    active = platform / "versions" / "2.120.1"
+                    active.mkdir(parents=True)
+                    current.symlink_to(Path("versions") / "2.120.1")
                     receipt = current / ".kb/v2/receipt.json"
                     project, note = root / "project", root / "project/note.txt"
-                    secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+                    secret_state = active / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+                    decoy_secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
                     receipt.parent.mkdir(parents=True)
-                    secret_state.parent.mkdir(parents=True)
+                    secret_state.parent.mkdir(parents=True, exist_ok=True)
+                    decoy_secret_state.parent.mkdir(parents=True, exist_ok=True)
                     project.mkdir()
                     receipt.write_text('{"receipt":"test"}', encoding="utf-8")
                     note.write_bytes(b"project remains intact\n")
                     env = {}
                     if secret_value:
                         env["KB_JOURNEY_DOCTOR_SECRET"] = secret_value
-                        secret_state.write_text(json.dumps({
+                        stored_state = secret_state if stored_at_active_version else decoy_secret_state
+                        stored_state.write_text(json.dumps({
                             "schema": 2, "generation": 1,
                             "requirements": {"gateway.internalSecret": secret_value},
                         }), encoding="utf-8")
@@ -2399,7 +2442,8 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                     base = next(args for args, kwargs in recorded if kwargs.get("cases") == ["PC-003.2", "S-203.11"])
                     s349 = next(args for args, kwargs in recorded if kwargs.get("cases") == ["S-349.2"])
                     self.assertTrue(base[1])
-                    self.assertEqual(s349[1], bool(secret_value) and leak_location is None)
+                    self.assertEqual(s349[1], bool(secret_value) and stored_at_active_version
+                                     and leak_location is None)
 
 
 class DoctorStackTraceDetectionTests(unittest.TestCase):

@@ -196,12 +196,14 @@ STATE_DUMP_GUARD = PlatformStateDumpOnce()
 RUNNER_SCENARIOS = {
     "commit": {
         "installer": "commit",
+        "components": (),
         "secured_installer": "custom",
         "secured_marketplace_packages": ("@kb-labs/commit",),
         "command_help_paths": (("commit", "commit", "--help"),),
     },
     "explore": {
         "installer": "explore",
+        "components": ("workflow", "mcp", "studio"),
         "secured_installer": "custom",
         "secured_marketplace_packages": (),
         "command_help_paths": (),
@@ -216,6 +218,7 @@ def runner_scenario(name: str, *, secured: bool) -> dict:
         raise ValueError(f"unknown journey scenario {name!r}")
     return {
         "installer": description["secured_installer"] if secured else description["installer"],
+        "components": description["components"],
         "marketplace_packages": description["secured_marketplace_packages"] if secured else (),
         "command_help_paths": description["command_help_paths"],
     }
@@ -1311,7 +1314,8 @@ def verify_broken_install_doctor(launcher: str, env: dict[str, str]) -> None:
     hidden_receipt = receipt.with_name("receipt.journey-hidden.json")
     known_project_file = PROJECT / "note.txt"
     doctor_secret = env.get("KB_JOURNEY_DOCTOR_SECRET")
-    secret_state = PLATFORM / layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+    secret_state = active_platform_root(PLATFORM) / layout_value(
+        "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
     secret_is_stored = False
     if doctor_secret:
         try:
@@ -1703,6 +1707,8 @@ def _main(*, update_variant_runner=None):
         choice = "commit" if VARIANT == "human-nondefault" else ""
         access_mode = "secured" if VARIANT.endswith("secured") else "local"
         human_install_args = [launcher, "install", "--registry", REGISTRY, *marketplace_flags]
+        if scenario_setup["components"]:
+            human_install_args.extend(["--components", ",".join(scenario_setup["components"])])
         if doctor_secret:
             set_secret_env_mapping(human_install_args, "gateway.internalSecret", "KB_JOURNEY_DOCTOR_SECRET")
         with invocation_context(step_id="PC-001.2", report_root=CLEAN_INSTALL_ATTEMPT_ROOT):
@@ -1745,6 +1751,8 @@ def _main(*, update_variant_runner=None):
         args = [launcher, operation, "--json", "--index", str(HOME / ".local/share/kb-create/release-index.json"),
                 "--platform-root", str(PLATFORM), "--service-profile", "default", "--scenario", install_scenario,
                 "--registry", REGISTRY, *marketplace_flags, "--project-root", str(PROJECT)]
+        if scenario_setup["components"]:
+            args.extend(["--components", ",".join(scenario_setup["components"])])
         if VARIANT.endswith("secured"):
             answers = json.dumps({
                 "access.mode": "secured",
@@ -3255,7 +3263,7 @@ def _main(*, update_variant_runner=None):
                     "S-106.1", "S-106.2", "S-106.3", "S-106.4", "S-106.5", "S-106.6",
                     "S-107.1", "S-107.2", "S-107.3", "S-270.4",
                     "S-347.1", "S-347.2",
-                ], runners=("service-secured:explore",),
+                ], runners=("service-local:explore", "service-secured:explore"),
                 selection_requires=(
                     "step:Studio shell", "step:install plugin cron fixture",
                     "step:inspect failed step and error",

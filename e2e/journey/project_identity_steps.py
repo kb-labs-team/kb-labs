@@ -126,7 +126,8 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
             return None
 
         journey.step("register isolated project A and B", "projects", registration,
-                     cases=["S-043.1", "S-196.1"])
+                     cases=["S-043.1", "S-196.1"],
+                     runners=("service-local:explore", "service-secured:explore"))
 
         def list_projects() -> str | None:
             result = run(fixture_root, "project", "list", "--json", step_id="S-043.2")
@@ -256,7 +257,8 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
             return None
 
         journey.step("list and select each current project", "projects", current_project_identity,
-                     cases=["S-196.2"], requires=("step:register isolated project A and B",))
+                     cases=["S-196.2"], requires=("step:register isolated project A and B",),
+                     runners=("service-local:explore", "service-secured:explore"))
 
         def project_plugin_commands() -> str | None:
             commands = ((projects[0], ("qa", "cases", "list", "--help"), "@kb-labs/qa"),
@@ -403,7 +405,8 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
             return None
 
         journey.step("resolve effective config from each project subdirectory", "projects", current_project_config,
-                     cases=["S-196.3"], requires=("step:register isolated project A and B",))
+                     cases=["S-196.3"], requires=("step:register isolated project A and B",),
+                     runners=("service-local:explore", "service-secured:explore"))
 
         def unknown_project_and_local_command() -> str | None:
             result = run(fixture_root, "config", "show", "--json", step_id="S-196.4")
@@ -423,7 +426,8 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
 
         journey.step("reject unknown project context and keep local CLI commands available", "projects",
                      unknown_project_and_local_command, cases=["S-196.4"],
-                     requires=("step:register isolated project A and B",))
+                     requires=("step:register isolated project A and B",),
+                     runners=("service-local:explore", "service-secured:explore"))
 
 
 def run_project_registration_case_steps(journey: Journey, cli: str, env: dict[str, str],

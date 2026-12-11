@@ -184,42 +184,63 @@ def fixture_group_declarations(groups, selector: str, root: Path) -> dict[str, d
         except ValueError as error:
             raise ValueError(f"fixture group {group.__name__!r} is outside the journey source tree") from error
         tree = _source_tree(source, root)
-        owner = next((node for node in ast.walk(tree)
+        owner = next((node for node in tree.body
                       if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                       and node.name == group.__name__), None)
         if owner is None:
             raise ValueError(f"fixture group {group.__name__!r} has no registered source function")
+        # A fixture group may delegate real journey steps to helper functions in
+        # the same module. Include declarations from those helpers only when the
+        # group actually calls them, so selection follows the executable path.
+        functions = {node.name: node for node in tree.body
+                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        reachable = {owner.name: owner}
+        pending = [owner]
+        while pending:
+            function_node = pending.pop()
+            for call in (node for node in ast.walk(function_node) if isinstance(node, ast.Call)):
+                if not isinstance(call.func, ast.Name):
+                    continue
+                called_name = call.func.id
+                target = functions.get(called_name)
+                if target is not None and called_name not in reachable:
+                    reachable[called_name] = target
+                    pending.append(target)
+        reachable_ranges = [(node.lineno, node.end_lineno) for node in reachable.values()]
+
+        def declaration_is_reachable(line: int) -> bool:
+            return any(start <= line <= end for start, end in reachable_ranges)
+
         source_registry = _source_step_declarations({source}, root)
         steps = set()
         for declaration in source_registry.values():
+            if declaration.get("name") is None:
+                continue
             runners = declaration_runners(declaration, source)
             if (selector and selector not in runners):
                 continue
-            if any(registered_source == source and owner.lineno <= line <= owner.end_lineno
+            if any(registered_source == source and declaration_is_reachable(line)
                    for registered_source, line, _ in declaration.get("locations", ())):
                 steps.add(declaration["name"])
         claims = set()
         for line, declaration in _case_declarations(source, root).items():
             runners = declaration_runners(declaration, source)
-            if owner.lineno <= line <= owner.end_lineno and (not selector or selector in runners):
+            if declaration_is_reachable(line) and (not selector or selector in runners):
                 claims.update(declaration.get("cases") or ())
-        for node in ast.walk(owner):
-            if not isinstance(node, ast.Call):
-                continue
-            function = node.func
-            call = function.id if isinstance(function, ast.Name) else (
-                function.attr if isinstance(function, ast.Attribute) else "")
-            if call != "run_fixture_group":
-                continue
-            cases_node = next((keyword.value for keyword in node.keywords if keyword.arg == "cases"), None)
-            if cases_node is None:
-                continue
-            if not isinstance(cases_node, (ast.Tuple, ast.List)) or any(
-                    not isinstance(item, ast.Constant) or not isinstance(item.value, str)
-                    for item in cases_node.elts):
-                raise ValueError(
-                    f"{source}:{node.lineno}: fixture claim declaration is not statically resolvable")
-            claims.update(item.value for item in cases_node.elts)
+        for function_node in reachable.values():
+            for node in ast.walk(function_node):
+                if (not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name)
+                        or node.func.id != "run_fixture_group"):
+                    continue
+                cases_node = next((keyword.value for keyword in node.keywords if keyword.arg == "cases"), None)
+                if cases_node is None:
+                    continue
+                if not isinstance(cases_node, (ast.Tuple, ast.List)) or any(
+                        not isinstance(item, ast.Constant) or not isinstance(item.value, str)
+                        for item in cases_node.elts):
+                    raise ValueError(
+                        f"{source}:{node.lineno}: fixture claim declaration is not statically resolvable")
+                claims.update(item.value for item in cases_node.elts)
         declarations_by_group[group.__name__] = {"cases": claims, "steps": steps}
 
     result = {}

@@ -632,7 +632,8 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
 
     journey.step("install and verify all eight optional-component profiles",
                  "platform.install", install_and_inspect_matrix,
-                 cases=["S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5"])
+                 cases=["S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5"],
+                 runners=("service-local:explore", "service-secured:explore"))
     return journey
 
 
@@ -857,7 +858,8 @@ def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
                 raise RuntimeError("metadata-less release index created an installation before rejection")
 
     journey.step("resolve, apply, receipt, and restart all machine component selections",
-                 "platform.install", install_machine_requests, cases=["S-348.7"])
+                 "platform.install", install_machine_requests, cases=["S-348.7"],
+                 runners=("service-local:explore", "service-secured:explore"))
     return journey
 
 
@@ -923,7 +925,8 @@ def run_local_component_selection_prompt_step(*, launcher: str, stable_index: Pa
             temporary_root.cleanup()
 
     journey.step("show optional component choices before applying the install plan",
-                 "platform.install", inspect_component_choices, cases=["S-348.6"])
+                 "platform.install", inspect_component_choices, cases=["S-348.6"],
+                 runners=("service-local:explore", "service-secured:explore"))
     return journey
 
 
