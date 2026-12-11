@@ -108,41 +108,49 @@ describe('StateDaemon durability', () => {
   });
 
   // case: S-341.3
-  it.each([
+  for (const [description, legacyName] of [
     ['legacy PID lock marker', 'journal.jsonl.lock'],
     ['stale reclaim gate', 'journal.jsonl.lock.reclaim'],
-  ])('refuses a %s without changing it', async (_description, legacyName, { skip }) => {
-    if (process.platform !== 'linux') {skip();}
-    const root = await makeRoot();
-    const stateDirectory = path.join(root, 'state-broker');
-    const flockPath = path.join(stateDirectory, 'journal.jsonl.flock');
-    const legacyPath = path.join(stateDirectory, legacyName);
-    const legacyMarker = JSON.stringify({ pid: 1, token: 'legacy-owner' });
-    await mkdir(stateDirectory, { recursive: true });
+  ] as const) {
+    it(`refuses a ${description} without changing it`, async ({ skip }) => {
+      if (process.platform !== 'linux') {skip();}
+      await expectLegacyMarkerToRemainUnchanged(legacyName);
+    });
+  }
+});
+
+async function expectLegacyMarkerToRemainUnchanged(legacyName: string): Promise<void> {
+  const root = await makeRoot();
+  const stateDirectory = path.join(root, 'state-broker');
+  const flockPath = path.join(stateDirectory, 'journal.jsonl.flock');
+  const legacyPath = path.join(stateDirectory, legacyName);
+  const legacyMarker = JSON.stringify({ pid: 1, token: 'legacy-owner' });
+  await mkdir(stateDirectory, { recursive: true });
+  if (legacyName.endsWith('.reclaim')) {
+    await mkdir(legacyPath);
+  } else {
+    await writeFile(legacyPath, legacyMarker, 'utf8');
+  }
+
+  const child = startDaemonProcess(root, await getFreePort(), 'legacy', flockPath);
+  try {
+    const [code] = await waitForChildExit(child.child);
+    await waitForChildStderr(child.child);
+    expect(code).not.toBe(0);
+    expect(Buffer.concat(child.stderr).toString('utf8')).toContain('legacy PID lock marker');
+    expect(Buffer.concat(child.stderr).toString('utf8')).toContain(legacyName);
     if (legacyName.endsWith('.reclaim')) {
-      await mkdir(legacyPath);
+      await expect(readdir(legacyPath)).resolves.toEqual([]);
     } else {
-      await writeFile(legacyPath, legacyMarker, 'utf8');
+      await expect(readFile(legacyPath, 'utf8')).resolves.toBe(legacyMarker);
     }
+  } finally {
+    await stopChildIfRunning(child.child);
+    child.lines.close();
+  }
+}
 
-    const child = startDaemonProcess(root, await getFreePort(), 'legacy', flockPath);
-    try {
-      const [code] = await waitForChildExit(child.child);
-      await waitForChildStderr(child.child);
-      expect(code).not.toBe(0);
-      expect(Buffer.concat(child.stderr).toString('utf8')).toContain('legacy PID lock marker');
-      expect(Buffer.concat(child.stderr).toString('utf8')).toContain(legacyName);
-      if (legacyName.endsWith('.reclaim')) {
-        await expect(readdir(legacyPath)).resolves.toEqual([]);
-      } else {
-        await expect(readFile(legacyPath, 'utf8')).resolves.toBe(legacyMarker);
-      }
-    } finally {
-      await stopChildIfRunning(child.child);
-      child.lines.close();
-    }
-  });
-
+describe('StateDaemon durability', () => {
   // case: S-280.8
   it('releases the durable broker after listener startup fails', async () => {
     const root = await makeRoot();
