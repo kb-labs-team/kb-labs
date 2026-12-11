@@ -10,7 +10,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parent))
 
 from gateway_steps import (GatewayHttpResponse, _http, _verify_marketplace_lock_install,
-                           run_adapter_catalog_step, run_gateway_steps, run_llm_provider_steps)
+                           run_adapter_catalog_step, run_gateway_steps, run_llm_provider_steps,
+                           run_vibeproxy_install_step)
 from service_steps import Journey
 from test_install_layout import create_test_install_container
 
@@ -287,21 +288,25 @@ class GatewayStepTests(unittest.TestCase):
             "S-017.5": "PASS",
             "S-018.1": "PASS", "S-018.2": "PASS", "S-018.3": "PASS",
         })
-        install_index = next(i for i, call in enumerate(calls) if call[:3] == ["kb", "marketplace", "install"])
         bind_index = next(i for i, call in enumerate(calls) if "@kb-labs/adapters-vibeproxy" in call
                           and "platform.adapters.llm" in call)
+        install_index = next(i for i, call in enumerate(calls) if call[:3] == ["kb", "marketplace", "install"])
         self.assertLess(install_index, bind_index)
+        self.assertNotIn("S-292.1", {item["claimId"] for item in journey.result().case_run["claims"]})
 
-    def test_failed_vibeproxy_install_blocks_s018_3_without_cascade(self):
+    def test_failed_vibeproxy_install_fails_only_the_s292_claim(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
             "KB_JOURNEY_INVOCATIONS": directory,
             "KB_JOURNEY_PROJECT_ROOT": "/fixture/project-a",
             "KB_JOURNEY_PROJECT_B_ROOT": "/fixture/project-b",
             "KB_JOURNEY_PROJECT_ID": "project-a",
             "KB_JOURNEY_PROJECT_B_ID": "project-b",
+            "KB_JOURNEY_SELECTED_STEPS": "S-292.1",
+            "KB_JOURNEY_CASES": "S-292.1",
+            "KB_JOURNEY_RUNNER_SELECTOR": "service-local:explore",
             "KB_JOURNEY_LLM_MOCK_BASE_URL": "http://mock-llm:8317",
             "OPENAI_API_KEY": "fake-openai-key",
-        }, clear=False):
+        }, clear=True):
             calls = []
 
             def install_fails(command, **_kwargs):
@@ -313,17 +318,44 @@ class GatewayStepTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, '{"ok":true,"data":{}}', "")
 
             journey = Journey("local", "provider-install-fails")
+            run_vibeproxy_install_step(journey, project_root="/fixture/project-a", runner=install_fails)
+
+        claims = {item["claimId"]: item for item in journey.result().case_run["claims"]}
+        self.assertEqual(set(claims), {"S-292.1"})
+        self.assertEqual(claims["S-292.1"]["status"], "FAIL")
+        self.assertIn("VibeProxy package unavailable", journey.steps[0].message)
+        self.assertEqual(len(calls), 1)
+
+    def test_provider_prerequisite_installs_vibeproxy_without_emitting_s292_claim(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "KB_JOURNEY_INVOCATIONS": directory,
+            "KB_JOURNEY_SELECTED_STEPS": "S-018.3",
+            "KB_JOURNEY_CASES": "S-018.3",
+            "KB_JOURNEY_PROJECT_ROOT": "/fixture/project-a",
+            "KB_JOURNEY_PROJECT_B_ROOT": "/fixture/project-b",
+            "KB_JOURNEY_PROJECT_ID": "project-a",
+            "KB_JOURNEY_PROJECT_B_ID": "project-b",
+            "KB_JOURNEY_LLM_MOCK_BASE_URL": "http://mock-llm:8317",
+            "OPENAI_API_KEY": "fake-openai-key",
+        }, clear=True):
+            calls = []
+
+            def install_fails(command, **_kwargs):
+                calls.append(command)
+                if command[:3] == ["kb", "marketplace", "install"]:
+                    return subprocess.CompletedProcess(command, 1, json.dumps({"ok": False, "error": {
+                        "code": "KB_MARKETPLACE_PACKAGE_NOT_FOUND", "message": "VibeProxy package unavailable",
+                    }}), "")
+                return subprocess.CompletedProcess(command, 0, '{"ok":true,"data":{}}', "")
+
+            journey = Journey("local", "provider-prerequisite-install-fails")
             run_llm_provider_steps(journey, project_id="project-a", project_root="/fixture/project-a",
                                    project_b_id="project-b", project_b_root="/fixture/project-b",
                                    runner=install_fails)
 
-        claims = {item["claimId"]: item for item in journey.result().case_run["claims"]}
-        self.assertEqual(claims["S-018.3"]["status"], "FAIL")
-        step = next(item for item in journey.result().steps
-                    if item["name"] == "switch to VibeProxy messages protocol in both projects")
-        self.assertIn("prerequisite not met: VibeProxy package unavailable", step["message"])
-        self.assertFalse(any("@kb-labs/adapters-vibeproxy" in call
-                             and call[:3] != ["kb", "marketplace", "install"] for call in calls))
+        claims = {item["claimId"]: item["status"] for item in journey.result().case_run["claims"]}
+        self.assertEqual(claims, {"S-018.3": "FAIL"})
+        self.assertEqual(sum(call[:3] == ["kb", "marketplace", "install"] for call in calls), 1)
 
     def test_provider_steps_reject_success_exit_with_wrong_provider_content(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
@@ -351,7 +383,7 @@ class GatewayStepTests(unittest.TestCase):
         self.assertEqual(claims["S-018.2"], "FAIL")
         self.assertEqual(claims["S-018.3"], "FAIL")
 
-    def test_vibeproxy_claim_requires_messages_api_stop_reason_in_json_result(self):
+    def test_vibeproxy_provider_claim_requires_messages_api_stop_reason(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
             "KB_JOURNEY_INVOCATIONS": directory,
             "KB_JOURNEY_PROJECT_ROOT": "/fixture/project-a",

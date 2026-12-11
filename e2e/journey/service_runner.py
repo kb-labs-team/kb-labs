@@ -56,7 +56,8 @@ from marketplace_steps import _registry_version, _output
 from dispatch_registry import MARKETPLACE_REGISTRY_LANE, lane_for_runner
 from adapter_defaults_steps import _config_difference_keys, run_adapter_default_steps
 from analytics_steps import run_analytics_steps
-from gateway_steps import run_adapter_catalog_step, run_gateway_steps
+from gateway_steps import (run_adapter_catalog_step, run_gateway_steps, run_llm_provider_steps,
+                           run_vibeproxy_install_step)
 from installed_cli_contract_steps import run_installed_cli_contract_steps
 from worktree_steps import run_worktree_steps
 from project_identity_steps import (run_project_identity_steps, run_project_registration_case_steps,
@@ -1272,6 +1273,7 @@ SERVICE_GROUPS = {
     "analytics": {"capabilities": {"analytics"}, "cases": ("S-347.1", "S-347.2"),
                   "depends_on": ("host-running", "project-registered", "fixtures-installed", "service-api-session")},
     "gateway-extra": {"capabilities": {"gateway-extra"}, "depends_on": ("host-running", "session", "service-api-session")},
+    "vibeproxy-install": {"capabilities": set(), "depends_on": ("host-running",)},
     "agent-session": {"capabilities": {"agent-session"},
                        "depends_on": ("host-running", "project-registered", "agent-plugin-installed", "service-api-session"),
                        "produces": ("agent-plugin-installed",)},
@@ -1948,6 +1950,21 @@ def main() -> int:
                        project_b_root=(service_project_b(graph).get("projectBRoot", "")
                                        if graph.states.get("fixtures-installed", {}).get("passed") is True else "")),
                    cases=["S-191.1", "S-201.3", "S-347.1", "S-347.2"], record_empty_success=False)
+        graph.flow("install VibeProxy adapter prerequisite", "vibeproxy-install", "gateway",
+                   lambda: run_vibeproxy_install_step(
+                       journey, project_root=project_root or str(Path.cwd())),
+                   cases=["S-292.1"], runners=("service-local:explore",),
+                   record_empty_success=False)
+        graph.flow("gateway provider extras", "gateway-extra", "gateway-extra",
+                   lambda: run_llm_provider_steps(
+                       journey, project_id=project_id, project_root=project_root,
+                       project_b_id=(service_project_b(graph).get("projectBId", "")
+                                     if graph.states.get("fixtures-installed", {}).get("passed") is True else ""),
+                       project_b_root=(service_project_b(graph).get("projectBRoot", "")
+                                       if graph.states.get("fixtures-installed", {}).get("passed") is True else "")),
+                   cases=["S-017.1", "S-017.2", "S-017.3", "S-017.4", "S-017.5",
+                          "S-018.1", "S-018.2", "S-018.3"],
+                   record_empty_success=False)
         graph.flow("gateway extras", "gateway-extra", "gateway-extra",
                    lambda: run_gateway_steps(
                        journey, token=service_api_token(graph), project_id=project_id,
@@ -1955,9 +1972,9 @@ def main() -> int:
                        project_b_id=(service_project_b(graph).get("projectBId", "")
                                      if graph.states.get("fixtures-installed", {}).get("passed") is True else ""),
                        project_b_root=(service_project_b(graph).get("projectBRoot", "")
-                                       if graph.states.get("fixtures-installed", {}).get("passed") is True else "")),
-                   cases=["S-017.1", "S-017.2", "S-017.3", "S-017.4", "S-017.5",
-                          "S-018.1", "S-018.2", "S-018.3", "S-189.2",
+                                       if graph.states.get("fixtures-installed", {}).get("passed") is True else ""),
+                       include_provider_steps=False),
+                   cases=["S-189.2",
                           "S-189.3", "S-189.4", "S-189.5", "S-189.6", "S-189.7", "S-190.1", "S-190.2"],
                    record_empty_success=False)
         graph.dispatch_step("discover platform adapter method catalog", "gateway-extra", "gateway-extra",

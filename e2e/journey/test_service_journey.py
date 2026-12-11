@@ -34,6 +34,7 @@ from service_runner import (SERVICE_GROUPS, STATE_PRODUCERS, checks, service_sel
                             journey_result_exit_code, main as service_main, mcp_probe,
                             prepare_service_api_session, service_api_token,
                             run_grouped_service_steps, run_service_steps)
+from gateway_steps import run_vibeproxy_install_step
 from service_steps import FlowGraph, Journey, record_runner_exception, record_runner_failure, replay_steps
 from journey_selection import JourneySelection
 from invocations import catalogued_error_hint, run_pty_command, store_report_secret
@@ -134,6 +135,100 @@ class UninstallShimResultTest(unittest.TestCase):
 
 
 class ServiceJourneyTests(unittest.TestCase):
+    def test_s292_vibeproxy_install_claim_is_owned_and_selected_without_neighbor_claims(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/gateway_steps.py"
+        from select_from_cases import _case_declarations, selection_from_coverage
+
+        declarations = _case_declarations(source, root)
+        claim_line = next((line for line, declaration in declarations.items()
+                           if "S-292.1" in (declaration.get("cases") or ())), None)
+        self.assertIsNotNone(claim_line, f"S-292.1 has no owning declaration in {source}")
+        resolved = selection_from_coverage([{
+            "mode": "local",
+            "cases": [{"id": "S-292", "status": "active", "release": True,
+                       "steps": [{"stepId": "S-292.1", "claims": [{
+                           "kind": "journey", "source": source, "line": claim_line,
+                       }]}]}],
+        }], "S-292.1", mode="local")
+        self.assertEqual(resolved["runners"], ["service-local:explore"])
+
+        service_source = Path(__file__).with_name("service_runner.py").read_text(encoding="utf-8")
+        tree = ast.parse(service_source)
+        install_cases = None
+        install_runners = None
+        gateway_cases = None
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if not node.args or not isinstance(node.args[0], ast.Constant):
+                continue
+            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+            if node.func.attr == "flow" and node.args[0].value == "install VibeProxy adapter prerequisite":
+                cases = keywords.get("cases")
+                runners = keywords.get("runners")
+                install_cases = [item.value for item in cases.elts if isinstance(item, ast.Constant)]
+                install_runners = [item.value for item in runners.elts if isinstance(item, ast.Constant)]
+            if node.func.attr == "flow" and node.args[0].value == "gateway extras":
+                cases = keywords.get("cases")
+                gateway_cases = [item.value for item in cases.elts if isinstance(item, ast.Constant)]
+
+        self.assertEqual(install_cases, ["S-292.1"])
+        self.assertEqual(install_runners, ["service-local:explore"])
+        self.assertNotIn("S-292.1", gateway_cases)
+
+        selection = JourneySelection(
+            requested=("S-292.1",), claims=frozenset({"S-292.1"}),
+            owning_steps={"install VibeProxy adapter prerequisite": ("S-292.1",)},
+            prerequisite_steps=frozenset(), prerequisite_flows=frozenset(),
+            capabilities=frozenset(), runner_selector="service-local:explore",
+            requested_runners="", completion_owners={"install VibeProxy adapter prerequisite": ("S-292.1",)},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            platform_root = Path(directory) / "platform"
+            lock_path = platform_root / ".kb" / "marketplace.lock"
+            lock_path.parent.mkdir(parents=True)
+            lock_path.write_text(json.dumps({"adapters": {"@kb-labs/adapters-vibeproxy": {
+                "version": "1.2.3", "source": "marketplace", "integrity": "sha512-fixture",
+                "marketplaceSource": "registry", "resolvedPath": "adapters-vibeproxy",
+            }}}))
+            calls = []
+
+            def install(command, **_kwargs):
+                calls.append(command)
+                return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {
+                    "scope": "platform", "installed": [{
+                        "id": "@kb-labs/adapters-vibeproxy", "version": "1.2.3", "primaryKind": "adapter",
+                    }],
+                }}), "")
+
+            with patch.dict(os.environ, {"KB_JOURNEY_PLATFORM_ROOT": str(platform_root)}, clear=False), \
+                    patch("gateway_steps.active_platform_root", return_value=platform_root):
+                journey = Journey("local", "selected-s292-vibeproxy", selection=selection)
+                graph = FlowGraph(journey, {"vibeproxy-install": ("host-running",), "gateway-extra": ()},
+                                  states={"host-running": {"passed": True, "evidence": "host ready"}},
+                                  groups={
+                                      "vibeproxy-install": {"capabilities": set(),
+                                                             "depends_on": ("host-running",)},
+                                      "gateway-extra": {"capabilities": {"gateway-extra"},
+                                                        "depends_on": (), "cases": tuple(gateway_cases)},
+                                  })
+                graph.flow(
+                    "install VibeProxy adapter prerequisite", "vibeproxy-install", "gateway",
+                    lambda: run_vibeproxy_install_step(journey, project_root=directory, runner=install),
+                    cases=install_cases, runners=install_runners, record_empty_success=False,
+                )
+                gateway_outcome = graph.flow("gateway extras", "gateway-extra", "gateway-extra",
+                                              lambda: self.fail("neighbor scenarios must not execute"),
+                                              cases=gateway_cases, record_empty_success=False)
+
+        self.assertEqual(gateway_outcome, "SKIPPED")
+        self.assertEqual(calls, [["kb", "marketplace", "install", "@kb-labs/adapters-vibeproxy",
+                                  "--scope", "platform", "--json"]])
+        self.assertEqual([(step.cases, step.status) for step in journey.steps if step.cases],
+                         [(["S-292.1"], "PASS")],
+                         [step.message for step in journey.steps])
+
     def test_selected_claim_projection_uses_resolved_completion_owners(self):
         selection = JourneySelection(
             requested=("S-179.2", "S-203.1"),
@@ -1640,7 +1735,8 @@ raise SystemExit(1)
             self.assertEqual(steps_cov["PC-001.1"].get("status"), "PASS")
             self.assertEqual(steps_cov["PC-001.2"].get("status"), "FAIL")
             self.assertEqual(steps_cov["PC-001.3"].get("status"), "NOT RUN")
-            self.assertIn("Journey/e2e claim exists but has no passing run result", steps_cov["PC-001.3"].get("reason", ""))
+            self.assertEqual(steps_cov["PC-001.3"].get("reason"),
+                             "Claimed test has no run result for this mode.")
 
             # Also verify consumer strictly rejects if a run file contains status: BLOCKED in claims
             corrupted_run_file = Path(directory) / "corrupted-run.json"
