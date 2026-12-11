@@ -29,6 +29,8 @@ test('generated platform defaults trust an external Registry transport without a
   const config = readPlatformReleaseConfig(join(dirname(fileURLToPath(import.meta.url)), '../../tools/kb-create/config/platform-release.jsonc'));
   const options = platformAdapterOptions(config, registryManifest);
   assert.deepEqual(options.serviceTransport.services['marketplace-registry'], { url: 'http://127.0.0.1:5071' });
+  assert.equal(config.serviceSelection.baselineServices.includes('marketplace-registry'), false,
+    'an external Registry transport must not be declared as a host baseline service');
   assert.equal(registryManifest.services.some(({ id }) => id === 'marketplace-registry'), false);
   assert.equal(registryManifest.services.some(({ id }) => id === 'gateway'), true);
 });
