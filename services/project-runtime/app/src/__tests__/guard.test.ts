@@ -202,7 +202,7 @@ describe("runtime guard", () => {
       socket.write(Buffer.from([0x81, 5, ...Buffer.from("ready")]));
     });
     servers.push(module);
-    await new Promise<void>((resolve) => module.listen(restPort, HOST, resolve));
+    await new Promise<void>((resolve) => { module.listen(restPort, HOST, resolve); });
     guard = createRuntimeGuard({
       token: TOKEN,
       projectId: "prj_0123456789abcdef",

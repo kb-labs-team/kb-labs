@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import { resolveRuntimeStatePath } from '@kb-labs/core-project-registry';
+import type { IEntityRegistry, IEntityRegistryWriter } from '@kb-labs/plugin-contracts';
 
 import {
   createEmptyLock,
@@ -30,6 +31,15 @@ import {
 
 function openTestCatalog(scope: Parameters<typeof openCatalog>[0], options: Omit<Parameters<typeof openCatalog>[1], 'resolvePlatformVersion'> = {}) {
   return openCatalog(scope, { ...options, resolvePlatformVersion: async () => 'test' });
+}
+
+function assertRegistryWriter(registry: IEntityRegistry): asserts registry is IEntityRegistry & IEntityRegistryWriter {
+  if (
+    !('enablePlugin' in registry) || typeof registry.enablePlugin !== 'function' ||
+    !('disablePlugin' in registry) || typeof registry.disablePlugin !== 'function'
+  ) {
+    throw new Error('Expected the registry to expose plugin state writers');
+  }
 }
 
 async function createFakePlugin(root: string, id: string, opts?: {
@@ -179,6 +189,7 @@ describe('Registry Integration', () => {
     }, 'project');
 
     const catalog = await openTestCatalog({ platformRoot, projectRoot }, { persistSnapshot: false });
+    assertRegistryWriter(catalog);
     try {
       await catalog.disablePlugin('@test/project-plugin');
       const platformBeforeProjectReenable = await fs.readFile(path.join(platformRoot, '.kb', 'marketplace.lock'), 'utf8');

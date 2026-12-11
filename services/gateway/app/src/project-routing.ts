@@ -17,7 +17,6 @@
  */
 
 import {
-  createServer,
   request as httpRequest,
   type Server,
   type IncomingHttpHeaders,

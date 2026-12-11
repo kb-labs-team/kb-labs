@@ -67,7 +67,7 @@ describe('marketplace-lock v3', () => {
     expect(await resolveMarketplaceLockPath(tmpDir, 'project')).toBe(path.join(tmpDir, '.kb', 'marketplace.project.lock'));
 
     const platformLock = {
-      schema: 'kb.marketplace/3',
+      schema: 'kb.marketplace/3' as const,
       plugins: {},
       adapters: { adapter: { source: 'platform', version: '1.0.0', integrity: 'sha256-fixture', resolvedPath: 'node_modules/adapter', enabled: true } },
     };

@@ -24,7 +24,7 @@ describe("project WebSocket Gateway relay", () => {
     await app?.close();
     if (backend) {
       backend.closeAllConnections();
-      await new Promise<void>((resolve) => backend!.close(() => resolve()));
+      await new Promise<void>((resolve) => { backend!.close(() => resolve()); });
     }
     app = undefined;
     backend = undefined;
@@ -45,7 +45,7 @@ describe("project WebSocket Gateway relay", () => {
         socket.send(JSON.stringify({ type: "turn:delta", projectId, data: data.toString() }));
       });
     });
-    await new Promise<void>((resolve) => backend!.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => { backend!.listen(0, "127.0.0.1", resolve); });
     const backendPort = (backend.address() as { port: number }).port;
     const cache: ICache = {
       get: vi.fn(async () => null), set: vi.fn(async () => undefined),
@@ -89,7 +89,7 @@ describe("project WebSocket Gateway relay", () => {
     });
     return () => queued.length > 0
       ? Promise.resolve(queued.shift()!)
-      : new Promise((resolve) => waiters.push(resolve));
+      : new Promise((resolve) => { waiters.push(resolve); });
   }
 
   // case: S-337.1
@@ -119,7 +119,7 @@ describe("project WebSocket Gateway relay", () => {
     client.send("hello from A");
     expect(JSON.parse(await nextFrame())).toEqual({ type: "turn:delta", projectId: "prj_a", data: "hello from A" });
     client.close(1000);
-    await new Promise<void>((resolve) => client.once("close", () => resolve()));
+    await new Promise<void>((resolve) => { client.once("close", () => resolve()); });
     await vi.waitFor(() => expect(released.get("prj_a")).toBe(1));
     expect(resolveProjectService).toHaveBeenCalledWith("prj_a", "rest");
   });
