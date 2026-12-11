@@ -28,3 +28,25 @@ it('discovers defaults declared by an unbound workspace adapter', async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// case: S-346.4
+it('resolves a locally linked platform adapter from its user-owned path', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'kb-linked-adapter-'));
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+  const adapter = path.join(root, 'local-adapter');
+  try {
+    await mkdir(path.join(root, '.kb'), { recursive: true });
+    await mkdir(adapter, { recursive: true });
+    await writeFile(path.join(adapter, 'package.json'), await readFile(path.join(repo, 'adapters/sqlite/package.json')));
+    await symlink(path.join(repo, 'adapters/sqlite/dist'), path.join(adapter, 'dist'));
+    await writeFile(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+      schema: 'kb.marketplace/3', plugins: {},
+      adapters: { '@kb-labs/adapters-sqlite': { source: 'local', link: adapter, enabled: true } },
+    }));
+    const result = await resolveCatalogAdapters(new DiscoveryManager({ root }), root);
+    expect(result.get('@kb-labs/adapters-sqlite')?.packageRoot).toBe(adapter);
+    expect(result.get('@kb-labs/adapters-sqlite')?.manifest.kind).toBe('adapter');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

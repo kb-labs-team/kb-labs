@@ -12,8 +12,8 @@ export async function resolveCatalogAdapters(
   const result = new Map<string, CatalogAdapter>();
   const lock = (await discovery.getMarketplaceLocks()).get(platformRoot);
   for (const [id, entry] of Object.entries(lock?.adapters ?? {})) {
-    if (entry.enabled === false || !entry.resolvedPath) {continue;}
-    const packageRoot = path.resolve(platformRoot, entry.resolvedPath);
+    if (entry.enabled === false) {continue;}
+    const packageRoot = path.resolve(platformRoot, entry.source === 'local' ? entry.link : entry.resolvedPath);
     result.set(id, {
       id,
       packageRoot,
