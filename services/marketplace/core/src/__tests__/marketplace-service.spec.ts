@@ -603,6 +603,7 @@ describe('MarketplaceService', () => {
       const service = makeMarketplaceService({ platformRoot: tmpDir, registrySource });
 
       await service.install({ scope: 'project', projectRoot }, [packageId]);
+      const lockAfterInstall = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
       info.version = '1.5.0';
       const result = await service.update({ scope: 'project', projectRoot }, [packageId]);
       const lock = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
@@ -614,6 +615,11 @@ describe('MarketplaceService', () => {
         marketplaceSourceUrl: 'https://registry.example.test',
         marketplaceSourceChannel: 'ordered',
         marketplaceSourceKeyFingerprint: `sha256-${crypto.createHash('sha256').update(marketplaceServiceTestPublicKey).digest('hex')}`,
+      });
+      expect(lock?.plugins[packageId]).toMatchObject({
+        marketplaceSourceUrl: lockAfterInstall?.plugins[packageId]?.marketplaceSourceUrl,
+        marketplaceSourceChannel: lockAfterInstall?.plugins[packageId]?.marketplaceSourceChannel,
+        marketplaceSourceKeyFingerprint: lockAfterInstall?.plugins[packageId]?.marketplaceSourceKeyFingerprint,
       });
     });
 
@@ -642,6 +648,7 @@ describe('MarketplaceService', () => {
       expect(resolveSpy).toHaveBeenCalledTimes(1);
       expect(installSpy).toHaveBeenCalledTimes(1);
       expect(await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project')).toEqual(lockBefore);
+      expect(await fs.readFile(path.join(dir, 'package.json'), 'utf8')).toContain('"version":"1.4.0"');
     });
 
     // case: S-339.3
@@ -669,6 +676,7 @@ describe('MarketplaceService', () => {
       expect(registryResolve).toHaveBeenCalledTimes(1);
       expect(fallbackResolve).not.toHaveBeenCalled();
       expect(await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project')).toEqual(lockBefore);
+      expect(await fs.readFile(path.join(dir, 'package.json'), 'utf8')).toContain('"version":"1.4.0"');
     });
 
     // case: S-339.4
@@ -701,6 +709,7 @@ describe('MarketplaceService', () => {
 
       expect(installSpy).toHaveBeenCalledTimes(1);
       expect(await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project')).toEqual(lockBefore);
+      expect(await fs.readFile(path.join(dir, 'package.json'), 'utf8')).toContain('"version":"1.4.0"');
     });
 
     it('warns for unknown requested packages and leaves existing pins unchanged', async () => {
