@@ -101,6 +101,9 @@ describe('Registry adapter installation', () => {
       integrity,
       resolvedPath: './artifact',
       signatureStatus: 'verified',
+      marketplaceSourceUrl: 'https://registry.example.test',
+      marketplaceSourceChannel: 'catalog',
+      marketplaceSourceKeyFingerprint: `sha256-${createHash('sha256').update(publicKey).digest('hex')}`,
     });
     expect(lock?.adapters?.[packageName]).toBeUndefined();
     expect(source.install).toHaveBeenCalledWith(expect.objectContaining({ id: packageName, canonicalIdentity }), root, undefined);

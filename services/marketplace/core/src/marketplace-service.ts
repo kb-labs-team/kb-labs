@@ -242,6 +242,19 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     }));
   }
 
+  private registryUpdateConfigurationError(entry: MarketplaceLock['plugins'][string], packageId: string): ErrorEnvelopeError {
+    const url = 'marketplaceSourceUrl' in entry ? entry.marketplaceSourceUrl ?? '(missing URL)' : '(missing URL)';
+    const fingerprint = 'marketplaceSourceKeyFingerprint' in entry
+      ? entry.marketplaceSourceKeyFingerprint ?? '(missing key fingerprint)'
+      : '(missing key fingerprint)';
+    const channel = 'marketplaceSourceChannel' in entry ? entry.marketplaceSourceChannel ?? 'missing channel' : 'missing channel';
+    return new ErrorEnvelopeError(createErrorEnvelope('KB_CONFIG_INVALID', {
+      details: { path: 'marketplace.sources' },
+      message: `The configured Registry no longer matches the source recorded for "${packageId}" (${url}, ${fingerprint}, ${channel}).`,
+      hint: `Restore the recorded Registry source and ordered channel, or reinstall "${packageId}" from its intended source.`,
+    }));
+  }
+
   // -------------------------------------------------------------------------
   // Install
   // -------------------------------------------------------------------------
@@ -263,7 +276,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     }
     const ctx: ScopeContext = { scope: 'platform' };
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
-    return this.withScopeMutation(scopeRoot, () => this.installInScope(ctx, scopeRoot, [spec], undefined, false, 'adapter', 'registry'));
+    return this.withScopeMutation(scopeRoot, () => this.installInScope(ctx, scopeRoot, [spec], undefined, false, 'adapter', 'registry', 'catalog'));
   }
 
   private requireTrustedRegistryInstallSource(): void {
@@ -278,6 +291,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     isUpdate = false,
     expectedKind?: EntityKind,
     requiredSource?: MarketplaceSourceKind,
+    sourceChannel: 'ordered' | 'catalog' = 'ordered',
+    updatePins?: Map<string, { id: string; entry: MarketplaceLock['plugins'][string] }>,
   ): Promise<InstallResult> {
     const installed: InstallResultEntry[] = [];
     const warnings: string[] = [];
@@ -292,10 +307,28 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     const lock = await readLockOrThrow(scopeRoot, ctx.scope);
 
     for (const spec of specs) {
+      const updatePin = updatePins?.get(spec);
+      let candidateSources = this.sources;
+      if (updatePin?.entry.source === 'marketplace' && updatePin.entry.marketplaceSource === 'registry') {
+        const { entry, id } = updatePin;
+        if (!entry.marketplaceSourceUrl || !entry.marketplaceSourceChannel || !entry.marketplaceSourceKeyFingerprint) {
+          throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_PROVENANCE_REQUIRED', {
+            details: { package: id, scope: ctx.scope },
+          }));
+        }
+        if (entry.marketplaceSourceChannel !== 'ordered') {
+          throw this.registryUpdateConfigurationError(entry, id);
+        }
+        const pinnedSource = this.sources.find(source => source.kind === 'registry' &&
+          normalizeSourceUrl(source.registrySourceUrl ?? '') === entry.marketplaceSourceUrl &&
+          keyFingerprint(source.verificationKey) === entry.marketplaceSourceKeyFingerprint);
+        if (!pinnedSource) { throw this.registryUpdateConfigurationError(entry, id); }
+        candidateSources = [pinnedSource];
+      }
       let source: MarketplaceSource | undefined;
       let resolved: Awaited<ReturnType<MarketplaceSource['resolve']>> | undefined;
       const sourceResults: string[] = [];
-      for (const configuredSource of this.sources) {
+      for (const configuredSource of candidateSources) {
         if (requiredSource && configuredSource.kind !== requiredSource) { continue; }
         const candidateSource = opts?.shareToken && configuredSource.withShareToken
           ? configuredSource.withShareToken(opts.shareToken)
@@ -317,6 +350,13 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         throw new ErrorEnvelopeError(createErrorEnvelope('KB_PLUGIN_NOT_FOUND', {
           details: { plugin: spec },
           cause: sourceResults.join('; '),
+        }));
+      }
+      if (updatePin?.entry.source === 'marketplace' && updatePin.entry.marketplaceSource === 'registry' &&
+        (resolved.id !== updatePin.entry.package || (resolved.canonicalIdentity ?? resolved.id) !== updatePin.id)) {
+        throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_PACKAGE_INVALID', {
+          message: `Registry update for "${updatePin.id}" resolved canonical identity "${resolved.canonicalIdentity ?? resolved.id}".`,
+          hint: `Keep the installed Registry identity unchanged and reinstall "${updatePin.id}" only if you intend to replace it.`,
         }));
       }
       if (expectedKind && resolved.primaryKind !== expectedKind) {
@@ -423,6 +463,11 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         trust,
         signature: resolved.signature,
         marketplaceSource: source.kind,
+        marketplaceSourceUrl: source.kind === 'registry' && source.registrySourceUrl
+          ? normalizeSourceUrl(source.registrySourceUrl) : undefined,
+        marketplaceSourceChannel: source.kind === 'registry' ? sourceChannel : undefined,
+        marketplaceSourceKeyFingerprint: source.kind === 'registry'
+          ? keyFingerprint(source.verificationKey) : undefined,
         signatureStatus: verification.signatureStatus,
       };
       const packagePath = relativeToRoot(scopeRoot, result.packageRoot);
@@ -622,12 +667,14 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       const warnings = packageIds
         ?.filter(id => !(id in lock.plugins))
         .map(id => `Plugin ${id} is not installed in the ${ctx.scope} scope and cannot be updated.`) ?? [];
+      const updatePins = new Map<string, { id: string; entry: MarketplaceLock['plugins'][string] }>();
       const specs = ids.filter(id => id in lock.plugins).map(id => {
         const entry = lock.plugins[id]!;
+        if (entry.source === 'marketplace' && entry.package) { updatePins.set(entry.package, { id, entry }); }
         return entry.package!;
       });
 
-      const result = await this.installInScope(ctx, scopeRoot, specs, undefined, true);
+      const result = await this.installInScope(ctx, scopeRoot, specs, undefined, true, undefined, undefined, 'ordered', updatePins);
       return { ...result, warnings: [...warnings, ...result.warnings] };
     });
   }
@@ -1146,6 +1193,10 @@ function normalizeSourceUrl(value: string): string {
   } catch {
     return '';
   }
+}
+
+function keyFingerprint(value?: string): string | undefined {
+  return value ? `sha256-${crypto.createHash('sha256').update(value).digest('hex')}` : undefined;
 }
 
 // ---------------------------------------------------------------------------

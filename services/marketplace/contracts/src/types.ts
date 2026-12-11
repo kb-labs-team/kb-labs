@@ -107,7 +107,7 @@ export type MarketplaceSourceResolution = MarketplaceIdentityResolution;
 
 export interface MarketplaceSource extends PackageSource {
   kind: MarketplaceSourceKind;
-  /** Configured Registry source URL used to bind public catalog picks to installs. */
+  /** Configured Registry source URL used for catalog binding and lock provenance. */
   registrySourceUrl?: string;
   /** npm registry used for project-scope package dependency resolution. */
   dependencyRegistryUrl?: string;
