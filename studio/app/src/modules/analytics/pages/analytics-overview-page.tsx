@@ -25,6 +25,7 @@ interface AdapterCardConfig {
   color: string;
   loading: boolean;
   stats: Array<{ title: string; value: number; suffix?: string; precision?: number; prefix?: ReactNode; valueColor?: string }>;
+  emptyMessage?: string;
 }
 
 /**
@@ -111,6 +112,9 @@ export function AnalyticsOverviewPage() {
         { title: 'Requests', value: llmStats?.totalRequests ?? 0 },
         { title: 'Cost', value: llmStats?.totalCost ?? 0, prefix: <DollarOutlined />, precision: 2 },
       ],
+      emptyMessage: llmStats?.totalRequests === 0
+        ? 'No model usage recorded'
+        : llmStats || llmLoading ? undefined : 'Model usage data unavailable',
     },
     {
       key: 'embeddings',
@@ -166,20 +170,24 @@ export function AnalyticsOverviewPage() {
                   onClick={() => navigate(adapter.path)}
                   style={{ cursor: 'pointer', height: '100%' }}
                 >
-                  <UIRow gutter={16}>
-                    {adapter.stats.map(stat => (
-                      <UICol span={12} key={stat.title}>
-                        <UIStatistic
-                          title={stat.title}
-                          value={stat.value}
-                          suffix={stat.suffix}
-                          precision={stat.precision}
-                          prefix={stat.prefix}
-                          valueStyle={{ fontSize: 18, color: stat.valueColor }}
-                        />
-                      </UICol>
-                    ))}
-                  </UIRow>
+                  {adapter.emptyMessage ? (
+                    <div role="status">{adapter.emptyMessage}</div>
+                  ) : (
+                    <UIRow gutter={16}>
+                      {adapter.stats.map(stat => (
+                        <UICol span={12} key={stat.title}>
+                          <UIStatistic
+                            title={stat.title}
+                            value={stat.value}
+                            suffix={stat.suffix}
+                            precision={stat.precision}
+                            prefix={stat.prefix}
+                            valueStyle={{ fontSize: 18, color: stat.valueColor }}
+                          />
+                        </UICol>
+                      ))}
+                    </UIRow>
+                  )}
                 </UICard>
               </UICol>
             );

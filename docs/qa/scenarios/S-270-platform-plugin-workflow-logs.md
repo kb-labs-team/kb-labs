@@ -19,11 +19,12 @@ A local user can investigate platform, plugin, and workflow failures from the al
 | # | Action | Expected |
 |---|---|---|
 | S-270.1 | Run `kb logs query --json` after platform and plugin activity | The command returns recent platform and plugin log entries, including each entry's level, source, message, and time. |
-| S-270.2 | Run `kb logs query --plugin-id <plugin-id> --execution-id <execution-id> --level error --json`; when Workflow is selected, use a workflow run ID as the execution ID | The result contains only matching plugin, execution, and error-level entries. Workflow-specific filtering is exercised only when Workflow is installed. |
+| S-270.2 | Run `kb logs query --plugin-id <plugin-id> --execution-id <execution-id> --level error --json` for a failing plugin execution | The result contains only entries matching the selected plugin, execution ID, and error level. |
 | S-270.3 | Run a failing plugin command and query logs with the correlation ID shown in its error | The query returns the log entry for that failing command with the same correlation ID. |
-| S-270.4 | When Studio is selected during installation, open its Logs view after the same activity and apply the plugin, execution, and level filters; use a workflow run when Workflow is selected | Studio shows the same matching log entries as the CLI query. When Studio was not selected, the CLI log commands remain available and no Studio URL is advertised. |
+| S-270.4 | When Studio is selected during installation, open its Logs view after the same activity and apply the plugin, execution, and level filters; use a workflow run when Workflow is selected | Studio shows the same matching log entries as the CLI query. CLI availability and the absence of an unselected Studio endpoint are verified by S-348. |
 | S-270.5 | Cause log output to include a secret value, then query that entry | The stored and displayed log entry contains no secrets. |
+| S-270.6 | When Workflow is selected, run a failing plugin command as a workflow step and query `kb logs query --plugin-id <plugin-id> --run-id <workflow-run-id> --level error --json` | The result contains only matching error entries for that plugin and workflow run. The run ID remains distinct from each step execution ID. This step is exercised only when Workflow is installed. |
 
 ## Decision notes
 
-This case remains planned until the installed journey proves CLI log search, correlation with a failing execution, and secret redaction. Its Studio step applies only to installs that selected Studio.
+This case remains planned until the installed journey proves unfiltered and filtered CLI queries, failure correlation, redaction in stored and human-readable output, and Studio filtering on the same installed records. The Studio step applies only to installs that selected Studio; the Workflow run filter applies only when Workflow is selected.

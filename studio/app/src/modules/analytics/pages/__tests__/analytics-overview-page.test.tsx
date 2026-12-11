@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { createErrorEnvelope, getCatalogEntry } from '@kb-labs/core-platform';
@@ -41,6 +41,33 @@ describe('AnalyticsOverviewPage', () => {
     expect(screen.getByText('3', { exact: true })).toBeDefined();
     expect(await screen.findByText(notice.message, { exact: true })).toBeDefined();
     expect(await screen.findByText(notice.hint, { exact: true })).toBeDefined();
+  });
+
+  it('labels an empty model usage result as absent instead of measured zero', async () => {
+    const analytics = new InMemoryAnalyticsBuffer();
+    const sources = {
+      analytics,
+      adapters: {
+        getLLMUsage: vi.fn().mockResolvedValue({ totalRequests: 0, totalCost: 0 }),
+        getEmbeddingsUsage: vi.fn().mockResolvedValue({ totalRequests: 0 }),
+      },
+    } as unknown as DataSources;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DataSourcesContext.Provider value={sources}>
+          <MemoryRouter>
+            <AnalyticsOverviewPage />
+          </MemoryRouter>
+        </DataSourcesContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('No model usage recorded', { exact: true })).toBeDefined();
+    const llmCard = screen.getByText('LLM Usage', { exact: true }).closest('.ant-card');
+    expect(llmCard).not.toBeNull();
+    expect(within(llmCard as HTMLElement).queryByText('Requests', { exact: true })).toBeNull();
   });
 
   it('shows the catalog hint for unsupported analytics stats', async () => {

@@ -26,7 +26,8 @@ from installer_case_steps import (commit_marketplace_install_record,
                                   requested_commit_marketplace_install_satisfied)
 import runner
 from runner import (REGISTRY, _healthy_workflow_run_detail, marketplace_install_flags,
-                    read_apply_result, registry_gateway_url_from_plan, registry_install_config)
+                    read_apply_result, registry_gateway_url_from_plan, registry_install_config,
+                    studio_analytics_fixture_environment)
 import journey_resources
 
 
@@ -91,6 +92,25 @@ class HealthyWorkflowRunLookupTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "KB_RUNTIME_WORKFLOW_UNAVAILABLE"):
             _healthy_workflow_run_detail(result)
+
+
+class StudioAnalyticsFixtureEnvironmentTests(unittest.TestCase):
+    def test_event_fixture_does_not_require_optional_model_usage(self):
+        fixture = {"eventType": "case.analytics.persist", "source": "case-fixture",
+                   "eventId": "event-123"}
+
+        self.assertEqual(studio_analytics_fixture_environment(fixture), {
+            "KB_STUDIO_ANALYTICS_EVENT_TYPE": "case.analytics.persist",
+            "KB_STUDIO_ANALYTICS_SOURCE": "case-fixture",
+            "KB_STUDIO_ANALYTICS_EVENT_ID": "event-123",
+        })
+        self.assertEqual(studio_analytics_fixture_environment({**fixture, "model": "gpt-test"}), {
+            "KB_STUDIO_ANALYTICS_EVENT_TYPE": "case.analytics.persist",
+            "KB_STUDIO_ANALYTICS_SOURCE": "case-fixture",
+            "KB_STUDIO_ANALYTICS_EVENT_ID": "event-123",
+            "KB_STUDIO_ANALYTICS_MODEL": "gpt-test",
+        })
+        self.assertEqual(studio_analytics_fixture_environment({"eventType": "incomplete"}), {})
 
 
 class WorkflowHostStateBoundaryTests(unittest.TestCase):

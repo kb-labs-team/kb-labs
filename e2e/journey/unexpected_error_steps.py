@@ -113,6 +113,49 @@ def run_unexpected_error_steps(journey, *, mode: str, env: Mapping[str, str]) ->
                            if isinstance(item, dict) and item.get('correlationId') == correlation_id), None)
             if record is None:
                 return f"{mode} {host_state} query did not return the matching correlation ID"
+            record_execution_id = record.get('executionId')
+            if not isinstance(record_execution_id, str) or not record_execution_id:
+                return f"{mode} {host_state} failure record omitted its execution ID"
+            filtered_query = run_command(
+                [cli, 'logs', 'query', '--plugin-id', fixture_package,
+                 '--execution-id', record_execution_id, '--level', 'error', '--json'],
+                cwd=platform_root, env=env, capture_output=True, text=True,
+                check=False, timeout=120,
+            )
+            if filtered_query.returncode != 0:
+                return f"{mode} {host_state} plugin/execution filter query exited {filtered_query.returncode}"
+            try:
+                filtered_envelope = json.loads(filtered_query.stdout)
+            except json.JSONDecodeError as error:
+                return f"{mode} {host_state} filtered query returned invalid JSON: {error}"
+            filtered_records = logs_from_query_envelope(filtered_envelope) if isinstance(filtered_envelope, dict) else []
+            if not filtered_records or any(
+                item.get('pluginId') != fixture_package
+                or item.get('executionId') != record_execution_id
+                or item.get('level') != 'error'
+                for item in filtered_records
+            ):
+                return f"{mode} {host_state} plugin/execution filter returned no exact error-level matches"
+            all_query = run_command(
+                [cli, 'logs', 'query', '--json'],
+                cwd=platform_root, env=env, capture_output=True, text=True,
+                check=False, timeout=120,
+            )
+            if all_query.returncode != 0:
+                return f"{mode} {host_state} unfiltered log query exited {all_query.returncode}"
+            try:
+                all_envelope = json.loads(all_query.stdout)
+            except json.JSONDecodeError as error:
+                return f"{mode} {host_state} unfiltered log query returned invalid JSON: {error}"
+            all_records = logs_from_query_envelope(all_envelope) if isinstance(all_envelope, dict) else []
+            all_record = next((item for item in all_records
+                               if isinstance(item, dict) and item.get('correlationId') == correlation_id), None)
+            if all_record is None or any(not all_record.get(key) for key in ('time', 'level', 'source', 'msg')):
+                return f"{mode} {host_state} unfiltered log query omitted the plugin record's time, level, source, or message"
+            if not any(item.get('pluginId') == fixture_package for item in all_records):
+                return f"{mode} {host_state} unfiltered log query omitted plugin records"
+            if not any(item.get('serviceId') and not item.get('pluginId') for item in all_records):
+                return f"{mode} {host_state} unfiltered log query omitted platform service records"
             serialized_error = record.get('serializedError')
             if (record.get('event') != 'plugin.handler.failed'
                     or record.get('sourceErrorClass') != 'Error'
@@ -133,6 +176,16 @@ def run_unexpected_error_steps(journey, *, mode: str, env: Mapping[str, str]) ->
                 return f"{mode} {host_state} log record contains the secret command input"
             if '[REDACTED]' not in rendered:
                 return f"{mode} {host_state} log record did not mark the secret as redacted"
+            displayed_query = run_command(
+                [cli, 'logs', 'query', '--correlation-id', correlation_id],
+                cwd=platform_root, env=env, capture_output=True, text=True,
+                check=False, timeout=120,
+            )
+            displayed_output = displayed_query.stdout + displayed_query.stderr
+            if displayed_query.returncode != 0:
+                return f"{mode} {host_state} human log query exited {displayed_query.returncode}"
+            if secret in displayed_output:
+                return f"{mode} {host_state} human log output exposed the secret command input"
             for name, value in env.items():
                 if value and redaction.is_secret_key(name) and value in rendered:
                     return f"{mode} {host_state} log record contains the value of secret environment variable {name}"
@@ -167,7 +220,7 @@ def run_unexpected_error_steps(journey, *, mode: str, env: Mapping[str, str]) ->
         'unexpected CLI error trail with host running',
         'cli',
         lambda: verify_state('host-running'),
-        cases=['S-203.26'],
+        cases=['S-203.26', 'S-270.1', 'S-270.2', 'S-270.3', 'S-270.5'],
         details=lambda: {'correlatedFailureRecords': list(correlated_records)},
     )
 

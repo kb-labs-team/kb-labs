@@ -39,11 +39,14 @@ decisions remain in force unless they conflict with this scope.
 Case applicability describes where a case applies, not which optional
 components every installation contains. A selected component's release cases
 must be verified using a profile that includes it, while the CLI-only profile
-must also work. Planned release cases are outstanding product obligations, not
-evidence of implementation or a passing release. The current coverage tooling
-gates active release cases and does not by itself enforce completion of planned
-obligations or component selection; release readiness must review both until
-the tooling supports those dimensions.
+must also work. Every applicable `release: true` case is a release obligation
+regardless of whether it is active or planned; each step needs a passing
+journey/e2e result and the case must be active before the coverage verdict can
+pass. Planned release cases are outstanding product obligations, not evidence
+of implementation or a passing release. Mark a case active only after installed
+journey evidence verifies its user-visible behavior. Coverage continues to rely
+on explicitly selected component profiles; it does not infer a selected
+component matrix from case frontmatter.
 
 Cases: S-003, S-010, S-043, S-196, S-270, S-292, S-346, S-347,
 S-348, S-349. The case frontmatter and steps define the complete current set;

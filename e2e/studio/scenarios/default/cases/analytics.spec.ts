@@ -1,7 +1,9 @@
 import { test, expect } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { dirname, join } from 'node:path'
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path'
 import { errorCatalog } from '@kb-labs/core-platform/error-envelope'
-import { openInstalledStudio } from '../../installed-studio'
+import { connectToInstalledStudio, openInstalledStudio } from '../../installed-studio'
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
 const analyticsStatsUnsupported = errorCatalog.codes.find(({ code }) => code === 'KB_ANALYTICS_STATS_UNSUPPORTED')
@@ -46,6 +48,80 @@ test('Analytics overview excludes raw adapter telemetry and retired pages stay a
     await expect(page.getByRole('heading', { name: /Cache Usage|Storage Usage|VectorStore Usage/ })).toHaveCount(0)
   }
 })
+
+if (hasFixtures('KB_STUDIO_ANALYTICS_EVENT_TYPE', 'KB_STUDIO_ANALYTICS_SOURCE',
+  'KB_STUDIO_ANALYTICS_EVENT_ID', 'KB_STUDIO_PROJECT_ID')) {
+test('Installed analytics overview shows persisted activity and distinguishes absent model usage @S-347.1 @S-347.2', async ({ page }) => {
+  test.setTimeout(360_000)
+  const projectId = requireFixture('KB_STUDIO_PROJECT_ID')
+  const eventType = requireFixture('KB_STUDIO_ANALYTICS_EVENT_TYPE')
+  const source = requireFixture('KB_STUDIO_ANALYTICS_SOURCE')
+  const eventId = requireFixture('KB_STUDIO_ANALYTICS_EVENT_ID')
+  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), projectId)
+  await connectToInstalledStudio(page.request)
+
+  const persisted = await page.request.get(`${GATEWAY}${projectServicePath(
+    projectId, 'rest', `analytics/events?type=${encodeURIComponent(eventType)}&source=${encodeURIComponent(source)}`,
+  )}`)
+  expect(persisted.ok(), 'The installed REST API must expose the analytics fixture after restart').toBe(true)
+  const eventPayload = await persisted.json() as { data?: { events?: Array<{ id?: string }> } }
+  expect(eventPayload.data?.events?.some(event => event.id === eventId),
+    'The real emitter event must still be stored after the platform restart').toBe(true)
+
+  const statsResponse = page.waitForResponse(response => response.url().includes('/analytics/stats'))
+  const llmResponse = page.waitForResponse(response => response.url().includes('/adapters/llm/usage'))
+  await page.goto(`${GATEWAY}/analytics/overview`)
+  await expect(page.getByRole('heading', { name: 'Analytics Overview', exact: true })).toBeVisible()
+  await expect(page.getByText('Total Events', { exact: true })).toBeVisible()
+  const stats = await (await statsResponse).json() as { data?: { totalEvents?: number } }
+  expect(stats.data?.totalEvents, 'The overview stats must include the recorded fixture event').toBeGreaterThan(0)
+  await expect(page.getByText(String(stats.data?.totalEvents), { exact: true })).toBeVisible()
+
+  const llm = await (await llmResponse).json() as { data?: { totalRequests?: number } }
+  const verifyUsage = async (requests: number | undefined) => {
+    if ((requests ?? 0) === 0) {
+      await expect(page.getByRole('status').getByText('No model usage recorded', { exact: true })).toBeVisible()
+    } else {
+      await expect(page.getByText('LLM Usage', { exact: true }).first()).toBeVisible()
+      await expect(page.getByText(String(requests), { exact: true })).toBeVisible()
+    }
+  }
+  await verifyUsage(llm.data?.totalRequests)
+
+  for (const label of ['Cache Usage', 'Storage Usage', 'VectorStore Usage']) {
+    await expect(page.getByText(label, { exact: true })).toHaveCount(0)
+  }
+
+  const kbBin = process.env.KB_STUDIO_KB_BIN
+  const platformRoot = process.env.KB_PLATFORM_ROOT
+  expect(kbBin, 'Installed Studio Journey must provide its installed kb executable').toBeTruthy()
+  expect(platformRoot, 'Installed Studio Journey must identify the platform root for restart').toBeTruthy()
+  const kbCreate = join(dirname(kbBin!), 'kb-create')
+  expect(kbCreate, 'The installed kb-create launcher must sit beside the installed kb executable').not.toBe(kbBin)
+  execFileSync(kbCreate, ['restart', '--platform-root', platformRoot!, '--json'], {
+    timeout: 300_000,
+    stdio: 'pipe',
+  })
+
+  const persistedAfterRestart = await page.request.get(`${GATEWAY}${projectServicePath(
+    projectId, 'rest', `analytics/events?type=${encodeURIComponent(eventType)}&source=${encodeURIComponent(source)}`,
+  )}`)
+  expect(persistedAfterRestart.ok(), 'The real emitter event must remain queryable after restart').toBe(true)
+  const afterPayload = await persistedAfterRestart.json() as { data?: { events?: Array<{ id?: string }> } }
+  expect(afterPayload.data?.events?.some(event => event.id === eventId),
+    'The same emitted event ID must remain stored after restart').toBe(true)
+
+  const afterStatsResponse = page.waitForResponse(response => response.url().includes('/analytics/stats'))
+  const afterLlmResponse = page.waitForResponse(response => response.url().includes('/adapters/llm/usage'))
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Analytics Overview', exact: true })).toBeVisible()
+  const afterStats = await (await afterStatsResponse).json() as { data?: { totalEvents?: number } }
+  expect(afterStats.data?.totalEvents).toBeGreaterThanOrEqual(stats.data?.totalEvents ?? 0)
+  await expect(page.getByText(String(afterStats.data?.totalEvents), { exact: true })).toBeVisible()
+  const afterLlm = await (await afterLlmResponse).json() as { data?: { totalRequests?: number } }
+  await verifyUsage(afterLlm.data?.totalRequests)
+})
+}
 
 function hasFixtures(...names: string[]): boolean {
   return names.every(name => Boolean(process.env[name]))

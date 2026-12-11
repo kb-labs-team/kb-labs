@@ -1021,13 +1021,14 @@ def read_coverage_result(result: CompletedProcess[str]) -> dict:
 
 
 def selectors_from_coverage(results: list[dict]) -> list[str]:
+    """Select entry points for active release cases and planned release evidence runs."""
     selected: set[str] = set()
     for coverage in results:
         mode = coverage.get("mode")
         if mode not in {"local", "secured"}:
             raise ValueError(f"unsupported QA coverage mode: {mode!r}")
         for case in coverage.get("cases", []):
-            if case.get("status") != "active" or case.get("release") is not True:
+            if case.get("status") not in {"active", "planned"} or case.get("release") is not True:
                 continue
             for step in case.get("steps", []):
                 for claim in step.get("claims", []):
@@ -1109,7 +1110,8 @@ def selection_from_coverage(results: list[dict], requested: str, *, mode: str | 
     root = resource_root()
     for coverage in results:
         for case in coverage.get("cases", []):
-            if case.get("status") != "active":
+            if (case.get("status") != "active"
+                    and not (case.get("status") == "planned" and case.get("release") is True)):
                 continue
             case_id = case.get("id")
             if not isinstance(case_id, str):

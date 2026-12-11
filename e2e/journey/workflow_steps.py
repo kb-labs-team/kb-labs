@@ -20,6 +20,7 @@ from invocations import (
     catalogued_error_hint,
     decode_ux_error_result,
     invocation_context,
+    logs_from_query_envelope,
     probe_harness_command,
     read_ux_cli_result,
     run_command,
@@ -1336,10 +1337,14 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
     journey.step("inspect failing command logs", "workflow", inspect_failure_logs,
                  cases=["S-029.3"])
 
+    structured_command_run_id = ""
+
     def inspect_structured_command_failure() -> None:
+        nonlocal structured_command_run_id
         result = _case_json_cli("S-029.4", ["workflow", "run", "--workflow-id=journey-command-fails", "--json"],
                                env=env, cwd=project)
-        detail = _case_terminal_run("S-029.4", _run_id(result), env=env, cwd=project, clock=clock, sleep=sleep)
+        structured_command_run_id = _run_id(result)
+        detail = _case_terminal_run("S-029.4", structured_command_run_id, env=env, cwd=project, clock=clock, sleep=sleep)
         steps = [step for job in _workflow_run_jobs(detail, "kb workflow runs view --json=all")
                  for step in job["steps"] if (step.get("spec") or {}).get("id") == "command-failure"]
         if detail["status"] != "failed" or len(steps) != 1 or steps[0].get("status") != "failed":
@@ -1354,10 +1359,33 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
         outputs = steps[0].get("outputs")
         if outputs != {"stdout": "partial workflow report", "stderr": "workflow failure details", "exitCode": 23}:
             raise AssertionError(f"run detail did not retain the captured command outputs: {outputs!r}")
+        query = _case_cli("S-029.4", [
+            "logs", "query", "--plugin-id", "@kb-labs/journey-workflow-command",
+            "--run-id", structured_command_run_id, "--level", "error", "--json",
+        ], env=env, cwd=project)
+        if query.returncode != 0:
+            raise AssertionError(f"workflow run log query exited {query.returncode}: {query.stdout[-500:]}")
+        log_envelope = read_ux_cli_result(query)
+        log_records = logs_from_query_envelope(log_envelope)
+        if not log_records or any(
+            record.get("pluginId") != "@kb-labs/journey-workflow-command"
+            or record.get("runId") != structured_command_run_id
+            or record.get("level") != "error"
+            for record in log_records
+        ):
+            raise AssertionError("workflow run log filter returned no exact plugin/error matches for the selected run")
+        env["KB_STUDIO_LOG_RUN_ID"] = structured_command_run_id
+        env["KB_STUDIO_LOG_PLUGIN_ID"] = "@kb-labs/journey-workflow-command"
+        env["KB_STUDIO_LOG_EXECUTION_ID"] = str(log_records[0].get("executionId", ""))
+        env["KB_STUDIO_LOG_CORRELATION_ID"] = str(log_records[0].get("correlationId", ""))
+        structured_failure_log_evidence[:] = log_records
 
+    structured_failure_log_evidence: list[dict] = []
     journey.step("inspect persisted command diagnostics and outputs", "workflow", inspect_structured_command_failure,
-                 cases=["S-029.4"], requires=("step:install plugin cron fixture",
-                                               "step:discover installed project workflow definitions"),
+                 cases=["S-029.4", "S-270.6"],
+                 details=lambda: {"workflowFailureLogRecords": list(structured_failure_log_evidence)},
+                 requires=("step:install plugin cron fixture",
+                           "step:discover installed project workflow definitions"),
                  runners=("service-local:explore", "service-secured:explore"))
 
     def inspect_history() -> None:

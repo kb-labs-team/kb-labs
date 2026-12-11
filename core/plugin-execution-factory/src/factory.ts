@@ -182,6 +182,10 @@ class NormalizingExecutionBackend implements ExecutionBackend {
       pluginVersion: descriptor.pluginVersion,
       command: request.context?.commandPath ?? request.handlerRef,
       correlationId,
+      executionId: request.executionId,
+      runId: request.descriptor?.hostContext?.host === 'workflow'
+        ? request.descriptor.hostContext.runId
+        : undefined,
       logger: this.logger,
       diagnosticStack: executionDiagnostics?.errorStack,
       workerDiagnostic: executionDiagnostics?.worker,

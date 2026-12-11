@@ -120,6 +120,26 @@ test('selected project workflow history shows its successful and failed runs @S-
   await expect(page.getByText('FAILED', { exact: true })).toBeVisible();
 });
 
+test('all selected capabilities expose successful and catalogued failed run details @S-348.4', async ({ page }) => {
+  test.skip(process.env.KB_STUDIO_COMPONENT_SELECTION_PROFILE !== 'all',
+    'Enabled for the installed all-components profile')
+  expect(projectId, 'the installed project ID must be provided').toBeTruthy()
+  expect(healthyRunId, 'the installed Workflow run must provide a successful run ID').toBeTruthy()
+  expect(failedRunId, 'the installed Workflow run must provide a failed run ID').toBeTruthy()
+
+  await openWorkflowRuns(page, projectId!)
+  await page.goto(`${GATEWAY}/p/workflows/runs/${encodeURIComponent(healthyRunId!)}`)
+  await expect(page.getByRole('heading', { name: 'journey-hello', exact: true })).toBeVisible()
+  await expect(page.getByText('Success', { exact: true })).toBeVisible()
+  await page.goto(`${GATEWAY}/p/workflows/runs/${encodeURIComponent(failedRunId!)}`)
+  await expect(page.getByRole('heading', { name: 'journey-fails', exact: true })).toBeVisible()
+  await expect(page.getByText('Failed', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Engineering', exact: true }).click()
+  await expect(page.getByText('Deliberate failure', { exact: false }).last()).toBeVisible()
+  await expect(page.getByText('Shell command failed with exit code 23', { exact: false }).last()).toBeVisible()
+  await expect(page.getByText('journey-failure-diagnostic', { exact: false }).last()).toBeVisible()
+})
+
 test('workflow run details expose terminal status, logs, and completed step artifacts @S-021.2 @S-021.3 @S-021.4 @S-021.6', async ({ page }) => {
   test.skip(!journeyEnabled, 'Enabled by the installed Studio journey hook');
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered workflow project').toBeTruthy();

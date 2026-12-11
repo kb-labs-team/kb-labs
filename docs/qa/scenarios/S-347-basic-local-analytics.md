@@ -23,8 +23,8 @@ A local user can see a small summary of recorded product activity and model usag
 
 | # | Action | Expected |
 |---|---|---|
-| S-347.1 | Open `/analytics/overview` in the selected project's Studio | The overview shows the recorded event total and model usage totals when present. It does not show adapter cache, storage, or vector-store telemetry as product analytics. If no model usage was recorded, the view identifies the absence of usage rather than presenting it as measured zero. |
-| S-347.2 | Repeat the overview request after a platform restart | Previously recorded local analytics remain available after restart. |
+| S-347.1 | Open `/analytics/overview` in the selected project's Studio and inspect its totals | The overview shows the recorded event total and model usage totals when present. It does not show adapter cache, storage, or vector-store telemetry as product analytics. If no model usage was recorded, the view identifies the absence of usage rather than presenting it as measured zero. |
+| S-347.2 | Restart the platform, then reload `/analytics/overview` for the same selected project | The same previously recorded local event remains present, and the total event count does not decrease across the restart. New events recorded during the restart window may increase the total. |
 
 ## Scope
 

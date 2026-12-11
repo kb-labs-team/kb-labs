@@ -798,6 +798,22 @@ def studio_browser_case_outcome(verdict: dict, case_id: str) -> str | None:
     return None
 
 
+def studio_analytics_fixture_environment(fixture: dict) -> dict[str, str]:
+    """Export required event fixture values while keeping model usage optional."""
+    fields = {
+        "eventType": "KB_STUDIO_ANALYTICS_EVENT_TYPE",
+        "source": "KB_STUDIO_ANALYTICS_SOURCE",
+        "eventId": "KB_STUDIO_ANALYTICS_EVENT_ID",
+    }
+    if not all(isinstance(fixture.get(key), str) and fixture[key] for key in fields):
+        return {}
+    result = {target: fixture[key] for key, target in fields.items()}
+    model = fixture.get("model")
+    if isinstance(model, str) and model:
+        result["KB_STUDIO_ANALYTICS_MODEL"] = model
+    return result
+
+
 def write_journey_diagnostic(message: str, *, env=None) -> None:
     report = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md"))
     write_report_text(report.with_name("journey-diagnostics.log"), message,
@@ -2808,7 +2824,7 @@ def _main(*, update_variant_runner=None):
                     restart_host=restart_for_workflow_history,
                 ),
             ),
-            cases=[*workflow_claims, "S-007.5", "S-029.4", "S-198.9"], record_empty_success=False,
+            cases=[*workflow_claims, "S-007.5", "S-029.4", "S-198.9", "S-270.6"], record_empty_success=False,
             runners=("service-local:explore", "service-secured:explore"),
         )
         # Persist completed workflow evidence before the optional health-run poll below.
@@ -2887,16 +2903,7 @@ def _main(*, update_variant_runner=None):
                         "KB_STUDIO_PROJECT_A_HEALTHY_RUN_ID"]
                 if studio_fixture_file.is_file():
                     analytics_fixture = json.loads(studio_fixture_file.read_text())
-                    analytics_fields = {
-                        "eventType": "KB_STUDIO_ANALYTICS_EVENT_TYPE",
-                        "source": "KB_STUDIO_ANALYTICS_SOURCE",
-                        "model": "KB_STUDIO_ANALYTICS_MODEL",
-                        "eventId": "KB_STUDIO_ANALYTICS_EVENT_ID",
-                    }
-                    if all(isinstance(analytics_fixture.get(key), str) and analytics_fixture[key]
-                           for key in analytics_fields):
-                        studio_env.update({target: analytics_fixture[key]
-                                           for key, target in analytics_fields.items()})
+                    studio_env.update(studio_analytics_fixture_environment(analytics_fixture))
                     project_event_fields = {
                         "projectAEvent": "KB_STUDIO_PROJECT_A_EVENT",
                         "projectBEvent": "KB_STUDIO_PROJECT_B_EVENT",
@@ -2910,6 +2917,32 @@ def _main(*, update_variant_runner=None):
                     studio_shell = next((step for step in recorded_service_result.get("steps", [])
                                          if step.get("capability") == "studio" and step.get("name") == "Studio shell"), None)
                     studio_shell_passed = studio_shell is not None and studio_shell.get("status") == "PASS"
+                    log_records = []
+                    workflow_log_step = next((step for step in recorded_service_result.get("steps", [])
+                                              if step.get("name") == "inspect persisted command diagnostics and outputs"), None)
+                    workflow_log_details = workflow_log_step.get("details", {}) if workflow_log_step else {}
+                    if isinstance(workflow_log_details, dict):
+                        candidates = workflow_log_details.get("workflowFailureLogRecords", [])
+                        if isinstance(candidates, list):
+                            log_records = candidates
+                    if workflow_log_step is None:
+                        error_step = next((step for step in recorded_service_result.get("steps", [])
+                                           if step.get("name") == "unexpected CLI error trail with host running"), None)
+                        error_details = error_step.get("details", {}) if error_step else {}
+                        candidates = error_details.get("correlatedFailureRecords", []) if isinstance(error_details, dict) else []
+                        if isinstance(candidates, list):
+                            log_records = candidates
+                    studio_log = next((record for record in log_records if isinstance(record, dict)
+                                       and all(isinstance(record.get(key), str) and record[key]
+                                               for key in ("pluginId", "executionId", "correlationId"))), None)
+                    if studio_log:
+                        studio_env.update({
+                            "KB_STUDIO_LOG_PLUGIN_ID": studio_log["pluginId"],
+                            "KB_STUDIO_LOG_EXECUTION_ID": studio_log["executionId"],
+                            "KB_STUDIO_LOG_CORRELATION_ID": studio_log["correlationId"],
+                            "KB_STUDIO_LOG_RUN_ID": studio_log.get("runId", ""),
+                            "KB_STUDIO_LOG_MESSAGE": str(studio_log.get("msg", "")),
+                        })
                 except (OSError, json.JSONDecodeError):
                     studio_shell_passed = False
                 if mode == "secured":
@@ -2979,8 +3012,8 @@ def _main(*, update_variant_runner=None):
                     if state_error := studio_fixture_state_error():
                         return f"BLOCKED: {state_error}"
                     passed, message = run_studio_phase(
-                        "empty-plugin-attachments", r"@S-046\.(1|2|3)",
-                        ["S-046.1", "S-046.2", "S-046.3"])
+                        "empty-plugin-attachments", r"@S-046\.(1|2|3)|@S-196\.5",
+                        ["S-046.1", "S-046.2", "S-046.3", "S-196.5"])
                     return None if passed else record_studio_browser_outcome(False, message)
 
                 def run_empty_project_b_history_phase() -> str | None:
@@ -3010,7 +3043,7 @@ def _main(*, update_variant_runner=None):
                     attachment_phase = CASE_JOURNEY.step(
                         "Studio project attachment isolation with empty Project A",
                         "studio", run_empty_plugin_attachment_phase,
-                        cases=["S-046.1", "S-046.2", "S-046.3"],
+                        cases=["S-046.1", "S-046.2", "S-046.3", "S-196.5"],
                         requires=("state:host-running", "state:project-registered"),
                         selection_requires=("step:Studio shell", "step:install plugin cron fixture"),
                         runners=("service-local:explore", "service-secured:explore"),
@@ -3170,7 +3203,10 @@ def _main(*, update_variant_runner=None):
                     studio_env.pop("KB_STUDIO_EMPTY_PROJECT_PHASE", None)
                     studio_env.pop("KB_STUDIO_EMPTY_PROJECT_B_PHASE", None)
                 def run_studio_browser_group(studio_cases: tuple[str, ...]) -> str | None:
-                    browser_claims = ([*studio_cases] if mode == "secured" else []) + ["S-122.1"]
+                    s347_ids = {"S-347.1", "S-347.2"}
+                    s347_claims = (sorted(outer_graph.journey.selected_claims.intersection(s347_ids))
+                                   if outer_graph.selection_active else sorted(s347_ids))
+                    browser_claims = ([*studio_cases] if mode == "secured" else s347_claims) + ["S-122.1", "S-270.4"]
                     studio_claims = ",".join([*browser_claims, *oauth_claims])
                     with tempfile.TemporaryDirectory(prefix=f"kb-studio-browser-{mode}-", dir="/tmp") as private_dir:
                         suite_json = Path(private_dir) / "playwright.json"
@@ -3183,7 +3219,7 @@ def _main(*, update_variant_runner=None):
                             studio_passed, studio_elapsed, studio_message = run_studio_browser_step([
                                 "/opt/kb-studio-playwright/node_modules/.bin/playwright", "test",
                                 "--config=/opt/kb-studio-playwright/playwright.config.mjs",
-                                "--grep-invert", r"@S-120\.1|@S-021\.5|@S-046\.(1|2|3)",
+                                "--grep-invert", r"@S-120\.1|@S-021\.5|@S-046\.(1|2|3)|@S-196\.5",
                             ], browser_env, service_report, mode, studio_shell_passed,
                                 cases=browser_claims, timeout=660)
                         TIMES["Studio browser journey"] = studio_elapsed
@@ -3217,7 +3253,8 @@ def _main(*, update_variant_runner=None):
                 "Studio browser journey", "studio", "studio", None,
                 cases=[
                     "S-106.1", "S-106.2", "S-106.3", "S-106.4", "S-106.5", "S-106.6",
-                    "S-107.1", "S-107.2", "S-107.3",
+                    "S-107.1", "S-107.2", "S-107.3", "S-270.4",
+                    "S-347.1", "S-347.2",
                 ], runners=("service-secured:explore",),
                 selection_requires=(
                     "step:Studio shell", "step:install plugin cron fixture",
@@ -3255,6 +3292,22 @@ def _main(*, update_variant_runner=None):
             "Studio workflow run list shows project scope and completion time",
             "studio", lambda: studio_browser_case_outcome(studio_browser_verdict, "S-122.1"),
             cases=["S-122.1"],
+            selection_requires=("step:Studio late browser verdict",),
+            runners=("service-local:explore", "service-secured:explore"),
+        )
+        capture_case_failure()
+
+        def studio_analytics_case_outcome() -> str | None:
+            claims = CASE_JOURNEY.filter_selected_claims(["S-347.1", "S-347.2"])
+            for case_id in claims or ["S-347.1", "S-347.2"]:
+                if message := studio_browser_case_outcome(studio_browser_verdict, case_id):
+                    return message
+            return None
+
+        CASE_JOURNEY.step(
+            "Studio analytics overview shows local event totals after restart",
+            "studio", studio_analytics_case_outcome,
+            cases=["S-347.1", "S-347.2"],
             selection_requires=("step:Studio late browser verdict",),
             runners=("service-local:explore", "service-secured:explore"),
         )

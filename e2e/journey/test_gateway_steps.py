@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from gateway_steps import GatewayHttpResponse, _http, run_adapter_catalog_step, run_gateway_steps, run_llm_provider_steps
+from gateway_steps import (GatewayHttpResponse, _http, _verify_marketplace_lock_install,
+                           run_adapter_catalog_step, run_gateway_steps, run_llm_provider_steps)
 from service_steps import Journey
 from test_install_layout import create_test_install_container
 
@@ -61,6 +62,34 @@ class GatewayStepTests(unittest.TestCase):
         self.env_patcher.start()
         self.addCleanup(self.env_patcher.stop)
         self.addCleanup(self.platform_temp.cleanup)
+
+    def test_s292_marketplace_lock_matches_exact_install_result_and_provenance(self):
+        lock_path = self.platform / ".kb" / "marketplace.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        package = "@kb-labs/adapters-vibeproxy"
+        install_result = {"scope": "platform", "installed": [{
+            "id": package, "version": "1.2.3", "primaryKind": "adapter",
+        }]}
+        lock_path.write_text(json.dumps({"adapters": {package: {
+            "version": "1.2.3", "integrity": "sha512-fixture",
+            "resolvedPath": "node_modules/@kb-labs/adapters-vibeproxy",
+            "source": "marketplace", "marketplaceSource": "registry",
+        }}}))
+
+        self.assertIsNone(_verify_marketplace_lock_install(lock_path, package, install_result))
+
+        lock = json.loads(lock_path.read_text())
+        lock["adapters"][package]["version"] = "1.2.2"
+        lock_path.write_text(json.dumps(lock))
+        mismatch = _verify_marketplace_lock_install(lock_path, package, install_result)
+        self.assertIn("does not match install result", mismatch or "")
+
+    def test_s292_rejects_install_result_without_exact_adapter_identity(self):
+        lock_path = self.platform / ".kb" / "marketplace.lock"
+        install_result = {"scope": "platform", "installed": [{"id": "different-package", "version": "1.2.3",
+                                          "primaryKind": "adapter"}]}
+        mismatch = _verify_marketplace_lock_install(lock_path, "@kb-labs/adapters-vibeproxy", install_result)
+        self.assertIn("does not identify a resolved version", mismatch or "")
 
     def test_http_response_is_normalized_once_with_success_metadata_and_error_payload(self):
         fixture_root = Path(__file__).resolve().parents[2] / "core" / "platform" / "contracts" / "ux-result" / "fixtures" / "valid"

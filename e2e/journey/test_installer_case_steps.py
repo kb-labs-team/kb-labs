@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import socket
 from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
@@ -41,6 +42,8 @@ from installer_case_steps import (_add_installed_manifest_requirement, _data, _s
                                   assert_root_offset, run_json_install_project_step,
                                   installer_primary_host_guard, run_fixture_group,
                                   run_uninstall_decline_step, run_missing_project_request_steps, _service_ids_match,
+                                  start_historical_workflow_port_holder,
+                                  stop_historical_workflow_port_holder,
                                   _snapshot_installation_owned_tree, shim_owner_matches,
                                   assert_foreign_shim_diagnosis, assert_other_shim_diagnosis,
                                   assert_gateway_index_diagnosis, verify_installation_spellings,
@@ -98,13 +101,40 @@ class OptionalComponentPromptTests(unittest.TestCase):
         installer_case_steps.assert_unselected_capability_absent(
             404, b'{"statusCode":404,"error":"Not Found"}', "Studio")
 
+    def test_historical_workflow_port_holder_preserves_an_existing_listener(self):
+        with socket.socket() as existing:
+            existing.bind(("127.0.0.1", 0))
+            existing.listen(1)
+            port = existing.getsockname()[1]
+            self.assertIsNone(start_historical_workflow_port_holder(port))
+            self.assertGreaterEqual(existing.fileno(), 0)
+            with socket.socket() as probe:
+                self.assertEqual(probe.connect_ex(("127.0.0.1", port)), 0)
+
+    def test_historical_workflow_port_holder_stops_only_its_child_process(self):
+        process = start_historical_workflow_port_holder(0)
+        self.assertIsNotNone(process)
+        self.assertIsNone(process.poll())
+        stop_historical_workflow_port_holder(process)
+        self.assertIsNotNone(process.poll())
+
     def test_installed_matrix_claims_the_installed_case_steps(self):
         journey = installer_case_steps.run_installed_component_selection_matrix_step(
             launcher="must-not-run", stable_index=Path("unused"), platform_root=Path("/tmp"),
             selection=read_journey_selection({"KB_JOURNEY_CASES": "S-351.1",
                                               "KB_JOURNEY_SELECTED_STEPS": "S-351.1"}),
-            env=None)
-        self.assertEqual(journey.steps[0].cases, ["S-348.1", "S-348.2", "S-348.3", "S-348.5"])
+            env=None, registry="http://registry.invalid")
+        self.assertEqual(journey.steps[0].cases,
+                         ["S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5"])
+        self.assertEqual(journey.steps[0].status, "SKIPPED")
+
+    def test_machine_selection_journey_claims_installed_request_to_restart_path(self):
+        journey = installer_case_steps.run_machine_component_selection_step(
+            launcher="must-not-run", stable_index=Path("unused"), platform_root=Path("/tmp"),
+            selection=read_journey_selection({"KB_JOURNEY_CASES": "S-348.4",
+                                              "KB_JOURNEY_SELECTED_STEPS": "S-348.4"}),
+            env=None, registry="http://registry.invalid")
+        self.assertEqual(journey.steps[0].cases, ["S-348.7"])
         self.assertEqual(journey.steps[0].status, "SKIPPED")
 
     def test_extracts_component_choices_and_cli_only_option_from_tty_prompts(self):
@@ -2953,7 +2983,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                         "S-025.3", "S-025.4", "S-025.5", "S-025.6", "S-191.7",
                         "S-053.2", "S-053.3", "S-053.4", "S-053.5", "S-053.6", "S-053.7", "S-053.8",
                         "S-187.4", "S-187.5", "S-187.6", "S-187.9", "S-187.11", "S-187.12", "S-124.14",
-                        "S-348.1", "S-348.2", "S-348.3", "S-348.5", "S-348.6"}
+                        "S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5", "S-348.6", "S-348.7"}
             self.assertEqual(set(claims), expected)
             self.assertEqual(owners["S-023.17"], "install, update twice, restart, and uninstall inside a fresh container")
             blocked = {"PC-001.5", "S-023.16", "S-223.3", "S-181.6"}

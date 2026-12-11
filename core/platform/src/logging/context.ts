@@ -17,6 +17,8 @@ export interface LogCorrelationContext {
   traceId?: string;
   spanId?: string;
   tenantId?: string;
+  runId?: string;
+  executionId?: string;
 }
 
 /** Identity inherited by code executed on behalf of a plugin. */
@@ -87,6 +89,8 @@ const INHERITED_FIELDS = new Set<keyof LogContext>([
   "traceId",
   "spanId",
   "tenantId",
+  "runId",
+  "executionId",
   "pluginId",
   "pluginVersion",
   "pluginKind",

@@ -152,6 +152,40 @@ def _install_error(result: CompletedProcess[str]) -> str:
     return (result.stderr or result.stdout).strip() or f"install exited with status {result.returncode}"
 
 
+def _verify_marketplace_lock_install(lock_path: Path, package: str,
+                                    install_result: dict[str, object]) -> str | None:
+    """Tie the installed lock entry to the exact package version returned by install."""
+    if install_result.get("scope") != "platform":
+        return "marketplace install result does not confirm platform scope"
+    installed = install_result.get("installed")
+    if not isinstance(installed, list):
+        return "marketplace install result does not contain an installed package list"
+    resolved = next((item for item in installed if isinstance(item, dict)
+                     and item.get("id") == package), None)
+    if not isinstance(resolved, dict) or not isinstance(resolved.get("version"), str) or not resolved["version"]:
+        return f"marketplace install result does not identify a resolved version for {package}"
+    if resolved.get("primaryKind") != "adapter":
+        return f"marketplace install result does not identify {package} as an adapter"
+    try:
+        lock = json.loads(lock_path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        return f"platform marketplace lock could not be read after VibeProxy install: {error}"
+    adapters = lock.get("adapters") if isinstance(lock, dict) else None
+    if not isinstance(adapters, dict):
+        return "platform marketplace lock does not contain an adapter map"
+    entry = adapters.get(package)
+    if not isinstance(entry, dict):
+        return "marketplace lock does not contain the installed VibeProxy adapter identity"
+    if entry.get("version") != resolved["version"]:
+        return (f"marketplace lock version {entry.get('version')!r} does not match install result "
+                f"{resolved['version']!r} for {package}")
+    if (entry.get("source") != "marketplace" or not entry.get("integrity")
+            or entry.get("marketplaceSource") not in {"npm", "registry"}
+            or not entry.get("resolvedPath")):
+        return f"marketplace lock has incomplete version or provenance for {package}: {entry!r}"
+    return None
+
+
 def _store_studio_llm_model(model: str | None) -> None:
     fixture_file = journey_value("KB_JOURNEY_STUDIO_FIXTURE_FILE", "")
     if not model or not fixture_file:
@@ -286,18 +320,7 @@ def _run_llm_provider_steps(journey: Journey, *, project_id: str, project_root: 
         platform_root = active_platform_root(Path(journey_value(
             "KB_JOURNEY_PLATFORM_ROOT", str(Path.home() / "kb-platform"))))
         lock_path = platform_root / ".kb" / "marketplace.lock"
-        try:
-            lock = json.loads(lock_path.read_text())
-        except (OSError, json.JSONDecodeError) as error:
-            return f"platform marketplace lock could not be read after VibeProxy install: {error}"
-        entry = lock.get("adapters", {}).get(vibeproxy_package)
-        if not isinstance(entry, dict):
-            return "marketplace lock does not contain the installed VibeProxy adapter identity"
-        if (entry.get("source") != "marketplace" or not entry.get("version")
-                or not entry.get("integrity") or entry.get("marketplaceSource") not in {"npm", "registry"}
-                or not entry.get("resolvedPath")):
-            return f"marketplace lock has incomplete version or provenance for {vibeproxy_package}: {entry!r}"
-        return None
+        return _verify_marketplace_lock_install(lock_path, vibeproxy_package, _json_object(vibe_install))
 
     journey.step("install VibeProxy adapter prerequisite", "gateway", lambda: (
         verify_vibeproxy_marketplace_lock() if vibe_install.returncode == 0

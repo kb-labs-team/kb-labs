@@ -112,7 +112,7 @@ function makeBackend(mode: (typeof backends)[number], platform: PlatformServices
   return createNormalizedExecutionBackend(rawBackend, logger, mode);
 }
 
-function makeRequest(handler: FailureFixture, correlationId: string, hostType: 'cli' | 'rest' = 'cli'): ExecutionRequest {
+function makeRequest(handler: FailureFixture, correlationId: string, hostType: 'cli' | 'rest' | 'workflow' = 'cli'): ExecutionRequest {
   const fixturePath = fileURLToPath(new URL(`./fixtures/${handler}`, import.meta.url));
   return {
     executionId: `${correlationId}-execution`,
@@ -128,7 +128,9 @@ function makeRequest(handler: FailureFixture, correlationId: string, hostType: '
       permissions: {},
       hostContext: hostType === 'cli'
         ? { host: 'cli', binaryName: 'kb', argv: [], flags: {} }
-        : { host: 'rest', method: 'POST', path: '/plugins/failure', headers: {} },
+        : hostType === 'rest'
+          ? { host: 'rest', method: 'POST', path: '/plugins/failure', headers: {} }
+          : { host: 'workflow', workflowId: 'workflow-270', runId: 'run-270', stepId: 'step-270', attempt: 1 },
     } as ExecutionRequest['descriptor'],
     context: { commandPath: 'fixture failure' },
   };
@@ -186,6 +188,30 @@ describe('persistence failure at the normalized result boundary', () => {
 });
 
 describe.each(backends)('%s real failure dispatch', (mode) => {
+  it('preserves step execution and workflow run IDs on a plugin failure log', async () => {
+    const logger = new MemoryLoggerSink();
+    const platform = { logger, getAdapter: () => undefined } as unknown as PlatformServices;
+    const backend = makeBackend(mode, platform, logger);
+    const correlationId = `${mode}-workflow-failure-context`;
+    const request = makeRequest('thrown-failure-handler.js', correlationId, 'workflow');
+
+    try {
+      const result = await backend.execute(request);
+      expect(result.ok).toBe(false);
+      const [record] = logger.queryByCorrelationId(correlationId);
+      expect(record).toMatchObject({
+        event: 'plugin.handler.failed',
+        correlationId,
+        executionId: request.executionId,
+        runId: 'run-270',
+        pluginId: '@kb-labs/failure-fixture',
+        level: 'error',
+      });
+    } finally {
+      await backend.shutdown();
+    }
+  });
+
   it.each(failures)('validates the $label envelope and records safe correlated diagnostics', async (failure) => {
     const logger = new MemoryLoggerSink();
     const platform = { logger, getAdapter: () => undefined } as unknown as PlatformServices;

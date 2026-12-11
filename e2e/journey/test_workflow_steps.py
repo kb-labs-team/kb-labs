@@ -510,6 +510,15 @@ class WorkflowJourneyTests(unittest.TestCase):
                               "journey-cancel": "cancel-run", "journey-progress": "progress-run",
                               "real-work": "real-run", "journey-rerun": "source-run"}.get(workflow_arg, "failed-run")
                     output = {"ok": True, "data": {"runId": run_id, "status": "queued"}}
+                elif args[:3] == ["logs", "query", "--plugin-id"]:
+                    plugin_id = args[3]
+                    run_id = args[args.index("--run-id") + 1]
+                    self.assertEqual(plugin_id, "@kb-labs/journey-workflow-command")
+                    output = {"ok": True, "data": {"data": {"logs": [{
+                        "level": "error", "pluginId": plugin_id, "runId": run_id,
+                        "executionId": "step-execution-270", "correlationId": "workflow-error-correlation",
+                        "msg": "workflow plugin failure [REDACTED]", "source": "workflow-plugin-execution",
+                    }]}}}
                 elif args[:3] == ["workflow", "runs", "cancel"]:
                     if cancelled[0]:
                         return CompletedProcess(args, 1, "", stderr="Run is already finished")
@@ -717,6 +726,8 @@ class WorkflowJourneyTests(unittest.TestCase):
                 workflow_steps._local_process_running = old_process_running
 
         self.assertEqual(journey_env.get("KB_STUDIO_DIAGNOSTIC_RUN_ID"), "failed-run")
+        self.assertEqual(journey_env.get("KB_STUDIO_LOG_RUN_ID"), "command-failed-run")
+        self.assertEqual(journey_env.get("KB_STUDIO_LOG_EXECUTION_ID"), "step-execution-270")
         self.assertEqual(successful_workflow_commands, ["journey-hello"])
 
         result = journey.result()
@@ -737,7 +748,7 @@ class WorkflowJourneyTests(unittest.TestCase):
             "S-143.1", "S-143.2", "S-143.3", "S-143.4",
             "S-006.3", "S-007.1", "S-007.2", "S-007.3", "S-351.1", "S-351.2", "S-351.3", "S-009.1", "S-009.2", "S-009.3", "S-009.4", "PC-002.5",
             "S-198.9",
-            "S-029.1", "S-029.2", "S-029.3", "S-029.4", "S-044.1", "S-044.2", "S-044.3", "S-044.4",
+            "S-029.1", "S-029.2", "S-029.3", "S-029.4", "S-270.6", "S-044.1", "S-044.2", "S-044.3", "S-044.4",
             "S-044.5", "S-044.6", "S-044.7", "S-044.8", "S-044.9",
             "S-056.1", "S-056.2", "S-056.3",
         })

@@ -1250,6 +1250,18 @@ SERVICE_GROUPS = {
                               "depends_on": ("host-running", "project-registered", "marketplace-available", "service-api-session")},
     "commit-first-use": {"capabilities": {"commit-plugin"},
                          "depends_on": ("host-running", "project-registered", "marketplace-available", "fixtures-installed", "service-api-session")},
+    "adapter-author": {"capabilities": {"adapter-author"},
+                       "depends_on": ("host-running", "project-registered", "marketplace-available"),
+                       "cases": tuple(f"S-346.{step}" for step in range(1, 7)),
+                       "steps": (
+                           "scaffold standalone local adapter",
+                           "install dependencies and build generated adapter",
+                           "implement deterministic Commit plan in ILLM adapter",
+                           "build link bind and restart local adapter",
+                           "prepare isolated project with S-350 Commit fixture",
+                           "run Commit dry-run through the generated platform adapter",
+                           "verify resolved adapter and remaining slots",
+                       )},
     "marketplace-registry": {"capabilities": {"marketplace-registry"},
                              "depends_on": ("host-running", "project-registered", "service-api-session")},
     "marketplace-fixtures": {"capabilities": set(),
@@ -1257,7 +1269,8 @@ SERVICE_GROUPS = {
                              "produces": ("fixtures-installed",)},
     "mcp": {"capabilities": {"mcp"}, "depends_on": ("host-running", "project-registered", "fixtures-installed", "service-api-session")},
     "studio": {"capabilities": {"studio"}, "depends_on": ("host-running", "project-registered", "service-api-session")},
-    "analytics": {"capabilities": {"analytics"}, "depends_on": ("host-running", "project-registered", "fixtures-installed", "service-api-session")},
+    "analytics": {"capabilities": {"analytics"}, "cases": ("S-347.1", "S-347.2"),
+                  "depends_on": ("host-running", "project-registered", "fixtures-installed", "service-api-session")},
     "gateway-extra": {"capabilities": {"gateway-extra"}, "depends_on": ("host-running", "session", "service-api-session")},
     "agent-session": {"capabilities": {"agent-session"},
                        "depends_on": ("host-running", "project-registered", "agent-plugin-installed", "service-api-session"),
@@ -1391,7 +1404,7 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
         "unexpected-error-trail",
         "cli",
         lambda: run_unexpected_error_steps(journey, mode=journey.mode, env=env),
-        cases=["S-203.26"],
+        cases=["S-203.26", "S-270.1", "S-270.2", "S-270.3", "S-270.5"],
         record_empty_success=False,
     )
     project_id = service_project(graph)["id"]
@@ -1843,6 +1856,22 @@ def main() -> int:
         graph.flow("Commit plugin first use", "commit-first-use", "commit-plugin",
                    commit_first_use, record_empty_success=False)
 
+        def adapter_author() -> None:
+            if not project_root:
+                raise RuntimeError("project-registered state did not provide a root for the adapter author loop")
+            if not isinstance(fixture_entry, dict):
+                raise RuntimeError("S-350 Commit fixture was not prepared before the adapter author loop")
+            from adapter_author_steps import run_adapter_author_steps
+            adapter_env = env.copy()
+            adapter_env["KB_JOURNEY_PLATFORM_ROOT"] = journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)
+            adapter_env["KB_JOURNEY_REGISTRY"] = registry
+            run_adapter_author_steps(journey, adapter_env["KB_JOURNEY_PLATFORM_ROOT"],
+                                     Path.home() / ".local/bin/kb", registry,
+                                     run_command, adapter_env, fixture_entry)
+
+        graph.flow("Local adapter author loop", "adapter-author", "adapter-author",
+                   adapter_author, record_empty_success=False)
+
         def registry_marketplace_lane() -> str | None:
             if not project_root:
                 return "project-registered state did not provide the Registry lane project root"
@@ -1918,7 +1947,7 @@ def main() -> int:
                                      if graph.states.get("fixtures-installed", {}).get("passed") is True else ""),
                        project_b_root=(service_project_b(graph).get("projectBRoot", "")
                                        if graph.states.get("fixtures-installed", {}).get("passed") is True else "")),
-                   cases=["S-191.1", "S-201.3"], record_empty_success=False)
+                   cases=["S-191.1", "S-201.3", "S-347.1", "S-347.2"], record_empty_success=False)
         graph.flow("gateway extras", "gateway-extra", "gateway-extra",
                    lambda: run_gateway_steps(
                        journey, token=service_api_token(graph), project_id=project_id,
