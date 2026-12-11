@@ -385,6 +385,19 @@ install time overrides that default and persists across updates. Once the public
 Registry is live, changing the release-owned default to Registry-first is a
 separate owner decision. Case: S-268.9.
 
+## 2026-11-24
+
+### Studio Registry catalog is public; installs require a matching trusted source
+
+Studio's separate Marketplace catalog reads public Registry metadata through
+the configured public Registry Gateway endpoint. The default catalog remains
+read-only when the host has no explicit Registry URL and signing key. Catalog
+installation is enabled only when the host can verify that the configured
+trusted Registry is the same source as the displayed catalog. Catalog-selected
+plugins install through the Registry-only project API; adapters use the
+Registry-only platform API. Neither path silently falls back to npm, and the
+generic Marketplace source order remains unchanged. Case: S-322.
+
 ## 2026-10-21
 
 ### Marketplace management is built in; the publishing registry is optional
