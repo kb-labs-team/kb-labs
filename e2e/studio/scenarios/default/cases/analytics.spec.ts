@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path'
 import { errorCatalog } from '@kb-labs/core-platform/error-envelope'
 import { connectToInstalledStudio, openInstalledStudio } from '../../installed-studio'
+import { runProcessSync } from '../../../kb-command'
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
 const analyticsStatsUnsupported = errorCatalog.codes.find(({ code }) => code === 'KB_ANALYTICS_STATS_UNSUPPORTED')
@@ -98,7 +98,7 @@ test('Installed analytics overview shows persisted activity and distinguishes ab
   expect(platformRoot, 'Installed Studio Journey must identify the platform root for restart').toBeTruthy()
   const kbCreate = join(dirname(kbBin!), 'kb-create')
   expect(kbCreate, 'The installed kb-create launcher must sit beside the installed kb executable').not.toBe(kbBin)
-  execFileSync(kbCreate, ['restart', '--platform-root', platformRoot!, '--json'], {
+  runProcessSync(kbCreate, ['restart', '--platform-root', platformRoot!, '--json'], {
     timeout: 300_000,
     stdio: 'pipe',
   })

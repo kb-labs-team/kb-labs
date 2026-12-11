@@ -3204,7 +3204,7 @@ def _main(*, update_variant_runner=None):
                     studio_env.pop("KB_STUDIO_EMPTY_PROJECT_B_PHASE", None)
                 def run_studio_browser_group(studio_cases: tuple[str, ...]) -> str | None:
                     s347_ids = {"S-347.1", "S-347.2"}
-                    s347_claims = (sorted(outer_graph.journey.selected_claims.intersection(s347_ids))
+                    s347_claims = (outer_graph.journey.filter_selected_claims(sorted(s347_ids))
                                    if outer_graph.selection_active else sorted(s347_ids))
                     browser_claims = ([*studio_cases] if mode == "secured" else s347_claims) + ["S-122.1", "S-270.4"]
                     studio_claims = ",".join([*browser_claims, *oauth_claims])
