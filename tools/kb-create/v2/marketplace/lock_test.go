@@ -130,7 +130,7 @@ func TestWriteLockCarriesMarketplacePluginIdentityAcrossPlatformUpdate(t *testin
 	}
 }
 
-// case: S-341.1
+// case: S-343.1
 func TestWriteLockPreservesMarketplaceProvenanceAcrossPlatformUpdate(t *testing.T) {
 	activeRoot, targetRoot := t.TempDir(), t.TempDir()
 	writeRawJSON(t, activeRoot, `{"schema":"kb.marketplace/3","plugins":{"@kb-labs/commit":{"version":"2.1.0","integrity":"sha256-commit","package":"@kb-labs/commit","source":"marketplace","marketplaceSource":"registry","signatureStatus":"verified","marketplaceSourceUrl":"https://registry.example.test","marketplaceSourceChannel":"catalog","marketplaceSourceKeyFingerprint":"sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","enabled":true}}}`)
@@ -157,7 +157,7 @@ func TestWriteLockPreservesMarketplaceProvenanceAcrossPlatformUpdate(t *testing.
 	}
 }
 
-// case: S-341.2
+// case: S-343.2
 func TestMarketplaceLockRejectsInvalidOrMisplacedProvenance(t *testing.T) {
 	for name, item := range map[string]string{
 		"invalid URL":         `"marketplaceSourceUrl":"file:///tmp/registry"`,

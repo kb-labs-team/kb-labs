@@ -1,5 +1,5 @@
 ---
-id: S-341
+id: S-343
 title: Platform update — preserve Marketplace Registry provenance
 persona: platform-owner
 area: marketplace
@@ -24,8 +24,8 @@ Marketplace plugin, and rejects malformed or misplaced provenance in the lock.
 
 | # | Action | Expected |
 |---|---|---|
-| S-341.1 | Run a platform update that rewrites the lock while carrying the installed Marketplace plugin forward | The resulting lock retains the exact Registry URL, channel, and signing-key fingerprint on the plugin entry. |
-| S-341.2 | Change the Registry URL to a non-HTTP(S) URL, set an unsupported channel or malformed fingerprint, or attach Registry provenance to a platform/local entry; then run an operation that reads the lock | The lock is rejected with a validation error before the update proceeds; the existing installation and lock are left unchanged. |
+| S-343.1 | Run a platform update that rewrites the lock while carrying the installed Marketplace plugin forward | The resulting lock retains the exact Registry URL, channel, and signing-key fingerprint on the plugin entry. |
+| S-343.2 | Change the Registry URL to a non-HTTP(S) URL, set an unsupported channel or malformed fingerprint, or attach Registry provenance to a platform/local entry; then run an operation that reads the lock | The lock is rejected with a validation error before the update proceeds; the existing installation and lock are left unchanged. |
 
 ## Source
 
