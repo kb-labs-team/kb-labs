@@ -38,7 +38,10 @@ function asMarketplaceSource(source: PackageSource, kind: MarketplaceSource['kin
   return {
     ...base,
     kind,
-    ...(kind === 'registry' ? { verificationKey: marketplaceServiceTestPublicKey } : {}),
+    ...(kind === 'registry' ? {
+      registrySourceUrl: 'https://registry.example.test',
+      verificationKey: marketplaceServiceTestPublicKey,
+    } : {}),
     async resolveIdentity(identity) {
       const resolved = await source.resolve(identity);
       if (kind !== 'registry') { return { status: 'found', package: resolved }; }
@@ -586,6 +589,32 @@ describe('MarketplaceService', () => {
       expect(result.installed[0]).toMatchObject({ id: packageId, version: '1.5.0' });
       expect((await readMarketplaceLock(projectRoot, new DiagnosticCollector()))?.plugins[packageId])
         .toMatchObject({ version: '1.5.0', integrity });
+    });
+
+    // case: S-339.1
+    it('keeps Registry provenance when updating a Registry plugin', async () => {
+      const packageId = '@kb-labs/update-plugin';
+      const projectRoot = path.join(tmpDir, 'registry-update-project');
+      const { dir, integrity } = await createPluginDir(projectRoot, 'registry-update-plugin', packageId, '1.4.0');
+      const info = { dir, version: '1.4.0', integrity };
+      const registrySource = createMockSource(new Map([[packageId, info]]));
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(projectRoot, '.kb', 'kb.config.json'), '{}');
+      const service = makeMarketplaceService({ platformRoot: tmpDir, registrySource });
+
+      await service.install({ scope: 'project', projectRoot }, [packageId]);
+      info.version = '1.5.0';
+      const result = await service.update({ scope: 'project', projectRoot }, [packageId]);
+      const lock = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+
+      expect(result.installed[0]).toMatchObject({ id: packageId, version: '1.5.0', source: 'registry' });
+      expect(lock?.plugins[packageId]).toMatchObject({
+        version: '1.5.0',
+        marketplaceSource: 'registry',
+        marketplaceSourceUrl: 'https://registry.example.test',
+        marketplaceSourceChannel: 'ordered',
+        marketplaceSourceKeyFingerprint: `sha256-${crypto.createHash('sha256').update(marketplaceServiceTestPublicKey).digest('hex')}`,
+      });
     });
 
     it('warns for unknown requested packages and leaves existing pins unchanged', async () => {
