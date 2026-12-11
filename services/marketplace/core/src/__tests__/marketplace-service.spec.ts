@@ -617,6 +617,92 @@ describe('MarketplaceService', () => {
       });
     });
 
+    // case: S-339.2
+    it.each(['Registry URL', 'signing key'])('refuses Registry updates after the configured %s changes', async changedTrust => {
+      const packageId = '@kb-labs/update-trust-plugin';
+      const projectRoot = path.join(tmpDir, 'registry-update-trust-project');
+      const { dir, integrity } = await createPluginDir(projectRoot, 'registry-update-trust-plugin', packageId, '1.4.0');
+      const info = { dir, version: '1.4.0', integrity };
+      const source = asMarketplaceSource(createMockSource(new Map([[packageId, info]])), 'registry');
+      const sources = [source];
+      const resolveSpy = vi.spyOn(source, 'resolveIdentity');
+      const installSpy = vi.spyOn(source, 'install');
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(projectRoot, '.kb', 'kb.config.json'), '{}');
+      const service = makeMarketplaceService({ platformRoot: tmpDir, sources });
+
+      await service.install({ scope: 'project', projectRoot }, [packageId]);
+      const lockBefore = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+      if (changedTrust === 'Registry URL') { source.registrySourceUrl = 'https://replacement.example.test'; }
+      else { source.verificationKey = 'replacement-key'; }
+
+      await expect(service.update({ scope: 'project', projectRoot }, [packageId]))
+        .rejects.toMatchObject({ envelope: { code: 'KB_CONFIG_INVALID' } });
+
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+      expect(installSpy).toHaveBeenCalledTimes(1);
+      expect(await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project')).toEqual(lockBefore);
+    });
+
+    // case: S-339.3
+    it('does not fall back when the pinned Registry leaves the ordered source list', async () => {
+      const packageId = '@kb-labs/update-channel-plugin';
+      const projectRoot = path.join(tmpDir, 'registry-update-channel-project');
+      const { dir, integrity } = await createPluginDir(projectRoot, 'registry-update-channel-plugin', packageId, '1.4.0');
+      const info = { dir, version: '1.4.0', integrity };
+      const registry = asMarketplaceSource(createMockSource(new Map([[packageId, info]])), 'registry');
+      const fallback = asMarketplaceSource(createMockSource(new Map([[packageId, info]])), 'npm');
+      const registryResolve = vi.spyOn(registry, 'resolveIdentity');
+      const fallbackResolve = vi.spyOn(fallback, 'resolveIdentity');
+      const sources = [registry, fallback];
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(projectRoot, '.kb', 'kb.config.json'), '{}');
+      const service = makeMarketplaceService({ platformRoot: tmpDir, sources });
+
+      await service.install({ scope: 'project', projectRoot }, [packageId]);
+      const lockBefore = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+      sources.splice(0, 1);
+
+      await expect(service.update({ scope: 'project', projectRoot }, [packageId]))
+        .rejects.toMatchObject({ envelope: { code: 'KB_CONFIG_INVALID' } });
+
+      expect(registryResolve).toHaveBeenCalledTimes(1);
+      expect(fallbackResolve).not.toHaveBeenCalled();
+      expect(await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project')).toEqual(lockBefore);
+    });
+
+    // case: S-339.4
+    it('refuses Registry updates that resolve to a different canonical plugin identity', async () => {
+      const packageId = '@kb-labs/update-identity-plugin';
+      const wrongIdentity = '@kb-labs/replacement-plugin';
+      const projectRoot = path.join(tmpDir, 'registry-update-identity-project');
+      const { dir, integrity } = await createPluginDir(projectRoot, 'registry-update-identity-plugin', packageId, '1.4.0');
+      const info = { dir, version: '1.4.0', integrity };
+      const source = asMarketplaceSource(createMockSource(new Map([[packageId, info]])), 'registry');
+      const resolveSpy = vi.spyOn(source, 'resolveIdentity');
+      const installSpy = vi.spyOn(source, 'install');
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(projectRoot, '.kb', 'kb.config.json'), '{}');
+      const service = makeMarketplaceService({ platformRoot: tmpDir, sources: [source] });
+
+      await service.install({ scope: 'project', projectRoot }, [packageId]);
+      const lockBefore = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+      const initialResolution = await source.resolveIdentity(packageId);
+      if (initialResolution.status !== 'found') { throw new Error('test package failed to resolve'); }
+      resolveSpy.mockResolvedValue({ status: 'found', package: {
+        ...initialResolution.package,
+        id: wrongIdentity,
+        canonicalIdentity: wrongIdentity,
+        version: '1.5.0',
+      } });
+
+      await expect(service.update({ scope: 'project', projectRoot }, [packageId]))
+        .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_PACKAGE_INVALID' } });
+
+      expect(installSpy).toHaveBeenCalledTimes(1);
+      expect(await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project')).toEqual(lockBefore);
+    });
+
     it('warns for unknown requested packages and leaves existing pins unchanged', async () => {
       const packageId = '@kb-labs/pinned-plugin';
       const unknownPackageId = '@kb-labs/not-published';
