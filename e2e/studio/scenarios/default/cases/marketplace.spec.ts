@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
 const accessMode = process.env.KB_ACCESS_MODE ?? 'local'
+const enabled = process.env.KB_STUDIO_MARKETPLACE_JOURNEY === '1'
 const projectAName = process.env.KB_STUDIO_MARKETPLACE_PROJECT_A_NAME ?? 'Project-A'
 const projectBName = process.env.KB_STUDIO_MARKETPLACE_PROJECT_B_NAME ?? 'Project-B'
 
