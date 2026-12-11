@@ -11,7 +11,7 @@ const enabled = process.env.KB_DEV_STAND_E2E === '1'
 const ROOT = resolve(process.cwd(), '../..')
 const OFFSET = process.env.KB_DEV_STAND_NET_OFFSET ?? '0'
 
-test('workspace dev stand serves Studio, runs a project workflow, and preserves it over restart @S-338.2 @S-338.3 @S-338.4 @S-338.5 @S-338.6 @S-338.7', async ({ page }) => {
+test('workspace dev stand serves Studio, runs a project workflow, and preserves it over restart @S-345.2 @S-345.3 @S-345.4 @S-345.5 @S-345.6 @S-345.7', async ({ page }) => {
   test.skip(!enabled, 'Runs against the isolated workspace dev stand when KB_DEV_STAND_E2E=1')
   test.setTimeout(180_000)
 

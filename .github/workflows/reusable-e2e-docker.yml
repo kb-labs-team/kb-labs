@@ -284,6 +284,87 @@ jobs:
       - name: Start platform
         run: docker compose up -d --no-build platform
 
+      - name: Probe private Registry from platform network
+        if: inputs.suite == 'marketplace-registry' || inputs.suite == 'marketplace'
+        run: |
+          mkdir -p /tmp/e2e-logs
+          configured_services="$(docker compose config --services 2>/dev/null || true)"
+          running_services="$(docker compose ps --services --status running 2>/dev/null || true)"
+          registry_container_id="$(docker compose ps -a -q marketplace-registry 2>/dev/null | head -n 1)"
+          registry_configured=false
+          registry_running=false
+          registry_state='{"status":"missing"}'
+          if printf '%s\n' "$configured_services" | grep -Fxq marketplace-registry; then registry_configured=true; fi
+          if printf '%s\n' "$running_services" | grep -Fxq marketplace-registry; then registry_running=true; fi
+          if [ -n "$registry_container_id" ]; then
+            registry_state="$(docker inspect "$registry_container_id" | jq -c '.[0] | .State as $state | {status: (if (["created", "restarting", "running", "paused", "exited", "dead"] | index($state.Status)) then $state.Status else "unknown" end), exitCode: (if (($state.ExitCode | type) == "number" and $state.ExitCode >= 0 and $state.ExitCode <= 255) then $state.ExitCode else null end), oomKilled: ($state.OOMKilled == true), restartCount: (if (.RestartCount | type) == "number" and .RestartCount >= 0 and .RestartCount <= 100000 then .RestartCount else 0 end)}' 2>/dev/null || printf '%s' '{"status":"unknown"}')"
+          fi
+          probe_output="$(docker compose exec -T platform node -e '
+            const dns = require("node:dns/promises");
+            const base = process.env.KB_E2E_REGISTRY_UPSTREAM;
+            const secret = process.env.GATEWAY_INTERNAL_SECRET;
+            const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+            const safeCode = error => [error?.code, error?.cause?.code]
+              .find(code => ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EHOSTUNREACH", "ENOTFOUND"].includes(code));
+            const safeError = error => ({
+              errorType: error instanceof Error ? error.name : "unknown",
+              ...(safeCode(error) ? { transportCode: safeCode(error) } : {}),
+            });
+            const probe = async headers => {
+              try {
+                const response = await fetch(new URL("/health", base), { headers, signal: AbortSignal.timeout(2000) });
+                return { status: response.status };
+              } catch (error) {
+                return safeError(error);
+              }
+            };
+            const resolveService = async () => {
+              try {
+                await dns.lookup(new URL(base).hostname);
+                return { resolves: true };
+              } catch (error) {
+                return { resolves: false, ...safeError(error) };
+              }
+            };
+            (async () => {
+              let result;
+              if (!base || !secret) {
+                result = { upstreamConfigured: Boolean(base), secretPresent: Boolean(secret) };
+              }
+              let lastProbe;
+              for (let attempt = 0; attempt < 30; attempt++) {
+                if (result) break;
+                const [dnsResult, anonymous, authenticated] = await Promise.all([
+                  resolveService(),
+                  probe(undefined),
+                  probe({ "x-internal-secret": secret }),
+                ]);
+                lastProbe = { dns: dnsResult, anonymous, authenticated };
+                if (dnsResult.resolves && typeof anonymous.status === "number" && typeof authenticated.status === "number") {
+                  result = lastProbe;
+                  break;
+                }
+                await delay(500);
+              }
+              if (!result) {
+                result = lastProbe;
+              }
+              console.log(JSON.stringify({ probe: "marketplaceRegistry", upstreamConfigured: Boolean(base), secretPresent: Boolean(secret), ...result }));
+            })().catch(() => {
+              console.log(JSON.stringify({ probe: "marketplaceRegistry", errorType: "ProbeFailed" }));
+            });
+          ' 2>/dev/null || true)"
+          if [ -n "$probe_output" ]; then
+            printf '%s\n' "$probe_output" | jq -c --argjson registryConfigured "$registry_configured" --argjson registryRunning "$registry_running" --argjson registryState "$registry_state" \
+              '. + {composeRegistryConfigured: $registryConfigured, composeRegistryRunning: $registryRunning, composeRegistryState: $registryState}' \
+              | tee /tmp/e2e-logs/registry-auth-probe.json
+          else
+            printf '%s\n' '{"probe":"marketplaceRegistry","errorType":"ProbeExecutionFailed"}' \
+              | jq -c --argjson registryConfigured "$registry_configured" --argjson registryRunning "$registry_running" --argjson registryState "$registry_state" \
+                '. + {composeRegistryConfigured: $registryConfigured, composeRegistryRunning: $registryRunning, composeRegistryState: $registryState}' \
+              | tee /tmp/e2e-logs/registry-auth-probe.json
+          fi
+
       - name: Wait for platform to be healthy
         run: |
           echo "Waiting for platform (up to ${{ inputs.health-steps }} × 5s)..."
@@ -368,8 +449,69 @@ jobs:
               ;;
           esac
 
+      - name: Prepare installed Marketplace projects
+        if: inputs.suite == 'studio'
+        run: |
+          docker compose exec -T platform sh -lc '
+            set -eu
+            fixture_root=/tmp/kb-e2e-studio-marketplace
+            cookie_jar="$fixture_root/session.cookies"
+            mkdir -p "$fixture_root/Project A" "$fixture_root/Project B"
+            : > "$cookie_jar"
+            chmod 600 "$cookie_jar"
+            login_payload=$(jq -cn \
+              --arg email "$GATEWAY_BOOTSTRAP_ADMIN_EMAIL" \
+              --arg password "$GATEWAY_BOOTSTRAP_ADMIN_PASSWORD" \
+              --arg tenantId "$GATEWAY_BOOTSTRAP_TENANT_ID" \
+              "{email:\$email,password:\$password,tenantId:\$tenantId}")
+            curl -fsS -c "$cookie_jar" -b "$cookie_jar" \
+              -H "content-type: application/json" \
+              --data "$login_payload" http://localhost:4000/auth/login >/dev/null
+          '
+          create_marketplace_project() {
+            docker compose exec -T platform sh -lc '
+              set -eu
+              fixture_root=/tmp/kb-e2e-studio-marketplace
+              cookie_jar="$fixture_root/session.cookies"
+              payload=$(jq -cn --arg path "$1" --arg name "$2" "{path:\$path,name:\$name}")
+              curl -fsS -c "$cookie_jar" -b "$cookie_jar" \
+                -H "content-type: application/json" \
+                --data "$payload" http://localhost:4000/api/v1/projects | jq -er ".data.id"
+            ' sh "$1" "$2"
+          }
+          project_a=$(create_marketplace_project "/tmp/kb-e2e-studio-marketplace/Project A" "Project-A")
+          if ! [[ "$project_a" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "Platform did not register the installed Marketplace Project A fixture" >&2
+            exit 1
+          fi
+          echo "KB_STUDIO_MARKETPLACE_PROJECT_A_ID=$project_a" >> "$GITHUB_ENV"
+          echo "KB_STUDIO_MARKETPLACE_PROJECT_A_NAME=Project-A" >> "$GITHUB_ENV"
+          project_b=$(create_marketplace_project "/tmp/kb-e2e-studio-marketplace/Project B" "Project-B")
+          if ! [[ "$project_b" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "Platform did not register the installed Marketplace Project B fixture" >&2
+            exit 1
+          fi
+          echo "KB_STUDIO_MARKETPLACE_PROJECT_B_ID=$project_b" >> "$GITHUB_ENV"
+          echo "KB_STUDIO_MARKETPLACE_PROJECT_B_NAME=Project-B" >> "$GITHUB_ENV"
+
       - name: Run e2e tests (${{ inputs.suite }})
         run: |
+          if [ "$E2E_SUITE" = studio ]; then
+            credentials=$(docker compose exec -T platform sh -lc \
+              'printf "%s\n%s\n" "$GATEWAY_BOOTSTRAP_ADMIN_EMAIL" "$GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"')
+            admin_email=$(printf '%s\n' "$credentials" | sed -n '1p')
+            admin_password=$(printf '%s\n' "$credentials" | sed -n '2p')
+            if [ -z "$admin_email" ] || [ -z "$admin_password" ]; then
+              echo "The Studio E2E platform did not expose its bootstrap admin credentials" >&2
+              exit 1
+            fi
+            echo "::add-mask::$admin_email"
+            echo "::add-mask::$admin_password"
+            export KB_ACCESS_MODE=secured
+            export KB_STUDIO_ADMIN_EMAIL="$admin_email"
+            export KB_STUDIO_ADMIN_PASSWORD="$admin_password"
+            unset credentials admin_email admin_password
+          fi
           chmod +x tools/kb-devkit/kb-devkit tools/kb-dev/kb-dev || true
           ./tools/kb-devkit/kb-devkit run e2e --packages "${{ inputs.e2e-package }}"
         env:
@@ -378,7 +520,26 @@ jobs:
           CI: "true"
           KB_DEBUG: "true"
           E2E_SUITE:      ${{ inputs.suite }}
+          KB_STUDIO_MARKETPLACE_JOURNEY: ${{ inputs.suite == 'studio' && '1' || '' }}
           KB_DEV_BIN: ${{ github.workspace }}/tools/scripts/kb-dev-docker.sh
+
+      - name: Remove installed Marketplace project fixtures
+        if: always() && inputs.suite == 'studio'
+        run: |
+          docker compose exec -T \
+            -e "KB_STUDIO_MARKETPLACE_PROJECT_A_ID=${KB_STUDIO_MARKETPLACE_PROJECT_A_ID:-}" \
+            -e "KB_STUDIO_MARKETPLACE_PROJECT_B_ID=${KB_STUDIO_MARKETPLACE_PROJECT_B_ID:-}" \
+            platform sh -lc '
+            fixture_root=/tmp/kb-e2e-studio-marketplace
+            cookie_jar="$fixture_root/session.cookies"
+            for project_id in "$KB_STUDIO_MARKETPLACE_PROJECT_A_ID" "$KB_STUDIO_MARKETPLACE_PROJECT_B_ID"; do
+              if [ -n "$project_id" ] && [ -f "$cookie_jar" ]; then
+                curl -fsS -b "$cookie_jar" -c "$cookie_jar" \
+                  -X DELETE "http://localhost:4000/api/v1/projects/$project_id" >/dev/null || true
+              fi
+            done
+            rm -rf -- "$fixture_root"
+          ' || true
 
       - name: Clean ROOT-03 secondary project
         if: always() && inputs.suite == 'platform'
@@ -393,7 +554,8 @@ jobs:
           docker compose logs --no-color platform 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source platform > /tmp/e2e-logs/platform-log-summary.json || true
           docker compose logs --no-color verdaccio 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source verdaccio > /tmp/e2e-logs/verdaccio-log-summary.json || true
           if [ "${{ inputs.suite }}" = marketplace-registry ] || [ "${{ inputs.suite }}" = marketplace ]; then
-            docker compose logs --no-color marketplace-registry marketplace-state 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source registry-fixture > /tmp/e2e-logs/registry-log-summary.json || true
+            docker compose logs --no-color marketplace-registry 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source registry-fixture > /tmp/e2e-logs/registry-log-summary.json || true
+            docker compose logs --no-color marketplace-state 2>/dev/null | tail -c 1048576 | python3 e2e/scripts/summarize_safe_log.py --stdin --source registry-fixture > /tmp/e2e-logs/state-log-summary.json || true
           fi
           docker compose ps -a -q 2>/dev/null | xargs -r docker inspect 2>/dev/null | jq '[.[] | .State as $state | {state: {status: ($state.Status as $status | if (["created", "restarting", "running", "removing", "paused", "exited", "dead"] | index($status)) then $status else "unknown" end), running: ($state.Running == true), exitCode: (if (($state.ExitCode | type) == "number" and $state.ExitCode >= 0 and $state.ExitCode <= 255) then $state.ExitCode else null end), oomKilled: ($state.OOMKilled == true)}, restartCount: (if (.RestartCount | type) == "number" and .RestartCount >= 0 and .RestartCount <= 100000 then .RestartCount else 0 end)}] | {containerCount: length, runningCount: (map(select(.state.running == true)) | length), stoppedCount: (map(select(.state.running == false)) | length), oomKilledCount: (map(select(.state.oomKilled == true)) | length), restartCount: (map(.restartCount) | add // 0), exitCodes: (map(.state.exitCode | select(. != null)) | group_by(.) | map({code: .[0], count: length}))]' \
             > /tmp/e2e-logs/compose-inspect.json 2>/dev/null || true

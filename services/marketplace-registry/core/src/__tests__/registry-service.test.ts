@@ -68,9 +68,9 @@ function makePkg(overrides?: Partial<Parameters<RegistryService['publish']>[1]['
   };
 }
 
-function makeService(extraOpts?: { signingPrivateKey?: string; cache?: ICache }): RegistryService {
+function makeService(extraOpts?: { signingPrivateKey?: string; cache?: ICache; storage?: IStorage }): RegistryService {
   return new RegistryService({
-    storage: createMemoryStorage(),
+    storage: extraOpts?.storage ?? createMemoryStorage(),
     cache: extraOpts?.cache ?? createMemoryCache(),
     logger: noopLogger,
     baseUrl: 'http://localhost:5071',
@@ -109,6 +109,28 @@ describe('RegistryService.publish', () => {
     });
     await expect(svc.resolveIdentity('@kb-labs/unknown')).resolves.toEqual({ status: 'not-found-owned' });
     await expect(svc.resolveIdentity('@other/unknown')).resolves.toEqual({ status: 'not-found-unowned' });
+  });
+
+  // case: S-338.2, S-338.3, S-338.7
+  it('resolves an exact version using that version’s published canonical identity', async () => {
+    const svc = makeService();
+    await svc.publish(SMALL_TARBALL, makePkg({
+      name: '@vendor/adapter-artifact', version: '1.0.0', identity: '@kb-labs/adapters-old',
+    }), 'kirill', 'ns-kirill');
+    await svc.publish(SMALL_TARBALL, makePkg({
+      name: '@vendor/adapter-artifact', version: '2.0.0', identity: '@kb-labs/adapters-new',
+    }), 'kirill', 'ns-kirill');
+
+    await expect(svc.resolveIdentity('@kb-labs/adapters-old', null, null, '1.0.0'))
+      .resolves.toMatchObject({ status: 'found', package: {
+        canonicalIdentity: '@kb-labs/adapters-old', version: '1.0.0',
+      } });
+    await expect(svc.resolveIdentity('@kb-labs/adapters-new', null, null, '2.0.0'))
+      .resolves.toMatchObject({ status: 'found', package: {
+        canonicalIdentity: '@kb-labs/adapters-new', version: '2.0.0',
+      } });
+    await expect(svc.resolveIdentity('@kb-labs/adapters-old', null, null, '2.0.0'))
+      .resolves.toMatchObject({ status: 'not-found-owned' });
   });
 
   // case: S-268.21
@@ -908,6 +930,27 @@ describe('RegistryService.getTarball', () => {
     const err = await svc.getTarball('kirill', 'ghost', '1.0.0').catch(e => e);
     expect(err.code).toBe('PACKAGE_NOT_FOUND');
   });
+
+  // case: S-340.2
+  it('rechecks private package access against the current Registry entry before reading tarball bytes', async () => {
+    const storage = createMemoryStorage();
+    const cache = createMemoryCache();
+    const svc = makeService({ storage, cache });
+    await svc.publish(SMALL_TARBALL, { ...makePkg(), visibility: 'private' }, 'kirill', 'owner-namespace');
+    await svc.addToAllowlist('kirill', 'my-plugin', 'recipient-namespace');
+    const tarballRead = vi.spyOn(storage, 'read');
+    const metadataPath = 'marketplace-registry/packages/kirill/my-plugin/meta.json';
+    const stored = JSON.parse((await storage.read(metadataPath))!.toString()) as RegistryEntry;
+    stored.allowlist = [];
+    await storage.write(metadataPath, Buffer.from(JSON.stringify(stored)));
+    await cache.clear();
+    tarballRead.mockClear();
+
+    await expect(svc.getTarball('kirill', 'my-plugin', '1.0.0', { namespaceId: 'recipient-namespace' }))
+      .rejects.toMatchObject({ code: 'VERSION_NOT_FOUND' });
+
+    expect(tarballRead.mock.calls.some(([storagePath]) => storagePath.endsWith('.tgz'))).toBe(false);
+  });
 });
 
 describe('RegistryService.canAccess', () => {
@@ -1086,12 +1129,13 @@ describe('RegistryService.shareToken', () => {
     expect(cacheGet).not.toHaveBeenCalled();
   });
 
+  // case: S-340.1
   it('RS-50: createShareToken + resolveShareToken round trip', async () => {
     const svc = makeService();
     await svc.publish(SMALL_TARBALL, makePkg(), 'kirill', 'ns-kirill');
 
     const { token, pkg, expiresAt } = await svc.createShareToken('kirill', 'my-plugin', 60_000);
-    expect(token).toMatch(/^kbrt_[a-f0-9]{32}$/);
+    expect(token).toMatch(/^kbrt_[A-Za-z0-9_-]{43}$/);
     expect(pkg).toBe('kirill/my-plugin');
     expect(expiresAt).toBeTruthy();
 

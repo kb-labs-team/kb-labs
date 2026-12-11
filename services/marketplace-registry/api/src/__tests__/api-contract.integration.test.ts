@@ -320,6 +320,27 @@ describe('public Registry resolution and tarball access', () => {
     await ownerApp.close();
   });
 
+  // case: S-340.2
+  it('passes caller access to the Registry byte read for a fresh authorization check', async () => {
+    const registry = makeMockRegistry();
+    registry.canAccess.mockReturnValue(true);
+    registry.getTarball.mockRejectedValue(Object.assign(new Error('Version 1.0.0 not found'), { code: 'VERSION_NOT_FOUND' }));
+    const app = await buildApp(undefined, registry);
+
+    const response = await app.inject({
+      method: 'GET', url: '/api/v1/packages/kirill/my-plugin/1.0.0/tarball', headers: gatewayHeaders(),
+    });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({ code: 'VERSION_NOT_FOUND' });
+    expect(registry.getTarball).toHaveBeenCalledWith('kirill', 'my-plugin', '1.0.0', {
+      namespaceId: null,
+      shareToken: null,
+    });
+    expect(registry.incrementInstalls).not.toHaveBeenCalled();
+    await app.close();
+  });
+
   // case: S-268.21
   it('checks visibility of the requested tarball version before reading or counting it', async () => {
     const app = Fastify({ logger: false });

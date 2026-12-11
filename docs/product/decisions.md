@@ -1,5 +1,51 @@
 # Product decisions log
 
+## 2026-12-11
+
+### Filesystem storage publishes durable file replacements atomically
+
+For regular files, `IStorage.write` writes and fsyncs a temporary file in the
+destination directory before atomically renaming it over the target, then
+fsyncs the containing directory chain within the configured storage root. A
+write that fails before rename leaves the previous complete value intact.
+Case: S-344.
+
+### Standalone Linux StateDaemon uses a persistent single-writer journal
+
+Standalone StateDaemon runs may opt into durable storage with
+`KB_STATE_DAEMON_DATA_ROOT`; a platform-layout root supplied by the host always
+takes precedence. On Linux containers, the image entrypoint holds an exclusive
+kernel lock for the daemon lifetime, serializing writers and releasing the lock
+on process death. The daemon fails closed if legacy PID-lock markers remain and
+never removes them automatically. Case: S-341.
+
+### Registry updates preserve the installed trust source
+
+Marketplace locks record the Registry URL, selection channel, and signing-key
+fingerprint used for a Registry install. Updates resolve only through that same
+configured source and channel, and refuse a changed trust source or canonical
+identity before replacing installed files. Registry locks created before these
+fields exist require an explicit reinstall before they can be updated. Cases:
+S-338.3, S-339.1–S-339.4.
+
+## 2026-12-10
+
+### Registry catalog browsing uses only an explicitly configured Marketplace source
+
+Marketplace may expose the public catalog of the configured Registry source,
+but it does not add a production Registry URL to a fresh install or change the
+default npm source order. Catalog reads send no Registry install credential.
+The Gateway exposes the configured Registry's package list and public package
+details as anonymous GET reads at `/api/v1/registry/packages`; write methods
+remain behind Gateway authentication. Case: S-338.9.
+Registry-selected adapter installation is a separate platform-only operation
+that requires `platform-settings:write`, validates Registry package kind and
+manifest identity, and records the adapter in the platform lock without
+changing its active binding. For a Registry package, the package.json name is
+the artifact name; the Registry canonical identity must match the installed
+adapter manifest ID and is the identity recorded in the platform lock. Cases:
+S-338.
+
 ## 2026-12-06
 
 ### Scoped QA schedules selected tasks and their build prerequisites
@@ -369,6 +415,19 @@ the public Registry is deployed. A Marketplace source explicitly supplied at
 install time overrides that default and persists across updates. Once the public
 Registry is live, changing the release-owned default to Registry-first is a
 separate owner decision. Case: S-268.9.
+
+## 2026-11-24
+
+### Studio Registry catalog is public; installs require a matching trusted source
+
+Studio's separate Marketplace catalog reads public Registry metadata through
+the configured public Registry Gateway endpoint. The default catalog remains
+read-only when the host has no explicit Registry URL and signing key. Catalog
+installation is enabled only when the host can verify that the configured
+trusted Registry is the same source as the displayed catalog. Catalog-selected
+plugins install through the Registry-only project API; adapters use the
+Registry-only platform API. Neither path silently falls back to npm, and the
+generic Marketplace source order remains unchanged. Case: S-342.
 
 ## 2026-10-21
 
@@ -1279,6 +1338,19 @@ platform failures remain `KB_RUNTIME_UNEXPECTED` and are tested at the platform
 error boundary. Cases: S-203.3, S-203.26.
 
 ## 2026-12-10
+
+### Studio Marketplace opens on installed packages
+
+Studio's Marketplace page opens on the selected project's installed plugins and
+the platform's installed adapters. Project plugins can be enabled, disabled, or
+removed from that view; platform adapters are read-only there. **Browse
+available plugins** opens the existing Gateway plugin-registry projection and
+its detail pages at `/marketplace/catalog`; this is not the public Registry
+package catalog, which remains a separate capability. The legacy `/plugins`
+route remains available for package-spec installation and error recovery even
+when it is not shown as a separate sidebar item. Failed inventory requests
+remain visible as unavailable states with retry. Cases: S-120.1, S-120.9,
+S-182.1–S-182.8.
 
 ### Import only owner-proven legacy workflow history
 

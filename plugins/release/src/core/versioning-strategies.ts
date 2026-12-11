@@ -148,9 +148,10 @@ export function applyCanarySuffix(packages: PackageVersion[], shortSha: string):
   if (!shortSha) {
     throw new Error('applyCanarySuffix: shortSha is required to build a canary version');
   }
+  const canaryIdentifier = /^0\d+$/.test(shortSha) ? `sha${shortSha}` : shortSha;
   return packages.map(pkg => ({
     ...pkg,
-    nextVersion: `${pkg.nextVersion}-canary.${shortSha}`,
+    nextVersion: `${pkg.nextVersion}-canary.${canaryIdentifier}`,
   }));
 }
 

@@ -3,11 +3,12 @@
  * Unit tests for FilesystemStorageAdapter
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import fs from "fs-extra";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { mkdtemp, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { createAdapter } from "./index.js";
 import { manifest } from "./manifest.js";
 import { resolveRuntimeStatePath } from "@kb-labs/sdk/adapters";
@@ -61,6 +62,71 @@ describe("FilesystemStorageAdapter", () => {
 
       expect(result).toEqual(content);
       expect(result?.toString()).toBe("Hello, World!");
+    });
+
+    // case: S-344.1
+    it("keeps the previous complete file when atomic replacement fails", async () => {
+      const previous = Buffer.from('{"version":1}');
+      await storage.write("registry/meta.json", previous);
+      const rename = vi.spyOn(fs, "rename").mockRejectedValueOnce(new Error("simulated rename failure"));
+
+      try {
+        await expect(storage.write("registry/meta.json", Buffer.from('{"version":2}')))
+          .rejects.toThrow("simulated rename failure");
+      } finally {
+        rename.mockRestore();
+      }
+
+      expect(await storage.read("registry/meta.json")).toEqual(previous);
+      expect(await readdir(join(tmpDir, "registry"))).toEqual(["meta.json"]);
+    });
+
+    // case: S-344.2
+    it("publishes a complete replacement with a same-directory rename", async () => {
+      await storage.write("registry/meta.json", Buffer.from('{"version":1}'));
+      await fs.chmod(join(tmpDir, "registry/meta.json"), 0o640);
+      const next = Buffer.from('{"version":2}');
+      const rename = vi.spyOn(fs, "rename");
+      let renameCalls: typeof rename.mock.calls = [];
+
+      try {
+        await storage.write("registry/meta.json", next);
+      } finally {
+        renameCalls = [...rename.mock.calls];
+        rename.mockRestore();
+      }
+
+      expect(await storage.read("registry/meta.json")).toEqual(next);
+      expect((await fs.stat(join(tmpDir, "registry/meta.json"))).mode & 0o777).toBe(0o640);
+      expect(renameCalls).toHaveLength(1);
+      const [temporaryPath, targetPath] = renameCalls[0] ?? [];
+      expect(temporaryPath).toBeDefined();
+      expect(targetPath).toBe(join(tmpDir, "registry/meta.json"));
+      expect(dirname(String(temporaryPath))).toBe(dirname(String(targetPath)));
+      expect(await readdir(join(tmpDir, "registry"))).toEqual(["meta.json"]);
+    });
+
+    // case: S-344.3
+    it("writes valid long filenames using a bounded temporary name", async () => {
+      const filepath = `${"f".repeat(240)}.json`;
+      const content = Buffer.from("complete");
+
+      await storage.write(filepath, content);
+
+      expect(await storage.read(filepath)).toEqual(content);
+      expect(await readdir(tmpDir)).toEqual([filepath]);
+    });
+
+    it("continues writing through an existing symbolic link", async () => {
+      const target = join(tmpDir, "target.txt");
+      const alias = join(tmpDir, "alias.txt");
+      await fs.writeFile(target, "previous");
+      await fs.symlink(target, alias);
+
+      await storage.write("alias.txt", Buffer.from("updated"));
+
+      expect(await fs.readFile(target, "utf8")).toBe("updated");
+      expect((await fs.lstat(alias)).isSymbolicLink()).toBe(true);
     });
 
     it("should return null when reading nonexistent file", async () => {
@@ -120,6 +186,18 @@ describe("FilesystemStorageAdapter", () => {
   });
 
   describe("Security", () => {
+    // case: S-335.1
+    it("rejects sibling paths whose names share the configured root prefix", async () => {
+      const baseDir = join(tmpDir, "storage");
+      const siblingDir = join(tmpDir, "storage-evil");
+      const confinedStorage = createAdapter({ baseDir });
+
+      await expect(
+        confinedStorage.write("../storage-evil/escape.txt", Buffer.from("outside")),
+      ).rejects.toThrow("Path traversal detected");
+      expect(existsSync(join(siblingDir, "escape.txt"))).toBe(false);
+    });
+
     it("should prevent directory traversal attacks", async () => {
       await expect(
         storage.write("../outside.txt", Buffer.from("bad")),

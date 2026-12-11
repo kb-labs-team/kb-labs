@@ -179,6 +179,78 @@ test('workspace package shard uses kb-devkit and records a stage result with ela
 });
 
 // case: S-262.7
+test('remote host-app test shard builds fixture packages before running integration tests', async () => {
+  const invocations = [];
+  const result = await runStage({
+    stage: profile.packageTestStage,
+    packageNames: ['@kb-labs/host-app'],
+    selectedPackageCount: 1,
+    shard: 1,
+    runCommand: async (command, args) => {
+      invocations.push([command, args]);
+      if (args[1] === 'build') {
+        const packages = args[3].split(',');
+        return {
+          status: 0,
+          stdout: JSON.stringify({ ok: true, data: {
+            results: packages.map((Package) => ({ Package, Task: 'build', OK: true })),
+            summary: { scheduled: packages.length, cached: 0, passed: packages.length, failed: 0, blocked: 0 },
+          } }),
+          stderr: '',
+        };
+      }
+      return {
+        status: 0,
+        stdout: JSON.stringify({ ok: true, data: { results: [{ Package: '@kb-labs/host-app', Task: 'test', OK: true }] } }),
+        stderr: '',
+      };
+    },
+  });
+
+  assert.equal(invocations.length, 2);
+  assert.deepEqual(invocations[0].slice(0, 2), [
+    './tools/kb-devkit/kb-devkit',
+    ['run', 'build', '--packages', invocations[0][1][3], '--concurrency', '2', '--json'],
+  ]);
+  assert.match(invocations[0][1][3], /@kb-labs\/commit/);
+  assert.match(invocations[0][1][3], /@kb-labs\/adapters-fs/);
+  assert.deepEqual(invocations[1], [
+    './tools/kb-devkit/kb-devkit', ['run', 'test', '--packages', '@kb-labs/host-app', '--concurrency', '1', '--json'],
+  ]);
+  assert.equal(result.status, 'pass');
+});
+
+// case: S-262.7
+test('remote package shard refuses to run tests when a fixture build fails', async () => {
+  let testInvoked = false;
+  const result = await runStage({
+    stage: profile.packageTestStage,
+    packageNames: ['@kb-labs/host-app'],
+    selectedPackageCount: 1,
+    shard: 1,
+    runCommand: async (_command, args) => {
+      if (args[1] === 'test') {
+        testInvoked = true;
+        return { status: 0, stdout: '', stderr: '' };
+      }
+      return {
+        status: 1,
+        stdout: JSON.stringify({ ok: false, data: {
+          results: [{ Package: '@kb-labs/commit', Task: 'build', OK: false, ExitCode: 1, Stderr: 'fixture build failed' }],
+          summary: { scheduled: 1, cached: 0, passed: 0, failed: 1, blocked: 0 },
+        } }),
+        stderr: 'fixture build failed',
+      };
+    },
+  });
+
+  assert.equal(testInvoked, false);
+  assert.equal(result.status, 'fail');
+  assert.ok(result.failures.some((failure) => failure.includes('test fixture prerequisite build')));
+  assert.ok(result.failures.some((failure) => failure.includes('@kb-labs/commit')));
+});
+
+// case: S-262.7
 test('workspace package shard fails with the selected package when DevKit schedules no test task', async () => {
   const packageName = '@kb-labs/marketplace-registry';
   const result = await runStage({

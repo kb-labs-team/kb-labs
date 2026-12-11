@@ -52,6 +52,12 @@ export function MarketplaceCard({ plugin, onClick }: MarketplaceCardProps) {
         }}>
           {name}
         </div>
+        <div
+          title={manifest.id}
+          style={{ fontSize: 11, color: 'var(--text-tertiary)', overflowWrap: 'anywhere' }}
+        >
+          {manifest.id}
+        </div>
         <div style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>v{manifest.version}</div>
       </div>
     </div>

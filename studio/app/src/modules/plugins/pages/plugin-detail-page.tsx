@@ -151,7 +151,9 @@ export function PluginDetailPage() {
   const handleInstall = async () => {
     if (!projectId || !plugin || installPending || installed) return;
     const projectName = registeredProjects?.find((entry) => entry.id === projectId)?.name ?? projectId;
-    const spec = `${plugin.pluginId}@${manifest.version}`;
+    // Plugin manifest metadata versions can differ from the package release version.
+    // Let Marketplace resolve the current release and pin that resolved package version.
+    const spec = plugin.pluginId;
     setInstallPending(true);
     setInstallError(null);
     setInstallStatus(null);

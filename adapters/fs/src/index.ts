@@ -18,6 +18,9 @@
  */
 
 import fs from "fs-extra";
+import { randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
+import { open } from "node:fs/promises";
 import path from "node:path";
 import fg from "fast-glob";
 import {
@@ -47,21 +50,20 @@ export class FilesystemStorageAdapter implements IStorage {
   private baseDir: string;
 
   constructor(config: FilesystemStorageConfig = {}) {
-    this.baseDir = config.baseDir ?? resolveRuntimeStatePath(config.workspace?.cwd ?? process.cwd(), ["storage"]);
+    this.baseDir = path.resolve(
+      config.baseDir ?? resolveRuntimeStatePath(config.workspace?.cwd ?? process.cwd(), ["storage"]),
+    );
   }
 
   /**
    * Resolve relative path to absolute path within baseDir.
    */
   private resolvePath(relativePath: string): string {
-    // Normalize path and ensure it's within baseDir (security)
-    const normalized = path.normalize(relativePath);
-    const absolute = path.isAbsolute(normalized)
-      ? normalized
-      : path.join(this.baseDir, normalized);
-
-    // Ensure path is within baseDir (prevent directory traversal)
-    if (!absolute.startsWith(this.baseDir)) {
+    // Compare path components: a sibling such as `/data/storage-evil` shares
+    // the `/data/storage` string prefix but is outside the configured root.
+    const absolute = path.resolve(this.baseDir, relativePath);
+    const relative = path.relative(this.baseDir, absolute);
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
       throw new Error(`Path traversal detected: ${relativePath}`);
     }
 
@@ -83,11 +85,61 @@ export class FilesystemStorageAdapter implements IStorage {
 
   async write(filepath: string, data: Buffer): Promise<void> {
     const absolutePath = this.resolvePath(filepath);
+    const directory = path.dirname(absolutePath);
+    const temporaryPath = path.join(directory, `.kb-${randomUUID()}.tmp`);
 
-    // Ensure directory exists
-    await fs.ensureDir(path.dirname(absolutePath));
+    await fs.ensureDir(directory);
 
-    await fs.writeFile(absolutePath, data);
+    let existingStats: Stats | undefined;
+    try {
+      existingStats = await fs.lstat(absolutePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") { throw error; }
+    }
+
+    // Preserve the existing follow-through behavior for links and special files.
+    // Regular files can be replaced atomically with a same-directory rename.
+    if (existingStats && !existingStats.isFile()) {
+      await fs.writeFile(absolutePath, data);
+      return;
+    }
+
+    // fs.writeFile keeps an existing file's permission bits. Match that behavior
+    // while publishing a new inode; for a new file, open() applies the process umask.
+    const mode = existingStats ? existingStats.mode & 0o777 : 0o666;
+    let fileHandle: Awaited<ReturnType<typeof open>> | undefined;
+    let ownsTemporary = false;
+    try {
+      fileHandle = await open(temporaryPath, "wx", mode);
+      ownsTemporary = true;
+      if (existingStats) { await fileHandle.chmod(mode); }
+      await fileHandle.writeFile(data);
+      await fileHandle.sync();
+      await fileHandle.close();
+      fileHandle = undefined;
+
+      await fs.rename(temporaryPath, absolutePath);
+      ownsTemporary = false;
+
+      // Sync the rename and any newly-created nested directory entries.
+      let currentDirectory = directory;
+      while (true) {
+        const directoryHandle = await open(currentDirectory, "r");
+        try {
+          await directoryHandle.sync();
+        } finally {
+          await directoryHandle.close();
+        }
+        if (currentDirectory === this.baseDir) { break; }
+        currentDirectory = path.dirname(currentDirectory);
+      }
+    } finally {
+      try {
+        await fileHandle?.close();
+      } finally {
+        if (ownsTemporary) { await fs.remove(temporaryPath); }
+      }
+    }
   }
 
   async delete(filepath: string): Promise<void> {

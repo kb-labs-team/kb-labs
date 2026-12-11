@@ -99,14 +99,9 @@ if (plan.flow !== flow || plan.channel !== channel) {
   throw new Error(`regenerated release plan does not match requested flow/channel: ${plan.flow}/${plan.channel}`);
 }
 
-const short = commitSha.slice(0, 9);
 if (channel === 'canary') {
-  for (const item of plan.packages) {
-    if (item.nextVersion.includes('-canary.')) {
-      const suffix = mode === 'preflight' ? `-preflight.${short}` : `-canary.${short}`;
-      item.nextVersion = item.nextVersion.replace(/-canary\.[^.]+$/, suffix);
-    }
-  }
+  const { rewriteCanaryPlanVersions } = await import('./scripts/release-preflight-version.mjs');
+  rewriteCanaryPlanVersions(plan, commitSha, mode);
 }
 
 const packages = new Map();

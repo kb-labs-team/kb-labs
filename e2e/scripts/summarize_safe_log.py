@@ -33,9 +33,18 @@ ADAPTER_SLOTS = {
     "artifacts", "snapshotManager", "notifier",
 }
 UPSTREAMS = {
-    "gateway", "rest", "workflow", "marketplace", "marketplace-registry", "marketplace-state",
+    "gateway", "rest", "workflow", "marketplace", "marketplaceRegistry", "marketplace-registry", "marketplace-state",
     "state", "state-daemon", "mcp", "mcp-daemon", "studio", "registry",
 }
+ERROR_TYPES = {"AbortError", "Error", "FastifyError", "RangeError", "ReferenceError", "SyntaxError", "TimeoutError", "TypeError"}
+RUNTIME_ERROR_CODES = {
+    "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "ERR_HTTP_HEADERS_SENT",
+    "ERR_INVALID_ARG_TYPE", "ERR_STREAM_WRITE_AFTER_END", "FST_ERR_REP_ALREADY_SENT",
+    "FST_ERR_REP_INVALID_PAYLOAD_TYPE", "FST_ERR_RESPONSE_SERIALIZATION",
+    "EADDRINUSE", "EACCES", "ENOTFOUND", "ERR_INVALID_URL", "ERR_MODULE_NOT_FOUND",
+    "MODULE_NOT_FOUND", "KB_CONFIG_SECRET_MISSING",
+}
+HTTP_STATUSES = {400, 401, 403, 404, 409, 413, 429, 500, 502, 503, 504}
 AUTH_ISSUES = {"no_active_admin"}
 SIGNATURES = {
     "ECONNRESET": re.compile(r"\bECONNRESET\b", re.IGNORECASE),
@@ -84,6 +93,188 @@ def read_tail(path: str | None) -> bytes:
 
 def valid_code(value: Any) -> bool:
     return isinstance(value, str) and value in CATALOG_CODES
+
+
+def safe_route_failure(line: str) -> dict[str, Any] | None:
+    payload_line = line.partition(" | ")[2] if " | " in line else line
+    try:
+        value = json.loads(payload_line)
+    except (json.JSONDecodeError, TypeError):
+        marker = "HTTP route failed "
+        marker_position = payload_line.find(marker)
+        if marker_position < 0:
+            return None
+        try:
+            value = json.loads(payload_line[marker_position + len(marker):])
+        except (json.JSONDecodeError, TypeError):
+            return None
+        if not isinstance(value, dict):
+            return None
+    if not isinstance(value, dict) or (value.get("msg") != "HTTP route failed" and "errorCode" not in value):
+        return None
+    status = value.get("statusCode")
+    code = value.get("errorCode")
+    if not isinstance(status, int) or status not in HTTP_STATUSES or not valid_code(code):
+        return None
+    error: dict[str, Any] = {"httpStatus": status, "errorCode": code}
+    err = value.get("err", value.get("error"))
+    if isinstance(err, dict):
+        error_type = err.get("type", err.get("name"))
+        message = err.get("message")
+        stack = err.get("stack")
+        if not isinstance(error_type, str) and isinstance(stack, str):
+            stack_type = re.match(r"^([A-Za-z]+Error):", stack)
+            if stack_type:
+                error_type = stack_type.group(1)
+        if isinstance(error_type, str) and error_type in ERROR_TYPES:
+            error["errorType"] = error_type
+        runtime_code = err.get("code")
+        if not isinstance(runtime_code, str):
+            diagnostic = " ".join(part for part in (message, stack) if isinstance(part, str))
+            runtime_code = next((code for code in RUNTIME_ERROR_CODES if re.search(rf"\b{re.escape(code)}\b", diagnostic)), None)
+        if isinstance(runtime_code, str) and runtime_code in RUNTIME_ERROR_CODES:
+            error["runtimeCode"] = runtime_code
+        if isinstance(message, str):
+            lowered = message.lower()
+            if "response" in lowered and ("schema" in lowered or "serializ" in lowered):
+                error["messageKind"] = "response-serialization"
+            elif any(marker in lowered for marker in ("econnrefused", "econnreset", "etimedout", "ehostunreach", "socket hang up")):
+                error["messageKind"] = "transport"
+            elif "timeout" in lowered or "timed out" in lowered:
+                error["messageKind"] = "timeout"
+            elif any(marker in lowered for marker in ("cannot read", "cannot destructure", "undefined is not", "null is not")):
+                error["messageKind"] = "undefined-value"
+    return error
+
+
+def safe_upstream_failure(line: str) -> dict[str, Any] | None:
+    payload_line = line.partition(" | ")[2] if " | " in line else line
+    try:
+        value = json.loads(payload_line)
+    except (json.JSONDecodeError, TypeError):
+        marker = "Gateway upstream health probe failed "
+        marker_position = payload_line.find(marker)
+        if marker_position < 0:
+            return None
+        try:
+            value = json.loads(payload_line[marker_position + len(marker):])
+        except (json.JSONDecodeError, TypeError):
+            return None
+    if not isinstance(value, dict):
+        return None
+    event = value.get("diagnosticEvent", value.get("event"))
+    if event != "gateway.upstream.health" or value.get("reasonCode") != "upstream_unavailable":
+        return None
+    evidence = value.get("evidence")
+    if not isinstance(evidence, dict):
+        return None
+    upstream_id = evidence.get("upstreamId")
+    service_id = evidence.get("serviceId")
+    if not isinstance(upstream_id, str) or upstream_id not in UPSTREAMS:
+        return None
+    if not isinstance(service_id, str) or service_id not in UPSTREAMS:
+        return None
+    failure: dict[str, Any] = {
+        "upstreamId": upstream_id,
+        "serviceId": service_id,
+        "reasonCode": "upstream_unavailable",
+    }
+    status_code = evidence.get("statusCode")
+    if isinstance(status_code, int) and status_code in HTTP_STATUSES:
+        failure["httpStatus"] = status_code
+    error = value.get("err", value.get("error"))
+    if isinstance(error, dict):
+        error_type = error.get("type", error.get("name"))
+        if isinstance(error_type, str) and error_type in ERROR_TYPES:
+            failure["errorType"] = error_type
+        runtime_code = error.get("code")
+        if isinstance(runtime_code, str) and runtime_code in RUNTIME_ERROR_CODES:
+            failure["runtimeCode"] = runtime_code
+    return failure
+
+
+def safe_service_startup_failure(line: str) -> dict[str, Any] | None:
+    payload_line = line.partition(" | ")[2] if " | " in line else line
+    value: dict[str, Any] | None = None
+    try:
+        candidate = json.loads(payload_line)
+    except (json.JSONDecodeError, TypeError):
+        candidate = None
+        # ConsoleLogger prepends a human-readable label before structured JSON.
+        # Decode only the first JSON object; never retain its raw text in output.
+        object_start = payload_line.find("{")
+        if object_start >= 0:
+            try:
+                candidate, _ = json.JSONDecoder().raw_decode(payload_line[object_start:])
+            except (json.JSONDecodeError, TypeError):
+                candidate = None
+        for marker in ("TypeError: ", "ReferenceError: ", "SyntaxError: ", "RangeError: ", "Error: "):
+            if marker in payload_line:
+                payload_line = payload_line[payload_line.find(marker):]
+                break
+    if isinstance(candidate, dict):
+        value = candidate
+
+    error = value.get("err", value.get("error")) if value is not None else None
+    if not isinstance(error, dict):
+        error = {}
+    message = error.get("message", value.get("msg", value.get("message")) if value is not None else payload_line)
+    stack = error.get("stack")
+    error_type = error.get("type", error.get("name"))
+    if not isinstance(error_type, str) and isinstance(stack, str):
+        stack_type = re.match(r"^([A-Za-z]+Error):", stack)
+        if stack_type:
+            error_type = stack_type.group(1)
+    if not isinstance(error_type, str):
+        stack_type = re.match(r"^([A-Za-z]+Error):", payload_line)
+        if stack_type:
+            error_type = stack_type.group(1)
+    if not isinstance(error_type, str) or error_type not in ERROR_TYPES:
+        error_type = None
+
+    runtime_code = error.get("code")
+    cause = error.get("cause")
+    if not isinstance(runtime_code, str) and isinstance(cause, dict):
+        runtime_code = cause.get("code")
+    diagnostic = " ".join(part for part in (message, stack, payload_line) if isinstance(part, str))
+    if not isinstance(runtime_code, str):
+        runtime_code = next((code for code in RUNTIME_ERROR_CODES if re.search(rf"\b{re.escape(code)}\b", diagnostic)), None)
+    if not isinstance(runtime_code, str) or runtime_code not in RUNTIME_ERROR_CODES:
+        runtime_code = None
+
+    message_kind = None
+    lowered = diagnostic.lower()
+    if "gateway_internal_secret" in lowered and any(marker in lowered for marker in ("missing", "required", "not set", "undefined")):
+        message_kind = "missing-required-secret"
+    elif runtime_code in {"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND"} or "cannot find module" in lowered or "cannot find package" in lowered:
+        message_kind = "module-resolution"
+    elif runtime_code in {"EADDRINUSE", "EACCES"}:
+        message_kind = "listen-failure"
+    elif any(marker in lowered for marker in ("cannot read", "cannot destructure", "undefined is not", "null is not")):
+        message_kind = "undefined-value"
+    elif runtime_code in {"ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "ENOTFOUND"} or any(marker in lowered for marker in ("econnrefused", "econnreset", "etimedout", "ehostunreach", "enotfound", "socket hang up")):
+        message_kind = "transport"
+
+    failure = {}
+    if error_type is not None:
+        failure["errorType"] = error_type
+    if runtime_code is not None:
+        failure["runtimeCode"] = runtime_code
+    if message_kind is not None:
+        failure["messageKind"] = message_kind
+    frames: list[dict[str, Any]] = []
+    if isinstance(stack, str):
+        for frame in re.finditer(r"\bat\s+(?:[^\n(]+\s+\()?([^/\\\s()]+\.(?:[cm]?js|tsx?)):(\d+):(\d+)\)?", stack):
+            filename, line_number, column_number = frame.groups()
+            if filename.startswith(("registry-", "bootstrap", "server", "index", "main")):
+                item = {"file": filename, "line": int(line_number), "column": int(column_number)}
+                if item not in frames:
+                    frames.append(item)
+            if len(frames) == 5:
+                break
+    if frames:
+        failure["stackFrames"] = frames
+    return failure or None
 
 
 def safe_check_id(value: Any) -> bool:
@@ -205,7 +396,24 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
     for match in CODE_PATTERN.findall(text):
         if match in CATALOG_CODES:
             codes[match] = codes.get(match, 0) + 1
-    return {
+    route_failures: dict[str, dict[str, Any]] = {}
+    upstream_failures: dict[str, dict[str, Any]] = {}
+    startup_failures: dict[str, dict[str, Any]] = {}
+    for line in text.splitlines():
+        failure = safe_route_failure(line)
+        if failure is not None:
+            key = json.dumps(failure, sort_keys=True)
+            route_failures[key] = {**failure, "count": route_failures.get(key, {}).get("count", 0) + 1}
+        failure = safe_upstream_failure(line)
+        if failure is not None:
+            key = json.dumps(failure, sort_keys=True)
+            upstream_failures[key] = {**failure, "count": upstream_failures.get(key, {}).get("count", 0) + 1}
+        if source == "registry-fixture":
+            failure = safe_service_startup_failure(line)
+            if failure is not None:
+                key = json.dumps(failure, sort_keys=True)
+                startup_failures[key] = {**failure, "count": startup_failures.get(key, {}).get("count", 0) + 1}
+    summary: dict[str, Any] = {
         "source": source,
         "present": True,
         "bytesSampled": len(sample),
@@ -213,6 +421,171 @@ def safe_log_summary(sample: bytes, source: str) -> dict[str, Any]:
         "signatures": {name: len(pattern.findall(text)) for name, pattern in SIGNATURES.items()},
         "catalogCodes": codes,
     }
+    http_statuses = re.findall(r"(?m)^HTTP_STATUS:(\d{3})$", text)
+    if http_statuses:
+        summary["httpStatus"] = http_statuses[-1]
+    if route_failures:
+        summary["routeFailures"] = sorted(route_failures.values(), key=lambda item: json.dumps(item, sort_keys=True))
+    if upstream_failures:
+        summary["upstreamFailures"] = sorted(upstream_failures.values(), key=lambda item: json.dumps(item, sort_keys=True))
+    if startup_failures:
+        summary["startupFailures"] = sorted(startup_failures.values(), key=lambda item: json.dumps(item, sort_keys=True))
+    for line in text.splitlines():
+        payload_line = line.partition(" | ")[2] if " | " in line else line
+        try:
+            value = json.loads(payload_line)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(value, dict) or value.get("source") not in {"platform-health", "platform-readiness"}:
+            continue
+        http_status = value.get("httpStatus")
+        if isinstance(http_status, str) and re.fullmatch(r"\d{3}", http_status):
+            probe = {"httpStatus": http_status}
+            body_kind = value.get("bodyKind")
+            if body_kind in {"empty", "json-object", "json-array", "json-scalar", "non-json"}:
+                probe["bodyKind"] = body_kind
+            error_code = value.get("errorCode")
+            if valid_code(error_code):
+                probe["errorCode"] = error_code
+            upstreams = value.get("errorUpstreams")
+            if isinstance(upstreams, list):
+                allowed = [item for item in upstreams if isinstance(item, str) and item in UPSTREAMS]
+                if allowed:
+                    probe["errorUpstreams"] = sorted(set(allowed))
+            summary.setdefault("probes", {})[value["source"]] = probe
+    if source in {"platform-health", "platform-readiness"}:
+        response_body = text.split("HTTP_STATUS:", 1)[0].strip()
+        if not response_body:
+            summary["bodyKind"] = "empty"
+        else:
+            try:
+                response_json = json.loads(response_body)
+            except json.JSONDecodeError:
+                summary["bodyKind"] = "non-json"
+            else:
+                if isinstance(response_json, dict):
+                    summary["bodyKind"] = "json-object"
+                    error = response_json.get("error")
+                    if isinstance(error, dict):
+                        code = error.get("code")
+                        if valid_code(code):
+                            summary["errorCode"] = code
+                        details = error.get("details")
+                        if isinstance(details, dict):
+                            ids = [
+                                details.get(key)
+                                for key in ("upstream", "upstreamId", "serviceId", "dep", "target")
+                            ]
+                            allowed = sorted({item for item in ids if isinstance(item, str) and item in UPSTREAMS})
+                            if allowed:
+                                summary["errorUpstreams"] = allowed
+                elif isinstance(response_json, list):
+                    summary["bodyKind"] = "json-array"
+                else:
+                    summary["bodyKind"] = "json-scalar"
+    startup_markers = (
+        ("==> [1/3] Installing KB Labs", "installing"),
+        ("==> [2/3] Bootstrapping project", "bootstrapping"),
+        ("==> [3/3] Registering the project", "registering_project"),
+        ("Waiting for gateway process to start", "waiting_for_gateway"),
+        ("Gateway process up", "waiting_for_ready"),
+        ("Waiting for the host to be ready", "waiting_for_ready"),
+        ("Platform /ready did not pass", "ready_timeout"),
+        ("Platform ready with registered project", "ready"),
+    )
+    for line in reversed(text.splitlines()):
+        stage = next((name for marker, name in startup_markers if marker in line), None)
+        if stage is not None:
+            summary["startupStage"] = stage
+            break
+    # The platform entrypoint prints the Gateway /ready response on startup
+    # timeout. Project only its stable readiness fields and allowlisted
+    # upstream identifiers so CI can distinguish an unavailable dependency
+    # without retaining request bodies, URLs, or arbitrary log text.
+    for line in reversed(text.splitlines()):
+        # `docker compose logs` prefixes each line with `<service> | `.
+        payload_line = line.partition(" | ")[2] if " | " in line else line
+        try:
+            value = json.loads(payload_line)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(value, dict):
+            continue
+        # Gateway health routes use the standard UX success envelope. Keep
+        # projecting only the health/readiness fields after removing that
+        # transport wrapper.
+        data = value.get("data")
+        if isinstance(data, dict):
+            value = data
+        nested_readiness = value.get("readiness")
+        nested_health = value.get("health")
+        is_health = False
+        if isinstance(nested_readiness, dict):
+            value = nested_readiness
+        elif isinstance(nested_health, dict):
+            value = nested_health
+            is_health = True
+        elif isinstance(value.get("upstreams"), dict):
+            is_health = True
+        if is_health:
+            health: dict[str, Any] = {}
+            status = value.get("status")
+            if isinstance(status, str) and status in {"healthy", "degraded", "unhealthy"}:
+                health["status"] = status
+            upstreams = value.get("upstreams")
+            if isinstance(upstreams, dict):
+                projected_upstreams = {}
+                for key, upstream in upstreams.items():
+                    if key not in UPSTREAMS or not isinstance(upstream, dict):
+                        continue
+                    state = upstream.get("status")
+                    if isinstance(state, str) and state in {"up", "down"}:
+                        projected_upstreams[key] = {"status": state}
+                if projected_upstreams:
+                    health["upstreams"] = projected_upstreams
+            if health:
+                summary["health"] = health
+            if not isinstance(value.get("ready"), bool):
+                continue
+        if not isinstance(value.get("ready"), bool):
+            continue
+        readiness: dict[str, Any] = {"ready": value["ready"]}
+        status = value.get("status")
+        if isinstance(status, str) and status in {"ready", "degraded", "initializing"}:
+            readiness["status"] = status
+        reason = value.get("reason")
+        if reason == "ready":
+            readiness["reason"] = "ready"
+        elif reason == "upstream_unavailable":
+            readiness["reason"] = "upstream_unavailable"
+            ids = value.get("unavailableUpstreams")
+            if isinstance(ids, list):
+                allowed_ids = [item for item in ids if isinstance(item, str) and item in UPSTREAMS]
+                if allowed_ids:
+                    readiness["unavailableUpstreams"] = allowed_ids
+        elif isinstance(reason, str) and reason.startswith("upstream_unavailable:"):
+            ids = [part for part in reason.partition(":")[2].split(",") if part in UPSTREAMS]
+            readiness["reason"] = "upstream_unavailable"
+            if ids:
+                readiness["unavailableUpstreams"] = ids
+        components = value.get("components")
+        if isinstance(components, dict):
+            projected = {}
+            for key, component in components.items():
+                if not safe_check_id(key) or not isinstance(component, dict):
+                    continue
+                item: dict[str, Any] = {}
+                if isinstance(component.get("ready"), bool):
+                    item["ready"] = component["ready"]
+                state = component.get("status")
+                if isinstance(state, str) and state in {"up", "down", "ready", "degraded", "initializing"}:
+                    item["status"] = state
+                if item:
+                    projected[key] = item
+            if projected:
+                readiness["components"] = projected
+        summary["readiness"] = readiness
+    return summary
 
 
 def main() -> int:
