@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { addToMarketplaceLock, createMarketplaceEntry, readMarketplaceLock, DiagnosticCollector } from '@kb-labs/core-discovery';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { loadAdapterManifest } from '@kb-labs/core-platform';
 import type { MarketplaceSource, ResolvedPackage, InstalledPackage } from '@kb-labs/marketplace-contracts';
 import { MarketplaceService } from '../marketplace-service.js';
 
@@ -175,6 +176,10 @@ describe('Registry adapter installation', () => {
     await fs.mkdir(path.join(packageRoot, 'dist'), { recursive: true });
     await fs.writeFile(path.join(packageRoot, 'package.json'), originalPackageJson);
     await fs.writeFile(path.join(packageRoot, 'dist/manifest.js'), originalManifest);
+    // Prime the exact module URL before the package manager replaces this artifact.
+    await expect(loadAdapterManifest({ packageRoot })).resolves.toMatchObject({
+      kind: 'adapter', manifest: { id: canonicalIdentity },
+    });
     const priorEntry = createMarketplaceEntry({
       source: 'marketplace', version: '1.0.0', integrity: 'sha256-prior', primaryKind: 'adapter',
       provides: ['adapter'], package: packageName, resolvedPath: path.join('node_modules', packageName),

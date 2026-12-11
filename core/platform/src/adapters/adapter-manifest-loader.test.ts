@@ -45,6 +45,30 @@ describe('loadAdapterManifest', () => {
     expect(result.manifest.configSchema?.directory?.type).toBe('string');
   });
 
+  it('loads replaced package manifest contents instead of a cached previous version', async () => {
+    tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-adapter-manifest-loader-cache-'));
+    const packageRoot = path.join(tempRoot, 'adapter');
+    await fs.mkdir(packageRoot, { recursive: true });
+    await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({
+      name: 'adapter', type: 'module', kb: { adapter: { manifest: './manifest.mjs' } },
+    }));
+    const manifestPath = path.join(packageRoot, 'manifest.mjs');
+    const writeManifest = (id: string) => fs.writeFile(manifestPath, `export const manifest = ${JSON.stringify({
+      schema: 'kb.adapter/1', manifestVersion: '1.0.0', id, name: 'Adapter', version: '1.0.0',
+      type: 'core', implements: 'ITestAdapter', networkRequired: false,
+    })};`);
+
+    await writeManifest('@kb-labs/adapters-cache');
+    await expect(loadAdapterManifest({ packageRoot })).resolves.toMatchObject({
+      kind: 'adapter', manifest: { id: '@kb-labs/adapters-cache' },
+    });
+
+    await writeManifest('@kb-labs/wrong-adapter');
+    await expect(loadAdapterManifest({ packageRoot })).resolves.toMatchObject({
+      kind: 'adapter', manifest: { id: '@kb-labs/wrong-adapter' },
+    });
+  });
+
   it.each([
     ['array', ['storage']],
     ['non-array entrypoint', { storage: 'database' }],

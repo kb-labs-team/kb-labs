@@ -4,6 +4,7 @@
  */
 
 import * as fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { AdapterManifest } from './adapter-manifest.js';
@@ -106,7 +107,13 @@ export async function loadAdapterManifest(source: AdapterManifestSource): Promis
     if (!modulePath) {
       return { kind: 'not-adapter', reason: 'package.json does not declare kb.adapter.manifest' };
     }
-    const mod = await import(pathToFileURL(modulePath).href) as { manifest?: unknown };
+    // Installed packages are replaced in place during upgrades. Node caches ESM
+    // modules by URL, so include the current content digest to avoid validating
+    // a newly installed artifact against the previous version's manifest.
+    const digest = createHash('sha256').update(await fs.readFile(modulePath)).digest('hex');
+    const moduleUrl = pathToFileURL(modulePath);
+    moduleUrl.searchParams.set('kbManifestDigest', digest);
+    const mod = await import(moduleUrl.href) as { manifest?: unknown };
     if (!isRecord(mod.manifest)) {
       return { kind: 'failed', reason: 'built module must export an object named manifest', modulePath };
     }
