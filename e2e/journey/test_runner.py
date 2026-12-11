@@ -692,7 +692,7 @@ thread.join()
         expectations = [
             (r"Project directory \(press Enter to install without a project\)", ""),
             (r"Platform channel", "stable"),
-            (r"Service profile", "default"),
+            (r"Optional components", ""),
             (r"Studio access", "secured"),
             (r"Admin email: ", "admin@example.test"),
             (r"Admin tenant: ", "acme-team"),

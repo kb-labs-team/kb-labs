@@ -1641,7 +1641,8 @@ raise SystemExit(1)
             self.assertEqual(steps_cov["PC-001.1"].get("status"), "PASS")
             self.assertEqual(steps_cov["PC-001.2"].get("status"), "FAIL")
             self.assertEqual(steps_cov["PC-001.3"].get("status"), "NOT RUN")
-            self.assertIn("Journey/e2e claim exists but has no passing run result", steps_cov["PC-001.3"].get("reason", ""))
+            self.assertEqual(steps_cov["PC-001.3"].get("reason"),
+                             "Claimed test has no run result for this mode.")
 
             # Also verify consumer strictly rejects if a run file contains status: BLOCKED in claims
             corrupted_run_file = Path(directory) / "corrupted-run.json"
