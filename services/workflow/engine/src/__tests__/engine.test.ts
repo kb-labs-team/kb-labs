@@ -19,7 +19,6 @@ import { mockLogger, type MockLoggerInstance } from '@kb-labs/shared-testing';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import { classifyFailure } from '@kb-labs/core-retry';
 import { workflowRunRecordPath } from '../project-run-storage.js';
-import { workflowProjectCacheKey } from '../project-scoped-cache.js';
 
 // Mock Cache
 class MockCache implements ICache {
