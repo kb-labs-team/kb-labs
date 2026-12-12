@@ -678,10 +678,10 @@ def run_project_registry_corruption_case_step(
                                 record["id"] = corrupt_id
                                 registry_file.write_text(json.dumps(contents), encoding="utf-8")
                                 corrupted_registry_bytes = registry_file.read_bytes()
-                                redacted_record_path = str(record.get("path", "")).replace(
+                                redacted_record_path = str(Path(record.get("path", "")).resolve()).replace(
                                     str(Path(env["HOME"]).resolve()), "~", 1)
                                 reason = f"projects[{record_index}].id {corrupt_id} does not match registered path {redacted_record_path}"
-                                redacted_registry_file = str(registry_file).replace(
+                                redacted_registry_file = str(registry_file.resolve()).replace(
                                     str(Path(env["HOME"]).resolve()), "~", 1)
                                 expected_diagnostic_message = catalogued_error_message(
                                     "KB_PROJECT_REGISTRY_CORRUPT").format(
