@@ -1,15 +1,12 @@
 /**
- * Fetches a TTF font binary for use with `next/og` (satori).
- *
- * Source: Fontsource on jsDelivr — https://cdn.jsdelivr.net/fontsource/fonts/<family>@latest/<subset>-<weight>-<style>.ttf
- *
- * Why not Google Fonts directly?
- *   `fonts.googleapis.com` now serves only `woff` / `woff2`, neither of which
- *   satori can parse. Fontsource publishes raw `.ttf` files via jsDelivr, which
- *   are exactly what satori expects.
- *
- * Result is cached in-process so the same font is only fetched once per cold start.
+ * Loads the font binaries bundled with this package for `next/og` (Satori).
+ * The assets are from google/fonts revision
+ * 97b86ff6f36da243cc5de16185f9e82eebec2970 and carry their OFL licenses next
+ * to the binaries. Keeping them local makes static image generation hermetic.
  */
+
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 const fontCache = new Map<string, Promise<ArrayBuffer>>();
 
@@ -32,16 +29,25 @@ export async function loadFont(req: FontRequest): Promise<ArrayBuffer> {
   const cached = fontCache.get(key);
   if (cached) return cached;
 
-  const url = `https://cdn.jsdelivr.net/fontsource/fonts/${req.family}@latest/${subset}-${req.weight}-${style}.ttf`;
+  const asset = FONT_ASSETS[key];
+  if (!asset) {
+    throw new Error(`No bundled OG font is available for ${key}`);
+  }
 
-  const promise = (async () => {
-    const res = await fetch(url);
-    if (!res.ok) {
-      throw new Error(`Failed to fetch font ${key} from ${url}: ${res.status}`);
-    }
-    return await res.arrayBuffer();
-  })();
+  const promise = readFile(asset).then((font) => {
+    const bytes = new Uint8Array(font.byteLength);
+    bytes.set(font);
+    return bytes.buffer;
+  });
 
   fontCache.set(key, promise);
   return promise;
 }
+
+const FONT_ASSETS: Record<string, string> = {
+  'plus-jakarta-sans@800-normal-latin': join(
+    process.cwd(),
+    '../../packages/og/assets/fonts/PlusJakartaSans-ExtraBold.ttf',
+  ),
+  'inter@500-normal-latin': join(process.cwd(), '../../packages/og/assets/fonts/Inter-Medium.ttf'),
+};
