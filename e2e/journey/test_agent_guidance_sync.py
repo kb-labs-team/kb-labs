@@ -53,6 +53,18 @@ class AgentGuidanceSyncJourneyTest(unittest.TestCase):
     def test_production_runner_runs_selected_journey_against_real_cli(self):
         with tempfile.TemporaryDirectory(prefix="kb-agent-guidance-runner-report-") as temporary:
             report = Path(temporary) / "journey-summary.md"
+            source = "e2e/journey/agent_guidance_steps.py"
+            declarations = _case_declarations(source, ROOT)
+            owners = {}
+            owner_sources = {}
+            for declaration in declarations.values():
+                for case_id in declaration["cases"]:
+                    owner_claims = owners.setdefault(declaration["name"], [])
+                    if case_id not in owner_claims:
+                        owner_claims.append(case_id)
+                        owner_sources.setdefault(declaration["name"], {})[case_id] = [
+                            f"{source}:{declaration['line']}"
+                        ]
             env = os.environ.copy()
             env.update({
                 "KB_CREATE_DOWNLOAD_BASE_URL": "http://journey-fixture.invalid",
@@ -63,6 +75,8 @@ class AgentGuidanceSyncJourneyTest(unittest.TestCase):
                     "detect stale guidance without writing during check": ["S-334.2"],
                     "remove only owned stale wrappers and reject collisions": ["S-334.3"],
                 }),
+                "KB_JOURNEY_SELECTED_COMPLETION_OWNERS": json.dumps(owners),
+                "KB_JOURNEY_SELECTED_OWNING_SOURCES": json.dumps(owner_sources),
                 "KB_JOURNEY_PREREQUISITE_STEPS": "[]",
                 "KB_JOURNEY_PREREQUISITE_FLOWS": "[]",
                 "KB_JOURNEY_SELECTED_CAPABILITIES": "devkit-agent-guidance",
