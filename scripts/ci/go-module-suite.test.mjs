@@ -453,7 +453,7 @@ test('reusable installer workflow runs the dist-free journey preflight before pr
 
 // case: S-261.2
 test('native macOS smoke entry installs the candidate and runs the installed CLI', () => {
-  const commands = nativeInstallCommands({ workspace: '/workspace', tempRoot: '/tmp/native', platformRoot: '/tmp/platform', registryUrl: 'http://127.0.0.1:49183' });
+  const commands = nativeInstallCommands({ workspace: '/workspace', tempRoot: '/tmp/native', platformRoot: '/tmp/platform', registryUrl: 'http://127.0.0.1:49183', binarySource: 'http://127.0.0.1:49184' });
   const smokeScript = readFileSync(path.join(root, 'e2e/journey/native-macos-smoke.sh'), 'utf8');
   assert.match(smokeScript, /node_major=.*process\.versions\.node/);
   assert.match(smokeScript, /command -v corepack/);
@@ -464,6 +464,7 @@ test('native macOS smoke entry installs the candidate and runs the installed CLI
       'install', '--json', '--index', '/workspace/.journey/release/journey-candidate/release-index.json',
       '--platform-root', '/tmp/platform', '--project-root', '/workspace', '--scenario', 'explore',
       '--scenario-answers', '{"access.mode":"local"}', '--registry', 'http://127.0.0.1:49183',
+      '--binary-source', 'http://127.0.0.1:49184',
     ], '/workspace'],
     ['/tmp/native/kb', ['--version'], '/tmp/native'],
     ['/tmp/native/kb', ['commit', '--help'], '/tmp/native'],
@@ -481,9 +482,24 @@ test('shared candidate services start, publish, and clean up the native origin a
   mkdirSync(bin);
   const pids = path.join(fixture, 'service-pids');
   const publish = path.join(fixture, 'publish-call');
-  for (const command of ['python3']) {
-    writeFileSync(path.join(bin, command), '#!/bin/sh\nprintf "%s\\n" "$$" >> "$SERVICE_PIDS"\nexec sleep 3600\n', { mode: 0o755 });
+  const candidateIndex = path.join(root, '.journey/release/journey-candidate/release-index.json');
+  const candidateDir = path.dirname(candidateIndex);
+  const createdCandidateIndex = !existsSync(candidateIndex);
+  if (createdCandidateIndex) {
+    mkdirSync(candidateDir, { recursive: true });
+    writeFileSync(candidateIndex, '{"schema":"kb.create.release-index/v1","entries":[]}\n');
   }
+  writeFileSync(path.join(bin, 'python3'), '#!/bin/sh\n'
+    + 'printf "%s\\n" "$$" >> "$SERVICE_PIDS"\n'
+    + 'port_file=""\n'
+    + 'while [ "$#" -gt 0 ]; do\n'
+    + '  if [ "$1" = "--port-file" ]; then shift; port_file="$1"; fi\n'
+    + '  shift\n'
+    + 'done\n'
+    + 'if [ -n "$port_file" ]; then printf "49184\\n" > "$port_file"; fi\n'
+    + 'sleep 3600 & child=$!\n'
+    + `trap 'kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; exit 0' TERM INT\n`
+    + 'wait "$child"\n', { mode: 0o755 });
   writeFileSync(path.join(bin, 'curl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   writeFileSync(path.join(bin, 'sudo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   writeFileSync(path.join(bin, 'docker'), '#!/bin/sh\n'
@@ -495,15 +511,24 @@ test('shared candidate services start, publish, and clean up the native origin a
     + "  *' stop verdaccio') exit 0 ;;\n"
     + 'esac\nexit 97\n', { mode: 0o755 });
   writeFileSync(path.join(bin, 'sh'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PUBLISH_CALL"\nexit 0\n', { mode: 0o755 });
-  const result = spawnSync('/bin/bash', ['-e', '-c', 'source "$1"; source "$2"; journey_compose_init "$PWD"; trap "journey_stop_host_services" EXIT; journey_start_host_services; journey_stop_host_services; trap - EXIT', 'candidate-services-test', path.join(root, 'e2e/compose-owner.sh'), path.join(root, 'e2e/journey/candidate-services.sh')], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: fixture, SERVICE_PIDS: pids, PUBLISH_CALL: publish },
-  });
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.match(readFileSync(publish, 'utf8'), /e2e\/publisher\/publish\.sh/);
-  assert.equal(readdirSync(fixture).some((entry) => entry.startsWith('kb-journey-host-services.')), false);
-  for (const pid of readFileSync(pids, 'utf8').trim().split('\n')) {
-    assert.notEqual(spawnSync('kill', ['-0', pid]).status, 0, `service process ${pid} must be stopped`);
+  try {
+    const result = spawnSync('/bin/bash', ['-e', '-c', 'source "$1"; source "$2"; journey_compose_init "$PWD"; trap "journey_stop_host_services" EXIT; journey_start_host_services; journey_stop_host_services; trap - EXIT', 'candidate-services-test', path.join(root, 'e2e/compose-owner.sh'), path.join(root, 'e2e/journey/candidate-services.sh')], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: fixture, SERVICE_PIDS: pids, PUBLISH_CALL: publish },
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.match(readFileSync(publish, 'utf8'), /e2e\/publisher\/publish\.sh/);
+    assert.equal(readdirSync(fixture).some((entry) => entry.startsWith('kb-journey-host-services.')), false);
+    for (const pid of readFileSync(pids, 'utf8').trim().split('\n')) {
+      assert.notEqual(spawnSync('kill', ['-0', pid]).status, 0, `service process ${pid} must be stopped`);
+    }
+  } finally {
+    if (createdCandidateIndex) {
+      rmSync(candidateIndex, { force: true });
+      try { rmSync(candidateDir); } catch {}
+      try { rmSync(path.dirname(candidateDir)); } catch {}
+      try { rmSync(path.dirname(path.dirname(candidateDir))); } catch {}
+    }
   }
 });
