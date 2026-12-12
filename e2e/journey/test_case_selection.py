@@ -822,6 +822,14 @@ class CaseJourneySelectionTests(unittest.TestCase):
                 "service-local:explore": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
                 "service-secured:explore": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
             },
+            "selectedOwningSourcesByRunner": {
+                "service-local:explore": {
+                    "platform readiness (gateway + baseline project and selected services)": {
+                        "S-042.1": ["e2e/journey/service_runner.py:805"]}},
+                "service-secured:explore": {
+                    "platform readiness (gateway + baseline project and selected services)": {
+                        "S-042.1": ["e2e/journey/service_runner.py:805"]}},
+            },
             "selectedClaimOwners": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
         })
 

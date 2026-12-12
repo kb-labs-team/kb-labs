@@ -34,11 +34,8 @@ from journey_values import journey_value
 
 RUNNER_CONTEXT_NAMES = {"FRONT", "FRONT_DOOR", "SCENARIO", "VARIANT", "mode",
                         "local_service_journey", "secured_service_journey", "BASE_ENV"}
-STUDIO_PYTHON_EVIDENCE_BRIDGES = {
-    **{claim: "e2e/studio/scenarios/default/cases/fresh-host.spec.ts"
-       for claim in ("S-022.1", "S-022.2", "S-022.3", "S-022.4")},
-    "S-124.7": "e2e/studio/scenarios/default/cases/studio-first-tier.spec.ts",
-}
+STUDIO_PYTHON_EVIDENCE_BRIDGES = json.loads(
+    Path(__file__).with_name("studio-python-evidence-bridges.json").read_text(encoding="utf-8"))
 
 
 def _call_name(call: ast.Call) -> str:

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -20,6 +20,23 @@ test('journey evidence helper references do not create a second case claim', () 
     claim.id === 'S-120.1' && claim.source === 'e2e/journey/runner.py'
   ));
   assert.equal(studioClaims.length, 1, 'the Playwright evidence helper is not a second journey step claim');
+});
+
+test('Studio Python evidence bridge manifest is metadata, not undeclared Journey claims', () => {
+  const root = process.cwd();
+  const bridgeManifest = JSON.parse(readFileSync(
+    resolve(root, 'e2e/journey/studio-python-evidence-bridges.json'), 'utf8'));
+  const catalog = parseQACatalog(resolve(root, 'docs/qa/scenarios'));
+  const scan = scanQACaseClaims(root, catalog.cases);
+  const bridgeIds = new Set(Object.keys(bridgeManifest));
+
+  assert.deepEqual(scan.diagnostics, []);
+  assert.deepEqual(Object.keys(bridgeManifest).sort(), [
+    'S-022.1', 'S-022.2', 'S-022.3', 'S-022.4', 'S-124.7',
+  ]);
+  assert.equal(scan.claims.some((claim) => (
+    claim.source === 'e2e/journey/select_from_cases.py' && bridgeIds.has(claim.id)
+  )), false, 'resolver metadata is not a Journey claim declaration');
 });
 
 test('only registered journey declarations create claims from cases arguments', () => {
