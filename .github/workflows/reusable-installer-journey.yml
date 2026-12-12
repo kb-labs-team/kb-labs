@@ -215,6 +215,7 @@ jobs:
           name: ${{ steps.artifact-name.outputs.name }}
           path: |
             .journey/reports/service-*.json
+            .journey/reports/service-runner-stacks.log
             .journey/reports/installer-case-*.json
             .journey/reports/qa-evidence/**
             .journey/reports/invocations/**

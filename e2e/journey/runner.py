@@ -1349,10 +1349,10 @@ def pty_install(command: list[str], env: dict[str, str], choice: str = "", acces
     expectations = [(r"Project directory", str(PROJECT)),
                     (r"(?:scenario|journey|setup)", choice),
                     (r"Platform channel", "stable"),
-                    (r"Optional components", "")]
+                    (r"Optional components", ""),
+                    (r"Studio access", "secured" if access_mode == "secured" else "local")]
     if access_mode == "secured":
         expectations.extend([
-            (r"Studio access", "secured"),
             (r"Admin email", "journey-admin@example.test"),
             (r"Admin tenant", "journey"),
             (r"Admin password", "JourneyPassw0rd!"),
@@ -1738,7 +1738,7 @@ def ensure_doctor_secret_configured(launcher: str, env: dict[str, str], secret: 
             json.dump(request, request_file)
             request_file.write("\n")
         args = [launcher, "apply", "--json", "--index",
-                str(HOME / ".local/share/kb-create/release-index.json"),
+                str(saved_release_index(HOME, env)),
                 "--input", str(request_path), "--platform-root", str(PLATFORM),
                 "--secret-env", "gateway.internalSecret=KB_JOURNEY_DOCTOR_SECRET"]
         setup["setupAttempted"] = True
@@ -2234,7 +2234,7 @@ def _main(*, update_variant_runner=None):
         operation = "plan" if VARIANT in {"input", "relative-path"} else "install"
         PROJECT.mkdir(parents=True, exist_ok=True)
         install_scenario = scenario_setup["installer"]
-        args = [launcher, operation, "--json", "--index", str(HOME / ".local/share/kb-create/release-index.json"),
+        args = [launcher, operation, "--json", "--index", str(saved_release_index(HOME, env)),
                 "--platform-root", str(PLATFORM), "--service-profile", "default", "--scenario", install_scenario,
                 "--registry", REGISTRY, *marketplace_flags, "--project-root", str(PROJECT)]
         if scenario_setup["components"]:

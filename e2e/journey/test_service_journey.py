@@ -36,7 +36,9 @@ from service_runner import (SERVICE_GROUPS, STATE_PRODUCERS, checks, service_sel
                             _prepare_mcp_projects, _write_mcp_commit_plan,
                             journey_result_exit_code, main as service_main, mcp_probe,
                             prepare_service_api_session, service_api_token,
-                            run_grouped_service_steps, run_service_steps)
+                            run_grouped_service_steps, run_service_steps,
+                            arm_secured_runner_stack_diagnostics,
+                            stop_secured_runner_stack_diagnostics)
 from gateway_steps import run_vibeproxy_install_step
 from service_steps import FlowGraph, Journey, record_runner_exception, record_runner_failure, replay_steps
 from journey_selection import JourneySelection
@@ -138,6 +140,20 @@ class UninstallShimResultTest(unittest.TestCase):
 
 
 class ServiceJourneyTests(unittest.TestCase):
+    def test_secured_runner_stack_diagnostics_are_periodic_and_mode_scoped(self):
+        with tempfile.TemporaryDirectory(prefix="service-runner-stacks-") as temporary:
+            output = Path(temporary) / "service-secured.json"
+            with patch("service_runner.faulthandler.dump_traceback_later") as dump, \
+                    patch("service_runner.faulthandler.cancel_dump_traceback_later") as cancel:
+                self.assertIsNone(arm_secured_runner_stack_diagnostics("local", output))
+                dump.assert_not_called()
+                stream = arm_secured_runner_stack_diagnostics("secured", output)
+                self.assertEqual(Path(stream.name), (Path(temporary) / "service-runner-stacks.log").resolve())
+                dump.assert_called_once_with(60, repeat=True, file=stream)
+                stop_secured_runner_stack_diagnostics(stream)
+                self.assertTrue(stream.closed)
+                cancel.assert_called_once_with()
+
     def test_s0225_requires_the_catalogued_sanitized_gateway_failure(self):
         def body(*, code="KB_RUNTIME_COMMAND_FAILED", route="POST /workflow/api/v1/workflows/greet/runs",
                  upstream_status="500", hint="Inspect the workflow service and retry."):

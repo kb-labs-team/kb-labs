@@ -12,7 +12,9 @@ from project_service_path import project_service_path
 from journey_resources import resource_root
 
 import argparse
+import atexit
 from contextlib import ExitStack
+import faulthandler
 import http.cookiejar
 import json
 import os
@@ -1951,6 +1953,7 @@ def main() -> int:
         diagnostics_path=Path(args.output).resolve().with_name("journey-diagnostics.log"),
         states=inherited_states, state_producers=STATE_PRODUCERS, groups=service_groups,
     )
+    arm_secured_runner_stack_diagnostics(args.mode, args.output)
     try:
         configure_installed_cli_path()
         if args.mode == "secured":
@@ -2212,6 +2215,24 @@ def main() -> int:
 
 def journey_result_exit_code(result: JourneyResult) -> int:
     return 0 if result.status == "PASS" else 1
+
+
+def arm_secured_runner_stack_diagnostics(mode: str, output: str | Path):
+    """Persist periodic Python stacks while the secured service runner is alive."""
+    if mode != "secured":
+        return None
+    output_path = Path(output).resolve()
+    diagnostic_path = output_path.parent / "service-runner-stacks.log"
+    diagnostic_path.parent.mkdir(parents=True, exist_ok=True)
+    stream = diagnostic_path.open("a", encoding="utf-8")
+    faulthandler.dump_traceback_later(60, repeat=True, file=stream)
+    atexit.register(stop_secured_runner_stack_diagnostics, stream)
+    return stream
+
+
+def stop_secured_runner_stack_diagnostics(stream) -> None:
+    faulthandler.cancel_dump_traceback_later()
+    stream.close()
 
 
 if __name__ == "__main__":

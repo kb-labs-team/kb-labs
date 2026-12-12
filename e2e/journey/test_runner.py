@@ -829,7 +829,7 @@ class RunnerInstallFailureTests(unittest.TestCase):
     def test_pty_install_answers_the_optional_components_prompt_before_installing(self):
         runner_module = importlib.import_module("runner")
         for access_mode, expected in (
-                ("local", [str(runner_module.PROJECT), "commit", "stable", ""]),
+                ("local", [str(runner_module.PROJECT), "commit", "stable", "", "local"]),
                 ("secured", [str(runner_module.PROJECT), "commit", "stable", "", "secured",
                              "journey-admin@example.test", "journey", "JourneyPassw0rd!",
                              "JourneyPassw0rd!"])):
@@ -838,10 +838,10 @@ class RunnerInstallFailureTests(unittest.TestCase):
                 def fake_pty(command, *, on_read_ready, **_kwargs):
                     transcript = ""
                     prompts = ["Project directory: ", "Scenario: ", "Platform channel: ",
-                               "Optional components: "]
+                               "Optional components: ", "Studio access: "]
                     if access_mode == "secured":
-                        prompts.extend(["Studio access: ", "Admin email: ", "Admin tenant: ",
-                                        "Admin password: ", "Confirm admin password: "])
+                        prompts.extend(["Admin email: ", "Admin tenant: ", "Admin password: ",
+                                        "Confirm admin password: "])
                     for prompt in prompts:
                         transcript += prompt
                         answers.append(on_read_ready(transcript))
@@ -2582,6 +2582,8 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                 "platformRoot": str(platform), "serviceProfile": "default",
             }}}), encoding="utf-8")
             secret = "doctor-test-secret-sentinel"
+            xdg_data_home = root / "xdg" / "data"
+            xdg_data_home.mkdir(parents=True)
             secret_state.write_text(json.dumps({
                 "schema": 2, "generation": 1,
                 "requirements": {"gateway.internalSecret": "previous-configured-value"},
@@ -2607,7 +2609,8 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                   patch.object(runner, "PLATFORM_CURRENT", current),
                   patch.object(runner, "run", side_effect=apply)):
                 self.assertTrue(runner.ensure_doctor_secret_configured(
-                    "kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret}, secret,
+                    "kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret,
+                                  "XDG_DATA_HOME": str(xdg_data_home)}, secret,
                     diagnostics=diagnostics))
 
             self.assertEqual(len(seen), 1)
@@ -2615,6 +2618,9 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             self.assertEqual(json.loads(decoy_secret_state.read_text(encoding="utf-8"))["generation"], 1)
             args = seen[0]
             self.assertIn("--input", args)
+            index_option = args.index("--index")
+            self.assertEqual(args[index_option + 1], str(
+                xdg_data_home / "kb-create" / "release-index.json"))
             self.assertIn(str(platform), args)
             self.assertIn("gateway.internalSecret=KB_JOURNEY_DOCTOR_SECRET", args)
             self.assertEqual(list(home.glob(".doctor-secret-request-*.json")), [])
