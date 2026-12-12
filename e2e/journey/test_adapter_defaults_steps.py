@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from adapter_defaults_steps import (_assert_missing_embeddings, _assert_missing_vector_store, _assert_vector_store_restart,
+from adapter_defaults_steps import (_assert_missing_embeddings, _assert_missing_llm, _assert_missing_vector_store, _assert_vector_store_restart,
                                     _assert_no_network_defaults, _assert_required_upstreams_ready, _json, _restore_platform_adapter_fixture,
                                     _project_registry_path, _project_state_dir, _run_from_registered_project, run_adapter_default_steps,
                                     _assert_no_project_adapter_config, _assert_missing_gateway_dispatch_error)
@@ -27,6 +27,40 @@ from invocations import catalogued_error_hint, catalogued_error_message
 
 
 class InstalledDefaultAdapterGapTests(unittest.TestCase):
+    def test_missing_llm_probe_removes_inherited_openai_key(self):
+        with tempfile.TemporaryDirectory(prefix="journey-missing-llm-key-") as directory:
+            project = Path(directory) / "project"
+            project.mkdir()
+            tracked_file = project / "README.md"
+            tracked_file.write_text("journey fixture\n", encoding="utf-8")
+            env = {"HOME": directory, "OPENAI_API_KEY": "test-only-key"}
+            commands = []
+
+            def runner(command, **kwargs):
+                commands.append((command, kwargs))
+                if command[0] == "git":
+                    return subprocess.CompletedProcess(command, 0, b"README.md\0", b"")
+                self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
+                error = {
+                    "code": "KB_ADAPTER_CREDENTIALS_MISSING",
+                    "area": "adapter",
+                    "stage": "invoke",
+                    "severity": "error",
+                    "message": "Adapter llm is missing OPENAI_API_KEY.",
+                    "retryable": False,
+                    "correlationId": "fixture-correlation",
+                    "hint": "Set OPENAI_API_KEY or use the documented configuration command.",
+                    "details": {"credential": "OPENAI_API_KEY"},
+                }
+                return subprocess.CompletedProcess(
+                    command, 1, json.dumps({"ok": False, "error": error}), "")
+
+            _assert_missing_llm(runner, env, project, cli=None)
+
+            self.assertIn("OPENAI_API_KEY", env)
+            self.assertEqual(tracked_file.read_text(encoding="utf-8"), "journey fixture\n")
+            self.assertEqual(len(commands), 2)
+
     # case: S-054.6
     def test_missing_vector_store_journey_rejects_stack_trace_output(self):
         with tempfile.TemporaryDirectory(prefix="journey-vector-missing-") as directory:

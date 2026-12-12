@@ -1057,7 +1057,10 @@ def _assert_missing_llm(runner: CommandRunner, env: dict[str, str], project: Pat
     try:
         target.write_bytes(original_file + b"\n<!-- adapter-default-case -->\n")
         command = ["commit", "plan", "create", "--json"]
-        result = runner(kb_command(command), cwd=str(project), env=env, capture_output=True, text=True, timeout=300)
+        missing_key_env = dict(env)
+        missing_key_env.pop("OPENAI_API_KEY", None)
+        result = runner(kb_command(command), cwd=str(project), env=missing_key_env,
+                        capture_output=True, text=True, timeout=300)
         payload = _json(result, command)
         error = payload.get("error")
         if result.returncode == 0 or not isinstance(error, dict) or error.get("code") != "KB_ADAPTER_CREDENTIALS_MISSING":
