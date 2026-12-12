@@ -17,7 +17,7 @@ test('candidate gate resolver follows the declared platform channel policy', () 
       cwd: root,
       encoding: 'utf8',
     }).trim();
-    assert.equal(actual, `required=${expected}\ntarget=${targetName}`);
+    assert.equal(actual, `required=${expected}\ntarget=${targetName}\nregistry=${platformFlowPolicies.platform.deliveryTargets[targetName].registry}`);
     assert.equal(platformFlowPolicies.platform.gatePolicy[channel].policy === 'release-cases', expected === 'true');
     assert.equal(platformFlowPolicies.platform.deliveryTargets[targetName].kind, channel === 'stable' ? 'public' : 'test');
   }
@@ -41,6 +41,8 @@ test('candidate workflow gates stable builds and lets canary builds proceed when
   assert.equal(targetResolution.id, 'delivery-target');
   assert.match(deliver.env.TARGET, /steps\.delivery-target\.outputs\.target/);
   assert.match(deliver.run, /--target "\$TARGET"/);
+  assert.equal(deliveryWorkflow.jobs.deliver.steps.find(step => step.name === 'Publish Marketplace adapters after platform dependencies').env.TARGET_REGISTRY,
+    '${{ steps.delivery-target.outputs.registry }}');
   assert.equal(deliveryWorkflow.jobs.deliver.services.verdaccio.ports[0], '4873:4873');
   assert.match(deliveryWorkflow.jobs.deliver.services.verdaccio.volumes[0], /\.kb\/verdaccio\/config\.yaml/);
 });

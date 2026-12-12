@@ -26,7 +26,7 @@ const adapter = {
   configSchema: { baseDir: { type: 'string' } },
 };
 
-function fixture() {
+function fixture({ dependencies, additionalPackages = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kb-marketplace-verified-release-'));
   const artifactsDir = join(root, 'artifacts');
   const packageRoot = join(root, 'package');
@@ -36,17 +36,77 @@ function fixture() {
   const tarball = 'adapters-fs-2.7.0.tgz';
   mkdirSync(join(packageRoot, 'dist'), { recursive: true });
   mkdirSync(artifactsDir, { recursive: true });
-  writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({ name: packageName, version }));
+  writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({ name: packageName, version, ...(dependencies ? { dependencies } : {}) }));
   writeFileSync(join(packageRoot, 'dist', 'manifest.json'), JSON.stringify(adapter));
   writeFileSync(join(packageRoot, 'dist', 'kb-create.requirements.json'), JSON.stringify({ schema: 'kb.create.requirements/v1', requirements: [] }));
   execFileSync('tar', ['-czf', join(artifactsDir, tarball), '-C', root, 'package']);
   // The actual stage sha is computed over the tarball bytes, as the release stage does.
   const bytes = readFileSync(join(artifactsDir, tarball));
   const stageManifest = [{ name: packageName, version, tarball, sha256: createHash('sha256').update(bytes).digest('hex') }];
+  for (const [index, item] of additionalPackages.entries()) {
+    const dependencyRoot = join(root, `dependency-${index}`);
+    mkdirSync(join(dependencyRoot, 'package'), { recursive: true });
+    writeFileSync(join(dependencyRoot, 'package', 'package.json'), JSON.stringify({ name: item.name, version: item.version }));
+    const dependencyTarball = `${item.name.split('/').at(-1)}-${item.version}.tgz`;
+    execFileSync('tar', ['-czf', join(artifactsDir, dependencyTarball), '-C', dependencyRoot, 'package']);
+    const dependencyBytes = readFileSync(join(artifactsDir, dependencyTarball));
+    stageManifest.push({ name: item.name, version: item.version, tarball: dependencyTarball, sha256: createHash('sha256').update(dependencyBytes).digest('hex') });
+  }
   writeFileSync(join(artifactsDir, 'manifest.json'), JSON.stringify(stageManifest));
   createMarketplaceReleaseManifest({ artifactsDir, config, candidate, outputPath: manifestPath });
   return { root, artifactsDir, manifestPath };
 }
+
+test('reader accepts internal runtime dependencies and checks exact closure after reading every archive', () => {
+  const f = fixture({
+    dependencies: { '@kb-labs/shared-contracts': 'workspace:*' },
+    additionalPackages: [{ name: '@kb-labs/shared-contracts', version: '4.2.0' }],
+  });
+  try {
+    const result = readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    });
+    assert.deepEqual(result.adapters.map(row => row.package), ['@kb-labs/adapters-fs']);
+    assert.deepEqual(result.marketplaceDefaults.map(row => row.package), ['@kb-labs/adapters-fs']);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('reader rejects staged Marketplace packages outside the complete runtime closure', () => {
+  const f = fixture();
+  try {
+    const dependencyRoot = join(f.root, 'unrelated');
+    mkdirSync(join(dependencyRoot, 'package'), { recursive: true });
+    writeFileSync(join(dependencyRoot, 'package', 'package.json'), JSON.stringify({ name: '@kb-labs/unrelated', version: '1.0.0' }));
+    const tarball = 'unrelated-1.0.0.tgz';
+    execFileSync('tar', ['-czf', join(f.artifactsDir, tarball), '-C', dependencyRoot, 'package']);
+    const bytes = readFileSync(join(f.artifactsDir, tarball));
+    const stageManifestPath = join(f.artifactsDir, 'manifest.json');
+    const stageManifest = JSON.parse(readFileSync(stageManifestPath, 'utf8'));
+    stageManifest.push({ name: '@kb-labs/unrelated', version: '1.0.0', tarball, sha256: createHash('sha256').update(bytes).digest('hex') });
+    writeFileSync(stageManifestPath, JSON.stringify(stageManifest));
+    const release = JSON.parse(readFileSync(f.manifestPath, 'utf8'));
+    release.stage.manifestSha256 = createHash('sha256').update(readFileSync(stageManifestPath)).digest('hex');
+    release.stage.packages.push({ package: '@kb-labs/unrelated', version: '1.0.0', sha256: createHash('sha256').update(bytes).digest('hex') });
+    writeFileSync(f.manifestPath, JSON.stringify(release));
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    }), /runtime workspace dependency closure/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
 
 test('projects only metadata and pins tied to the verified Marketplace candidate bytes', () => {
   const f = fixture();
@@ -136,6 +196,44 @@ test('rejects Marketplace pins bound to a different platform candidate version',
       configuredAdapters: ['@kb-labs/adapters-fs'],
       marketplaceSources: [source],
     }), /platformVersion/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('reader recalculates Marketplace SRI from the verified tarball bytes', () => {
+  const f = fixture();
+  try {
+    const manifest = JSON.parse(readFileSync(f.manifestPath, 'utf8'));
+    manifest.marketplaceDefaults[0].integrity = `sha512-${createHash('sha512').update('different bytes').digest('base64')}`;
+    writeFileSync(f.manifestPath, JSON.stringify(manifest));
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    }), /derived from verified Marketplace tarball/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('reader recalculates adapter metadata from the verified tarball manifest', () => {
+  const f = fixture();
+  try {
+    const manifest = JSON.parse(readFileSync(f.manifestPath, 'utf8'));
+    manifest.adapters[0].provides = ['embeddings'];
+    writeFileSync(f.manifestPath, JSON.stringify(manifest));
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    }), /derived from verified Marketplace tarball/);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

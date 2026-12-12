@@ -87,6 +87,14 @@ jobs:
           mkdir -p .kb/release
           cp -R "$RUNNER_TEMP/candidate-bundle" .kb/release/bundle
 
+      - name: Download same-candidate Marketplace artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: marketplace-candidate-${{ inputs.candidate_id }}
+          path: .kb/release/marketplace-artifacts
+
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with:
           run_install: false
@@ -144,6 +152,29 @@ jobs:
             --target "$TARGET" \
             --tag "$CANDIDATE_TAG" \
             --json
+
+      - name: Publish Marketplace adapters after platform dependencies
+        if: inputs.flow == 'platform'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
+          PLATFORM_ARTIFACTS_DIR: .kb/release/bundle/npm
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          VERSION: ${{ inputs.version }}
+          CANDIDATE_TAG: candidate-${{ inputs.candidate_id }}
+          TARGET_REGISTRY: ${{ steps.delivery-target.outputs.registry }}
+        run: >-
+          node tools/kb-create/scripts/deliver-marketplace-candidate.mjs
+          --artifacts-dir "$MARKETPLACE_ARTIFACTS_DIR"
+          --platform-artifacts-dir "$PLATFORM_ARTIFACTS_DIR"
+          --candidate-id "$CANDIDATE_ID"
+          --commit-sha "$COMMIT_SHA"
+          --run-id "$CANDIDATE_RUN_ID"
+          --platform-version "$VERSION"
+          --expected-registry "$TARGET_REGISTRY"
+          --tag "$CANDIDATE_TAG"
 
       - name: Deliver exact binary assets
         if: inputs.flow == 'platform'

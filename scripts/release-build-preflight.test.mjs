@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +50,8 @@ test('candidate job expands the shared build once and leaves only hosted-only st
   assert.equal(remoteVerify.jobs.verdict.steps.find(step => step.name === 'Aggregate commit-bound verdict').env.VERIFICATION_SHA, '${{ inputs.target_sha || github.sha }}');
   assert.ok(remoteVerify.jobs.prepare.steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref.includes('inputs.target_sha'), 'reusable verifier must check out the requested SHA');
   assert.ok(workflow.jobs.build.needs.includes('unit-test-gate'), 'candidate build must wait for workspace unit verification');
+  assert.ok(!workflow.jobs['marketplace-candidate-stage'], 'Marketplace packages must be staged inside the candidate job after its version rewrite');
+  assert.ok(!workflow.jobs.build.needs.includes('marketplace-candidate-stage'));
   assert.match(workflow.jobs.build.if, /needs\.unit-test-gate\.result == 'success'/, 'a red or skipped unit verdict must block candidate creation');
   const buildActionIndexes = steps.flatMap((step, index) => step.uses === './.github/actions/release-build-preflight' ? [index] : []);
   assert.equal(buildActionIndexes.length, 1, 'candidate job must invoke the shared release-build action exactly once');
@@ -63,6 +65,9 @@ test('candidate job expands the shared build once and leaves only hosted-only st
   assert.equal(candidateBuild.with['gate-policy'], '${{ needs.resolve-gate-policy.outputs.policy }}');
   assert.equal(candidateBuild.with['gate-result'], "${{ needs.journey-gate.result == 'success' && 'passed' || 'skipped' }}");
   assert.equal(candidateBuild.with['gate-run-id'], "${{ needs.journey-gate.result == 'success' && github.run_id || '' }}");
+  const marketplaceArtifactUpload = steps.findIndex(step => step.name === 'Upload same-run Marketplace candidate artifact');
+  assert.ok(marketplaceArtifactUpload > buildActionIndexes[0], 'Marketplace bytes must be staged by preflight before artifact upload');
+  assert.ok(marketplaceArtifactUpload < steps.findIndex(step => step.name === 'Upload immutable candidate bundle'));
   assert.deepEqual(
     Object.fromEntries(['CANDIDATE_ID', 'RUN_ID', 'GATE_POLICY', 'GATE_RESULT', 'GATE_RUN_ID'].map(name => [name, preflightEntrypoints[0].env[name]])),
     {
@@ -81,6 +86,18 @@ test('candidate job expands the shared build once and leaves only hosted-only st
     assert.equal(classification, 'hosted-only', `${step.name} has an unknown coverage classification`);
     assert.ok(step.env?.RELEASE_PREFLIGHT_HOSTED_ONLY_REASON?.trim(), `${step.name} must explain its hosted-only requirement`);
   }
+});
+
+test('candidate preflight stages Marketplace bytes after release version rewrite and before the release build', () => {
+  const source = readFileSync(scriptPath, 'utf8');
+  const versionRewrite = source.indexOf('release version update');
+  const candidateStageBlock = source.indexOf('if [[ "$flow" == platform && "$mode" == candidate ]]');
+  const marketplaceStage = source.indexOf('stage-marketplace-candidate.mjs', candidateStageBlock);
+  const releaseBuild = source.indexOf('release build run');
+  assert.ok(versionRewrite >= 0 && candidateStageBlock > versionRewrite && marketplaceStage > candidateStageBlock && releaseBuild > marketplaceStage,
+    'Marketplace package.json must be packed against the exact platform candidate versions');
+  assert.match(source.slice(candidateStageBlock, releaseBuild), /release-flow-roots\.mjs marketplace/);
+  assert.match(source.slice(candidateStageBlock, releaseBuild), /--platform-version/);
 });
 
 test('platform image CI runs the release-index seam test after GoReleaser produces its input', () => {
@@ -116,6 +133,8 @@ if [[ "$*" == *"release build run"* ]]; then
   exit 1
 fi
 if [[ "$*" == *"release plan"* ]]; then printf '{"ok":true}\\n'; fi
+if [[ "$*" == *"release-flow-roots.mjs marketplace"* ]]; then printf '@kb-labs/test-adapter\\n'; fi
+if [[ "$*" == *"stage-marketplace-candidate.mjs"* ]]; then mkdir -p .kb/release/marketplace-artifacts; printf '[]\\n' > .kb/release/marketplace-artifacts/manifest.json; printf '{}\\n' > .kb/release/marketplace-artifacts/marketplace-release-manifest.json; fi
 exit 0
 `);
     chmodSync(node, 0o755);
@@ -135,8 +154,9 @@ exit 0
     assert.match(result.stderr, /Release preflight command failed \(exit 1\): node \.\/cli\/bin\/dist\/bin\.js release build run --flow platform --json/);
     assert.match(result.stderr, /forced release stdout tail/);
     assert.match(result.stderr, /forced release stderr tail/);
-    assert.equal(readFileSync(path.join(diagnosticsDir, 'step-005-stdout.log'), 'utf8'), 'forced release stdout tail\n');
-    assert.equal(readFileSync(path.join(diagnosticsDir, 'step-005-stderr.log'), 'utf8'), 'forced release stderr tail\n');
+    const logs = readdirSync(diagnosticsDir).map(name => readFileSync(path.join(diagnosticsDir, name), 'utf8'));
+    assert.ok(logs.includes('forced release stdout tail\n'));
+    assert.ok(logs.includes('forced release stderr tail\n'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -167,6 +187,8 @@ args="$*"
 printf '%s\\n' "$*" >> '${nodeArgsPath}'
 if [[ -n "$RELEASE_PREFLIGHT_ORDER_FILE" ]]; then printf 'node %s\\n' "$*" >> "$RELEASE_PREFLIGHT_ORDER_FILE"; fi
 if [[ "$args" == *"release plan"* ]]; then printf '{"ok":true}\\n'; fi
+if [[ "$args" == *"release-flow-roots.mjs marketplace"* ]]; then printf '@kb-labs/test-adapter\\n'; fi
+if [[ "$args" == *"stage-marketplace-candidate.mjs"* ]]; then mkdir -p .kb/release/marketplace-artifacts; printf '[]\\n' > .kb/release/marketplace-artifacts/manifest.json; printf '{}\\n' > .kb/release/marketplace-artifacts/marketplace-release-manifest.json; fi
 if [[ "$args" == *"release artifact create"* ]]; then mkdir -p .kb/release/artifacts; printf '[]\\n' > .kb/release/artifacts/manifest.json; fi
 if [[ "$args" == *"resolve-candidate-gate.mjs"* ]]; then printf 'required=false\\npolicy=none\\ntarget=local\\n' > "$GITHUB_OUTPUT"; fi
 if [[ "$args" == *"platform-release-config.mjs"* ]]; then printf '{"platformMembers":[],"platformRequires":[],"adapters":{},"adapterOptions":{}}'; fi

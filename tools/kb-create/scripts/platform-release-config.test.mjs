@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { readPlatformReleaseConfig, validatePlatformArtifactScope } from './platform-release-config.mjs';
+import { configuredMarketplaceSources, readPlatformReleaseConfig, validatePlatformArtifactScope } from './platform-release-config.mjs';
+import { releaseFlowRoots } from './release-flow-roots.mjs';
 
 test('the platform release config binds every persistent built-in used by a fresh install', () => {
   const releaseConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
@@ -35,6 +36,9 @@ test('the platform release config binds every persistent built-in used by a fres
     'platform release discovery excludes extension plugin roots');
   assert.ok(developerConfig.releasePackages.exclude.includes('plugins/fixtures/*'),
     'platform release discovery excludes nested plugin fixture packages');
+  const productionConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
+  assert.deepEqual(developerConfig.releasePackages.include, releaseFlowRoots({ configPath: productionConfigPath, flow: 'platform' }),
+    'plan, build, stage, and sealer consume one generated production package closure');
   for (const slot of Object.keys(config.adapters)) {
     assert.equal(typeof config.adapters[slot], 'string', `${slot} must have a fresh-install binding`);
     assert.ok(config.platformRequires.includes(slot), `${slot} must be required in the release index`);
@@ -69,4 +73,13 @@ test('platform artifact scope keeps shared closure and fails closed on Marketpla
     expectedPackageNames: new Set(['@kb-labs/core-runtime']),
     artifactKinds: new Map(),
   }), /package @kb-labs\/shared-http is outside the platform dependency closure/i);
+});
+
+test('Marketplace source override is validated and becomes the sealed registry source', () => {
+  assert.deepEqual(configuredMarketplaceSources([{ kind: 'npm', url: 'https://registry.npmjs.org' }], 'http://verdaccio:4873/'), [
+    { kind: 'npm', url: 'http://verdaccio:4873' },
+  ]);
+  for (const invalid of ['relative/path', 'file:///tmp/registry', 'https://user:pass@example.test', 'https://example.test/?token=x']) {
+    assert.throws(() => configuredMarketplaceSources([], invalid), /marketplace source override/);
+  }
 });

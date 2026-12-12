@@ -61,8 +61,35 @@ try {
     flow,
     version,
   }, { targetKind: deliveryTarget.kind, promotionChannel: channel });
-  const artifacts = verified.artifacts;
+  const artifacts = [...verified.artifacts];
   if (!Array.isArray(artifacts) || artifacts.length === 0) throw new Error('candidate bundle has no staged npm artifacts');
+  if (flow === 'platform') {
+    const marketplaceBundle = join(root, 'marketplace-candidate');
+    run('gh', ['run', 'download', candidateRunId, '--repo', repository, '--name', `marketplace-candidate-${candidateId}`, '--dir', marketplaceBundle]);
+    const { readPlatformReleaseConfig } = await import('../../../tools/kb-create/scripts/platform-release-config.mjs');
+    const { verifyMarketplaceCandidateRegistry } = await import('../../../tools/kb-create/scripts/deliver-marketplace-candidate.mjs');
+    const releaseConfig = readPlatformReleaseConfig('tools/kb-create/config/platform-release.jsonc');
+    const candidate = { id: candidateId, commitSha: commit, runId: candidateRunId, platformVersion: version };
+    const marketplace = await verifyMarketplaceCandidateRegistry({
+      artifactsDir: marketplaceBundle,
+      platformArtifactsDir: join(bundle, 'npm'),
+      candidate,
+      releaseConfig,
+      retryDelayMs: 2000,
+      maxAttempts: 8,
+    });
+    if (normalizeRegistry(marketplace.registry) !== normalizeRegistry(registry)) {
+      throw new Error('Marketplace candidate source does not match the selected release channel registry');
+    }
+    const existingNames = new Set(artifacts.map(artifact => artifact.name));
+    for (const adapter of marketplace.adapters) {
+      if (existingNames.has(adapter.package)) {
+        throw new Error(`Marketplace adapter ${adapter.package} is also present in the platform candidate bundle`);
+      }
+      artifacts.push({ name: adapter.package, version: adapter.version });
+      existingNames.add(adapter.package);
+    }
+  }
   writeFileSync(npmrc, `//${new URL(registry).host}/:_authToken=${token}\nregistry=${registry}\n`);
   const npmEnv = { ...process.env, NPM_CONFIG_USERCONFIG: npmrc };
   const previous = new Map();
@@ -145,6 +172,10 @@ function distTags(packageName, env) {
   // JSON.parse-ing that output throws. `npm view <pkg> dist-tags --json`
   // requests the identical data and actually honors --json.
   return JSON.parse(run('npm', ['view', packageName, 'dist-tags', '--json', '--registry', registry], { env }) || '{}');
+}
+
+function normalizeRegistry(value) {
+  return new URL(value).href.replace(/\/$/, '');
 }
 
 function rollbackTags(packages, previous, tag, env) {

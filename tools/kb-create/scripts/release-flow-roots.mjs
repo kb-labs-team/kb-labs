@@ -1,19 +1,42 @@
 #!/usr/bin/env node
-// Prints the workspace packages a release flow ships as one comma-separated
-// line, for `kb-devkit run build --packages "$(node …/release-flow-roots.mjs platform)"`.
-// The release configuration owns which packages a flow ships; kb-devkit only
-// receives the names and expands their upstream workspace closure itself.
+// Prints the exact workspace runtime package closure a release flow ships as
+// one comma-separated line. The same canonical list scopes build and package
+// discovery; DevKit may expand it again but cannot add unrelated packages.
 import { fileURLToPath } from 'node:url';
-import { readPlatformReleaseConfig, releaseFlowRootPackages } from './platform-release-config.mjs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { readPlatformReleaseConfig, releaseFlowRootPackages, shippedPlatformPackageSet } from './platform-release-config.mjs';
+import { computeMarketplaceArtifactClosure } from './marketplace-release-artifact.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const DEFAULT_CONFIG = `${repoRoot}tools/kb-create/config/platform-release.jsonc`;
 
-export function releaseFlowRoots({ configPath = DEFAULT_CONFIG, flow }) {
+export function releaseFlowRoots({ configPath = DEFAULT_CONFIG, flow, workspacePackages }) {
   const config = readPlatformReleaseConfig(configPath);
-  if (flow === 'platform') return releaseFlowRootPackages(config);
-  if (flow === 'marketplace') return [...config.marketplacePackages];
+  const packageManifests = workspacePackages ?? discoverWorkspacePackages(repoRootFor(configPath));
+  if (flow === 'platform') return [...shippedPlatformPackageSet(releaseFlowRootPackages(config), packageManifests)].sort();
+  if (flow === 'marketplace') return [...computeMarketplaceArtifactClosure(new Set(config.marketplacePackages), packageManifests)].sort();
   throw new Error(`release flow "${flow}" is not declared; declared flows: marketplace, platform`);
+}
+
+function repoRootFor(configPath) {
+  return configPath === DEFAULT_CONFIG
+    ? fileURLToPath(new URL('../../../', import.meta.url))
+    : fileURLToPath(new URL('../../../', new URL(configPath, `file://${process.cwd()}/`)));
+}
+
+function discoverWorkspacePackages(repoRoot) {
+  let packages;
+  try {
+    packages = JSON.parse(execFileSync('pnpm', ['-r', 'list', '--depth', '-1', '--json'], { cwd: repoRoot, encoding: 'utf8' }));
+  } catch (error) {
+    throw new Error(`cannot discover release workspace packages: ${error.message}`);
+  }
+  return new Map(packages.map(item => {
+    const manifest = JSON.parse(readFileSync(`${item.path}/package.json`, 'utf8'));
+    if (!manifest.name) throw new Error(`workspace package has no name: ${item.path}`);
+    return [manifest.name, manifest];
+  }));
 }
 
 function main(argv) {

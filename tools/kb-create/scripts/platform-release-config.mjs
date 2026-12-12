@@ -128,6 +128,10 @@ export function releaseFlowRootPackages(config, platformPackage = DEFAULT_PLATFO
   ])];
 }
 
+export function platformReleasePackageNames(config, packageManifests) {
+  return [...shippedPlatformPackageSet(releaseFlowRootPackages(config), packageManifests)].sort();
+}
+
 export function platformPackageRoots({
   servicePackages,
   hostPackage = DEFAULT_HOST_PACKAGE,
@@ -154,11 +158,17 @@ export function shippedPlatformPackageSet(roots, releaseArtifactManifests, platf
     closure.add(packageName);
     const manifest = releaseArtifactManifests.get(packageName);
     if (!manifest) return;
-    for (const dependency of [
+    const requiredDependencies = [
       ...Object.keys(manifest.dependencies ?? {}),
-      ...Object.keys(manifest.optionalDependencies ?? {}),
       ...Object.keys(manifest.peerDependencies ?? {}).filter(name => manifest.peerDependenciesMeta?.[name]?.optional !== true),
-    ]) {
+    ];
+    for (const dependency of requiredDependencies) {
+      if (dependency.startsWith('@kb-labs/') && !releaseArtifactManifests.has(dependency)) {
+        throw new Error(`required internal package ${dependency} is absent from the platform runtime graph (required by ${packageName})`);
+      }
+      if (releaseArtifactManifests.has(dependency)) visit(dependency);
+    }
+    for (const dependency of Object.keys(manifest.optionalDependencies ?? {})) {
       if (releaseArtifactManifests.has(dependency)) visit(dependency);
     }
   };
@@ -177,6 +187,17 @@ export function validatePlatformArtifactScope({ stagedPackageNames, expectedPack
       throw new Error(`package ${packageName} is outside the platform dependency closure`);
     }
   }
+}
+
+export function configuredMarketplaceSources(configuredSources, overrideURL) {
+  if (overrideURL === undefined) return configuredSources;
+  let url;
+  try { url = new URL(overrideURL); } catch { throw new Error('marketplace source override must be an absolute HTTP(S) URL'); }
+  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password || url.search || url.hash) {
+    throw new Error('marketplace source override must be an absolute HTTP(S) URL without credentials, query, or fragment');
+  }
+  url.pathname = url.pathname.replace(/\/$/, '');
+  return [{ kind: 'npm', url: url.href.replace(/\/$/, '') }];
 }
 
 function stripJsonComments(source) {

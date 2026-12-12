@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, relative, resolve, sep, join } from 'node:path';
-import { computeMarketplaceArtifactClosure, readMarketplacePackageJSON } from './marketplace-release-artifact.mjs';
+import { createMarketplaceReleaseManifest, computeMarketplaceArtifactClosure, readMarketplacePackageJSON } from './marketplace-release-artifact.mjs';
+import { isDeepStrictEqual } from 'node:util';
 
 const SCHEMA = 'kb.create.marketplace-release-manifest/v2';
 const EXACT_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -89,6 +90,18 @@ export function readMarketplaceReleaseManifest({ path, artifactsDir, expectedCan
     }
     marketplaceDefaults.push(pin);
   }
+  const derived = createMarketplaceReleaseManifest({
+    artifactsDir,
+    config: {
+      marketplacePackages: expectedMarketplacePackages,
+      marketplaceSources,
+      adapters: Object.fromEntries(configuredAdapters.map((packageName, index) => [`binding-${index}`, packageName])),
+    },
+    candidate: input.candidate,
+  });
+  if (!isDeepStrictEqual(adapters, derived.adapters) || !isDeepStrictEqual(marketplaceDefaults, derived.marketplaceDefaults)) {
+    throw new Error('verified Marketplace metadata and pins are not derived from verified Marketplace tarball bytes');
+  }
   return { adapters, marketplaceDefaults };
 }
 
@@ -126,7 +139,6 @@ function verifyStageEvidence(stage, artifactsDir, expectedPackages) {
     if (!item || typeof item.name !== 'string' || typeof item.version !== 'string' || typeof item.tarball !== 'string' || typeof item.sha256 !== 'string') {
       throw new Error(`Marketplace stage entry ${index} has incomplete artifact identity`);
     }
-    if (!expected.has(item.name)) throw new Error(`unexpected Marketplace stage package ${item.name}`);
     if (actual.has(item.name)) throw new Error(`duplicate Marketplace stage package ${item.name}`);
     if (!SHA256.test(item.sha256)) throw new Error(`Marketplace stage package ${item.name} has an invalid sha256`);
     const tarballPath = stageTarballPath(stageDirectory, item.tarball, item.name);

@@ -52,6 +52,7 @@ jobs:
       required: ${{ steps.policy.outputs.required }}
       policy: ${{ steps.policy.outputs.policy }}
       target: ${{ steps.policy.outputs.target }}
+      registry: ${{ steps.policy.outputs.registry }}
     steps:
       - name: Checkout exact intent commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -97,8 +98,8 @@ jobs:
     permissions:
       contents: read
 
-  marketplace-candidate-stage:
-    name: Stage Marketplace candidate packages
+  build:
+    name: Build candidate ${{ inputs.candidate_id }}
     needs: [resolve-gate-policy, journey-gate, unit-test-gate, platform-e2e-gate]
     if: >-
       always() &&
@@ -114,72 +115,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit_sha }}
-          fetch-depth: 1
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        with:
-          run_install: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with:
-          go-version: '1.26.12'
-          cache: false
-      - name: Install exact workspace dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Build Marketplace runtime closure
-        run: |
-          set -euo pipefail
-          go build -o tools/kb-devkit/kb-devkit ./tools/kb-devkit
-          roots="$(node tools/kb-create/scripts/release-flow-roots.mjs marketplace)"
-          test -n "$roots"
-          ./tools/kb-devkit/kb-devkit run build --packages "$roots" --no-cache
-      - name: Stage exact Marketplace package bytes and candidate manifest
-        env:
-          CANDIDATE_ID: ${{ inputs.candidate_id }}
-          COMMIT_SHA: ${{ inputs.commit_sha }}
-          RUN_ID: ${{ github.run_id }}
-          PLATFORM_VERSION: ${{ inputs.version }}
-        run: >-
-          node tools/kb-create/scripts/stage-marketplace-candidate.mjs
-          --artifacts-dir .kb/release/marketplace-artifacts
-          --candidate-id "$CANDIDATE_ID"
-          --commit-sha "$COMMIT_SHA"
-          --run-id "$RUN_ID"
-          --platform-version "$PLATFORM_VERSION"
-      - name: Upload same-run Marketplace candidate artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: marketplace-candidate-${{ inputs.candidate_id }}
-          path: .kb/release/marketplace-artifacts
-          if-no-files-found: error
-          retention-days: 30
-
-  build:
-    name: Build candidate ${{ inputs.candidate_id }}
-    needs: [resolve-gate-policy, journey-gate, unit-test-gate, platform-e2e-gate, marketplace-candidate-stage]
-    if: >-
-      always() &&
-      needs.resolve-gate-policy.result == 'success' &&
-      needs.unit-test-gate.result == 'success' &&
-      needs.platform-e2e-gate.result == 'success' &&
-      needs.marketplace-candidate-stage.result == 'success' &&
-      ((needs.resolve-gate-policy.outputs.required != 'true' && needs.journey-gate.result == 'skipped') ||
-       (needs.resolve-gate-policy.outputs.required == 'true' && needs.journey-gate.result == 'success'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - name: Checkout exact intent commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.commit_sha }}
           fetch-depth: 0
-      - name: Download verified same-run Marketplace candidate artifact
-        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
-        with:
-          name: marketplace-candidate-${{ inputs.candidate_id }}
-          path: .kb/release/marketplace-artifacts
       - name: Build selected release flow
         env:
           MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
@@ -195,6 +131,18 @@ jobs:
           gate-policy: ${{ needs.resolve-gate-policy.outputs.policy }}
           gate-result: ${{ needs.journey-gate.result == 'success' && 'passed' || 'skipped' }}
           gate-run-id: ${{ needs.journey-gate.result == 'success' && github.run_id || '' }}
+
+      - name: Upload same-run Marketplace candidate artifact
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: GitHub Actions artifact service stores the version-aligned Marketplace tarballs for same-candidate delivery.
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: marketplace-candidate-${{ inputs.candidate_id }}
+          path: .kb/release/marketplace-artifacts
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload immutable candidate bundle
         id: upload-candidate

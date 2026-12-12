@@ -150,6 +150,23 @@ marketplace_run_id="${RUN_ID:-}"
 if [[ "$flow" == platform ]]; then
   marketplace_platform_version="${expected_version:-$(node -p 'require("./cli/bin/package.json").version')}"
 fi
+if [[ "$flow" == platform && "$mode" == candidate ]]; then
+  for name in CANDIDATE_ID RUN_ID; do
+    if [[ -z "${!name:-}" ]]; then
+      printf 'Platform candidate Marketplace staging requires %s.\n' "$name" >&2
+      exit 2
+    fi
+  done
+  marketplace_roots="$(node tools/kb-create/scripts/release-flow-roots.mjs marketplace)"
+  test -n "$marketplace_roots"
+  run_step ./tools/kb-devkit/kb-devkit run build --packages "$marketplace_roots" --no-cache
+  run_step node tools/kb-create/scripts/stage-marketplace-candidate.mjs \
+    --artifacts-dir "$marketplace_artifacts_dir" \
+    --candidate-id "$marketplace_candidate_id" \
+    --commit-sha "$commit_sha" \
+    --run-id "$marketplace_run_id" \
+    --platform-version "$marketplace_platform_version"
+fi
 if [[ "$flow" == platform && "$mode" == preflight ]]; then
   marketplace_roots="$(node tools/kb-create/scripts/release-flow-roots.mjs marketplace)"
   run_step ./tools/kb-devkit/kb-devkit run build --packages "$marketplace_roots" --no-cache

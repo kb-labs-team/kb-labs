@@ -21,9 +21,11 @@ test('the platform flow roots come from production release configuration', () =>
 
 test('Marketplace build roots are the separately configured adapter package roots', () => {
   const roots = releaseFlowRoots({ configPath, flow: 'marketplace' });
-  assert.deepEqual(roots, platformReleaseConfig.marketplacePackages);
+  for (const name of platformReleaseConfig.marketplacePackages) assert.ok(roots.includes(name), `${name} root is included`);
   assert.ok(roots.includes('@kb-labs/adapters-fs'));
-  assert.ok(!roots.includes('@kb-labs/core-runtime'));
+  assert.ok(roots.includes('@kb-labs/shared-http'), 'the adapter transport closure is included in the Marketplace stage');
+  assert.ok(roots.includes('@kb-labs/core-runtime'), 'shared runtime dependencies may appear in both package sets');
+  assert.ok(!roots.includes('@kb-labs/commit'), 'unrelated plugin roots are outside the Marketplace package graph');
   assert.equal(new Set(roots).size, roots.length);
 });
 
