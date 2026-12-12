@@ -460,6 +460,7 @@ describe('secured CLI auth ordering', () => {
       platformConfig: {}, rawConfig: {}, effectiveConfig,
       platformRoot: isolatedHome, projectRoot: project,
     });
+    mocks.resolveProjectConfig.mockReset();
     const records: string[] = [];
     vi.spyOn(process.stdout, 'write').mockImplementation(((record: string | Uint8Array) => {
       records.push(String(record));
