@@ -59,6 +59,43 @@ describe('SandboxRunner failed shell output', () => {
       exitCode: 23,
     })
   })
+
+  // case: S-029.2
+  it('classifies the typed shell command failure as retryable command output', async () => {
+    const runner = new SandboxRunner({
+      backend: {
+        execute: vi.fn().mockResolvedValue({
+          ok: false,
+          data: { stdout: 'partial output', stderr: 'command detail', exitCode: 23 },
+          error: {
+            code: 'WORKFLOW_SHELL_COMMAND_FAILED',
+            message: 'Shell command exited with code 23.',
+            hint: 'Inspect the failed shell step logs for captured command output.',
+            details: { exitCode: '23' },
+          },
+          executionTimeMs: 1,
+        }),
+      } as unknown as ExecutionBackend,
+      cliApi: { resolve: vi.fn(), list: vi.fn() } as unknown as IEntityRegistry,
+      workspaceRoot: '/project',
+    })
+
+    const result = await runner.execute({
+      spec: { name: 'Typed shell failure', uses: 'builtin:shell', with: { command: 'exit 23' } },
+      context: {
+        runId: 'run-shell-failure', jobId: 'run-shell-failure:job', stepId: 'shell', attempt: 1,
+        env: {}, secrets: {},
+        logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      },
+      workspace: '/project',
+    })
+
+    expect(result.status).toBe('failed')
+    if (result.status !== 'failed') { throw new Error('expected a failed step result') }
+    expect(result.failure).toMatchObject({ kind: 'command', source: 'command' })
+    expect(result.error).toMatchObject({ code: 'WORKFLOW_SHELL_COMMAND_FAILED' })
+    expect(result.outputs).toMatchObject({ stdout: 'partial output', stderr: 'command detail', exitCode: 23 })
+  })
 })
 
 describe('SandboxRunner plugin failure diagnostics', () => {

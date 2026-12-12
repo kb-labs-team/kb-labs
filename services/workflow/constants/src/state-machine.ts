@@ -80,10 +80,10 @@ export const STEP_TRANSITIONS: Record<StepState, readonly StepState[]> = {
   // worker.ts's step loop) — they park straight from 'queued', there's no
   // "running" phase to observe for these step kinds.
   queued: ['running', 'skipped', 'cancelled', 'success', 'waiting_approval', 'waiting_child'],
-  running: ['success', 'failed', 'waiting_approval', 'waiting_child'],
-  waiting_approval: ['success', 'failed'],
+  running: ['success', 'failed', 'cancelled', 'waiting_approval', 'waiting_child'],
+  waiting_approval: ['success', 'failed', 'cancelled'],
   // Reconciliation may restart a parked child-invocation step back to `running`.
-  waiting_child: ['success', 'failed', 'running'],
+  waiting_child: ['success', 'failed', 'cancelled', 'running'],
   success: [],
   failed: [],
   cancelled: [],

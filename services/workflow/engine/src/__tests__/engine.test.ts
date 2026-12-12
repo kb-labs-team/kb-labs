@@ -9,7 +9,7 @@
  * - Error handling and retries
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { WorkflowEngine } from '../engine.js';
 import { EnvSecretProvider } from '../secrets.js';
 import type { WorkflowSpec, WorkflowRun } from '@kb-labs/workflow-contracts';
@@ -17,6 +17,9 @@ import type { ICache, IEventBus } from '@kb-labs/core-platform';
 import { InMemoryStorage } from '@kb-labs/core-platform/inmemory';
 import { mockLogger, type MockLoggerInstance } from '@kb-labs/shared-testing';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
+import { classifyFailure } from '@kb-labs/core-retry';
+import { workflowRunRecordPath } from '../project-run-storage.js';
+import { workflowProjectCacheKey } from '../project-scoped-cache.js';
 
 // Mock Cache
 class MockCache implements ICache {
@@ -282,8 +285,21 @@ describe('WorkflowEngine', () => {
       expect(cancelled?.finishedAt).toBeDefined();
     });
 
+    it('allows a running job to resume after a gate queue entry but rejects starts after cancellation', async () => {
+      const spec: WorkflowSpec = {
+        name: 'Gate resume', version: '1.0.0', on: { manual: true },
+        jobs: { main: { runsOn: 'local', steps: [{ name: 'Step', uses: 'builtin:shell', with: { command: 'true' } }] } },
+      };
+      const run = await engine.createRun({ spec, trigger: { type: 'manual' } });
+      const job = run.jobs[0]!;
+      await engine.markJobStarted(run.id, job.id);
+      await expect(engine.markJobStarted(run.id, job.id)).resolves.toBe(true);
+      await engine.cancelRun(run.id);
+      await expect(engine.markJobStarted(run.id, job.id)).resolves.toBe(false);
+    });
+
     // case: S-008.2
-    it('waits for active local shell executions and blocks new ones during cancellation', async () => {
+  it('waits for active local shell executions and blocks new ones during cancellation', async () => {
       const spec: WorkflowSpec = {
         name: 'Long shell', version: '1.0.0', on: { manual: true },
         jobs: { main: { runsOn: 'local', steps: [{ name: 'Hold', uses: 'builtin:shell', with: { run: 'sleep 30' } }] } },
@@ -420,6 +436,47 @@ describe('WorkflowEngine', () => {
       });
     });
 
+    it('reconciles an active child from a cancelled parent persisted link after restart', async () => {
+      const childRecoverySpec: WorkflowSpec = {
+        name: 'cancelled-parent-link', version: '1.0.0', on: { manual: true },
+        jobs: { main: { runsOn: 'local', steps: [{ name: 'Wait', uses: 'builtin:shell', with: { command: 'true' } }] } },
+      };
+      const parent = await engine.createRun({ spec: childRecoverySpec, trigger: { type: 'manual' } });
+      const parentJob = parent.jobs[0]!;
+      const parentStep = parentJob.steps[0]!;
+      const child = await engine.createRun({
+        spec: childRecoverySpec, trigger: { type: 'workflow', parentRunId: parent.id, parentJobId: parentJob.id, parentStepId: parentStep.id },
+        metadata: { parentRunId: parent.id, parentJobId: parentJob.id, parentStepId: parentStep.id },
+      });
+      await engine.markJobStarted(parent.id, parentJob.id);
+      await engine.markStepWaitingChild(parent.id, parentJob.id, parentStep.id, child.id);
+
+      const childPath = workflowRunRecordPath('prj_0000000000000001', child.id);
+      const write = storage.write.bind(storage);
+      let rejectChildWrite = true;
+      vi.spyOn(storage, 'write').mockImplementation(async (path, data) => {
+        if (path === childPath && rejectChildWrite) {
+          rejectChildWrite = false;
+          throw new Error('injected child cancellation write failure');
+        }
+        await write(path, data);
+      });
+      await expect(engine.cancelRun(parent.id)).rejects.toThrow('injected child cancellation write failure');
+      await expect(engine.getRun(parent.id)).resolves.toMatchObject({
+        status: 'cancelled', jobs: [{ steps: [{ status: 'cancelled', metadata: { childRunId: child.id } }] }],
+      });
+      await expect(engine.getRun(child.id)).resolves.toMatchObject({ status: 'queued' });
+
+      const restarted = new WorkflowEngine({
+        projectId: 'prj_0000000000000001', secretProvider: new EnvSecretProvider(), cache, events, logger, storage,
+        maxWorkflowDepth: 2,
+      });
+      await expect(restarted.reconcileChildInvocations()).resolves.toBe(1);
+      await expect(restarted.getRun(child.id)).resolves.toMatchObject({
+        status: 'cancelled', jobs: [{ status: 'cancelled', steps: [{ status: 'cancelled' }] }],
+      });
+    });
+
     it('recovers parked parents after an engine restart and reconciles concurrent children', async () => {
       const pairs = await Promise.all(Array.from({ length: 4 }, async () => {
         const child = await engine.createRun({
@@ -454,6 +511,7 @@ describe('WorkflowEngine', () => {
         });
       }));
     });
+
   });
 
   describe('Job Failure and Retries', () => {
@@ -509,6 +567,41 @@ describe('WorkflowEngine', () => {
           jobId: 'non-existent',
         })
       );
+    });
+
+    it('uses the pre-failure attempt when deciding whether max=1 permits the first retry', async () => {
+      vi.useFakeTimers();
+      try {
+        const job = run.jobs[0]!;
+        await engine.markJobStarted(run.id, job.id);
+        const error = Object.assign(new Error('connection refused'), { code: 'ECONNREFUSED' });
+
+        await engine.markJobFailed(run.id, job.id, error, classifyFailure(error, { source: 'execution', phase: 'dispatch' }), {
+          max: 1,
+          initialIntervalMs: 60_000,
+        });
+
+        await expect(engine.getRun(run.id)).resolves.toMatchObject({
+          status: 'running',
+          jobs: [{ id: job.id, status: 'failed', attempt: 1 }],
+        });
+        expect(events.publishedEvents.find((event) => event.type === 'job.failed'))
+          .toMatchObject({ payload: { attempt: 1 } });
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not silently skip a failed step when the worker begins its retry', async () => {
+      const job = run.jobs[0]!;
+      const step = job.steps[0]!;
+      await engine.markJobStarted(run.id, job.id);
+      await engine.markStepStarted(run.id, job.id, step.id);
+      await engine.markStepFailed(run.id, job.id, step.id, new Error('first attempt failed'));
+
+      await expect(engine.markStepStarted(run.id, job.id, step.id))
+        .rejects.toThrow(/Illegal step status transition/);
     });
   });
 
@@ -676,15 +769,47 @@ describe('WorkflowEngine', () => {
         trigger: { type: 'manual' },
       });
 
-      await engine.markJobInterrupted(run.id, 'main');
+      const job = run.jobs[0]!;
+      await engine.markJobStarted(run.id, job.id);
+      await engine.markJobInterrupted(run.id, job.id);
+
+      await expect(engine.getRun(run.id)).resolves.toMatchObject({
+        jobs: [{ id: job.id, status: 'interrupted', finishedAt: expect.any(String) }],
+      });
 
       expect(logger.warn).toHaveBeenCalledWith(
         'Job interrupted',
         expect.objectContaining({
           runId: run.id,
-          jobId: 'main',
+          jobId: job.id,
         })
       );
+    });
+
+    it('does not overwrite cancellation with a late worker result or interrupt', async () => {
+      const spec: WorkflowSpec = {
+        name: 'Cancel late completion', version: '1.0.0', on: { manual: true },
+        jobs: { main: { runsOn: 'local', steps: [{ name: 'Step', uses: 'builtin:shell' }] } },
+      };
+      const run = await engine.createRun({ spec, trigger: { type: 'manual' } });
+      const job = run.jobs[0]!;
+      const step = job.steps[0]!;
+      await engine.markJobStarted(run.id, job.id);
+      await engine.markStepStarted(run.id, job.id, step.id);
+      await engine.cancelRun(run.id);
+      const eventSequence = (await engine.getRun(run.id))!.eventSequence;
+
+      await expect(engine.markStepCompleted(run.id, job.id, step.id, { late: true })).resolves.toBeUndefined();
+      await expect(engine.markStepFailed(run.id, job.id, step.id, new Error('late failure'))).resolves.toBeUndefined();
+      await expect(engine.markJobCompleted(run.id, job.id)).resolves.toMatchObject({ ancillaryFailures: [] });
+      await expect(engine.markJobFailed(run.id, job.id, new Error('late failure'))).resolves.toMatchObject({ ancillaryFailures: [] });
+      await engine.markJobInterrupted(run.id, job.id);
+
+      await expect(engine.getRun(run.id)).resolves.toMatchObject({
+        status: 'cancelled',
+        eventSequence,
+        jobs: [{ status: 'cancelled', steps: [{ status: 'cancelled' }] }],
+      });
     });
   });
 
@@ -1397,8 +1522,7 @@ describe('WorkflowEngine', () => {
     };
 
     it('regression: rejects resolving an approval whose run was cancelled while it ' +
-      'was pending. cancelRun only sets run.status — it does not cascade into ' +
-      'cancelling this run\'s own in-flight jobs/steps, so without this check a ' +
+      'was pending. Cancellation terminalizes its active job/step, so a stale ' +
       'human with a stale approval link open (or a delayed webhook replay) could ' +
       'resolve the step and resurrect a dead run\'s job back into \'queued\', ' +
       're-enqueuing work for a run nothing should still be executing.', async () => {
@@ -1410,20 +1534,19 @@ describe('WorkflowEngine', () => {
       await engine.markStepWaitingApproval(run.id, job.id, step.id);
       await engine.cancelRun(run.id);
 
-      // Sanity: cancelRun really did leave the job/step parked, untouched.
+      // Cancellation must terminalize the parked approval along with its run.
       const cancelled = await engine.getRun(run.id);
       expect(cancelled!.status).toBe('cancelled');
-      expect(cancelled!.jobs[0]!.status).toBe('waiting_approval');
-      expect(cancelled!.jobs[0]!.steps[0]!.status).toBe('waiting_approval');
+      expect(cancelled!.jobs[0]!.status).toBe('cancelled');
+      expect(cancelled!.jobs[0]!.steps[0]!.status).toBe('cancelled');
 
       await expect(engine.resolveApproval(run.id, job.id, step.id, 'approve'))
         .rejects.toThrow(/Illegal job status transition/);
 
-      // The step must NOT have been resolved, and the job must NOT have been
-      // re-queued — both would resurrect a cancelled run's execution.
+      // A stale approval must not resurrect the cancelled job's execution.
       const afterAttempt = await engine.getRun(run.id);
-      expect(afterAttempt!.jobs[0]!.status).toBe('waiting_approval');
-      expect(afterAttempt!.jobs[0]!.steps[0]!.status).toBe('waiting_approval');
+      expect(afterAttempt!.jobs[0]!.status).toBe('cancelled');
+      expect(afterAttempt!.jobs[0]!.steps[0]!.status).toBe('cancelled');
     });
 
     it('rejects resolving an approval on a job that is already terminal', async () => {

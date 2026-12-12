@@ -11,6 +11,7 @@
 
 import { execaCommand } from 'execa';
 import { captureProcessIdentity, captureProcessIdentitySync, type PluginContextV3 } from '@kb-labs/plugin-contracts';
+import type { Writable } from 'node:stream';
 
 /**
  * Commands that are always blocked (dangerous)
@@ -33,6 +34,20 @@ const FAILURE_OUTPUT_TAIL_CHARS = 4000;
 
 /** Cap on how much of a surfaced ::kb-output:: marker line gets attached — see `tail()`. */
 const MARKER_LINE_MAX_CHARS = 2000;
+
+/** Race an async registration boundary against cancellation without orphaning a late rejection. */
+function waitForAbort<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) {return task;}
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(new Error('Shell command execution aborted'));
+    if (signal.aborted) {onAbort();}
+    else {signal.addEventListener('abort', onAbort, { once: true });}
+  });
+  return Promise.race([task, aborted]).finally(() => {
+    if (onAbort) {signal.removeEventListener('abort', onAbort);}
+  });
+}
 
 /**
  * The last `::kb-output::`/`::kb-output:base64::` line in `text`, or null.
@@ -160,7 +175,7 @@ export interface ShellInput {
   /** Additional environment variables */
   env?: Record<string, string>;
 
-  /** Throw on non-zero exit code (default: false) */
+  /** Retained for compatibility; a non-zero shell exit fails its workflow step. */
   throwOnError?: boolean;
 }
 
@@ -179,6 +194,27 @@ export interface ShellOutput {
 
   /** Whether command succeeded (exitCode === 0) */
   ok: boolean;
+}
+
+function shellCommandFailure(output: ShellOutput, signal?: string): Record<string, unknown> {
+  const terminated = signal !== undefined;
+  const { exitCode } = output;
+  return {
+    ...output,
+    ok: false,
+    error: {
+      code: terminated ? 'WORKFLOW_SHELL_PROCESS_TERMINATED' : 'WORKFLOW_SHELL_COMMAND_FAILED',
+      area: 'product',
+      stage: 'run',
+      severity: 'error',
+      retryable: false,
+      message: terminated
+        ? `Shell process was terminated by ${signal}.`
+        : `Shell command exited with code ${exitCode}.`,
+      hint: 'Inspect the failed shell step logs for captured command output.',
+      details: terminated ? { signal } : { exitCode: String(exitCode) },
+    },
+  };
 }
 
 /**
@@ -316,7 +352,7 @@ async function shellHandler(
   ctx: PluginContextV3,
   input: ShellInput,
 ): Promise<Record<string, unknown>> {
-  const { command, env = {}, throwOnError = false } = input;
+  const { command, env = {} } = input;
 
   // Security: Check for dangerous commands
   const normalizedCommand = command.toLowerCase().trim();
@@ -347,17 +383,52 @@ async function shellHandler(
     // and any children it spawned. Without this, SIGTERM reaches only the shell; child
     // processes (e.g. `sleep N`) inherit the pipe write-end and block await indefinitely.
     ctx.signal?.throwIfAborted();
-    const proc = execaCommand(command, {
+    // Keep the process-group leader alive until its identity is durably registered.
+    // On Darwin, identity capture invokes `ps` asynchronously; short commands could
+    // otherwise exit before that subprocess reads their start time, leaving a running
+    // workflow with neither a result nor an identity for cancellation cleanup.
+    const waitsForRegistration = Boolean(ctx.onProcessStarted);
+    const escapedCommand = command.replace(/'/g, "'\\''");
+    const registrationCommand = waitsForRegistration
+      ? 'IFS= read -r _kb_workflow_started <&3 || exit 1; exec 3<&-; '
+      : '';
+    const gatedCommand = waitsForRegistration
+      ? `${registrationCommand}exec /bin/sh -c '${escapedCommand}'`
+      : command;
+    const proc = execaCommand(gatedCommand, {
       cwd,
       env: mergedEnv,
       extendEnv: false,
       shell: true,
-      stdio: 'pipe',
+      stdio: waitsForRegistration ? ['pipe', 'pipe', 'pipe', 'pipe'] : 'pipe',
       reject: false, // We handle exit codes ourselves
       detached: true,
     });
 
     const pid = proc.pid;
+    let commandReleased = false;
+    const killProcessGroup = () => {
+      if (pid === undefined) {return;}
+      try {
+        process.kill(process.platform === 'darwin' || process.platform === 'linux' ? -pid : pid, 'SIGKILL');
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'EPERM' && !commandReleased) {
+          // Before releasing the gate, the shell has no children; direct-PID
+          // termination is sufficient if Darwin cannot signal its new group yet.
+          process.kill(pid, 'SIGKILL');
+          return;
+        }
+        if (!(error instanceof Error) || !('code' in error) || error.code !== 'ESRCH') { throw error; }
+      }
+    };
+    ctx.signal?.addEventListener('abort', killProcessGroup, { once: true });
+    if (ctx.signal?.aborted) {killProcessGroup();}
+    const registrationGate = waitsForRegistration
+      ? (proc.stdio as unknown as Array<Writable | null>)[3]
+      : undefined;
+    let registrationGateError: Error | undefined;
+    const onRegistrationGateError = (error: Error) => { registrationGateError = error; };
+    registrationGate?.on('error', onRegistrationGateError);
     let processIdentity: Awaited<ReturnType<typeof captureProcessIdentity>> | undefined;
     if (ctx.onProcessStarted) {
       if (pid === undefined) {
@@ -370,14 +441,10 @@ async function shellHandler(
           // the original identity even when the command exits immediately.
           processIdentity = captureProcessIdentitySync(pid);
         } catch (error) {
-          try {
-            process.kill(-pid, 'SIGKILL');
-          } catch (killError) {
-            if (!(killError instanceof Error) || !('code' in killError) || killError.code !== 'ESRCH') {
-              throw killError;
-            }
-          }
+          killProcessGroup();
           await proc;
+          ctx.signal?.removeEventListener('abort', killProcessGroup);
+          registrationGate?.removeListener('error', onRegistrationGateError);
           throw error;
         }
       }
@@ -440,44 +507,37 @@ async function shellHandler(
 
     if (ctx.onProcessStarted && pid !== undefined) {
       try {
+        if (!registrationGate) {
+          throw new Error('Shell process identity gate is unavailable');
+        }
         // On non-Linux platforms capture can yield while the process is running;
         // attach the output listeners first so short commands remain observable.
-        const identity = processIdentity ?? await captureProcessIdentity(pid);
-        if (!identity) {
+        const capturedIdentity = processIdentity ?? await waitForAbort(captureProcessIdentity(pid), ctx.signal);
+        if (!capturedIdentity) {
           throw new Error('Failed to capture shell process identity');
         }
-        await ctx.onProcessStarted(identity);
+        const identity = capturedIdentity;
+        await waitForAbort(Promise.resolve(ctx.onProcessStarted(identity)), ctx.signal);
+        // The extra descriptor is independent of stdin, so releasing the command
+        // does not consume or close input intended for the workflow step itself.
+        if (ctx.signal?.aborted) { ctx.signal.throwIfAborted(); }
+        commandReleased = true;
+        registrationGate?.end('registered\n');
       } catch (error) {
-        try {
-          process.kill(process.platform === 'darwin' || process.platform === 'linux' ? -pid : pid, 'SIGKILL');
-        } catch (killError) {
-          if (!(killError instanceof Error) || !('code' in killError) || killError.code !== 'ESRCH') {
-            throw killError;
-          }
-        }
+        killProcessGroup();
         // Keep ownership until the spawned shell and its children have exited.
         await proc;
+        ctx.signal?.removeEventListener('abort', killProcessGroup);
+        registrationGate?.removeListener('error', onRegistrationGateError);
         throw error;
       }
     }
 
     // The execution boundary owns the deadline. This handler only terminates
     // its process group when that boundary signals cancellation.
-    const killProcessGroup = () => {
-      const pid = proc.pid;
-      if (pid !== undefined) {
-        try {
-          process.kill(-pid, 'SIGKILL');
-        } catch (error) {
-          if (!(error instanceof Error) || !('code' in error) || error.code !== 'ESRCH') { throw error; }
-        }
-      }
-    };
-    if (ctx.signal?.aborted) { killProcessGroup(); }
-    else { ctx.signal?.addEventListener('abort', killProcessGroup, { once: true }); }
-
     const result = await proc;
     ctx.signal?.removeEventListener('abort', killProcessGroup);
+    registrationGate?.removeListener('error', onRegistrationGateError);
 
     // Flush remaining buffered content
     if (stdoutBuf) {emitLine('stdout', stdoutBuf);}
@@ -491,13 +551,33 @@ async function shellHandler(
 
     if (ctx.signal?.aborted) { throw new Error('Shell command execution aborted'); }
 
+    const processSignal = result.signal ?? undefined;
+    const exitCode = result.exitCode ?? 1;
+    if (registrationGateError && processSignal === undefined) {
+      return {
+        ok: false,
+        error: {
+          code: 'WORKFLOW_SHELL_PROCESS_START_FAILED',
+          area: 'product',
+          stage: 'run',
+          severity: 'error',
+          retryable: false,
+          message: 'Shell command could not be released after its process identity was registered.',
+          hint: 'Retry the workflow after checking local shell execution.',
+          details: { reason: 'process_registration_channel_closed' },
+        },
+        stdout: stdoutFull || result.stdout,
+        stderr: stderrFull || result.stderr,
+        exitCode,
+      };
+    }
     const output: ShellOutput = {
       // Use our accumulated buffers — result.stdout/stderr are empty because
       // we consumed the streams via 'data' listeners above.
       stdout: stdoutFull || result.stdout,
       stderr: stderrFull || result.stderr,
-      exitCode: result.exitCode ?? 0,
-      ok: (result.exitCode ?? 0) === 0,
+      exitCode,
+      ok: result.failed !== true && processSignal === undefined && result.exitCode === 0,
     };
 
     if (output.ok) {
@@ -517,21 +597,14 @@ async function shellHandler(
         stdoutTail: tail(output.stdout, FAILURE_OUTPUT_TAIL_CHARS),
       });
 
-      if (throwOnError) {
-        const failParts = [`Shell command failed with exit code ${output.exitCode}: ${command.slice(0, 200)}`];
-        const failStderrTail = tail(output.stderr, FAILURE_OUTPUT_TAIL_CHARS);
-        const failStdoutTail = tail(output.stdout, FAILURE_OUTPUT_TAIL_CHARS);
-        if (failStdoutTail) { failParts.push(`--- stdout (tail) ---\n${failStdoutTail}`); }
-        if (failStderrTail) { failParts.push(`--- stderr (tail) ---\n${failStderrTail}`); }
-        throw new Error(failParts.join('\n'));
-      }
+      return shellCommandFailure(output, processSignal);
     }
 
     return mergeJsonOutputs(output, (msg) => ctx.platform.logger.warn(`[shell] ${msg}`));
   } catch (error) {
     // Handle execution error
     if (error && typeof error === 'object' && 'exitCode' in error) {
-      const execError = error as { exitCode?: number; stdout?: string; stderr?: string };
+      const execError = error as { exitCode?: number; stdout?: string; stderr?: string; signal?: string };
       const output: ShellOutput = {
         stdout: execError.stdout ?? '',
         stderr: execError.stderr ?? '',
@@ -544,9 +617,7 @@ async function shellHandler(
         stderr: output.stderr.slice(0, 500),
       });
 
-      if (!throwOnError) {
-        return { ...output };
-      }
+      return shellCommandFailure(output, execError.signal);
     }
 
     throw error;
