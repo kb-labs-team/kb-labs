@@ -156,12 +156,7 @@ export KB_JOURNEY_STUDIO_PLAYWRIGHT_CONFIG="$ROOT/e2e/studio/journey-playwright.
 export KB_JOURNEY_STUDIO_TEST_DIR="$ROOT/.journey/runner-inputs/studio-specs"
 export KB_CREATE_DOWNLOAD_BASE_URL=""
 
-if python3 - "$plan_file" <<'PY' | rg -q 'e2e/studio/'
-import json, sys
-plan = json.load(open(sys.argv[1], encoding="utf-8"))
-print(" ".join(plan.get("stepSources", [])))
-PY
-then
+if python3 "$ROOT/e2e/journey/native_plan_requires_studio.py" "$plan_file"; then
   if [[ ! -x "$KB_JOURNEY_STUDIO_PLAYWRIGHT_BIN" || ! -d "$KB_JOURNEY_STUDIO_TEST_DIR" ]]; then
     echo "Selected native Journey claims require the staged Studio Playwright package and specs." >&2
     exit 2
@@ -184,6 +179,20 @@ for _ in {1..100}; do
 done
 if [[ ! -s "$mock_port_file" ]]; then
   echo "Native deterministic mock LLM did not publish its assigned port." >&2
+  if kill -0 "$mock_pid" 2>/dev/null; then
+    process_state="$(ps -o stat= -p "$mock_pid" 2>/dev/null | tr -d '[:space:]' || true)"
+    echo "Mock LLM process state: ${process_state:-unavailable} (pid $mock_pid)." >&2
+    if command -v lsof >/dev/null 2>&1; then
+      lsof -nP -a -p "$mock_pid" -iTCP -sTCP:LISTEN >&2 || true
+    fi
+  else
+    echo "Mock LLM process exited before publishing its port." >&2
+  fi
+  echo "Mock LLM startup log ($native_root/mock-llm.log):" >&2
+  cat "$native_root/mock-llm.log" >&2 || true
+  kill -TERM "$mock_pid" 2>/dev/null || true
+  wait "$mock_pid" 2>/dev/null || true
+  mock_pid=""
   exit 1
 fi
 export KB_JOURNEY_LLM_MOCK_BASE_URL="http://127.0.0.1:$(cat "$mock_port_file")"

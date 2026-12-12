@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import select
 import socket
+import sys
 import time
 
 
@@ -255,11 +256,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8317)
     parser.add_argument("--port-file")
     args = parser.parse_args(argv)
+    print(f"Starting deterministic mock LLM bind on {args.host}:{args.port}.", file=sys.stderr, flush=True)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"Deterministic mock LLM bound to {server.server_address!r}.", file=sys.stderr, flush=True)
     if args.port_file:
         port_file = Path(args.port_file)
         port_file.parent.mkdir(parents=True, exist_ok=True)
         port_file.write_text(f"{server.server_port}\n", encoding="ascii")
+        print(f"Published deterministic mock LLM port to {port_file}.", file=sys.stderr, flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
