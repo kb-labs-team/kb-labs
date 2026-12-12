@@ -73,6 +73,24 @@ class ProjectRegistryEnvironmentTests(unittest.TestCase):
         self.assertEqual(actual["KB_HOME"], "/explicit-home")
 
 
+class WorkflowActiveWorkTests(unittest.TestCase):
+    def test_lists_only_running_workflow_jobs_as_active(self):
+        run = {"jobs": [
+            {"id": "job-running", "status": "running"},
+            {"id": "job-finished", "status": "success"},
+        ]}
+
+        self.assertEqual(service_runner._workflow_active_job_ids(run), {"job-running"})
+
+    def test_workflow_cleanup_waits_until_run_and_jobs_are_terminal(self):
+        self.assertFalse(service_runner._workflow_and_jobs_terminal({
+            "status": "cancelled", "jobs": [{"id": "job-active", "status": "running"}],
+        }))
+        self.assertTrue(service_runner._workflow_and_jobs_terminal({
+            "status": "cancelled", "jobs": [{"id": "job-cancelled", "status": "interrupted"}],
+        }))
+
+
 class ProjectPluginSettingsFixtureTests(unittest.TestCase):
     def test_installs_commit_into_project_before_reading_manifest_defaults(self):
         calls = []

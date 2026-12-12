@@ -195,6 +195,28 @@ def _adapter_defaults_probe_error(journey: Journey, snapshot: dict[str, object],
     return None
 
 
+def _workflow_active_job_ids(run: dict) -> set[str]:
+    jobs = run.get("jobs")
+    if not isinstance(jobs, list):
+        return set()
+    active_statuses = {"queued", "running", "waiting_approval", "waiting_child", "retrying"}
+    return {
+        job["id"] for job in jobs
+        if isinstance(job, dict) and isinstance(job.get("id"), str)
+        and job.get("status") in active_statuses
+    }
+
+
+def _workflow_and_jobs_terminal(run: dict | None) -> bool:
+    if not isinstance(run, dict) or run.get("status") not in {"success", "failed", "cancelled", "interrupted"}:
+        return False
+    jobs = run.get("jobs")
+    terminal_statuses = {"success", "failed", "cancelled", "interrupted", "skipped"}
+    return isinstance(jobs, list) and all(
+        isinstance(job, dict) and job.get("status") in terminal_statuses for job in jobs
+    )
+
+
 def project_plugin_settings_isolation(service_token: str) -> str | None:
     """Prove a CLI project override changes only its registered project."""
     cli = journey_value("KB_JOURNEY_CLI_PATH", "")
@@ -897,15 +919,17 @@ def _checks(mode: str, graph: FlowGraph | None = None):
                 return f"kb-create restart returned unexpected error while workflow work was active: {error}"
             details = error.get("details")
             items = details.get("items") if isinstance(details, dict) else None
+            run = workflow_view(run_id)
+            active_job_ids = _workflow_active_job_ids(run) if isinstance(run, dict) else set()
             if not isinstance(items, list) or not any(
                 isinstance(item, dict)
-                and item.get("kind") == "workflow"
-                and item.get("id") == run_id
+                and ((item.get("kind") == "workflow" and item.get("id") == run_id)
+                     or (item.get("kind") == "job" and item.get("id") in active_job_ids))
                 and isinstance(item.get("owningService"), str)
                 and item.get("owningService")
                 for item in items
             ):
-                return "host active-work refusal did not identify the live project workflow"
+                return "host active-work refusal did not identify the live project workflow or one of its active jobs"
             return None
 
         def runtime_snapshot() -> dict | None:
@@ -1029,16 +1053,28 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 view = workflow_view(run_id)
-                if isinstance(view, dict) and view.get("status") == "cancelled":
+                if isinstance(view, dict) and view.get("status") == "cancelled" and _workflow_and_jobs_terminal(view):
                     run_cancelled = True
                     return None
                 time.sleep(0.5)
-            return "project runtime did not persist the cancellation state after runtime recovery"
+            return "project runtime did not persist cancellation and terminal job states after runtime recovery"
         finally:
             release_marker.touch(exist_ok=True)
             workflow_path.unlink(missing_ok=True)
             if run_id and not run_cancelled:
-                run_cli(["workflow", "runs", "cancel", run_id], timeout=30)
+                cancelled = run_cli(["workflow", "runs", "cancel", run_id], timeout=30)
+                if cancelled.returncode != 0:
+                    view = workflow_view(run_id)
+                    if not _workflow_and_jobs_terminal(view):
+                        detail = " ".join((cancelled.stdout or "", cancelled.stderr or "").split())[-300:]
+                        raise RuntimeError(f"could not cancel runtime recovery workflow during cleanup: {detail}")
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    if _workflow_and_jobs_terminal(workflow_view(run_id)):
+                        break
+                    time.sleep(0.25)
+                else:
+                    raise RuntimeError("runtime recovery workflow jobs remained active after fixture cleanup")
 
     yield service_check(
         "project runtime active work across restart",
