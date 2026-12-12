@@ -131,7 +131,9 @@ describe('runReleasePipeline — channel behavior', () => {
     expect(result.plan.channel).toBe('canary');
     expect(publisher.calls).toHaveLength(1);
     expect(publisher.calls[0]!.options.tag).toBe('canary');
-    expect(publisher.calls[0]!.packages[0]!.version).toMatch(/^1\.0\.1-canary\.[0-9a-f]+$/);
+    const shortSha = execSync('git rev-parse --short HEAD', { cwd: root }).toString().trim();
+    const canaryIdentifier = /^0\d+$/.test(shortSha) ? `sha${shortSha}` : shortSha;
+    expect(publisher.calls[0]!.packages[0]!.version).toBe(`1.0.1-canary.${canaryIdentifier}`);
 
     // package.json on disk is untouched — canary version only exists in-memory.
     const pkgJson = JSON.parse(readFileSync(join(root, 'packages', 'alpha', 'package.json'), 'utf-8'));
