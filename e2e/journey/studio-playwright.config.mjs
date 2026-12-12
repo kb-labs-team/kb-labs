@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
-  testDir: '/opt/kb-studio-playwright/specs',
+  testDir: process.env.KB_JOURNEY_STUDIO_TEST_DIR ?? '/opt/kb-studio-playwright/specs',
   testMatch: ['**/*.spec.js'],
   workers: 1,
   reporter: [

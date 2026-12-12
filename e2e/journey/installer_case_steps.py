@@ -13,13 +13,11 @@ import errno
 import os
 import platform
 import re
-import select
 import shutil
 import shlex
 import socket
 import stat
 import sys
-import subprocess
 import tempfile
 import tarfile
 import threading
@@ -30,6 +28,7 @@ from pathlib import Path, PurePosixPath
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Mapping, Sequence
 from urllib.parse import urlsplit
+from invocations import BackgroundCommand, start_background_command
 
 from platform_update_steps import _json_command
 from installed_fixture import (
@@ -58,9 +57,11 @@ from invocations import (
     read_ux_cli_stream,
     run_command as evidence_run_command,
     run_pty_command,
+    store_report_secret,
 )
 from journey_resources import (installer_case_fixture_root, installer_scenario_resources,
                                active_platform_root,
+                               preserved_fixture_roots,
                                register_preserved_fixture_root,
                                resource_root, snapshot_tree, workspace_resource)
 from commit_fixture import commit_fixture_source_version
@@ -87,6 +88,38 @@ def optional_component_selection_matrix() -> tuple[tuple[str, ...], ...]:
     return ((), ("workflow",), ("mcp",), ("studio",),
             ("workflow", "mcp"), ("workflow", "studio"),
             ("mcp", "studio"), ("workflow", "mcp", "studio"))
+
+
+@contextmanager
+def _temporary_installed_component_home(prefix: str, parent: Path):
+    """Keep a failed native S-348 installation available for owner-verified teardown."""
+    home = Path(tempfile.mkdtemp(prefix=prefix, dir=parent)).resolve()
+    try:
+        yield str(home)
+    except BaseException:
+        native_root = journey_value("KB_JOURNEY_NATIVE_ROOT", "")
+        current_name = Path(layout_value("currentLink")).name
+        host_state = Path(layout_value("hostStateDirectory"))
+        receipt_present = any(current.is_symlink()
+                              and (current / ".kb" / "v2" / "receipt.json").is_file()
+                              for current in home.rglob(current_name))
+        pid_present = any(record.parent == record.parents[len(host_state.parts)] / host_state
+                          for record in home.rglob("host.pid")
+                          if len(record.parents) > len(host_state.parts))
+        if native_root and (receipt_present or pid_present):
+            register_preserved_fixture_root(home)
+        raise
+    finally:
+        if home not in preserved_fixture_roots():
+            shutil.rmtree(home, ignore_errors=False)
+
+
+def component_profile_cli_command(platform_root: Path, args: Sequence[str]) -> list[str]:
+    """Address the CLI installed in this profile rather than relying on a shared PATH shim."""
+    executable = active_platform_root(platform_root) / ".kb/v2/bin/kb"
+    if not executable.is_file():
+        raise RuntimeError(f"installed component profile CLI is missing: {executable}")
+    return [str(executable), *args]
 
 
 def studio_component_browser_profile(components: Sequence[str]) -> str | None:
@@ -178,7 +211,7 @@ def component_profile_environment(base: Mapping[str, str], home: Path, project: 
     return child_env
 
 
-def start_historical_workflow_port_holder(port: int = 7778) -> subprocess.Popen[str] | None:
+def start_historical_workflow_port_holder(port: int = 7778) -> BackgroundCommand | None:
     """Start an unrelated child listener, or preserve an existing listener untouched."""
     source = (
         "import socket, sys, time\n"
@@ -192,35 +225,26 @@ def start_historical_workflow_port_holder(port: int = 7778) -> subprocess.Popen[
         "print('listening', flush=True)\n"
         "time.sleep(3600)\n"
     )
-    process = subprocess.Popen([sys.executable, "-c", source, str(port)],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    ready, _, _ = select.select([process.stdout], [], [], 5)
-    if not ready:
-        process.terminate()
-        stdout, stderr = process.communicate(timeout=5)
-        raise RuntimeError(f"historical Workflow-port holder did not start: {stdout} {stderr}")
-    status = (process.stdout.readline() or "").strip()
-    if status == f"bind-error:{errno.EADDRINUSE}":
+    process = start_background_command([sys.executable, "-c", source, str(port)])
+    if process.wait_for_output("listening", timeout=5):
+        if process.poll() is not None:
+            process.wait(timeout=5)
+            raise RuntimeError("historical Workflow-port holder exited after reporting readiness")
+        return process
+    if process.poll() is None:
+        process.stop(timeout=5)
+    else:
         process.wait(timeout=5)
-        process.communicate(timeout=5)
+    output = "".join(process.lines)
+    if f"bind-error:{errno.EADDRINUSE}" in output:
         return None
-    if status != "listening" or process.poll() is not None:
-        process.terminate()
-        stdout, stderr = process.communicate(timeout=5)
-        raise RuntimeError(f"historical Workflow-port holder failed to bind: {status} {stdout} {stderr}")
-    return process
+    raise RuntimeError(f"historical Workflow-port holder did not start safely: {output}")
 
 
-def stop_historical_workflow_port_holder(process: subprocess.Popen[str] | None) -> None:
+def stop_historical_workflow_port_holder(process: BackgroundCommand | None) -> None:
     """Stop only the child listener created by start_historical_workflow_port_holder."""
-    if process is None or process.poll() is not None:
-        return
-    process.terminate()
-    try:
-        process.communicate(timeout=5)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.communicate(timeout=5)
+    if process is not None:
+        process.stop(timeout=5)
 
 
 def gateway_graph_port(plan: dict, label: str) -> int:
@@ -280,8 +304,8 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
 
         selections = optional_component_selection_matrix()
         for profile_index, components in enumerate(selections):
-            with tempfile.TemporaryDirectory(prefix=f"s348-profile-{profile_index}-",
-                                             dir=Path(env["HOME"])) as isolated_home:
+            with _temporary_installed_component_home(f"s348-profile-{profile_index}-",
+                                                      Path(env["HOME"])) as isolated_home:
                 home = Path(isolated_home)
                 root = home / "platform"
                 project = home / "project"
@@ -341,19 +365,22 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         raise RuntimeError(f"{components!r} install service graph {sorted(service_ids)!r} "
                                            f"does not match selection {sorted(expected_services)!r}")
 
-                    cli_version = evidence_run_command(["kb", "--version"], env=child_env, timeout=60)
+                    cli_version = evidence_run_command(
+                        component_profile_cli_command(root, ["--version"]), env=child_env, timeout=60)
                     if cli_version.returncode != 0 or not (cli_version.stdout or "").strip():
                         raise RuntimeError(f"CLI is unavailable after {components!r} install")
-                    auth_status = evidence_run_command(["kb", "auth", "status", "--json"],
-                                                       env=child_env, timeout=60)
+                    auth_status = evidence_run_command(
+                        component_profile_cli_command(root, ["auth", "status", "--json"]),
+                        env=child_env, timeout=60)
                     auth_data = decode_ux_success_result(read_ux_cli_result(auth_status))
                     sessions = auth_data.get("sessions", [])
                     if (auth_status.returncode != 0 or not isinstance(sessions, list) or not sessions
                             or sessions[0].get("authenticated") is not False):
                         raise RuntimeError(f"{components!r} install did not retain unauthenticated local CLI state")
 
-                    workflow_help = evidence_run_command(["kb", "workflow", "--help"],
-                                                         cwd=str(project), env=child_env, timeout=60)
+                    workflow_help = evidence_run_command(
+                        component_profile_cli_command(root, ["workflow", "--help"]),
+                        cwd=str(project), env=child_env, timeout=60)
                     workflow_available = workflow_help.returncode == 0
                     if workflow_available != ("workflow" in components):
                         raise RuntimeError(f"{components!r} selection produced workflow CLI availability="
@@ -456,11 +483,12 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         (home / ".npmrc").write_text(f"registry={registry}\n", encoding="utf-8")
                         child_env.update({
                             "NPM_CONFIG_REGISTRY": registry,
-                            "OPENAI_API_KEY": "kb-labs-s348-mock-key",
                             "KB_JOURNEY_PLATFORM_ROOT": str(root),
                             "KB_JOURNEY_PROJECT_FIXTURES_FILE": str(home / "project-fixtures.json"),
                             "GATEWAY_URL": gateway_url,
                         })
+                        store_report_secret(child_env, "OPENAI_API_KEY", "kb-labs-s348-mock-key",
+                                            "S-348 optional MCP fixture key")
                         git_init = evidence_run_command(["git", "init", "-q", str(project)],
                                                        cwd=str(home), env=child_env, timeout=30)
                         if git_init.returncode != 0:
@@ -582,8 +610,9 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         assert_unselected_capability_absent(status, body, "Studio")
 
                     if not components:
-                        adapter_list = evidence_run_command(["kb", "adapter", "list", "--json"],
-                                                            cwd=str(project), env=child_env, timeout=120)
+                        adapter_list = evidence_run_command(
+                            component_profile_cli_command(root, ["adapter", "list", "--json"]),
+                            cwd=str(project), env=child_env, timeout=120)
                         adapter_data = decode_ux_success_result(read_ux_cli_result(adapter_list))
                         rows = {row.get("slot"): row for row in adapter_data.get("adapters", [])
                                 if isinstance(row, dict)}
@@ -711,8 +740,8 @@ def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
 
         selections: tuple[list[str], ...] = tuple(list(items) for items in optional_component_selection_matrix())
         for selection_index, components in enumerate(selections):
-            with tempfile.TemporaryDirectory(prefix=f"s348-agent-{selection_index}-",
-                                             dir=Path(env["HOME"])) as isolated_home:
+            with _temporary_installed_component_home(f"s348-agent-{selection_index}-",
+                                                      Path(env["HOME"])) as isolated_home:
                 home = Path(isolated_home)
                 child_env = child_environment(home, f"s348-agent-{selection_index}")
                 root, project = home / "platform", home / "project"
@@ -772,7 +801,8 @@ def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
                             raise RuntimeError(f"could not stop temporary agent/CI host for {components!r}")
 
         # An omitted field is normalized to the supported minimum profile by the request boundary.
-        with tempfile.TemporaryDirectory(prefix="s348-agent-omitted-", dir=Path(env["HOME"])) as isolated_home:
+        with _temporary_installed_component_home("s348-agent-omitted-",
+                                                 Path(env["HOME"])) as isolated_home:
             home = Path(isolated_home)
             root, project = home / "platform", home / "project"
             project.mkdir()
@@ -821,7 +851,8 @@ def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
                         raise RuntimeError("could not stop temporary omitted-selection host")
 
         # Unknown names and indexes without release-owned selection metadata fail before apply.
-        with tempfile.TemporaryDirectory(prefix="s348-agent-reject-", dir=Path(env["HOME"])) as isolated_home:
+        with _temporary_installed_component_home("s348-agent-reject-",
+                                                 Path(env["HOME"])) as isolated_home:
             home = Path(isolated_home)
             root, project = home / "platform", home / "project"
             project.mkdir()

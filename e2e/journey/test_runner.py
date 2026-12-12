@@ -2538,3 +2538,156 @@ class DoctorStackTraceDetectionTests(unittest.TestCase):
         ):
             with self.subTest(output_kind=output.splitlines()[0]):
                 self.assertFalse(runner.contains_stack_trace(output))
+
+
+class JourneyNativePortOwnershipTests(unittest.TestCase):
+    # case: S-261.2
+    def test_gateway_listener_check_uses_only_receipt_port_and_owned_process_metadata(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-native-owner-") as temporary:
+            root = Path(temporary)
+            current = root / "current"
+            receipt = current / ".kb/v2/receipt.json"
+            receipt.parent.mkdir(parents=True)
+            receipt.write_text(json.dumps({"plan": {"host": {
+                "healthUrl": "http://127.0.0.1:41417/health",
+            }}}))
+            responses = {
+                "lsof": subprocess.CompletedProcess([], 0, "p4242\nn*:41417\n", ""),
+                "ps": subprocess.CompletedProcess([], 0, f"{root}/platform/current/.kb/v2/bin/kb-host\n", ""),
+                "cwd": subprocess.CompletedProcess([], 0, f"p4242\nfcwd\nn{root}/platform/current\n", ""),
+            }
+            calls = []
+
+            def invoke(args, **_kwargs):
+                calls.append(args)
+                if args[0] == "lsof" and "-iTCP:41417" in args:
+                    return responses["lsof"], 0.0
+                if args[0] == "ps":
+                    return responses["ps"], 0.0
+                if args[0] == "lsof":
+                    return responses["cwd"], 0.0
+                raise AssertionError(f"unexpected process query: {args}")
+
+            with patch.object(runner, "PLATFORM", root / "platform"), \
+                 patch.object(runner, "PLATFORM_CURRENT", current), \
+                 patch.object(runner, "run", side_effect=invoke), \
+                 patch.object(runner, "fail") as failure:
+                runner.verify_listener_ownership()
+
+            self.assertEqual(failure.call_count, 0)
+            self.assertIn(["lsof", "-nP", "-iTCP:41417", "-sTCP:LISTEN", "-Fpn"], calls)
+            self.assertFalse(any(args[0] == "ss" for args in calls))
+
+    # case: S-261.2
+    def test_unrelated_listeners_are_not_counted_as_platform_owned(self):
+        runner = importlib.import_module("runner")
+        process_details = {
+            "100": ("unrelated-service", "/tmp/unrelated"),
+            "200": ("kb-host", "/tmp/platform/current/.kb/v2/bin"),
+        }
+        with patch.object(runner, "_listener_pids_for_port", return_value={"100", "200"}), \
+             patch.object(runner, "_listener_process_details",
+                          side_effect=lambda pid: process_details[pid]):
+            owned = runner.platform_listener_pids(4000, Path("/tmp/platform"))
+        self.assertEqual(owned, {"200"})
+
+    # case: S-261.2
+    def test_native_host_probe_refuses_foreign_gateway_before_cli_or_http_contact(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-foreign-gateway-") as temporary:
+            current = Path(temporary) / "platform/current"
+            receipt = current / ".kb/v2/receipt.json"
+            receipt.parent.mkdir(parents=True)
+            receipt.write_text(json.dumps({"plan": {"host": {
+                "healthUrl": "http://127.0.0.1:41417/health",
+            }}}))
+            with patch.object(runner, "PLATFORM", Path(temporary) / "platform"), \
+                 patch.object(runner, "PLATFORM_CURRENT", current), \
+                 patch.object(runner, "_listener_pids_for_port", return_value={"4321"}), \
+                 patch.object(runner, "_listener_process_details",
+                              return_value=("user-kb-dev-gateway", "/Users/example/kb-dev")), \
+                 patch.object(runner, "run") as contacted:
+                failure = runner.host_running_probe({}, "/temporary/kb-create")
+            self.assertIn("refusing to contact Gateway", failure)
+            contacted.assert_not_called()
+
+    # case: S-261.2
+    def test_native_host_probe_rejects_receipt_port_other_than_fixed_gateway_before_contact(self):
+        runner = importlib.import_module("runner")
+        with patch.object(runner, "BASE_ENV", {"KB_JOURNEY_NATIVE_ROOT": "/tmp/native-run"}), \
+             patch.object(runner, "platform_gateway_port", return_value=41417), \
+             patch.object(runner, "_listener_pids_for_port") as listeners, \
+             patch.object(runner, "run") as contacted:
+            failure = runner.host_running_probe({}, "/temporary/kb-create")
+        self.assertIn("requires the installed Gateway receipt to bind port 4000", failure)
+        listeners.assert_not_called()
+        contacted.assert_not_called()
+
+    def test_installed_candidate_digest_is_read_from_receipt_plan_before_teardown(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-receipt-digest-") as temporary:
+            receipt = Path(temporary) / "receipt.json"
+            receipt.write_text(json.dumps({"plan": {"releaseDigest": "F" * 64}}))
+            self.assertEqual(runner.installed_receipt_release_digest(receipt), "f" * 64)
+            receipt.write_text(json.dumps({"releaseDigest": "f" * 64}))
+            with self.assertRaisesRegex(ValueError, "receipt plan"):
+                runner.installed_receipt_release_digest(receipt)
+
+    def test_install_and_apply_handoff_snapshot_must_match_saved_receipt(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-apply-receipt-") as temporary:
+            current = Path(temporary) / "current"
+            receipt_path = current / ".kb/v2/receipt.json"
+            receipt_path.parent.mkdir(parents=True)
+            digest = "f" * 64
+            receipt_path.write_text(json.dumps({"plan": {"releaseDigest": digest}}))
+            with patch.object(runner, "PLATFORM_CURRENT", current), \
+                 patch.object(runner, "BASE_ENV", {"KB_JOURNEY_EXPECTED_RELEASE_DIGEST": digest}):
+                self.assertEqual(runner.capture_installed_receipt_digest(
+                    {"plan": {"releaseDigest": digest}}), digest)
+                with self.assertRaisesRegex(ValueError, "does not match the installed receipt"):
+                    runner.capture_installed_receipt_digest({"plan": {"releaseDigest": "a" * 64}})
+
+    def test_native_install_plan_must_target_the_fixed_gateway_port(self):
+        runner = importlib.import_module("runner")
+        self.assertIsNone(runner.native_gateway_port_problem(
+            {"plan": {"host": {"healthUrl": "http://127.0.0.1:4000/health"}}}))
+        self.assertIn("requires Gateway port 4000", runner.native_gateway_port_problem(
+            {"plan": {"host": {"healthUrl": "http://127.0.0.1:41417/health"}}}))
+        self.assertIn("omitted a valid Gateway health port", runner.native_gateway_port_problem(
+            {"plan": {"host": {"healthUrl": "not-a-url"}}}))
+
+    def test_native_install_plan_gate_resolves_plan_before_apply(self):
+        runner = importlib.import_module("runner")
+        result = subprocess.CompletedProcess(
+            ["kb-create", "plan"], 0,
+            json.dumps({"ok": True, "data": {"plan": {"host": {
+                "healthUrl": "http://127.0.0.1:41417/health"}}}}), "")
+        with patch.object(runner, "run", return_value=(result, 0.0)) as invoke:
+            problem = runner.native_install_plan_problem(
+                ["/run/kb-create", "install", "--json", "--platform-root", "/run/platform"], {})
+        self.assertIn("requires Gateway port 4000", problem)
+        self.assertEqual(invoke.call_args.args[0][1], "plan")
+
+    def test_listener_ownership_failure_is_returned_for_fail_closed_dispatch(self):
+        runner = importlib.import_module("runner")
+        with patch.object(runner, "platform_gateway_port", return_value=4000), \
+             patch.object(runner, "_listener_pids_for_port", return_value={"4321"}), \
+             patch.object(runner, "_listener_process_details",
+                          return_value=("foreign-gateway", "/tmp/foreign")):
+            problem = runner.verify_listener_ownership()
+        self.assertIn("is not running from this platform root", problem)
+
+    # case: S-261.2
+    def test_native_pnpm_memory_probe_uses_host_process_table_without_procfs(self):
+        runner = importlib.import_module("runner")
+        process_table = subprocess.CompletedProcess(
+            ["ps"], 0, "100  2048 /usr/bin/node /usr/local/bin/pnpm install\n"
+                         "101  4096 /usr/bin/node other-command\n", "")
+        with patch.object(runner.subprocess, "run", return_value=process_table) as probe:
+            measured = runner.sample_pnpm_rss(100)
+        probe.assert_called_once_with(
+            ["ps", "-axo", "pid=,rss=,command="], capture_output=True, text=True, timeout=5, check=False,
+        )
+        self.assertEqual(measured, 2.0)

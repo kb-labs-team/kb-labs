@@ -61,6 +61,44 @@ from journey_resources import active_platform_root, case_catalog_root
 
 
 class OptionalComponentPromptTests(unittest.TestCase):
+    def test_native_s348_home_is_preserved_when_installed_root_needs_recovery(self):
+        with tempfile.TemporaryDirectory(prefix="s348-preserve-parent-") as temporary:
+            parent = Path(temporary)
+            native_root = parent / "native"
+            native_root.mkdir()
+            with patch.dict(os.environ, {"KB_JOURNEY_NATIVE_ROOT": str(native_root)}):
+                with self.assertRaisesRegex(RuntimeError, "injected stop failure"):
+                    with installer_case_steps._temporary_installed_component_home("s348-recovery-", parent) as home:
+                        home_path = Path(home)
+                        platform = home_path / "platform"
+                        version = platform / "versions" / "1"
+                        receipt = version / ".kb" / "v2" / "receipt.json"
+                        receipt.parent.mkdir(parents=True)
+                        receipt.write_text("{}")
+                        (platform / "current").symlink_to(version.relative_to(platform), target_is_directory=True)
+                        raise RuntimeError("injected stop failure")
+                self.assertTrue(home_path.exists())
+                self.assertIn(home_path.resolve(), journey_resources.preserved_fixture_roots())
+                shutil.rmtree(home_path)
+                journey_resources.PRESERVED_FIXTURE_ROOTS.discard(home_path.resolve())
+
+    def test_s348_profile_cli_command_uses_the_selected_installed_version(self):
+        with tempfile.TemporaryDirectory(prefix="s348-cli-path-") as temporary:
+            platform = Path(temporary) / "platform"
+            version = platform / "versions" / "2.120.1"
+            executable = version / ".kb" / "v2" / "bin" / "kb"
+            executable.parent.mkdir(parents=True)
+            executable.write_text("#!/bin/sh\nexit 0\n")
+            current = platform / "current"
+            current.symlink_to(version.relative_to(platform), target_is_directory=True)
+
+            command = installer_case_steps.component_profile_cli_command(
+                platform, ["auth", "status", "--json"])
+
+            expected_cli = installer_case_steps.active_platform_root(platform) / ".kb/v2/bin/kb"
+            self.assertEqual(command, [str(expected_cli), "auth", "status", "--json"])
+            self.assertNotEqual(command[0], "kb")
+
     def test_s348_profile_environment_discards_inherited_project_and_platform_overrides(self):
         with tempfile.TemporaryDirectory(prefix="s348-env-") as directory:
             home = Path(directory) / "home"
@@ -1584,10 +1622,13 @@ class InstallerCaseStepsTest(unittest.TestCase):
             index = root / "index.json"
             index.write_text("{}")
             calls = []
+            host_running = False
 
             def run_command(args, **kwargs):
+                nonlocal host_running
                 calls.append(args)
                 if args[1] == "install":
+                    host_running = True
                     install_root = Path(args[args.index("--platform-root") + 1])
                     self.assertTrue(install_root.is_dir(), "JSON installer fixture root must exist before install")
                     try:
@@ -1688,7 +1729,12 @@ class InstallerCaseStepsTest(unittest.TestCase):
                         "alreadyExisted": True}}), "")
                 if args[1] == "status":
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
-                        "host": {"state": "running"}, "running": True, "reachable": True}}), "")
+                        "host": {"state": "running" if host_running else "stopped"},
+                        "running": host_running, "reachable": host_running}}), "")
+                if args[1] == "stop":
+                    host_running = False
+                    return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
+                        "operation": "stop"}}), "")
                 if args[1] == "auth":
                     if kwargs.get("input") != "x18-journey-first-admin\n":
                         return subprocess.CompletedProcess(args, 1, "", "missing password stdin")
@@ -1742,16 +1788,21 @@ class InstallerCaseStepsTest(unittest.TestCase):
             receipt.write_text("{}")
             move_test_platform_into_container(root)
             calls = []
+            host_running = True
 
             def run_command(args):
+                nonlocal host_running
                 calls.append(args[1])
-                payload = {"host": {"state": "running"}} if args[1] == "status" else {}
+                if args[1] == "stop":
+                    host_running = False
+                payload = ({"host": {"state": "running" if host_running else "stopped"},
+                            "running": host_running} if args[1] == "status" else {})
                 return subprocess.CompletedProcess(args, 0,
                     json.dumps({"ok": True, "data": payload}), "")
 
             cleanup_installer_fixture_root(root, "kb-create", run_command)
 
-        self.assertEqual(calls, ["status", "stop", "uninstall"])
+        self.assertEqual(calls, ["status", "stop", "status", "uninstall"])
         self.assertFalse(root.exists())
 
     def test_fixture_cleanup_failure_is_recorded_with_the_step_failure(self):
@@ -2319,17 +2370,23 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 move_test_platform_into_container(root)
             calls = []
             install_requests = []
+            running_roots: set[Path] = set()
 
             def run_command(args):
                 calls.append(args)
                 command = args[1]
                 if command == "install":
                     install_requests.append(json.loads(Path(args[args.index("--input") + 1]).read_text()))
+                    running_roots.add(Path(args[args.index("--platform-root") + 1]))
                 if command == "status":
+                    requested_root = Path(args[args.index("--platform-root") + 1])
+                    is_running = requested_root in running_roots
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
-                        "host": {"state": "running"},
+                        "host": {"state": "running" if is_running else "stopped"},
+                        "running": is_running,
                     }}), "")
                 if command == "stop":
+                    running_roots.discard(Path(args[args.index("--platform-root") + 1]))
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {}}), "")
                 if command == "uninstall":
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {}}), "")
@@ -2393,7 +2450,8 @@ class InstallerCaseStepsTest(unittest.TestCase):
 
         self.assertEqual(journey.steps[0].cases, ["PC-001.10", "PC-001.16"])
         self.assertEqual(journey.steps[0].status, "PASS", journey.steps[0].message)
-        self.assertEqual([call[1] for call in calls], ["stop", "plan", "install", "plan", "plan", "status", "stop"])
+        self.assertEqual([call[1] for call in calls],
+                         ["stop", "plan", "install", "plan", "plan", "status", "stop", "status"])
         self.assertEqual(calls[1][calls[1].index("--gateway-url") + 1], "http://127.0.0.1:4200")
         self.assertEqual(calls[2][calls[2].index("--project-root") + 1],
                          str(explicit.parent / "pc001-explicit-gateway-project"))
@@ -2868,11 +2926,15 @@ class InstallerCaseStepsTest(unittest.TestCase):
                     output = {"ok": True, "data": {"operation": "stop"}}
                 elif args[1] == "status" and Path(args[args.index("--platform-root") + 1]) in {
                         source, source / "current", (source / "current").resolve()}:
-                    output = {"ok": True, "data": {"host": {"state": "running" if primary_running else "stopped"}}}
+                    output = {"ok": True, "data": {
+                        "host": {"state": "running" if primary_running else "stopped"},
+                        "running": primary_running,
+                    }}
                 elif args[1] == "status":
                     requested = Path(args[args.index("--platform-root") + 1])
-                    state = "running" if fixture_running.get(requested, False) else "stopped"
-                    output = {"ok": True, "data": {"host": {"state": state}}}
+                    is_running = fixture_running.get(requested, False)
+                    state = "running" if is_running else "stopped"
+                    output = {"ok": True, "data": {"host": {"state": state}, "running": is_running}}
                 else:
                     output = {"ok": True, "data": {"host": {"state": "running"}}}
                 return subprocess.CompletedProcess(args, 0, json.dumps(output), "")

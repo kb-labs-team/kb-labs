@@ -6,6 +6,7 @@ import ast
 import os
 import shutil
 import secrets
+import signal
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,30 @@ import invocations
 import redaction
 import jsonl
 import journey_resources
+
+
+class BackgroundCommandDrainTests(unittest.TestCase):
+    def test_wait_bounds_drain_when_descendant_keeps_inherited_output_pipe_open(self):
+        with tempfile.TemporaryDirectory(prefix="journey-background-drain-") as temporary:
+            descendant_file = Path(temporary) / "descendant.pid"
+            child_code = (
+                "import pathlib,subprocess,sys; "
+                "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)']); "
+                "pathlib.Path(sys.argv[1]).write_text(str(child.pid))"
+            )
+            command = invocations.start_background_command(
+                [sys.executable, "-c", child_code, str(descendant_file)], start_new_session=True)
+            started = time.monotonic()
+            with self.assertRaises(invocations.CommandTimeout):
+                command.wait(timeout=5, drain_timeout=0.2)
+            self.assertLess(time.monotonic() - started, 2.0)
+            self.assertIsNotNone(command.returncode, "leader must be reaped before reporting a drain timeout")
+            self.assertFalse(command.signal_owned_group(signal.SIGKILL),
+                             "a reaped leader must never authorize signaling a possibly reused process group")
+
+            descendant_pid = int(descendant_file.read_text(encoding="ascii"))
+            os.kill(descendant_pid, signal.SIGTERM)
+            command.wait(timeout=2, drain_timeout=2)
 
 
 class HarnessProbeTest(unittest.TestCase):
@@ -682,6 +707,28 @@ class PtyInvocationTest(unittest.TestCase):
             call = jsonl.read_jsonl(Path(temp) / "invocations/calls.jsonl")[0].value
             self.assertIn("confirmation prompt", call["stdout"])
             self.assertNotIn('"candidate":"running"', call["error"])
+
+    def test_native_pty_waits_for_a_delayed_first_prompt_before_responding(self):
+        class PromptResponder:
+            def prompt_is_visible(self, transcript):
+                return "Continue?" in transcript
+
+            def __call__(self, transcript):
+                return "yes\n" if "Continue?" in transcript else None
+
+        child = (
+            "import sys,time; time.sleep(0.15); print('Continue?', flush=True); "
+            "answer=sys.stdin.readline().strip(); print('Accepted '+answer, flush=True)"
+        )
+        with tempfile.TemporaryDirectory(prefix="journey-pty-delayed-prompt-") as temporary, \
+                invocations.invocation_context(report_root=temporary), \
+                patch.object(invocations.sys, "platform", "darwin"):
+            result, _ = invocations.run_pty_command(
+                [sys.executable, "-c", child], timeout=5, on_read_ready=PromptResponder(),
+                start_new_session=True,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Accepted yes", result.stdout)
 
     def test_pty_eof_waits_for_child_exit_instead_of_recording_timeout(self):
         class ExitingProcess:

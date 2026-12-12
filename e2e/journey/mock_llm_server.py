@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 import re
 import select
 import socket
@@ -245,5 +247,27 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    # Keep the existing Compose endpoint as the default. Native execution
+    # supplies an explicit loopback address and port 0.
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8317)
+    parser.add_argument("--port-file")
+    args = parser.parse_args(argv)
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    if args.port_file:
+        port_file = Path(args.port_file)
+        port_file.parent.mkdir(parents=True, exist_ok=True)
+        port_file.write_text(f"{server.server_port}\n", encoding="ascii")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", 8317), Handler).serve_forever()
+    raise SystemExit(main())

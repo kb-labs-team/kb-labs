@@ -26,7 +26,8 @@ MARKETPLACE_REGISTRY_LANE = "marketplace-registry"
 
 
 RUNNERS = {
-    "agent:explore": Runner("agent:explore", "agent", "explore", "default", "local"),
+    "agent:explore": Runner("agent:explore", "agent", "explore", "default", "local",
+                             claim_family="journey"),
     "agent:commit": Runner("agent:commit", "agent", "commit", "default", "local", claim_family="journey"),
     "agent-secured:commit": Runner("agent-secured:commit", "agent", "commit", "secured",
                                     "secured", claim_family="journey"),
@@ -55,6 +56,14 @@ RUNNERS = {
 RUNNER_GROUPS = {
     "service-modes": ("agent:commit", "service-secured:explore"),
 }
+
+
+def runner_installs_platform(selector: str) -> bool:
+    """Whether the registered runner must provide an installed-receipt identity."""
+    runner = RUNNERS.get(selector)
+    if runner is None:
+        raise ValueError(f"unknown journey runner: {selector}")
+    return selector != "devkit:agent-guidance"
 
 def runners_for_source(source: str, mode: str) -> set[str]:
     if source == "e2e/journey/agent_guidance_steps.py":

@@ -52,6 +52,57 @@ test('selector returns only local v3 PC-001.2 records', () => {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('selector discovers installer reports inside unpacked Journey artifact scopes', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'qa-evidence-scoped-artifacts-'));
+  try {
+    const scopes = [
+      'service-journey-results-ubuntu-agent-commit',
+      'service-journey-results-ubuntu-agent-explore',
+    ];
+    for (const [index, scope] of scopes.entries()) {
+      const scopeDirectory = join(directory, scope);
+      mkdirSync(scopeDirectory);
+      writeFileSync(join(scopeDirectory, 'installer-case-local-agent-default.json'), JSON.stringify({
+        case_run: {
+          schema: 'kb.qa-case-run/v3', mode: 'local', selection: ['PC-001.2'],
+          claims: [{ claimId: 'PC-001.2', status: index === 0 ? 'PASS' : 'FAIL' }],
+        },
+      }));
+    }
+    writeFileSync(join(directory, 'installer-case-local-unscoped.json'), JSON.stringify({
+      case_run: { schema: 'kb.qa-case-run/v3', mode: 'local', claims: [
+        { claimId: 'PC-001.2', status: 'PASS' },
+      ] },
+    }));
+
+    const selection = selectLocalInstallerEvidence(directory);
+
+    assert.deepEqual(selection.records, scopes.map((scope, index) => ({
+      path: join(directory, scope, 'installer-case-local-agent-default.json'),
+      behaviorStatus: index === 0 ? 'PASS' : 'FAIL',
+    })));
+    assert.deepEqual(selection.invalid, []);
+    assert.deepEqual(selection.orphanedEvidence, []);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('orphaned PC-001.2 artifacts are found inside unpacked artifact scopes', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'qa-evidence-scoped-orphans-'));
+  try {
+    const scope = 'service-journey-results-ubuntu-agent-explore';
+    const evidenceDirectory = join(directory, scope, 'qa-evidence', 'attempt-1');
+    mkdirSync(evidenceDirectory, { recursive: true });
+    writeFileSync(join(evidenceDirectory, 'step-PC-001.2.log'), 'installer step output\n');
+
+    const selection = selectLocalInstallerEvidence(directory);
+
+    assert.deepEqual(selection.records, []);
+    assert.deepEqual(selection.orphanedEvidence, [
+      `${scope}/qa-evidence/attempt-1/step-PC-001.2.log`,
+    ]);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('summary unwraps the real CLI data envelope and exposes PC-001.2 PASS beside NOT RUN cells', () => {
   const result = summarizeInstallerEvidence({
     ok: true,
