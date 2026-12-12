@@ -889,8 +889,10 @@ class MarketplaceStepTests(unittest.TestCase):
 
     def test_command_and_http_steps_do_not_bypass_the_invocation_helper(self):
         root = Path(__file__).parent
+        # The registry owner probes its own process readiness, outside a case invocation.
         guarded = [source for source in root.rglob("*.py")
-                   if source.name != "invocations.py" and not source.name.startswith("test_")]
+                   if source.name not in {"invocations.py", "native_registry.py"}
+                   and not source.name.startswith("test_")]
         violations = []
 
         class CallGuard(ast.NodeVisitor):

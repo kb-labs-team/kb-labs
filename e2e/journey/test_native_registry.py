@@ -60,6 +60,16 @@ class NativeRegistryOwnershipTests(unittest.TestCase):
     def test_process_tree_expands_from_the_owned_package_manager_process(self):
         self.assertEqual(descendants(10, "10 1\n11 10\n12 11\n20 1\n"), {10, 11, 12})
 
+    def test_process_group_session_check_uses_the_host_session_api(self):
+        result = subprocess.CompletedProcess(["ps"], 0, "123 42\n", "")
+        with patch.object(native_registry, "run_harness_command", return_value=result), \
+             patch.object(native_registry.os, "getsid", return_value=42):
+            self.assertEqual(native_registry._process_group_members(42), {123})
+        with patch.object(native_registry, "run_harness_command", return_value=result), \
+             patch.object(native_registry.os, "getsid", return_value=99):
+            with self.assertRaisesRegex(RuntimeError, "outside its owned session"):
+                native_registry._process_group_members(42)
+
     def test_owner_refuses_to_signal_a_child_outside_its_created_session(self):
         child = start_background_command([sys.executable, "-c", "import time; time.sleep(20)"])
         try:

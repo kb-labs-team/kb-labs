@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import re
 import signal
@@ -95,16 +96,22 @@ def _stop_owned_child(child, *, timeout: float) -> None:
 
 
 def _process_group_members(group_id: int) -> set[int]:
-    result = run_harness_command(["ps", "-axo", "pid=,pgid=,sess="], timeout=5)
+    result = run_harness_command(["ps", "-axo", "pid=,pgid="], timeout=5)
     if result.returncode != 0:
         raise RuntimeError("could not verify native registry process-group ownership")
     members = set()
     for line in result.stdout.splitlines():
         fields = line.split()
-        if len(fields) != 3 or not all(field.isdigit() for field in fields):
+        if len(fields) != 2 or not all(field.isdigit() for field in fields):
             continue
-        pid, process_group, session = (int(field) for field in fields)
+        pid, process_group = (int(field) for field in fields)
         if process_group == group_id:
+            try:
+                session = os.getsid(pid)
+            except ProcessLookupError:
+                continue
+            except OSError as error:
+                raise RuntimeError("could not verify native registry process session") from error
             if session != group_id:
                 raise RuntimeError("native registry process group contains a process outside its owned session")
             members.add(pid)

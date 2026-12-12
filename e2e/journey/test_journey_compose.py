@@ -76,7 +76,7 @@ http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
             args_out = Path(temp) / "npx-args.txt"
             env = isolated_environment(
                 Path(temp) / "home", bin_dir,
-                required_tools=("bash", "python3", "curl", "sed", "mktemp", "mkdir", "rm", "dirname", "kill", "sleep", "env"),
+                required_tools=("bash", "python3", "curl", "sed", "mktemp", "mkdir", "rm", "dirname", "kill", "sleep", "env", "ps", "lsof"),
                 overrides={"NPX_ARGS_OUT": str(args_out), "RUNNER_TEMP": temp})
             script = (
                 'set -e\n'

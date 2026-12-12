@@ -1206,7 +1206,9 @@ thread.join()
         receipt_path.parent.mkdir(parents=True)
         install_receipt = {
             "id": "receipt-main",
-            "plan": {"request": {"scenarioId": "commit"},
+            "plan": {"releaseDigest": "f" * 64,
+                     "request": {"scenarioId": "commit"},
+                     "host": {"healthUrl": "http://127.0.0.1:41417/health"},
                      "serviceGraph": {"platformVersion": "2.120.1"},
                      "artifacts": [{"id": "fixture-package", "kind": "plugin",
                                     "package": "@kb-labs/fixture-package", "version": "1.0.0"}]},
@@ -1502,7 +1504,12 @@ thread.join()
                 ("runner.create_studio_access_tokens", {"return_value": (
                     "admin-token-value-123", "member-token-value-456")}),
                 ("runner.verify_broken_install_doctor", {}),
-                ("runner.verify_listener_ownership", {}),
+                ("runner.verify_listener_ownership", {"return_value": None}),
+                ("runner.platform_listener_pids", {"return_value": {"4242"}}),
+                ("runner._listener_pids_for_port", {"return_value": {"4242"}}),
+                ("runner._listener_process_details", {"return_value": (
+                    "kb-host", str(platform_current / ".kb/v2/bin"))}),
+                ("runner._process_belongs_to_platform", {"return_value": True}),
                 ("runner.run_installer_case_steps", {"side_effect": lambda **_kwargs:
                     fixture_result("run_installer_case_steps",
                                    "S-348.4" if "S-348.4" in selection.split(",") else "PC-001.4")}),
@@ -2685,9 +2692,9 @@ class JourneyNativePortOwnershipTests(unittest.TestCase):
         process_table = subprocess.CompletedProcess(
             ["ps"], 0, "100  2048 /usr/bin/node /usr/local/bin/pnpm install\n"
                          "101  4096 /usr/bin/node other-command\n", "")
-        with patch.object(runner.subprocess, "run", return_value=process_table) as probe:
+        with patch.object(runner, "Path", side_effect=lambda _path: type(
+                "NoProcfs", (), {"is_dir": lambda _self: False})()), \
+             patch.object(runner, "run_harness_command", return_value=process_table) as probe:
             measured = runner.sample_pnpm_rss(100)
-        probe.assert_called_once_with(
-            ["ps", "-axo", "pid=,rss=,command="], capture_output=True, text=True, timeout=5, check=False,
-        )
+        probe.assert_called_once_with(["ps", "-axo", "pid=,rss=,command="], timeout=5)
         self.assertEqual(measured, 2.0)

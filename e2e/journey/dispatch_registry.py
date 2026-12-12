@@ -26,8 +26,7 @@ MARKETPLACE_REGISTRY_LANE = "marketplace-registry"
 
 
 RUNNERS = {
-    "agent:explore": Runner("agent:explore", "agent", "explore", "default", "local",
-                             claim_family="journey"),
+    "agent:explore": Runner("agent:explore", "agent", "explore", "default", "local"),
     "agent:commit": Runner("agent:commit", "agent", "commit", "default", "local", claim_family="journey"),
     "agent-secured:commit": Runner("agent-secured:commit", "agent", "commit", "secured",
                                     "secured", claim_family="journey"),

@@ -65,3 +65,16 @@ journey_configure_native_isolation() {
   unset KB_JOURNEY_KB_CREATE_PATH KB_JOURNEY_CLI_PATH KB_JOURNEY_BASE_URL KB_GATEWAY_URL
   unset KB_CREATE_BINARY KB_CREATE_RELEASE_INDEX KB_CREATE_PACKAGE_TAG
 }
+
+journey_remove_native_root() {
+  local root="${1:-}"
+  if [[ -z "$root" ]]; then
+    printf 'A run-owned native temporary root is required for cleanup.\n' >&2
+    return 2
+  fi
+  [[ -e "$root" ]] || return 0
+  # Go module cache source trees are deliberately read-only. Make the
+  # run-owned directories removable without changing permissions outside it.
+  find "$root" -type d -exec chmod u+w {} + || return
+  rm -rf "$root"
+}

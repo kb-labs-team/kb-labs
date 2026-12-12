@@ -10,6 +10,27 @@ ROOT = Path(__file__).parent
 
 
 class NativeEnvironmentIsolationTests(unittest.TestCase):
+    def test_native_root_cleanup_removes_read_only_go_module_cache_directories(self):
+        with tempfile.TemporaryDirectory(prefix="native-cleanup-readonly-") as temporary:
+            base = Path(temporary)
+            native_root = base / "run"
+            module = native_root / "home/go/pkg/mod/example.test/module@v1.0.0"
+            module.mkdir(parents=True)
+            (module / "source.go").write_text("package module\n", encoding="utf-8")
+            for directory in sorted(native_root.rglob("*"), reverse=True):
+                if directory.is_dir():
+                    directory.chmod(0o555)
+            native_root.chmod(0o555)
+
+            result = subprocess.run(
+                ["bash", "-c", 'source "$1"; journey_remove_native_root "$2"',
+                 "native-cleanup-test", str(ROOT / "native-env.sh"), str(native_root)],
+                capture_output=True, text=True, check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(native_root.exists())
+
     def test_native_lock_directory_is_user_scoped_not_tmp_scoped(self):
         with tempfile.TemporaryDirectory(prefix="native-lock-path-") as temporary:
             root = Path(temporary)

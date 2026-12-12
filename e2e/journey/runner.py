@@ -26,7 +26,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Callable, Union
+from typing import Callable, Mapping, Union
 from urllib.parse import urlsplit, urlunsplit
 
 from studio_steps import (create_studio_access_tokens, create_studio_environment,
@@ -761,6 +761,13 @@ def record_case(name: str, passed: bool, message: str, *, cases: list[str],
     CASE_JOURNEY.step(name, "platform.install", lambda: None if passed else message, cases=cases,
                       requires=requires, details=(lambda: details) if details is not None else None,
                       runners=runners)
+
+
+def record_clean_install_outcome(passed: bool, message: str) -> None:
+    record_case("clean install leaves a running host and reports its resolved plan",
+                passed, message, cases=["PC-001.2"], requires=("step:candidate provenance",),
+                runners=("agent:commit", "agent-secured:commit", "service-local:explore",
+                         "service-secured:explore"))
 
 
 def handle_json_install_failure(operation: str, result: CompletedProcess) -> bool:
@@ -1950,10 +1957,7 @@ def _main(*, update_variant_runner=None):
                                "--project-root", str(PROJECT), *marketplace_flags]
             port_problem = native_install_plan_problem(human_plan_args, env)
             if port_problem:
-                record_case("native Gateway plan uses the owned port", False, port_problem,
-                            cases=["PC-001.2"],
-                            runners=("agent:commit", "agent-secured:commit", "service-local:explore",
-                                     "service-secured:explore"))
+                record_clean_install_outcome(False, port_problem)
                 return finalize_run(False)
         choice = "commit" if VARIANT == "human-nondefault" else ""
         access_mode = "secured" if VARIANT.endswith("secured") else "local"
@@ -2022,10 +2026,7 @@ def _main(*, update_variant_runner=None):
                 and not env.get("KB_JOURNEY_MARKETPLACE_REGISTRY_URL")):
             port_problem = native_install_plan_problem(args, env)
             if port_problem:
-                record_case("native Gateway plan uses the owned port", False, port_problem,
-                            cases=["PC-001.2"],
-                            runners=("agent:commit", "agent-secured:commit", "service-local:explore",
-                                     "service-secured:explore"))
+                record_clean_install_outcome(False, port_problem)
                 return finalize_run(False)
         if operation == "install" and env.get("KB_JOURNEY_MARKETPLACE_REGISTRY_URL"):
             # Ask the installer for the effective Gateway address instead of
@@ -2073,10 +2074,7 @@ def _main(*, update_variant_runner=None):
             if BASE_ENV.get("KB_JOURNEY_NATIVE_ROOT"):
                 port_problem = native_gateway_port_problem(final_plan_data)
                 if port_problem:
-                    record_case("native Gateway plan uses the owned port", False, port_problem,
-                                cases=["PC-001.2"],
-                                runners=("agent:commit", "agent-secured:commit", "service-local:explore",
-                                         "service-secured:explore"))
+                    record_clean_install_outcome(False, port_problem)
                     return finalize_run(False)
             plan_path.write_text(json.dumps(final_plan_envelope, indent=2) + "\n", encoding="utf-8")
             plan_path.chmod(0o600)
@@ -2218,10 +2216,7 @@ def _main(*, update_variant_runner=None):
             if BASE_ENV.get("KB_JOURNEY_NATIVE_ROOT"):
                 port_problem = native_gateway_port_problem({"plan": plan_payload})
                 if port_problem:
-                    record_case("native Gateway plan uses the owned port", False, port_problem,
-                            cases=["PC-001.2"],
-                            runners=("agent:commit", "agent-secured:commit", "service-local:explore",
-                                     "service-secured:explore"))
+                    record_clean_install_outcome(False, port_problem)
                     return finalize_run(False)
             plan_ok = (result.returncode == 0
                        and plan_payload.get("request", {}).get("platformRoot") == str(PLATFORM)
@@ -2294,13 +2289,10 @@ def _main(*, update_variant_runner=None):
                     "successful install did not leave a running, reachable host", cases=["S-040.3"],
                     requires=("step:candidate provenance",),
                     runners=("human:default", "human:nondefault"))
-    record_case("clean install leaves a running host and reports its resolved plan",
-                install_running and install_plan_summary_ok and install_marketplace_ok
-                and (mode != "secured" or first_admin_shown_once),
-                "install did not leave a reachable host, return its Commit Marketplace receipt and resolved plan, or return the secured credential exactly once",
-                cases=["PC-001.2"], requires=("step:candidate provenance",),
-                runners=("agent:commit", "agent-secured:commit", "service-local:explore",
-                         "service-secured:explore"))
+    record_clean_install_outcome(
+        install_running and install_plan_summary_ok and install_marketplace_ok
+        and (mode != "secured" or first_admin_shown_once),
+        "install did not leave a reachable host, return its Commit Marketplace receipt and resolved plan, or return the secured credential exactly once")
     evidence_case_run = CASE_JOURNEY.result().__dict__["case_run"]
     if any(claim.get("claimId") == "PC-001.2" and claim.get("kind", "journey") == "journey"
            for claim in evidence_case_run.get("claims", [])):

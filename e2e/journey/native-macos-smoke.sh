@@ -34,7 +34,7 @@ cleanup() {
   fi
   journey_compose_cleanup
   if [[ -n "$native_root" && $safe_to_remove == 1 ]]; then
-    if ! find "$native_root" -type d -exec chmod u+w {} + || ! rm -rf "$native_root"; then
+    if ! journey_remove_native_root "$native_root"; then
       echo "Could not remove native installer smoke root: $native_root" >&2
       status=1
     fi

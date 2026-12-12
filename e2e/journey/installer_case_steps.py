@@ -404,6 +404,7 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         gateway_url = loopback_gateway_origin(health_url or "")
                     except ValueError:
                         raise RuntimeError(f"{components!r} plan omitted a loopback host health URL")
+                    parsed_health = urlsplit(health_url)
                     project_id = receipt.get("projectId")
                     if not isinstance(project_id, str) or not project_id:
                         raise RuntimeError(f"{components!r} install receipt omitted its registered project ID")

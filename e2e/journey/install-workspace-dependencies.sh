@@ -30,7 +30,7 @@ cleanup() {
     fi
     if ! journey_release_native_lock; then status=1; fi
     if [[ -n "$native_root" && "$native_cleanup_safe" == 1 ]]; then
-      rm -rf "$native_root" || status=1
+      journey_remove_native_root "$native_root" || status=1
     elif [[ -n "$native_root" ]]; then
       echo "Native dependency-install state preserved at $native_root" >&2
     fi
