@@ -1936,8 +1936,27 @@ def _run_marketplace_lifecycle_steps(journey: Journey, project_root: str | Path,
                  assert_unknown_update_preserves_pin, cases=["S-012.4"],
                  requires=("step:install Commit into the project for the route lifecycle",))
 
+    # The Commit/Review Journey fixture deliberately removes its temporary
+    # Review install during cleanup. Reinstall the unrelated Review pin after
+    # that cleanup so S-047 measures whether removing Commit preserves it.
+    restore_unrelated = ["marketplace", "install", f"{unrelated_package}@{unrelated_version}",
+                         "--scope", "project", "--json"]
+
+    def restore_unrelated_project_plugin() -> None:
+        result = _json(cli(restore_unrelated), restore_unrelated)
+        installed = result.get("installed")
+        if (result.get("scope") != "project" or not isinstance(installed, list)
+                or not any(isinstance(item, dict) and item.get("id") == unrelated_plugin_id
+                           and item.get("version") == unrelated_version for item in installed)):
+            raise RuntimeError("could not restore the unrelated Review plugin after Commit fixture cleanup")
+        entry = json.loads(lock_file.read_text()).get("plugins", {}).get(unrelated_plugin_id)
+        if (not isinstance(entry, dict) or entry.get("version") != unrelated_version
+                or entry.get("enabled", True) is not True):
+            raise RuntimeError("restored Review plugin is not pinned and enabled in the project lock")
+
     uninstall_commit = ["marketplace", "uninstall", commit_package, "--json"]
     def uninstall_target() -> None:
+        restore_unrelated_project_plugin()
         with invocation_context(step_id="S-192.4"):
             _output(cli(uninstall_commit), uninstall_commit)
             platform_lock = json.loads((active_platform_root(platform_root) / ".kb" / "marketplace.lock").read_text())

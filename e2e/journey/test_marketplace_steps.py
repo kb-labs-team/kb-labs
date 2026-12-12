@@ -1481,6 +1481,10 @@ class MarketplaceStepTests(unittest.TestCase):
             def fake_commit_case_hook():
                 self.assertIn("@kb-labs/commit", lock(project)["plugins"])
                 commit_case_hook_calls.append(True)
+                # The real Commit case fixture installs and then cleans up Review.
+                removed = fake_run(["kb", "marketplace", "uninstall", "@kb-labs/review", "--json"],
+                                   cwd=project, env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(removed.returncode, 0, removed.stderr or removed.stdout)
 
             journey = Journey("local", "marketplace-fixture")
             fixture_entry = prepare_commit_project_fixture(journey, project, "http://registry.test", env, fake_run)
@@ -1532,6 +1536,11 @@ class MarketplaceStepTests(unittest.TestCase):
                            "--registry=http://registry.test"), calls)
             self.assertIn(("kb", "marketplace", "uninstall", "@kb-labs/commit",
                            "--scope", "platform", "--json"), calls)
+            self.assertIn(("kb", "marketplace", "install", "@kb-labs/review@2.120.1",
+                           "--scope", "project", "--json"), calls)
+            self.assertLess(calls.index(("kb", "marketplace", "uninstall", "@kb-labs/review", "--json")),
+                            calls.index(("kb", "marketplace", "install", "@kb-labs/review@2.120.1",
+                                         "--scope", "project", "--json")))
             self.assertEqual([call[0] for call in http_calls], [
                 "http://gateway.test/api/v1/projects/prj_marketplace_fixture/unknown-service/health",
                 "http://gateway.test/health",
