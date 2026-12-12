@@ -2272,6 +2272,7 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             }), encoding="utf-8")
             secret = "doctor-test-secret-sentinel"
             seen = []
+            diagnostics = {}
 
             def apply(args, *, env, timeout):
                 seen.append(args)
@@ -2287,13 +2288,76 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                   patch.object(runner, "PLATFORM_CURRENT", current),
                   patch.object(runner, "run", side_effect=apply)):
                 self.assertTrue(runner.ensure_doctor_secret_configured(
-                    "kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret}, secret))
+                    "kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret}, secret,
+                    diagnostics=diagnostics))
 
             self.assertEqual(len(seen), 1)
             args = seen[0]
             self.assertIn("--input", args)
             self.assertIn(str(platform), args)
             self.assertIn("gateway.internalSecret=KB_JOURNEY_DOCTOR_SECRET", args)
+            self.assertEqual(list(home.glob(".doctor-secret-request-*.json")), [])
+            self.assertEqual(diagnostics, {
+                "alreadyConfigured": False,
+                "setupAttempted": True,
+                "setupExitCode": 0,
+                "setupErrorClass": None,
+                "failureStage": "configured",
+                "configured": True,
+            })
+            self.assertNotIn(secret, json.dumps(diagnostics))
+
+    def test_failed_secret_apply_records_only_safe_error_metadata(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-doctor-secret-failure-") as temp:
+            root = Path(temp)
+            home = root / "home"
+            platform = root / "platform"
+            current = platform / "current"
+            receipt = current / ".kb/v2/receipt.json"
+            secret_state = platform / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+            home.mkdir()
+            receipt.parent.mkdir(parents=True)
+            secret_state.parent.mkdir(parents=True)
+            receipt.write_text(json.dumps({"plan": {"request": {
+                "platformRoot": str(platform), "serviceProfile": "default",
+            }}}), encoding="utf-8")
+            secret = "doctor-test-secret-sentinel"
+            previous_secret = "previous-configured-value"
+            secret_state.write_text(json.dumps({
+                "schema": 2, "generation": 1,
+                "requirements": {"gateway.internalSecret": previous_secret},
+            }), encoding="utf-8")
+            result = subprocess.CompletedProcess(
+                ["kb-create", "apply", "--json"], 1,
+                json.dumps({"ok": False, "error": {
+                    "code": "KB_RESTART_WORK_IN_FLIGHT",
+                    "message": f"unsafe raw detail containing {secret}",
+                    "cause": f"private state {previous_secret}",
+                }}), "private stderr output")
+            diagnostics = {}
+
+            with (patch.object(runner, "HOME", home),
+                  patch.object(runner, "PLATFORM", platform),
+                  patch.object(runner, "PLATFORM_CURRENT", current),
+                  patch.object(runner, "run", return_value=(result, 0.0))):
+                self.assertFalse(runner.ensure_doctor_secret_configured(
+                    "kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret}, secret,
+                    diagnostics=diagnostics))
+
+            self.assertEqual(diagnostics, {
+                "alreadyConfigured": False,
+                "setupAttempted": True,
+                "setupExitCode": 1,
+                "setupErrorClass": "restart_work_in_flight",
+                "failureStage": "apply_failed",
+                "configured": False,
+            })
+            serialized = json.dumps(diagnostics)
+            self.assertNotIn(secret, serialized)
+            self.assertNotIn(previous_secret, serialized)
+            self.assertNotIn("private stderr", serialized)
             self.assertEqual(list(home.glob(".doctor-secret-request-*.json")), [])
 
     def test_receipt_diagnostic_checks_the_stored_secret_and_all_output_streams(self):
@@ -2354,6 +2418,12 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             self.assertIn("S-349.2", claims)
             base_claim = next(args for args, kwargs in recorded if kwargs.get("cases") == ["PC-003.2", "S-203.11"])
             self.assertTrue(base_claim[1])
+            s349_details = next(kwargs["details"] for _, kwargs in recorded
+                                if kwargs.get("cases") == ["S-349.2"])
+            self.assertEqual(s349_details["secretSetup"]["failureStage"], "already_configured")
+            self.assertTrue(s349_details["secretSetup"]["alreadyConfigured"])
+            self.assertTrue(s349_details["correlationIdsDistinct"])
+            self.assertNotIn(secret, json.dumps(s349_details))
 
     def test_base_claim_is_independent_of_secret_and_s349_claim_detects_leaks(self):
         runner = importlib.import_module("runner")

@@ -1299,8 +1299,24 @@ def _healthy_workflow_run_detail(result: CompletedProcess[str]) -> dict[str, Any
     return detail if isinstance(detail, dict) else None
 
 
-def ensure_doctor_secret_configured(launcher: str, env: dict[str, str], secret: str) -> bool:
+def ensure_doctor_secret_configured(launcher: str, env: dict[str, str], secret: str,
+                                   diagnostics: dict[str, object] | None = None) -> bool:
     """Persist the redaction sentinel through kb-create before doctor inspects the root."""
+    setup = {
+        "alreadyConfigured": False,
+        "setupAttempted": False,
+        "setupExitCode": None,
+        "setupErrorClass": None,
+        "failureStage": None,
+    }
+
+    def finish(configured: bool, stage: str) -> bool:
+        setup["configured"] = configured
+        setup["failureStage"] = stage
+        if diagnostics is not None:
+            diagnostics.update(setup)
+        return configured
+
     secret_state = PLATFORM / layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
 
     def contains_secret() -> bool:
@@ -1311,14 +1327,17 @@ def ensure_doctor_secret_configured(launcher: str, env: dict[str, str], secret: 
             return False
 
     if contains_secret():
-        return True
+        setup["alreadyConfigured"] = True
+        return finish(True, "already_configured")
     receipt_path = PLATFORM_CURRENT / ".kb" / "v2" / "receipt.json"
     request_path = HOME / f".doctor-secret-request-{uuid.uuid4().hex}.json"
     try:
+        if not receipt_path.is_file():
+            return finish(False, "receipt_missing")
         receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
         request = receipt_data.get("plan", {}).get("request")
         if not isinstance(request, dict):
-            return False
+            return finish(False, "receipt_request_missing")
         descriptor = os.open(request_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as request_file:
             json.dump(request, request_file)
@@ -1327,13 +1346,29 @@ def ensure_doctor_secret_configured(launcher: str, env: dict[str, str], secret: 
                 str(HOME / ".local/share/kb-create/release-index.json"),
                 "--input", str(request_path), "--platform-root", str(PLATFORM),
                 "--secret-env", "gateway.internalSecret=KB_JOURNEY_DOCTOR_SECRET"]
+        setup["setupAttempted"] = True
         result, _ = run(args, env=env, timeout=1200)
+        setup["setupExitCode"] = result.returncode
         if result.returncode != 0:
-            return False
-        read_apply_result(result)
-        return contains_secret()
+            try:
+                envelope = read_kb_create_cli_result("apply", result)
+                error = envelope.get("error") if isinstance(envelope, dict) else None
+                code = error.get("code") if isinstance(error, dict) else None
+                if code == "KB_RESTART_WORK_IN_FLIGHT":
+                    setup["setupErrorClass"] = "restart_work_in_flight"
+                elif isinstance(code, str):
+                    setup["setupErrorClass"] = "other_apply_error"
+            except (ValueError, json.JSONDecodeError, AttributeError):
+                pass
+            return finish(False, "apply_failed")
+        try:
+            read_apply_result(result)
+        except (json.JSONDecodeError, ValueError, AttributeError):
+            return finish(False, "apply_result_invalid")
+        configured = contains_secret()
+        return finish(configured, "configured" if configured else "secret_not_persisted")
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, AttributeError):
-        return False
+        return finish(False, "setup_exception")
     finally:
         try:
             request_path.unlink(missing_ok=True)
@@ -1354,7 +1389,9 @@ def verify_broken_install_doctor(launcher: str, env: dict[str, str]) -> None:
     if not receipt.is_file() or hidden_receipt.exists():
         fail("broken-install doctor fixture requires one active receipt")
         return
-    secret_is_stored = bool(doctor_secret and ensure_doctor_secret_configured(launcher, env, doctor_secret))
+    doctor_secret_setup: dict[str, object] = {}
+    secret_is_stored = bool(doctor_secret and ensure_doctor_secret_configured(
+        launcher, env, doctor_secret, diagnostics=doctor_secret_setup))
     receipt_before = receipt.read_bytes()
     os.replace(receipt, hidden_receipt)
     try:
@@ -1413,7 +1450,19 @@ def verify_broken_install_doctor(launcher: str, env: dict[str, str]) -> None:
         )
         record_case("doctor redacts configured secret with independent correlation IDs", s349_ok,
                     "doctor did not preserve the configured secret while redacting both independent diagnostics",
-                    cases=["S-349.2"])
+                    cases=["S-349.2"], details={
+                        "secretSetup": doctor_secret_setup,
+                        "secretWasRequested": bool(doctor_secret),
+                        "jsonDiagnosticTyped": typed_ok,
+                        "jsonCorrelationIdPresent": json_correlation_ok,
+                        "humanCorrelationIdPresent": human_correlation_ok,
+                        "correlationIdsDistinct": bool(json_correlation_id and human_correlation_id
+                                                        and json_correlation_id != human_correlation_id),
+                        "jsonOutputRedacted": json_output_is_clean,
+                        "humanOutputRedacted": human_output_is_clean,
+                        "projectFilePreserved": (project_file_before is not None
+                                                  and known_project_file.read_bytes() == project_file_before),
+                    })
     finally:
         os.replace(hidden_receipt, receipt)
     restored, _ = run([launcher, "doctor", "--platform-root", str(PLATFORM), "--json"], env=env, timeout=120)
