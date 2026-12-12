@@ -34,7 +34,6 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@kb-labs/adapters-service-transport-http": "workspace:*",
     "@kb-labs/core-platform": "workspace:*",
     "@kb-labs/core-contracts": "workspace:*",
     "@kb-labs/core-project-registry": "workspace:*",
@@ -45,6 +44,7 @@
     "@kb-labs/mcp-app": "workspace:*",
     "@kb-labs/rest-api-app": "workspace:*",
     "@kb-labs/shared-daemon": "workspace:*",
+    "@kb-labs/shared-http": "workspace:*",
     "@kb-labs/workflow-daemon": "workspace:*",
     "@kb-labs/workflow-runtime": "workspace:*"
   },

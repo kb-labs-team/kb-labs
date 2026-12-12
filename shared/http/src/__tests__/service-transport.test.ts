@@ -5,8 +5,8 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { HttpServiceTransport } from '../transport.js';
-import type { HttpServiceTransportConfig } from '../transport.js';
+import { HttpServiceTransport } from '../service-transport.js';
+import type { HttpServiceTransportConfig } from '../service-transport.js';
 
 // ---------------------------------------------------------------------------
 // Test server helpers

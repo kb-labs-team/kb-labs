@@ -10,7 +10,7 @@
  * authoritative for the service ids it knows.
  */
 
-import { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
+import { HttpServiceTransport } from "@kb-labs/shared-http/service-transport";
 import { isIP } from "node:net";
 import type {
   IServiceTransport,
