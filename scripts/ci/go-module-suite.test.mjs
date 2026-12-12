@@ -369,8 +369,17 @@ test('reusable installer workflow runs a native macOS install from the candidate
   const downloads = native.steps.find((step) => step.uses?.startsWith('actions/download-artifact@'));
   assert.equal(downloads.with.name, 'installer-journey-candidate');
   const nativeBuild = native.steps.find((step) => step.name === 'Build native Journey runner inputs');
-  assert.match(nativeBuild.run, /run build --affected --concurrency 2/,
-    'native macOS rebuild uses DevKit concurrency admission for the smaller hosted runner');
+  assert.match(nativeBuild.run, /mktemp \"\$GITHUB_WORKSPACE\/\.devkit-native\.XXXXXX\.yaml\"/);
+  assert.match(nativeBuild.run, /trap .*rm -f \"\$NATIVE_DEVKIT_CONFIG\"/);
+  assert.match(nativeBuild.run, /extends:\n\s+- \$GITHUB_WORKSPACE\/devkit\.yaml/);
+  assert.match(nativeBuild.run, /task_memory_mb: 4096/);
+  assert.match(nativeBuild.run, /run build --affected --concurrency 1/);
+  assert.equal(nativeBuild.env.NODE_OPTIONS, '--max-old-space-size=4096',
+    'native build worker heaps are raised to match the explicit DevKit task memory budget');
+  const failureLogs = native.steps.find((step) => step.name === 'Upload DevKit task logs on failure');
+  assert.equal(failureLogs.if, 'failure()');
+  assert.match(failureLogs.with.path, /\.kb\/devkit\/logs\/\*\.log/);
+  assert.equal(failureLogs.with['include-hidden-files'], true);
   const setup = native.steps.find((step) => step.name === 'Run the registered release Journey natively');
   assert.equal(setup.run, 'e2e/journey/native-run.sh');
   assert.doesNotThrow(() => accessSync(path.join(root, setup.run), constants.X_OK));

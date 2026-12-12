@@ -268,9 +268,21 @@ jobs:
       - name: Install workspace dependencies through native registry
         run: e2e/journey/install-workspace-dependencies.sh --native
       - name: Build native Journey runner inputs
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           make build -C tools/kb-devkit
-          ./tools/kb-devkit/kb-devkit run build --affected --concurrency 2
+          NATIVE_DEVKIT_CONFIG="$(mktemp "$GITHUB_WORKSPACE/.devkit-native.XXXXXX.yaml")"
+          trap 'rm -f "$NATIVE_DEVKIT_CONFIG"' EXIT
+          cat > "$NATIVE_DEVKIT_CONFIG" <<EOF
+          schemaVersion: 2
+          extends:
+            - $GITHUB_WORKSPACE/devkit.yaml
+          run:
+            concurrency: 1
+            task_memory_mb: 4096
+          EOF
+          ./tools/kb-devkit/kb-devkit --config "$NATIVE_DEVKIT_CONFIG" run build --affected --concurrency 1
       - name: Install isolated Playwright browser
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
@@ -290,6 +302,15 @@ jobs:
             .journey/reports/invocations/native-macos/**
           if-no-files-found: ignore
           retention-days: 90
+      - name: Upload DevKit task logs on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: native-macos-devkit-failure-logs
+          path: .kb/devkit/logs/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+          include-hidden-files: true
 
   coverage:
     name: Release case coverage
