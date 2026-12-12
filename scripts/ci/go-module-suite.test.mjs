@@ -393,6 +393,7 @@ test('installer matrix restores and verifies producer-built workspace outputs be
   const identity = journey.find((step) => step.name === 'Verify the builder candidate artifact identity');
   const run = journey.find((step) => step.name === 'Run journey in a fresh container');
 
+  assert.match(archive.run, /mkdir -p \.journey/);
   assert.match(archive.run, /pnpm -r list --depth -1 --parseable/);
   assert.match(archive.run, /workspace_dist_archive\.py/);
   assert.match(prepareUpload.with.path, /\.journey\/workspace-dist\.tar/,

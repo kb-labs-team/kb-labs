@@ -64,6 +64,7 @@ jobs:
         run: ./tools/kb-devkit/kb-devkit run build --affected
       - name: Archive workspace package build outputs
         run: |
+          mkdir -p .journey
           pnpm -r list --depth -1 --parseable > .journey/workspace-packages.txt
           python3 e2e/journey/workspace_dist_archive.py "$GITHUB_WORKSPACE" \
             .journey/workspace-packages.txt .journey/workspace-dist.tar
