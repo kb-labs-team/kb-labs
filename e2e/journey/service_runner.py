@@ -1473,6 +1473,14 @@ def service_selection_groups(root: Path | None = None, runner_selector: str = ""
     adapter_group["steps"] = tuple(sorted(
         set(adapter_group.get("steps", ())) | set(adapter_declaration["steps"])))
     groups["adapters"] = adapter_group
+    plugin_author_declaration = journey_source_group_declaration(
+        "e2e/journey/plugin_author_steps.py", source_root, runner_selector, case_prefix="S-003.")
+    plugin_author_group = dict(groups["plugin-author"])
+    plugin_author_group["cases"] = tuple(sorted(
+        set(plugin_author_group.get("cases", ())) | set(plugin_author_declaration["cases"])))
+    plugin_author_group["steps"] = tuple(sorted(
+        set(plugin_author_group.get("steps", ())) | set(plugin_author_declaration["steps"])))
+    groups["plugin-author"] = plugin_author_group
     return groups
 STATE_PRODUCERS = {
     state: group for group, spec in SERVICE_GROUPS.items()
@@ -1933,7 +1941,9 @@ def main() -> int:
     parser.add_argument("--run-id")
     args = parser.parse_args()
     os.environ.setdefault("KB_JOURNEY_INVOCATIONS", str(Path(args.output).resolve().parent))
-    journey = Journey(args.mode, args.run_id or str(uuid.uuid4()))
+    os.environ["KB_JOURNEY_EXECUTION_SURFACE"] = "e2e/journey/service_runner.py"
+    journey = Journey(args.mode, args.run_id or str(uuid.uuid4()),
+                      execution_surface="e2e/journey/service_runner.py")
     inherited_states = json.loads(journey_value("KB_JOURNEY_STATES", "{}"))
     service_groups = service_selection_groups(runner_selector=journey.runner_selector)
     graph = FlowGraph(
@@ -2095,10 +2105,10 @@ def main() -> int:
                 return "project-registered state did not provide a project ID"
             return verify_s0225_gateway_error(project_id, service_api_token(graph))
 
-        graph.flow("Gateway sanitizes unstructured project workflow failure",
-                   "gateway-origin-contract", "gateway-origin-contract",
-                   verify_gateway_workflow_error_case, cases=["S-022.5"],
-                   runners=("service-local:explore", "service-secured:explore"))
+        graph.dispatch_step("Gateway sanitizes unstructured project workflow failure",
+                            "gateway-origin-contract", "gateway-origin-contract",
+                            verify_gateway_workflow_error_case, cases=["S-022.5"],
+                            runners=("service-local:explore", "service-secured:explore"))
 
         def install_project_agent_plugin() -> str | None:
             if not project_root:

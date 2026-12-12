@@ -228,9 +228,9 @@ class ServiceJourneyTests(unittest.TestCase):
                             for state in group["depends_on"]},
                     state_producers=STATE_PRODUCERS, groups=groups,
                 )
-                graph.flow(name, "gateway-origin-contract", "gateway-origin-contract",
-                           lambda: None, cases=["S-022.5"],
-                           runners=("service-local:explore", "service-secured:explore"))
+                graph.dispatch_step(name, "gateway-origin-contract", "gateway-origin-contract",
+                                    lambda: None, cases=["S-022.5"],
+                                    runners=("service-local:explore", "service-secured:explore"))
                 self.assertEqual({claim["claimId"]: claim["status"]
                                   for claim in journey.result().case_run["claims"]},
                                  {"S-022.5": "PASS"})
@@ -1396,10 +1396,10 @@ raise SystemExit(1)
         self.assertEqual(result.status, "FAIL")
 
     def test_fixture_journey_rows_are_replayed_into_the_reporting_journey(self):
-        fixture = Journey("local", "fixture-rows")
+        fixture = Journey("local", "fixture-rows", execution_surface="e2e/journey/runner.py")
         fixture.step("fixture passes", "journey.test", lambda: None, cases=["S-900.1"])
         fixture.step("fixture fails", "journey.test", lambda: "fixture left a host running", cases=["S-900.2"])
-        report = Journey("local", "reporting")
+        report = Journey("local", "reporting", execution_surface="e2e/journey/service_runner.py")
         report.step("earlier row", "journey.test", lambda: None, cases=["S-900.3"])
 
         replay_steps(fixture, report)
@@ -1409,6 +1409,38 @@ raise SystemExit(1)
                           ("fixture passes", "PASS", ["S-900.1"]),
                           ("fixture fails", "FAIL", ["S-900.2"])])
         self.assertEqual(report.steps[-1].message, "fixture left a host running")
+        row = report.result().steps[-1]
+        self.assertEqual(row["executionSurface"], "e2e/journey/runner.py")
+        self.assertEqual(row["runnerSelector"], fixture.runner_selector)
+        self.assertEqual(row["status"], "FAIL")
+
+    def test_journey_step_row_keeps_exact_owner_callsite_and_execution_identity(self):
+        selection = JourneySelection(
+            requested=("S-047.1",), claims=frozenset({"S-047.1"}),
+            owning_steps={"source-bound owner": ("S-047.1",)},
+            prerequisite_steps=frozenset(), prerequisite_flows=frozenset(), capabilities=frozenset(),
+            runner_selector="service-local:explore", requested_runners="",
+            completion_owners={"source-bound owner": ("S-047.1",)},
+        )
+        journey = Journey("local", "source-bound-owner", selection=selection,
+                          execution_surface="e2e/journey/service_runner.py")
+
+        def record(name, *, cases, check):
+            return journey.step(name, "journey.test", check, cases=cases)
+
+        def run_owner():
+            return record("source-bound owner", cases=["S-047.1"], check=lambda: None)
+
+        result = run_owner()
+
+        row = journey.result().steps[0]
+        expected_line = next(index for index, text in enumerate(Path(__file__).read_text().splitlines(), 1)
+                             if 'record("source-bound owner", cases=' in text)
+        self.assertEqual(row["source"], "e2e/journey/test_service_journey.py")
+        self.assertEqual(row["sourceLine"], expected_line)
+        self.assertEqual(row["runnerSelector"], "service-local:explore")
+        self.assertEqual(row["executionSurface"], "e2e/journey/service_runner.py")
+        self.assertEqual(result.status, "PASS")
 
     def test_journey_registry_is_shared_with_npm_resolution(self):
         compose = (Path(__file__).parent / "docker-compose.yml").read_text()

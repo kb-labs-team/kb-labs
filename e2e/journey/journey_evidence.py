@@ -115,6 +115,7 @@ def bind_release_candidate_to_report(report: Mapping[str, Any],
 
 def release_candidate_matrix_problems(
     reports: Iterable[Mapping[str, Any]], *, required_claims: Iterable[str],
+    required_owner_sources: Mapping[str, Mapping[str, Mapping[str, list[str]]]] | None = None,
     expected_source_commit: str, expected_release_index_sha256: str,
     expected_source_tree: str, expected_release_digest: str, expected_inventory_sha256: str,
     required_os: Iterable[str] = ("linux", "darwin"),
@@ -134,11 +135,14 @@ def release_candidate_matrix_problems(
     claims = tuple(sorted(set(required_claims)))
     if not claims:
         problems.add("release candidate matrix has no required claims")
+    if not isinstance(required_owner_sources, Mapping) or not required_owner_sources:
+        problems.add("release candidate matrix has no independently resolved owner source plan")
     oses = tuple(sorted(set(value.casefold() for value in required_os)))
     if not oses or any(value not in {"linux", "darwin"} for value in oses):
         problems.add("release candidate matrix requires supported OS identities")
 
     observed_os: set[str] = set()
+    verified_owner_rows: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
     statuses: dict[tuple[str, str], set[str]] = {}
     for report_index, report in enumerate(reports, start=1):
         case_run = report.get("case_run") if isinstance(report, Mapping) else None
@@ -262,6 +266,8 @@ def release_candidate_matrix_problems(
         if os_name is None:
             continue
 
+        verified_owner_rows.setdefault((os_name, runner_selector), []).extend(steps)
+
         rows = case_run.get("claims")
         if not isinstance(rows, list):
             problems.add(f"{report_label} has no structured claim rows")
@@ -284,7 +290,51 @@ def release_candidate_matrix_problems(
         for claim in claims:
             if statuses.get((os_name, claim)) != {"PASS"}:
                 problems.add(f"required claim {claim} did not pass on OS {os_name}")
+        for selector, owner_map in (required_owner_sources or {}).items():
+            owner_report = {"case_run": {"runnerSelector": selector},
+                            "steps": verified_owner_rows.get((os_name, selector), [])}
+            problems.update(
+                f"required owner runner {selector} on {os_name}: {problem}"
+                for problem in selected_owner_evidence_problems(owner_report, {selector: owner_map}))
     return sorted(problems)
+
+
+def selected_owner_evidence_problems(
+    report: Mapping[str, Any],
+    required_owner_sources: Mapping[str, Mapping[str, Mapping[str, list[str]]]],
+) -> list[str]:
+    """Require exact PASS rows for every source callsite in the checkout-resolved owner plan."""
+    case_run = report.get("case_run")
+    selector = case_run.get("runnerSelector") if isinstance(case_run, Mapping) else None
+    owner_plan = required_owner_sources.get(selector, {}) if isinstance(selector, str) else {}
+    steps = report.get("steps")
+    if not isinstance(steps, list):
+        return ["has no Journey steps for owner verification"]
+    problems = []
+    for owner, claims in owner_plan.items():
+        for claim, sources in claims.items():
+            if not isinstance(sources, list) or len(sources) != 1:
+                problems.append(f"claim {claim} owner {owner} has no unique resolved declaration source")
+                continue
+            source, separator, line_text = sources[0].rpartition(":")
+            if not separator or not line_text.isdigit():
+                problems.append(f"claim {claim} owner {owner} has an invalid resolved declaration source")
+                continue
+            line = int(line_text)
+            matches = [step for step in steps if isinstance(step, Mapping)
+                       and step.get("name") == owner
+                       and claim in step.get("cases", [])
+                       and step.get("source") == source
+                       and step.get("sourceLine") == line
+                       and step.get("runnerSelector") == selector
+                       and step.get("executionSurface")
+                       in {"e2e/journey/runner.py", "e2e/journey/service_runner.py"}
+                       and step.get("status") in {"PASS", "FAIL", "BLOCKED"}]
+            if not matches:
+                problems.append(f"claim {claim} has no executed row for owner {owner} at {sources[0]}")
+            elif any(step.get("status") != "PASS" for step in matches):
+                problems.append(f"claim {claim} owner {owner} did not PASS at {sources[0]}")
+    return problems
 
 
 def clean_install_evidence_profile() -> dict[str, str]:

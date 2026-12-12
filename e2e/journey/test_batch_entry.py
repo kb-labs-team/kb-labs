@@ -43,10 +43,12 @@ class JourneyBatchEntryTests(unittest.TestCase):
 set -eu
 journey_compose() {
   local scope=unset arg
+  local sources=unset
   for arg in "$@"; do
     case "$arg" in KB_JOURNEY_SELECTED_COMPLETION_OWNERS=*) scope="${arg#*=}";; esac
+    case "$arg" in KB_JOURNEY_SELECTED_OWNING_SOURCES=*) sources="${arg#*=}";; esac
   done
-  printf '%s %s\n' "$KB_JOURNEY_RUNNER_SELECTOR" "$scope" >&2
+  printf '%s %s %s\n' "$KB_JOURNEY_RUNNER_SELECTOR" "$scope" "$sources" >&2
   printf 'runner-id\n'
 }
 start_container_monitor() { :; }
@@ -54,7 +56,7 @@ start_project_container_monitors() { :; }
 docker() { printf '0\n'; }
 RUN_INDEX=0
 status=0
-selection_json='{"selectedOwningStepsByRunner":{"service-local:explore":{"workflow owner":["S-002.1"]}}}'
+selection_json='{"selectedOwningStepsByRunner":{"service-local:explore":{"workflow owner":["S-002.1"]}},"selectedOwningSourcesByRunner":{"service-local:explore":{"workflow owner":{"S-002.1":["e2e/journey/workflow_steps.py:42"]}}}}'
 run_journey agent:commit agent commit default
 run_journey service-local:explore agent explore default
 selection_json=''
@@ -62,9 +64,9 @@ run_journey service-local:explore agent explore default
 exit "$status"
 '''], check=True, capture_output=True, text=True)
         self.assertEqual(result.stderr.splitlines(), [
-            "agent:commit {}",
-            'service-local:explore {"workflow owner":["S-002.1"]}',
-            "service-local:explore unset",
+            "agent:commit {} unset",
+            'service-local:explore {"workflow owner":["S-002.1"]} {"workflow owner":{"S-002.1":["e2e/journey/workflow_steps.py:42"]}}',
+            "service-local:explore unset unset",
         ])
 
     def setUp(self):

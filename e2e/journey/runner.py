@@ -115,6 +115,7 @@ PLATFORM_SIZE_MIB: float | None = None
 FIRST_FAILURE = ""
 CASE_JOURNEY: Journey | None = None
 SELECTED_CLAIM_COMPLETION_CHECKED = False
+SERVICE_RUN_ID: str | None = None
 ACTIVE_OUTER_GRAPH: FlowGraph | None = None
 ACTIVE_MAIN_ENV: dict[str, str] | None = None
 ACTIVE_LAUNCHER: str | None = None
@@ -480,6 +481,20 @@ def outer_selection_groups() -> dict[str, dict]:
         spec["cases"] = tuple(sorted(set(spec.get("cases", ())) | set(resolved["cases"])))
         spec["steps"] = tuple(sorted(set(spec.get("steps", ())) | set(resolved["steps"])))
         groups[group] = spec
+    studio_claim_groups = fixture_group_declarations(
+        (record_studio_browser_case_claim, record_studio_analytics_case_claim),
+        CASE_JOURNEY.runner_selector if CASE_JOURNEY is not None else "",
+        resource_root(),
+    )
+    studio_spec = dict(groups.get("studio", {}))
+    studio_spec["cases"] = tuple(sorted(
+        set(studio_spec.get("cases", ()))
+        | {case for declaration in studio_claim_groups.values() for case in declaration["cases"]}))
+    studio_spec["steps"] = tuple(sorted(
+        set(studio_spec.get("steps", ()))
+        | {step for declaration in studio_claim_groups.values() for step in declaration["steps"]}
+        | {"Studio late browser verdict"}))
+    groups["studio"] = studio_spec
     workflow_spec = dict(groups.get("workflow", {}))
     workflow_spec["steps"] = tuple(sorted(
         set(workflow_spec.get("steps", ())) | {"install plugin cron fixture"}))
@@ -900,10 +915,11 @@ def selected_studio_claims(journey: Journey, candidates: list[str], *, selection
 def studio_browser_owner_cases(mode: str) -> list[str]:
     """Studio browser owners split by the product mode of their cases."""
     if mode == "local":
-        return ["S-270.4"]
+        return ["S-270.4", "S-022.1", "S-022.2", "S-022.3", "S-022.4", "S-124.7"]
     if mode == "secured":
         return ["S-106.1", "S-106.2", "S-106.3", "S-106.4", "S-106.5", "S-106.6",
-                "S-107.1", "S-107.2", "S-107.3"]
+                "S-107.1", "S-107.2", "S-107.3", "S-022.1", "S-022.2", "S-022.3", "S-022.4",
+                "S-124.7"]
     raise ValueError(f"unsupported Studio browser mode: {mode!r}")
 
 
@@ -958,6 +974,26 @@ def record_studio_browser_case_claim(journey: Journey, case_id: str, verdict: di
     elif case_id == "S-122.1":
         journey.step("Studio workflow run list shows project scope and completion time", "studio", check,
                      cases=["S-122.1"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore", "service-secured:explore"))
+    elif case_id == "S-022.1":
+        journey.step("Studio greet form marks the name input required", "studio", check,
+                     cases=["S-022.1"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore", "service-secured:explore"))
+    elif case_id == "S-022.2":
+        journey.step("Studio starts greet with the submitted name", "studio", check,
+                     cases=["S-022.2"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore", "service-secured:explore"))
+    elif case_id == "S-022.3":
+        journey.step("Studio workflow detail shows the successful greet output", "studio", check,
+                     cases=["S-022.3"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore", "service-secured:explore"))
+    elif case_id == "S-022.4":
+        journey.step("Studio keeps the greet form open when the name is empty", "studio", check,
+                     cases=["S-022.4"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore", "service-secured:explore"))
+    elif case_id == "S-124.7":
+        journey.step("Studio connects an existing project without initializing it", "studio", check,
+                     cases=["S-124.7"], selection_requires=("step:Studio late browser verdict",),
                      runners=("service-local:explore", "service-secured:explore"))
     else:
         raise ValueError(f"unregistered Studio browser case {case_id!r}")
@@ -1088,21 +1124,43 @@ def check_selected_claim_completion(journey_results: list[dict]) -> list[str]:
     return missing
 
 
-def check_selected_step_completion(journey_results: list[dict], selected_steps: dict[str, list[str]]) -> list[str]:
-    """Fail if a resolver-selected owning or prerequisite step produced no journey row."""
-    recorded = {
-        step.get("name")
-        for result in journey_results
-        for step in result.get("steps", [])
-        if isinstance(step.get("name"), str)
-    }
-    missing = sorted(set(selected_steps) - recorded)
-    for name in missing:
-        claims = ", ".join(sorted(selected_steps[name])) or "selected claim"
-        message = f"selected step never ran: {name} (claim {claims})"
+def check_selected_step_completion(journey_results: list[dict], selected_steps: dict[str, list[str]],
+                                   selected_sources: dict[str, dict[str, list[str]]],
+                                   runner_selector: str) -> list[str]:
+    """Require a successful owner row with exact claim, selector, and declaration callsite."""
+    missing: list[str] = []
+    for name, claims in sorted(selected_steps.items()):
+        for claim in sorted(claims):
+            identities = selected_sources.get(name, {}).get(claim, [])
+            matching = []
+            if len(identities) == 1:
+                source, _, line_text = identities[0].rpartition(":")
+                if line_text.isdigit():
+                    line = int(line_text)
+                    for result in journey_results:
+                        for step in result.get("steps", []):
+                            if (step.get("name") == name and claim in step.get("cases", [])
+                                    and step.get("runnerSelector") == runner_selector
+                                    and step.get("source") == source
+                                    and step.get("sourceLine") == line
+                                    and step.get("executionSurface")
+                                    in {"e2e/journey/runner.py", "e2e/journey/service_runner.py"}
+                                    and step.get("status") in {"PASS", "FAIL", "BLOCKED"}):
+                                matching.append(step)
+            failing = [step for step in matching if step.get("status") in {"FAIL", "BLOCKED"}]
+            passing = [step for step in matching if step.get("status") == "PASS"]
+            if failing:
+                status = failing[0].get("status")
+                detail = failing[0].get("message") or "no failure detail"
+                fail(f"selected owner {name} claim {claim} ended {status}: {detail}")
+            elif not passing:
+                missing.append(f"{name} ({claim})")
+    for missing_owner in missing:
+        _, _, claim = missing_owner.partition(" (")
+        message = f"selected step never ran in its registered owner context: {missing_owner}"
         if CASE_JOURNEY is not None:
             CASE_JOURNEY.step(message, "journey.selection", lambda message=message: message,
-                              cases=selected_steps[name], role="lifecycle")
+                              cases=[claim.rstrip(")")], role="lifecycle")
         fail(message)
     return missing
 
@@ -1262,9 +1320,9 @@ def verify_selected_project_mcp(graph: FlowGraph, env: dict[str, str]):
 
 def pty_install(command: list[str], env: dict[str, str], choice: str = "", access_mode: str = "local"):
     global MAX_PNPM_RSS_MIB
-    expectations = [(r"Project directory", str(PROJECT)), (r"Platform channel", "stable")]
-    if choice:
-        expectations.append((r"(?:scenario|journey|setup)", choice))
+    expectations = [(r"Project directory", str(PROJECT)),
+                    (r"(?:scenario|journey|setup)", choice),
+                    (r"Platform channel", "stable")]
     if access_mode == "secured":
         expectations.extend([
             (r"Studio access", "secured"),
@@ -1311,13 +1369,21 @@ def finalize_run(passed: bool) -> int:
         journey_results = [journey.result().__dict__ for journey in Journey.run_instances()]
         mode = CASE_JOURNEY.mode
         service_report = report.with_name(f"service-{mode}.json")
-        if service_report.is_file():
+        if SERVICE_RUN_ID and service_report.is_file():
             try:
-                journey_results.append(json.loads(service_report.read_text(encoding="utf-8")))
+                service_result = json.loads(service_report.read_text(encoding="utf-8"))
+                if (service_result.get("run_id") != SERVICE_RUN_ID
+                        or service_result.get("case_run", {}).get("runnerSelector")
+                        != CASE_JOURNEY.runner_selector):
+                    fail("service runner result belongs to a different invocation")
+                else:
+                    journey_results.append(service_result)
             except (OSError, UnicodeError, json.JSONDecodeError) as error:
                 fail(f"service runner result could not be read for selected claim completion: {error}")
         selected_owning_steps = CASE_JOURNEY.selected_completion_owners if CASE_JOURNEY is not None else {}
-        missing_selected_steps = check_selected_step_completion(journey_results, selected_owning_steps)
+        missing_selected_steps = check_selected_step_completion(
+            journey_results, selected_owning_steps,
+            CASE_JOURNEY.selection_boundary.owning_sources or {}, CASE_JOURNEY.runner_selector)
         missing_selected = check_selected_claim_completion(journey_results)
         passed = passed and not missing_selected and not missing_selected_steps and not FIRST_FAILURE
     root_size = PLATFORM_SIZE_MIB
@@ -1771,10 +1837,7 @@ def run_uninstall_group(graph: FlowGraph, env: dict[str, str], launcher: str) ->
         mode=mode, args=uninstall_args, receipt_path=PLATFORM_CURRENT / ".kb/v2/receipt.json",
         run_pty=lambda args, on_output: run_pty_command(args, env=env, timeout=120, on_output=on_output),
     )
-    declined_step = declined_journey.steps[0]
-    CASE_JOURNEY.step(declined_step.name, declined_step.capability,
-                      lambda: None if declined_step.status == "PASS" else declined_step.message,
-                      cases=declined_step.cases)
+    replay_steps(declined_journey, CASE_JOURNEY)
     capture_case_failure()
     if FIRST_FAILURE:
         dump_failure_state()
@@ -1835,6 +1898,8 @@ def _run_final_uninstall(graph: FlowGraph, env: dict[str, str], launcher: str) -
     return status == "PASS" and not FIRST_FAILURE
 
 def _main(*, update_variant_runner=None):
+    global SERVICE_RUN_ID
+    SERVICE_RUN_ID = None
     global FIRST_FAILURE, CASE_JOURNEY, SELECTED_CLAIM_COMPLETION_CHECKED
     global ACTIVE_OUTER_GRAPH, ACTIVE_MAIN_ENV, ACTIVE_LAUNCHER
     global CLEAN_INSTALL_EVIDENCE_CAPTURE, CLEAN_INSTALL_CANDIDATE_DIGEST
@@ -1877,7 +1942,9 @@ def _main(*, update_variant_runner=None):
         doctor_secret = f"journey-doctor-secret-{uuid.uuid4().hex}"
         store_report_secret(env, "KB_JOURNEY_DOCTOR_SECRET", doctor_secret,
                             "doctor redaction journey sentinel")
-    CASE_JOURNEY = Journey(mode, f"installer-{mode}-{FRONT_DOOR}-{SCENARIO}-{VARIANT}")
+    os.environ["KB_JOURNEY_EXECUTION_SURFACE"] = "e2e/journey/runner.py"
+    CASE_JOURNEY = Journey(mode, f"installer-{mode}-{FRONT_DOOR}-{SCENARIO}-{VARIANT}",
+                           execution_surface="e2e/journey/runner.py")
     CLEAN_INSTALL_EVIDENCE_RUN_ID = f"{CASE_JOURNEY.run_id}-{uuid.uuid4().hex}"
     summary_root = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).parent
     CLEAN_INSTALL_ATTEMPT_ROOT = summary_root / "qa-attempts" / CLEAN_INSTALL_EVIDENCE_RUN_ID
@@ -3143,6 +3210,7 @@ def _main(*, update_variant_runner=None):
             outer_graph.probe_state("session", "auth", "local auth mode", lambda: None)
         prepare_workflow_fixtures(PROJECT)
         service_report = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).with_name(f"service-{mode}.json")
+        SERVICE_RUN_ID = f"{CASE_JOURNEY.run_id}-service-{uuid.uuid4().hex}"
         studio_fixture_file = service_report.with_name("studio-analytics-fixtures.json")
         project_fixture_file = service_report.with_name(f"project-fixtures-{mode}.json")
         studio_fixture_file.unlink(missing_ok=True)
@@ -3151,17 +3219,24 @@ def _main(*, update_variant_runner=None):
         service_env["KB_JOURNEY_PROJECT_FIXTURES_FILE"] = str(project_fixture_file)
         export_graph_state_to_child_environment(outer_graph, service_env)
         service_env["KB_JOURNEY_NEEDED_STATES"] = ",".join(sorted(outer_graph.needed_states))
-        result, elapsed = run(["python3", str(journey_module("service_runner.py")), "--mode", mode, "--output", str(service_report)],
+        service_report.unlink(missing_ok=True)
+        result, elapsed = run(["python3", str(journey_module("service_runner.py")), "--mode", mode,
+                               "--output", str(service_report), "--run-id", SERVICE_RUN_ID],
                              env=service_env, timeout=900)
         TIMES[f"{mode} service journeys"] = elapsed
         if service_report.exists():
             try:
                 service_payload = json.loads(service_report.read_text())
-                service_states = service_payload.get("states", {})
-                if isinstance(service_states, dict):
-                    outer_graph.states.update(service_states)
+                service_identity = service_payload.get("case_run", {})
+                if (service_payload.get("run_id") != SERVICE_RUN_ID
+                        or service_identity.get("runnerSelector") != CASE_JOURNEY.runner_selector):
+                    fail(f"{mode} service runner report identity did not match the current invocation")
                 else:
-                    fail("service runner result states field was not an object")
+                    service_states = service_payload.get("states", {})
+                    if isinstance(service_states, dict):
+                        outer_graph.states.update(service_states)
+                    else:
+                        fail("service runner result states field was not an object")
             except (OSError, json.JSONDecodeError) as error:
                 fail(f"service runner result could not provide state probes: {error}")
         if not service_report.exists():
@@ -3396,7 +3471,8 @@ def _main(*, update_variant_runner=None):
                             f"--config={STUDIO_PLAYWRIGHT_CONFIG}",
                             "--grep", grep,
                         ], phase_env, service_report, mode, studio_shell_passed,
-                            cases=cases, timeout=240, step_name=f"Studio {phase} browser phase")
+                            cases=cases, project_claims_to_report=False, timeout=240,
+                            step_name=f"Studio {phase} browser phase")
                         TIMES[f"Studio {phase} browser phase"] = elapsed
                         claims_passed = all(playwright_case_passed(phase_json, case_id) for case_id in cases)
                         if passed and not claims_passed:
@@ -3631,8 +3707,8 @@ def _main(*, update_variant_runner=None):
                         }
                         with invocation_context(step_id=studio_claims):
                             studio_passed, studio_elapsed, studio_message = run_studio_browser_step([
-                                "/opt/kb-studio-playwright/node_modules/.bin/playwright", "test",
-                                "--config=/opt/kb-studio-playwright/playwright.config.mjs",
+                                STUDIO_PLAYWRIGHT, "test",
+                                f"--config={STUDIO_PLAYWRIGHT_CONFIG}",
                                 "--grep", studio_browser_grep([*browser_claims, *oauth_claims]),
                                 "--grep-invert", r"@S-120\.1|@S-021\.5|@S-046\.(1|2|3)|@S-196\.5",
                             ], browser_env, service_report, mode, studio_shell_passed,

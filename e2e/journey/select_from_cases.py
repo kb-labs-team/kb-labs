@@ -34,6 +34,11 @@ from journey_values import journey_value
 
 RUNNER_CONTEXT_NAMES = {"FRONT", "FRONT_DOOR", "SCENARIO", "VARIANT", "mode",
                         "local_service_journey", "secured_service_journey", "BASE_ENV"}
+STUDIO_PYTHON_EVIDENCE_BRIDGES = {
+    **{claim: "e2e/studio/scenarios/default/cases/fresh-host.spec.ts"
+       for claim in ("S-022.1", "S-022.2", "S-022.3", "S-022.4")},
+    "S-124.7": "e2e/studio/scenarios/default/cases/studio-first-tier.spec.ts",
+}
 
 
 def _call_name(call: ast.Call) -> str:
@@ -89,7 +94,7 @@ def _case_declarations(source: str, root: Path) -> dict[int, dict]:
                 runners.append(item.value)
         function = call.func.attr if isinstance(call.func, ast.Attribute) else (
             call.func.id if isinstance(call.func, ast.Name) else "")
-        capability_index = 2 if function == "flow" else 1
+        capability_index = 2 if function in {"flow", "dispatch_step"} else 1
         capability = (call.args[capability_index].value
                       if len(call.args) > capability_index
                       and isinstance(call.args[capability_index], ast.Constant)
@@ -125,7 +130,8 @@ def _case_declarations(source: str, root: Path) -> dict[int, dict]:
             provides = [item.value for item in provides_node.elts]
         else:
             raise ValueError(f"provides= in {source}:{call.lineno} must contain a literal sequence")
-        declaration = {"name": name, "kind": "flow" if function == "flow" else "step",
+        declaration = {"name": name, "line": call.lineno,
+                       "kind": "flow" if function == "flow" else "step",
                        "capability": capability,
                        "requires": required, "provides": provides,
                        "role": role_name, "runners": runners,
@@ -258,7 +264,8 @@ def _imported_journey_sources(sources: set[str], root: Path) -> set[str]:
 
 
 def journey_source_group_declaration(source: str, root: Path,
-                                     selector: str = "") -> dict[str, tuple[str, ...]]:
+                                     selector: str = "", *,
+                                     case_prefix: str | None = None) -> dict[str, tuple[str, ...]]:
     """Resolve every step and claim registered by a journey module and its local imports."""
     sources = _imported_journey_sources({source}, root)
     # Keep this declaration scoped to the source's import closure. The broader
@@ -278,6 +285,9 @@ def journey_source_group_declaration(source: str, root: Path,
                 continue
             if not declared_runners and RUNNERS[selector].lane:
                 continue
+        declaration_cases = declaration.get("cases") or ()
+        if case_prefix and not any(str(case).startswith(case_prefix) for case in declaration_cases):
+            continue
         steps.add(str(name))
     for registered_source in sources:
         for declaration in _case_declarations(registered_source, root).values():
@@ -287,7 +297,39 @@ def journey_source_group_declaration(source: str, root: Path,
                     continue
                 if not declared_runners and RUNNERS[selector].lane:
                     continue
-            cases.update(str(case) for case in declaration.get("cases") or ())
+            declaration_cases = [str(case) for case in declaration.get("cases") or ()]
+            if case_prefix and not any(case.startswith(case_prefix) for case in declaration_cases):
+                continue
+            cases.update(declaration_cases)
+        tree = _source_tree(registered_source, root)
+        for owner in (node for node in ast.walk(tree)
+                      if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))):
+            recorders = [node for node in ast.walk(owner)
+                         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                         and node.name == "record"
+                         and any(isinstance(call, ast.Call)
+                                 and isinstance(call.func, ast.Attribute)
+                                 and call.func.attr == "step"
+                                 and call.args and isinstance(call.args[0], ast.Name)
+                                 and call.args[0].id == "name"
+                                 for call in ast.walk(node))]
+            if not recorders:
+                continue
+            for call in (node for node in ast.walk(owner)
+                         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                         and node.func.id == "record" and node.args
+                         and isinstance(node.args[0], ast.Constant)
+                         and isinstance(node.args[0].value, str)):
+                cases_node = next((keyword.value for keyword in call.keywords if keyword.arg == "cases"), None)
+                if not isinstance(cases_node, (ast.Tuple, ast.List)) or any(
+                        not isinstance(item, ast.Constant) or not isinstance(item.value, str)
+                        for item in cases_node.elts):
+                    continue
+                declaration_cases = [item.value for item in cases_node.elts]
+                if case_prefix and not any(case.startswith(case_prefix) for case in declaration_cases):
+                    continue
+                steps.add(call.args[0].value)
+                cases.update(declaration_cases)
     return {"cases": tuple(sorted(cases)), "steps": tuple(sorted(steps))}
 
 
@@ -1010,6 +1052,7 @@ def resolve_selection(selected_steps: list[str], sources_by_step: dict[str, set[
     selected_owners: dict[str, set[str]] = {}
     selected_claim_owners: dict[str, set[str]] = {}
     selected_owners_by_runner: dict[str, dict[str, set[str]]] = {}
+    selected_sources_by_runner: dict[str, dict[str, dict[str, set[str]]]] = {}
     for step_id in selected:
         for declaration in declarations_by_step.get(step_id, []):
             if declaration.get("kind", "step") == "step":
@@ -1020,6 +1063,11 @@ def resolve_selection(selected_steps: list[str], sources_by_step: dict[str, set[
                                             or owners_by_step.get(step_id, {}).keys())
                 for selector in runners.intersection(selectors):
                     selected_owners_by_runner.setdefault(selector, {}).setdefault(owner_name, set()).add(step_id)
+                    source = declaration.get("source")
+                    source_line = declaration.get("sourceLine")
+                    if isinstance(source, str) and source and isinstance(source_line, int):
+                        selected_sources_by_runner.setdefault(selector, {}).setdefault(
+                            owner_name, {}).setdefault(step_id, set()).add(f"{source}:{source_line}")
     for name in step_prerequisites:
         selected_owners.setdefault(name, set()).update(prerequisite_claims.get(name, set()))
     return {"runners": sorted(runners), "owners": {key: sorted(value) for key, value in sorted(owners.items())},
@@ -1031,6 +1079,12 @@ def resolve_selection(selected_steps: list[str], sources_by_step: dict[str, set[
             "selectedOwningStepsByRunner": {
                 selector: {key: sorted(value) for key, value in sorted(owner_map.items())}
                 for selector, owner_map in sorted(selected_owners_by_runner.items())},
+            "selectedOwningSourcesByRunner": {
+                selector: {
+                    owner: {claim: sorted(sources) for claim, sources in sorted(claim_map.items())}
+                    for owner, claim_map in sorted(owner_map.items())
+                }
+                for selector, owner_map in sorted(selected_sources_by_runner.items())},
             "selectedClaimOwners": {key: sorted(value) for key, value in sorted(selected_claim_owners.items())}}
 
 
@@ -1160,7 +1214,20 @@ def selection_from_coverage(results: list[dict], requested: str, *, mode: str | 
                         if not source.startswith(("e2e/journey/", "e2e/studio/", "e2e/")):
                             continue
                         sources_by_step.setdefault(step_id, set()).add(source)
-                        declaration = _step_declaration(source, int(claim.get("line", 0)), root)
+                        if Path(source).suffix == ".ts" and step_id in STUDIO_PYTHON_EVIDENCE_BRIDGES:
+                            if source != STUDIO_PYTHON_EVIDENCE_BRIDGES[step_id]:
+                                raise ValueError(
+                                    f"Playwright claim {step_id} is registered by unexpected source {source}")
+                            bridge_source = "e2e/journey/runner.py"
+                            bridge_declarations = _case_declarations(bridge_source, root)
+                            bridge = next((item for item in bridge_declarations.values()
+                                           if step_id in (item.get("cases") or ())), None)
+                            if bridge is None:
+                                raise ValueError(
+                                    f"Playwright claim {step_id} has no registered Python evidence bridge")
+                            source, declaration = bridge_source, bridge
+                        else:
+                            declaration = _step_declaration(source, int(claim.get("line", 0)), root)
                         coverage_mode = str(coverage.get("mode", ""))
                         selectors = declaration.get("runners") or runners_for_source(source, coverage_mode)
                         if declaration.get("runners"):
@@ -1173,7 +1240,9 @@ def selection_from_coverage(results: list[dict], requested: str, *, mode: str | 
                             owners_by_step.setdefault(step_id, {}).setdefault(selector, set()).add(step_id)
                         if declaration:
                             declarations = declarations_by_step.setdefault(step_id, [])
-                            scoped_declaration = {**declaration, "runnerSelectors": sorted(selectors)}
+                            scoped_declaration = {**declaration, "source": source,
+                                                  "sourceLine": declaration.get("line"),
+                                                  "runnerSelectors": sorted(selectors)}
                             if scoped_declaration not in declarations:
                                 declarations.append(scoped_declaration)
 

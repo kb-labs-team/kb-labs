@@ -2,9 +2,12 @@
 """Small named-step framework shared by installed service journeys."""
 from __future__ import annotations
 import json
+import inspect
+import ast
 import time
 import traceback
 import os
+from functools import lru_cache
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
@@ -25,6 +28,17 @@ class JourneyContractError(RuntimeError):
 
 class StructuredJourneyError(RuntimeError):
     """A journey failure retaining the code and message from its structured owner."""
+
+
+@lru_cache(maxsize=128)
+def _journey_calls_by_line(path: str, modified_ns: int, size: int) -> dict[int, tuple[ast.Call, ...]]:
+    """Parse each declaration source once per file version for row provenance capture."""
+    tree = ast.parse(Path(path).read_text(encoding="utf-8"), filename=path)
+    calls_by_line: dict[int, list[ast.Call]] = {}
+    for call in (node for node in ast.walk(tree) if isinstance(node, ast.Call)):
+        for line in range(call.lineno, call.end_lineno + 1):
+            calls_by_line.setdefault(line, []).append(call)
+    return {line: tuple(calls) for line, calls in calls_by_line.items()}
 
     def __init__(self, error: Mapping[str, Any]):
         code = error.get("code")
@@ -122,6 +136,10 @@ class StepResult:
     cases: list[str]
     details: dict[str, Any] | None = None
     step_id: str = ""
+    source: str = ""
+    source_line: int = 0
+    runner_selector: str = ""
+    execution_surface: str = ""
 
 
 @dataclass
@@ -148,7 +166,7 @@ class Journey:
         return tuple(cls._instances)
 
     def __init__(self, mode: str, run_id: str = "local", *, parent: "Journey | None" = None,
-                 selection: JourneySelection | None = None):
+                 selection: JourneySelection | None = None, execution_surface: str | None = None):
         if mode not in {"local", "secured"}:
             raise ValueError(f"unsupported access mode: {mode}")
         self.mode = mode
@@ -178,6 +196,9 @@ class Journey:
         self.flow_step_ids: dict[str, str] = {}
         self.selection = list(self.selection_boundary.requested)
         self.runner_selector = self.selection_boundary.runner_selector
+        self.execution_surface = (execution_surface
+                                  or (parent.execution_surface if parent is not None else None)
+                                  or journey_value("KB_JOURNEY_EXECUTION_SURFACE", ""))
         self.step_guard: Callable[[str, Callable[[], str | None]], str | None] | None = None
         self.memory = parent.memory if parent is not None else JourneyMemory({})
         self._instances.append(self)
@@ -185,6 +206,53 @@ class Journey:
     def filter_selected_claims(self, candidates: Iterable[str]) -> list[str]:
         """Project claim IDs through the resolved completion-owner selection."""
         return [claim for claim in candidates if claim in self.selected_runner_claims]
+
+    def _append_step(self, result: StepResult) -> StepResult:
+        """Attach the exact declared callsite and execution identity to this row."""
+        result.runner_selector = self.runner_selector
+        result.execution_surface = self.execution_surface or journey_value("KB_JOURNEY_EXECUTION_SURFACE", "") or ""
+        if not result.cases:
+            self.steps.append(result)
+            return result
+        root = Path(__file__).resolve().parents[2]
+        frame = inspect.currentframe()
+        try:
+            frame = frame.f_back if frame is not None else None
+            while frame is not None:
+                try:
+                    source_path = Path(frame.f_code.co_filename).resolve()
+                    source = source_path.relative_to(root).as_posix()
+                except (OSError, ValueError):
+                    source = ""
+                if source.startswith("e2e/") and source != "e2e/journey/service_steps.py":
+                    try:
+                        stat = source_path.stat()
+                        source_calls = _journey_calls_by_line(
+                            str(source_path), stat.st_mtime_ns, stat.st_size).get(frame.f_lineno, ())
+                    except (OSError, SyntaxError, UnicodeError):
+                        source_calls = ()
+                    matches = []
+                    for call in source_calls:
+                        if not call.args or not isinstance(call.args[0], ast.Constant) \
+                                or call.args[0].value != result.name:
+                            continue
+                        cases_node = next((kw.value for kw in call.keywords if kw.arg == "cases"), None)
+                        if not isinstance(cases_node, (ast.List, ast.Tuple)):
+                            continue
+                        declared_cases = {item.value for item in cases_node.elts
+                                          if isinstance(item, ast.Constant) and isinstance(item.value, str)}
+                        if set(result.cases).intersection(declared_cases):
+                            matches.append(call)
+                    if matches:
+                        declaration_call = min(matches, key=lambda call: call.end_lineno - call.lineno)
+                        result.source = source
+                        result.source_line = declaration_call.lineno
+                        break
+                frame = frame.f_back
+        finally:
+            del frame
+        self.steps.append(result)
+        return result
 
     def has_selected_claims(self) -> bool:
         """Return whether the resolved runner has product claims to execute."""
@@ -227,21 +295,21 @@ class Journey:
                        f"this execution used {self.runner_selector or 'no runner selector'}")
             result = StepResult(name, capability, self.mode, "FAIL", 0.0, message, case_ids,
                                 {**(dependency_details or {}), "selectionRole": "selected"}, step_id)
-            self.steps.append(result)
+            self._append_step(result)
             return result
         if not selected and eligible_runners and self.runner_selector not in eligible_runners:
             result = StepResult(name, capability, self.mode, "SKIPPED", 0.0,
                                 f"registered for runner(s) {', '.join(sorted(eligible_runners))}; "
                                 f"this execution used {self.runner_selector or 'no runner selector'}",
                                 case_ids, dependency_details, step_id)
-            self.steps.append(result)
+            self._append_step(result)
             return result
         prerequisite = name in self.prerequisite_steps
         lifecycle = role == "lifecycle"
         if self.selected_claims and not selected and not prerequisite and not lifecycle:
             result = StepResult(name, capability, self.mode, "SKIPPED", 0.0, "not selected", case_ids,
                                 dependency_details, step_id)
-            self.steps.append(result)
+            self._append_step(result)
             return result
         provided_items = tuple(provides)
         self.memory.register(name, required_items, provided_items)
@@ -252,7 +320,7 @@ class Journey:
             if selected:
                 details["selectionRole"] = "selected"
             result = StepResult(name, capability, self.mode, "FAIL", 0.0, str(error), case_ids, details or None, step_id)
-            self.steps.append(result)
+            self._append_step(result)
             return result
         required = {Dependency.parse(item) for item in required_items}
         required_states = {dependency.name for dependency in required if dependency.kind == "state"}
@@ -286,7 +354,7 @@ class Journey:
                     step_details["selectionRole"] = "lifecycle"
                 result = StepResult(name, capability, self.mode, "BLOCKED", 0.0, message, case_ids,
                                     step_details, step_id)
-                self.steps.append(result)
+                self._append_step(result)
                 return result
         started = time.monotonic()
         missing_state_key: str | None = None
@@ -338,13 +406,13 @@ class Journey:
         result = StepResult(name, capability, self.mode, status,
                             round(time.monotonic() - started, 3), message or "passed", case_ids,
                             step_details, step_id)
-        self.steps.append(result)
+        self._append_step(result)
         return result
 
     def skipped(self, name: str, capability: str, message: str = "not selected") -> StepResult:
         result = StepResult(name, capability, self.mode, "SKIPPED", 0.0,
                             message, [], step_id=f"flow:{name}")
-        self.steps.append(result)
+        self._append_step(result)
         return result
 
     def record_flow(self, name: str, status: str, message: str = "") -> None:
@@ -416,7 +484,7 @@ class Journey:
         step_id = "case:" + ",".join(sorted(set(case_ids))) if case_ids else f"flow:{name}"
         result = StepResult(name, capability, self.mode, "BLOCKED", 0.0,
                             reason, case_ids, details, step_id)
-        self.steps.append(result)
+        self._append_step(result)
         return result
 
     def missing_selected_claims(self, journey_results: list[dict[str, Any]]) -> list[str]:
@@ -456,6 +524,8 @@ class Journey:
             "schema": "kb.qa-case-run/v2",
             "runId": self.run_id,
             "mode": self.mode,
+            "runnerSelector": self.runner_selector,
+            "executionSurface": self.execution_surface or journey_value("KB_JOURNEY_EXECUTION_SURFACE", "") or "",
             "claims": [{"claimId": case_id, "kind": "journey", "status": result} for case_id, result in sorted(claims.items())],
         }
         if self.selection:
@@ -473,9 +543,7 @@ class Journey:
 def replay_steps(source: Journey, target: Journey) -> None:
     """Record every step collected by a fixture journey in the journey that owns the report."""
     for step in source.steps:
-        target.step(step.name, step.capability,
-                    lambda step=step: None if step.status == "PASS" else step.message,
-                    cases=step.cases)
+        target.steps.append(step)
 
 
 def record_runner_exception(journey: Journey, error: Exception,
@@ -871,6 +939,17 @@ def run_selected_smoke(graph: FlowGraph, step_name: str, capability: str,
 def _step_dict(step: StepResult) -> dict[str, Any]:
     result = asdict(step)
     result["stepId"] = result.pop("step_id")
+    result["sourceLine"] = result.pop("source_line")
+    result["runnerSelector"] = result.pop("runner_selector")
+    result["executionSurface"] = result.pop("execution_surface")
+    if not result["source"]:
+        result.pop("source")
+    if not result["sourceLine"]:
+        result.pop("sourceLine")
+    if not result["runnerSelector"]:
+        result.pop("runnerSelector")
+    if not result["executionSurface"]:
+        result.pop("executionSurface")
     if step.details is None:
         result.pop("details")
     return result

@@ -10,6 +10,7 @@ import ast
 import shutil
 import sys
 import tempfile
+import textwrap
 import unittest
 from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
@@ -182,6 +183,31 @@ class StudioBrowserClaimSelectionTests(unittest.TestCase):
         statuses = {claim["claimId"]: claim["status"]
                     for claim in journey.result().case_run["claims"]}
         self.assertEqual(statuses, {"S-122.1": "PASS"})
+
+    def test_release_studio_typescript_claims_require_their_playwright_case_results(self):
+        cases = ("S-022.1", "S-022.2", "S-022.3", "S-022.4", "S-124.7")
+        for case_id in cases:
+            with self.subTest(case_id=case_id):
+                step_name = {
+                    "S-022.1": "Studio greet form marks the name input required",
+                    "S-022.2": "Studio starts greet with the submitted name",
+                    "S-022.3": "Studio workflow detail shows the successful greet output",
+                    "S-022.4": "Studio keeps the greet form open when the name is empty",
+                    "S-124.7": "Studio connects an existing project without initializing it",
+                }[case_id]
+                selection = JourneySelection(
+                    requested=(case_id,), claims=frozenset({case_id}),
+                    owning_steps={step_name: (case_id,)}, prerequisite_steps=frozenset(),
+                    prerequisite_flows=frozenset(), capabilities=frozenset({"studio"}),
+                    runner_selector="service-local:explore", requested_runners="",
+                    completion_owners={step_name: (case_id,)},
+                )
+                for case_result, expected in ((True, "PASS"), (False, "FAIL")):
+                    journey = Journey("local", f"studio-bridge-{case_id}-{case_result}", selection=selection)
+                    runner.record_studio_browser_case_claim(
+                        journey, case_id, {"ran": True, "case_results": {case_id: case_result}})
+                    rows = [row for row in journey.result().steps if case_id in row["cases"]]
+                    self.assertEqual([row["status"] for row in rows], [expected])
 
 
 class JourneyComponentInstallArgsTests(unittest.TestCase):
@@ -677,11 +703,14 @@ class RunnerInstallFailureTests(unittest.TestCase):
         runner = importlib.import_module("runner")
         responder = runner.OrderedPromptResponder([
             (r"Project directory", "/tmp/project"),
+            (r"Scenario", "commit"),
             (r"Platform channel", "stable"),
         ])
         transcript = "Project directory (press Enter to install without a project): "
         self.assertEqual(responder(transcript), "/tmp/project\n")
-        transcript += "\nApplying installation…\nPlatform channel [stable] (default stable): "
+        transcript += "\nScenario [commit, custom, explore, plugin-author, release] (default explore): "
+        self.assertEqual(responder(transcript), "commit\n")
+        transcript += "\nPlatform channel [stable] (default stable): "
         self.assertEqual(responder(transcript), "stable\n")
         responder.finish(transcript)
 
@@ -689,11 +718,14 @@ class RunnerInstallFailureTests(unittest.TestCase):
         runner = importlib.import_module("runner")
         responder = runner.OrderedPromptResponder([
             (r"Project directory", "/tmp/project"),
+            (r"Scenario", ""),
             (r"Platform channel", "stable"),
         ])
         transcript = "Project directory: "
         self.assertEqual(responder(transcript), "/tmp/project\n")
-        progress = transcript + "\nApplying installation…\n"
+        progress = transcript + "\nScenario [commit, custom, explore]: "
+        self.assertEqual(responder(progress), "\n")
+        progress += "\nApplying installation…\n"
         with self.assertRaisesRegex(
                 RuntimeError,
                 r"installer exited before expected prompt 'Platform channel'.*Applying installation"):
@@ -703,13 +735,14 @@ class RunnerInstallFailureTests(unittest.TestCase):
         runner = importlib.import_module("runner")
         responder = runner.OrderedPromptResponder([
             (r"Project directory", "/tmp/project"),
+            (r"Scenario", ""),
             (r"Platform channel", "stable"),
         ])
         first = "Project directory: "
         self.assertEqual(responder(first), "/tmp/project\n")
         with self.assertRaisesRegex(
                 RuntimeError,
-                r"unexpected wizard prompt.*Choose access mode.*expected prompt 'Platform channel'"):
+                r"unexpected wizard prompt.*Choose access mode.*expected prompt 'Scenario'"):
             responder(first + "\rChoose access mode: ")
 
     def test_ordered_prompt_responder_rejects_prompt_after_all_answers(self):
@@ -1053,8 +1086,10 @@ thread.join()
             runner.CASE_JOURNEY = Journey("secured", "selected-step-completeness")
             missing = runner.check_selected_step_completion([], {
                 "verify bootstrap credential after rollback": ["S-100.1"],
-            })
-        self.assertEqual(missing, ["verify bootstrap credential after rollback"])
+            }, {"verify bootstrap credential after rollback": {
+                "S-100.1": ["e2e/journey/runner.py:1800"],
+            }}, "agent:commit")
+        self.assertEqual(missing, ["verify bootstrap credential after rollback (S-100.1)"])
         row = runner.CASE_JOURNEY.steps[-1]
         self.assertIn("selected step never ran", row.message)
         self.assertIn("S-100.1", row.message)
@@ -1062,9 +1097,39 @@ thread.join()
 
     def test_selected_step_completion_passes_when_row_exists(self):
         runner = importlib.import_module("runner")
-        self.assertEqual(runner.check_selected_step_completion([{
-            "steps": [{"name": "selected owner", "status": "PASS"}],
-        }], {"selected owner": ["S-100.1"]}), [])
+        row = {"name": "selected owner", "status": "PASS", "cases": ["S-100.1"],
+               "runnerSelector": "service-local:explore", "executionSurface": "e2e/journey/service_runner.py",
+               "source": "e2e/journey/plugin_author_steps.py", "sourceLine": 882}
+        self.assertEqual(runner.check_selected_step_completion([{"steps": [row]}],
+            {"selected owner": ["S-100.1"]},
+            {"selected owner": {"S-100.1": ["e2e/journey/plugin_author_steps.py:882"]}},
+            "service-local:explore"), [])
+
+    def test_selected_step_completion_rejects_foreign_contexts_and_preserves_failures(self):
+        runner = importlib.import_module("runner")
+        owner = {"selected owner": ["S-100.1"]}
+        source = {"selected owner": {"S-100.1": ["e2e/journey/plugin_author_steps.py:882"]}}
+        base = {"name": "selected owner", "status": "PASS", "cases": ["S-100.1"],
+                "runnerSelector": "service-local:explore", "executionSurface": "e2e/journey/service_runner.py",
+                "source": "e2e/journey/plugin_author_steps.py", "sourceLine": 882}
+        foreign = [
+            {**base, "runnerSelector": "agent:commit"},
+            {**base, "sourceLine": 883},
+            {**base, "cases": ["S-100.2"]},
+            {**base, "status": "SKIPPED"},
+        ]
+        with patch.object(runner, "fail") as failure:
+            for row in foreign:
+                self.assertEqual(runner.check_selected_step_completion(
+                    [{"steps": [row]}], owner, source, "service-local:explore"),
+                    ["selected owner (S-100.1)"])
+            self.assertEqual(failure.call_count, len(foreign))
+            failure.reset_mock()
+            for status in ("FAIL", "BLOCKED"):
+                self.assertEqual(runner.check_selected_step_completion(
+                    [{"steps": [{**base, "status": status, "message": "owner detail"}]}],
+                    owner, source, "service-local:explore"), [])
+                self.assertIn(status, failure.call_args.args[0])
 
     def test_selected_claim_completion_is_scoped_to_current_runner_owner_map(self):
         selection = JourneySelection(
@@ -1099,6 +1164,26 @@ thread.join()
         self.assertEqual(journey.selected_owning_steps, {"global owner": ("S-100.1",)})
         self.assertEqual(journey.selected_completion_owners, {})
         self.assertEqual(journey.missing_selected_claims([]), [])
+
+    def test_strict_selection_requires_one_exact_owner_source_callsite(self):
+        from journey_selection import JourneySelectionError
+        environment = {
+            "KB_JOURNEY_CASES": "S-100.1",
+            "KB_JOURNEY_SELECTED_STEPS": "S-100.1",
+            "KB_JOURNEY_SELECTED_OWNING_STEPS": '{"owner":["S-100.1"]}',
+            "KB_JOURNEY_SELECTED_COMPLETION_OWNERS": '{"owner":["S-100.1"]}',
+            "KB_JOURNEY_PREREQUISITE_STEPS": "[]",
+            "KB_JOURNEY_PREREQUISITE_FLOWS": "[]",
+            "KB_JOURNEY_SELECTED_CAPABILITIES": "",
+            "KB_JOURNEY_RUNNER_SELECTOR": "agent:commit",
+        }
+        with self.assertRaisesRegex(JourneySelectionError, "SELECTED_OWNING_SOURCES is missing"):
+            read_journey_selection(environment, strict=True)
+        environment["KB_JOURNEY_SELECTED_OWNING_SOURCES"] = (
+            '{"owner":{"S-100.1":["e2e/journey/runner.py:1800",'
+            '"e2e/journey/runner.py:1801"]}}')
+        with self.assertRaisesRegex(JourneySelectionError, "exactly one owner source callsite"):
+            read_journey_selection(environment, strict=True)
 
     def test_state_environment_exports_are_not_read_back_by_runner(self):
         sources = {path.name: path.read_text(encoding="utf-8")
@@ -1199,7 +1284,8 @@ thread.join()
                            extra_update_group: dict | None = None,
                            update_runner=None, service_profile: str = "nightly",
                            failed_project_probe: bool = False,
-                           failed_stop_probe: bool = False) -> tuple[int, str, dict, dict, dict]:
+                           failed_stop_probe: bool = False,
+                           selected_sources: dict | None = None) -> tuple[int, str, dict, dict, dict]:
         runner = importlib.import_module("runner")
         summary = root / "reports" / "journey-summary.md"
         summary.parent.mkdir(parents=True)
@@ -1454,6 +1540,11 @@ thread.join()
             "KB_JOURNEY_CASES": selection,
             "KB_JOURNEY_SELECTED_STEPS": selection,
             "KB_JOURNEY_SELECTED_OWNING_STEPS": json.dumps(selected_owners or {}),
+            **({
+                "KB_JOURNEY_SELECTED_COMPLETION_OWNERS": json.dumps(
+                    {owner: list(claims) for owner, claims in selected_sources.items()}),
+                "KB_JOURNEY_SELECTED_OWNING_SOURCES": json.dumps(selected_sources),
+            } if selected_sources else {}),
             "KB_JOURNEY_PREREQUISITE_STEPS": json.dumps(list(selected_owners or {})),
             "KB_JOURNEY_PREREQUISITE_FLOWS": "[]",
             "KB_JOURNEY_SELECTED_CAPABILITIES": (
@@ -1664,8 +1755,23 @@ thread.join()
 
         def update_with_owner(**_kwargs):
             journey = _kwargs["parent_journey"]
-            journey.step(owner_name, "platform.update", lambda: None, cases=[claim])
+            journey.step("helper-owned selected claim", "platform.update", lambda: None,
+                         cases=["S-100.1"])
             return journey
+
+        source_lines, source_start = __import__("inspect").getsourcelines(update_with_owner)
+        source_tree = ast.parse(textwrap.dedent("".join(source_lines)))
+        declaration = next(node for node in ast.walk(source_tree)
+                           if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                           and node.func.attr == "step" and len(node.args) >= 1
+                           and isinstance(node.args[0], ast.Constant)
+                           and node.args[0].value == owner_name
+                           and any(keyword.arg == "cases" and isinstance(keyword.value, ast.List)
+                                   and [item.value for item in keyword.value.elts
+                                        if isinstance(item, ast.Constant)] == [claim]
+                                   for keyword in node.keywords))
+        source_path = Path(__file__).resolve().relative_to(Path(__file__).resolve().parents[2])
+        selected_sources = {owner_name: {claim: [f"{source_path}:{source_start + declaration.lineno - 1}"]}}
 
         with tempfile.TemporaryDirectory(prefix="journey-main-selected-update-") as temporary:
             with patch("runner.project_b_fixture_from_state",
@@ -1673,7 +1779,8 @@ thread.join()
                 code, output, _service, outer, _observed = self._run_selected_main(
                     Path(temporary), "local", selection=claim, selector="agent:commit",
                     scenario="commit", selected_owners=selected_owners,
-                    extra_update_group=update_group, update_runner=update_with_owner)
+                    extra_update_group=update_group, update_runner=update_with_owner,
+                    selected_sources=selected_sources)
         self.assertEqual(code, 0, output)
         self.assertIn(owner_name, [step["name"] for step in outer["steps"]])
         self.assertNotIn(f"SKIPPED {owner_name}: not selected", output)
@@ -1684,7 +1791,7 @@ thread.join()
                 code, output, _service, outer, _observed = self._run_selected_main(
                     Path(temporary), "local", selection=claim, selector="agent:commit",
                     scenario="commit", selected_owners=selected_owners,
-                    extra_update_group=update_group,
+                    extra_update_group=update_group, selected_sources=selected_sources,
                     update_runner=lambda **_kwargs: Journey("local", "unregistrable-update-journey"))
         self.assertEqual(code, 1, output)
         self.assertIn("selected step never ran", output)

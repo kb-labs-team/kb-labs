@@ -94,6 +94,8 @@ def runner_environment(plan: dict, runner: dict, base: dict[str, str], report_ro
         "KB_JOURNEY_SELECTED_CAPABILITIES": ",".join(plan["capabilities"]),
         "KB_JOURNEY_SELECTED_COMPLETION_OWNERS": json.dumps(
             plan["selectedOwningStepsByRunner"].get(selector, {}), separators=(",", ":")),
+        "KB_JOURNEY_SELECTED_OWNING_SOURCES": json.dumps(
+            plan.get("selectedOwningSourcesByRunner", {}).get(selector, {}), separators=(",", ":")),
     })
     result.pop("KB_JOURNEY_SERVICE_PROFILE", None)
     if runner["service_profile"]:

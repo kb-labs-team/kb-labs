@@ -1466,7 +1466,8 @@ def merge_workflow_result(service_report: Path, workflow_result: dict) -> dict:
         service_result = json.loads(service_report.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"cannot merge workflow journey into {service_report}: {error}") from error
-    service_result.setdefault("steps", []).extend(workflow_result.get("steps", []))
+    service_steps = service_result.setdefault("steps", [])
+    service_steps.extend(workflow_result.get("steps", []))
     claims = {
         (claim["claimId"], claim.get("kind", "journey")): claim
         for claim in service_result.get("case_run", {}).get("claims", [])
@@ -1474,9 +1475,52 @@ def merge_workflow_result(service_report: Path, workflow_result: dict) -> dict:
     }
     for claim in workflow_result.get("case_run", {}).get("claims", []):
         if isinstance(claim, dict) and isinstance(claim.get("claimId"), str):
-            claims[(claim["claimId"], claim.get("kind", "journey"))] = claim
+            key = (claim["claimId"], claim.get("kind", "journey"))
+            previous = claims.get(key, {})
+            merged_claim = {**previous, **claim}
+            statuses = {str(previous.get("status", "")), str(claim.get("status", ""))}
+            if "FAIL" in statuses:
+                merged_claim["status"] = "FAIL"
+            elif "BLOCKED" in statuses or "SKIPPED" in statuses:
+                merged_claim["status"] = "BLOCKED"
+            claims[key] = merged_claim
+    original_failed_claims = {claim_id for (claim_id, _kind), claim in claims.items()
+                              if claim.get("status") == "FAIL"}
+    step_statuses: dict[str, set[str]] = {}
+    for step in service_steps:
+        if not isinstance(step, dict) or not isinstance(step.get("cases"), list):
+            continue
+        for case_id in step["cases"]:
+            if isinstance(case_id, str):
+                step_statuses.setdefault(case_id, set()).add(str(step.get("status", "")))
+    for (claim_id, _kind), claim in claims.items():
+        statuses = step_statuses.get(claim_id, set()) if _kind == "journey" else set()
+        prior_status = str(claim.get("status", ""))
+        if "FAIL" in statuses or prior_status == "FAIL":
+            claim["status"] = "FAIL"
+        elif "BLOCKED" in statuses or "SKIPPED" in statuses or prior_status in {"BLOCKED", "SKIPPED"}:
+            # qa-case-run/v2 permits PASS/FAIL only; keep BLOCKED on the raw
+            # step and report while projecting the claim to a fail-closed verdict.
+            claim["status"] = "FAIL"
+        elif "PASS" in statuses:
+            claim["status"] = "PASS"
     service_result.setdefault("case_run", {})["claims"] = [claims[key] for key in sorted(claims)]
-    if workflow_result.get("status") != "PASS":
+    claim_statuses = {claim.get("status") for claim in claims.values()}
+    raw_statuses = {str(step.get("status", "")) for step in service_steps if isinstance(step, dict)}
+    blocked_claim_cases = {
+        case_id for case_id, statuses in step_statuses.items()
+        if statuses.intersection({"BLOCKED", "SKIPPED"})
+        and any(claim_id == case_id and kind == "journey" for claim_id, kind in claims)
+    }
+    if (service_result.get("status") == "FAIL" or workflow_result.get("status") == "FAIL"
+            or "FAIL" in raw_statuses or original_failed_claims):
+        service_result["status"] = "FAIL"
+        service_result["first_failure"] = service_result.get("first_failure") or workflow_result.get("first_failure")
+    elif (service_result.get("status") == "BLOCKED" or workflow_result.get("status") == "BLOCKED"
+          or "BLOCKED" in raw_statuses or blocked_claim_cases):
+        service_result["status"] = "BLOCKED"
+        service_result["first_failure"] = service_result.get("first_failure") or workflow_result.get("first_failure")
+    elif "FAIL" in claim_statuses:
         service_result["status"] = "FAIL"
         service_result["first_failure"] = service_result.get("first_failure") or workflow_result.get("first_failure")
     return write_report_json(service_report, service_result)

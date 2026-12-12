@@ -13,6 +13,7 @@ from journey_evidence import release_candidate_matrix_problems
 from scoreboard import load_cases
 from candidate_provenance import INDEX_RELATIVE, verify_manifest
 from dispatch_registry import RUNNERS
+from select_from_cases import coverage_results, selection_from_coverage
 
 
 def required_release_claims(catalog: Path) -> list[str]:
@@ -149,10 +150,23 @@ def validate(*, report_dir: Path, catalog: Path, release_index: Path,
         return [f"release index is unavailable: {error}"]
     digest = hashlib.sha256(index_bytes).hexdigest()
     claims = required_release_claims(catalog)
+    try:
+        resolved = selection_from_coverage(coverage_results(Path.cwd()), ",".join(claims), mode="local")
+        required_owner_sources = resolved.get("selectedOwningSourcesByRunner")
+        if not isinstance(required_owner_sources, dict) or not required_owner_sources:
+            raise ValueError("resolver returned no local owner source map")
+        resolved_claims = {claim for owner_map in required_owner_sources.values()
+                           for claim_map in owner_map.values() for claim in claim_map}
+        unresolved = sorted(set(claims) - resolved_claims)
+        if unresolved:
+            raise ValueError("required claims have no source-bound local owner: " + ", ".join(unresolved))
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
+        return [f"verified checkout could not resolve the required local owner plan: {error}"]
     reports, problems = load_reports(report_dir)
     problems.extend(release_candidate_matrix_problems(
         reports,
         required_claims=claims,
+        required_owner_sources=required_owner_sources,
         expected_source_commit=source_commit,
         expected_release_index_sha256=digest,
         expected_source_tree=source_tree,

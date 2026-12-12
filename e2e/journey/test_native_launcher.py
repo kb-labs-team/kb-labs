@@ -20,6 +20,9 @@ def plan_for(selector="agent:commit"):
         "selectedOwningSteps": {"install": ["S-261.2"]},
         "capabilities": ["installer"],
         "selectedOwningStepsByRunner": {selector: {"install": ["S-261.2"]}},
+        "selectedOwningSourcesByRunner": {
+            selector: {"install": {"S-261.2": ["e2e/journey/runner.py:1800"]}},
+        },
         "runners": [selector],
     }
 
@@ -46,6 +49,8 @@ class NativeRunnerDispatchTests(unittest.TestCase):
             self.assertEqual(env["KB_JOURNEY_SELECTED_STEPS"], "candidate-installed")
             self.assertEqual(json.loads(env["KB_JOURNEY_SELECTED_COMPLETION_OWNERS"]),
                              {"install": ["S-261.2"]})
+            self.assertEqual(json.loads(env["KB_JOURNEY_SELECTED_OWNING_SOURCES"]),
+                             {"install": {"S-261.2": ["e2e/journey/runner.py:1800"]}})
             self.assertNotIn("KB_JOURNEY_SERVICE_PROFILE", env)
             self.assertTrue(Path(env["KB_JOURNEY_INVOCATIONS"]).is_dir())
 

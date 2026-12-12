@@ -24,6 +24,7 @@ class JourneySelection:
     runner_selector: str
     requested_runners: str
     completion_owners: dict[str, tuple[str, ...]] | None = None
+    owning_sources: dict[str, dict[str, tuple[str, ...]]] | None = None
 
     @property
     def active(self) -> bool:
@@ -35,6 +36,7 @@ SELECTION_KEYS = (
     "KB_JOURNEY_SELECTED_STEPS",
     "KB_JOURNEY_SELECTED_OWNING_STEPS",
     "KB_JOURNEY_SELECTED_COMPLETION_OWNERS",
+    "KB_JOURNEY_SELECTED_OWNING_SOURCES",
     "KB_JOURNEY_PREREQUISITE_STEPS",
     "KB_JOURNEY_PREREQUISITE_FLOWS",
     "KB_JOURNEY_SELECTED_CAPABILITIES",
@@ -121,6 +123,32 @@ def _owner_map(environment: Mapping[str, str], key: str) -> dict[str, tuple[str,
     return owners
 
 
+def _owner_source_map(environment: Mapping[str, str], key: str) -> dict[str, dict[str, tuple[str, ...]]] | None:
+    if key not in environment:
+        return None
+    try:
+        payload = json.loads(environment[key])
+    except json.JSONDecodeError as error:
+        raise JourneySelectionError(f"{key} must map step names to claims and source callsites: {error.msg}") from error
+    if not isinstance(payload, dict):
+        raise JourneySelectionError(f"{key} must map step names to claims and source callsites")
+    owners: dict[str, dict[str, tuple[str, ...]]] = {}
+    for name, claims in payload.items():
+        if not isinstance(name, str) or not name or not isinstance(claims, dict) or not claims:
+            raise JourneySelectionError(f"{key} must contain non-empty owner names and claim maps")
+        owner_claims = {}
+        for claim, sources in claims.items():
+            if (not isinstance(claim, str) or not claim or not isinstance(sources, list) or not sources
+                    or any(not isinstance(source, str)
+                           or not re.fullmatch(r"e2e/[^\n]+:[1-9][0-9]*", source) for source in sources)
+                    or len(sources) != len(set(sources))):
+                raise JourneySelectionError(
+                    f"{key}[{name!r}] must map claim IDs to unique e2e source callsites (path:line)")
+            owner_claims[claim] = tuple(sources)
+        owners[name] = owner_claims
+    return owners
+
+
 def read_journey_selection(environment: Mapping[str, str], *, strict: bool = False,
                            default_runner_selector: str = "agent:commit") -> JourneySelection:
     """Read and validate all selection metadata exactly once at runner entry."""
@@ -161,6 +189,24 @@ def read_journey_selection(environment: Mapping[str, str], *, strict: bool = Fal
             raise JourneySelectionError(
                 f"{completion_key}[{name!r}] must contain only selected claims for that step")
 
+    source_key = "KB_JOURNEY_SELECTED_OWNING_SOURCES"
+    owning_sources = _owner_source_map(environment, source_key)
+    if active and strict and completion_owners:
+        if owning_sources is None:
+            raise JourneySelectionError(f"{source_key} is missing while selected completion owners are active")
+        for owner, owner_claims in completion_owners.items():
+            for claim in owner_claims:
+                if len(owning_sources.get(owner, {}).get(claim, ())) != 1:
+                    raise JourneySelectionError(
+                        f"{source_key}[{owner!r}][{claim!r}] must identify exactly one owner source callsite")
+    if active and strict and owning_sources is not None:
+        if completion_owners is None or any(
+                owner not in completion_owners
+                or set(claim_sources) - set(completion_owners[owner])
+                for owner, claim_sources in owning_sources.items()):
+            raise JourneySelectionError(
+                f"{source_key} must identify sources only for the selected completion owners")
+
     selector_key = "KB_JOURNEY_RUNNER_SELECTOR"
     host_selector_key = "KB_JOURNEY_ONLY"
     if selector_key not in environment and active and strict:
@@ -178,4 +224,4 @@ def read_journey_selection(environment: Mapping[str, str], *, strict: bool = Fal
 
     return JourneySelection(requested, frozenset(claims), owners, frozenset(prerequisites),
                             frozenset(flows), frozenset(capabilities), selector, requested_runners,
-                            completion_owners)
+                            completion_owners, owning_sources)

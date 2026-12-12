@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path'
@@ -180,7 +180,7 @@ test('Marketplace distinguishes an unavailable catalog from an empty one @S-120.
 test('inspect, register, and safely unregister a project @S-046.4 @S-124.7', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the installed Studio journey hook')
   await signInIfSecured(page)
-  const projectPath = await mkdtemp(join(tmpdir(), 'studio-project-case-'))
+  const projectPath = await realpath(await mkdtemp(join(tmpdir(), 'studio-project-case-')))
   const projectName = projectPath.split('/').at(-1)!
 
   try {
@@ -192,18 +192,19 @@ test('inspect, register, and safely unregister a project @S-046.4 @S-124.7', asy
     await expect(page.getByText('Last used', { exact: true })).toBeVisible()
 
     await page.getByRole('button', { name: 'Add project', exact: true }).click()
-    await page.getByLabel('Folder path').fill(projectPath)
-    await page.getByRole('button', { name: 'Register', exact: true }).click()
+    await page.getByRole('button', { name: 'Connect existing', exact: true }).click()
+    await page.getByLabel('Project folder').fill(projectPath)
+    await page.getByRole('button', { name: 'Connect project', exact: true }).click()
     expect(await readdir(projectPath)).toEqual([])
     await expect(page.getByText(projectPath, { exact: true })).toBeVisible()
-    await expect(page.getByText(`Registered ${projectPath}`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`Connected ${projectName}`, { exact: true })).toBeVisible()
 
     const row = page.getByRole('row').filter({ hasText: projectName })
     await row.getByRole('button', { name: 'Remove', exact: true }).click()
     await page.getByRole('button', { name: 'Unregister', exact: true }).click()
     await expect(page.getByText(`Unregistered ${projectName}; files were not touched.`, { exact: true })).toBeVisible()
     await expect(row).toHaveCount(0)
-    expect(await readdir(join(projectPath, '.kb'))).toEqual([])
+    expect(await readdir(projectPath)).toEqual([])
   } finally {
     await rm(projectPath, { recursive: true, force: true })
   }

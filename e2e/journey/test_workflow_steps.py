@@ -818,6 +818,31 @@ class WorkflowJourneyTests(unittest.TestCase):
             {"claimId": "S-055.2", "kind": "journey", "status": "PASS"},
         ])
 
+    def test_workflow_report_merge_preserves_failure_and_blocked_owner_verdicts(self):
+        for service_status, workflow_status, expected_claim, expected_report in (
+                ("FAIL", "PASS", "FAIL", "FAIL"), ("PASS", "FAIL", "FAIL", "FAIL"),
+                ("BLOCKED", "PASS", "FAIL", "BLOCKED"), ("SKIPPED", "PASS", "FAIL", "BLOCKED")):
+            with self.subTest(service_status=service_status, workflow_status=workflow_status), \
+                    tempfile.TemporaryDirectory() as directory:
+                report = Path(directory) / "service-local.json"
+                report.write_text(json.dumps({
+                    "status": service_status if service_status in {"FAIL", "BLOCKED"} else "PASS",
+                    "steps": ([] if service_status == "FAIL" else [{
+                        "name": "service owner", "cases": ["S-055.2"], "status": service_status,
+                    }]),
+                    "case_run": {"claims": ([] if service_status in {"BLOCKED", "SKIPPED"} else [{
+                        "claimId": "S-055.2", "kind": "journey", "status": service_status,
+                    }])},
+                }))
+                merged = workflow_steps.merge_workflow_result(report, {
+                    "status": "PASS", "steps": [{"name": "workflow owner", "cases": ["S-055.2"],
+                                                     "status": workflow_status}],
+                    "case_run": {"claims": [{"claimId": "S-055.2", "kind": "journey",
+                                               "status": workflow_status}]},
+                })
+                self.assertEqual(merged["case_run"]["claims"][0]["status"], expected_claim)
+                self.assertEqual(merged["status"], expected_report)
+
     def test_workflow_cron_fixture_cleanup_preserves_the_watched_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             crons = Path(directory) / ".kb" / "crons"

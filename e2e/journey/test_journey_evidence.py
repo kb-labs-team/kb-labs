@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import invocations
 from journey_evidence import (apply_clean_install_case_evidence, capture_clean_install_artifacts,
-                              clean_install_evidence_profile)
+                              clean_install_evidence_profile, selected_owner_evidence_problems)
 from scoreboard import build_scoreboard
 from service_steps import Journey
 
@@ -242,6 +242,24 @@ class CleanInstallCaseEvidenceTests(unittest.TestCase):
 
 
 class ReleaseMatrixReportCollectionTests(unittest.TestCase):
+    def test_owner_evidence_requires_the_independently_resolved_callsite(self):
+        plan = {"service-local:explore": {
+            "registered owner": {"S-003.3": ["e2e/journey/runner.py:123"]},
+        }}
+        report = {"case_run": {"runnerSelector": "service-local:explore"}, "steps": [{
+            "name": "unrelated PASS projection", "status": "PASS", "cases": ["S-003.3"],
+            "source": "e2e/journey/runner.py", "sourceLine": 123,
+            "runnerSelector": "service-local:explore", "executionSurface": "e2e/journey/runner.py",
+        }]}
+        self.assertTrue(any("claim S-003.3 has no executed row for owner registered owner at" in problem
+                            for problem in selected_owner_evidence_problems(report, plan)))
+
+        report["steps"][0].update({"name": "registered owner"})
+        self.assertEqual(selected_owner_evidence_problems(report, plan), [])
+        report["steps"][0]["status"] = "BLOCKED"
+        self.assertTrue(any("claim S-003.3 owner registered owner did not PASS" in problem
+                            for problem in selected_owner_evidence_problems(report, plan)))
+
     def test_scoped_artifact_download_keeps_same_named_linux_and_macos_runner_reports(self):
         from validate_release_candidate_matrix import load_reports
 

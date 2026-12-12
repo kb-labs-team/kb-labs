@@ -552,11 +552,53 @@ class CaseJourneySelectionTests(unittest.TestCase):
         self.assertIn("Studio late browser verdict", plan["prerequisiteSteps"])
         self.assertIn("analytics", plan["capabilities"])
         self.assertEqual(plan["runners"], ["service-local:explore"])
+        self.assertEqual(plan["selectedOwningSourcesByRunner"]["service-local:explore"]
+                         ["Studio analytics overview shows local event totals after restart"]["S-347.1"],
+                         [f"{source}:{line}"])
 
         from service_runner import service_selection_groups
         analytics_cases = service_selection_groups(runner_selector="service-local:explore")["analytics"]["cases"]
         self.assertIn("S-347.1", analytics_cases)
         self.assertIn("S-347.2", analytics_cases)
+
+    def test_s003_plugin_author_dynamic_record_routes_exact_case_owner(self):
+        source = "e2e/journey/plugin_author_steps.py"
+        root = Path(__file__).resolve().parents[2]
+        declaration_line = next(line for line, declaration in _case_declarations(source, root).items()
+                                if declaration.get("name") == "add plugin to project"
+                                and "S-003.3" in (declaration.get("cases") or ()))
+        plan = selection_from_coverage([{"mode": "local", "cases": [{
+            "id": "S-003", "status": "active", "release": True,
+            "steps": [{"stepId": "S-003.3", "claims": [{
+                "kind": "journey", "source": source, "line": declaration_line,
+            }]}],
+        }]}], "S-003.3", mode="local")
+        self.assertEqual(plan["selectedOwningStepsByRunner"]["agent:commit"]["add plugin to project"],
+                         ["S-003.3"])
+        self.assertEqual(plan["selectedOwningSourcesByRunner"]["agent:commit"]["add plugin to project"]
+                         ["S-003.3"], [f"{source}:{declaration_line}"])
+        from service_runner import service_selection_groups
+        plugin_author = service_selection_groups(runner_selector="agent:commit")["plugin-author"]
+        self.assertIn("S-003.3", plugin_author["cases"])
+        self.assertIn("add plugin to project", plugin_author["steps"])
+
+    def test_studio_typescript_claims_resolve_to_python_playwright_evidence_bridges(self):
+        root = Path(__file__).resolve().parents[2]
+        for claim, source in (("S-022.1", "e2e/studio/scenarios/default/cases/fresh-host.spec.ts"),
+                              ("S-124.7", "e2e/studio/scenarios/default/cases/studio-first-tier.spec.ts")):
+            with self.subTest(claim=claim):
+                plan = selection_from_coverage([{"mode": "local", "cases": [{
+                    "id": claim.split(".")[0], "status": "active", "release": True,
+                    "steps": [{"stepId": claim, "claims": [{"kind": "journey", "source": source,
+                                                                "line": 1}]}],
+                }]}], claim, mode="local")
+                owners = plan["selectedOwningStepsByRunner"]["service-local:explore"]
+                source_map = plan["selectedOwningSourcesByRunner"]["service-local:explore"]
+                owner = next(name for name, claims in owners.items() if claim in claims)
+                source_identity = source_map[owner][claim][0]
+                self.assertEqual(source_identity.split(":", 1)[0], "e2e/journey/runner.py")
+                source_line = int(source_identity.rsplit(":", 1)[1])
+                self.assertIn(claim, _case_declarations("e2e/journey/runner.py", root)[source_line]["cases"])
 
     def test_studio_case_owner_uses_its_own_tagged_result_when_late_suite_has_other_failures(self):
         from runner import studio_browser_case_outcome
