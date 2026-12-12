@@ -157,7 +157,9 @@ def _record_local_anonymous_scope_step(journey: Journey, project: Path, kb_path:
     def local_commands_and_plugin_work() -> str | None:
         if session_path.exists():
             return f"local anonymous command fixture unexpectedly has a saved human session at {session_path}"
-        for arguments in (["workflow", "defs", "list", "--json"],
+        for arguments in (["project", "list", "--json"],
+                          ["project", "show", "--json"],
+                          ["workflow", "defs", "list", "--json"],
                           ["marketplace", "plugins", "list", "--json"]):
             command = [str(kb_path), *arguments]
             with invocation_context(step_id="S-041.10"):
