@@ -45,6 +45,26 @@ type ArtifactProvenance struct {
 	PackageSHA256  string `json:"packageSha256,omitempty"`
 }
 
+// MarketplaceSourcePin identifies a single configured source without
+// credentials. The URL is normalized by release tooling and is part of the
+// integrity boundary for Marketplace-owned defaults.
+type MarketplaceSourcePin struct {
+	Kind string `json:"kind"`
+	URL  string `json:"url"`
+}
+
+// MarketplacePackagePin is an exact Marketplace package expectation sealed in
+// the release index. These packages are installed separately from platform
+// artifacts but are compatible with the selected platform release.
+type MarketplacePackagePin struct {
+	ID        string               `json:"id"`
+	Package   string               `json:"package"`
+	Version   string               `json:"version"`
+	SHA256    string               `json:"sha256"`
+	Integrity string               `json:"integrity"`
+	Source    MarketplaceSourcePin `json:"source"`
+}
+
 const (
 	ProvenanceScopeDist    = "dist"
 	ProvenanceScopePackage = "package"
@@ -151,16 +171,17 @@ type ProviderBinding struct {
 // The runtime converts its artifacts/config/variables to actions; it must not
 // re-resolve versions or discover unplanned services.
 type ResolvedInstallPlan struct {
-	Schema            string            `json:"schema"`
-	BinarySource      string            `json:"binarySource,omitempty"`
-	Registry          string            `json:"registry,omitempty"`
-	MarketplaceNpmURL string            `json:"marketplaceNpmUrl,omitempty"`
-	Request           InstallRequest    `json:"request"`
-	Artifacts         []Artifact        `json:"artifacts"`
-	ReleaseCatalog    json.RawMessage   `json:"releaseCatalog"`
-	ServiceGraph      ServiceGraph      `json:"serviceGraph"`
-	PlatformChannel   string            `json:"platformChannel"`
-	ProviderBindings  []ProviderBinding `json:"providerBindings,omitempty"`
+	Schema              string                  `json:"schema"`
+	BinarySource        string                  `json:"binarySource,omitempty"`
+	Registry            string                  `json:"registry,omitempty"`
+	MarketplaceNpmURL   string                  `json:"marketplaceNpmUrl,omitempty"`
+	Request             InstallRequest          `json:"request"`
+	Artifacts           []Artifact              `json:"artifacts"`
+	MarketplaceDefaults []MarketplacePackagePin `json:"marketplaceDefaults,omitempty"`
+	ReleaseCatalog      json.RawMessage         `json:"releaseCatalog"`
+	ServiceGraph        ServiceGraph            `json:"serviceGraph"`
+	PlatformChannel     string                  `json:"platformChannel"`
+	ProviderBindings    []ProviderBinding       `json:"providerBindings,omitempty"`
 	// Host is how the launcher runs this platform: one supervised process. The
 	// resolver copies it from the platform bundle; a plan without it is invalid.
 	Host                *HostSpec     `json:"host,omitempty"`

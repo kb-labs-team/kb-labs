@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"syscall"
 	"time"
 
@@ -346,9 +347,14 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	if err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeInstallLayoutUnsupported, "the shared artifact cache path could not be resolved", "run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` before retrying the update", err)
 	}
-	deps := runtime.Dependencies{Artifacts: installer, CorrelationID: correlationID, Secrets: &store}
+	deps := runtime.Dependencies{Artifacts: installer, CorrelationID: correlationID, Secrets: &store, MarketplaceBootstrap: marketplace.MachineBootstrapper{}}
 	deps.SnapshotSourceRoot = activeRoot
 	deps.MarketplaceLockSourceRoot = activeRoot
+	preservedEntries, err := marketplace.SnapshotPreservedEntries(activeRoot)
+	if err != nil {
+		return updateCommandResult{}, contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "verified active lock and receipt", err)
+	}
+	deps.MarketplacePreservedEntries = preservedEntries
 	if runtimeOverrides != nil {
 		if runtimeOverrides.Artifacts != nil {
 			deps.Artifacts = runtimeOverrides.Artifacts
@@ -360,6 +366,9 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 			readOnly := *runtimeOverrides.Secrets
 			readOnly.ReadOnly = true
 			deps.Secrets = &readOnly
+		}
+		if runtimeOverrides.MarketplaceBootstrap != nil {
+			deps.MarketplaceBootstrap = runtimeOverrides.MarketplaceBootstrap
 		}
 		deps.Progress = runtimeOverrides.Progress
 	}
@@ -411,6 +420,13 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	}
 	running := runningTruth.Status
 	activate := func() error {
+		currentEntries, snapshotErr := marketplace.SnapshotPreservedEntries(activeRoot)
+		if snapshotErr != nil {
+			return contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "unchanged active lock and receipt", snapshotErr)
+		}
+		if !reflect.DeepEqual(preservedEntries, currentEntries) {
+			return contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "unchanged active lock and receipt", fmt.Errorf("active Marketplace entries changed while the update was staged"))
+		}
 		_, activateErr := layout.ActivateUpdate(stage, updated.Plan.ServiceGraph.PlatformVersion, updated.Plan.PlanHash, runningRoot,
 			versionroot.UpdateMetadata{SnapshotID: snapshot.ID, LogPath: logRelative})
 		return activateErr

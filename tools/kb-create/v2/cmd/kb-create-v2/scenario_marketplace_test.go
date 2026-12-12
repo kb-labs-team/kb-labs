@@ -39,6 +39,8 @@ func TestScenarioMarketplaceReceiptJoinsRequestedSpecAndResolvedManifestIdentity
 	root := t.TempDir()
 	installed := contracts.InstallReceipt{
 		Schema: contracts.ReceiptSchema, ID: "scenario-receipt",
+		MarketplaceInstalls: []contracts.MarketplaceInstallRecord{{
+			ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", PrimaryKind: "adapter", Source: "npm", SourceURL: "https://registry.npmjs.org",		}},
 		Plan: contracts.ResolvedInstallPlan{Request: contracts.InstallRequest{
 			PlatformRoot: root, ScenarioID: "commit", MarketplaceInstallSpecs: []string{"@kb-labs/commit"},
 		}},
@@ -54,7 +56,7 @@ func TestScenarioMarketplaceReceiptJoinsRequestedSpecAndResolvedManifestIdentity
 		t.Fatalf("Marketplace scenario install failed: %#v", failure)
 	}
 	readBack, err := receipt.Read(root)
-	if err != nil || len(readBack.MarketplaceInstalls) != 1 {
+	if err != nil || len(readBack.MarketplaceInstalls) != 2 {
 		t.Fatalf("Marketplace receipt = %#v, %v", readBack.MarketplaceInstalls, err)
 	}
 	result := readBack.MarketplaceInstalls[0]

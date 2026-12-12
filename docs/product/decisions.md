@@ -21,6 +21,13 @@ integrity provenance. OpenAI remains the default LLM and embeddings provider;
 its missing external credential is a warning during install/startup, and a
 request that needs it returns the typed missing-credentials error without
 sending a request. Default local providers require no external credentials.
+Release 1's clean-install proof includes a useful installed operation: the
+default filesystem provider persists the successful `e2e-hello` Workflow run
+without adapter configuration. Provider bindings, adapter options, and
+replacement are opt-in user choices; installation does not silently write
+them. The OpenAI-backed LLM and embeddings rows remain unavailable to requests
+until the user supplies the external credential, even though installation and
+host startup succeed.
 
 Marketplace plugins and adapters, including `@kb-labs/commit`, are separate
 release artifacts and are not platform package members. This is a logical and

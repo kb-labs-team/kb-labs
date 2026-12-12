@@ -14,6 +14,7 @@ package marketplace
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/kb-labs/create/v2/contracts"
+	receiptpkg "github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/versionroot"
 )
 
@@ -50,6 +52,105 @@ type Item struct {
 	MarketplaceSourceChannel        string `json:"marketplaceSourceChannel,omitempty"`
 	MarketplaceSourceKeyFingerprint string `json:"marketplaceSourceKeyFingerprint,omitempty"`
 	Enabled                         bool   `json:"enabled"`
+}
+
+// PreservedEntry is an immutable Marketplace lock row paired with its exact
+// archive digest from the active receipt. It is sent to the staged Marketplace
+// executor during update; it is never resolved by ID alone.
+type PreservedEntry struct {
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`
+	Package        string `json:"package"`
+	Entry          Item   `json:"entry"`
+	ArtifactSHA256 string `json:"artifactSha256"`
+}
+
+// SnapshotPreservedEntries reads and validates the active lock and receipt as
+// one snapshot. V1 updates fail closed when a Marketplace row cannot be tied
+// to an exact receipt archive digest.
+func SnapshotPreservedEntries(platformRoot string) ([]PreservedEntry, error) {
+	lock, err := readLock(platformRoot)
+	if os.IsNotExist(err) {
+		activeReceipt, receiptErr := receiptpkg.Read(platformRoot)
+		if receiptErr != nil {
+			return nil, fmt.Errorf("read active receipt for Marketplace snapshot: %w", receiptErr)
+		}
+		if len(activeReceipt.MarketplaceInstalls) != 0 {
+			return nil, fmt.Errorf("active Marketplace receipt entries have no corresponding Marketplace lock")
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read active Marketplace lock: %w", err)
+	}
+	receipt, err := receiptpkg.Read(platformRoot)
+	if err != nil {
+		return nil, fmt.Errorf("read active receipt for Marketplace snapshot: %w", err)
+	}
+	records := make(map[string]contracts.MarketplaceInstallRecord, len(receipt.MarketplaceInstalls))
+	for _, record := range receipt.MarketplaceInstalls {
+		if record.ID == "" {
+			return nil, fmt.Errorf("active Marketplace receipt contains an entry without an ID")
+		}
+		if _, duplicate := records[record.ID]; duplicate {
+			return nil, fmt.Errorf("active Marketplace receipt contains duplicate entry %q", record.ID)
+		}
+		records[record.ID] = record
+	}
+	var preserved []PreservedEntry
+	appendEntry := func(kind, id string, item Item) error {
+		if item.Source != "marketplace" {
+			return nil
+		}
+		record, ok := records[id]
+		if !ok || record.Package == "" || !validSHA256(record.SHA256) || record.Integrity == "" || record.Version == "" || record.Source == "" || record.SourceURL == "" {
+			return fmt.Errorf("active Marketplace %s %q lacks an exact V1 receipt pin", kind, id)
+		}
+		if item.Package != "" && item.Package != record.Package || item.Version != record.Version || item.Integrity != record.Integrity || item.MarketplaceSource != record.Source || item.MarketplaceSourceURL != record.SourceURL || item.SignatureStatus != record.SignatureStatus {
+			return fmt.Errorf("active Marketplace %s %q lock and receipt provenance disagree", kind, id)
+		}
+		if kind == "adapter" && record.PrimaryKind != "adapter" {
+			return fmt.Errorf("active Marketplace adapter %q receipt has an incompatible kind", id)
+		}
+		if item.Version == "" || item.Integrity == "" || item.SignatureStatus == "" || !validMarketplaceSourceURL(item.MarketplaceSourceURL) {
+			return fmt.Errorf("active Marketplace %s %q lock entry is incomplete", kind, id)
+		}
+		preserved = append(preserved, PreservedEntry{ID: id, Kind: kind, Package: record.Package, Entry: item, ArtifactSHA256: record.SHA256})
+		delete(records, id)
+		return nil
+	}
+	pluginIDs := make([]string, 0, len(lock.Plugins))
+	for id := range lock.Plugins {
+		pluginIDs = append(pluginIDs, id)
+	}
+	sort.Strings(pluginIDs)
+	for _, id := range pluginIDs {
+		if err := appendEntry("plugin", id, lock.Plugins[id]); err != nil {
+			return nil, err
+		}
+	}
+	adapterIDs := make([]string, 0, len(lock.Adapters))
+	for id := range lock.Adapters {
+		adapterIDs = append(adapterIDs, id)
+	}
+	sort.Strings(adapterIDs)
+	for _, id := range adapterIDs {
+		if err := appendEntry("adapter", id, lock.Adapters[id]); err != nil {
+			return nil, err
+		}
+	}
+	if len(records) != 0 {
+		return nil, fmt.Errorf("active Marketplace receipt contains entries absent from the Marketplace lock")
+	}
+	return preserved, nil
+}
+
+func validSHA256(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
 }
 
 // WriteLock regenerates .kb/marketplace.lock at platformRoot from the exact
@@ -166,6 +267,9 @@ func PreserveInstalledComponents(platformRoot string, request *contracts.Install
 	}
 	sort.Strings(adapterIDs)
 	for _, id := range adapterIDs {
+		if lock.Adapters[id].Source == "marketplace" {
+			continue
+		}
 		if _, exists := adapters[id]; exists {
 			continue
 		}
@@ -238,7 +342,10 @@ func validateLockItem(kind, id string, item Item) error {
 			if item.MarketplaceSourceChannel != "ordered" && item.MarketplaceSourceChannel != "catalog" {
 				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace source channel", kind, id)
 			}
-			if !validMarketplaceKeyFingerprint(item.MarketplaceSourceKeyFingerprint) {
+			if item.MarketplaceSource == "registry" && !validMarketplaceKeyFingerprint(item.MarketplaceSourceKeyFingerprint) {
+				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace signing-key fingerprint", kind, id)
+			}
+			if item.MarketplaceSourceKeyFingerprint != "" && !validMarketplaceKeyFingerprint(item.MarketplaceSourceKeyFingerprint) {
 				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace signing-key fingerprint", kind, id)
 			}
 		}
@@ -257,7 +364,7 @@ func validateLockItem(kind, id string, item Item) error {
 
 func validMarketplaceSourceURL(raw string) bool {
 	parsed, err := url.Parse(raw)
-	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Hostname() != "" && parsed.User == nil && parsed.Opaque == ""
+	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Hostname() != "" && parsed.User == nil && parsed.Opaque == "" && parsed.RawQuery == "" && parsed.Fragment == ""
 }
 
 func validMarketplaceKeyFingerprint(value string) bool {

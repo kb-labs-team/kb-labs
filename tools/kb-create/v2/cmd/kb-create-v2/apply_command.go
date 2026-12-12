@@ -312,7 +312,7 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 			"run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` before retrying the install", err)
 	}
 	prober := host.Prober{PlatformRoot: installRoot, Operation: "apply"}
-	runtimeDeps := runtime.Dependencies{Artifacts: artifactExecutor, CorrelationID: correlationID, Secrets: &store, Progress: input.Progress}
+	runtimeDeps := runtime.Dependencies{Artifacts: artifactExecutor, CorrelationID: correlationID, Secrets: &store, Progress: input.Progress, MarketplaceBootstrap: marketplace.MachineBootstrapper{}}
 	if deps.Runtime != nil {
 		if deps.Runtime.Artifacts != nil {
 			runtimeDeps.Artifacts = deps.Runtime.Artifacts
@@ -328,6 +328,9 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 		}
 		if deps.Runtime.Progress != nil {
 			runtimeDeps.Progress = deps.Runtime.Progress
+		}
+		if deps.Runtime.MarketplaceBootstrap != nil {
+			runtimeDeps.MarketplaceBootstrap = deps.Runtime.MarketplaceBootstrap
 		}
 	}
 	if runtimeDeps.Host == nil && planned.Host != nil {
@@ -511,7 +514,7 @@ func installMarketplaceScenarioPlugins(ctx context.Context, platformRoot string,
 		}
 		return contracts.MarketplaceInstallDiagnostic(strings.Join(specs, ", "), "Marketplace response", err)
 	}
-	applied.MarketplaceInstalls = installs
+	applied.MarketplaceInstalls = append(applied.MarketplaceInstalls, installs...)
 	if err := receipt.Write(platformRoot, *applied); err != nil {
 		return contracts.NewDiag(contracts.CodeReceiptUnavailable,
 			"Marketplace installed the scenario plugins, but their source and version could not be recorded in the receipt.",

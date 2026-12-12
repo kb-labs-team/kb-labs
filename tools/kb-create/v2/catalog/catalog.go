@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -18,15 +19,16 @@ import (
 const Schema = "kb.create.release-index/v2"
 
 type Catalog struct {
-	Schema        string                       `json:"schema"`
-	Digest        string                       `json:"digest"`
-	Channels      map[contracts.Channel]string `json:"channels"`
-	Compatibility *CompatibilityMatrix         `json:"compatibility,omitempty"`
-	Platforms     []PlatformBundle             `json:"platforms"`
-	SDKs          []Component                  `json:"sdks"`
-	Plugins       []Component                  `json:"plugins"`
-	Adapters      []Adapter                    `json:"adapters"`
-	Provenance    []ArtifactProvenance         `json:"provenance,omitempty"`
+	Schema              string                            `json:"schema"`
+	Digest              string                            `json:"digest"`
+	Channels            map[contracts.Channel]string      `json:"channels"`
+	Compatibility       *CompatibilityMatrix              `json:"compatibility,omitempty"`
+	Platforms           []PlatformBundle                  `json:"platforms"`
+	SDKs                []Component                       `json:"sdks"`
+	Plugins             []Component                       `json:"plugins"`
+	Adapters            []Adapter                         `json:"adapters"`
+	MarketplaceDefaults []contracts.MarketplacePackagePin `json:"marketplaceDefaults,omitempty"`
+	Provenance          []ArtifactProvenance              `json:"provenance,omitempty"`
 }
 
 // ArtifactProvenance binds an immutable package version to its source revision
@@ -168,6 +170,60 @@ func Validate(source Catalog) error {
 			return err
 		}
 	}
+	if err := validateMarketplaceDefaults(source); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateMarketplaceDefaults(source Catalog) error {
+	seenIDs := make(map[string]bool, len(source.MarketplaceDefaults))
+	seenPackages := make(map[string]bool, len(source.MarketplaceDefaults))
+	for _, pin := range source.MarketplaceDefaults {
+		if pin.ID == "" || pin.Package == "" || pin.Version == "" || pin.SHA256 == "" || pin.Integrity == "" {
+			return fmt.Errorf("Marketplace default pin must declare ID, package, exact version, SHA-256 digest and integrity")
+		}
+		if _, err := semrange.ParseVersion(pin.Version); err != nil {
+			return fmt.Errorf("Marketplace default %q version must be exact: %w", pin.ID, err)
+		}
+		if len(pin.SHA256) != sha256.Size*2 {
+			return fmt.Errorf("Marketplace default %q digest must be a SHA-256 hex value", pin.ID)
+		}
+		if _, err := hex.DecodeString(pin.SHA256); err != nil {
+			return fmt.Errorf("Marketplace default %q digest must be a SHA-256 hex value: %w", pin.ID, err)
+		}
+		if pin.Source.Kind != "npm" && pin.Source.Kind != "registry" {
+			return fmt.Errorf("Marketplace default %q source kind must be npm or registry", pin.ID)
+		}
+		parsedSource, err := url.Parse(pin.Source.URL)
+		if err != nil || (parsedSource.Scheme != "http" && parsedSource.Scheme != "https") || parsedSource.Host == "" || parsedSource.User != nil || parsedSource.RawQuery != "" || parsedSource.Fragment != "" {
+			return fmt.Errorf("Marketplace default %q source must be an absolute HTTP(S) URL without credentials, query or fragment", pin.ID)
+		}
+		if seenIDs[pin.ID] || seenPackages[pin.Package] {
+			return fmt.Errorf("duplicate Marketplace default identity %q (%s)", pin.ID, pin.Package)
+		}
+		seenIDs[pin.ID] = true
+		seenPackages[pin.Package] = true
+
+		var matched *Adapter
+		for i := range source.Adapters {
+			adapter := &source.Adapters[i]
+			if adapter.ID == pin.ID && adapter.Package == pin.Package && adapter.Version == pin.Version {
+				matched = adapter
+				break
+			}
+		}
+		if matched == nil || len(matched.DefaultFor) == 0 {
+			return fmt.Errorf("Marketplace default %q does not match an exact default adapter identity in the release catalog", pin.ID)
+		}
+		for _, platform := range source.Platforms {
+			for _, member := range platform.Members {
+				if member.Package == pin.Package {
+					return fmt.Errorf("Marketplace default %q adapter root is included as a platform member", pin.ID)
+				}
+			}
+		}
+	}
 	return nil
 }
 
@@ -182,6 +238,21 @@ func ValidateReleaseSelection(source Catalog) error {
 	for _, platform := range source.Platforms {
 		if platform.ServiceSelection == nil {
 			return fmt.Errorf("platform bundle %q has no release-owned service selection metadata", platform.ID+"@"+platform.Version)
+		}
+	}
+	for _, adapter := range source.Adapters {
+		if len(adapter.DefaultFor) == 0 {
+			continue
+		}
+		found := false
+		for _, pin := range source.MarketplaceDefaults {
+			if pin.ID == adapter.ID && pin.Package == adapter.Package && pin.Version == adapter.Version {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("release index has no authoritative Marketplace pin for default adapter %q", adapter.ID)
 		}
 	}
 	return Validate(source)
@@ -544,6 +615,9 @@ func digest(source Catalog) (string, error) {
 	})
 	sort.Slice(source.Adapters, func(i, j int) bool {
 		return source.Adapters[i].ID+source.Adapters[i].Version < source.Adapters[j].ID+source.Adapters[j].Version
+	})
+	sort.Slice(source.MarketplaceDefaults, func(i, j int) bool {
+		return source.MarketplaceDefaults[i].ID+source.MarketplaceDefaults[i].Package < source.MarketplaceDefaults[j].ID+source.MarketplaceDefaults[j].Package
 	})
 	data, err := json.Marshal(source)
 	if err != nil {

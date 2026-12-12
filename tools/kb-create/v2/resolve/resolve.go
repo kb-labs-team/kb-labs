@@ -263,6 +263,14 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 		}
 	}
 	requirements := append([]catalog.Requirement(nil), platform.Requires...)
+	marketplaceDefaults, err := resolveMarketplaceDefaults(source, platform.Version, sdkVersion, options.Operation)
+	if err != nil {
+		return contracts.ResolvedInstallPlan{}, err
+	}
+	marketplaceDefaultIDs := make(map[string]bool, len(marketplaceDefaults))
+	for _, pin := range marketplaceDefaults {
+		marketplaceDefaultIDs[pin.ID] = true
+	}
 	for _, item := range request.Plugins {
 		if memberContains(platform.Members, item) {
 			// Official services shipped as platform members are already selected
@@ -302,9 +310,11 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 			}
 		}
 		bindings = append(bindings, contracts.ProviderBinding{Capability: need.Capability, AdapterID: adapter.ID, Package: adapter.Package, Version: adapter.Version})
-		artifacts, err = appendSelectedAdapter(artifacts, adapter)
-		if err != nil {
-			return contracts.ResolvedInstallPlan{}, err
+		if !marketplaceDefaultIDs[adapter.ID] {
+			artifacts, err = appendSelectedAdapter(artifacts, adapter)
+			if err != nil {
+				return contracts.ResolvedInstallPlan{}, err
+			}
 		}
 	}
 	// Explicit adapters are materialized even if the selected profile does not yet
@@ -322,9 +332,11 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 				return contracts.ResolvedInstallPlan{}, err
 			}
 		}
-		artifacts, err = appendSelectedAdapter(artifacts, adapter)
-		if err != nil {
-			return contracts.ResolvedInstallPlan{}, err
+		if !marketplaceDefaultIDs[adapter.ID] {
+			artifacts, err = appendSelectedAdapter(artifacts, adapter)
+			if err != nil {
+				return contracts.ResolvedInstallPlan{}, err
+			}
 		}
 	}
 	if err := contracts.ValidateArtifactIdentities(artifacts); err != nil {
@@ -358,9 +370,35 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 			return contracts.ResolvedInstallPlan{}, err
 		}
 	}
-	plan := contracts.ResolvedInstallPlan{Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, MarketplaceNpmURL: resolvedMarketplaceNpmURL(request, patches, options), Request: request, Artifacts: artifacts, ServiceGraph: graph, PlatformChannel: resolvedChannel(source, request.Platform, platform.Version), ProviderBindings: bindings, Host: selectedHost, ConfigPatches: patches, ReleaseDigest: source.Digest, ScenarioStateDigest: request.ScenarioStateDigest}
+	plan := contracts.ResolvedInstallPlan{Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, MarketplaceNpmURL: resolvedMarketplaceNpmURL(request, patches, options), Request: request, Artifacts: artifacts, MarketplaceDefaults: marketplaceDefaults, ServiceGraph: graph, PlatformChannel: resolvedChannel(source, request.Platform, platform.Version), ProviderBindings: bindings, Host: selectedHost, ConfigPatches: patches, ReleaseDigest: source.Digest, ScenarioStateDigest: request.ScenarioStateDigest}
 	plan.PlanHash = hash(plan)
 	return plan, nil
+}
+
+func resolveMarketplaceDefaults(source catalog.Catalog, platformVersion, sdkVersion string, operation Operation) ([]contracts.MarketplacePackagePin, error) {
+	defaults := append([]contracts.MarketplacePackagePin(nil), source.MarketplaceDefaults...)
+	for _, pin := range defaults {
+		var adapter *catalog.Adapter
+		for i := range source.Adapters {
+			candidate := &source.Adapters[i]
+			if candidate.ID == pin.ID && candidate.Package == pin.Package && candidate.Version == pin.Version {
+				adapter = candidate
+				break
+			}
+		}
+		if adapter == nil {
+			return nil, incompatible("adapter", pin.ID, pin.Version, "Marketplace adapter "+pin.ID, "is not compatible with this release index")
+		}
+		if err := compatible(adapter.PlatformRange, platformVersion, "adapter", adapter.ID, "Marketplace adapter "+adapter.ID+" platform", operation); err != nil {
+			return nil, err
+		}
+		if sdkVersion != "" {
+			if err := compatible(adapter.SDKRange, sdkVersion, "adapter", adapter.ID, "Marketplace adapter "+adapter.ID+" SDK", operation); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return defaults, nil
 }
 
 // appendSelectedSDK records the selected SDK once. A platform that bundles the

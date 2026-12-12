@@ -184,6 +184,18 @@ func TestWriteLockPreservesMarketplaceProvenanceAcrossPlatformUpdate(t *testing.
 	}
 }
 
+func TestMarketplaceNpmProvenanceDoesNotRequireRegistrySigningKey(t *testing.T) {
+	root := t.TempDir()
+	writeRawJSON(t, root, `{"schema":"kb.marketplace/3","plugins":{},"adapters":{"fs":{"version":"2.0.0","integrity":"sha256-package","package":"@kb-labs/adapters-fs","source":"marketplace","marketplaceSource":"npm","signatureStatus":"unsigned","marketplaceSourceUrl":"https://registry.npmjs.org","marketplaceSourceChannel":"ordered","enabled":true}}}`)
+	pins, err := MarketplacePins(root)
+	if err != nil {
+		t.Fatalf("MarketplacePins rejected npm source provenance: %v", err)
+	}
+	if len(pins) != 1 || !pins["@kb-labs/adapters-fs@2.0.0"] {
+		t.Fatalf("npm Marketplace pins = %#v", pins)
+	}
+}
+
 // case: S-343.2
 func TestMarketplaceLockRejectsInvalidOrMisplacedProvenance(t *testing.T) {
 	for name, item := range map[string]string{
