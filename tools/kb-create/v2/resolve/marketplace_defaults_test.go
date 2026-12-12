@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"encoding/base64"
 	"testing"
 
 	"github.com/kb-labs/create/v2/catalog"
@@ -19,7 +20,7 @@ func TestPlanKeepsMarketplaceDefaultsOutsidePlatformArtifacts(t *testing.T) {
 			Requires: []catalog.Requirement{{Capability: "storage", RequiredBy: "platform"}},
 		}},
 		Adapters: []catalog.Adapter{{
-			Component: catalog.Component{ID: "fs", Version: "2.0.0", Package: "@kb-labs/adapters-fs", Tarball: "https://example.test/adapters-fs.tgz", SHA256: "adapter-sha256"},
+			Component: catalog.Component{ID: "fs", Version: "2.0.0", Package: "@kb-labs/adapters-fs", Tarball: "https://example.test/adapters-fs.tgz", SHA256: "adapter-sha256", Config: []catalog.ConfigRequirement{{ID: "openai-api-key", Secret: true, Env: "OPENAI_API_KEY", Services: []string{"gateway"}, Severity: "warning", Hint: "Set OPENAI_API_KEY to enable hosted AI calls."}}},
 			Provides:  []string{"storage"}, DefaultFor: []string{"storage"},
 		}},
 	}
@@ -29,10 +30,10 @@ func TestPlanKeepsMarketplaceDefaultsOutsidePlatformArtifacts(t *testing.T) {
 		t.Fatalf("seal fixture package provenance: %v", err)
 	}
 	adapter := withProvenance.Adapters[0]
-	provenance := withProvenance.Provenance[0]
 	withProvenance.MarketplaceDefaults = []contracts.MarketplacePackagePin{{
 		ID: adapter.ID, Package: adapter.Package, Version: adapter.Version,
-		SHA256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Integrity: "sha512-bWFya2V0cGxhY2Utc291cmNl",
+		PlatformVersion: withProvenance.Platforms[0].Version,
+		SHA256:          adapter.SHA256, Integrity: "sha512-" + base64.StdEncoding.EncodeToString(make([]byte, 64)),
 		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
 	}}
 	sealed, err := catalog.Seal(withProvenance)
@@ -50,10 +51,55 @@ func TestPlanKeepsMarketplaceDefaultsOutsidePlatformArtifacts(t *testing.T) {
 		}
 	}
 	if len(plan.MarketplaceDefaults) != 1 || plan.MarketplaceDefaults[0].Package != adapter.Package ||
-		plan.MarketplaceDefaults[0].Version != adapter.Version || plan.MarketplaceDefaults[0].SHA256 == adapter.SHA256 || plan.MarketplaceDefaults[0].Integrity == provenance.Integrity {
+		plan.MarketplaceDefaults[0].Version != adapter.Version || plan.MarketplaceDefaults[0].PlatformVersion != withProvenance.Platforms[0].Version || plan.MarketplaceDefaults[0].SHA256 != adapter.SHA256 {
 		t.Fatalf("resolved Marketplace defaults = %#v", plan.MarketplaceDefaults)
 	}
 	if len(plan.ProviderBindings) != 1 || plan.ProviderBindings[0].AdapterID != adapter.ID {
 		t.Fatalf("provider binding = %#v", plan.ProviderBindings)
+	}
+	if len(plan.Request.SecretInputs) != 0 {
+		t.Fatalf("no-config default install unexpectedly requires external secrets: %#v", plan.Request.SecretInputs)
+	}
+	request := contracts.InstallRequest{PlatformRoot: t.TempDir(), ServiceProfile: "default", SecretInputs: []string{"openai-api-key"}}
+	if _, err := PlanWith(request, sealed, Options{}); err != nil {
+		t.Fatalf("Marketplace default secret requirement was not collected: %v", err)
+	}
+}
+
+func TestExplicitProviderReplacementSuppressesMarketplaceDefaultPin(t *testing.T) {
+	source := catalog.Catalog{
+		Channels:  map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"},
+		Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", SHA256: "platform-sha256", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: map[string]contracts.ServiceGraph{"default": {}}, Requires: []catalog.Requirement{{Capability: "storage", RequiredBy: "platform"}}}},
+		Adapters: []catalog.Adapter{
+			{Component: catalog.Component{ID: "fs", Version: "2.0.0", Package: "@kb/adapters-fs", Tarball: "https://example.test/fs.tgz", SHA256: "fs-sha256"}, Provides: []string{"storage"}, DefaultFor: []string{"storage"}},
+			{Component: catalog.Component{ID: "custom", Version: "2.0.0", Package: "@kb/adapters-custom", Tarball: "https://example.test/custom.tgz", SHA256: "custom-sha256"}, Provides: []string{"storage"}},
+		},
+	}
+	source = testfixtures.CatalogWithTarballURLs(source)
+	withProvenance, err := testfixtures.SealCatalog(source)
+	if err != nil {
+		t.Fatalf("seal fixture provenance: %v", err)
+	}
+	defaultAdapter := withProvenance.Adapters[0]
+	withProvenance.MarketplaceDefaults = []contracts.MarketplacePackagePin{{ID: defaultAdapter.ID, Package: defaultAdapter.Package, Version: defaultAdapter.Version, PlatformVersion: "2.0.0", SHA256: defaultAdapter.SHA256, Integrity: "sha512-" + base64.StdEncoding.EncodeToString(make([]byte, 64)), Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}}}
+	sealed, err := catalog.Seal(withProvenance)
+	if err != nil {
+		t.Fatalf("seal catalog: %v", err)
+	}
+	plan, err := PlanWith(contracts.InstallRequest{PlatformRoot: t.TempDir(), ServiceProfile: "default", ProviderPreferences: map[string]string{"storage": "custom"}}, sealed, Options{})
+	if err != nil {
+		t.Fatalf("PlanWith explicit provider: %v", err)
+	}
+	if len(plan.MarketplaceDefaults) != 0 {
+		t.Fatalf("explicit provider left Marketplace default pin: %#v", plan.MarketplaceDefaults)
+	}
+	found := false
+	for _, artifact := range plan.Artifacts {
+		if artifact.Package == "@kb/adapters-custom" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("explicit provider artifact missing: %#v", plan.Artifacts)
 	}
 }

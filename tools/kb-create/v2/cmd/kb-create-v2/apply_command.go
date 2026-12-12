@@ -312,7 +312,7 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 			"run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` before retrying the install", err)
 	}
 	prober := host.Prober{PlatformRoot: installRoot, Operation: "apply"}
-	runtimeDeps := runtime.Dependencies{Artifacts: artifactExecutor, CorrelationID: correlationID, Secrets: &store, Progress: input.Progress, MarketplaceBootstrap: marketplace.MachineBootstrapper{}}
+	runtimeDeps := runtime.Dependencies{Artifacts: artifactExecutor, CorrelationID: correlationID, Secrets: &store, Progress: input.Progress, MarketplaceBootstrap: marketplace.MachineBootstrapper{Offline: offline}}
 	if deps.Runtime != nil {
 		if deps.Runtime.Artifacts != nil {
 			runtimeDeps.Artifacts = deps.Runtime.Artifacts

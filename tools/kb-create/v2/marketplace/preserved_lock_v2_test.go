@@ -1,0 +1,67 @@
+package marketplace
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/kb-labs/create/v2/contracts"
+)
+
+func TestSnapshotPreservedEntriesUsesLockAsSourceAndRetainsFullRows(t *testing.T) {
+	root := t.TempDir()
+	lockDir := filepath.Join(root, ".kb")
+	if err := os.MkdirAll(lockDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writePackageJSON(t, root, "@example/fs", `{"name":"@example/fs","version":"2.0.0"}`)
+	writePackageJSON(t, root, "@example/commit", `{"name":"@example/commit","version":"1.2.3"}`)
+	pluginDigest := strings.Repeat("a", 64)
+	adapterDigest := strings.Repeat("b", 64)
+	lock := `{"schema":"kb.marketplace/3","plugins":{"commit":{"version":"1.2.3","integrity":"sha512-plugin","package":"@example/commit","resolvedPath":"node_modules/@example/commit","source":"marketplace","marketplaceSource":"npm","marketplaceSourceUrl":"https://registry.npmjs.org","marketplaceSourceChannel":"ordered","signatureStatus":"unsigned","artifactSha256":"` + pluginDigest + `","primaryKind":"plugin","provides":["cli-command"],"trust":"trusted","enabled":true}},"adapters":{"fs":{"version":"2.0.0","integrity":"sha512-adapter","resolvedPath":"node_modules/@example/fs","source":"marketplace","marketplaceSource":"npm","marketplaceSourceUrl":"https://registry.npmjs.org","marketplaceSourceChannel":"ordered","signatureStatus":"unsigned","artifactSha256":"` + adapterDigest + `","managedBy":"release-default","enabled":false},"local":{"source":"local","link":"../../workspace/adapters/local","enabled":true}}}`
+	if err := os.WriteFile(filepath.Join(lockDir, "marketplace.lock"), []byte(lock), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := SnapshotPreservedEntries(root)
+	if err != nil {
+		t.Fatalf("SnapshotPreservedEntries should not require the platform receipt: %v", err)
+	}
+	if len(entries) != 3 || entries[0].ID != "commit" || entries[0].ArtifactSHA256 != pluginDigest || entries[1].ID != "fs" || entries[1].Package != "@example/fs" || entries[1].ArtifactSHA256 != adapterDigest || entries[1].Entry.Enabled || entries[2].ID != "local" || entries[2].Entry.Link != "../../workspace/adapters/local" || entries[2].ArtifactSHA256 != "" {
+		t.Fatalf("preserved entries = %#v", entries)
+	}
+	encoded, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"managedBy":"release-default"`, `"primaryKind":"plugin"`, `"provides":["cli-command"]`, `"trust":"trusted"`, `"link":"../../workspace/adapters/local"`, `"artifactSha256":"` + pluginDigest + `"`} {
+		if !strings.Contains(string(encoded), field) {
+			t.Fatalf("preserved rows lost %s: %s", field, encoded)
+		}
+	}
+}
+
+func TestSnapshotPreservedEntriesRejectsMissingMarketplaceArchiveDigest(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeRaw(t, root, Lock{Schema: Schema, Plugins: map[string]Item{"commit": {Version: "1.2.3", Integrity: "sha512-plugin", Package: "@example/commit", Source: "marketplace", MarketplaceSource: "npm", MarketplaceSourceURL: "https://registry.npmjs.org", MarketplaceSourceChannel: "ordered", SignatureStatus: "unsigned", Enabled: true}}})
+	if _, err := SnapshotPreservedEntries(root); err == nil {
+		t.Fatal("preserved Marketplace lock row without artifactSha256 was accepted")
+	}
+}
+
+func TestReleaseDefaultMarkerMustMatchActiveSealedPin(t *testing.T) {
+	entry := PreservedEntry{ID: "fs", Kind: "adapter", Package: "@example/fs", ArtifactSHA256: strings.Repeat("b", 64), Entry: Item{Source: "marketplace", Version: "2.0.0", Integrity: "sha512-sri", MarketplaceSource: "npm", MarketplaceSourceURL: "https://registry.npmjs.org", ManagedBy: "release-default"}}
+	pin := contracts.MarketplacePackagePin{ID: "fs", Package: "@example/fs", Version: "2.0.0", SHA256: strings.Repeat("b", 64), Integrity: "sha512-sri", Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}}
+	if err := ValidateReleaseDefaultOwnership([]PreservedEntry{entry}, []contracts.MarketplacePackagePin{pin}); err != nil {
+		t.Fatalf("valid release ownership: %v", err)
+	}
+	pin.SHA256 = strings.Repeat("c", 64)
+	if err := ValidateReleaseDefaultOwnership([]PreservedEntry{entry}, []contracts.MarketplacePackagePin{pin}); err == nil {
+		t.Fatal("forged release-default marker was accepted without a matching sealed pin")
+	}
+}

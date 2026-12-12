@@ -8,10 +8,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/kb-labs/clikit/toolchain"
 	"github.com/kb-labs/create/v2/contracts"
+	"github.com/kb-labs/create/v2/versionroot"
 )
 
 const (
@@ -20,21 +23,36 @@ const (
 )
 
 type BootstrapPnpm struct {
-	Node   string `json:"node"`
-	Script string `json:"script"`
+	Node         string `json:"node"`
+	Script       string `json:"script"`
+	CorepackHome string `json:"corepackHome"`
+	Offline      bool   `json:"offline"`
+	CacheDir     string `json:"cacheDir"`
+	StoreDir     string `json:"storeDir"`
 }
 
 type BootstrapSealedArtifact struct {
 	Package string `json:"package"`
+	Version string `json:"version"`
 	SHA256  string `json:"sha256"`
 }
 
+type BootstrapAdapterPin struct {
+	ID        string                         `json:"id"`
+	Package   string                         `json:"package"`
+	Version   string                         `json:"version"`
+	SHA256    string                         `json:"sha256"`
+	Integrity string                         `json:"integrity"`
+	Source    contracts.MarketplaceSourcePin `json:"source"`
+}
+
 type BootstrapRequest struct {
-	Schema           string                            `json:"schema"`
-	Adapters         []contracts.MarketplacePackagePin `json:"adapters"`
-	PreservedEntries []PreservedEntry                  `json:"preservedEntries,omitempty"`
-	SealedArtifacts  []BootstrapSealedArtifact         `json:"sealedArtifacts"`
-	Pnpm             BootstrapPnpm                     `json:"pnpm"`
+	Schema           string                    `json:"schema"`
+	Adapters         []BootstrapAdapterPin     `json:"adapters"`
+	PreservedEntries []PreservedEntry          `json:"preservedEntries,omitempty"`
+	SealedArtifacts  []BootstrapSealedArtifact `json:"sealedArtifacts"`
+	Pnpm             BootstrapPnpm             `json:"pnpm"`
+	MutationLock     *MutationLockToken        `json:"mutationLock,omitempty"`
 }
 
 type BootstrapSource struct {
@@ -44,12 +62,16 @@ type BootstrapSource struct {
 
 type BootstrapInstalled struct {
 	ID              string          `json:"id"`
+	Kind            string          `json:"kind"`
 	Package         string          `json:"package"`
 	Version         string          `json:"version"`
 	SHA256          string          `json:"sha256"`
 	Integrity       string          `json:"integrity"`
 	Source          BootstrapSource `json:"source"`
 	SignatureStatus string          `json:"signatureStatus"`
+	Enabled         bool            `json:"enabled"`
+	ManagedBy       string          `json:"managedBy,omitempty"`
+	ResolvedPath    string          `json:"resolvedPath,omitempty"`
 }
 
 type BootstrapResult struct {
@@ -74,9 +96,11 @@ type BootstrapRunner func(context.Context, toolchain.Invocation) (toolchain.Resu
 // MachineBootstrapper calls the staged Marketplace app's one-shot command.
 // Resolution and package placement remain owned by Marketplace.
 type MachineBootstrapper struct {
-	NodePath   string
-	PnpmScript string
-	Runner     BootstrapRunner
+	NodePath     string
+	PnpmScript   string
+	Runner       BootstrapRunner
+	Offline      bool
+	MutationLock MutationLockToken
 }
 
 func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot string, pins []contracts.MarketplacePackagePin, preserved []PreservedEntry, sealed []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
@@ -84,8 +108,14 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 		return nil, fmt.Errorf("Marketplace bootstrap requires a staged root and default pins or preserved entries")
 	}
 	nodePath, pnpmScript := bootstrapper.NodePath, bootstrapper.PnpmScript
+	layout, err := versionroot.ForPlatformPath(stageRoot)
+	if err != nil {
+		return nil, fmt.Errorf("resolve staged package-manager state: %w", err)
+	}
+	packageManagerRoot := layout.PackageManagerStateDir()
+	corepackHome := filepath.Join(packageManagerRoot, "corepack")
 	if nodePath == "" || pnpmScript == "" {
-		resolvedNode, resolvedScript, err := toolchain.PnpmExecutable()
+		resolvedNode, resolvedScript, err := toolchain.PnpmExecutableAt(corepackHome)
 		if err != nil {
 			return nil, fmt.Errorf("resolve pinned pnpm runtime for Marketplace bootstrap: %w", err)
 		}
@@ -96,7 +126,7 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 			pnpmScript = resolvedScript
 		}
 	}
-	nodePath, err := filepath.Abs(nodePath)
+	nodePath, err = filepath.Abs(nodePath)
 	if err != nil {
 		return nil, fmt.Errorf("resolve Node.js executable for Marketplace bootstrap: %w", err)
 	}
@@ -114,15 +144,31 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	}
 	request := BootstrapRequest{
 		Schema:           BootstrapSchema,
-		Adapters:         append([]contracts.MarketplacePackagePin(nil), pins...),
 		PreservedEntries: append([]PreservedEntry(nil), preserved...),
-		Pnpm:             BootstrapPnpm{Node: nodePath, Script: pnpmScript},
+		Pnpm:             BootstrapPnpm{Node: nodePath, Script: pnpmScript, CorepackHome: corepackHome, Offline: bootstrapper.Offline, CacheDir: filepath.Join(packageManagerRoot, "pnpm-cache"), StoreDir: filepath.Join(packageManagerRoot, "pnpm-store")},
+	}
+	if bootstrapper.MutationLock.Path != "" {
+		lockToken := bootstrapper.MutationLock
+		request.MutationLock = &lockToken
+	}
+	for _, pin := range pins {
+		request.Adapters = append(request.Adapters, BootstrapAdapterPin{ID: pin.ID, Package: pin.Package, Version: pin.Version, SHA256: pin.SHA256, Integrity: pin.Integrity, Source: pin.Source})
 	}
 	for _, artifact := range sealed {
 		if artifact.Package == "" || artifact.SHA256 == "" {
 			return nil, fmt.Errorf("sealed platform artifact must declare package and SHA-256")
 		}
-		request.SealedArtifacts = append(request.SealedArtifacts, BootstrapSealedArtifact{Package: artifact.Package, SHA256: artifact.SHA256})
+		for _, pin := range pins {
+			if artifact.Package == pin.Package {
+				return nil, fmt.Errorf("Marketplace adapter root %q leaked into sealed platform artifacts", artifact.Package)
+			}
+		}
+		for _, entry := range preserved {
+			if entry.Kind == "adapter" && entry.Entry.Source == "marketplace" && artifact.Package == entry.Package {
+				return nil, fmt.Errorf("preserved Marketplace adapter root %q leaked into sealed platform artifacts", artifact.Package)
+			}
+		}
+		request.SealedArtifacts = append(request.SealedArtifacts, BootstrapSealedArtifact{Package: artifact.Package, Version: artifact.Version, SHA256: artifact.SHA256})
 	}
 	sort.Slice(request.SealedArtifacts, func(i, j int) bool { return request.SealedArtifacts[i].Package < request.SealedArtifacts[j].Package })
 	input, err := json.Marshal(request)
@@ -136,7 +182,7 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	command, err := runner(ctx, toolchain.Invocation{
 		Tool: "Marketplace bootstrap", Executable: nodePath,
 		Args: []string{entrypoint, "bootstrap-adapters", "--json"}, Dir: stageRoot,
-		Operation: toolchain.OperationPackageManager, SafeCaptureOutput: true,
+		Operation: toolchain.OperationPackageManager, Env: bootstrapEnvironment(request.Pnpm), SafeCaptureOutput: true,
 		MaxCapturedOutputBytes: 64 * 1024, Stdin: bytes.NewReader(input),
 	})
 	if err != nil {
@@ -150,13 +196,38 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 		if envelope.Error == nil {
 			return nil, fmt.Errorf("Marketplace bootstrap returned a failed response without an error envelope")
 		}
+		if envelope.Error.Code == "KB_MARKETPLACE_MUTATION_BUSY" {
+			message := envelope.Error.Message
+			return nil, &MutationBusyError{Stale: strings.Contains(strings.ToLower(message), "stale"), Message: message}
+		}
 		return nil, fmt.Errorf("Marketplace bootstrap failed: %s: %s", envelope.Error.Code, envelope.Error.Message)
 	}
 	if envelope.Data == nil || envelope.Data.Schema != BootstrapResultSchema {
 		return nil, fmt.Errorf("Marketplace bootstrap response has an unsupported result schema")
 	}
-	installed := make([]contracts.MarketplaceInstallRecord, 0, len(envelope.Data.Installed))
+	if err := verifyStagedBootstrapState(stageRoot, request); err != nil {
+		return nil, fmt.Errorf("verify staged Marketplace bootstrap state: %w", err)
+	}
+	stagedLock, err := readLock(stageRoot)
+	if err != nil {
+		return nil, fmt.Errorf("read verified staged Marketplace lock: %w", err)
+	}
+	pinByID := make(map[string]BootstrapAdapterPin, len(request.Adapters))
+	for _, pin := range request.Adapters {
+		pinByID[pin.ID] = pin
+	}
+	installed := make([]contracts.MarketplaceInstallRecord, 0, len(request.Adapters))
+	seenPins := make(map[string]bool, len(request.Adapters))
 	for _, record := range envelope.Data.Installed {
+		pin, requested := pinByID[record.ID]
+		if !requested {
+			continue
+		}
+		locked := stagedLock.Adapters[record.ID]
+		if seenPins[record.ID] || record.Kind != "adapter" || record.Package != pin.Package || record.Version != pin.Version || record.SHA256 != pin.SHA256 || record.Integrity != pin.Integrity || record.Source != (BootstrapSource{Kind: pin.Source.Kind, URL: pin.Source.URL}) || record.ManagedBy != "release-default" || record.ResolvedPath == "" || locked.ResolvedPath != record.ResolvedPath || locked.SignatureStatus != record.SignatureStatus || locked.Enabled != record.Enabled {
+			return nil, fmt.Errorf("Marketplace result for default adapter %q did not match its exact sealed identity", record.ID)
+		}
+		seenPins[record.ID] = true
 		installed = append(installed, contracts.MarketplaceInstallRecord{
 			ID: record.ID, Package: record.Package, Spec: record.Package + "@" + record.Version,
 			Version: record.Version, SHA256: record.SHA256, Integrity: record.Integrity,
@@ -164,7 +235,142 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 			SignatureStatus: record.SignatureStatus,
 		})
 	}
+	if len(seenPins) != len(request.Adapters) {
+		return nil, fmt.Errorf("Marketplace result omitted one or more requested default adapters")
+	}
 	return installed, nil
+}
+
+func verifyStagedBootstrapState(stageRoot string, request BootstrapRequest) error {
+	lock, err := readLock(stageRoot)
+	if err != nil {
+		return fmt.Errorf("read staged Marketplace lock: %w", err)
+	}
+	preservedByID := make(map[string]PreservedEntry, len(request.PreservedEntries))
+	for _, preserved := range request.PreservedEntries {
+		preservedByID[preserved.Kind+":"+preserved.ID] = preserved
+	}
+	for _, pin := range request.Adapters {
+		item, ok := lock.Adapters[pin.ID]
+		if !ok || item.Source != "marketplace" || item.ManagedBy != "release-default" || item.Package != pin.Package || item.Version != pin.Version || item.ArtifactSHA256 != pin.SHA256 || item.Integrity != pin.Integrity || item.MarketplaceSource != pin.Source.Kind || item.MarketplaceSourceURL != pin.Source.URL || item.ResolvedPath == "" {
+			return fmt.Errorf("staged Marketplace adapter %q does not match the release pin", pin.ID)
+		}
+		if old, exists := preservedByID["adapter:"+pin.ID]; exists && old.Entry.ManagedBy == "release-default" && item.Enabled != old.Entry.Enabled {
+			return fmt.Errorf("update changed enabled state for release-managed adapter %q", pin.ID)
+		}
+		if err := verifyStagedPackage(stageRoot, item.ResolvedPath, pin.Package, pin.Version); err != nil {
+			return fmt.Errorf("verify staged Marketplace adapter %q: %w", pin.ID, err)
+		}
+	}
+	for _, preserved := range request.PreservedEntries {
+		if preserved.ID == "" || preserved.Kind != "plugin" && preserved.Kind != "adapter" {
+			return fmt.Errorf("preserved Marketplace row has invalid identity")
+		}
+		if preserved.Entry.Source == "platform" {
+			continue
+		}
+		rows := lock.Plugins
+		if preserved.Kind == "adapter" {
+			rows = lock.Adapters
+		}
+		item, ok := rows[preserved.ID]
+		if !ok {
+			return fmt.Errorf("staged lock omitted preserved Marketplace row %q", preserved.ID)
+		}
+		if preserved.Entry.Source == "marketplace" {
+			if candidatePin, replaces := requestPin(request.Adapters, preserved.ID); replaces && preserved.Entry.ManagedBy == "release-default" {
+				if candidatePin.Package != item.Package || item.ManagedBy != "release-default" {
+					return fmt.Errorf("staged lock lost release ownership for updated adapter %q", preserved.ID)
+				}
+				continue
+			}
+			expected := preserved.Entry
+			if expected.Package == "" {
+				expected.Package = preserved.Package
+			}
+			if item.Source != "marketplace" || item.Package != preserved.Package || !reflect.DeepEqual(item, expected) {
+				return fmt.Errorf("staged lock changed preserved Marketplace row %q", preserved.ID)
+			}
+			if err := verifyStagedPackage(stageRoot, item.ResolvedPath, preserved.Package, item.Version); err != nil {
+				return fmt.Errorf("verify preserved Marketplace row %q: %w", preserved.ID, err)
+			}
+		} else if item.Source != "local" || !reflect.DeepEqual(item, preserved.Entry) {
+			return fmt.Errorf("staged lock changed preserved local row %q", preserved.ID)
+		}
+	}
+	for _, artifact := range request.SealedArtifacts {
+		if artifact.Package == "" || artifact.Version == "" || !validSHA256(artifact.SHA256) {
+			return fmt.Errorf("sealed platform artifact expectation is incomplete")
+		}
+		if err := verifyStagedPackage(stageRoot, filepath.ToSlash(filepath.Join("node_modules", filepath.FromSlash(artifact.Package))), artifact.Package, artifact.Version); err != nil {
+			return fmt.Errorf("verify sealed platform artifact %q: %w", artifact.Package, err)
+		}
+	}
+	return nil
+}
+
+func requestPin(pins []BootstrapAdapterPin, id string) (BootstrapAdapterPin, bool) {
+	for _, pin := range pins {
+		if pin.ID == id {
+			return pin, true
+		}
+	}
+	return BootstrapAdapterPin{}, false
+}
+
+func verifyStagedPackage(stageRoot, relativePath, expectedPackage, expectedVersion string) error {
+	manifest, err := readStagedPackageManifest(stageRoot, relativePath)
+	if err != nil {
+		return err
+	}
+	if manifest.Name != expectedPackage || manifest.Version != expectedVersion {
+		return fmt.Errorf("package manifest is %s@%s, expected %s@%s", manifest.Name, manifest.Version, expectedPackage, expectedVersion)
+	}
+	return nil
+}
+
+type stagedPackageManifest struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+func readStagedPackageManifest(stageRoot, relativePath string) (stagedPackageManifest, error) {
+	clean := filepath.Clean(filepath.FromSlash(relativePath))
+	if filepath.IsAbs(clean) || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return stagedPackageManifest{}, fmt.Errorf("package path escapes staged root")
+	}
+	root, err := filepath.Abs(stageRoot)
+	if err != nil {
+		return stagedPackageManifest{}, err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return stagedPackageManifest{}, err
+	}
+	packageRoot := filepath.Join(root, clean)
+	resolved, err := filepath.EvalSymlinks(packageRoot)
+	if err != nil {
+		return stagedPackageManifest{}, err
+	}
+	relative, err := filepath.Rel(root, resolved)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return stagedPackageManifest{}, fmt.Errorf("package path resolves outside staged root")
+	}
+	data, err := os.ReadFile(filepath.Join(resolved, "package.json"))
+	if err != nil {
+		return stagedPackageManifest{}, err
+	}
+	var manifest stagedPackageManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return stagedPackageManifest{}, err
+	}
+	return manifest, nil
+}
+
+func bootstrapEnvironment(pnpm BootstrapPnpm) []string {
+	root := filepath.Dir(pnpm.CorepackHome)
+	entries := []string{"COREPACK_HOME=" + pnpm.CorepackHome, "XDG_CACHE_HOME=" + filepath.Join(root, "xdg-cache"), "XDG_DATA_HOME=" + filepath.Join(root, "xdg-data"), "XDG_STATE_HOME=" + filepath.Join(root, "xdg-state"), "npm_config_cache=" + pnpm.CacheDir, "npm_config_devdir=" + filepath.Join(root, "node-gyp"), "npm_config_store_dir=" + pnpm.StoreDir, "npm_config_offline=" + fmt.Sprintf("%t", pnpm.Offline)}
+	return entries
 }
 
 func DecodeBootstrapRequest(reader io.Reader) (BootstrapRequest, error) {
@@ -172,8 +378,11 @@ func DecodeBootstrapRequest(reader io.Reader) (BootstrapRequest, error) {
 	if err := json.NewDecoder(reader).Decode(&request); err != nil {
 		return BootstrapRequest{}, err
 	}
-	if request.Schema != BootstrapSchema || len(request.Adapters) == 0 && len(request.PreservedEntries) == 0 || request.Pnpm.Node == "" || request.Pnpm.Script == "" {
+	if request.Schema != BootstrapSchema || len(request.Adapters) == 0 && len(request.PreservedEntries) == 0 || !filepath.IsAbs(request.Pnpm.Node) || !filepath.IsAbs(request.Pnpm.Script) || !filepath.IsAbs(request.Pnpm.CorepackHome) || !filepath.IsAbs(request.Pnpm.CacheDir) || !filepath.IsAbs(request.Pnpm.StoreDir) {
 		return BootstrapRequest{}, fmt.Errorf("invalid Marketplace bootstrap request")
+	}
+	if request.MutationLock != nil && ((request.MutationLock.Path == "") != (request.MutationLock.Token == "")) {
+		return BootstrapRequest{}, fmt.Errorf("incomplete Marketplace mutation lock token")
 	}
 	return request, nil
 }

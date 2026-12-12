@@ -59,9 +59,15 @@ func TestScenarioMarketplaceReceiptJoinsRequestedSpecAndResolvedManifestIdentity
 	if err != nil || len(readBack.MarketplaceInstalls) != 2 {
 		t.Fatalf("Marketplace receipt = %#v, %v", readBack.MarketplaceInstalls, err)
 	}
-	result := readBack.MarketplaceInstalls[0]
-	if result.Spec != "@kb-labs/commit" || result.ID != "@kb-labs/commit" || result.Source != "npm" {
-		t.Fatalf("Marketplace receipt result = %#v", result)
+	var result *contracts.MarketplaceInstallRecord
+	for index := range readBack.MarketplaceInstalls {
+		if readBack.MarketplaceInstalls[index].Spec == "@kb-labs/commit" {
+			result = &readBack.MarketplaceInstalls[index]
+			break
+		}
+	}
+	if result == nil || result.ID != "@kb-labs/commit" || result.Source != "npm" {
+		t.Fatalf("Marketplace receipt did not retain the requested spec separately from the prior adapter: %#v", readBack.MarketplaceInstalls)
 	}
 }
 

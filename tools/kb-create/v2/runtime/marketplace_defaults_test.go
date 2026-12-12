@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -166,6 +168,18 @@ func TestMarketplacePreservedEntriesBecomeReceiptProvenance(t *testing.T) {
 	}
 }
 
+func TestExplicitProviderReplacementDropsObsoleteReleaseDefaultEntry(t *testing.T) {
+	preserved := []marketplace.PreservedEntry{{ID: "fs", Kind: "adapter", Package: "@kb/adapters-fs", Entry: marketplace.Item{Version: "2.0.0", Integrity: "sha512-old", Source: "marketplace", MarketplaceSource: "npm", MarketplaceSourceURL: "https://registry.npmjs.org", SignatureStatus: "unsigned", ArtifactSHA256: strings.Repeat("a", 64), ManagedBy: "release-default", Enabled: false}}}
+	plan := contracts.ResolvedInstallPlan{ProviderBindings: []contracts.ProviderBinding{{Capability: "storage", AdapterID: "sqlite", Package: "@kb/adapters-sqlite", Version: "1.0.0"}}}
+	records, err := bootstrapMarketplaceDefaults(context.Background(), plan, nil, preserved)
+	if err != nil {
+		t.Fatalf("bootstrap replacement: %v", err)
+	}
+	if len(records) != 0 {
+		t.Fatalf("obsolete release default remained in receipt: %#v", records)
+	}
+}
+
 // case: S-353.4
 func TestUpdateMarketplaceBootstrapFailureRestoresPriorInstall(t *testing.T) {
 	root := t.TempDir()
@@ -234,5 +248,86 @@ func TestUpdateMarketplaceBootstrapFailureRestoresPriorInstall(t *testing.T) {
 	lockAfter, err := os.ReadFile(filepath.Join(root, ".kb", "marketplace.lock"))
 	if err != nil || !strings.EqualFold(string(lockAfter), string(priorLock)) {
 		t.Fatalf("Marketplace lock after failed update changed: %q, %v; prior %q", lockAfter, err, priorLock)
+	}
+}
+
+// case: S-353.5
+func TestRollbackRestoresTargetMarketplaceLockAndDefaultEntries(t *testing.T) {
+	root := t.TempDir()
+	oldPin := contracts.MarketplacePackagePin{ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: "sha512-old", Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}}
+	newPin := contracts.MarketplacePackagePin{ID: "fs", Package: oldPin.Package, Version: "2.1.0", SHA256: strings.Repeat("b", 64), Integrity: "sha512-new", Source: oldPin.Source}
+	bootstrap := func(want contracts.MarketplacePackagePin, expectPreserved bool) MarketplaceBootstrapper {
+		return marketplaceBootstrapFunc(func(_ context.Context, stage string, pins []contracts.MarketplacePackagePin, preserved []marketplace.PreservedEntry, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+			if len(pins) != 1 || pins[0] != want {
+				t.Fatalf("bootstrap pins = %#v, want %#v", pins, want)
+			}
+			if expectPreserved && (len(preserved) != 1 || preserved[0].ID != oldPin.ID || preserved[0].Entry.Version != oldPin.Version || preserved[0].ArchiveSHA256() != oldPin.SHA256) {
+				t.Fatalf("rollback preserved target entries = %#v", preserved)
+			}
+			item := marketplace.Item{Version: want.Version, Package: want.Package, Integrity: want.Integrity, ResolvedPath: "node_modules/" + want.Package, Source: "marketplace", MarketplaceSource: want.Source.Kind, MarketplaceSourceURL: want.Source.URL, MarketplaceSourceChannel: "ordered", SignatureStatus: "unsigned", ArtifactSHA256: want.SHA256, ManagedBy: "release-default", Enabled: true}
+			lockData, err := json.Marshal(marketplace.Lock{Schema: marketplace.Schema, Adapters: map[string]marketplace.Item{want.ID: item}})
+			if err != nil {
+				return nil, err
+			}
+			if err := os.MkdirAll(filepath.Join(stage, ".kb"), 0700); err != nil {
+				return nil, err
+			}
+			packageJSON := filepath.Join(stage, "node_modules", filepath.FromSlash(want.Package), "package.json")
+			if err := os.MkdirAll(filepath.Dir(packageJSON), 0700); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(packageJSON, []byte(fmt.Sprintf(`{"name":%q,"version":%q}`, want.Package, want.Version)), 0600); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(filepath.Join(stage, ".kb", "marketplace.lock"), lockData, 0600); err != nil {
+				return nil, err
+			}
+			return []contracts.MarketplaceInstallRecord{{ID: want.ID, Package: want.Package, Spec: want.Package + "@" + want.Version, Version: want.Version, SHA256: want.SHA256, Integrity: want.Integrity, PrimaryKind: "adapter", Source: want.Source.Kind, SourceURL: want.Source.URL, SignatureStatus: "unsigned"}}, nil
+		})
+	}
+	initial := planIn(root, "rollback-marketplace-old")
+	initial.MarketplaceDefaults = []contracts.MarketplacePackagePin{oldPin}
+	initial.Artifacts = []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: "2.0.0"}}
+	if _, err := Apply(context.Background(), initial, Dependencies{Artifacts: &fakeInstaller{}, Host: &fakeHostStart{}, MarketplaceBootstrap: bootstrap(oldPin, false), Clock: fixedClock{Time: time.Unix(1, 0)}}); err != nil {
+		t.Fatalf("initial apply: %v", err)
+	}
+	target := planIn(root, "rollback-marketplace-new")
+	target.MarketplaceDefaults = []contracts.MarketplacePackagePin{newPin}
+	target.Artifacts = []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: "2.1.0"}}
+	if _, _, err := Update(context.Background(), target, Dependencies{Artifacts: &fakeInstaller{}, Probe: &fakeProbe{}, MarketplaceBootstrap: bootstrap(newPin, false), Clock: fixedClock{Time: time.Unix(2, 0)}}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	active, err := receiptpkg.Read(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := active.SnapshotID
+	if snapshot == "" {
+		t.Fatal("update did not create an outgoing snapshot")
+	}
+	snapshotDir, err := installerSnapshots(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshotDoc, err := receiptpkg.ReadSnapshot(snapshotDir, snapshot)
+	if err != nil {
+		t.Fatalf("read rollback target snapshot: %v", err)
+	}
+	if _, ok := snapshotDoc.Files[".kb/marketplace.lock"]; !ok {
+		t.Fatalf("snapshot omitted target Marketplace lock: %#v", snapshotDoc.Files)
+	}
+	if _, err := Rollback(root, snapshot, Dependencies{Artifacts: &fakeInstaller{restorePackageRoot: root}, MarketplaceBootstrap: bootstrap(oldPin, true), MarketplaceLockSourceRoot: root, Clock: fixedClock{Time: time.Unix(3, 0)}}); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	lockData, err := os.ReadFile(filepath.Join(root, ".kb", "marketplace.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lock marketplace.Lock
+	if err := json.Unmarshal(lockData, &lock); err != nil {
+		t.Fatal(err)
+	}
+	if got := lock.Adapters[oldPin.ID]; got.Version != oldPin.Version || got.ArtifactSHA256 != oldPin.SHA256 {
+		t.Fatalf("rollback Marketplace lock = %#v", got)
 	}
 }

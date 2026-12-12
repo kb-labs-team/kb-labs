@@ -394,3 +394,18 @@ func TestMarketplacePinsReadsAdapterPackageIdentityFromInstalledMetadata(t *test
 		t.Fatalf("pins=%v", pins)
 	}
 }
+
+func TestWriteLockDropsReleaseManagedDefaultWhenCandidateNoLongerSelectsIt(t *testing.T) {
+	active := t.TempDir()
+	stage := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(active, ".kb"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeRaw(t, active, Lock{Schema: Schema, Plugins: map[string]Item{}, Adapters: map[string]Item{"fs": {Source: "marketplace", Version: "1.0.0", Package: "@example/fs", Integrity: "sha512-sri", MarketplaceSource: "npm", MarketplaceSourceURL: "https://registry.npmjs.org", MarketplaceSourceChannel: "ordered", SignatureStatus: "unsigned", ArtifactSHA256: strings.Repeat("a", 64), ManagedBy: "release-default", Enabled: true}}})
+	if err := WriteLock(stage, active, nil, time.Now()); err != nil {
+		t.Fatalf("WriteLock: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(stage, ".kb", "marketplace.lock")); !os.IsNotExist(err) {
+		t.Fatalf("obsolete release default remained in staged lock: %v", err)
+	}
+}

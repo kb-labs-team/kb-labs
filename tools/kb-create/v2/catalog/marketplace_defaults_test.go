@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -8,8 +9,8 @@ import (
 )
 
 func marketplaceDefaultsFixture() Catalog {
-	adapterSHA256 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	marketplaceSHA256 := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	marketplaceIntegrity := "sha512-" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 64)))
 	return Catalog{
 		Channels: map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"},
 		Platforms: []PlatformBundle{{
@@ -18,19 +19,12 @@ func marketplaceDefaultsFixture() Catalog {
 			Profiles: map[string]contracts.ServiceGraph{"default": {}},
 		}},
 		Adapters: []Adapter{{
-			Component: Component{ID: "fs", Version: "2.0.0", Package: "@kb-labs/adapters-fs", Tarball: "https://registry.npmjs.org/@kb-labs/adapters-fs/-/adapters-fs-2.0.0.tgz", SHA256: adapterSHA256},
+			Component: Component{ID: "fs", Version: "2.0.0", Package: "@kb-labs/adapters-fs", Tarball: "https://registry.npmjs.org/@kb-labs/adapters-fs/-/adapters-fs-2.0.0.tgz", SHA256: marketplaceSHA256},
 			Provides:  []string{"storage"}, DefaultFor: []string{"storage"},
 		}},
-		Provenance: []ArtifactProvenance{{
-			Package: "@kb-labs/adapters-fs", Version: "2.0.0",
-			ArtifactProvenance: contracts.ArtifactProvenance{
-				SourceRevision: "release-revision", Integrity: "sha512-YWRhcHRlci1wYWNrYWdl",
-				DistSHA256: adapterSHA256, ContentScope: contracts.ProvenanceScopeDist,
-			},
-		}},
 		MarketplaceDefaults: []contracts.MarketplacePackagePin{{
-			ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0",
-			SHA256: marketplaceSHA256, Integrity: "sha512-Y2Fub25pY2FsLW1hcmtldHBsYWNlLWJ5dGVz",
+			ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", PlatformVersion: "2.0.0",
+			SHA256: marketplaceSHA256, Integrity: marketplaceIntegrity,
 			Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
 		}},
 	}
@@ -58,7 +52,7 @@ func TestSealMarketplaceDefaultsRemainSeparateFromPlatformArtifacts(t *testing.T
 		t.Fatalf("Marketplace default pins = %#v, want one", loaded.MarketplaceDefaults)
 	}
 	pin := loaded.MarketplaceDefaults[0]
-	if pin.ID != "fs" || pin.Package != "@kb-labs/adapters-fs" || pin.Version != "2.0.0" || pin.SHA256 != "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || pin.SHA256 == source.Adapters[0].SHA256 || pin.Integrity != "sha512-Y2Fub25pY2FsLW1hcmtldHBsYWNlLWJ5dGVz" || pin.Source.Kind != "npm" || pin.Source.URL != "https://registry.npmjs.org" {
+	if pin.ID != "fs" || pin.Package != "@kb-labs/adapters-fs" || pin.Version != "2.0.0" || pin.PlatformVersion != "2.0.0" || pin.SHA256 != source.Adapters[0].SHA256 || !strings.HasPrefix(pin.Integrity, "sha512-") || pin.Source.Kind != "npm" || pin.Source.URL != "https://registry.npmjs.org" {
 		t.Fatalf("Marketplace default pin = %#v", pin)
 	}
 }
@@ -79,6 +73,21 @@ func TestSealRejectsMarketplaceDefaultPinsWithoutMatchingVerifiedPackage(t *test
 			name:   "missing integrity",
 			mutate: func(source *Catalog) { source.MarketplaceDefaults[0].Integrity = "" },
 			want:   "integrity",
+		},
+		{
+			name:   "malformed integrity",
+			mutate: func(source *Catalog) { source.MarketplaceDefaults[0].Integrity = "sha512-not-base64" },
+			want:   "integrity",
+		},
+		{
+			name:   "digest differs from verified Marketplace adapter metadata",
+			mutate: func(source *Catalog) { source.MarketplaceDefaults[0].SHA256 = strings.Repeat("c", 64) },
+			want:   "digest",
+		},
+		{
+			name:   "platform version does not match a bundle",
+			mutate: func(source *Catalog) { source.MarketplaceDefaults[0].PlatformVersion = "3.0.0" },
+			want:   "platform",
 		},
 		{
 			name: "unsupported source",
@@ -107,6 +116,21 @@ func TestSealRejectsMarketplaceDefaultPinsWithoutMatchingVerifiedPackage(t *test
 				t.Fatalf("Seal error = %v, want mention of %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestMarketplaceDefaultAllowsRequiredServiceTransportWithoutDefaultFor(t *testing.T) {
+	source := marketplaceDefaultsFixture()
+	source.Schema = Schema
+	source.Adapters[0].ID = "service-transport-http"
+	source.Adapters[0].Package = "@kb-labs/adapters-service-transport-http"
+	source.Adapters[0].DefaultFor = nil
+	source.Adapters[0].Provides = []string{"serviceTransport"}
+	source.Platforms[0].Requires = []Requirement{{Capability: "serviceTransport", RequiredBy: "platform"}}
+	source.MarketplaceDefaults[0].ID = source.Adapters[0].ID
+	source.MarketplaceDefaults[0].Package = source.Adapters[0].Package
+	if err := Validate(source); err != nil {
+		t.Fatalf("Validate rejected required Marketplace service transport: %v", err)
 	}
 }
 

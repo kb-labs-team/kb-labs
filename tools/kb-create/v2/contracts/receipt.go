@@ -57,12 +57,13 @@ type MarketplaceSourcePin struct {
 // the release index. These packages are installed separately from platform
 // artifacts but are compatible with the selected platform release.
 type MarketplacePackagePin struct {
-	ID        string               `json:"id"`
-	Package   string               `json:"package"`
-	Version   string               `json:"version"`
-	SHA256    string               `json:"sha256"`
-	Integrity string               `json:"integrity"`
-	Source    MarketplaceSourcePin `json:"source"`
+	ID              string               `json:"id"`
+	Package         string               `json:"package"`
+	Version         string               `json:"version"`
+	PlatformVersion string               `json:"platformVersion"`
+	SHA256          string               `json:"sha256"`
+	Integrity       string               `json:"integrity"`
+	Source          MarketplaceSourcePin `json:"source"`
 }
 
 const (

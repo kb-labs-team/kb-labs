@@ -79,6 +79,7 @@ func TestWriteRejectsDuplicateArtifactIdentity(t *testing.T) {
 	}
 }
 
+// case: S-353.5
 func TestSnapshotRestoresManagedFilesWithoutTouchingProjectFiles(t *testing.T) {
 	root := t.TempDir()
 	if err := Write(root, contracts.InstallReceipt{Schema: contracts.ReceiptSchema, ID: "receipt-1", Plan: contracts.ResolvedInstallPlan{PlanHash: "plan"}, Verification: contracts.Verification{ConfigSHA256: "config"}}); err != nil {
@@ -95,6 +96,13 @@ func TestSnapshotRestoresManagedFilesWithoutTouchingProjectFiles(t *testing.T) {
 	if err := os.WriteFile(workspace, []byte("overrides:\n  '@kb/platform': file:.kb/v2/cache/packages/old.tgz\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	marketplaceLock := filepath.Join(root, ".kb", "marketplace.lock")
+	if err := os.MkdirAll(filepath.Dir(marketplaceLock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marketplaceLock, []byte(`{"schema":"kb.marketplace/3","adapters":{"fs":{"version":"1.0.0","source":"marketplace"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	userFile := filepath.Join(root, "user.txt")
 	if err := os.WriteFile(userFile, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
@@ -109,6 +117,9 @@ func TestSnapshotRestoresManagedFilesWithoutTouchingProjectFiles(t *testing.T) {
 	if err := os.WriteFile(workspace, []byte("overrides:\n  '@kb/platform': file:.kb/v2/cache/packages/new.tgz\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(marketplaceLock, []byte(`{"schema":"kb.marketplace/3","adapters":{"fs":{"version":"2.0.0","source":"marketplace"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := Write(root, contracts.InstallReceipt{Schema: contracts.ReceiptSchema, ID: "receipt-2"}); err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +131,9 @@ func TestSnapshotRestoresManagedFilesWithoutTouchingProjectFiles(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(workspace); string(data) != "overrides:\n  '@kb/platform': file:.kb/v2/cache/packages/old.tgz\n" {
 		t.Fatalf("pnpm workspace config = %q", data)
+	}
+	if data, _ := os.ReadFile(marketplaceLock); !strings.Contains(string(data), `"version":"1.0.0"`) {
+		t.Fatalf("Marketplace lock = %q", data)
 	}
 	if data, _ := os.ReadFile(userFile); string(data) != "keep" {
 		t.Fatalf("user file = %q", data)

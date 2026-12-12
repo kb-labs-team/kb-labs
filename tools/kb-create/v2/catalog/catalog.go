@@ -5,6 +5,8 @@ package catalog
 
 import (
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -180,8 +182,8 @@ func validateMarketplaceDefaults(source Catalog) error {
 	seenIDs := make(map[string]bool, len(source.MarketplaceDefaults))
 	seenPackages := make(map[string]bool, len(source.MarketplaceDefaults))
 	for _, pin := range source.MarketplaceDefaults {
-		if pin.ID == "" || pin.Package == "" || pin.Version == "" || pin.SHA256 == "" || pin.Integrity == "" {
-			return fmt.Errorf("Marketplace default pin must declare ID, package, exact version, SHA-256 digest and integrity")
+		if pin.ID == "" || pin.Package == "" || pin.Version == "" || pin.PlatformVersion == "" || pin.SHA256 == "" || pin.Integrity == "" {
+			return fmt.Errorf("Marketplace default pin must declare ID, package, exact version, platform version, SHA-256 digest and integrity")
 		}
 		if _, err := semrange.ParseVersion(pin.Version); err != nil {
 			return fmt.Errorf("Marketplace default %q version must be exact: %w", pin.ID, err)
@@ -192,6 +194,9 @@ func validateMarketplaceDefaults(source Catalog) error {
 		if _, err := hex.DecodeString(pin.SHA256); err != nil {
 			return fmt.Errorf("Marketplace default %q digest must be a SHA-256 hex value: %w", pin.ID, err)
 		}
+		if !validSRI(pin.Integrity) {
+			return fmt.Errorf("Marketplace default %q integrity is invalid", pin.ID)
+		}
 		if pin.Source.Kind != "npm" && pin.Source.Kind != "registry" {
 			return fmt.Errorf("Marketplace default %q source kind must be npm or registry", pin.ID)
 		}
@@ -199,11 +204,13 @@ func validateMarketplaceDefaults(source Catalog) error {
 		if err != nil || (parsedSource.Scheme != "http" && parsedSource.Scheme != "https") || parsedSource.Host == "" || parsedSource.User != nil || parsedSource.RawQuery != "" || parsedSource.Fragment != "" {
 			return fmt.Errorf("Marketplace default %q source must be an absolute HTTP(S) URL without credentials, query or fragment", pin.ID)
 		}
-		if seenIDs[pin.ID] || seenPackages[pin.Package] {
+		identity := pin.PlatformVersion + "\x00" + pin.ID
+		packageIdentity := pin.PlatformVersion + "\x00" + pin.Package
+		if seenIDs[identity] || seenPackages[packageIdentity] {
 			return fmt.Errorf("duplicate Marketplace default identity %q (%s)", pin.ID, pin.Package)
 		}
-		seenIDs[pin.ID] = true
-		seenPackages[pin.Package] = true
+		seenIDs[identity] = true
+		seenPackages[packageIdentity] = true
 
 		var matched *Adapter
 		for i := range source.Adapters {
@@ -213,18 +220,72 @@ func validateMarketplaceDefaults(source Catalog) error {
 				break
 			}
 		}
-		if matched == nil || len(matched.DefaultFor) == 0 {
-			return fmt.Errorf("Marketplace default %q does not match an exact default adapter identity in the release catalog", pin.ID)
+		if matched == nil || matched.SHA256 != pin.SHA256 {
+			return fmt.Errorf("Marketplace default %q does not match an exact adapter identity and digest in the release catalog", pin.ID)
 		}
+		platformFound := false
 		for _, platform := range source.Platforms {
+			if platform.Version == pin.PlatformVersion {
+				platformFound = true
+			}
 			for _, member := range platform.Members {
 				if member.Package == pin.Package {
 					return fmt.Errorf("Marketplace default %q adapter root is included as a platform member", pin.ID)
 				}
 			}
 		}
+		if !platformFound {
+			return fmt.Errorf("Marketplace default %q references an unknown platform version", pin.ID)
+		}
+		if len(matched.DefaultFor) == 0 && !requiredCapability(source.Platforms, pin.PlatformVersion, matched.Provides) {
+			return fmt.Errorf("Marketplace default %q is neither a declared default nor a required platform capability adapter", pin.ID)
+		}
 	}
 	return nil
+}
+
+func validSRI(value string) bool {
+	for _, token := range strings.Fields(value) {
+		parts := strings.SplitN(token, "-", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		var expected int
+		switch parts[0] {
+		case "sha256":
+			expected = sha256.Size
+		case "sha384":
+			expected = 48
+		case "sha512":
+			expected = sha512.Size
+		default:
+			continue
+		}
+		decoded, err := base64.StdEncoding.DecodeString(parts[1])
+		if err == nil && len(decoded) == expected {
+			return true
+		}
+	}
+	return false
+}
+
+func requiredCapability(platforms []PlatformBundle, version string, provided []string) bool {
+	for _, platform := range platforms {
+		if platform.Version != version {
+			continue
+		}
+		for _, requirement := range platform.Requires {
+			if requirement.RequiredBy == "" {
+				continue
+			}
+			for _, capability := range provided {
+				if capability == requirement.Capability {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // ValidateReleaseSelection enforces the v1 release-export contract. Generic
@@ -253,6 +314,35 @@ func ValidateReleaseSelection(source Catalog) error {
 		}
 		if !found {
 			return fmt.Errorf("release index has no authoritative Marketplace pin for default adapter %q", adapter.ID)
+		}
+	}
+	for _, platform := range source.Platforms {
+		for _, requirement := range platform.Requires {
+			if requirement.Capability != "serviceTransport" || requirement.RequiredBy == "" {
+				continue
+			}
+			found := false
+			for _, adapter := range source.Adapters {
+				provides := false
+				for _, capability := range adapter.Provides {
+					if capability == requirement.Capability {
+						provides = true
+						break
+					}
+				}
+				if !provides {
+					continue
+				}
+				for _, pin := range source.MarketplaceDefaults {
+					if pin.PlatformVersion == platform.Version && pin.ID == adapter.ID && pin.Package == adapter.Package && pin.Version == adapter.Version && pin.SHA256 == adapter.SHA256 {
+						found = true
+						break
+					}
+				}
+			}
+			if !found {
+				return fmt.Errorf("release index has no authoritative Marketplace pin for required platform capability %q in bundle %q", requirement.Capability, platform.Version)
+			}
 		}
 	}
 	return Validate(source)
@@ -617,7 +707,8 @@ func digest(source Catalog) (string, error) {
 		return source.Adapters[i].ID+source.Adapters[i].Version < source.Adapters[j].ID+source.Adapters[j].Version
 	})
 	sort.Slice(source.MarketplaceDefaults, func(i, j int) bool {
-		return source.MarketplaceDefaults[i].ID+source.MarketplaceDefaults[i].Package < source.MarketplaceDefaults[j].ID+source.MarketplaceDefaults[j].Package
+		left, right := source.MarketplaceDefaults[i], source.MarketplaceDefaults[j]
+		return left.PlatformVersion+left.ID+left.Package < right.PlatformVersion+right.ID+right.Package
 	})
 	data, err := json.Marshal(source)
 	if err != nil {

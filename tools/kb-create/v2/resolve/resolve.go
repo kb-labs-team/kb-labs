@@ -310,11 +310,23 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 			}
 		}
 		bindings = append(bindings, contracts.ProviderBinding{Capability: need.Capability, AdapterID: adapter.ID, Package: adapter.Package, Version: adapter.Version})
-		if !marketplaceDefaultIDs[adapter.ID] {
-			artifacts, err = appendSelectedAdapter(artifacts, adapter)
-			if err != nil {
-				return contracts.ResolvedInstallPlan{}, err
-			}
+	}
+	marketplaceDefaults = defaultsForBindings(marketplaceDefaults, source.Adapters, bindings)
+	marketplaceDefaultIDs = make(map[string]bool, len(marketplaceDefaults))
+	for _, pin := range marketplaceDefaults {
+		marketplaceDefaultIDs[pin.ID] = true
+	}
+	for _, binding := range bindings {
+		if marketplaceDefaultIDs[binding.AdapterID] {
+			continue
+		}
+		adapter, found := findAdapterIdentity(source.Adapters, binding.AdapterID, binding.Package, binding.Version)
+		if !found {
+			return contracts.ResolvedInstallPlan{}, incompatible("adapter", binding.AdapterID, binding.Version, "adapter "+binding.AdapterID, "selected exact provider identity is not present in the release index")
+		}
+		artifacts, err = appendSelectedAdapter(artifacts, adapter)
+		if err != nil {
+			return contracts.ResolvedInstallPlan{}, err
 		}
 	}
 	// Explicit adapters are materialized even if the selected profile does not yet
@@ -350,7 +362,7 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 		return contracts.ResolvedInstallPlan{}, err
 	}
 	bindings = uniqueBindings(bindings)
-	patches, err := configPatches(platform, artifacts, bindings, source, request, graph, allowMissingRequiredInputs)
+	patches, err := configPatches(platform, artifacts, bindings, marketplaceDefaults, source, request, graph, allowMissingRequiredInputs)
 	if err != nil {
 		return contracts.ResolvedInstallPlan{}, err
 	}
@@ -375,13 +387,57 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 	return plan, nil
 }
 
+func findAdapterIdentity(adapters []catalog.Adapter, id, packageName, version string) (catalog.Adapter, bool) {
+	for _, adapter := range adapters {
+		if adapter.ID == id && adapter.Package == packageName && adapter.Version == version {
+			return adapter, true
+		}
+	}
+	return catalog.Adapter{}, false
+}
+
+func defaultsForBindings(pins []contracts.MarketplacePackagePin, adapters []catalog.Adapter, bindings []contracts.ProviderBinding) []contracts.MarketplacePackagePin {
+	selected := make(map[string]contracts.ProviderBinding, len(bindings))
+	for _, binding := range bindings {
+		selected[binding.Capability] = binding
+	}
+	result := make([]contracts.MarketplacePackagePin, 0, len(pins))
+	for _, pin := range pins {
+		var candidate *catalog.Adapter
+		for i := range adapters {
+			if adapters[i].ID == pin.ID && adapters[i].Package == pin.Package && adapters[i].Version == pin.Version && adapters[i].SHA256 == pin.SHA256 {
+				candidate = &adapters[i]
+				break
+			}
+		}
+		if candidate == nil {
+			continue
+		}
+		replaced := false
+		for _, capability := range candidate.Provides {
+			binding, exists := selected[capability]
+			if exists && (binding.AdapterID != pin.ID || binding.Package != pin.Package || binding.Version != pin.Version) {
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			result = append(result, pin)
+		}
+	}
+	return result
+}
+
 func resolveMarketplaceDefaults(source catalog.Catalog, platformVersion, sdkVersion string, operation Operation) ([]contracts.MarketplacePackagePin, error) {
-	defaults := append([]contracts.MarketplacePackagePin(nil), source.MarketplaceDefaults...)
-	for _, pin := range defaults {
+	var defaults []contracts.MarketplacePackagePin
+	for _, pin := range source.MarketplaceDefaults {
+		if pin.PlatformVersion != platformVersion {
+			continue
+		}
 		var adapter *catalog.Adapter
 		for i := range source.Adapters {
 			candidate := &source.Adapters[i]
-			if candidate.ID == pin.ID && candidate.Package == pin.Package && candidate.Version == pin.Version {
+			if candidate.ID == pin.ID && candidate.Package == pin.Package && candidate.Version == pin.Version && candidate.SHA256 == pin.SHA256 {
 				adapter = candidate
 				break
 			}
@@ -389,6 +445,7 @@ func resolveMarketplaceDefaults(source catalog.Catalog, platformVersion, sdkVers
 		if adapter == nil {
 			return nil, incompatible("adapter", pin.ID, pin.Version, "Marketplace adapter "+pin.ID, "is not compatible with this release index")
 		}
+		defaults = append(defaults, pin)
 		if err := compatible(adapter.PlatformRange, platformVersion, "adapter", adapter.ID, "Marketplace adapter "+adapter.ID+" platform", operation); err != nil {
 			return nil, err
 		}
@@ -883,7 +940,7 @@ func uniqueBindings(values []contracts.ProviderBinding) []contracts.ProviderBind
 	sort.Slice(result, func(i, j int) bool { return result[i].Capability < result[j].Capability })
 	return result
 }
-func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifact, bindings []contracts.ProviderBinding, source catalog.Catalog, request contracts.InstallRequest, selectedGraph contracts.ServiceGraph, allowMissingRequiredInputs bool) ([]contracts.ConfigPatch, error) {
+func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifact, bindings []contracts.ProviderBinding, marketplaceDefaults []contracts.MarketplacePackagePin, source catalog.Catalog, request contracts.InstallRequest, selectedGraph contracts.ServiceGraph, allowMissingRequiredInputs bool) ([]contracts.ConfigPatch, error) {
 	result := []contracts.ConfigPatch{{Path: "/platform/version", Value: platform.Version, Owner: "platform"}}
 	for _, v := range bindings {
 		result = append(result, contracts.ConfigPatch{Path: "/platform/adapters/" + v.Capability, Value: v.Package + "@" + v.Version, Owner: "adapter:" + v.AdapterID})
@@ -905,6 +962,13 @@ func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifa
 		}
 		for _, adapter := range source.Adapters {
 			if adapter.ID == artifact.ID && adapter.Version == artifact.Version {
+				requirements = append(requirements, adapter.Config...)
+			}
+		}
+	}
+	for _, pin := range marketplaceDefaults {
+		for _, adapter := range source.Adapters {
+			if adapter.ID == pin.ID && adapter.Package == pin.Package && adapter.Version == pin.Version && adapter.SHA256 == pin.SHA256 {
 				requirements = append(requirements, adapter.Config...)
 			}
 		}
