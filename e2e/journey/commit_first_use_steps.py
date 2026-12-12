@@ -160,6 +160,12 @@ def run_commit_first_use_steps(
                  cases=["S-350.2"], requires=("step:install Commit into the isolated project",))
 
     def discover_command() -> None:
+        human_args = ["commit", "plan", "show"]
+        human_result = command(human_args, "S-350.3")
+        human_output = (human_result.stdout or "") + (human_result.stderr or "")
+        if (human_result.returncode or "No commit plan found." not in human_output
+                or "kb commit plan create" not in human_output):
+            raise RuntimeError("S-350.3 did not tell the user to run `kb commit plan create`")
         args = ["commit", "plan", "show", "--json"]
         result = command(args, "S-350.3")
         data = _payload(result, kb_command(args, executable=kb))

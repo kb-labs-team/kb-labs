@@ -47,6 +47,10 @@ class CommitFirstUseJourneyTests(unittest.TestCase):
                 return result(command, 0, {"entries": entries})
             if args[:3] == ["commit", "plan", "show"]:
                 if "@kb-labs/commit" in lock["plugins"]:
+                    if "--json" not in args:
+                        return subprocess.CompletedProcess(
+                            command, 0,
+                            "No commit plan found. Run `kb commit plan create` to create one.\n", "")
                     return result(command, 0, {"hasPlan": False})
                 return result(command, 2, {"code": "KB_RUNTIME_UNKNOWN_COMMAND",
                                            "message": "Unknown command commit plan show"}, error=True)
