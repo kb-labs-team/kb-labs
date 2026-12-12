@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fork, type ChildProcess } from 'node:child_process';
+import { execFileSync, fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,12 +9,14 @@ import { InMemoryCache, InMemoryEventBus, InMemoryStorage } from '@kb-labs/core-
 import { FaultInjectingCache } from '@kb-labs/shared-testing';
 import { mockLogger } from '@kb-labs/shared-testing';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
+import type { ClassifiedFailure } from '@kb-labs/core-contracts';
 import { PlatformContainer } from '@kb-labs/core-runtime';
 import { createDefaultProcessExecutor } from '@kb-labs/plugin-runtime';
 import { isTerminal } from '@kb-labs/workflow-constants';
-import { EnvSecretProvider, WorkflowEngine, workflowDeadLetterCacheKey, workflowProjectCacheKey } from '@kb-labs/workflow-engine';
+import { EnvSecretProvider, WorkflowEngine, workflowDeadLetterCacheKey, workflowProjectCacheKey, workflowRunRecordPath } from '@kb-labs/workflow-engine';
 import { createExecutionBackend, createNormalizedExecutionBackend } from '@kb-labs/plugin-execution-factory/construct';
 import { createWorkflowWorker } from '../src/worker.js';
+import { WorkflowHostService } from '../src/host/workflow-host-service.js';
 
 describe('live workflow failure terminalization', () => {
   let roots: string[] = [];
@@ -129,6 +131,244 @@ describe('live workflow failure terminalization', () => {
     }
   });
 
+  // case: S-008.5
+  it('does not release the shell command when identity persistence returns null', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'workflow-shell-identity-persistence-'));
+    roots.push(workspaceRoot);
+    const marker = join(workspaceRoot, 'command-started');
+    const logger = mockLogger();
+    const projectId = 'prj_0000000000000001';
+    const engine = new WorkflowEngine({
+      projectId, cache: new InMemoryCache(), storage: new InMemoryStorage(), events: new InMemoryEventBus(),
+      logger, secretProvider: new EnvSecretProvider(), workspaceRoot,
+    });
+    const run = await engine.createRun({
+      spec: {
+        name: 'identity-persistence', version: '1.0.0', on: { manual: true },
+        jobs: { main: { runsOn: 'local', steps: [{
+          name: 'Gated shell', uses: 'builtin:shell',
+          with: { command: `echo started > '${marker}'; sleep 30` },
+        }] } },
+      },
+      trigger: { type: 'manual' }, metadata: { workflowId: 'identity-persistence' },
+    });
+    const store = engine.getStateStore();
+    const updateStep = store.updateStep.bind(store);
+    const targetStep = run.jobs[0]!.steps[0]!;
+    let identityPersistenceRejected = false;
+    vi.spyOn(store, 'updateStep').mockImplementation(async (runId, jobId, stepId, mutator) => {
+      if (runId === run.id && jobId === run.jobs[0]!.id && stepId === targetStep.id) {
+        const probe = structuredClone(targetStep);
+        mutator(probe);
+        if (probe.processIdentity) {
+          identityPersistenceRejected = true;
+          return null;
+        }
+      }
+      return updateStep(runId, jobId, stepId, mutator);
+    });
+
+    const platform = new PlatformContainer();
+    platform.setAdapter('logger', logger);
+    platform.setAdapter('processExecutor', createDefaultProcessExecutor(logger));
+    const executionBackend = createExecutionBackend({ platform, mode: 'in-process' });
+    const registry = await openCatalog({ platformRoot: workspaceRoot, projectRoot: workspaceRoot }, {
+      resolvePlatformVersion: async () => 'test',
+    });
+    const worker = await createWorkflowWorker({
+      engine, secretProvider: new EnvSecretProvider(), cliApi: registry, logger,
+      platform: { executionBackend, hasExecutionBackend: true, getAdapter: () => undefined },
+      workspaceRoot, projectRoot: workspaceRoot, projectId, concurrency: 1,
+    });
+    const workerRun = worker.start();
+    try {
+      await vi.waitFor(async () => expect((await engine.getRun(run.id))?.status).toBe('failed'), { timeout: 5000 });
+      expect(identityPersistenceRejected).toBe(true);
+      expect(await readFile(marker, 'utf8').catch(() => undefined)).toBeUndefined();
+    } finally {
+      await worker.stop();
+      await workerRun;
+      await executionBackend.shutdown();
+      await platform.shutdown();
+      await registry.dispose();
+    }
+  });
+
+  // case: S-008.6
+  it('stops local shell work before waiting on identity persistence and saves cancellation before returning', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'workflow-shell-cancel-during-identity-write-'));
+    roots.push(workspaceRoot);
+    const marker = join(workspaceRoot, 'command-started');
+    const logger = mockLogger();
+    const projectId = 'prj_0000000000000001';
+    const cache = new InMemoryCache();
+    const storage = new InMemoryStorage();
+    const realWrite = storage.write.bind(storage);
+    let releaseIdentityWrite!: () => void;
+    const identityWriteGate = new Promise<void>((resolve) => { releaseIdentityWrite = resolve; });
+    let observedShellPid: number | undefined;
+    let blockedIdentityWrite = false;
+    vi.spyOn(storage, 'write').mockImplementation(async (path, data) => {
+      const saved = JSON.parse(data.toString('utf8')) as { jobs?: Array<{ steps?: Array<{ processIdentity?: { pid?: number } }> }> };
+      const identity = saved.jobs?.flatMap((job) => job.steps ?? []).find((step) => step.processIdentity)?.processIdentity;
+      if (!blockedIdentityWrite && identity?.pid) {
+        blockedIdentityWrite = true;
+        observedShellPid = identity.pid;
+        await identityWriteGate;
+      }
+      await realWrite(path, data);
+    });
+    const engine = new WorkflowEngine({
+      projectId, cache, storage, events: new InMemoryEventBus(), logger,
+      secretProvider: new EnvSecretProvider(), workspaceRoot,
+    });
+    const run = await engine.createRun({
+      spec: {
+        name: 'identity-write-cancel', version: '1.0.0', on: { manual: true },
+        jobs: { main: { runsOn: 'local', steps: [{
+          name: 'Gated shell', uses: 'builtin:shell',
+          with: { command: `echo started > '${marker}'; sleep 30` },
+        }] } },
+      },
+      trigger: { type: 'manual' }, metadata: { workflowId: 'identity-write-cancel' },
+    });
+    const platform = new PlatformContainer();
+    platform.setAdapter('logger', logger);
+    platform.setAdapter('processExecutor', createDefaultProcessExecutor(logger));
+    const executionBackend = createExecutionBackend({ platform, mode: 'in-process' });
+    const registry = await openCatalog({ platformRoot: workspaceRoot, projectRoot: workspaceRoot }, {
+      resolvePlatformVersion: async () => 'test',
+    });
+    const worker = await createWorkflowWorker({
+      engine, secretProvider: new EnvSecretProvider(), cliApi: registry, logger,
+      platform: { executionBackend, hasExecutionBackend: true, getAdapter: () => undefined },
+      workspaceRoot, projectRoot: workspaceRoot, projectId, concurrency: 1,
+    });
+    const hostService = new WorkflowHostService({ engine, jobBroker: {} as never, logger });
+    let workerRun: Promise<void> | undefined;
+    let cancellation: Promise<unknown> | undefined;
+    try {
+      workerRun = worker.start();
+      await vi.waitFor(() => expect(observedShellPid).toBeGreaterThan(1), { timeout: 5000 });
+      const shellPid = observedShellPid!;
+      expect(isProcessAlive(shellPid)).toBe(true);
+
+      let cancellationResolved = false;
+      cancellation = hostService.cancelRun(run.id).then((result) => {
+        cancellationResolved = true;
+        return result;
+      });
+      await vi.waitFor(() => expect(isProcessAlive(shellPid)).toBe(false), { timeout: 1500 });
+      expect(await readFile(marker, 'utf8').catch(() => undefined)).toBeUndefined();
+      expect(cancellationResolved).toBe(false);
+
+      const durableBeforeRelease = JSON.parse((await storage.read(workflowRunRecordPath(projectId, run.id)))!.toString('utf8'));
+      expect(durableBeforeRelease.status).not.toBe('cancelled');
+
+      releaseIdentityWrite();
+      await cancellation;
+      await expect(engine.getRun(run.id)).resolves.toMatchObject({
+        status: 'cancelled',
+        jobs: [{ status: 'cancelled', finishedAt: expect.any(String), steps: [{ status: 'cancelled', finishedAt: expect.any(String) }] }],
+      });
+      const durableAfterRelease = JSON.parse((await storage.read(workflowRunRecordPath(projectId, run.id)))!.toString('utf8'));
+      expect(durableAfterRelease.status).toBe('cancelled');
+      expect(durableAfterRelease.jobs[0]).toMatchObject({
+        status: 'cancelled', finishedAt: expect.any(String),
+        steps: [{ status: 'cancelled', finishedAt: expect.any(String) }],
+      });
+    } finally {
+      releaseIdentityWrite();
+      await cancellation?.catch(() => undefined);
+      await worker.stop();
+      await workerRun;
+      await executionBackend.shutdown();
+      await platform.shutdown();
+      await registry.dispose();
+    }
+  });
+
+  // case: S-008.2, S-008.7
+  it('releases a claimed stale queue entry after cancellation and continues replaying unrelated work', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'workflow-cancelled-queue-claim-'));
+    roots.push(workspaceRoot);
+    const firstMarker = join(workspaceRoot, 'next-job-ran');
+    const secondMarker = join(workspaceRoot, 'replayed-job-ran');
+    const logger = mockLogger();
+    const projectId = 'prj_0000000000000001';
+    const platform = new PlatformContainer();
+    platform.setAdapter('logger', logger);
+    platform.setAdapter('processExecutor', createDefaultProcessExecutor(logger));
+    const executionBackend = createExecutionBackend({ platform, mode: 'in-process' });
+    const engine = new WorkflowEngine({
+      projectId, cache: new InMemoryCache(), storage: new InMemoryStorage(), events: new InMemoryEventBus(),
+      logger, secretProvider: new EnvSecretProvider(), workspaceRoot,
+    });
+    const makeRun = (name: string, marker: string) => engine.createRun({
+      spec: {
+        name, version: '1.0.0', on: { manual: true },
+        jobs: { main: { runsOn: 'local', steps: [{ name: 'Write marker', uses: 'builtin:shell', with: {
+          command: `echo ran > '${marker}'`,
+        } }] } },
+      },
+      trigger: { type: 'manual' }, metadata: { workflowId: name },
+    });
+    const cancelledRun = await makeRun('stale-cancelled-queue-entry', join(workspaceRoot, 'must-not-run'));
+    const nextRun = await makeRun('unrelated-next-job', firstMarker);
+    const replayRun = await makeRun('unrelated-replayed-job', secondMarker);
+    const registry = await openCatalog({ platformRoot: workspaceRoot, projectRoot: workspaceRoot }, {
+      resolvePlatformVersion: async () => 'test',
+    });
+    const worker = await createWorkflowWorker({
+      engine, secretProvider: new EnvSecretProvider(), cliApi: registry, logger,
+      platform: { executionBackend, hasExecutionBackend: true, getAdapter: () => undefined },
+      workspaceRoot, projectRoot: workspaceRoot, projectId, concurrency: 1,
+    });
+    const originalMarkJobStarted = engine.markJobStarted.bind(engine);
+    let releaseClaim!: () => void;
+    const claimGate = new Promise<void>((resolve) => { releaseClaim = resolve; });
+    let claimObserved!: () => void;
+    const claimStarted = new Promise<void>((resolve) => { claimObserved = resolve; });
+    let staleStartCalls = 0;
+    vi.spyOn(engine, 'markJobStarted').mockImplementation(async (runId, jobId) => {
+      if (runId === cancelledRun.id) {
+        staleStartCalls++;
+        if (staleStartCalls === 1) {
+          claimObserved();
+          await claimGate;
+        }
+      }
+      return originalMarkJobStarted(runId, jobId);
+    });
+
+    let workerRun: Promise<void> | undefined;
+    try {
+      workerRun = worker.start();
+      await claimStarted;
+      await engine.cancelRun(cancelledRun.id);
+      await engine.getScheduler().enqueueJob(cancelledRun.id, cancelledRun.jobs[0]!, 'normal');
+      releaseClaim();
+
+      await vi.waitFor(async () => {
+        expect((await engine.getRun(nextRun.id))?.status).toBe('success');
+        expect((await engine.getRun(replayRun.id))?.status).toBe('success');
+      }, { timeout: 3500, interval: 25 });
+      expect(staleStartCalls).toBe(2);
+      expect(await readFile(firstMarker, 'utf8')).toContain('ran');
+      expect(await readFile(secondMarker, 'utf8')).toContain('ran');
+      await expect(engine.getRun(cancelledRun.id)).resolves.toMatchObject({
+        status: 'cancelled', jobs: [{ status: 'cancelled', steps: [{ status: 'cancelled' }] }],
+      });
+    } finally {
+      releaseClaim();
+      await worker.stop();
+      await workerRun;
+      await executionBackend.shutdown();
+      await platform.shutdown();
+      await registry.dispose();
+    }
+  }, 10000);
+
   // case: S-243.5
   it.each(['timeout', 'cancel'] as const)('stops a real shell child on %s and terminalizes the run', async (termination) => {
     const workspaceRoot = await mkdtemp(join(tmpdir(), 'workflow-live-timeout-'));
@@ -196,7 +436,10 @@ describe('live workflow failure terminalization', () => {
         expect(isProcessAlive(childPid!)).toBe(true);
         await engine.cancelRun(run.id);
         expect(isProcessAlive(childPid!)).toBe(false);
-        await expect(engine.getRun(run.id)).resolves.toMatchObject({ status: 'cancelled' });
+        await expect(engine.getRun(run.id)).resolves.toMatchObject({
+          status: 'cancelled',
+          jobs: [{ status: 'cancelled', finishedAt: expect.any(String), steps: [{ status: 'cancelled', finishedAt: expect.any(String) }] }],
+        });
         return;
       }
       await vi.waitFor(async () => {
@@ -382,9 +625,11 @@ describe('live workflow failure terminalization', () => {
 function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
+    const state = execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim();
+    return state.length > 0 && !/^[ZX]/.test(state);
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ESRCH') { return false; }
+    if (error instanceof Error && 'status' in error && error.status === 1) { return false; }
     throw error;
   }
 }

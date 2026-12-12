@@ -2577,7 +2577,7 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             home.mkdir()
             receipt.parent.mkdir(parents=True)
             secret_state.parent.mkdir(parents=True, exist_ok=True)
-            decoy_secret_state.parent.mkdir(parents=True)
+            decoy_secret_state.parent.mkdir(parents=True, exist_ok=True)
             receipt.write_text(json.dumps({"plan": {"request": {
                 "platformRoot": str(platform), "serviceProfile": "default",
             }}}), encoding="utf-8")
@@ -2588,7 +2588,7 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             }), encoding="utf-8")
             decoy_secret_state.write_text(json.dumps({
                 "schema": 2, "generation": 1,
-                "requirements": {"gateway.internalSecret": secret},
+                "requirements": {"gateway.internalSecret": "unrelated-decoy-value"},
             }), encoding="utf-8")
             seen = []
             diagnostics = {}
@@ -2611,6 +2611,8 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                     diagnostics=diagnostics))
 
             self.assertEqual(len(seen), 1)
+            self.assertEqual(json.loads(secret_state.read_text(encoding="utf-8"))["generation"], 2)
+            self.assertEqual(json.loads(decoy_secret_state.read_text(encoding="utf-8"))["generation"], 1)
             args = seen[0]
             self.assertIn("--input", args)
             self.assertIn(str(platform), args)

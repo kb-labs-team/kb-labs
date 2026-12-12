@@ -307,7 +307,20 @@ export class WorkflowEngine {
     }
   }
 
+  /**
+   * Signal local shell executors immediately, before callers perform a state
+   * read that may be serialized behind an in-flight identity write. This only
+   * stops local work; `cancelRun` remains responsible for persisting the
+   * terminal state before cancellation is considered complete.
+   */
+  signalLocalShellCancellation(runId: string): void {
+    for (const execution of this.localShellExecutions.get(runId) ?? []) {
+      execution.controller.abort()
+    }
+  }
+
   async cancelRun(runId: string): Promise<WorkflowOperationResult> {
+    this.signalLocalShellCancellation(runId)
     const pending = this.cancellations.get(runId)
     if (pending) { return pending }
 
@@ -336,11 +349,31 @@ export class WorkflowEngine {
     try {
       await this.transitionRunTerminal(runId, 'cancelled', (draft) => {
         draft.finishedAt = new Date().toISOString()
+        for (const job of draft.jobs) {
+          // Keep the run, jobs, and steps terminal in the same durable write.
+          if (!isTerminal(job.status, 'job')) {
+            assertTransition('job', job.status, 'cancelled')
+            job.status = 'cancelled'
+            job.finishedAt = draft.finishedAt
+            job.eventSequence = draft.eventSequence
+          }
+          for (const step of job.steps) {
+            if (!isTerminal(step.status, 'step')) {
+              assertTransition('step', step.status, 'cancelled')
+              step.status = 'cancelled'
+              step.finishedAt = draft.finishedAt
+              step.eventSequence = draft.eventSequence
+            }
+          }
+        }
       })
     } catch (error) {
       // A concurrent completion may have already finalized this run.
       if (error instanceof IllegalStateTransitionError) {
-        return { ancillaryFailures }
+        const latest = await this.getRun(runId)
+        if (!latest || isTerminal(latest.status, 'run')) {
+          return { ancillaryFailures }
+        }
       }
       throw error
     }
@@ -383,13 +416,16 @@ export class WorkflowEngine {
     for (const parent of runs) {
       for (const job of parent.jobs) {
         for (const step of job.steps) {
-          if (step.status !== 'waiting_child') {continue}
           const childRunId = step.metadata?.['childRunId']
-          if (typeof childRunId !== 'string') {continue}
+          const parentCancelled = parent.status === 'cancelled'
+          if (typeof childRunId !== 'string' || (step.status !== 'waiting_child' && !parentCancelled)) {continue}
 
           const child = await this.getRun(childRunId)
-          if (parent.status === 'cancelled') {
-            if (child && !isTerminal(child.status, 'run')) {await this.cancelRun(child.id)}
+          if (parentCancelled) {
+            if (child && !isTerminal(child.status, 'run')) {
+              await this.cancelRun(child.id)
+              reconciled++
+            }
             continue
           }
           if (!child) {
@@ -418,7 +454,8 @@ export class WorkflowEngine {
   async reconcileChildInvocation(childRunId: string): Promise<number> {
     const parents = (await this.listStoredRuns()).filter((run) =>
       run.jobs.some((job) => job.steps.some((step) =>
-        step.status === 'waiting_child' && step.metadata?.['childRunId'] === childRunId,
+        (step.status === 'waiting_child' || run.status === 'cancelled')
+          && step.metadata?.['childRunId'] === childRunId,
       )),
     )
     if (parents.length === 0) {return 0}
@@ -498,21 +535,17 @@ export class WorkflowEngine {
     policyOverride?: false | { max: number; backoff?: 'exp' | 'lin'; initialIntervalMs?: number; maxIntervalMs?: number; on?: string[] }
   ): Promise<WorkflowOperationResult> {
     const ancillaryFailures: WorkflowAncillaryFailure[] = []
-    const run = await this.stateStore.getRun(runId)
-    if (!run) {
-      this.logger.warn('Cannot mark job as failed: run not found', { runId, jobId })
-      return { ancillaryFailures }
+    const outcome: { job: JobRun | null; runFound: boolean; attemptBeforeFailure: number } = {
+      job: null, runFound: false, attemptBeforeFailure: 0,
     }
-
-    const job = run.jobs.find((j) => j.id === jobId)
-    if (!job) {
-      this.logger.warn('Cannot mark job as failed: job not found', { runId, jobId })
-      return { ancillaryFailures }
-    }
-
-    // Update job status to failed
-    await this.stateStore.transitionJob(runId, jobId, 'failed', (draft) => {
-      draft.error = {
+    await this.stateStore.updateRunIf(runId, (draft) => {
+      outcome.runFound = true
+      if (isTerminal(draft.status, 'run')) { return false }
+      const current = draft.jobs.find((candidate) => candidate.id === jobId)
+      if (!current || isTerminal(current.status, 'job')) { return false }
+      assertTransition('job', current.status, 'failed')
+      outcome.attemptBeforeFailure = current.attempt || 0
+      current.error = {
         message: error.message,
         code: error.code,
         hint: error.hint,
@@ -521,10 +554,21 @@ export class WorkflowEngine {
         stack: error.stack,
         timestamp: new Date().toISOString(),
       }
-      draft.finishedAt = new Date().toISOString()
-      draft.attempt = (draft.attempt || 0) + 1
+      current.status = 'failed'
+      current.finishedAt = new Date().toISOString()
+      current.attempt = (current.attempt || 0) + 1
+      current.eventSequence = draft.eventSequence
+      outcome.job = current
+      return true
     })
-
+    if (!outcome.job) {
+      this.logger.warn(
+        outcome.runFound ? 'Cannot mark job as failed: job not found' : 'Cannot mark job as failed: run not found',
+        { runId, jobId },
+      )
+      return { ancillaryFailures }
+    }
+    const job = outcome.job
     const classified = failure ?? classifyFailure(error, { source: 'execution', phase: 'response' })
     const retryConfig: RetryPolicyConfig | undefined = policyOverride !== undefined && typeof policyOverride !== 'boolean'
       ? {
@@ -540,42 +584,46 @@ export class WorkflowEngine {
     const retryDecision = policyOverride === false
       ? { retry: false, reason: 'policy_denied' as const, delayMs: 0 }
       : retryConfig
-      ? decideRetry({ failure: classified, attempt: job.attempt || 0, policy: retryConfig })
-      : decideRetry({ failure: classified, attempt: job.attempt || 0 })
+      ? decideRetry({ failure: classified, attempt: outcome.attemptBeforeFailure, policy: retryConfig })
+      : decideRetry({ failure: classified, attempt: outcome.attemptBeforeFailure })
 
     // Check if should retry
     if (retryDecision.retry) {
       const backoffMs = retryDecision.delayMs
+      const expectedAttempt = job.attempt
       // Re-queue job after backoff
       setTimeout(async () => {
         await this.runAncillaryOperation(runId, jobId, 'scheduler.retry', async () => {
-          try {
-            await this.stateStore.transitionJob(runId, jobId, 'queued', (draft) => {
-              draft.error = undefined
-              draft.startedAt = undefined
-              draft.finishedAt = undefined
+          const retry: { job: JobRun | null } = { job: null }
+          await this.stateStore.updateRunIf(runId, (draft) => {
+            if (isTerminal(draft.status, 'run')) { return false }
+            const current = draft.jobs.find((candidate) => candidate.id === jobId)
+            if (!current || current.status !== 'failed' || current.attempt !== expectedAttempt) { return false }
+            assertTransition('job', current.status, 'queued')
+            current.status = 'queued'
+            current.error = undefined
+            current.startedAt = undefined
+            current.finishedAt = undefined
+            current.eventSequence = draft.eventSequence
+            retry.job = current
+            return true
+          })
+          if (!retry.job) {
+            this.logger.info('Dropping stale job retry: run/job attempt is no longer active', {
+              runId, jobId, expectedAttempt,
             })
-          } catch (transitionError) {
-            if (transitionError instanceof IllegalStateTransitionError) {
-              this.logger.info('Dropping stale job retry: job is no longer failed', { runId, jobId })
-              return
-            }
-            throw transitionError
+            return
           }
-
-          const updatedRun = await this.stateStore.getRun(runId)
-          const updatedJob = updatedRun?.jobs.find((candidate) => candidate.id === jobId)
-          if (updatedJob) {
-            await this.scheduler.enqueueJob(runId, updatedJob, updatedJob.priority ?? 'normal')
-          }
+          const updatedJob = retry.job
+          await this.scheduler.enqueueJob(runId, updatedJob, updatedJob.priority ?? 'normal')
           this.logger.info('Job re-queued for retry', { runId, jobId })
         }, ancillaryFailures)
       }, backoffMs)
 
-      this.logger.error('Job failed', error, { runId, jobId, attempt: (job.attempt || 0) + 1 })
+      this.logger.error('Job failed', error, { runId, jobId, attempt: job.attempt || 0 })
       await this.runAncillaryOperation(runId, jobId, 'analytics.job.failed', async () => {
         await this.analytics?.track('workflow.job.failed', {
-          runId, jobId, jobName: job.jobName, attempt: (job.attempt || 0) + 1,
+          runId, jobId, jobName: job.jobName, attempt: job.attempt || 0,
           errorMessage: error.message, willRetry: true, failureKind: classified.kind, failureCode: classified.code,
         })
       }, ancillaryFailures)
@@ -583,15 +631,15 @@ export class WorkflowEngine {
         type: EVENT_NAMES.job.failed,
         runId,
         jobId,
-        payload: { jobName: job.jobName, error: error.message, attempt: (job.attempt || 0) + 1 },
+        payload: { jobName: job.jobName, error: error.message, attempt: job.attempt || 0 },
       }), ancillaryFailures)
-      this.logger.info('Scheduling job retry', { runId, jobId, attempt: (job.attempt || 0) + 1, backoffMs })
+      this.logger.info('Scheduling job retry', { runId, jobId, attempt: job.attempt || 0, backoffMs })
     } else {
       await this.checkRunCompletion(runId, jobId, ancillaryFailures)
-      this.logger.error('Job failed', error, { runId, jobId, attempt: (job.attempt || 0) + 1 })
+      this.logger.error('Job failed', error, { runId, jobId, attempt: job.attempt || 0 })
       await this.runAncillaryOperation(runId, jobId, 'analytics.job.failed', async () => {
         await this.analytics?.track('workflow.job.failed', {
-          runId, jobId, jobName: job.jobName, attempt: (job.attempt || 0) + 1,
+          runId, jobId, jobName: job.jobName, attempt: job.attempt || 0,
           errorMessage: error.message, willRetry: false, failureKind: classified.kind, failureCode: classified.code,
         })
       }, ancillaryFailures)
@@ -599,7 +647,7 @@ export class WorkflowEngine {
         type: EVENT_NAMES.job.failed,
         runId,
         jobId,
-        payload: { jobName: job.jobName, error: error.message, attempt: (job.attempt || 0) + 1 },
+        payload: { jobName: job.jobName, error: error.message, attempt: job.attempt || 0 },
       }), ancillaryFailures)
       let cancelledJobs: Array<{ jobId: string; jobName: string; reason: string }> = []
       await this.runAncillaryOperation(runId, jobId, 'workflow.jobs.cancel-downstream', async () => {
@@ -637,35 +685,51 @@ export class WorkflowEngine {
    * Interrupted jobs will be retried on next daemon startup.
    */
   async markJobInterrupted(runId: string, jobId: string): Promise<void> {
-    await this.stateStore.transitionJob(runId, jobId, 'interrupted', (draft) => {
-      draft.finishedAt = new Date().toISOString()
+    let interrupted = false
+    await this.stateStore.updateRunIf(runId, (run) => {
+      if (isTerminal(run.status, 'run')) { return false }
+      const job = run.jobs.find((candidate) => candidate.id === jobId)
+      if (!job || isTerminal(job.status, 'job')) { return false }
+      assertTransition('job', job.status, 'interrupted')
+      job.status = 'interrupted'
+      job.finishedAt = new Date().toISOString()
+      job.eventSequence = run.eventSequence
+      interrupted = true
+      return true
     })
 
-    this.logger.warn('Job interrupted', { runId, jobId })
+    if (interrupted) { this.logger.warn('Job interrupted', { runId, jobId }) }
   }
 
   /**
    * Mark job as started (running).
    */
-  async markJobStarted(runId: string, jobId: string): Promise<void> {
-    await this.stateStore.transitionJob(runId, jobId, 'running', (draft) => {
-      draft.startedAt = new Date().toISOString()
-    })
+  async markJobStarted(runId: string, jobId: string): Promise<boolean | void> {
+    let startedJob: JobRun | null = null
+    await this.stateStore.updateRunIf(runId, (run) => {
+      if (isTerminal(run.status, 'run')) { return false }
+      const job = run.jobs.find((candidate) => candidate.id === jobId)
+      // Gate skip re-enqueues the current running job so its loop can continue
+      // from the updated snapshot. Keep that existing running→running path,
+      // while refusing to start work after cancellation terminalizes the run.
+      if (!job || (job.status !== 'queued' && job.status !== 'running')) { return false }
 
-    // Promote run status to 'running' when first job starts. Deliberately
-    // NOT `transitionRun` here: this is an opportunistic "if still queued,
-    // promote" check, not an assertion that the run must currently be
-    // 'queued' — the run may already be 'running' (a later job in the same
-    // run starting) or, more rarely, something else entirely, and both
-    // should stay a silent no-op rather than throw.
-    await this.stateStore.updateRun(runId, (draft) => {
-      if (draft.status === 'queued') {
-        draft.status = 'running'
-        if (!draft.startedAt) {
-          draft.startedAt = new Date().toISOString()
-        }
+      const startedAt = new Date().toISOString()
+      if (job.status === 'queued') {
+        assertTransition('job', job.status, 'running')
+        job.status = 'running'
+        job.startedAt = startedAt
+        job.eventSequence = run.eventSequence
       }
+      startedJob = job
+      if (run.status === 'queued') {
+        assertTransition('run', run.status, 'running')
+        run.status = 'running'
+        run.startedAt ??= startedAt
+      }
+      return true
     })
+    if (!startedJob) { return false }
 
     this.logger.info('Job started', { runId, jobId })
 
@@ -685,6 +749,7 @@ export class WorkflowEngine {
       jobId,
       payload: { jobName: job?.jobName },
     })
+    return true
   }
 
   /**
@@ -692,14 +757,22 @@ export class WorkflowEngine {
    */
   async markJobCompleted(runId: string, jobId: string): Promise<WorkflowOperationResult> {
     const ancillaryFailures: WorkflowAncillaryFailure[] = []
-    const run = await this.getRun(runId)
-    const job = run?.jobs.find((j) => j.id === jobId)
+    const outcome: { job: JobRun | null } = { job: null }
+    await this.stateStore.updateRunIf(runId, (draft) => {
+      if (isTerminal(draft.status, 'run')) { return false }
+      const current = draft.jobs.find((candidate) => candidate.id === jobId)
+      if (!current || isTerminal(current.status, 'job')) { return false }
+      assertTransition('job', current.status, 'success')
+      current.status = 'success'
+      current.finishedAt = new Date().toISOString()
+      current.eventSequence = draft.eventSequence
+      outcome.job = current
+      return true
+    })
+    if (!outcome.job) { return { ancillaryFailures } }
+    const job = outcome.job
     const startTime = job?.startedAt ? new Date(job.startedAt).getTime() : Date.now()
     const duration = Date.now() - startTime
-
-    await this.stateStore.transitionJob(runId, jobId, 'success', (draft) => {
-      draft.finishedAt = new Date().toISOString()
-    })
     const dispatch = { jobs: [] as JobRun[], skipped: [] as JobRun[] }
     if (job?.jobName) {
       const run = await this.stateStore.getRun(runId)
@@ -881,10 +954,21 @@ export class WorkflowEngine {
   /**
    * Mark step as started (running).
    */
-  async markStepStarted(runId: string, jobId: string, stepId: string): Promise<void> {
-    const step = await this.stateStore.transitionStep(runId, jobId, stepId, 'running', (draft) => {
-      draft.startedAt = new Date().toISOString()
+  async markStepStarted(runId: string, jobId: string, stepId: string): Promise<boolean | void> {
+    const outcome: { step: StepRun | null } = { step: null }
+    await this.stateStore.updateRunIf(runId, (run) => {
+      if (isTerminal(run.status, 'run')) { return false }
+      const current = run.jobs.find((candidate) => candidate.id === jobId)?.steps.find((candidate) => candidate.id === stepId)
+      if (!current || current.status === 'cancelled') { return false }
+      assertTransition('step', current.status, 'running')
+      current.status = 'running'
+      current.startedAt = new Date().toISOString()
+      current.eventSequence = run.eventSequence
+      outcome.step = current
+      return true
     })
+    if (!outcome.step) { return false }
+    const step = outcome.step
 
     this.logger.debug('Step started', { runId, jobId, stepId })
 
@@ -894,6 +978,7 @@ export class WorkflowEngine {
       jobId,
       stepId,
     }, step?.eventSequence)
+    return true
   }
 
   /**
@@ -905,12 +990,22 @@ export class WorkflowEngine {
     stepId: string,
     output?: unknown,
   ): Promise<void> {
-    const step = await this.stateStore.transitionStep(runId, jobId, stepId, 'success', (draft) => {
-      draft.finishedAt = new Date().toISOString()
-      if (output !== undefined) {
-        draft.outputs = output as Record<string, unknown>
-      }
+    const outcome: { step: StepRun | null } = { step: null }
+    await this.stateStore.updateRunIf(runId, (run) => {
+      if (isTerminal(run.status, 'run')) { return false }
+      const job = run.jobs.find((candidate) => candidate.id === jobId)
+      const current = job?.steps.find((candidate) => candidate.id === stepId)
+      if (!current || isTerminal(current.status, 'step')) { return false }
+      assertTransition('step', current.status, 'success')
+      current.status = 'success'
+      current.finishedAt = new Date().toISOString()
+      current.eventSequence = run.eventSequence
+      if (output !== undefined) { current.outputs = output as Record<string, unknown> }
+      outcome.step = current
+      return true
     })
+    if (!outcome.step) { return }
+    const step = outcome.step
 
     this.logger.debug('Step completed', { runId, jobId, stepId })
 
@@ -933,9 +1028,17 @@ export class WorkflowEngine {
     error: Error & { code?: string; hint?: string; details?: Record<string, unknown>; diagnostics?: unknown[] },
     outputs?: Record<string, unknown>,
   ): Promise<void> {
-    const step = await this.stateStore.transitionStep(runId, jobId, stepId, 'failed', (draft) => {
-      draft.finishedAt = new Date().toISOString()
-      draft.error = {
+    const outcome: { step: StepRun | null } = { step: null }
+    await this.stateStore.updateRunIf(runId, (run) => {
+      if (isTerminal(run.status, 'run')) { return false }
+      const job = run.jobs.find((candidate) => candidate.id === jobId)
+      const current = job?.steps.find((candidate) => candidate.id === stepId)
+      if (!current || isTerminal(current.status, 'step')) { return false }
+      assertTransition('step', current.status, 'failed')
+      current.status = 'failed'
+      current.finishedAt = new Date().toISOString()
+      current.eventSequence = run.eventSequence
+      current.error = {
         message: error.message,
         code: error.code,
         hint: error.hint,
@@ -943,8 +1046,12 @@ export class WorkflowEngine {
         diagnostics: error.diagnostics,
         stack: error.stack,
       }
-      if (outputs) {draft.outputs = outputs}
+      if (outputs) { current.outputs = outputs }
+      outcome.step = current
+      return true
     })
+    if (!outcome.step) { return }
+    const step = outcome.step
 
     this.logger.debug('Step failed', { runId, jobId, stepId, error: error.message })
 
@@ -1009,17 +1116,31 @@ export class WorkflowEngine {
     jobId: string,
     stepId: string,
     childRunId: string,
-  ): Promise<void> {
-    await this.stateStore.transitionJob(runId, jobId, 'waiting_child', (jobDraft) => {
-      const step = jobDraft.steps.find((s) => s.id === stepId)
-      if (!step) {
-        return
-      }
+  ): Promise<boolean> {
+    let linked = false
+    await this.stateStore.updateRunIf(runId, (run) => {
+      if (isTerminal(run.status, 'run')) { return false }
+      const job = run.jobs.find((candidate) => candidate.id === jobId)
+      const step = job?.steps.find((candidate) => candidate.id === stepId)
+      if (!job || isTerminal(job.status, 'job') || !step || isTerminal(step.status, 'step')) { return false }
+      assertTransition('job', job.status, 'waiting_child')
+      job.status = 'waiting_child'
+      job.eventSequence = run.eventSequence
       assertTransition('step', step.status, 'waiting_child')
       step.status = 'waiting_child'
       step.startedAt ??= new Date().toISOString()
+      step.eventSequence = run.eventSequence
       step.metadata = { ...(step.metadata ?? {}), childRunId }
+      linked = true
+      return true
     })
+    if (!linked) {
+      // The child can be created while cancellation wins the parent lock. Its
+      // persisted reverse link allows startup recovery, and cancelling it now
+      // closes the live orphan window without relying on a later restart.
+      await this.cancelRun(childRunId)
+      return false
+    }
 
     await this.publishEvent({
       type: EVENT_NAMES.step.waitingChild,
@@ -1028,15 +1149,25 @@ export class WorkflowEngine {
       stepId,
       payload: { childRunId },
     })
+    return true
   }
 
   /** Re-queue a parked parent job after its child workflow reaches a terminal state. */
   async resumeJob(runId: string, jobId: string): Promise<void> {
-    const job = await this.stateStore.transitionJob(runId, jobId, 'queued', (draft) => {
-      draft.finishedAt = undefined
+    const outcome: { job: JobRun | null } = { job: null }
+    await this.stateStore.updateRunIf(runId, (run) => {
+      if (isTerminal(run.status, 'run')) { return false }
+      const job = run.jobs.find((candidate) => candidate.id === jobId)
+      if (!job || job.status !== 'waiting_child') { return false }
+      assertTransition('job', job.status, 'queued')
+      job.status = 'queued'
+      job.finishedAt = undefined
+      job.eventSequence = run.eventSequence
+      outcome.job = job
+      return true
     })
-    if (job) {
-      await this.scheduler.enqueueJob(runId, job, job.priority ?? 'normal')
+    if (outcome.job) {
+      await this.scheduler.enqueueJob(runId, outcome.job, outcome.job.priority ?? 'normal')
     }
   }
 

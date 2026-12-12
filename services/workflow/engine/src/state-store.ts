@@ -264,6 +264,29 @@ export class StateStore {
     return this.updateRunRecord(runId, mutator, false)
   }
 
+  /**
+   * Apply an atomic run mutation only when its guarded condition still holds.
+   * Returning false leaves the record and event sequence untouched.
+   */
+  async updateRunIf(
+    runId: string,
+    mutator: (draft: WorkflowRun) => boolean,
+  ): Promise<WorkflowRun | null> {
+    return withLock(this.cache, `kb:lock:run:${runId}`, async () => {
+      const run = await this.getRun(runId)
+      if (!run) { return null }
+
+      const draft = clone(run)
+      draft.eventSequence = run.eventSequence + 1
+      if (!mutator(draft)) { return null }
+      if (run.status !== draft.status && isTerminal(draft.status, 'run')) {
+        throw new Error(`Workflow run status "${draft.status}" can only be written by the terminal transition owner`)
+      }
+      await this.saveRun(draft)
+      return draft
+    })
+  }
+
   private async updateRunRecord(
     runId: string,
     mutator: (draft: WorkflowRun) => WorkflowRun | void,

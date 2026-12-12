@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import workflow_steps
 from installed_fixture import configure_hermetic_cli_fixture, layout_value
-from journey_selection import read_journey_selection
+from journey_selection import read_journey_selection, use_journey_selection
 from service_steps import Journey
 from invocations import catalogued_error_hint, catalogued_error_message
 import jsonl
@@ -48,6 +48,124 @@ class WorkflowJourneyTests(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     workflow_steps._workflow_failure_log_records(
                         {"data": {"data": {"logs": records}}}, plugin_id=plugin_id, run_id=run_id)
+
+    def test_s008_7_cancellation_requires_finished_run_job_and_step(self):
+        with tempfile.TemporaryDirectory(prefix="journey-cancel-details-") as temporary:
+            project = Path(temporary)
+            (project / ".kb" / "workflows").mkdir(parents=True)
+            process_tree_running = [True]
+            commands = []
+            finished_at = "2026-12-12T12:34:56Z"
+            detail = {"id": "cancel-run", "name": "journey-cancel", "status": "cancelled",
+                      "finishedAt": finished_at, "jobs": [{
+                          "id": "wait", "name": "wait", "status": "cancelled", "finishedAt": finished_at,
+                          "steps": [{"spec": {"id": "wait"}, "name": "Wait for cancellation",
+                                     "status": "cancelled", "finishedAt": finished_at}],
+                      }]}
+
+            def fake_run(args, *, env, cwd, timeout=120, input_text=None):
+                commands.append(args)
+                if args[:2] == ["workflow", "run"]:
+                    (cwd / ".kb" / "workflow-cancel-pids").write_text("321 322\n", encoding="utf-8")
+                    return CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
+                        "runId": "cancel-run", "status": "running"}}))
+                if args[:3] == ["workflow", "runs", "view"] and "--json=all" in args:
+                    return CompletedProcess(args, 0, json.dumps({"ok": True, "data": detail}))
+                if args[:3] == ["workflow", "runs", "view"]:
+                    return CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
+                        "id": "cancel-run", "name": "journey-cancel",
+                        "status": "running" if process_tree_running[0] else "cancelled"}}))
+                if args[:3] == ["workflow", "runs", "cancel"]:
+                    if process_tree_running[0]:
+                        process_tree_running[0] = False
+                        return CompletedProcess(args, 0, "Cancellation requested for cancel-run")
+                    return CompletedProcess(args, 1, "Workflow run is already finished")
+                return CompletedProcess(args, 1, "unexpected fake CLI command")
+
+            with patch.object(workflow_steps, "run_cli", side_effect=fake_run), \
+                    patch.object(workflow_steps, "_local_process_running",
+                                 side_effect=lambda _pid: process_tree_running[0]):
+                journey = Journey("local", "s008-cancellation-details")
+                workflow_steps._cancellation_case(journey, env={"HOME": temporary}, project=project,
+                                                   clock=lambda: 0.0, sleep=lambda _seconds: None)
+
+            claims = {claim["claimId"]: claim["status"] for claim in journey.result().case_run["claims"]}
+            self.assertEqual(claims.get("S-008.7"), "PASS", (claims, journey.steps))
+            self.assertIn(["workflow", "runs", "view", "cancel-run", "--json=all"], commands)
+
+            missing_finish_time = json.loads(json.dumps(detail))
+            del missing_finish_time["jobs"][0]["steps"][0]["finishedAt"]
+            with self.assertRaisesRegex(AssertionError, "active step cancelled with finishedAt"):
+                workflow_steps._assert_cancelled_run_tree_finished(missing_finish_time)
+
+    def test_s008_7_and_s008_4_partial_selections_run_cancellation_dependencies(self):
+        prerequisites = {
+            "S-008.7": ["start active workflow for cancellation", "request workflow cancellation",
+                        "verify cancelled workflow status"],
+            "S-008.4": ["start active workflow for cancellation", "request workflow cancellation",
+                        "verify cancelled workflow status", "verify cancelled run, job, and step details"],
+        }
+        for claim, required_steps in prerequisites.items():
+            with self.subTest(claim=claim), tempfile.TemporaryDirectory(
+                    prefix=f"journey-{claim.replace('.', '-')}-selection-") as temporary:
+                project = Path(temporary)
+                (project / ".kb" / "workflows").mkdir(parents=True)
+                process_tree_running = [True]
+                finished_at = "2026-12-12T12:34:56Z"
+                detail = {"id": "cancel-run", "name": "journey-cancel", "status": "cancelled",
+                          "finishedAt": finished_at, "jobs": [{
+                              "id": "wait", "name": "wait", "status": "cancelled", "finishedAt": finished_at,
+                              "steps": [{"spec": {"id": "wait"}, "name": "Wait for cancellation",
+                                         "status": "cancelled", "finishedAt": finished_at}],
+                          }]}
+
+                def fake_run(args, *, env, cwd, timeout=120, input_text=None):
+                    if args[:2] == ["workflow", "run"]:
+                        (cwd / ".kb" / "workflow-cancel-pids").write_text("321 322\n", encoding="utf-8")
+                        return CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
+                            "runId": "cancel-run", "status": "running"}}))
+                    if args[:3] == ["workflow", "runs", "view"] and "--json=all" in args:
+                        return CompletedProcess(args, 0, json.dumps({"ok": True, "data": detail}))
+                    if args[:3] == ["workflow", "runs", "view"]:
+                        return CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
+                            "id": "cancel-run", "name": "journey-cancel",
+                            "status": "running" if process_tree_running[0] else "cancelled"}}))
+                    if args[:3] == ["workflow", "runs", "cancel"]:
+                        if process_tree_running[0]:
+                            process_tree_running[0] = False
+                            return CompletedProcess(args, 0, "Cancellation requested for cancel-run")
+                        return CompletedProcess(args, 1, "Workflow run is already finished")
+                    return CompletedProcess(args, 1, "unexpected fake CLI command")
+
+                selection = read_journey_selection({
+                    "KB_JOURNEY_CASES": claim,
+                    "KB_JOURNEY_SELECTED_STEPS": claim,
+                    "KB_JOURNEY_PREREQUISITE_STEPS": json.dumps(required_steps),
+                    "KB_JOURNEY_PREREQUISITE_FLOWS": "[]",
+                })
+                with patch.object(workflow_steps, "run_cli", side_effect=fake_run), \
+                        patch.object(workflow_steps, "_local_process_running",
+                                     side_effect=lambda _pid: process_tree_running[0]), \
+                        use_journey_selection(selection):
+                    journey = Journey("local", f"{claim}-partial")
+                    workflow_steps._cancellation_case(journey, env={"HOME": temporary}, project=project,
+                                                       clock=lambda: 0.0, sleep=lambda _seconds: None)
+
+                steps = {step.name: step for step in journey.steps}
+                self.assertEqual(steps["request workflow cancellation"].status, "PASS")
+                self.assertEqual(steps["verify cancelled workflow status"].status, "PASS")
+                self.assertIn("step:case:S-008.2",
+                              steps["verify cancelled workflow status"].details["requires"])
+                if claim == "S-008.7":
+                    self.assertEqual(steps["verify cancelled run, job, and step details"].status, "PASS")
+                    self.assertEqual(steps["reject cancellation after workflow finished"].status, "SKIPPED")
+                else:
+                    self.assertEqual(steps["verify cancelled run, job, and step details"].status, "PASS")
+                    self.assertEqual(steps["reject cancellation after workflow finished"].status, "PASS",
+                                     steps["reject cancellation after workflow finished"].message)
+                    self.assertEqual(steps["reject cancellation after workflow finished"].details["requires"], [
+                        "step:case:S-008.2", "step:case:S-008.7",
+                    ])
 
     def test_local_process_probe_uses_the_shared_harness_process_owner(self):
         with patch("workflow_steps.probe_harness_command") as probe:
@@ -231,7 +349,7 @@ class WorkflowJourneyTests(unittest.TestCase):
     def test_new_workflow_claims_fail_against_fake_cli_errors(self):
         cases = {
             workflow_steps._solo_workflow_case: {f"S-002.{step}" for step in range(1, 7)},
-            workflow_steps._cancellation_case: {f"S-008.{step}" for step in range(1, 5)},
+            workflow_steps._cancellation_case: {*(f"S-008.{step}" for step in range(1, 5)), "S-008.7"},
             workflow_steps._live_progress_case: {f"S-027.{step}" for step in range(1, 4)},
             workflow_steps._real_work_case: {f"S-028.{step}" for step in range(1, 4)},
             workflow_steps._rerun_case: {f"S-143.{step}" for step in range(1, 5)},
@@ -265,7 +383,8 @@ class WorkflowJourneyTests(unittest.TestCase):
                     self.assertEqual(set(statuses), expected_claims)
                     if helper is workflow_steps._cancellation_case:
                         expected_statuses = {"S-008.1": "FAIL", "S-008.2": "BLOCKED",
-                                             "S-008.3": "BLOCKED", "S-008.4": "BLOCKED"}
+                                             "S-008.3": "BLOCKED", "S-008.4": "BLOCKED",
+                                             "S-008.7": "BLOCKED"}
                     elif helper is workflow_steps._live_progress_case:
                         expected_statuses = {"S-027.1": "FAIL", "S-027.2": "BLOCKED", "S-027.3": "BLOCKED"}
                     elif helper is workflow_steps._rerun_case:
@@ -578,6 +697,8 @@ class WorkflowJourneyTests(unittest.TestCase):
                                  "source-run": "journey-rerun", "rerun-one": "journey-rerun",
                                  "rerun-failed": "journey-rerun"}.get(run_id, "journey-fails"),
                         "status": status,
+                        "finishedAt": "2026-12-12T12:34:56Z"
+                        if run_id == "cancel-run" and status == "cancelled" else None,
                         "trigger": {"type": "schedule", "metadata": {"cronId": "journey-cron"}}
                         if run_id == "cron-run" else {"type": "manual"},
                         "metadata": {"cronId": "journey-cron"} if run_id == "cron-run" else {},
@@ -585,9 +706,17 @@ class WorkflowJourneyTests(unittest.TestCase):
                                   {"message": "hello"} if run_id == "ok-run" else {},
                         "workflowId": "journey-rerun" if run_id in {"source-run", "rerun-one", "rerun-failed"} else
                                       "real-work" if run_id == "real-run" else "hello",
-                        "jobs": [{"steps": [{"id": "failed-run:smoke:0", "name": "Deliberate failure",
+                        "jobs": [{"id": "wait", "name": "wait", "status": "cancelled",
+                                  "finishedAt": "2026-12-12T12:34:56Z",
+                                  "steps": [{"spec": {"id": "wait"}, "name": "Wait for cancellation",
+                                             "status": "cancelled", "finishedAt": "2026-12-12T12:34:56Z"}]}]
+                        if run_id == "cancel-run" and status == "cancelled" else
+                        ([{"steps": [{"id": "failed-run:smoke:0", "name": "Deliberate failure",
                                               "spec": {"id": "deliberate-failure"}, "status": "failed",
-                                              "error": {"message": "journey-failure-diagnostic"}}]}]
+                                              "error": {"code": "WORKFLOW_SHELL_COMMAND_FAILED",
+                                                        "message": "command failed with exit code 23",
+                                                        "hint": "Inspect the failing command output.",
+                                                        "details": {"exitCode": "23"}}}]}]
                         if run_id == "failed-run" else ([{"steps": [
                             {"spec": {"id": "succeeds"}, "status": "success"},
                             {"spec": {"id": "fails"}, "status": "failed"}]}]
@@ -597,7 +726,7 @@ class WorkflowJourneyTests(unittest.TestCase):
                              ([{"steps": [
                                  {"spec": {"id": "write-marker"}, "status": "success"},
                                  {"spec": {"id": "check-health"}, "status": "success"}]}]
-                              if run_id == "real-run" else []))),
+                              if run_id == "real-run" else [])))),
                     }}
                     if run_id == "command-failed-run":
                         output["data"]["jobs"] = [{"steps": [{
@@ -773,7 +902,7 @@ class WorkflowJourneyTests(unittest.TestCase):
         claims = {claim["claimId"] for claim in result.case_run["claims"]}
         self.assertEqual(claims, {
             "S-002.1", "S-002.2", "S-002.3", "S-002.4", "S-002.5", "S-002.6",
-            "S-008.1", "S-008.2", "S-008.3", "S-008.4",
+            "S-008.1", "S-008.2", "S-008.3", "S-008.4", "S-008.7",
             "S-007.5",
             "S-027.1", "S-027.2", "S-027.3", "S-028.1", "S-028.2", "S-028.3",
             "S-143.1", "S-143.2", "S-143.3", "S-143.4",

@@ -162,6 +162,30 @@ def _workflow_run_jobs(detail: dict, command: str) -> list[dict]:
     return checked
 
 
+def _assert_cancelled_run_tree_finished(detail: dict) -> None:
+    command = "kb workflow runs view --json=all"
+    detail = _workflow_run_detail_data(detail, command)
+    if detail.get("status") != "cancelled" or not isinstance(detail.get("finishedAt"), str) or not detail["finishedAt"]:
+        raise AssertionError(f"{command} must report a cancelled run with finishedAt: {detail!r}")
+    jobs = _workflow_run_jobs(detail, command)
+    if len(jobs) != 1:
+        raise AssertionError(f"{command} cancellation fixture expected exactly one job: {detail!r}")
+    job = jobs[0]
+    if (_contract_status(job, command) != "cancelled"
+            or not isinstance(job.get("finishedAt"), str) or not job["finishedAt"]):
+        raise AssertionError(f"{command} must report the active job cancelled with finishedAt: {job!r}")
+    steps = job["steps"]
+    target_steps = [step for step in steps if step.get("spec", {}).get("id") == "wait"]
+    if len(target_steps) != 1:
+        raise AssertionError(f"{command} did not return exactly one wait step: {job!r}")
+    if any(_contract_status(step, command) == "running" for step in steps):
+        raise AssertionError(f"{command} still contains a running step after cancellation: {steps!r}")
+    target = target_steps[0]
+    if (_contract_status(target, command) != "cancelled"
+            or not isinstance(target.get("finishedAt"), str) or not target["finishedAt"]):
+        raise AssertionError(f"{command} must report the active step cancelled with finishedAt: {target!r}")
+
+
 def _workflow_run_start_data(value: object, command: str = "kb workflow run --json") -> dict:
     result = _contract_object(value, command)
     _contract_string(result, "runId", command)
@@ -400,7 +424,16 @@ def _cancellation_case(journey: Journey, *, env: dict[str, str], project: Path,
         raise AssertionError(f"workflow run did not become cancelled: {detail!r}")
 
     journey.step("verify cancelled workflow status", "workflow", verify_cancelled, cases=["S-008.3"],
-                 requires=("step:start active workflow for cancellation",))
+                 requires=("step:start active workflow for cancellation",
+                           "step:request workflow cancellation"))
+
+    def verify_cancelled_detail() -> None:
+        detail = _case_json_cli("S-008.7", ["workflow", "runs", "view", run_id[0], "--json=all"],
+                                env=env, cwd=project)
+        _assert_cancelled_run_tree_finished(detail)
+
+    journey.step("verify cancelled run, job, and step details", "workflow", verify_cancelled_detail,
+                 cases=["S-008.7"], requires=("step:verify cancelled workflow status",))
 
     def reject_repeat_cancel() -> None:
         result = _case_cli("S-008.4", ["workflow", "runs", "cancel", run_id[0]], env=env, cwd=project)
@@ -414,7 +447,8 @@ def _cancellation_case(journey: Journey, *, env: dict[str, str], project: Path,
             raise AssertionError(f"repeat cancellation changed the terminal status: {detail!r}")
 
     journey.step("reject cancellation after workflow finished", "workflow", reject_repeat_cancel,
-                 cases=["S-008.4"], requires=("step:start active workflow for cancellation",))
+                 cases=["S-008.4"], requires=("step:request workflow cancellation",
+                                              "step:verify cancelled run, job, and step details"))
     marker.touch()
     ready.unlink(missing_ok=True)
     definition.unlink(missing_ok=True)
@@ -1328,8 +1362,13 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
             raise AssertionError(f"run detail did not identify the failed step and diagnostic: {failed_detail!r}")
         error = failed[0].get("error")
         error_message = error.get("message", "") if isinstance(error, dict) else str(error or "")
-        if not error_message.strip():
-            raise AssertionError("failed step detail did not include an error message")
+        if (not isinstance(error, dict)
+                or error.get("code") != "WORKFLOW_SHELL_COMMAND_FAILED"
+                or "exit code 23" not in error_message
+                or not isinstance(error.get("hint"), str)
+                or not error.get("hint")
+                or (error.get("details") or {}).get("exitCode") != "23"):
+            raise AssertionError(f"failed step detail did not include the typed shell failure and exit code: {failed[0]!r}")
         env["KB_STUDIO_DIAGNOSTIC_RUN_ID"] = failed_id
 
     journey.step("inspect failed step and error", "workflow", inspect_failure,
