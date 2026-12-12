@@ -2366,12 +2366,19 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             root = Path(temp)
             platform = root / "platform"
             current = platform / "current"
+            active = platform / "versions" / "2.120.1"
+            active.mkdir(parents=True)
+            current.symlink_to(Path("versions") / "2.120.1")
             receipt = current / ".kb/v2/receipt.json"
-            secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+            secret_state = active / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+            decoy_secret_state = platform / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
             project = root / "project"
             note = project / "note.txt"
             receipt.parent.mkdir(parents=True)
-            secret_state.parent.mkdir(parents=True)
+            secret_state.parent.mkdir(parents=True, exist_ok=True)
+            decoy_secret_state.parent.mkdir(parents=True)
             project.mkdir()
             receipt.write_text('{"receipt":"test"}', encoding="utf-8")
             secret = "doctor-test-secret-sentinel"
@@ -2380,6 +2387,10 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                 "generation": 1,
                 "requirements": {"gateway.internalSecret": secret},
                 "bootstrap": {},
+            }), encoding="utf-8")
+            decoy_secret_state.write_text(json.dumps({
+                "schema": 2, "generation": 1,
+                "requirements": {"gateway.internalSecret": "different-decoy-value"},
             }), encoding="utf-8")
             note.write_bytes(b"journey first value\n")
             failures = []
@@ -2432,11 +2443,18 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory(prefix="journey-doctor-claims-") as temp:
                     root = Path(temp)
                     platform, current = root / "platform", root / "platform/current"
+                    active = platform / "versions" / "2.120.1"
+                    active.mkdir(parents=True)
+                    current.symlink_to(Path("versions") / "2.120.1")
                     receipt = current / ".kb/v2/receipt.json"
                     project, note = root / "project", root / "project/note.txt"
-                    secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+                    secret_state = active / runner.layout_value(
+                        "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+                    decoy_secret_state = platform / runner.layout_value(
+                        "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
                     receipt.parent.mkdir(parents=True)
-                    secret_state.parent.mkdir(parents=True)
+                    secret_state.parent.mkdir(parents=True, exist_ok=True)
+                    decoy_secret_state.parent.mkdir(parents=True)
                     project.mkdir()
                     receipt.write_text('{"receipt":"test"}', encoding="utf-8")
                     note.write_bytes(b"project remains intact\n")
@@ -2446,6 +2464,10 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                         secret_state.write_text(json.dumps({
                             "schema": 2, "generation": 1,
                             "requirements": {"gateway.internalSecret": secret_value},
+                        }), encoding="utf-8")
+                        decoy_secret_state.write_text(json.dumps({
+                            "schema": 2, "generation": 1,
+                            "requirements": {"gateway.internalSecret": "different-decoy-value"},
                         }), encoding="utf-8")
                     hint = "Run `kb-create install` to create the platform, then retry `kb-create doctor`."
                     human_text = (

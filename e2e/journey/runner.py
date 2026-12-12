@@ -1317,7 +1317,8 @@ def ensure_doctor_secret_configured(launcher: str, env: dict[str, str], secret: 
             diagnostics.update(setup)
         return configured
 
-    secret_state = PLATFORM / layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+    secret_state = PLATFORM_CURRENT.resolve() / layout_value(
+        "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
 
     def contains_secret() -> bool:
         try:
