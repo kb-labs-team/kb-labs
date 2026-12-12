@@ -53,6 +53,26 @@ class SecuredCliLoginTests(unittest.TestCase):
             )
 
 
+class ProjectRegistryEnvironmentTests(unittest.TestCase):
+    def test_bridges_journey_platform_and_home_without_mutating_source(self):
+        source = {"HOME": "/isolated-home", "KB_JOURNEY_PLATFORM_ROOT": "/platform"}
+
+        actual = service_runner._project_registry_environment(source)
+
+        self.assertEqual(actual["KB_PLATFORM_ROOT"], "/platform")
+        self.assertEqual(actual["KB_HOME"], "/isolated-home/.kb")
+        self.assertEqual(source, {"HOME": "/isolated-home", "KB_JOURNEY_PLATFORM_ROOT": "/platform"})
+
+    def test_preserves_explicit_runtime_roots(self):
+        source = {"HOME": "/isolated-home", "KB_JOURNEY_PLATFORM_ROOT": "/journey-platform",
+                  "KB_PLATFORM_ROOT": "/explicit-platform", "KB_HOME": "/explicit-home"}
+
+        actual = service_runner._project_registry_environment(source)
+
+        self.assertEqual(actual["KB_PLATFORM_ROOT"], "/explicit-platform")
+        self.assertEqual(actual["KB_HOME"], "/explicit-home")
+
+
 class ProjectPluginSettingsFixtureTests(unittest.TestCase):
     def test_installs_commit_into_project_before_reading_manifest_defaults(self):
         calls = []

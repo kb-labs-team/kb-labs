@@ -40,6 +40,7 @@ from installer_case_steps import (_add_installed_manifest_requirement, _data, _s
                                   same_platform_root,
                                   external_transport_config, secondary_install_request_file,
                                   verify_request_file_gateway_input,
+                                  candidate_commit_install_args,
                                   assert_root_offset, run_json_install_project_step,
                                   installer_primary_host_guard, run_fixture_group,
                                   run_uninstall_decline_step, run_missing_project_request_steps, _service_ids_match,
@@ -445,6 +446,17 @@ def journey_layout_path_violations(journey_root: Path, layout: dict, owner_modul
 
 
 class InstallerCaseStepsTest(unittest.TestCase):
+    def test_candidate_commit_install_selects_candidate_marketplace_source(self):
+        args = candidate_commit_install_args(
+            "kb-create", Path("/candidate/release-index.json"), Path("/tmp/install"),
+            "http://registry.test",
+        )
+        self.assertEqual(args, [
+            "kb-create", "install", "--json", "--index", "/candidate/release-index.json",
+            "--platform-root", "/tmp/install", "--service-profile", "default",
+            "--scenario", "commit", "--marketplace-npm-url", "http://registry.test",
+        ])
+
     def test_candidate_provenance_mutation_installs_from_its_index_tarball(self):
         package = "@kb-labs/adapters-openai"
         version = "2.120.1"
