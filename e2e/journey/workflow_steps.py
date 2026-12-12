@@ -686,6 +686,13 @@ def _write_workflows(project: Path) -> None:
         "        with:\n          command: 'echo journey-failure-diagnostic && exit 23'\n",
         encoding="utf-8",
     )
+    (workflows / "journey-signal-fails.yml").write_text(
+        "name: journey-signal-fails\nversion: 1.0.0\non:\n  manual: true\n"
+        "jobs:\n  smoke:\n    runsOn: local\n    steps:\n"
+        "      - name: Deliberate signal termination\n        id: signal-termination\n        uses: builtin:shell\n"
+        "        with:\n          command: 'kill -KILL $$'\n",
+        encoding="utf-8",
+    )
 
 
 def _write_workflow_command_fixture(project: Path) -> None:
@@ -956,7 +963,7 @@ def _rerun_case(journey: Journey, *, env: dict[str, str], project: Path,
 def _wait_for_workflow_fixtures(*, env: dict[str, str], cwd: Path,
                                 clock: Callable[[], float], sleep: Callable[[float], None]) -> None:
     deadline = clock() + 30
-    expected = {"journey-hello", "journey-fails", "journey-cron-target"}
+    expected = {"journey-hello", "journey-fails", "journey-signal-fails", "journey-cron-target"}
     observed_ids: list[str] = []
     last_error_type: str | None = None
     while clock() < deadline:
@@ -1438,6 +1445,30 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
                  requires=("step:install plugin cron fixture",
                            "step:discover installed project workflow definitions"),
                  runners=("service-local:explore", "service-secured:explore"))
+
+    def inspect_signal_terminated_failure() -> None:
+        result = _case_json_cli(
+            "S-029.5", ["workflow", "run", "--workflow-id=journey-signal-fails", "--json"],
+            env=env, cwd=project,
+        )
+        detail = _case_terminal_run("S-029.5", _run_id(result), env=env, cwd=project, clock=clock, sleep=sleep)
+        steps = [step for job in _workflow_run_jobs(detail, "kb workflow runs view --json=all")
+                 for step in job["steps"] if (step.get("spec") or {}).get("id") == "signal-termination"]
+        if detail.get("status") != "failed" or len(steps) != 1 or steps[0].get("status") != "failed":
+            raise AssertionError(f"signal-terminated shell did not fail its run and step: {detail!r}")
+        error = _contract_object(steps[0].get("error"), "kb workflow runs view --json=all")
+        details = error.get("details")
+        if (error.get("code") != "WORKFLOW_SHELL_PROCESS_TERMINATED"
+                or "SIGKILL" not in _contract_string(error, "message", "kb workflow runs view --json=all")
+                or not _contract_string(error, "hint", "kb workflow runs view --json=all")
+                or not isinstance(details, dict)
+                or details.get("signal") != "SIGKILL"
+                or "exitCode" in details
+                or "exitCode" in (steps[0].get("outputs") or {})):
+            raise AssertionError(f"signal failure lost its reason or reported a successful exit code: {steps[0]!r}")
+
+    journey.step("run and inspect a signal-terminated workflow", "workflow", inspect_signal_terminated_failure,
+                 cases=["S-029.5"], requires=("step:discover installed project workflow definitions",))
 
     def inspect_history() -> None:
         with invocation_context(step_id="S-009.1"):
