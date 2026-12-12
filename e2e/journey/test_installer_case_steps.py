@@ -284,6 +284,77 @@ class OptionalComponentPromptTests(unittest.TestCase):
         self.assertEqual(invoked, [True])
 
 
+class CLIOnlyAdapterDefaultTests(unittest.TestCase):
+    @staticmethod
+    def adapter_rows():
+        rows = {
+            "storage": ("@kb-labs/adapters-fs", "real", False),
+            "documentDatabase": ("@kb-labs/adapters-sqlite", "real", False),
+            "kvStore": ("@kb-labs/adapters-sqlite/kv", "real", False),
+            "analytics": ("@kb-labs/adapters-analytics-sqlite", "real", False),
+            "eventBus": ("@kb-labs/adapters-eventbus-cache", "real", False),
+            "cache": ("@kb-labs/adapters-state-broker", "real", False),
+            "logger": ("@kb-labs/adapters-pino", "real", False),
+            "logs": ("HybridLogReader", "real", False),
+            "llm": ("@kb-labs/adapters-openai", "real", True),
+            "embeddings": ("@kb-labs/adapters-openai/embeddings", "real", True),
+            "vectorStore": ("@kb-labs/adapters-sqlite/vector-store", "real", False),
+            "invoke": ("InMemoryInvoke", "inmemory", False),
+            "artifacts": ("InMemoryArtifacts", "inmemory", False),
+            "notifier": ("InMemoryNotifier", "inmemory", False),
+            "config": ("InMemoryConfig", "inmemory", False),
+            "snapshotManager": (None, "unconfigured", False),
+        }
+        result = {
+            slot: {"implementation": implementation, "mode": mode, "networkRequired": network_required}
+            for slot, (implementation, mode, network_required) in rows.items()
+        }
+        for slot in ("llm", "embeddings"):
+            result[slot].update({
+                "credentialsStatus": "missing",
+                "missingCredentials": ["OPENAI_API_KEY"],
+            })
+        return result
+
+    def test_accepts_complete_local_defaults_and_separates_openai_requirements(self):
+        installer_case_steps.assert_s348_default_adapter_rows(self.adapter_rows())
+
+    def test_rejects_missing_or_misconfigured_default_slots(self):
+        mutations = (
+            ("missing analytics", lambda rows: rows.pop("analytics"), "analytics does not use"),
+            ("wrong vector store", lambda rows: rows["vectorStore"].update(implementation="inmemory"),
+             "vectorStore does not use"),
+            ("networked local provider", lambda rows: rows["documentDatabase"].update(networkRequired=True),
+             "documentDatabase reports an external network dependency"),
+            ("remote in-process provider", lambda rows: rows["notifier"].update(mode="real"),
+             "in-process built-in slot notifier reports mode"),
+            ("LLM key not reported", lambda rows: rows["llm"].update(missingCredentials=[]),
+             "llm does not report its separate missing OpenAI credential"),
+            ("embeddings silently in memory", lambda rows: rows["embeddings"].update(mode="inmemory"),
+             "persistent built-in slot embeddings fell back"),
+        )
+        for label, mutate, message in mutations:
+            with self.subTest(label=label):
+                rows = self.adapter_rows()
+                mutate(rows)
+                with self.assertRaisesRegex(RuntimeError, message):
+                    installer_case_steps.assert_s348_default_adapter_rows(rows)
+
+    def test_requires_both_openai_credential_warnings(self):
+        findings = [
+            {"code": "KB_ADAPTER_CREDENTIALS_MISSING", "severity": "warning",
+             "path": "/platform/adapterOptions/llm/apiKey", "missing": "OPENAI_API_KEY"},
+            {"code": "KB_ADAPTER_CREDENTIALS_MISSING", "severity": "warning",
+             "path": "/platform/adapterOptions/embeddings/apiKey", "missing": "OPENAI_API_KEY"},
+        ]
+        installer_case_steps.assert_s348_openai_credential_warnings(findings)
+        with self.assertRaisesRegex(RuntimeError, "both optional OpenAI credential warnings"):
+            installer_case_steps.assert_s348_openai_credential_warnings(findings[:1])
+        findings[1]["severity"] = "error"
+        with self.assertRaisesRegex(RuntimeError, "both optional OpenAI credential warnings"):
+            installer_case_steps.assert_s348_openai_credential_warnings(findings)
+
+
 class RequestPlanConfigRoundTripTests(unittest.TestCase):
     # cases: PC-001.20, S-316.4
     def test_installed_request_plan_config_apply_recalculates_tampered_fields(self):

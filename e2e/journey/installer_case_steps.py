@@ -84,6 +84,78 @@ def optional_component_selection_prompts(transcript: str) -> list[str]:
     return [line for line in prompt_lines if optional_words.search(line)]
 
 
+def assert_s348_default_adapter_rows(rows: Mapping[str, Mapping[str, object]]) -> None:
+    """Check the no-config provider set that the local CLI-only release profile promises."""
+    expected_defaults = {
+        "storage": "@kb-labs/adapters-fs",
+        "documentDatabase": "@kb-labs/adapters-sqlite",
+        "kvStore": "@kb-labs/adapters-sqlite/kv",
+        "analytics": "@kb-labs/adapters-analytics-sqlite",
+        "eventBus": "@kb-labs/adapters-eventbus-cache",
+        "cache": "@kb-labs/adapters-state-broker",
+        "logger": "@kb-labs/adapters-pino",
+        "logs": "HybridLogReader",
+        "llm": "@kb-labs/adapters-openai",
+        "embeddings": "@kb-labs/adapters-openai/embeddings",
+        "vectorStore": "@kb-labs/adapters-sqlite/vector-store",
+        "invoke": "InMemoryInvoke",
+        "artifacts": "InMemoryArtifacts",
+        "notifier": "InMemoryNotifier",
+    }
+    for slot, implementation in expected_defaults.items():
+        row = rows.get(slot)
+        if not isinstance(row, Mapping) or row.get("implementation") != implementation:
+            actual = row.get("implementation") if isinstance(row, Mapping) else None
+            raise RuntimeError(f"{slot} does not use its built-in default {implementation}; got {actual!r}")
+
+    persistent_slots = (
+        "storage", "cache", "logger", "analytics", "eventBus", "documentDatabase",
+        "kvStore", "logs", "llm", "embeddings", "vectorStore",
+    )
+    for slot in persistent_slots:
+        if rows[slot].get("mode") != "real":
+            raise RuntimeError(f"persistent built-in slot {slot} fell back to {rows[slot].get('mode')!r}")
+
+    local_slots = ("storage", "cache", "logger", "analytics", "eventBus", "documentDatabase",
+                   "kvStore", "logs", "vectorStore")
+    for slot in local_slots:
+        if rows[slot].get("networkRequired") is not False:
+            raise RuntimeError(f"local built-in slot {slot} reports an external network dependency")
+
+    for slot in ("invoke", "artifacts", "notifier", "config"):
+        if rows[slot].get("mode") != "inmemory":
+            raise RuntimeError(f"in-process built-in slot {slot} reports mode {rows[slot].get('mode')!r}")
+
+    for slot in ("llm", "embeddings"):
+        row = rows[slot]
+        if (row.get("networkRequired") is not True
+                or row.get("credentialsStatus") != "missing"
+                or row.get("missingCredentials") != ["OPENAI_API_KEY"]):
+            raise RuntimeError(f"{slot} does not report its separate missing OpenAI credential")
+
+    config = rows.get("config")
+    if not isinstance(config, Mapping) or config.get("mode") != "inmemory" or not config.get("implementation"):
+        raise RuntimeError("config does not use its local in-process default")
+    snapshot_manager = rows.get("snapshotManager")
+    if not isinstance(snapshot_manager, Mapping) or snapshot_manager.get("mode") != "unconfigured":
+        raise RuntimeError("snapshotManager must remain unconfigured")
+
+
+def assert_s348_openai_credential_warnings(findings: Sequence[Mapping[str, object]]) -> None:
+    warning_paths = {
+        finding.get("path") for finding in findings
+        if finding.get("code") == "KB_ADAPTER_CREDENTIALS_MISSING"
+        and finding.get("severity") == "warning"
+        and "OPENAI_API_KEY" in json.dumps(finding)
+    }
+    expected_paths = {
+        "/platform/adapterOptions/llm/apiKey",
+        "/platform/adapterOptions/embeddings/apiKey",
+    }
+    if warning_paths != expected_paths:
+        raise RuntimeError(f"doctor did not report both optional OpenAI credential warnings: {findings!r}")
+
+
 def optional_component_selection_matrix() -> tuple[tuple[str, ...], ...]:
     """The complete public selection matrix, including the supported empty profile."""
     return ((), ("workflow",), ("mcp",), ("studio",),
@@ -622,32 +694,12 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         adapter_data = decode_ux_success_result(read_ux_cli_result(adapter_list))
                         rows = {row.get("slot"): row for row in adapter_data.get("adapters", [])
                                 if isinstance(row, dict)}
-                        expected_adapters = {
-                            "storage": ("@kb-labs/adapters-fs", None),
-                            "embeddings": ("@kb-labs/adapters-openai/embeddings", "missing"),
-                            "vectorStore": ("@kb-labs/adapters-sqlite/vector-store", None),
-                        }
-                        if adapter_list.returncode != 0 or any(
-                                rows.get(slot, {}).get("implementation") != implementation
-                                or (credentials and rows.get(slot, {}).get("credentialsStatus") != credentials)
-                                for slot, (implementation, credentials) in expected_adapters.items()):
-                            raise RuntimeError("CLI-only project did not report the expected built-in adapter defaults")
-                        embeddings = rows["embeddings"]
-                        if embeddings.get("missingCredentials") != ["OPENAI_API_KEY"]:
-                            raise RuntimeError("CLI-only embeddings adapter did not identify its missing optional key")
+                        if adapter_list.returncode != 0:
+                            raise RuntimeError("CLI-only project could not list its installed adapter defaults")
+                        assert_s348_default_adapter_rows(rows)
                         findings = doctor_data.get("findings", [])
-                        warnings = [item for item in findings if isinstance(item, dict)
-                                    and item.get("code") == "KB_ADAPTER_CREDENTIALS_MISSING"]
-                        warning_paths = {item.get("path") for item in warnings
-                                         if item.get("severity") == "warning"
-                                         and "OPENAI_API_KEY" in json.dumps(item)}
-                        expected_warning_paths = {
-                            "/platform/adapterOptions/llm/apiKey",
-                            "/platform/adapterOptions/embeddings/apiKey",
-                        }
-                        if warning_paths != expected_warning_paths:
-                            raise RuntimeError("CLI-only doctor did not report the expected optional OpenAI "
-                                               f"credential warnings: {warnings!r}")
+                        warnings = [item for item in findings if isinstance(item, dict)]
+                        assert_s348_openai_credential_warnings(warnings)
 
                     me_url = f"{parsed_health.scheme}://{parsed_health.netloc}/auth/me"
                     status, body, _ = open_http(urllib.request.urlopen,
