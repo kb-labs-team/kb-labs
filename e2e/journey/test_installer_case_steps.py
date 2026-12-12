@@ -38,6 +38,7 @@ from installer_case_steps import (_add_installed_manifest_requirement, _data, _s
                                   run_stable_layout_contract_refusal_step,
                                   run_gateway_allocation_step, run_port_conflict_step,
                                   isolated_gateway_registry_runner,
+                                  same_platform_root,
                                   external_transport_config, secondary_install_request_file,
                                   verify_request_file_gateway_input,
                                   assert_root_offset, run_json_install_project_step,
@@ -2389,7 +2390,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             (primary / "current").symlink_to(Path("versions") / version.name)
             outer_xdg = str(parent / "outer-xdg")
             primary_row = {
-                "platformRoot": str(primary.resolve()),
+                "platformRoot": str(primary / "current"),
                 "installationId": "install-root-a",
                 "url": "http://127.0.0.1:4000",
             }
@@ -2420,6 +2421,17 @@ class InstallerCaseStepsTest(unittest.TestCase):
             self.assertEqual(registry["roots"], [primary_row])
             self.assertEqual(source_registry_path.read_bytes(), source_registry_before)
             self.assertEqual(registry_path.stat().st_mode & 0o777, 0o600)
+
+    # case: PC-001.10
+    def test_gateway_registry_root_matches_install_root_through_current_symlink(self):
+        with tempfile.TemporaryDirectory(prefix="journey-gateway-current-root-") as temp:
+            root = Path(temp) / "platform"
+            version = root / "versions" / "1.0.0-test"
+            version.mkdir(parents=True)
+            (root / "current").symlink_to(Path("versions") / version.name)
+
+            self.assertTrue(same_platform_root(str(root / "current"), root))
+            self.assertFalse(same_platform_root(str(root / "unrelated"), root))
 
     def test_gateway_allocation_step_checks_default_allocation_and_explicit_override(self):
         with tempfile.TemporaryDirectory(prefix="journey-gateway-allocation-") as temp:
@@ -2517,7 +2529,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 (active / ".kb/v2/receipt.json").write_text(json.dumps(receipt))
                 registry_path = Path(env["XDG_DATA_HOME"]) / "kb-create" / "gateway-roots.json"
                 registry = json.loads(registry_path.read_text())
-                registry["roots"].append({"platformRoot": str(root.resolve()),
+                registry["roots"].append({"platformRoot": str(root / "current"),
                                            "installationId": f"install-{root.name}",
                                            "url": f"http://127.0.0.1:{port}"})
                 registry_path.write_text(json.dumps(registry))
@@ -2531,7 +2543,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
 
             registry_root = parent / "outer-xdg" / "kb-create"
             registry_root.mkdir(parents=True)
-            primary_row = {"platformRoot": str(primary.resolve()),
+            primary_row = {"platformRoot": str(primary / "current"),
                            "installationId": "install-root-a", "url": "http://127.0.0.1:4000"}
             (registry_root / "gateway-roots.json").write_text(json.dumps({"schema": 2, "roots": [primary_row]}))
             isolated_runner = isolated_gateway_registry_runner(

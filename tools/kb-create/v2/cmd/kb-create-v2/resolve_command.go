@@ -632,6 +632,12 @@ func retryArguments(args []string) (string, []string) {
 	parts := []string{contracts.ShellQuote("kb-create")}
 	var variables []string
 	for i, arg := range args {
+		// Keep the conventional machine-readable flag at the end of the
+		// suggested command. This is the documented apply invocation shape,
+		// and makes the retry copyable while preserving shell quoting below.
+		if arg == "--json" {
+			continue
+		}
 		name, value, hasEquals := strings.Cut(arg, "=")
 		if (i > 0 && args[i-1] == "--scenario-answers") || (hasEquals && name == "--scenario-answers") {
 			prefix := ""
@@ -703,6 +709,11 @@ func retryArguments(args []string) (string, []string) {
 			continue
 		}
 		parts = append(parts, contracts.ShellQuote(arg))
+	}
+	for _, arg := range args {
+		if arg == "--json" {
+			parts = append(parts, contracts.ShellQuote(arg))
+		}
 	}
 	return strings.Join(parts, " "), variables
 }

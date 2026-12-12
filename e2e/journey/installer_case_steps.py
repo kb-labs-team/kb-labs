@@ -2836,9 +2836,9 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
             registry = json.loads(registry_path.read_text(encoding="utf-8"))
             roots = registry.get("roots", [])
             expected_roots = {
-                primary_receipt.get("installationId"): (str(primary_root.resolve()),
+                primary_receipt.get("installationId"): (primary_root,
                     primary_url.removesuffix("/health")),
-                explicit_receipt.get("installationId"): (str(explicit_root.resolve()),
+                explicit_receipt.get("installationId"): (explicit_root,
                     explicit_url.removesuffix("/health")),
             }
             if (not all(isinstance(installation_id, str) and installation_id
@@ -2847,7 +2847,7 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
                     or len({row.get("installationId") for row in roots if isinstance(row, dict)}) != len(roots)
                     or any(sum(1 for row in roots if isinstance(row, dict)
                                and row.get("installationId") == installation_id
-                               and row.get("platformRoot") == expected_root
+                               and same_platform_root(row.get("platformRoot"), expected_root)
                                and row.get("url") == expected_url) != 1
                            for installation_id, (expected_root, expected_url) in expected_roots.items())):
                 raise RuntimeError("Gateway registry did not retain exactly one row for primary A and installed root C")
@@ -2906,7 +2906,7 @@ def isolated_gateway_registry_runner(*, primary_root: Path, env: Mapping[str, st
     if len(primary_rows) != 1:
         raise RuntimeError("PC-001.10 expected exactly one registered Gateway row for primary root A")
     primary_row = primary_rows[0]
-    if (primary_row.get("platformRoot") != str(primary_root.resolve())
+    if (not same_platform_root(primary_row.get("platformRoot"), primary_root)
             or primary_row.get("url") != primary_url):
         raise RuntimeError("PC-001.10 primary Gateway registry row disagrees with its receipt")
     data_home = primary_root.parent / "pc001-gateway-xdg-data"
@@ -2929,6 +2929,17 @@ def isolated_gateway_registry_runner(*, primary_root: Path, env: Mapping[str, st
         return run_command(args, env=command_env, **kwargs)
 
     return run_isolated
+
+
+def same_platform_root(recorded_root: object, expected_root: Path) -> bool:
+    """Compare install paths by filesystem identity, including `current` symlinks."""
+    if not isinstance(recorded_root, str) or not recorded_root:
+        return False
+    try:
+        expected_platform_root = installed_path(expected_root, "currentLink")
+        return Path(recorded_root).resolve(strict=True) == expected_platform_root.resolve(strict=True)
+    except OSError:
+        return False
 
 
 def run_json_install_project_step(*, mode: str, launcher: str, stable_index: Path,

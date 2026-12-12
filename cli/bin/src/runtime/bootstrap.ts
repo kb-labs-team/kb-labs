@@ -201,7 +201,10 @@ async function executeCliInContext(
       return reportInitializationError(error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
     }
   }
-  if (loadedConfigBeforeGates) {globalThis.__KB_RAW_CONFIG__ = loadedConfigBeforeGates.rawConfig;}
+  if (loadedConfigBeforeGates) {
+    globalThis.__KB_RAW_CONFIG__ = loadedConfigBeforeGates.rawConfig;
+    globalThis.__KB_EFFECTIVE_CONFIG__ = loadedConfigBeforeGates.effectiveConfig ?? loadedConfigBeforeGates.rawConfig;
+  }
   const authRoute = registryStore.resolve(cmdPath);
   const authCommandKind = authRoute.type === "system-cmd" ? "system" : "plugin";
   const authCommandPath = authRoute.type === "system-cmd"
@@ -820,8 +823,8 @@ async function dispatchPlugin(p: DispatchPluginParams): Promise<number> {
 }
 
 function resolveCliAccessMode(): unknown {
-  const rawConfig = globalThis.__KB_RAW_CONFIG__;
-  const gatewayConfig = rawConfig?.gateway as Record<string, unknown> | undefined;
+  const config = globalThis.__KB_EFFECTIVE_CONFIG__ ?? globalThis.__KB_RAW_CONFIG__;
+  const gatewayConfig = config?.gateway as Record<string, unknown> | undefined;
   const accessConfig = gatewayConfig?.access as Record<string, unknown> | undefined;
   return accessConfig?.mode;
 }

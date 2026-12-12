@@ -94,6 +94,14 @@ elif args[:4] == ["marketplace", "plugins", "list", "--json"]:
         print("[discover] non-blocking diagnostic", file=sys.stderr)
 elif args[:4] == ["workflow", "defs", "list", "--json"]:
     print(json.dumps({"ok": True, "data": {"defs": []}}))
+elif args[:2] == ["project", "list"] and args[-1:] == ["--json"]:
+    print(json.dumps({"ok": True, "data": {"projects": [{
+        "id": "prj_fixture", "name": root.name, "path": str(root)
+    }], "total": 1}}))
+elif args[:2] == ["project", "show"] and args[-1:] == ["--json"]:
+    print(json.dumps({"ok": True, "data": {"project": {
+        "id": "prj_fixture", "name": root.name, "path": str(root)
+    }}}))
 elif args[:2] == ["docs", "generate-cli-reference"]:
     if not (root / ".kb/kb.config.json").is_file():
         print(json.dumps({"ok": False, "error": {"code": "KB_PROJECT_UNKNOWN",
@@ -652,25 +660,27 @@ class PluginAuthorJourneyTests(unittest.TestCase):
         marketplace_url = (self.root / "marketplace-url.log").read_text(encoding="utf-8")
         self.assertTrue(marketplace_url.startswith("http://127.0.0.1:"))
         commands = self.log.read_text().splitlines()
-        self.assertEqual(commands[:15], [
+        self.assertEqual(commands[:17], [
             "kb scaffold run plugin demo --mode standalone --yes",
             "pnpm install",
             "pnpm build",
             "kb marketplace plugins add --link .kb/plugins/demo",
             "kb marketplace plugins list --json",
+            "kb project list --json",
+            "kb project show --json",
             "kb workflow defs list --json",
             "kb marketplace plugins list --json",
             "kb demo hello",
             "kb docs generate-cli-reference --output docs/CLI-REFERENCE.md",
             "kb docs generate-cli-reference --output docs/CLI-REFERENCE.md",
-            f"kb marketplace plugins add --link {self.project / '.kb/plugins/demo'}",
+            f"kb marketplace plugins add --link {self.project.resolve() / '.kb/plugins/demo'}",
             "kb --help",
             "kb demo hello",
             "pnpm build",
             "kb demo hello",
         ])
-        self.assertTrue(commands[15].startswith("kb marketplace plugins remove "))
-        self.assertEqual(commands[16:], ["kb marketplace plugins list --json"])
+        self.assertTrue(commands[17].startswith("kb marketplace plugins remove "))
+        self.assertEqual(commands[18:], ["kb marketplace plugins list --json"])
         self.assertFalse((self.project / ".kb/plugins/demo").exists())
         self.assertEqual(json.loads((self.project / ".kb/marketplace.lock").read_text())["plugins"], {})
 
