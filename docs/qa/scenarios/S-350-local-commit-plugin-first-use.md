@@ -18,7 +18,7 @@ discovers and runs its command to preview useful work, then removes the plugin.
 ## Prerequisites
 
 - [ ] A running local platform, a registered project with a Git repository, and an isolated Marketplace source that provides `@kb-labs/commit`.
-- [ ] The project has a harmless staged fixture change and the deterministic journey LLM fixture adapter is installed and bound through platform configuration.
+- [ ] The project has a harmless staged fixture change and the deterministic journey LLM fixture adapter is installed and bound through platform configuration. This fixture makes the preview reproducible and is not an OpenAI credential; this case does not claim that a real OpenAI request works without `OPENAI_API_KEY`.
 
 ## Steps
 
