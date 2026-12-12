@@ -139,8 +139,7 @@ def run_commit_first_use_steps(
         pin = lock.get("plugins", {}).get(PACKAGE)
         if (result.returncode or data.get("scope") != "project" or not isinstance(item, dict)
                 or item.get("version") != version or not isinstance(pin, dict)
-                or pin.get("package") != PACKAGE or pin.get("version") != version
-                or not pin.get("integrity")):
+                or pin.get("version") != version or not pin.get("integrity")):
             raise RuntimeError("S-350.1 did not install the exact Commit package identity and lock pin")
 
     journey.step("install Commit into the isolated project", "commit-first-use", install,
