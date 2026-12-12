@@ -397,6 +397,32 @@ def run_with_empty_project_registry(project_root: Path, disposable_root: Path,
     return test_failure
 
 
+def run_with_registered_project(project_root: Path, project_id: str, project_name: str,
+                                execute: Callable[[list[str]], CompletedProcess[str]],
+                                check: Callable[[], str | None]) -> str | None:
+    """Verify the selected project is registered, then run its Studio check unchanged."""
+    project_root = project_root.resolve()
+    result = execute(["project", "list", "--json"])
+    if result.returncode != 0:
+        return f"kb project list --json exited {result.returncode}"
+    try:
+        payload = decode_ux_success_result(read_ux_cli_result(result))
+    except Exception as error:
+        return f"kb project list --json failed ({type(error).__name__})"
+    projects = payload.get("projects") if isinstance(payload, dict) else None
+    if not isinstance(projects, list):
+        return "kb project list --json omitted its projects array"
+    if not any(isinstance(project, dict)
+               and project.get("id") == project_id
+               and project.get("name") == project_name
+               and project.get("status") == "active"
+               and isinstance(project.get("path"), str)
+               and Path(project["path"]).resolve() == project_root
+               for project in projects):
+        return "selected Studio project is not registered and active before the browser check"
+    return check()
+
+
 DOCTOR_ROOT_ISOLATION_GROUP = run_doctor_root_isolation_step
 INSTALLER_CASE_GROUP = run_installer_case_steps
 APPLY_SCENARIO_GROUP = run_apply_scenario_step
@@ -2188,7 +2214,8 @@ def _main(*, update_variant_runner=None):
                             env=env, cwd=PROJECT, timeout=90)
             return result
 
-        return run_with_empty_project_registry(PROJECT, HOME, project_cli, run_browser_check)
+        return run_with_registered_project(PROJECT, project_registration.project_id,
+                                           project_registration.name, project_cli, run_browser_check)
 
     if mode == "local":
         CASE_JOURNEY.step(

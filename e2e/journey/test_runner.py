@@ -201,6 +201,45 @@ class WorkflowHostStateBoundaryTests(unittest.TestCase):
 
 
 class EmptyProjectStudioFixtureTests(unittest.TestCase):
+    def test_selected_project_studio_check_keeps_registered_project_available(self):
+        with tempfile.TemporaryDirectory(prefix="journey-registered-studio-") as directory:
+            project = Path(directory) / "fresh-project"
+            project.mkdir()
+            row = {"id": "prj_fixture", "path": str(project.resolve()),
+                   "name": "friendly-alias", "status": "active"}
+            calls = []
+
+            def execute(args):
+                calls.append(args)
+                return subprocess.CompletedProcess(args, 0,
+                    json.dumps({"ok": True, "data": {"projects": [row]}}), "")
+
+            def browser_check():
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0], ["project", "list", "--json"])
+                return "selected project dashboard passed"
+
+            result = runner.run_with_registered_project(
+                project, "prj_fixture", "friendly-alias", execute, browser_check)
+
+        self.assertEqual(result, "selected project dashboard passed")
+        self.assertEqual(calls, [["project", "list", "--json"]])
+
+    def test_selected_project_studio_check_is_blocked_when_project_is_not_registered(self):
+        with tempfile.TemporaryDirectory(prefix="journey-missing-studio-project-") as directory:
+            project = Path(directory) / "fresh-project"
+            project.mkdir()
+
+            def execute(args):
+                return subprocess.CompletedProcess(args, 0,
+                    json.dumps({"ok": True, "data": {"projects": []}}), "")
+
+            result = runner.run_with_registered_project(
+                project, "prj_fixture", "friendly-alias", execute,
+                lambda: self.fail("browser check must not run without the selected registered project"))
+
+        self.assertEqual(result, "selected Studio project is not registered and active before the browser check")
+
     def test_empty_registry_check_restores_selected_project_even_after_browser_failure(self):
         with tempfile.TemporaryDirectory(prefix="journey-empty-studio-") as directory:
             project = Path(directory) / "fresh-project"
@@ -1636,9 +1675,7 @@ thread.join()
             "host:stop", "host:start", "host:stop", *isolated_groups, "host:start", "host:stop",
             "uninstall",
         ])
-        self.assertEqual(observed["project_registry_events"][:5], [
-            "list:1", "list:1", "remove:prj_main", "list:0", "add:prj_main",
-        ])
+        self.assertEqual(observed["project_registry_events"], ["list:1", "list:1"])
 
     def test_stop_failure_is_captured_and_final_uninstall_still_runs(self):
         with tempfile.TemporaryDirectory(prefix="journey-main-stop-failure-") as temporary:
