@@ -31,6 +31,8 @@ const nextConfig = {
   outputFileTracingRoot: process.env.NEXT_TRACING_ROOT ?? path.join(currentDir, '../../'),
   outputFileTracingIncludes: {
     '/': ['./middleware.ts'],
+    '/[locale]/**/opengraph-image': ['../../packages/og/assets/fonts/*.ttf'],
+    '/[locale]/opengraph-image': ['../../packages/og/assets/fonts/*.ttf'],
   },
 };
 
