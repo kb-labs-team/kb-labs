@@ -108,7 +108,6 @@ test('only the supplemental secured job is advisory for the release caller', () 
   assert.equal(nightly.jobs.installer.with.require_secured, true);
 });
 
-// case: S-261.2
 for (const state of ['failed', 'crashed', 'missing', 'malformed', 'blocked']) {
   for (const mode of ['local', 'secured']) {
     test(`Release 1 gate treats a ${state} ${mode} result according to its mode`, (t) => {
