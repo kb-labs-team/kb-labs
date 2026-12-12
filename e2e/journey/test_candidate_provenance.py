@@ -16,6 +16,12 @@ class CandidateProvenanceTests(unittest.TestCase):
         (root / "e2e/packages/candidate.tgz").write_bytes(b"package")
         (root / "tools/kb-devkit").mkdir(parents=True)
         (root / "tools/kb-devkit/kb-devkit").write_bytes(b"devkit")
+        # These versions sort differently as Path components and as strings:
+        # the hyphen sorts before '/' in the slash-normalized inventory.
+        for version in ("2.120.3", "2.120.3-canary.1"):
+            binary = root / ".journey/release/journey-candidate/binaries" / version / "kb-create-linux-amd64"
+            binary.parent.mkdir(parents=True, exist_ok=True)
+            binary.write_bytes(version.encode())
 
     def test_manifest_binds_full_source_identity_index_and_inventory(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -27,6 +33,8 @@ class CandidateProvenanceTests(unittest.TestCase):
             verified = verify_manifest(root, expected_commit="b" * 40, expected_tree="c" * 40)
             self.assertEqual(verified["releaseDigest"], "a" * 64)
             self.assertTrue(verified["inventorySha256"])
+            paths = [item["path"] for item in verified["inventory"]]
+            self.assertEqual(paths, sorted(paths))
 
     def test_manifest_rejects_wrong_checkout_and_mutated_candidate(self):
         with tempfile.TemporaryDirectory() as temporary:

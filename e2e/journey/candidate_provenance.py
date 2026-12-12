@@ -33,13 +33,17 @@ def sha256_file(path: Path) -> str:
 def inventory(root: Path) -> list[dict[str, str]]:
     selected = [*root.glob(".journey/release/journey-candidate/**/*"),
                 *root.glob("e2e/packages/*.tgz")]
-    files = sorted({path.resolve() for path in selected if path.is_file()})
+    root = root.resolve()
+    files = sorted(
+        {path.resolve() for path in selected if path.is_file()},
+        key=lambda path: path.relative_to(root).as_posix(),
+    )
     if not files:
         raise ValueError("candidate artifact inventory is empty")
     rows = []
     for path in files:
         try:
-            relative = path.relative_to(root.resolve()).as_posix()
+            relative = path.relative_to(root).as_posix()
         except ValueError as error:
             raise ValueError(f"candidate artifact escapes workspace: {path}") from error
         if relative == MANIFEST_RELATIVE.as_posix():
