@@ -368,6 +368,9 @@ test('reusable installer workflow runs a native macOS install from the candidate
   assert.equal(coverageNodeSetup.with['node-version-file'], 'package.json');
   const downloads = native.steps.find((step) => step.uses?.startsWith('actions/download-artifact@'));
   assert.equal(downloads.with.name, 'installer-journey-candidate');
+  const nativeBuild = native.steps.find((step) => step.name === 'Build native Journey runner inputs');
+  assert.match(nativeBuild.run, /run build --affected --concurrency 2/,
+    'native macOS rebuild uses DevKit concurrency admission for the smaller hosted runner');
   const setup = native.steps.find((step) => step.name === 'Run the registered release Journey natively');
   assert.equal(setup.run, 'e2e/journey/native-run.sh');
   assert.doesNotThrow(() => accessSync(path.join(root, setup.run), constants.X_OK));

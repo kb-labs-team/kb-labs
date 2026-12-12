@@ -258,7 +258,7 @@ jobs:
       - name: Build native Journey runner inputs
         run: |
           make build -C tools/kb-devkit
-          ./tools/kb-devkit/kb-devkit run build --affected
+          ./tools/kb-devkit/kb-devkit run build --affected --concurrency 2
       - name: Install isolated Playwright browser
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
