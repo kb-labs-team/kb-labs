@@ -191,8 +191,8 @@ describe('marketplace-lock v3', () => {
 
   it('writes sorted, machine independent project pins', async () => {
     const lock = createEmptyLock();
-    lock.plugins['z-plugin'] = { version: '1.2.3', integrity: 'sha512-abc', package: 'z-plugin', source: 'marketplace', marketplaceSource: 'npm', signatureStatus: 'unsigned', enabled: true };
-    lock.plugins['@scope/a-plugin'] = { version: '4.5.6', integrity: 'sha512-def', package: '@scope/a-plugin', source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'verified', enabled: false };
+    lock.plugins['z-plugin'] = { version: '1.2.3', integrity: 'sha512-abc', artifactSha256: 'b'.repeat(64), package: 'z-plugin', source: 'marketplace', marketplaceSource: 'npm', signatureStatus: 'unsigned', enabled: true };
+    lock.plugins['@scope/a-plugin'] = { version: '4.5.6', integrity: 'sha512-def', artifactSha256: 'a'.repeat(64), package: '@scope/a-plugin', source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'verified', enabled: false };
     await writeMarketplaceLock(tmpDir, lock);
     const raw = await fs.readFile(path.join(tmpDir, '.kb', 'marketplace.lock'), 'utf8');
     expect(raw).toContain('"schema": "kb.marketplace/3"');
@@ -235,13 +235,34 @@ describe('marketplace-lock v3', () => {
     expect(missingProvenance).toMatchObject({ valid: false, reasonCode: 'marketplace-provenance-required', entry: 'demo' });
   });
 
+  it('round-trips an adapter npm package name independently from its manifest identity', async () => {
+    const adapterId = 'filesystem-storage';
+    const npmPackage = '@kb-labs/adapters-fs';
+    await addToMarketplaceLock(tmpDir, adapterId, {
+      primaryKind: 'adapter', provides: ['adapter'], version: '2.120.1', integrity: 'sha256-YWJj',
+      source: 'marketplace', package: npmPackage, resolvedPath: createInstallOwnedRelativePath('node_modules/@kb-labs/adapters-fs'),
+      marketplaceSource: 'npm', marketplaceSourceUrl: 'https://packages.example.test/npm',
+      signatureStatus: 'unsigned', enabled: true, artifactSha256: 'a'.repeat(64), managedBy: 'release-default', trust: 'untrusted',
+    }, 'platform');
+
+    const diagnostics = new DiagnosticCollector();
+    await expect(readMarketplaceLock(tmpDir, diagnostics, 'platform')).resolves.toMatchObject({
+      adapters: { [adapterId]: { package: npmPackage, marketplaceSource: 'npm', artifactSha256: 'a'.repeat(64), managedBy: 'release-default', primaryKind: 'adapter', provides: ['adapter'], trust: 'untrusted' } },
+    });
+    expect(diagnostics.getEvents()).toEqual([]);
+    expect(validateMarketplaceLock({
+      schema: 'kb.marketplace/3', plugins: {},
+      adapters: { legacy: { version: '1.0.0', integrity: 'sha256-YWJj', resolvedPath: 'node_modules/legacy', enabled: true, source: 'marketplace', marketplaceSource: 'npm', signatureStatus: 'unsigned' } },
+    }, 'platform')).toMatchObject({ valid: false, reason: 'artifactSha256 must be a lowercase SHA-256 hex digest' });
+  });
+
   // case: S-268.10
   it('rejects escaping installed paths while preserving user-owned link pointers', () => {
     const paths = ['../../outside/plugin', 'a/../../x', '..\\..\\outside\\plugin', 'a\\..\\..\\x'];
     for (const resolvedPath of paths) {
-      const marketplacePlugin = validateMarketplaceLock({
+    const marketplacePlugin = validateMarketplaceLock({
         schema: 'kb.marketplace/3',
-        plugins: { demo: { version: '1.0.0', integrity: 'sha512-x', package: 'demo', resolvedPath, enabled: true, source: 'marketplace', marketplaceSource: 'npm', signatureStatus: 'unsigned' } },
+        plugins: { demo: { version: '1.0.0', integrity: 'sha512-x', artifactSha256: 'a'.repeat(64), package: 'demo', resolvedPath, enabled: true, source: 'marketplace', marketplaceSource: 'npm', signatureStatus: 'unsigned' } },
       }, 'platform');
       const platformPlugin = validateMarketplaceLock({
         schema: 'kb.marketplace/3',
@@ -257,7 +278,7 @@ describe('marketplace-lock v3', () => {
       }, 'platform');
       const marketplaceAdapter = validateMarketplaceLock({
         schema: 'kb.marketplace/3', plugins: {},
-        adapters: { database: { version: '1.0.0', integrity: 'sha512-x', resolvedPath, enabled: true, source: 'marketplace', marketplaceSource: 'npm', signatureStatus: 'unsigned' } },
+        adapters: { database: { version: '1.0.0', integrity: 'sha512-x', artifactSha256: 'a'.repeat(64), resolvedPath, enabled: true, source: 'marketplace', marketplaceSource: 'npm', signatureStatus: 'unsigned' } },
       }, 'platform');
 
       for (const result of [marketplacePlugin, platformPlugin, platformAdapter, marketplaceAdapter]) {
@@ -291,7 +312,7 @@ describe('marketplace-lock v3', () => {
     await fs.mkdir(path.join(tmpDir, '.kb'), { recursive: true });
     await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
       schema: 'kb.marketplace/3',
-      plugins: { '@kb-labs/commit': { version: '1.0.0', integrity: 'sha512-x', enabled: true, source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'verified' } },
+      plugins: { '@kb-labs/commit': { version: '1.0.0', integrity: 'sha512-x', artifactSha256: 'a'.repeat(64), enabled: true, source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'verified' } },
     }));
     const diag = new DiagnosticCollector();
     expect(await readMarketplaceLock(tmpDir, diag)).toBeNull();
@@ -319,7 +340,7 @@ describe('marketplace-lock v3', () => {
   it('rejects an invalid lock before writing and identifies the plugin missing its package', async () => {
     const invalidLock = JSON.parse(JSON.stringify({
       schema: 'kb.marketplace/3',
-      plugins: { '@kb-labs/commit': { version: '1.0.0', integrity: 'sha512-x', enabled: true, source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'verified' } },
+      plugins: { '@kb-labs/commit': { version: '1.0.0', integrity: 'sha512-x', artifactSha256: 'a'.repeat(64), enabled: true, source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'verified' } },
     }));
 
     await expect(writeMarketplaceLock(tmpDir, invalidLock)).rejects.toMatchObject({
@@ -333,8 +354,8 @@ describe('marketplace-lock v3', () => {
   });
 
   it('mutates pins without changing a disabled entry and removes pins', async () => {
-    await addToMarketplaceLock(tmpDir, 'demo', { version: '1.0.0', integrity: 'sha512-x', package: 'demo', source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'verified', enabled: false });
-    await addToMarketplaceLock(tmpDir, 'demo', { version: '1.0.0', integrity: 'sha512-x', package: 'demo', source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'verified', enabled: true });
+    await addToMarketplaceLock(tmpDir, 'demo', { version: '1.0.0', integrity: 'sha512-x', artifactSha256: 'c'.repeat(64), package: 'demo', source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'verified', enabled: false });
+    await addToMarketplaceLock(tmpDir, 'demo', { version: '1.0.0', integrity: 'sha512-x', artifactSha256: 'c'.repeat(64), package: 'demo', source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'verified', enabled: true });
     const lock = await readMarketplaceLock(tmpDir, new DiagnosticCollector());
     expect(lock?.plugins.demo?.enabled).toBe(false);
     expect(await removeFromMarketplaceLock(tmpDir, 'demo')).toBe(true);

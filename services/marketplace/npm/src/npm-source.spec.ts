@@ -113,6 +113,48 @@ describe('NpmPackageSource', () => {
     const source = new NpmPackageSource({ registryUrl: 'https://user:token@npm.fixture.example/path/?token=secret#fragment' });
 
     expect(source.dependencyRegistryUrl).toBe('https://npm.fixture.example/path');
+    expect(source.sourceUrl).toBe('https://npm.fixture.example/path');
+  });
+
+  it('verifies the exact npm tarball digest before package-manager mutation', async () => {
+    const tarball = Buffer.from('npm adapter archive');
+    const digest = crypto.createHash('sha256').update(tarball).digest('hex');
+    const integrity = `sha256-${crypto.createHash('sha256').update(tarball).digest('base64')}`;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(tarball, { status: 200 })));
+    const source = new NpmPackageSource({ registryUrl: 'https://registry.test/' });
+    const pkg = {
+      id: '@kb-labs/adapters-fs', version: '2.120.1', integrity, primaryKind: 'adapter' as const,
+      source: 'marketplace' as const, downloadUrl: 'https://registry.test/adapters-fs.tgz',
+    };
+
+    await expect(source.verifyArtifact(pkg, digest)).resolves.toBeUndefined();
+    await expect(source.verifyArtifact(pkg, 'f'.repeat(64))).rejects.toMatchObject({ code: 'INTEGRITY_MISMATCH' });
+  });
+
+  it('validates explicit sealed pins from the staged plan without consulting a missing receipt', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-staged-pins-'));
+    const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-staged-cache-'));
+    try {
+      await fs.mkdir(path.join(root, '.kb', 'v2'), { recursive: true });
+      await fs.symlink(cacheRoot, path.join(root, '.kb', 'v2', 'cache'), 'dir');
+      const archive = Buffer.from('sealed archive bytes');
+      const digest = crypto.createHash('sha256').update(archive).digest('hex');
+      await fs.mkdir(path.join(cacheRoot, 'packages'), { recursive: true });
+      await fs.writeFile(path.join(cacheRoot, 'packages', `${digest}.tgz`), archive);
+      const canonicalCacheRoot = await fs.realpath(cacheRoot);
+      await fs.writeFile(path.join(root, 'pnpm-workspace.yaml'), `overrides:\n  "@kb-labs/platform-core": file:${path.join(canonicalCacheRoot, 'packages', `${digest}.tgz`)}\n`);
+
+      await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-fs', '2.120.1', [
+        { package: '@kb-labs/platform-core', version: '2.120.1', sha256: digest },
+      ])).resolves.toBeUndefined();
+      await fs.writeFile(path.join(cacheRoot, 'packages', `${digest}.tgz`), 'different archive bytes');
+      await expect(assertSealedPlatformOverrides(root, '@kb-labs/adapters-fs', '2.120.1', [
+        { package: '@kb-labs/platform-core', version: '2.120.1', sha256: digest },
+      ])).rejects.toMatchObject({ code: 'KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING' });
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+      await fs.rm(cacheRoot, { recursive: true, force: true });
+    }
   });
 
   // case: S-220.12

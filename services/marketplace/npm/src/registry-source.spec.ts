@@ -20,6 +20,24 @@ describe('RegistryPackageSource', () => {
     expect(resolved).toMatchObject({ status: 'found', package: { id: '@kb-labs/test', version: '1.0.0', primaryKind: 'plugin' } });
   });
 
+  it('verifies exact Registry archive SHA and integrity pins without installing files', async () => {
+    const tarball = Buffer.from('registry adapter archive');
+    const sha256 = createHash('sha256').update(tarball).digest('hex');
+    const integrity = `sha256-${createHash('sha256').update(tarball).digest('base64')}`;
+    const fetchMock = vi.fn(async () => new Response(tarball, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const source = new RegistryPackageSource({ registryUrl: 'https://user:token@registry.test/path/?token=hidden#fragment', signingPublicKey: 'key' });
+    const pkg = {
+      id: '@vendor/adapter', version: '1.0.0', integrity, primaryKind: 'adapter' as const,
+      source: 'marketplace' as const, downloadUrl: 'https://registry.test/path/archive.tgz',
+    };
+
+    expect(source.sourceUrl).toBe('https://registry.test/path');
+    await expect(source.verifyArtifact(pkg, sha256)).resolves.toBeUndefined();
+    await expect(source.verifyArtifact(pkg, 'f'.repeat(64))).rejects.toMatchObject({ code: 'INTEGRITY_MISMATCH' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('passes an exact requested version and preserves canonical Registry identity', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
       status: 'found',

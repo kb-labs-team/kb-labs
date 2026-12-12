@@ -150,6 +150,7 @@ function createMockSource(pluginDirs: Map<string, { dir: string; version: string
         version: pkg.version,
         packageRoot: info.dir,
         integrity: pkg.integrity,
+        artifactSha256: crypto.createHash('sha256').update(`${pkg.id}@${pkg.version}`).digest('hex'),
       };
     },
     async remove(_packageId: string, _root: string): Promise<void> {
@@ -408,7 +409,7 @@ describe('MarketplaceService', () => {
           if (spec !== '@kb-labs/commit@^1.0.0') { throw new Error(`unexpected Marketplace install spec ${spec}`); }
           return { id: '@kb-labs/commit', version: '1.0.0', integrity, source: 'marketplace', primaryKind: 'plugin', signature: { algorithm: 'ed25519', value: 'test', signer: 'test', signedAt: new Date(0).toISOString(), verifiedChecks: ['integrity'] } };
         },
-        async install(pkg) { return { id: pkg.id, version: pkg.version, packageRoot: dir, integrity }; },
+        async install(pkg) { return { id: pkg.id, version: pkg.version, packageRoot: dir, integrity, artifactSha256: crypto.createHash('sha256').update(`${pkg.id}@${pkg.version}`).digest('hex') }; },
         async remove() {}, async commitInstall() {}, async rollbackInstall() {},
       };
       const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, source: npmSource, registrySource });
@@ -455,6 +456,7 @@ describe('MarketplaceService', () => {
         version: resolved.version,
         kind: 'plugin' as const,
         integrity,
+        artifactSha256: crypto.createHash('sha256').update(`${resolved.id}@${resolved.version}`).digest('hex'),
         installedAt: new Date().toISOString(),
       };
       const stored: ResolvedStoreEntry = { entry: storeEntry, packageRoot: dir, entryDir: tmpDir };
@@ -776,6 +778,7 @@ describe('MarketplaceService', () => {
             version: '1.0.0',
             kind: 'plugin' as const,
             integrity,
+            artifactSha256: 'a'.repeat(64),
             installedAt: new Date().toISOString(),
           },
           packageRoot: dir,
@@ -826,6 +829,7 @@ describe('MarketplaceService', () => {
           version: '1.0.0',
           kind: 'plugin' as const,
           integrity,
+          artifactSha256: 'a'.repeat(64),
           installedAt: new Date().toISOString(),
         },
         packageRoot: dir,
@@ -874,6 +878,7 @@ describe('MarketplaceService', () => {
           version: '1.0.0',
           kind: 'plugin' as const,
           integrity,
+          artifactSha256: 'a'.repeat(64),
           installedAt: new Date().toISOString(),
         },
         packageRoot: dir,
@@ -913,6 +918,7 @@ describe('MarketplaceService', () => {
           version: '1.0.0',
           kind: 'plugin' as const,
           integrity,
+          artifactSha256: 'a'.repeat(64),
           installedAt: new Date().toISOString(),
         },
         packageRoot: dir,
@@ -945,7 +951,7 @@ describe('MarketplaceService', () => {
           return { id: packageId, version: '1.0.0', integrity: 'sha256-fixture', source: 'marketplace', primaryKind: 'adapter' };
         },
         async install(): Promise<InstalledPackage> {
-          return { id: packageId, version: '1.0.0', packageRoot, integrity: 'sha256-fixture' };
+          return { id: packageId, version: '1.0.0', packageRoot, integrity: 'sha256-fixture', artifactSha256: 'a'.repeat(64) };
         },
         async remove() {},
         async commitInstall() {},
@@ -1006,7 +1012,7 @@ describe('MarketplaceService', () => {
           return { id: packageId, version: '1.0.0', integrity: 'sha256-selected', source: 'marketplace', primaryKind: 'adapter' };
         },
         async install() {
-          return { id: packageId, version: '1.0.0', packageRoot, integrity: 'sha256-selected' };
+          return { id: packageId, version: '1.0.0', packageRoot, integrity: 'sha256-selected', artifactSha256: 'a'.repeat(64) };
         },
         remove: vi.fn(async () => undefined),
         async commitInstall() {},
@@ -1141,7 +1147,7 @@ describe('MarketplaceService', () => {
         },
         async install(pkg): Promise<InstalledPackage> {
           state.installed = true;
-          return { id: pkg.id, version: pkg.version, packageRoot, integrity: pkg.integrity };
+          return { id: pkg.id, version: pkg.version, packageRoot, integrity: pkg.integrity, artifactSha256: 'a'.repeat(64) };
         },
         async remove() {},
         async commitInstall() { state.committed = true; },
@@ -1490,6 +1496,7 @@ describe('MarketplaceService', () => {
         plugins: {
           '@kb-labs/marketplace-pinned': {
             source: 'marketplace', package: '@kb-labs/marketplace-pinned', version: '1.0.0', integrity: pin,
+            artifactSha256: 'a'.repeat(64),
             marketplaceSource: 'registry', signatureStatus: 'verified',
             enabled: true,
           },
@@ -1530,6 +1537,7 @@ describe('MarketplaceService', () => {
         plugins: {
           '@kb-labs/marketplace-tampered': {
             source: 'marketplace', package: '@kb-labs/marketplace-tampered', version: '1.0.0', integrity: expected,
+            artifactSha256: 'a'.repeat(64),
             marketplaceSource: 'registry', signatureStatus: 'verified',
             enabled: true,
           },
@@ -1601,6 +1609,7 @@ describe('MarketplaceService', () => {
         version: resolved.version,
         kind: 'plugin' as const,
         integrity,
+        artifactSha256: 'a'.repeat(64),
         installedAt: new Date().toISOString(),
       };
       const stored: ResolvedStoreEntry = { entry: storeEntry, packageRoot: dir, entryDir: path.join(tmpDir, 'store', 'entries', 'policy-blocked') };
@@ -1884,6 +1893,7 @@ function makeEntry(id: string, version: string): MarketplaceEntryWithId {
       resolvedPath: `./node_modules/${id}`,
       source: 'marketplace',
       package: id,
+      artifactSha256: 'a'.repeat(64),
       primaryKind: 'plugin',
       provides: ['plugin'],
       integrity: 'sha256-test',

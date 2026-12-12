@@ -15,11 +15,11 @@ import * as crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { IntegrityMismatchError, type IExtensionStore } from '@kb-labs/core-extension-store';
 import type { ILogger } from '@kb-labs/core-platform';
-import { createErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform/error-envelope';
+import { createErrorEnvelope, createUntrustedErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform/error-envelope';
 import { resolveMarketplaceLockScope } from '@kb-labs/core-discovery';
 import { glob } from 'glob';
 import semver from 'semver';
-import type { MarketplaceLock, MarketplaceLockEntry, EntityKind } from '@kb-labs/plugin-contracts';
+import type { MarketplaceLock, MarketplaceLockEntry, MarketplaceEntry, MarketplaceAdapterEntry, EntityKind } from '@kb-labs/plugin-contracts';
 import {
   readMarketplaceLockAtPath,
   resolveMarketplaceLockPath,
@@ -35,12 +35,16 @@ import {
   loadManifestFile,
   extractEntityKinds,
   DiscoveryManager,
+  validateMarketplaceLock,
 } from '@kb-labs/core-discovery';
 import { isManifestV3, type ManifestV3 } from '@kb-labs/plugin-contracts';
 
 import type {
   MarketplaceSource,
   MarketplaceSourceKind,
+  MarketplaceBootstrapRequest,
+  MarketplaceBootstrapResult,
+  MarketplaceBootstrapPreservedEntry,
   MarketplaceRegistryCatalog,
   PackageSource,
   EntityKindStrategy,
@@ -216,6 +220,265 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     this.strategies.set(strategy.kind, strategy);
   }
 
+  /**
+   * Install the platform candidate's exact adapter pins as one Marketplace
+   * transaction. All archive pins are verified before package-manager mutation.
+   */
+  async bootstrapAdapters(request: MarketplaceBootstrapRequest): Promise<MarketplaceBootstrapResult> {
+    validateBootstrapRequest(request);
+    const ctx: ScopeContext = { scope: 'platform' };
+    const scopeRoot = resolveScopeRoot(this.roots, ctx);
+    return this.withScopeMutation(scopeRoot, 'platform', async () => {
+      const preservedRecords = (request.preservedEntries ?? []).map(preservedEntryToRecord);
+      const preservedById = new Map(preservedRecords.map(record => [record.id, record]));
+      const replacedManagedDefaults = new Set<string>();
+      for (const pin of request.adapters) {
+        const record = preservedById.get(pin.id);
+        if (record && record.kind !== 'adapter') {
+          throw bootstrapInputError(`Candidate default adapter ${pin.id} conflicts with a preserved plugin identity.`);
+        }
+        if (record?.entry.source === 'local') {
+          throw bootstrapInputError(`Candidate default adapter ${pin.id} conflicts with a preserved local selection.`);
+        }
+        const preserved = record?.candidate;
+        if (preserved && record?.kind === 'adapter' && 'managedBy' in record.entry && record.entry.managedBy === 'release-default') {
+          replacedManagedDefaults.add(pin.id);
+        } else if (preserved && (preserved.package !== pin.package || preserved.version !== pin.version ||
+          preserved.integrity !== pin.integrity || preserved.sha256 !== pin.sha256 || preserved.sourceKind !== pin.source.kind ||
+          normalizeBootstrapSourceUrl(preserved.sourceUrl) !== normalizeBootstrapSourceUrl(pin.source.url))) {
+          throw bootstrapInputError(`Candidate default adapter ${pin.id} conflicts with a different preserved user selection.`);
+        }
+      }
+      const candidates: BootstrapCandidate[] = [
+        ...request.adapters.filter(pin => !preservedById.has(pin.id) || replacedManagedDefaults.has(pin.id)).map(pin => ({
+          id: pin.id, kind: 'adapter' as const, package: pin.package, version: pin.version,
+          sha256: pin.sha256, integrity: pin.integrity, sourceKind: pin.source.kind, sourceUrl: pin.source.url,
+          enabled: preservedById.get(pin.id)?.entry.enabled ?? true,
+          managedBy: 'release-default' as const,
+          sourceChannel: 'ordered' as const, sourceKeyFingerprint: undefined, signatureStatus: undefined,
+        })),
+        ...preservedRecords.flatMap(record => record.candidate && !replacedManagedDefaults.has(record.id) ? [record.candidate] : []),
+      ];
+      const candidateIds = new Set<string>();
+      const candidatePackages = new Set<string>();
+      for (const candidate of candidates) {
+        if (candidateIds.has(candidate.id) || candidatePackages.has(candidate.package)) {
+          throw bootstrapInputError('Candidate and preserved Marketplace entries contain conflicting identities.');
+        }
+        candidateIds.add(candidate.id);
+        candidatePackages.add(candidate.package);
+      }
+      const prepared: Array<{ pin: typeof candidates[number]; source: MarketplaceSource; resolved: Awaited<ReturnType<MarketplaceSource['resolve']>>; signatureStatus: 'verified' | 'unsigned' }> = [];
+      for (const pin of candidates) {
+        const source = this.sources.find(candidate => candidate.kind === pin.sourceKind &&
+          candidate.sourceUrl && normalizeBootstrapSourceUrl(candidate.sourceUrl) === normalizeBootstrapSourceUrl(pin.sourceUrl));
+        if (!source || !source.verifyArtifact) { throw bootstrapInputError('Configured source does not match the candidate pin.'); }
+        const resolutionIdentity = source.kind === 'registry' ? pin.id : pin.package;
+        const resolution = await source.resolveIdentity(`${resolutionIdentity}@${pin.version}`);
+        if (resolution.status !== 'found') { throw bootstrapInputError(`Pinned package ${pin.package}@${pin.version} was not resolved by its configured source.`); }
+        const resolved = { ...resolution.package, source: 'marketplace' as const };
+        const resolvedManifestId = resolved.canonicalIdentity ?? resolved.id;
+        if (resolved.id !== pin.package || (source.kind === 'registry' && resolvedManifestId !== pin.id) ||
+          resolved.version !== pin.version || resolved.integrity !== pin.integrity || resolved.primaryKind !== pin.kind) {
+          throw bootstrapInputError(`Resolved adapter metadata does not match the candidate pin for ${pin.package}@${pin.version}.`);
+        }
+        if (pin.sourceChannel && source.kind === 'registry' &&
+          keyFingerprint(source.verificationKey) !== pin.sourceKeyFingerprint) {
+          throw bootstrapInputError(`Configured Registry key does not match preserved provenance for ${pin.id}.`);
+        }
+        const verification = verifyResolvedArtifact(resolved, source, 'platform');
+        if (pin.signatureStatus && pin.signatureStatus !== verification.signatureStatus) {
+          throw bootstrapInputError(`Marketplace signature status changed for preserved entry ${pin.id}.`);
+        }
+        await source.verifyArtifact(resolved, pin.sha256);
+        prepared.push({ pin, source, resolved, signatureStatus: verification.signatureStatus });
+      }
+
+      const lockPath = await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
+      const transactionState = await snapshotMarketplaceState(scopeRoot, ctx.scope, lockPath);
+      const completed: Array<{ source: MarketplaceSource; packageName: string }> = [];
+      const stagedPackages: Array<{ pin: BootstrapCandidate; install: InstallResult }> = [];
+      let verifiedLock: MarketplaceLock | undefined;
+      try {
+        await this.writePreservedLocalEntries(lockPath, preservedRecords);
+        for (const item of prepared) {
+          const install = await this.installInScope(
+            ctx,
+            scopeRoot,
+            [`${item.pin.package}@${item.pin.version}`],
+            undefined,
+            false,
+            item.pin.kind,
+            item.source.kind,
+            item.pin.sourceChannel ?? 'ordered',
+            undefined,
+            lockPath,
+            {
+              source: item.source,
+              resolved: item.resolved,
+              expectedId: item.pin.id,
+              sha256: item.pin.sha256,
+              pnpm: request.pnpm,
+              sealedArtifacts: request.sealedArtifacts,
+              enabled: item.pin.enabled,
+              managedBy: item.pin.managedBy,
+              deferCommit: true,
+            },
+          );
+          stagedPackages.push({ pin: item.pin, install });
+          completed.push({ source: item.source, packageName: item.pin.package });
+        }
+        const stageVerifier = this.sources.find(source => source.verifyBootstrapStage);
+        if (!stageVerifier?.verifyBootstrapStage) { throw bootstrapInputError('No configured Marketplace source can verify the staged sealed package graph.'); }
+        await stageVerifier.verifyBootstrapStage(scopeRoot, request.sealedArtifacts);
+        verifiedLock = await this.verifyBootstrapStageLock(lockPath, stagedPackages, preservedRecords);
+        for (const item of completed) { await item.source.commitInstall(item.packageName, scopeRoot); }
+      } catch (error) {
+        const rollbackErrors: unknown[] = [];
+        for (const item of completed.reverse()) {
+          try { await item.source.rollbackInstall(item.packageName, scopeRoot); } catch (rollbackError) { rollbackErrors.push(rollbackError); }
+        }
+        try { await restoreMarketplaceState(transactionState); } catch (rollbackError) { rollbackErrors.push(rollbackError); }
+        if (rollbackErrors.length) { throw new AggregateError([error, ...rollbackErrors], 'Marketplace adapter bootstrap rollback failed.'); }
+        throw error;
+      }
+
+      if (!verifiedLock) { throw bootstrapInputError('Staged Marketplace lock verification did not complete.'); }
+
+      return {
+        schema: 'kb.marketplace.bootstrap-result/v1',
+        installed: prepared.map(({ pin, source, signatureStatus }) => {
+          const entry = pin.kind === 'plugin' ? verifiedLock.plugins[pin.id] : verifiedLock.adapters?.[pin.id];
+          if (!entry || entry.source !== 'marketplace') { throw bootstrapInputError(`Staged Marketplace entry ${pin.id} disappeared after verification.`); }
+          return {
+            id: pin.id,
+            kind: pin.kind,
+            package: pin.package,
+            version: pin.version,
+            sha256: pin.sha256,
+            integrity: pin.integrity,
+            source: { kind: source.kind, url: normalizeBootstrapSourceUrl(source.sourceUrl ?? pin.sourceUrl) },
+            signatureStatus,
+            enabled: entry.enabled ?? true,
+            ...(pin.kind === 'adapter' && 'managedBy' in entry && entry.managedBy === 'release-default'
+              ? { managedBy: 'release-default' as const } : {}),
+            resolvedPath: 'resolvedPath' in entry ? entry.resolvedPath : undefined,
+          };
+        }),
+      };
+    }, request.mutationLock);
+  }
+
+  private async writePreservedLocalEntries(lockPath: string, records: BootstrapPreservedRecord[]): Promise<void> {
+    const localEntries = records.filter(record => record.entry.source === 'local');
+    if (localEntries.length === 0) { return; }
+    const diagnostics = new DiagnosticCollector();
+    const lock = await readMarketplaceLockAtPath(lockPath, diagnostics, 'platform') ?? createEmptyLock();
+    if (diagnostics.getEvents().some(event => event.severity === 'error')) {
+      throw bootstrapInputError('Staged Marketplace lock is invalid before local entries can be preserved.');
+    }
+    for (const record of localEntries) {
+      const localEntry = record.entry as Extract<MarketplaceEntry | MarketplaceAdapterEntry, { source: 'local' }>;
+      if (record.kind === 'adapter') {
+        (lock.adapters ??= {})[record.id] = {
+          source: 'local', link: localEntry.link,
+          enabled: localEntry.enabled ?? true,
+        };
+      } else {
+        lock.plugins[record.id] = localEntry;
+      }
+    }
+    await writeMarketplaceLockAtPath(lockPath, lock, 'platform');
+  }
+
+  private async verifyBootstrapStageLock(
+    lockPath: string,
+    stagedPackages: Array<{ pin: BootstrapCandidate; install: InstallResult }>,
+    preservedRecords: BootstrapPreservedRecord[],
+  ): Promise<MarketplaceLock> {
+    const diagnostics = new DiagnosticCollector();
+    const lock = await readMarketplaceLockAtPath(lockPath, diagnostics, 'platform');
+    if (!lock || diagnostics.getEvents().some(event => event.severity === 'error')) {
+      throw bootstrapInputError('Staged Marketplace lock failed validation after package installation.');
+    }
+    const expectedIds = new Set([...preservedRecords.map(record => record.id), ...stagedPackages.map(item => item.pin.id)]);
+    for (const [kind, entries] of [['plugin', lock.plugins], ['adapter', lock.adapters ?? {}]] as const) {
+      for (const [id, entry] of Object.entries(entries)) {
+        if (entry.source === 'marketplace' || entry.source === 'local') {
+          if (!expectedIds.has(id)) { throw bootstrapInputError(`Staged Marketplace lock contains unrequested ${kind} ${id}.`); }
+        }
+      }
+    }
+    for (const record of preservedRecords) {
+      const managedDefaultReplaced = record.kind === 'adapter' && 'managedBy' in record.entry &&
+        record.entry.managedBy === 'release-default' && stagedPackages.some(({ pin }) =>
+          pin.id === record.id && pin.kind === 'adapter' && pin.managedBy === 'release-default');
+      if (managedDefaultReplaced) { continue; }
+      const entry = record.kind === 'plugin' ? lock.plugins[record.id] : lock.adapters?.[record.id];
+      if (!entry || entry.source !== record.entry.source || entry.enabled !== record.entry.enabled) {
+        throw bootstrapInputError(`Staged Marketplace lock did not preserve ${record.id} state.`);
+      }
+      if (record.entry.source === 'local' && (!('link' in entry) || entry.link !== record.entry.link)) {
+        throw bootstrapInputError(`Staged Marketplace lock did not preserve local link ${record.id}.`);
+      }
+      if (record.entry.source === 'marketplace') {
+        const expected = record.entry as unknown as Record<string, unknown>;
+        const actual = entry as unknown as Record<string, unknown>;
+        for (const [field, value] of Object.entries(expected)) {
+          if (field === 'resolvedPath') { continue; }
+          if (JSON.stringify(actual[field]) !== JSON.stringify(value)) {
+            throw bootstrapInputError(`Staged Marketplace lock did not preserve ${field} for ${record.id}.`);
+          }
+        }
+      }
+    }
+    for (const { pin, install } of stagedPackages) {
+      const entry = pin.kind === 'plugin' ? lock.plugins[pin.id] : lock.adapters?.[pin.id];
+      const installEntry = install.installed.find(item => item.id === pin.id);
+      const archiveSha256 = entry && 'artifactSha256' in entry ? entry.artifactSha256 : undefined;
+      const managedBy = entry && pin.kind === 'adapter' && 'managedBy' in entry && entry.managedBy === 'release-default'
+        ? 'release-default' : undefined;
+      if (!entry || entry.source !== 'marketplace' || !('package' in entry) ||
+        entry.package !== pin.package || entry.version !== pin.version || entry.integrity !== pin.integrity ||
+        archiveSha256 !== pin.sha256 || entry.enabled !== pin.enabled || managedBy !== pin.managedBy ||
+        !installEntry || installEntry.version !== pin.version || installEntry.primaryKind !== pin.kind) {
+        throw bootstrapInputError(`Staged Marketplace entry ${pin.id} does not match the verified pin.`);
+      }
+      const expectedEntry = pin.expectedEntry;
+      if (expectedEntry) {
+        const expected = expectedEntry as unknown as Record<string, unknown>;
+        const actual = entry as unknown as Record<string, unknown>;
+        for (const [field, value] of Object.entries(expected)) {
+          if (field === 'resolvedPath') { continue; }
+          if (JSON.stringify(actual[field]) !== JSON.stringify(value)) {
+            throw bootstrapInputError(`Staged Marketplace entry ${pin.id} changed preserved ${field} metadata.`);
+          }
+        }
+      }
+      const manifestPath = path.join(installEntry.packageRoot, 'package.json');
+      let manifest: { name?: unknown; version?: unknown };
+      try { manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8')) as typeof manifest; }
+      catch { throw bootstrapInputError(`Staged package manifest is missing for ${pin.package}.`); }
+      if (manifest.name !== pin.package || manifest.version !== pin.version) {
+        throw bootstrapInputError(`Staged package manifest does not match ${pin.package}@${pin.version}.`);
+      }
+      if ('resolvedPath' in entry && entry.resolvedPath) {
+        const resolvedPath = path.resolve(this.roots.platformRoot, entry.resolvedPath);
+        const relative = path.relative(path.resolve(this.roots.platformRoot), resolvedPath);
+        if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+          throw bootstrapInputError(`Staged install path for ${pin.id} escapes the platform root.`);
+        }
+        const realRoot = await fs.realpath(this.roots.platformRoot);
+        const realPath = await fs.realpath(resolvedPath);
+        const realRelative = path.relative(realRoot, realPath);
+        if (realRelative === '..' || realRelative.startsWith(`..${path.sep}`) || path.isAbsolute(realRelative)) {
+          throw bootstrapInputError(`Staged install path for ${pin.id} resolves outside the platform root.`);
+        }
+      }
+    }
+    return lock;
+  }
+
   registryCatalogStatus(): { trustedInstallAvailable: boolean } {
     return { trustedInstallAvailable: this.hasTrustedRegistryInstallSource() };
   }
@@ -267,8 +530,15 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     specs: string[],
     opts?: { dev?: boolean; shareToken?: string },
   ): Promise<InstallResult> {
+    if (specs.some(spec => spec.startsWith('kb:'))) {
+      throw new ErrorEnvelopeError(createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+        details: { field: 'specs' },
+        message: 'Marketplace install specs do not use the Registry CLI "kb:" prefix.',
+        hint: 'Use the Marketplace package identity, for example "@scope/name", without the "kb:" prefix.',
+      }));
+    }
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
-    return this.withScopeMutation(scopeRoot, () => this.installInScope(ctx, scopeRoot, specs, opts, false));
+    return this.withScopeMutation(scopeRoot, ctx.scope, () => this.installInScope(ctx, scopeRoot, specs, opts, false));
   }
 
   /** Install one exact Registry adapter release into the platform graph. */
@@ -279,7 +549,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     }
     const ctx: ScopeContext = { scope: 'platform' };
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
-    return this.withScopeMutation(scopeRoot, () => this.installInScope(ctx, scopeRoot, [spec], undefined, false, 'adapter', 'registry', 'catalog'));
+    return this.withScopeMutation(scopeRoot, 'platform', () => this.installInScope(ctx, scopeRoot, [spec], undefined, false, 'adapter', 'registry', 'catalog'));
   }
 
   private requireTrustedRegistryInstallSource(): void {
@@ -297,6 +567,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     sourceChannel: 'ordered' | 'catalog' = 'ordered',
     updatePins?: Map<string, { id: string; entry: MarketplaceLock['plugins'][string] }>,
     resolvedLockPath?: string,
+    bootstrap?: { source: MarketplaceSource; resolved: Awaited<ReturnType<MarketplaceSource['resolve']>>; expectedId: string; sha256: string; pnpm: MarketplaceBootstrapRequest['pnpm']; sealedArtifacts: MarketplaceBootstrapRequest['sealedArtifacts']; enabled: boolean; managedBy?: 'release-default'; deferCommit: boolean },
   ): Promise<InstallResult> {
     const installed: InstallResultEntry[] = [];
     const warnings: string[] = [];
@@ -313,7 +584,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
     for (const spec of specs) {
       const updatePin = updatePins?.get(spec);
-      let candidateSources = this.sources;
+      let candidateSources = bootstrap ? [bootstrap.source] : this.sources;
       if (updatePin?.entry.source === 'marketplace' && updatePin.entry.marketplaceSource === 'registry') {
         const { entry, id } = updatePin;
         if (!entry.marketplaceSourceUrl || !entry.marketplaceSourceChannel || !entry.marketplaceSourceKeyFingerprint) {
@@ -330,10 +601,10 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         if (!pinnedSource) { throw this.registryUpdateConfigurationError(entry, id); }
         candidateSources = [pinnedSource];
       }
-      let source: MarketplaceSource | undefined;
-      let resolved: Awaited<ReturnType<MarketplaceSource['resolve']>> | undefined;
+      let source: MarketplaceSource | undefined = bootstrap?.source;
+      let resolved: Awaited<ReturnType<MarketplaceSource['resolve']>> | undefined = bootstrap?.resolved;
       const sourceResults: string[] = [];
-      for (const configuredSource of candidateSources) {
+      for (const configuredSource of bootstrap ? [] : candidateSources) {
         if (requiredSource && configuredSource.kind !== requiredSource) { continue; }
         const candidateSource = opts?.shareToken && configuredSource.withShareToken
           ? configuredSource.withShareToken(opts.shareToken)
@@ -368,7 +639,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         throw new InvalidEntityError(`Marketplace ${expectedKind} installation requires a Registry package classified as "${expectedKind}"; "${resolved.id}" is "${resolved.primaryKind ?? 'unknown'}".`);
       }
       const expectedRegistryIdentity = resolved.canonicalIdentity ?? resolved.id;
-      if (requiredSource === 'registry' && stripSpecVersion(spec) !== expectedRegistryIdentity) {
+      if (!bootstrap && requiredSource === 'registry' && stripSpecVersion(spec) !== expectedRegistryIdentity) {
         throw new InvalidEntityError(`Registry resolved "${expectedRegistryIdentity}" for requested identity "${stripSpecVersion(spec)}".`);
       }
       const requestedVersion = getExactSpecVersion(spec);
@@ -415,7 +686,9 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           ctx.scope === 'platform',
           resolved.downloadUrl ? source.getArtifactRequestHeaders?.(resolved.downloadUrl) : undefined,
         )
-        : await source.install(resolved, scopeRoot, opts);
+        : await source.install(resolved, scopeRoot, bootstrap ? {
+          bootstrap: { pnpm: bootstrap.pnpm, sealedArtifacts: bootstrap.sealedArtifacts, sha256: bootstrap.sha256 },
+        } : opts);
 
       let canonicalId: string | null | undefined;
       try {
@@ -446,7 +719,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           'Declare the ID in its KB manifest and retry the install.',
         );
       }
-      const expectedCanonicalId = requiredSource === 'registry' ? expectedRegistryIdentity : resolved.id;
+      const expectedCanonicalId = bootstrap?.expectedId ?? (requiredSource === 'registry' ? expectedRegistryIdentity : resolved.id);
       if (canonicalId !== expectedCanonicalId) {
         throw new InvalidEntityError(
           `Package requested as "${expectedCanonicalId}" declares manifest identity "${canonicalId}". ` +
@@ -459,21 +732,32 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
       const trust: 'trusted' | 'untrusted' = verification.signatureStatus === 'verified' ? 'trusted' : 'untrusted';
 
+      const archiveSha256 = bootstrap?.sha256 ?? result.artifactSha256;
+      if (!archiveSha256 || !/^[a-f0-9]{64}$/.test(archiveSha256)) {
+        throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_INTEGRITY_MISMATCH', {
+          details: { package: result.id, scope: ctx.scope },
+          message: 'Marketplace source did not provide a verified archive SHA-256.',
+        }));
+      }
+
       // Write to marketplace.lock
       const entryOptions = {
         version: result.version,
         integrity: result.integrity,
+        artifactSha256: archiveSha256,
+        managedBy: bootstrap?.managedBy,
         primaryKind,
         provides,
         trust,
         signature: resolved.signature,
         marketplaceSource: source.kind,
-        marketplaceSourceUrl: source.kind === 'registry' && source.registrySourceUrl
-          ? normalizeSourceUrl(source.registrySourceUrl) : undefined,
+        marketplaceSourceUrl: source.sourceUrl || source.registrySourceUrl
+          ? normalizeBootstrapSourceUrl(source.sourceUrl ?? source.registrySourceUrl!) : undefined,
         marketplaceSourceChannel: source.kind === 'registry' ? sourceChannel : undefined,
         marketplaceSourceKeyFingerprint: source.kind === 'registry'
           ? keyFingerprint(source.verificationKey) : undefined,
         signatureStatus: verification.signatureStatus,
+        enabled: bootstrap?.enabled,
       };
       const packagePath = relativeToRoot(scopeRoot, result.packageRoot);
       const entrySource = resolved.source;
@@ -508,7 +792,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         source: source.kind,
         signatureStatus: verification.signatureStatus,
       });
-      if (!usesExtensionStore) {await source.commitInstall(result.id, scopeRoot);}
+      if (!usesExtensionStore && !bootstrap?.deferCommit) {await source.commitInstall(result.id, scopeRoot);}
       } catch (error) {
         if (!usesExtensionStore) {
           const rollbackErrors: unknown[] = [];
@@ -542,7 +826,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
   async uninstall(ctx: ScopeContext, packageIds: string[]): Promise<void> {
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
-    await this.withScopeMutation(scopeRoot, () => this.uninstallInScope(ctx, scopeRoot, packageIds));
+    await this.withScopeMutation(scopeRoot, ctx.scope, () => this.uninstallInScope(ctx, scopeRoot, packageIds));
   }
 
   private async uninstallInScope(ctx: ScopeContext, scopeRoot: string, packageIds: string[]): Promise<void> {
@@ -564,7 +848,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         await strategy.beforeUninstall(id, this, ctx);
       }
 
-      const packageName = entry.source === 'local' ? undefined : ('package' in entry ? entry.package : id);
+      const packageName = entry.source === 'local' ? undefined : ('package' in entry ? (entry.package ?? id) : id);
 
       await removeFromMarketplaceLockAtPath(lockPath, id, ctx.scope);
       await removeCacheEntry(scopeRoot, id, ctx.scope, lockPath);
@@ -581,7 +865,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
   async link(ctx: ScopeContext, packagePath: string, sourceManifest?: unknown): Promise<InstallResultEntry> {
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
-    return this.withScopeMutation(scopeRoot, () => this.linkInScope(ctx, scopeRoot, packagePath, sourceManifest));
+    return this.withScopeMutation(scopeRoot, ctx.scope, () => this.linkInScope(ctx, scopeRoot, packagePath, sourceManifest));
   }
 
   private async linkInScope(
@@ -653,7 +937,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
   async unlink(ctx: ScopeContext, packageId: string): Promise<void> {
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
-    await this.withScopeMutation(scopeRoot, async () => {
+    await this.withScopeMutation(scopeRoot, ctx.scope, async () => {
       const lockPath = await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
       await removeFromMarketplaceLockAtPath(lockPath, packageId, ctx.scope);
       await removeCacheEntry(scopeRoot, packageId, ctx.scope, lockPath);
@@ -666,7 +950,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
   async update(ctx: ScopeContext, packageIds?: string[]): Promise<InstallResult> {
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
-    return this.withScopeMutation(scopeRoot, async () => {
+    return this.withScopeMutation(scopeRoot, ctx.scope, async () => {
       const lockPath = await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
       const lock = await readLockOrThrow(scopeRoot, ctx.scope, ctx.scope, lockPath);
       if (!lock) {
@@ -695,7 +979,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
   async enable(ctx: ScopeContext, packageId: string): Promise<void> {
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
-    await this.withScopeMutation(scopeRoot, async () => {
+    await this.withScopeMutation(scopeRoot, ctx.scope, async () => {
       const ok = await enablePlugin(scopeRoot, packageId, ctx.scope);
       if (!ok) {
         throw pluginNotInstalled(packageId, ctx.scope);
@@ -705,7 +989,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
   async disable(ctx: ScopeContext, packageId: string): Promise<void> {
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
-    await this.withScopeMutation(scopeRoot, async () => {
+    await this.withScopeMutation(scopeRoot, ctx.scope, async () => {
       const ok = await disablePlugin(scopeRoot, packageId, ctx.scope);
       if (!ok) {
         throw pluginNotInstalled(packageId, ctx.scope);
@@ -713,20 +997,27 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     });
   }
 
-  private async withScopeMutation<T>(scopeRoot: string, action: () => Promise<T>): Promise<T> {
-    const previous = this.mutationTails.get(scopeRoot) ?? Promise.resolve();
+  private async withScopeMutation<T>(scopeRoot: string, scope: MarketplaceScope, action: () => Promise<T>, externalLock?: { path: string; token: string }): Promise<T> {
+    const derivedLockPath = await resolveMarketplaceMutationLockPath(scopeRoot, scope);
+    const expectedLockPath = externalLock
+      ? path.resolve(externalLock.path)
+      : derivedLockPath;
+    if (externalLock && (scope !== 'platform' || expectedLockPath !== derivedLockPath)) {
+      throw bootstrapInputError('Marketplace mutation lock path does not match the platform install root.');
+    }
+      const previous = this.mutationTails.get(expectedLockPath) ?? Promise.resolve();
     let release: () => void = () => undefined;
     const tail = new Promise<void>(resolve => { release = resolve; });
     const queuedTail = previous.then(() => tail);
-    this.mutationTails.set(scopeRoot, queuedTail);
+    this.mutationTails.set(expectedLockPath, queuedTail);
 
     await previous;
     try {
-      return await action();
+      return await withMarketplaceMutationFileLock(expectedLockPath, externalLock?.token, action);
     } finally {
       release();
-      if (this.mutationTails.get(scopeRoot) === queuedTail) {
-        this.mutationTails.delete(scopeRoot);
+      if (this.mutationTails.get(expectedLockPath) === queuedTail) {
+        this.mutationTails.delete(expectedLockPath);
       }
     }
   }
@@ -768,6 +1059,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       version: entry.entry.version,
       packageRoot: entry.packageRoot,
       integrity: entry.entry.integrity,
+      artifactSha256: entry.entry.artifactSha256,
     };
   }
 
@@ -846,7 +1138,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       }
     }
     const scopeRoot = resolveScopeRoot(this.roots, effectiveCtx);
-    return this.withScopeMutation(scopeRoot, () => this.syncInScope(effectiveCtx, scopeRoot, opts));
+    return this.withScopeMutation(scopeRoot, effectiveCtx.scope, () => this.syncInScope(effectiveCtx, scopeRoot, opts));
   }
 
   private async syncInScope(
@@ -1073,7 +1365,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   }
 
   private async resolveEntryPath(scopeRoot: string, id: string, entry: MarketplaceLockEntry): Promise<string | undefined> {
-    if (entry.source === 'marketplace' && 'package' in entry && this.extensionStore && entry.version) {
+    if (entry.source === 'marketplace' && 'package' in entry && typeof entry.package === 'string' && this.extensionStore && entry.version) {
       return (await this.extensionStore.lookup({ name: entry.package, version: entry.version, expectedIntegrity: entry.integrity }))?.packageRoot;
     }
     if ('link' in entry && entry.link) {return path.resolve(scopeRoot, entry.link);}
@@ -1176,7 +1468,8 @@ function findInstalledPin(
   if (plugin && plugin.source !== 'local') {
     return { version: plugin.version, integrity: plugin.integrity };
   }
-  const adapter = Object.entries(lock.adapters ?? {}).find(([id]) => identities.has(id))?.[1];
+  const adapter = Object.entries(lock.adapters ?? {}).find(([id, entry]) => identities.has(id) ||
+    (entry.source === 'marketplace' && 'package' in entry && typeof entry.package === 'string' && identities.has(entry.package)))?.[1];
   return adapter && adapter.source !== 'local' ? { version: adapter.version, integrity: adapter.integrity } : undefined;
 }
 
@@ -1208,8 +1501,258 @@ function normalizeSourceUrl(value: string): string {
   }
 }
 
+function normalizeBootstrapSourceUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    url.username = '';
+    url.password = '';
+    url.search = '';
+    url.hash = '';
+    url.pathname = url.pathname.replace(/\/+$/, '');
+    return url.toString().replace(/\/$/, '');
+  } catch {
+    return '';
+  }
+}
+
+function bootstrapInputError(message: string): ErrorEnvelopeError {
+  return new ErrorEnvelopeError(createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+    details: { field: 'marketplaceBootstrap' }, message,
+  }));
+}
+
+function validateBootstrapRequest(value: MarketplaceBootstrapRequest): void {
+  if (!value || value.schema !== 'kb.marketplace.bootstrap/v1' || !Array.isArray(value.adapters) ||
+    !Array.isArray(value.sealedArtifacts) || !value.pnpm || !path.isAbsolute(value.pnpm.node) || !path.isAbsolute(value.pnpm.script) ||
+    !path.isAbsolute(value.pnpm.corepackHome) || !path.isAbsolute(value.pnpm.cacheDir) || !path.isAbsolute(value.pnpm.storeDir) || typeof value.pnpm.offline !== 'boolean' ||
+    !value.mutationLock || typeof value.mutationLock.path !== 'string' || !path.isAbsolute(value.mutationLock.path) ||
+    typeof value.mutationLock.token !== 'string' || value.mutationLock.token.length < 16 || value.mutationLock.token.length > 200 ||
+    (value.preservedEntries !== undefined && !Array.isArray(value.preservedEntries))) {
+    throw bootstrapInputError('Marketplace bootstrap request is malformed.');
+  }
+  if ((value.adapters.length === 0 && value.preservedEntries?.length === 0) || value.sealedArtifacts.length === 0) {
+    throw bootstrapInputError('Marketplace bootstrap requires exact adapter and sealed platform artifact pins.');
+  }
+  const ids = new Set<string>();
+  const packages = new Set<string>();
+  for (const pin of value.adapters) {
+    if (!pin || typeof pin.id !== 'string' || !pin.id || typeof pin.package !== 'string' || !pin.package ||
+      !semver.valid(pin.version) || !/^[a-f0-9]{64}$/.test(pin.sha256) ||
+      !isValidSha256Integrity(pin.integrity) || !pin.source ||
+      !['npm', 'registry'].includes(pin.source.kind) || !normalizeBootstrapSourceUrl(pin.source.url)) {
+      throw bootstrapInputError('Marketplace adapter pin is malformed.');
+    }
+    if (ids.has(pin.id) || packages.has(pin.package)) { throw bootstrapInputError('Marketplace adapter pins contain duplicate identities.'); }
+    ids.add(pin.id);
+    packages.add(pin.package);
+  }
+  const sealed = new Set<string>();
+  for (const artifact of value.sealedArtifacts) {
+    if (!artifact || typeof artifact.package !== 'string' || !artifact.package || !semver.valid(artifact.version) || !/^[a-f0-9]{64}$/.test(artifact.sha256) || sealed.has(artifact.package)) {
+      throw bootstrapInputError('Sealed platform artifact pins are malformed.');
+    }
+    sealed.add(artifact.package);
+  }
+
+  const preservedIds = new Set<string>();
+  for (const preserved of value.preservedEntries ?? []) {
+    const record = preservedEntryToRecord(preserved);
+    if (preservedIds.has(record.id)) { throw bootstrapInputError('Preserved Marketplace entries contain duplicate identities.'); }
+    preservedIds.add(record.id);
+  }
+}
+
+interface BootstrapCandidate {
+  id: string;
+  kind: 'plugin' | 'adapter';
+  package: string;
+  version: string;
+  sha256: string;
+  integrity: string;
+  sourceKind: MarketplaceSourceKind;
+  sourceUrl: string;
+  enabled: boolean;
+  managedBy?: 'release-default';
+  sourceChannel?: 'ordered' | 'catalog';
+  sourceKeyFingerprint?: string;
+  signatureStatus?: 'verified' | 'unsigned';
+  expectedEntry?: MarketplaceEntry | MarketplaceAdapterEntry;
+}
+
+interface BootstrapPreservedRecord {
+  id: string;
+  kind: 'plugin' | 'adapter';
+  entry: MarketplaceEntry | MarketplaceAdapterEntry;
+  candidate?: BootstrapCandidate;
+}
+
+function preservedEntryToRecord(preserved: MarketplaceBootstrapPreservedEntry): BootstrapPreservedRecord {
+  const entry = preserved?.entry;
+  if (!preserved || !['plugin', 'adapter'].includes(preserved.kind) || typeof preserved.id !== 'string' || !preserved.id || !entry || typeof entry !== 'object') {
+    throw bootstrapInputError(`Preserved Marketplace entry ${preserved?.id ?? '(unknown)'} is malformed.`);
+  }
+  const snapshot = {
+    schema: 'kb.marketplace/3',
+    plugins: preserved.kind === 'plugin' ? { [preserved.id]: entry } : {},
+    adapters: preserved.kind === 'adapter' ? { [preserved.id]: entry } : {},
+  };
+  const validation = validateMarketplaceLock(snapshot, 'platform');
+  if (!validation.valid) { throw bootstrapInputError(`Preserved Marketplace entry ${preserved.id} is invalid: ${validation.reason}`); }
+  if (entry.source === 'local') {
+    if ('artifactSha256' in entry) { throw bootstrapInputError(`Local Marketplace entry ${preserved.id} must not have an archive digest.`); }
+    return { id: preserved.id, kind: preserved.kind, entry };
+  }
+  if (entry.source !== 'marketplace') {
+    throw bootstrapInputError(`Preserved Marketplace entry ${preserved.id} must be a Marketplace or local row.`);
+  }
+  const packageName = 'package' in entry && typeof entry.package === 'string' ? entry.package : undefined;
+  const artifactSha256 = 'artifactSha256' in entry && typeof entry.artifactSha256 === 'string' ? entry.artifactSha256 : undefined;
+  if (!packageName || !semver.valid(entry.version) || !isValidMarketplaceIntegrity(entry.integrity) ||
+    !artifactSha256 ||
+    typeof entry.enabled !== 'boolean' || !['npm', 'registry'].includes(entry.marketplaceSource) ||
+    typeof entry.marketplaceSourceUrl !== 'string' || !normalizeBootstrapSourceUrl(entry.marketplaceSourceUrl) ||
+    !['verified', 'unsigned'].includes(entry.signatureStatus)) {
+    throw bootstrapInputError(`Preserved Marketplace entry ${preserved.id} is incomplete.`);
+  }
+  if (preserved.kind === 'plugin' && (!('primaryKind' in entry) || entry.primaryKind !== 'plugin')) {
+    throw bootstrapInputError(`Preserved plugin ${preserved.id} has no verified plugin kind in its Marketplace lock entry.`);
+  }
+  if (preserved.kind === 'adapter' && 'primaryKind' in entry && entry.primaryKind !== 'adapter') {
+    throw bootstrapInputError(`Preserved adapter ${preserved.id} has a different recorded primary kind.`);
+  }
+  if (entry.marketplaceSource === 'registry' &&
+    (entry.marketplaceSourceChannel === undefined || entry.marketplaceSourceKeyFingerprint === undefined || entry.signatureStatus !== 'verified')) {
+    throw bootstrapInputError(`Preserved Registry entry ${preserved.id} is missing trusted source provenance.`);
+  }
+  if (entry.marketplaceSource === 'npm' && entry.signatureStatus !== 'unsigned') {
+    throw bootstrapInputError(`Preserved npm entry ${preserved.id} has an unexpected signature status.`);
+  }
+  return {
+    id: preserved.id,
+    kind: preserved.kind,
+    entry,
+    candidate: {
+      id: preserved.id,
+      kind: preserved.kind,
+      package: packageName,
+      version: entry.version,
+      sha256: artifactSha256,
+      integrity: entry.integrity,
+      sourceKind: entry.marketplaceSource,
+      sourceUrl: entry.marketplaceSourceUrl,
+      enabled: entry.enabled,
+      managedBy: preserved.kind === 'adapter' && 'managedBy' in entry && entry.managedBy === 'release-default' ? 'release-default' : undefined,
+      sourceChannel: entry.marketplaceSourceChannel,
+      sourceKeyFingerprint: entry.marketplaceSourceKeyFingerprint,
+      signatureStatus: entry.signatureStatus,
+      expectedEntry: entry,
+    },
+  };
+}
+
+function isValidMarketplaceIntegrity(value: unknown): value is string {
+  if (typeof value !== 'string') { return false; }
+  const match = /^sha(256|512)-([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if (!match?.[1] || !match[2]) { return false; }
+  const algorithm = match[1];
+  const encoded = match[2];
+  const decoded = Buffer.from(encoded, 'base64');
+  return decoded.toString('base64') === encoded && decoded.length === (algorithm === '256' ? 32 : 64);
+}
+
+function isValidSha256Integrity(integrity: string): boolean {
+  if (typeof integrity !== 'string') { return false; }
+  const match = /^sha256-([A-Za-z0-9+/]+={0,2})$/.exec(integrity);
+  const encoded = match?.[1];
+  if (!encoded) { return false; }
+  const decoded = Buffer.from(encoded, 'base64');
+  return decoded.length === 32 && decoded.toString('base64') === encoded;
+}
+
 function keyFingerprint(value?: string): string | undefined {
   return value ? `sha256-${crypto.createHash('sha256').update(value).digest('hex')}` : undefined;
+}
+
+const MUTATION_LOCK_SCHEMA = 'kb.marketplace.mutation-lock/v1';
+
+async function resolveMarketplaceMutationLockPath(scopeRoot: string, scope: MarketplaceScope): Promise<string> {
+  if (scope === 'project') { return path.resolve(scopeRoot, '.kb', 'marketplace.project.lock.guard'); }
+  let candidate = path.resolve(scopeRoot);
+  while (true) {
+    try {
+      await Promise.all(['current', 'versions'].map(name => fs.access(path.join(candidate, name))));
+      return path.resolve(candidate, '.kb', 'v2', 'marketplace.lock.guard');
+    } catch (error) {
+      if (!isMissingPath(error)) { throw error; }
+    }
+    const parent = path.dirname(candidate);
+    if (parent === candidate) { break; }
+    candidate = parent;
+  }
+  return path.resolve(scopeRoot, '.kb', 'v2', 'marketplace.lock.guard');
+}
+
+async function withMarketplaceMutationFileLock<T>(lockPath: string, externalToken: string | undefined, action: () => Promise<T>): Promise<T> {
+  await fs.mkdir(path.dirname(lockPath), { recursive: true });
+  if (externalToken) {
+    const owner = await readMarketplaceMutationOwner(lockPath);
+    if (owner?.schema !== MUTATION_LOCK_SCHEMA || owner.token !== externalToken || !Number.isInteger(owner.pid) || !owner.pid || !isProcessAlive(owner.pid)) {
+      throw bootstrapInputError('Marketplace update mutation lease is missing or owned by another operation.');
+    }
+    return action();
+  }
+
+  const token = crypto.randomUUID();
+  const deadline = Date.now() + 30_000;
+  let acquired = false;
+  while (!acquired) {
+    try {
+      const handle = await fs.open(lockPath, 'wx', 0o600);
+      try {
+        await handle.writeFile(JSON.stringify({ schema: MUTATION_LOCK_SCHEMA, token, pid: process.pid }));
+        await handle.sync();
+      }
+      finally { await handle.close(); }
+      acquired = true;
+    } catch (error) {
+      if (!isAlreadyExists(error)) { throw error; }
+      if (Date.now() >= deadline) { throw marketplaceMutationBusyError(await readMarketplaceMutationOwner(lockPath)); }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  }
+  try { return await action(); }
+  finally {
+    const owner = await readMarketplaceMutationOwner(lockPath);
+    if (owner?.token === token && owner.pid === process.pid) { await fs.unlink(lockPath).catch(() => undefined); }
+  }
+}
+
+function marketplaceMutationBusyError(owner: { schema?: unknown; token?: unknown; pid?: number } | undefined): ErrorEnvelopeError {
+  const stale = owner?.schema === MUTATION_LOCK_SCHEMA && Number.isInteger(owner.pid) && !!owner.pid && !isProcessAlive(owner.pid);
+  return new ErrorEnvelopeError(createUntrustedErrorEnvelope('KB_MARKETPLACE_MUTATION_BUSY', {
+    message: stale
+      ? 'A stale Marketplace package mutation lease is blocking this operation.'
+      : 'Another Marketplace package mutation is still in progress.',
+    hint: 'Wait for any active kb-create update or kb marketplace install, uninstall, link, or update process to finish. If none are running and the lease is stale, remove <install-root>/.kb/v2/marketplace.lock.guard, then retry.',
+  }));
+}
+
+async function readMarketplaceMutationOwner(lockPath: string): Promise<{ schema?: unknown; token?: unknown; pid?: number } | undefined> {
+  try { return JSON.parse(await fs.readFile(lockPath, 'utf8')) as { schema?: unknown; token?: unknown; pid?: number }; }
+  catch (error) { if (isMissingPath(error)) { return undefined; } throw error; }
+}
+
+function isAlreadyExists(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'EEXIST';
+}
+
+function isProcessAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return !(error instanceof Error && 'code' in error && error.code === 'ESRCH'); }
+}
+
+function isMissingPath(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
 // ---------------------------------------------------------------------------

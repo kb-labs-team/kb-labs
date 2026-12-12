@@ -9,7 +9,8 @@ import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { extract } from 'tar';
 import * as os from 'node:os';
-import type { MarketplaceSource, ResolvedPackage, InstalledPackage } from '@kb-labs/marketplace-contracts';
+import type { MarketplaceSource, ResolvedPackage, InstalledPackage, MarketplaceInstallOptions } from '@kb-labs/marketplace-contracts';
+import { assertSealedPlatformOverrides } from './npm-source.js';
 import { registryEndpointUrl } from './registry-url.js';
 
 export class RegistryPackageError extends Error {
@@ -36,6 +37,7 @@ export interface RegistrySourceOptions {
 
 export class RegistryPackageSource implements MarketplaceSource {
   readonly kind = 'registry' as const;
+  readonly sourceUrl: string;
   readonly verificationKey: string;
   readonly registrySourceUrl: string;
   private readonly baseUrl: string;
@@ -46,6 +48,7 @@ export class RegistryPackageSource implements MarketplaceSource {
   constructor(opts: RegistrySourceOptions) {
     this.baseUrl = opts.registryUrl.replace(/\/$/, '');
     this.registrySourceUrl = this.baseUrl;
+    this.sourceUrl = sanitizeSourceUrl(this.baseUrl);
     this.authToken = opts.authToken;
     this.shareToken = opts.shareToken;
     if (!opts.signingPublicKey) {
@@ -87,7 +90,26 @@ export class RegistryPackageSource implements MarketplaceSource {
     return { ...result.package, source: 'marketplace' };
   }
 
-  async install(pkg: ResolvedPackage, root: string): Promise<InstalledPackage> {
+  async verifyArtifact(pkg: ResolvedPackage, expectedSha256: string): Promise<void> {
+    if (!/^[a-f0-9]{64}$/.test(expectedSha256) || !pkg.downloadUrl || !pkg.integrity) {
+      throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Candidate artifact pins are incomplete', pkg.id);
+    }
+    const url = this.resolveDownloadUrl(pkg.downloadUrl, pkg.id);
+    const response = await this.fetch(url, pkg.id);
+    if (!response.ok) {
+      throw new RegistryPackageError(response.status === 401 || response.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${response.status}`, pkg.id);
+    }
+    const tarball = Buffer.from(await response.arrayBuffer());
+    verifyArchivePins(tarball, pkg, expectedSha256);
+  }
+
+  async verifyBootstrapStage(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>): Promise<void> {
+    const first = sealedArtifacts[0];
+    if (!first) { throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Candidate has no sealed platform artifacts', 'bootstrap'); }
+    await assertSealedPlatformOverrides(root, first.package, first.version, sealedArtifacts);
+  }
+
+  async install(pkg: ResolvedPackage, root: string, opts?: MarketplaceInstallOptions): Promise<InstalledPackage> {
     if (!pkg.downloadUrl) {
       throw new RegistryPackageError('RESOLUTION_FAILED', 'Missing downloadUrl in ResolvedPackage', pkg.id);
     }
@@ -100,12 +122,7 @@ export class RegistryPackageSource implements MarketplaceSource {
 
     const tarball = Buffer.from(await resp.arrayBuffer());
 
-    // Verify integrity
-    if (!pkg.integrity) { throw new RegistryPackageError('INTEGRITY_MISMATCH', `Registry did not provide an integrity pin for ${pkg.id}@${pkg.version}`, pkg.id); }
-    const actualIntegrity = `sha256-${createHash('sha256').update(tarball).digest('base64')}`;
-    if (actualIntegrity !== pkg.integrity) {
-      throw new RegistryPackageError('INTEGRITY_MISMATCH', `Integrity mismatch for ${pkg.id}@${pkg.version}`, pkg.id);
-    }
+    const actualIntegrity = verifyArchivePins(tarball, pkg, opts?.bootstrap?.sha256);
 
     // Extract to node_modules (write tarball to temp file first — tar requires a path)
     const packageRoot = path.join(root, 'node_modules', pkg.id);
@@ -137,7 +154,7 @@ export class RegistryPackageSource implements MarketplaceSource {
       await fs.rm(tmpFile, { force: true });
     }
 
-    return { id: pkg.id, version: pkg.version, packageRoot, integrity: actualIntegrity };
+    return { id: pkg.id, version: pkg.version, packageRoot, integrity: actualIntegrity, artifactSha256: createHash('sha256').update(tarball).digest('hex') };
   }
 
   /** Resolve path references at the configured source and refuse cross-origin tarball targets. */
@@ -237,6 +254,27 @@ export class RegistryPackageSource implements MarketplaceSource {
     }
   }
 
+}
+
+function verifyArchivePins(tarball: Buffer, pkg: ResolvedPackage, expectedSha256?: string): string {
+  if (!pkg.integrity) { throw new RegistryPackageError('INTEGRITY_MISMATCH', `Registry did not provide an integrity pin for ${pkg.id}@${pkg.version}`, pkg.id); }
+  const hash = createHash('sha256').update(tarball);
+  const actualIntegrity = `sha256-${hash.copy().digest('base64')}`;
+  const actualSha256 = hash.digest('hex');
+  if (actualIntegrity !== pkg.integrity || (expectedSha256 && actualSha256 !== expectedSha256)) {
+    throw new RegistryPackageError('INTEGRITY_MISMATCH', `Integrity mismatch for ${pkg.id}@${pkg.version}`, pkg.id);
+  }
+  return actualIntegrity;
+}
+
+function sanitizeSourceUrl(value: string): string {
+  const url = new URL(value);
+  url.username = '';
+  url.password = '';
+  url.search = '';
+  url.hash = '';
+  url.pathname = url.pathname.replace(/\/+$/, '');
+  return url.toString().replace(/\/$/, '');
 }
 
 function splitIdentityVersion(spec: string): { identity: string; version?: string } {

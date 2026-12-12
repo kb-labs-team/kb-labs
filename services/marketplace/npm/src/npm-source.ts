@@ -11,6 +11,7 @@ import * as crypto from 'node:crypto';
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import type {
   MarketplaceSource,
+  MarketplaceInstallOptions,
   ResolvedPackage,
   InstalledPackage,
 } from '@kb-labs/marketplace-contracts';
@@ -117,11 +118,12 @@ function safePackageManagerOutput(output: string): string {
 
 export class NpmPackageSource implements MarketplaceSource {
   readonly kind = 'npm' as const;
+  readonly sourceUrl: string;
   readonly dependencyRegistryUrl: string;
   private readonly registryUrl: string;
   private readonly registrySecrets: readonly string[];
   private readonly redactSensitiveValues?: (value: string) => string;
-  private readonly pendingInstalls = new Map<string, PackageManagerFileSnapshot[]>();
+  private readonly pendingInstalls = new Map<string, { snapshot: PackageManagerFileSnapshot[]; pnpm?: BootstrapPnpmRuntime }>();
 
   constructor(options: NpmPackageSourceOptions) {
     this.registryUrl = options.registryUrl.replace(/\/$/, '');
@@ -133,6 +135,20 @@ export class NpmPackageSource implements MarketplaceSource {
     dependencyRegistry.search = '';
     dependencyRegistry.hash = '';
     this.dependencyRegistryUrl = dependencyRegistry.toString().replace(/\/$/, '');
+    this.sourceUrl = sanitizeSourceUrl(this.registryUrl);
+  }
+
+  async verifyArtifact(pkg: ResolvedPackage, expectedSha256: string): Promise<void> {
+    if (!/^[a-f0-9]{64}$/.test(expectedSha256)) {
+      throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Marketplace candidate has an invalid SHA-256 pin.');
+    }
+    await verifyCatalogTarball(pkg, expectedSha256);
+  }
+
+  async verifyBootstrapStage(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>): Promise<void> {
+    const first = sealedArtifacts[0];
+    if (!first) { throw new PlatformArtifactPinsError(root, 'bootstrap', '0.0.0'); }
+    await assertSealedPlatformOverrides(root, first.package, first.version, sealedArtifacts);
   }
 
   async resolveIdentity(identity: string) {
@@ -205,12 +221,15 @@ export class NpmPackageSource implements MarketplaceSource {
   async install(
     pkg: ResolvedPackage,
     root: string,
-    opts?: { dev?: boolean },
+    opts?: MarketplaceInstallOptions,
   ): Promise<InstalledPackage> {
-    await assertSealedPlatformOverrides(root, pkg.id, pkg.version);
-    if (pkg.integrity) { await verifyCatalogTarball(pkg); }
+    await assertSealedPlatformOverrides(root, pkg.id, pkg.version, opts?.bootstrap?.sealedArtifacts);
+    const artifactSha256 = opts?.bootstrap
+      ? (await this.verifyArtifact(pkg, opts.bootstrap.sha256), opts.bootstrap.sha256)
+      : pkg.integrity ? await verifyCatalogTarball(pkg) : undefined;
     const spec = pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
     const args = ['add', spec, `--registry=${this.registryUrl}`];
+    if (opts?.bootstrap?.pnpm.offline) {args.push('--offline');}
     if (opts?.dev) {args.push('--save-dev');}
     // Bypass the pnpm workspace-root guard: kb-create projects are flat (single-package),
     // so adding to the project root is intentional. Without this flag pnpm throws
@@ -223,7 +242,13 @@ export class NpmPackageSource implements MarketplaceSource {
       if (pkg.integrity) { await mergeMinimumReleaseAgeExclude(root, pkg.id, pkg.version); }
       pnpmStarted = true;
       try {
-        await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000 });
+        if (opts?.bootstrap) {
+          await execa(opts.bootstrap.pnpm.node, [opts.bootstrap.pnpm.script, ...args], {
+            cwd: root, timeout: 5 * 60 * 1000, env: bootstrapPnpmEnv(opts.bootstrap.pnpm),
+          });
+        } else {
+          await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000 });
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const diagnostics = this.packageManagerDiagnostics('pnpm.add', err);
@@ -256,16 +281,17 @@ export class NpmPackageSource implements MarketplaceSource {
       }
       const integrity = lockIntegrity ?? await computeIntegrity(packageRoot);
 
-      this.pendingInstalls.set(installKey(root, pkg.id), state);
+      this.pendingInstalls.set(installKey(root, pkg.id), { snapshot: state, ...(opts?.bootstrap ? { pnpm: opts.bootstrap.pnpm } : {}) });
       return {
         id: pkg.id,
         version,
         packageRoot,
         integrity,
+        ...(artifactSha256 ? { artifactSha256 } : {}),
       };
     } catch (error) {
       try {
-        if (pnpmStarted) {await reconcileRestoredPackageGraph(root, state);}
+        if (pnpmStarted) {await reconcileRestoredPackageGraph(root, state, opts?.bootstrap?.pnpm);}
         else {await restorePackageManagerState(root, state);}
       } catch (rollbackError) {
         const packageManagerDiagnostics = [
@@ -295,10 +321,10 @@ export class NpmPackageSource implements MarketplaceSource {
 
   async rollbackInstall(packageId: string, root: string): Promise<void> {
     const key = installKey(root, packageId);
-    const snapshot = this.pendingInstalls.get(key);
-    if (!snapshot) {return;}
+    const pending = this.pendingInstalls.get(key);
+    if (!pending) {return;}
     try {
-      await reconcileRestoredPackageGraph(root, snapshot);
+      await reconcileRestoredPackageGraph(root, pending.snapshot, pending.pnpm);
       this.pendingInstalls.delete(key);
     } catch (error) {
       throw new PackageInstallError(
@@ -391,24 +417,55 @@ function installKey(root: string, packageId: string): string {
   return `${path.resolve(root)}\0${packageId}`;
 }
 
+type BootstrapPnpmRuntime = { node: string; script: string; corepackHome: string; offline: boolean; cacheDir: string; storeDir: string };
+
+function bootstrapPnpmEnv(pnpm: BootstrapPnpmRuntime): NodeJS.ProcessEnv {
+  const packageManagerRoot = path.dirname(pnpm.corepackHome);
+  return {
+    ...process.env,
+    COREPACK_HOME: pnpm.corepackHome,
+    XDG_CACHE_HOME: path.join(packageManagerRoot, 'xdg-cache'),
+    XDG_DATA_HOME: path.join(packageManagerRoot, 'xdg-data'),
+    XDG_STATE_HOME: path.join(packageManagerRoot, 'xdg-state'),
+    npm_config_cache: path.join(packageManagerRoot, 'npm-cache'),
+    npm_config_devdir: path.join(packageManagerRoot, 'node-gyp'),
+    npm_config_store_dir: pnpm.storeDir,
+    npm_config_offline: String(pnpm.offline),
+    PNPM_STORE_DIR: pnpm.storeDir,
+    PNPM_HOME: pnpm.cacheDir,
+  };
+}
+
 /** Check that kb-create owns and has written every sealed archive override. */
-export async function assertSealedPlatformOverrides(root: string, packageId: string, version: string): Promise<void> {
+export async function assertSealedPlatformOverrides(
+  root: string,
+  packageId: string,
+  version: string,
+  expectedArtifacts?: readonly { package: string; version: string; sha256: string }[],
+): Promise<void> {
   const receiptPath = path.join(root, '.kb', 'v2', 'receipt.json');
   const workspacePath = path.join(root, 'pnpm-workspace.yaml');
-  try {
-    await fs.access(receiptPath);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return; }
-    throw error;
-  }
-  const receipt = JSON.parse(await fs.readFile(receiptPath, 'utf8')) as { plan?: { artifacts?: Array<{ package?: unknown; sha256?: unknown; tarball?: unknown; kind?: unknown }> } };
   const sealed = new Map<string, string>();
-  for (const artifact of receipt.plan?.artifacts ?? []) {
-    if (artifact.kind === 'binary' || typeof artifact.tarball !== 'string' || !artifact.tarball) { continue; }
-    if (typeof artifact.package !== 'string' || typeof artifact.sha256 !== 'string' || !artifact.sha256) {
-      throw new Error('Installed platform receipt contains an invalid sealed artifact identity. Run "kb-create doctor --platform-root <platform-root>".');
+  if (expectedArtifacts) {
+    if (expectedArtifacts.length === 0 || expectedArtifacts.some(item => !item.package || typeof item.version !== 'string' || !item.version || !/^[a-f0-9]{64}$/.test(item.sha256))) {
+      throw new PlatformArtifactPinsError(root, packageId, version);
     }
-    sealed.set(artifact.package, artifact.sha256);
+    for (const item of expectedArtifacts) { sealed.set(item.package, item.sha256); }
+  } else {
+    try {
+      await fs.access(receiptPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return; }
+      throw error;
+    }
+    const receipt = JSON.parse(await fs.readFile(receiptPath, 'utf8')) as { plan?: { artifacts?: Array<{ package?: unknown; sha256?: unknown; tarball?: unknown; kind?: unknown }> } };
+    for (const artifact of receipt.plan?.artifacts ?? []) {
+      if (artifact.kind === 'binary' || typeof artifact.tarball !== 'string' || !artifact.tarball) { continue; }
+      if (typeof artifact.package !== 'string' || typeof artifact.sha256 !== 'string' || !artifact.sha256) {
+        throw new Error('Installed platform receipt contains an invalid sealed artifact identity. Run "kb-create doctor --platform-root <platform-root>".');
+      }
+      sealed.set(artifact.package, artifact.sha256);
+    }
   }
   if (sealed.size === 0) { throw new PlatformArtifactPinsError(root, packageId, version); }
   let workspace;
@@ -446,6 +503,13 @@ export async function assertSealedPlatformOverrides(root: string, packageId: str
     const spec = `file:${archive}`;
     if (!isScalar(override) || override.value !== spec) {
       throw new PlatformArtifactPinsError(root, packageId, version);
+    }
+    if (expectedArtifacts) {
+      const archivePath = path.join(cacheRoot, 'packages', `${sha256}.tgz`);
+      const archiveBytes = await fs.readFile(archivePath).catch(() => undefined);
+      if (!archiveBytes || crypto.createHash('sha256').update(archiveBytes).digest('hex') !== sha256) {
+        throw new PlatformArtifactPinsError(root, packageId, version);
+      }
     }
   }
 }
@@ -517,22 +581,34 @@ async function restorePackageManagerState(root: string, snapshot: PackageManager
   }
 }
 
-async function reconcileRestoredPackageGraph(root: string, snapshot: PackageManagerFileSnapshot[]): Promise<void> {
+async function reconcileRestoredPackageGraph(
+  root: string,
+  snapshot: PackageManagerFileSnapshot[],
+  pnpm?: BootstrapPnpmRuntime,
+): Promise<void> {
   const workspace = snapshot.find(entry => entry.name === 'pnpm-workspace.yaml');
   await restorePackageManagerState(root, snapshot.filter(entry => entry.name !== 'pnpm-workspace.yaml'));
   try {
     // Keep the install's exact-version age exclusion active until pnpm removes
     // the candidate from its virtual store, then restore the prior policy file.
-    await reconcilePackageManagerState(root, snapshot);
+    await reconcilePackageManagerState(root, snapshot, pnpm);
   } finally {
     if (workspace) {await restorePackageManagerState(root, [workspace]);}
   }
 }
 
-async function reconcilePackageManagerState(root: string, snapshot: PackageManagerFileSnapshot[]): Promise<void> {
+async function reconcilePackageManagerState(
+  root: string,
+  snapshot: PackageManagerFileSnapshot[],
+  pnpm?: BootstrapPnpmRuntime,
+): Promise<void> {
   const hasLock = snapshot.some(entry => entry.name === 'pnpm-lock.yaml' && entry.contents !== undefined);
   const args = ['install', '--offline', hasLock ? '--frozen-lockfile' : '--lockfile=false'];
-  await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000 });
+  if (pnpm) {
+    await execa(pnpm.node, [pnpm.script, ...args], { cwd: root, timeout: 5 * 60 * 1000, env: bootstrapPnpmEnv(pnpm) });
+  } else {
+    await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000 });
+  }
 }
 
 export async function mergeMinimumReleaseAgeExclude(root: string, packageId: string, version: string): Promise<void> {
@@ -608,7 +684,7 @@ function isSRIIntegrity(value: unknown): value is string {
   });
 }
 
-async function verifyCatalogTarball(pkg: ResolvedPackage): Promise<void> {
+async function verifyCatalogTarball(pkg: ResolvedPackage, expectedSha256?: string): Promise<string> {
   if (!pkg.downloadUrl) {
     throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`,
       `Marketplace catalog provided an integrity pin without a tarball URL for ${pkg.id}@${pkg.version}.`);
@@ -619,6 +695,10 @@ async function verifyCatalogTarball(pkg: ResolvedPackage): Promise<void> {
       `Could not verify the catalog tarball for ${pkg.id}@${pkg.version}: HTTP ${response.status}.`);
   }
   const content = Buffer.from(await response.arrayBuffer());
+  if (expectedSha256 && crypto.createHash('sha256').update(content).digest('hex') !== expectedSha256) {
+    throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`,
+      `Marketplace tarball SHA-256 does not match the candidate pin for ${pkg.id}@${pkg.version}.`);
+  }
   const expected: Array<[string, string]> = pkg.integrity.split(/\s+/).map(token => {
     const separator = token.indexOf('-');
     return [token.slice(0, separator), token.slice(separator + 1)];
@@ -632,4 +712,15 @@ async function verifyCatalogTarball(pkg: ResolvedPackage): Promise<void> {
     throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`,
       `Registry tarball integrity does not match the Marketplace catalog pin for ${pkg.id}@${pkg.version}.`);
   }
+  return crypto.createHash('sha256').update(content).digest('hex');
+}
+
+function sanitizeSourceUrl(value: string): string {
+  const url = new URL(value);
+  url.username = '';
+  url.password = '';
+  url.search = '';
+  url.hash = '';
+  url.pathname = url.pathname.replace(/\/+$/, '');
+  return url.toString().replace(/\/$/, '');
 }

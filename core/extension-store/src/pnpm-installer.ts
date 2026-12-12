@@ -52,7 +52,8 @@ export class PnpmInstaller implements PackageInstaller {
 
     await fs.mkdir(projectDir, { recursive: true });
     await fs.mkdir(casDir, { recursive: true });
-    const installSpec = await prepareVerifiedTarball(projectDir, name, spec, options.expectedIntegrity, options.artifactHeaders);
+    const preparedArtifact = await prepareVerifiedTarball(projectDir, name, spec, options.expectedIntegrity, options.artifactHeaders);
+    const installSpec = preparedArtifact.spec;
     await writeSyntheticProject(projectDir, name, installSpec);
     const platformRoot = options.platformRoot ?? this.platformRoot;
     const platformKbDir = platformRoot ? path.join(platformRoot, '.kb') : undefined;
@@ -134,7 +135,7 @@ export class PnpmInstaller implements PackageInstaller {
       :
       (await readIntegrityFromLockfile(projectDir, name, version)) ?? (await computeFallbackIntegrity(packageRoot));
 
-    return { integrity, packageRoot };
+    return { integrity, packageRoot, ...(preparedArtifact.artifactSha256 ? { artifactSha256: preparedArtifact.artifactSha256 } : {}) };
   }
 }
 
@@ -168,16 +169,16 @@ async function prepareVerifiedTarball(
   spec: string,
   expectedIntegrity: string | undefined,
   artifactHeaders?: Record<string, string>,
-): Promise<string> {
-  if (!expectedIntegrity) { return spec; }
+): Promise<{ spec: string; artifactSha256?: string }> {
+  if (!expectedIntegrity) { return { spec }; }
 
   let url: URL;
   try {
     url = new URL(spec);
   } catch {
-    return spec;
+    return { spec };
   }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') { return spec; }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') { return { spec }; }
 
   let response: Response;
   const hasArtifactHeaders = Object.keys(artifactHeaders ?? {}).length > 0;
@@ -199,6 +200,7 @@ async function prepareVerifiedTarball(
   }
 
   const tarball = Buffer.from(await response.arrayBuffer());
+  const artifactSha256 = crypto.createHash('sha256').update(tarball).digest('hex');
   const separator = expectedIntegrity.indexOf('-');
   if (separator <= 0 || separator === expectedIntegrity.length - 1) {
     throw new StoreInstallError({ plugin: name }, 'Registry returned an invalid package integrity value.');
@@ -212,7 +214,7 @@ async function prepareVerifiedTarball(
   const tarballPath = path.join(projectDir, `${name.replaceAll('/', '-')}.tgz`);
   await fs.writeFile(tarballPath, tarball);
   await rejectPlatformRuntimeDependencies(tarballPath, name);
-  return pathToFileURL(tarballPath).href;
+  return { spec: pathToFileURL(tarballPath).href, artifactSha256 };
 }
 
 async function rejectPlatformRuntimeDependencies(tarballPath: string, name: string): Promise<void> {

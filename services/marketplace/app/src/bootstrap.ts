@@ -11,6 +11,8 @@ import { createErrorEnvelope, ErrorEnvelopeError } from "@kb-labs/core-platform/
 import { createServer } from "@kb-labs/marketplace-api";
 import { MarketplaceService } from "@kb-labs/marketplace-core";
 import { createExtensionStore } from "@kb-labs/core-extension-store";
+import type { ILogger } from "@kb-labs/core-platform";
+import type { MarketplaceBootstrapRequest } from "@kb-labs/marketplace-contracts";
 import {
   NpmPackageSource,
   RegistryCatalogClient,
@@ -32,6 +34,25 @@ export async function setup({
   platformRoot,
   publishListenAddress,
 }: ServiceContext): Promise<() => Promise<void>> {
+  const service = await createMarketplaceService(platformRoot, logger);
+  const server = await createServer({ service, port, logger });
+  await server.listen(getListenOptions(port, host));
+  await publishTcpListenAddress(server.server.address(), host, publishListenAddress, "Marketplace service");
+
+  logger.info(`Marketplace service listening on http://${host}:${port}`);
+  logger.info(`OpenAPI docs: http://localhost:${port}/docs`);
+
+  return async () => {
+    await server.close();
+  };
+}
+
+/** Construct the same Marketplace resolver used by the daemon, without starting HTTP or Gateway. */
+export async function createMarketplaceService(
+  platformRoot: string,
+  logger: ILogger,
+  options: { useExtensionStore?: boolean } = {},
+) {
   const kbConfig = await loadEffectiveConfig({ platformRoot });
   const marketplace = (kbConfig?.data as { marketplace?: { sources?: MarketplaceSourcesConfig } } | undefined)?.marketplace;
   const sourcesConfig = interpolateConfig(marketplace?.sources);
@@ -49,7 +70,8 @@ export async function setup({
     ...sourcesConfig.flatMap(source => source?.kind === 'npm'
       ? [new NpmPackageSource({
         registryUrl: source.url,
-        redactSensitiveValues: value => logger.redactSensitiveValues(value),
+        redactSensitiveValues: value => 'redactSensitiveValues' in logger && typeof logger.redactSensitiveValues === 'function'
+          ? logger.redactSensitiveValues(value) : value,
       })]
       : []),
   ];
@@ -58,7 +80,7 @@ export async function setup({
   const service = new MarketplaceService({
     platformRoot,
     logger,
-    extensionStore: createExtensionStore({ platformRoot }),
+    ...(options.useExtensionStore === false ? {} : { extensionStore: createExtensionStore({ platformRoot }) }),
     sources,
     ...(registryCatalogSource ? { registryCatalog: new RegistryCatalogClient(registryCatalogSource.url) } : {}),
     resolveSelectedAdapterSlot: async (packageId) => {
@@ -75,16 +97,7 @@ export async function setup({
     },
   });
 
-  const server = await createServer({ service, port, logger });
-  await server.listen(getListenOptions(port, host));
-  await publishTcpListenAddress(server.server.address(), host, publishListenAddress, "Marketplace service");
-
-  logger.info(`Marketplace service listening on http://${host}:${port}`);
-  logger.info(`OpenAPI docs: http://localhost:${port}/docs`);
-
-  return async () => {
-    await server.close();
-  };
+  return service;
 }
 
 export async function bootstrap(_cwd: string = process.cwd()): Promise<void> {

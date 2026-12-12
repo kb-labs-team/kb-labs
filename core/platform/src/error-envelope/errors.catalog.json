@@ -1814,6 +1814,17 @@
       "structuredDetailFields": ["source"]
     },
     {
+      "code": "KB_MARKETPLACE_MUTATION_BUSY",
+      "httpStatus": 409,
+      "area": "plugin",
+      "stage": "validate",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "Another Marketplace operation still owns the package mutation lease.",
+      "hint": "Wait for the active install or update to finish. If the owner process is confirmed stopped, follow the Marketplace lock recovery instructions before retrying."
+    },
+    {
       "code": "KB_MARKETPLACE_AUTH_FAILED",
       "httpStatus": 401,
       "area": "auth",
