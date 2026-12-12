@@ -76,6 +76,25 @@ describe('ProjectsPage', () => {
     expect(screen.getByText('Running')).toBeDefined();
   });
 
+  // case: S-196.5
+  it('restores a registered active project and replaces stale IDs with the first registered project', async () => {
+    const projectA = makeEntry({ id: 'prj_a', name: 'Project A' });
+    const projectB = makeEntry({ id: 'prj_b', name: 'Project B' });
+    const listProjects = vi.fn().mockResolvedValue([projectA, projectB]);
+    const sources = { projects: { listProjects } as never };
+
+    window.localStorage.setItem('kb-studio-active-project', projectB.id);
+    const savedSelection = renderPage(sources, true);
+    await waitFor(() => expect(screen.getByText(projectB.name, { selector: '.ant-select-selection-item' })).toBeDefined());
+    expect(window.localStorage.getItem('kb-studio-active-project')).toBe(projectB.id);
+    savedSelection.unmount();
+
+    window.localStorage.setItem('kb-studio-active-project', 'stale-project-id');
+    renderPage(sources, true);
+    await waitFor(() => expect(screen.getByText(projectA.name, { selector: '.ant-select-selection-item' })).toBeDefined());
+    expect(window.localStorage.getItem('kb-studio-active-project')).toBe(projectA.id);
+  });
+
   it('shows the schedule lease keeping a project runtime warm', async () => {
     const listProjects = vi.fn().mockResolvedValue([
       makeEntry({ runtime: { state: 'ready', restarts: 0, keptRunningSchedules: 2 } }),

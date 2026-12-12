@@ -5,7 +5,7 @@ from __future__ import annotations
 from mcp_tool_names import DEFAULT_ENABLED_SERVICES, commit_tool, service_tool_names
 
 from kb_invocation import kb_command, kb_login_shell, kb_login_shell_sequence
-from installed_fixture import active_platform_root, layout_relative, layout_value
+from installed_fixture import active_platform_root, layout_relative, layout_value, saved_release_index
 from journey_values import journey_value
 from agent_guidance_steps import run_agent_guidance_steps
 
@@ -26,7 +26,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Callable, Union
+from typing import Callable, Mapping, Union
 from urllib.parse import urlsplit, urlunsplit
 
 from studio_steps import (create_studio_access_tokens, create_studio_environment,
@@ -47,7 +47,8 @@ from installer_case_steps import (run_doctor_root_isolation_step,
                                   add_installed_host_stop_case_step)
 from installer_case_steps import parse_install_refusal
 from journey_resources import (case_catalog_root, host_structured_log_problem, journey_module,
-                               parse_shell_commands, preserved_fixture_roots, remove_tree_preserving,
+                               parse_shell_commands, preserved_fixture_roots, register_preserved_fixture_root,
+                               remove_tree_preserving,
                                resource_root, workspace_resource)
 from project_service_path import project_service_path
 from release_index import channel_platform_version, stable_platform_version
@@ -58,6 +59,8 @@ from redaction import redact_text
 from journey_dependencies import FLOW_GRAPH_STATE_PRODUCERS
 from journey_selection import (JourneySelectionError, active_journey_selection,
                                read_journey_selection, use_journey_selection)
+from native_host_cleanup import stop_all_owned_platforms
+from package_manager_shims import is_corepack_pnpm_shim
 from workflow_steps import merge_workflow_result, prepare_workflow_fixtures, run_workflow_journey
 from select_from_cases import fixture_group_declarations, journey_source_group_declaration
 from steps.auth import (run_bootstrap_recovery_steps, run_cli_auth_forbidden, run_cli_auth_status,
@@ -81,6 +84,7 @@ from invocations import (
     read_ux_cli_result,
     read_ux_cli_stream,
     run_command,
+    run_harness_command,
     run_pty_command,
     start_background_command,
     store_report_secret,
@@ -90,7 +94,11 @@ from invocations import (
 from journey_evidence import (apply_clean_install_case_evidence, clean_install_evidence_profile,
                              capture_clean_install_artifacts)
 
-INSTALLER = "/usr/local/share/kb-create/install.sh"
+INSTALLER = journey_value("KB_JOURNEY_INSTALLER_PATH", "/usr/local/share/kb-create/install.sh")
+STUDIO_PLAYWRIGHT = journey_value(
+    "KB_JOURNEY_STUDIO_PLAYWRIGHT_BIN", "/opt/kb-studio-playwright/node_modules/.bin/playwright")
+STUDIO_PLAYWRIGHT_CONFIG = journey_value(
+    "KB_JOURNEY_STUDIO_PLAYWRIGHT_CONFIG", "/opt/kb-studio-playwright/playwright.config.mjs")
 FRONT_DOOR = journey_value("KB_JOURNEY_FRONT_DOOR", "agent")
 SCENARIO = journey_value("KB_JOURNEY_SCENARIO", "commit")
 VARIANT = journey_value("KB_JOURNEY_VARIANT", "default")
@@ -114,6 +122,7 @@ LAST_COMMAND_ENV: dict[str, str] = BASE_ENV.copy()
 LAST_COMMAND_CWD: str | None = None
 CLEAN_INSTALL_EVIDENCE_CAPTURE: dict[str, str] = {}
 CLEAN_INSTALL_CANDIDATE_DIGEST: str | None = None
+CLEAN_INSTALL_RECEIPT_DIGEST: str | None = None
 CLEAN_INSTALL_CANDIDATE_VERIFIED = False
 CLEAN_INSTALL_EVIDENCE_RUN_ID = ""
 CLEAN_INSTALL_ATTEMPT_ROOT: Path | None = None
@@ -157,6 +166,40 @@ def registry_gateway_url_from_plan(plan_data: dict) -> str:
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
 
+def native_gateway_port_problem(plan_data: dict, expected_port: int = 4000) -> str | None:
+    """Reject a native install plan whose Gateway would escape the owned port."""
+    plan = plan_data.get("plan") if isinstance(plan_data, dict) else None
+    host = plan.get("host") if isinstance(plan, dict) else None
+    health_url = host.get("healthUrl") if isinstance(host, dict) else None
+    parsed = urlsplit(health_url) if isinstance(health_url, str) else None
+    try:
+        port = parsed.port if parsed is not None else None
+    except ValueError:
+        port = None
+    if parsed is None or parsed.scheme not in {"http", "https"} or not port:
+        return "native install plan omitted a valid Gateway health port"
+    if port != expected_port:
+        return f"native install requires Gateway port {expected_port}; plan selected {port}"
+    return None
+
+
+def native_install_plan_problem(args: list[str], env: dict[str, str]) -> str | None:
+    """Resolve a non-mutating plan before native install/apply can contact Gateway."""
+    plan_args = list(args)
+    if len(plan_args) < 2:
+        return "native install request cannot be converted to a plan"
+    plan_args[1] = "plan"
+    result, _ = run(plan_args, env=env, timeout=180)
+    if result.returncode != 0:
+        return f"native install plan failed before apply: {' '.join(result.stdout.split())[-500:]}"
+    try:
+        envelope = read_kb_create_cli_result("plan", result)
+        data = decode_ux_success_result(envelope)
+    except (ValueError, json.JSONDecodeError, TypeError) as error:
+        return f"native install plan returned no valid result: {error}"
+    return native_gateway_port_problem(data if isinstance(data, dict) else {})
+
+
 def read_apply_result(result: CompletedProcess) -> tuple[dict, dict]:
     """Read apply's one UX envelope without falling back to install JSONL parsing."""
     envelope = read_ux_cli_result(result)
@@ -196,12 +239,14 @@ STATE_DUMP_GUARD = PlatformStateDumpOnce()
 RUNNER_SCENARIOS = {
     "commit": {
         "installer": "commit",
+        "components": (),
         "secured_installer": "custom",
         "secured_marketplace_packages": ("@kb-labs/commit",),
         "command_help_paths": (("commit", "commit", "--help"),),
     },
     "explore": {
         "installer": "explore",
+        "components": ("workflow", "mcp", "studio"),
         "secured_installer": "custom",
         "secured_marketplace_packages": (),
         "command_help_paths": (),
@@ -216,6 +261,7 @@ def runner_scenario(name: str, *, secured: bool) -> dict:
         raise ValueError(f"unknown journey scenario {name!r}")
     return {
         "installer": description["secured_installer"] if secured else description["installer"],
+        "components": description["components"],
         "marketplace_packages": description["secured_marketplace_packages"] if secured else (),
         "command_help_paths": description["command_help_paths"],
     }
@@ -622,6 +668,22 @@ def probe_platform_state(graph: FlowGraph, env: dict[str, str], launcher: str,
 
 def host_running_probe(env: dict[str, str], launcher: str) -> str | None:
     """Verify the installed host before scheduling any state that depends on it."""
+    try:
+        port = platform_gateway_port()
+        if BASE_ENV.get("KB_JOURNEY_NATIVE_ROOT") and port != 4000:
+            return f"native Journey requires the installed Gateway receipt to bind port 4000; found {port}"
+        listeners = _listener_pids_for_port(port)
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        return f"could not verify the installed Gateway listener before probing it: {error}"
+    if not listeners:
+        return f"installed Gateway port {port} has no listening process"
+    foreign = []
+    for pid in listeners:
+        command, cwd = _listener_process_details(pid)
+        if not _process_belongs_to_platform(command, cwd, PLATFORM):
+            foreign.append(pid)
+    if foreign:
+        return f"refusing to contact Gateway port {port}; listener pid(s) {', '.join(sorted(foreign))} are outside this platform root"
     result, _ = run([launcher, "status", "--platform-root", str(PLATFORM), "--json"], env=env, timeout=120)
     try:
         payload = decode_ux_success_result(read_kb_create_cli_result("status", result))
@@ -631,7 +693,7 @@ def host_running_probe(env: dict[str, str], launcher: str) -> str | None:
     except (json.JSONDecodeError, ValueError, AttributeError) as error:
         return f"kb-create status could not establish host health: {error}"
     status, _, _ = open_http(urllib.request.urlopen,
-                             urllib.request.Request("http://127.0.0.1:4000/ready"),
+                             urllib.request.Request(f"http://127.0.0.1:{port}/ready"),
                              timeout=10, env=env)
     return None if status == 200 else f"gateway /ready returned HTTP {status}"
 
@@ -710,6 +772,13 @@ def record_case(name: str, passed: bool, message: str, *, cases: list[str],
                       runners=runners)
 
 
+def record_clean_install_outcome(passed: bool, message: str) -> None:
+    record_case("clean install leaves a running host and reports its resolved plan",
+                passed, message, cases=["PC-001.2"], requires=("step:candidate provenance",),
+                runners=("agent:commit", "agent-secured:commit", "service-local:explore",
+                         "service-secured:explore"))
+
+
 def handle_json_install_failure(operation: str, result: CompletedProcess) -> bool:
     if operation != "install" or result.returncode == 0:
         return False
@@ -768,19 +837,35 @@ def run_tty_confirmation(args: list[str], *, env=None, timeout=900):
 
 def sample_pnpm_rss(_root_pid: int) -> float:
     peak_kib = 0
-    for proc_root in Path("/proc").iterdir():
-        if not proc_root.name.isdigit():
-            continue
-        try:
-            command = (proc_root / "cmdline").read_bytes().replace(b"\0", b" ").lower()
-            if b"pnpm" not in command:
+    proc = Path("/proc")
+    if proc.is_dir():
+        for proc_root in proc.iterdir():
+            if not proc_root.name.isdigit():
                 continue
-            for line in (proc_root / "status").read_text().splitlines():
-                if line.startswith("VmRSS:"):
-                    peak_kib = max(peak_kib, int(line.split()[1]))
-                    break
-        except (FileNotFoundError, PermissionError, ProcessLookupError, ValueError, OSError):
-            continue
+            try:
+                command = (proc_root / "cmdline").read_bytes().replace(b"\0", b" ").lower()
+                if b"pnpm" not in command:
+                    continue
+                for line in (proc_root / "status").read_text().splitlines():
+                    if line.startswith("VmRSS:"):
+                        peak_kib = max(peak_kib, int(line.split()[1]))
+                        break
+            except (FileNotFoundError, PermissionError, ProcessLookupError, ValueError, OSError):
+                continue
+        return peak_kib / 1024
+    try:
+        result = run_harness_command(["ps", "-axo", "pid=,rss=,command="], timeout=5)
+    except (OSError, TimeoutExpired):
+        return 0.0
+    if result.returncode != 0:
+        return 0.0
+    for line in result.stdout.splitlines():
+        fields = line.strip().split(None, 2)
+        if len(fields) == 3 and "pnpm" in fields[2].casefold():
+            try:
+                peak_kib = max(peak_kib, int(fields[1]))
+            except ValueError:
+                continue
     return peak_kib / 1024
 
 
@@ -805,6 +890,108 @@ def studio_browser_case_outcome(verdict: dict, case_id: str) -> str | None:
     if not isinstance(case_results, dict) or case_results.get(case_id) is not True:
         return f"{case_id} did not report an executed Playwright PASS"
     return None
+
+
+def selected_studio_claims(journey: Journey, candidates: list[str], *, selection_active: bool) -> list[str]:
+    """Keep selected Studio evidence scoped to claims the current runner owns."""
+    return journey.filter_selected_claims(candidates) if selection_active else list(candidates)
+
+
+def studio_browser_owner_cases(mode: str) -> list[str]:
+    """Studio browser owners split by the product mode of their cases."""
+    if mode == "local":
+        return ["S-270.4"]
+    if mode == "secured":
+        return ["S-106.1", "S-106.2", "S-106.3", "S-106.4", "S-106.5", "S-106.6",
+                "S-107.1", "S-107.2", "S-107.3"]
+    raise ValueError(f"unsupported Studio browser mode: {mode!r}")
+
+
+def studio_browser_grep(case_ids: list[str]) -> str:
+    """Select only Playwright specs whose titles carry one of the requested case tags."""
+    return "|".join(f"@{re.escape(case_id)}" for case_id in case_ids)
+
+
+def record_studio_browser_case_claim(journey: Journey, case_id: str, verdict: dict) -> None:
+    """Record one browser claim only after its own case has an explicit Playwright PASS."""
+    check = lambda: studio_browser_case_outcome(verdict, case_id)
+    if case_id == "S-270.4":
+        journey.step("Studio browser result for S-270.4", "studio", check,
+                     cases=["S-270.4"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore",))
+    elif case_id == "S-106.1":
+        journey.step("Studio browser result for S-106.1", "studio", check,
+                     cases=["S-106.1"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-106.2":
+        journey.step("Studio browser result for S-106.2", "studio", check,
+                     cases=["S-106.2"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-106.3":
+        journey.step("Studio browser result for S-106.3", "studio", check,
+                     cases=["S-106.3"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-106.4":
+        journey.step("Studio browser result for S-106.4", "studio", check,
+                     cases=["S-106.4"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-106.5":
+        journey.step("Studio browser result for S-106.5", "studio", check,
+                     cases=["S-106.5"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-106.6":
+        journey.step("Studio browser result for S-106.6", "studio", check,
+                     cases=["S-106.6"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-107.1":
+        journey.step("Studio browser result for S-107.1", "studio", check,
+                     cases=["S-107.1"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-107.2":
+        journey.step("Studio browser result for S-107.2", "studio", check,
+                     cases=["S-107.2"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-107.3":
+        journey.step("Studio browser result for S-107.3", "studio", check,
+                     cases=["S-107.3"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-secured:explore",))
+    elif case_id == "S-122.1":
+        journey.step("Studio workflow run list shows project scope and completion time", "studio", check,
+                     cases=["S-122.1"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore", "service-secured:explore"))
+    else:
+        raise ValueError(f"unregistered Studio browser case {case_id!r}")
+
+
+def record_studio_analytics_case_claim(journey: Journey, case_id: str, verdict: dict) -> None:
+    """Record only the selected local analytics claim with its own browser verdict."""
+    check = lambda: studio_browser_case_outcome(verdict, case_id)
+    if case_id == "S-347.1":
+        journey.step("Studio analytics overview shows local event totals after restart", "studio", check,
+                     cases=["S-347.1"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore",))
+    elif case_id == "S-347.2":
+        journey.step("Studio analytics overview shows local event totals after restart", "studio", check,
+                     cases=["S-347.2"], selection_requires=("step:Studio late browser verdict",),
+                     runners=("service-local:explore",))
+    else:
+        raise ValueError(f"unregistered Studio analytics case {case_id!r}")
+
+
+def studio_analytics_fixture_environment(fixture: dict) -> dict[str, str]:
+    """Export required event fixture values while keeping model usage optional."""
+    fields = {
+        "eventType": "KB_STUDIO_ANALYTICS_EVENT_TYPE",
+        "source": "KB_STUDIO_ANALYTICS_SOURCE",
+        "eventId": "KB_STUDIO_ANALYTICS_EVENT_ID",
+    }
+    if not all(isinstance(fixture.get(key), str) and fixture[key] for key in fields):
+        return {}
+    result = {target: fixture[key] for key, target in fields.items()}
+    model = fixture.get("model")
+    if isinstance(model, str) and model:
+        result["KB_STUDIO_ANALYTICS_MODEL"] = model
+    return result
 
 
 def write_journey_diagnostic(message: str, *, env=None) -> None:
@@ -921,12 +1108,24 @@ def check_selected_step_completion(journey_results: list[dict], selected_steps: 
 
 
 class OrderedPromptResponder:
-    """Answer only when the PTY owner observes a real terminal read."""
+    """Answer only after the next complete expected terminal prompt is visible."""
 
     def __init__(self, expectations: list[tuple[str, str]]):
         self.expectations = [(re.compile(pattern, re.I), answer) for pattern, answer in expectations]
         self.position = 0
         self.cursor = 0
+
+    def prompt_is_visible(self, transcript: str) -> bool:
+        """Detect a complete prompt on hosts without Linux procfs read state."""
+        visible = self._normalize_redraws(transcript[self.cursor:])
+        if not visible:
+            return False
+        if self.position < len(self.expectations):
+            pattern, _answer = self.expectations[self.position]
+            match = pattern.search(visible)
+            if match and re.search(r"[:?]\s*$", visible[match.end():]):
+                return True
+        return bool(re.search(r"(?:\?|:)\s*$", visible))
 
     def __call__(self, transcript: str) -> str | None:
         visible = self._normalize_redraws(transcript[self.cursor:])
@@ -1145,6 +1344,8 @@ def finalize_run(passed: bool) -> int:
             artifacts=CLEAN_INSTALL_EVIDENCE_CAPTURE,
             evidence_run_id=CLEAN_INSTALL_EVIDENCE_RUN_ID,
         )
+        if CLEAN_INSTALL_CANDIDATE_DIGEST:
+            result["case_run"]["installedReleaseDigest"] = CLEAN_INSTALL_CANDIDATE_DIGEST
         write_report_json(case_report, result, env=BASE_ENV)
     if not report.exists():
         write_report_text(report,
@@ -1217,27 +1418,96 @@ def find_project_id(payload):
     return ""
 
 
+def platform_gateway_port(receipt_path: Path | None = None) -> int:
+    """Read the supervised host's public port from the authoritative receipt."""
+    path = receipt_path or (PLATFORM_CURRENT / ".kb" / "v2" / "receipt.json")
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    health_url = receipt.get("plan", {}).get("host", {}).get("healthUrl")
+    parsed = urlsplit(health_url) if isinstance(health_url, str) else None
+    if parsed is None or parsed.scheme not in {"http", "https"} or not parsed.port:
+        raise ValueError("installation receipt omitted the Gateway health port")
+    return parsed.port
+
+
+def installed_receipt_release_digest(receipt_path: Path) -> str:
+    """Read the sealed candidate identity from the installed receipt plan."""
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    plan = receipt.get("plan") if isinstance(receipt, dict) else None
+    digest = plan.get("releaseDigest") if isinstance(plan, dict) else None
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+        raise ValueError("installed receipt plan omitted a valid release digest")
+    return digest.casefold()
+
+
+def capture_installed_receipt_digest(stream_receipt: dict | None = None) -> str:
+    """Snapshot an applied receipt from disk and cross-check its operation result."""
+    global CLEAN_INSTALL_RECEIPT_DIGEST, CLEAN_INSTALL_CANDIDATE_DIGEST
+    digest = installed_receipt_release_digest(PLATFORM_CURRENT / ".kb" / "v2" / "receipt.json")
+    if stream_receipt is not None:
+        plan = stream_receipt.get("plan") if isinstance(stream_receipt, dict) else None
+        stream_digest = plan.get("releaseDigest") if isinstance(plan, dict) else None
+        if not isinstance(stream_digest, str) or stream_digest.casefold() != digest:
+            raise ValueError("operation result receipt digest does not match the installed receipt plan")
+    expected = BASE_ENV.get("KB_JOURNEY_EXPECTED_RELEASE_DIGEST")
+    if expected and expected.casefold() != digest:
+        raise ValueError("installed receipt digest does not match the sealed candidate")
+    CLEAN_INSTALL_RECEIPT_DIGEST = digest
+    CLEAN_INSTALL_CANDIDATE_DIGEST = digest
+    return digest
+
+
+def _listener_pids_for_port(port: int) -> set[str]:
+    result, _ = run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fpn"], timeout=20)
+    if result.returncode != 0 and not result.stdout.strip():
+        return set()
+    return set(re.findall(r"(?m)^p(\d+)$", result.stdout))
+
+
+def _listener_process_details(pid: str) -> tuple[str, str]:
+    command, _ = run(["ps", "-p", pid, "-o", "command="], timeout=10)
+    cwd, _ = run(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"], timeout=10)
+    working_directory = next((line[1:] for line in cwd.stdout.splitlines() if line.startswith("n")), "")
+    return command.stdout.strip(), working_directory.removesuffix(" (deleted)")
+
+
+def _process_belongs_to_platform(command: str, cwd: str, platform_root: Path) -> bool:
+    root = platform_root.resolve()
+    root_names = {str(root), str(root).replace("/private/", "/", 1)}
+    if any(name in command for name in root_names):
+        return True
+    if not cwd:
+        return False
+    observed_cwd = Path(cwd).resolve()
+    return observed_cwd == root or root in observed_cwd.parents
+
+
+def platform_listener_pids(port: int, platform_root: Path = PLATFORM) -> set[str]:
+    owned = set()
+    for pid in _listener_pids_for_port(port):
+        command, cwd = _listener_process_details(pid)
+        if _process_belongs_to_platform(command, cwd, platform_root):
+            owned.add(pid)
+    return owned
+
+
 def verify_listener_ownership():
-    result, _ = run(["ss", "-H", "-ltnp"], timeout=20)
-    if not require(result, step="list platform listeners"):
-        return
-    pids = set(re.findall(r"pid=(\d+)", result.stdout))
-    if not pids:
-        fail("platform is running but exposes no owned listening process")
-        return
-    for pid in pids:
-        cmdline = Path(f"/proc/{pid}/cmdline")
-        try:
-            command = cmdline.read_bytes().replace(b"\0", b" ").decode(errors="replace")
-        except OSError:
-            fail(f"listener pid {pid} disappeared before ownership could be checked")
-            continue
-        try:
-            cwd = os.readlink(f"/proc/{pid}/cwd")
-        except OSError:
-            cwd = ""
-        if str(PLATFORM) not in command and not cwd.startswith(str(PLATFORM)):
-            fail(f"listener pid {pid} is not running from this platform root: {command[:240]}")
+    try:
+        port = platform_gateway_port()
+        if BASE_ENV.get("KB_JOURNEY_NATIVE_ROOT") and port != 4000:
+            return f"native Journey requires the installed Gateway receipt to bind port 4000; found {port}"
+        listeners = _listener_pids_for_port(port)
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        return f"could not inspect the installed Gateway listener: {error}"
+    if not listeners:
+        return f"platform Gateway port {port} has no listening process"
+    try:
+        for pid in listeners:
+            command, cwd = _listener_process_details(pid)
+            if not _process_belongs_to_platform(command, cwd, PLATFORM):
+                return f"Gateway listener pid {pid} is not running from this platform root: {command[:240]}"
+    except OSError as error:
+        return f"could not verify Gateway process ownership: {error}"
+    return None
 
 
 def uninstall_removed_platform_root():
@@ -1355,6 +1625,14 @@ def verify_broken_install_doctor(launcher: str, env: dict[str, str]) -> None:
         fail("broken-install doctor fixture requires one active receipt")
         return
     secret_is_stored = bool(doctor_secret and ensure_doctor_secret_configured(launcher, env, doctor_secret))
+    if secret_is_stored:
+        secret_state = active_platform_root(PLATFORM) / layout_value(
+            "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+        try:
+            state = json.loads(secret_state.read_text(encoding="utf-8"))
+            secret_is_stored = state.get("requirements", {}).get("gateway.internalSecret") == doctor_secret
+        except (OSError, json.JSONDecodeError, AttributeError):
+            secret_is_stored = False
     receipt_before = receipt.read_bytes()
     os.replace(receipt, hidden_receipt)
     try:
@@ -1378,7 +1656,7 @@ def verify_broken_install_doctor(launcher: str, env: dict[str, str]) -> None:
             for output in (human_stdout, human_stderr)
         )
         human_correlation_match = re.search(
-            r"(?im)^\s*correlation(?:Id| ID)\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._-]{7,127})\s*$",
+            r"(?im)^\s*(?:↳\s*)?correlation(?:Id| ID)\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._-]{7,127})\s*$",
             human_output,
         )
         human_correlation_id = human_correlation_match.group(1) if human_correlation_match else None
@@ -1462,6 +1740,7 @@ def set_secret_env_mapping(args: list[str], requirement: str, environment_name: 
 def run_uninstall_group(graph: FlowGraph, env: dict[str, str], launcher: str) -> bool:
     global PLATFORM_SIZE_MIB
     mode = "secured" if VARIANT.endswith("secured") else "local"
+    gateway_port = platform_gateway_port() if PLATFORM.exists() else None
     if PLATFORM.exists():
         owned_tree = (PLATFORM / layout_value('versionRoots.path'), PLATFORM / layout_value('sharedStateDirectory'))
         PLATFORM_SIZE_MIB = sum(p.stat().st_size for tree in owned_tree for p in tree.rglob("*") if p.is_file()) / (1024 * 1024)
@@ -1529,16 +1808,7 @@ def run_uninstall_group(graph: FlowGraph, env: dict[str, str], launcher: str) ->
                        cases=["S-050.6"],
                        runners=("agent:commit", "agent-secured:commit"))
         alive = [p for p in graph.resources if p.poll() is None]
-        listeners, _ = run(["ss", "-H", "-ltnp"], timeout=20)
-        platform_pids = set()
-        for pid in re.findall(r"pid=(\d+)", listeners.stdout):
-            try:
-                command = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
-                cwd = os.readlink(f"/proc/{pid}/cwd")
-                if str(PLATFORM) in command or cwd.startswith(str(PLATFORM)):
-                    platform_pids.add(pid)
-            except OSError:
-                continue
+        platform_pids = platform_listener_pids(gateway_port) if gateway_port else set()
         if platform_pids:
             fail(f"uninstall left platform listeners: {', '.join(sorted(platform_pids))}")
         if alive or platform_pids or not uninstall_removed_platform_root() or (BIN / "kb").exists():
@@ -1568,6 +1838,7 @@ def _main(*, update_variant_runner=None):
     global FIRST_FAILURE, CASE_JOURNEY, SELECTED_CLAIM_COMPLETION_CHECKED
     global ACTIVE_OUTER_GRAPH, ACTIVE_MAIN_ENV, ACTIVE_LAUNCHER
     global CLEAN_INSTALL_EVIDENCE_CAPTURE, CLEAN_INSTALL_CANDIDATE_DIGEST
+    global CLEAN_INSTALL_RECEIPT_DIGEST
     global CLEAN_INSTALL_CANDIDATE_VERIFIED
     global CLEAN_INSTALL_EVIDENCE_RUN_ID, CLEAN_INSTALL_ATTEMPT_ROOT
     STATE_DUMP_GUARD.reset()
@@ -1576,6 +1847,7 @@ def _main(*, update_variant_runner=None):
     SELECTED_CLAIM_COMPLETION_CHECKED = False
     CLEAN_INSTALL_EVIDENCE_CAPTURE = {}
     CLEAN_INSTALL_CANDIDATE_DIGEST = None
+    CLEAN_INSTALL_RECEIPT_DIGEST = None
     CLEAN_INSTALL_CANDIDATE_VERIFIED = False
     CLEAN_INSTALL_EVIDENCE_RUN_ID = ""
     CLEAN_INSTALL_ATTEMPT_ROOT = None
@@ -1587,7 +1859,7 @@ def _main(*, update_variant_runner=None):
     os.environ["KB_JOURNEY_HOME_LABEL"] = "main"
     env["KB_JOURNEY_INVOCATIONS"] = str(Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).resolve().parent)
     os.environ["KB_JOURNEY_INVOCATIONS"] = env["KB_JOURNEY_INVOCATIONS"]
-    env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
+    env["PATH"] = journey_value("KB_JOURNEY_RUNNER_PATH", "/usr/local/bin:/usr/bin:/bin")
     marketplace_flags = marketplace_install_flags(env)
     (HOME / ".profile").write_text("if [ -f ~/.bashrc ]; then . ~/.bashrc; fi\n")
     (HOME / ".bash_profile").write_text("if [ -f ~/.profile ]; then . ~/.profile; fi\n")
@@ -1667,10 +1939,11 @@ def _main(*, update_variant_runner=None):
         return finalize_run(passed)
 
     if VARIANT == "occupied-port":
-        listener_command = ["python3", "-u", "-c", "import http.server; s=http.server.HTTPServer(('0.0.0.0',4000),http.server.SimpleHTTPRequestHandler); print('ready', flush=True); s.serve_forever()"]
+        listener_command = [sys.executable, str(Path(__file__).with_name("native_port_holder.py")),
+                            "--port", "4000"]
         listener = start_background_command(listener_command, env=env)
         outer_graph.resources.append(listener)
-        if not listener.wait_for_output("ready", 5):
+        if not listener.wait_for_output("ready 4000", 5):
             fail("port collision fixture failed to bind port 4000")
     if VARIANT == "relative-path":
         FRONT = "agent"
@@ -1715,7 +1988,7 @@ def _main(*, update_variant_runner=None):
     record_case("launcher version", version_ok,
                "kb-create --version did not print the launcher version", cases=["PC-001.1"])
     if VARIANT == "occupied-port":
-        args = [launcher, "apply", "--json", "--index", str(HOME / ".local/share/kb-create/release-index.json"),
+        args = [launcher, "apply", "--json", "--index", str(saved_release_index(HOME, env)),
                 "--platform-root", str(PLATFORM), "--scenario", "commit", "--registry", REGISTRY]
         result, elapsed = run(args, env=env, timeout=90)
         TIMES["apply"] = elapsed
@@ -1728,6 +2001,15 @@ def _main(*, update_variant_runner=None):
     install_marketplace_ok = False
     if FRONT == "human" and not VARIANT.endswith("secured"):
         PROJECT.mkdir(parents=True, exist_ok=True)
+        if BASE_ENV.get("KB_JOURNEY_NATIVE_ROOT"):
+            human_plan_args = [launcher, "plan", "--json", "--index", str(saved_release_index(HOME, env)),
+                               "--platform-root", str(PLATFORM), "--service-profile", "default",
+                               "--scenario", scenario_setup["installer"], "--registry", REGISTRY,
+                               "--project-root", str(PROJECT), *marketplace_flags]
+            port_problem = native_install_plan_problem(human_plan_args, env)
+            if port_problem:
+                record_clean_install_outcome(False, port_problem)
+                return finalize_run(False)
         choice = "commit" if VARIANT == "human-nondefault" else ""
         access_mode = "secured" if VARIANT.endswith("secured") else "local"
         human_install_args = [launcher, "install", "--registry", REGISTRY, *marketplace_flags]
@@ -1748,11 +2030,18 @@ def _main(*, update_variant_runner=None):
         human_text_is_clean(output)
         if code != 0:
             fail(f"kb-create install: exit {code}; {' '.join(output.split())[-2000:]}")
+        receipt_snapshot_ok = False
+        if code == 0:
+            try:
+                capture_installed_receipt_digest()
+                receipt_snapshot_ok = True
+            except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
+                fail(f"interactive install receipt could not be verified before teardown: {error}")
         if not re.search(r"(?i)install|download|configure|verify|starting", output):
             fail("kb-create install: terminal showed no progress")
         if not re.search(r"(?i)next|success|installed|ready", output):
             fail("kb-create install: terminal showed no success and next steps")
-        human_install_ok = (code == 0 and "Set up KB Labs" in output
+        human_install_ok = (code == 0 and receipt_snapshot_ok and "Set up KB Labs" in output
                             and re.search(r"Plan: platform [^,]+ at [^,]+, \d+ artifacts", output) is not None
                             and "Applying installation" in output
                             and f"; project {PROJECT.resolve()}" in output
@@ -1773,7 +2062,9 @@ def _main(*, update_variant_runner=None):
         args = [launcher, operation, "--json", "--index", str(HOME / ".local/share/kb-create/release-index.json"),
                 "--platform-root", str(PLATFORM), "--service-profile", "default", "--scenario", install_scenario,
                 "--registry", REGISTRY, *marketplace_flags, "--project-root", str(PROJECT)]
-        if operation == "install":
+        if scenario_setup["components"]:
+            args.extend(["--components", ",".join(scenario_setup["components"])])
+        elif operation == "install":
             args.extend(journey_component_install_args(
                 CASE_JOURNEY.runner_selector, SCENARIO, mode, VARIANT))
         if VARIANT.endswith("secured"):
@@ -1785,6 +2076,12 @@ def _main(*, update_variant_runner=None):
             args.extend(["--scenario-answers", answers])
         if VARIANT == "relative-path":
             args[args.index(str(PLATFORM))] = os.path.relpath(PLATFORM, Path.cwd())
+        if (BASE_ENV.get("KB_JOURNEY_NATIVE_ROOT") and operation == "install"
+                and not env.get("KB_JOURNEY_MARKETPLACE_REGISTRY_URL")):
+            port_problem = native_install_plan_problem(args, env)
+            if port_problem:
+                record_clean_install_outcome(False, port_problem)
+                return finalize_run(False)
         if operation == "install" and env.get("KB_JOURNEY_MARKETPLACE_REGISTRY_URL"):
             # Ask the installer for the effective Gateway address instead of
             # assuming its default port or the runner's network offset.
@@ -1810,7 +2107,7 @@ def _main(*, update_variant_runner=None):
                 fail(f"Registry journey could not prepare the declarative install config: {error}")
                 cleanup_partial_install(outer_graph, env, launcher)
                 return finalize_run(False)
-            index_path = HOME / ".local/share/kb-create/release-index.json"
+            index_path = saved_release_index(HOME, env)
             initial_plan_path = HOME / "registry-install-initial-plan.json"
             config_path = HOME / "registry-install-config.json"
             plan_path = HOME / "registry-install-plan.json"
@@ -1827,7 +2124,12 @@ def _main(*, update_variant_runner=None):
                 cleanup_partial_install(outer_graph, env, launcher)
                 return finalize_run(False)
             final_plan_envelope = read_kb_create_cli_result("plan", final_plan)
-            decode_ux_success_result(final_plan_envelope)
+            final_plan_data = decode_ux_success_result(final_plan_envelope)
+            if BASE_ENV.get("KB_JOURNEY_NATIVE_ROOT"):
+                port_problem = native_gateway_port_problem(final_plan_data)
+                if port_problem:
+                    record_clean_install_outcome(False, port_problem)
+                    return finalize_run(False)
             plan_path.write_text(json.dumps(final_plan_envelope, indent=2) + "\n", encoding="utf-8")
             plan_path.chmod(0o600)
             args = [launcher, "apply", "--json", "--index", str(index_path),
@@ -1870,17 +2172,12 @@ def _main(*, update_variant_runner=None):
                               and record.get("meta", {}).get("stream", {}).get("result") is True]
             install_receipt = result_records[0].get("data", {}).get("receipt", {}) if len(result_records) == 1 else {}
             install_plan = install_receipt.get("plan", {}) if isinstance(install_receipt, dict) else {}
-            release_digest = install_plan.get("releaseDigest") if isinstance(install_plan, dict) else None
-            if not (isinstance(release_digest, str) and re.fullmatch(r"[0-9a-fA-F]{64}", release_digest)):
-                try:
-                    saved_receipt = json.loads((PLATFORM_CURRENT / ".kb" / "v2" / "receipt.json").read_text())
-                    release_digest = saved_receipt.get("plan", {}).get("releaseDigest")
-                except (OSError, UnicodeError, json.JSONDecodeError, AttributeError):
-                    release_digest = None
-            CLEAN_INSTALL_CANDIDATE_DIGEST = (
-                release_digest.lower() if isinstance(release_digest, str)
-                and re.fullmatch(r"[0-9a-fA-F]{64}", release_digest) else None
-            )
+            try:
+                capture_installed_receipt_digest(install_receipt)
+            except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+                CLEAN_INSTALL_RECEIPT_DIGEST = None
+                CLEAN_INSTALL_CANDIDATE_DIGEST = None
+            receipt_matches_stream = CLEAN_INSTALL_RECEIPT_DIGEST is not None
             install_marketplace_ok = requested_commit_marketplace_install_satisfied(install_receipt)
             install_plan_summary_ok = (isinstance(install_plan, dict)
                                        and bool(install_plan.get("serviceGraph", {}).get("platformVersion"))
@@ -1891,7 +2188,7 @@ def _main(*, update_variant_runner=None):
                           and len(result_records) == 1
                           and result_records[0].get("ok") is True
                           and isinstance(result_records[0].get("data"), dict)
-                          and install_plan_summary_ok)
+                          and install_plan_summary_ok and receipt_matches_stream)
             record_case("JSON install progress", install_ok,
                        "install stream omitted progress or its terminal success record",
                        cases=["S-203.10", "S-203.13"],
@@ -1941,11 +2238,16 @@ def _main(*, update_variant_runner=None):
             if operation == "install" and executed_operation == "apply":
                 receipt = payload.get("receipt", {})
                 install_plan = receipt.get("plan", {}) if isinstance(receipt, dict) else {}
+                try:
+                    capture_installed_receipt_digest(receipt)
+                except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
+                    fail(f"kb-create apply receipt could not be verified against installed state: {error}")
                 install_marketplace_ok = requested_commit_marketplace_install_satisfied(receipt)
                 install_plan_summary_ok = (isinstance(install_plan, dict)
                                            and bool(install_plan.get("serviceGraph", {}).get("platformVersion"))
                                            and bool(install_plan.get("artifacts")))
-                install_ok = result.returncode == 0 and install_plan_summary_ok
+                install_ok = (result.returncode == 0 and install_plan_summary_ok
+                              and CLEAN_INSTALL_RECEIPT_DIGEST is not None)
                 if VARIANT.endswith("secured"):
                     credential = payload.get("firstAdmin")
                     if isinstance(credential, dict):
@@ -1965,6 +2267,11 @@ def _main(*, update_variant_runner=None):
                              ("bin", BIN)), password)
         if operation == "plan":
             plan_payload = payload.get("plan", {})
+            if BASE_ENV.get("KB_JOURNEY_NATIVE_ROOT"):
+                port_problem = native_gateway_port_problem({"plan": plan_payload})
+                if port_problem:
+                    record_clean_install_outcome(False, port_problem)
+                    return finalize_run(False)
             plan_ok = (result.returncode == 0
                        and plan_payload.get("request", {}).get("platformRoot") == str(PLATFORM)
                        and bool(plan_payload.get("artifacts")) and bool(plan_payload.get("serviceGraph")))
@@ -1986,7 +2293,7 @@ def _main(*, update_variant_runner=None):
             else:
                 request_file = HOME / "launcher-request.json"
                 request_file.write_text(json.dumps(request) + "\n")
-                args = [launcher, "apply", "--json", "--index", str(HOME / ".local/share/kb-create/release-index.json"),
+                args = [launcher, "apply", "--json", "--index", str(saved_release_index(HOME, env)),
                         "--input", str(request_file), "--registry", REGISTRY]
                 result, elapsed = run(args, env=env, timeout=1200)
                 TIMES["apply"] += elapsed
@@ -1994,11 +2301,14 @@ def _main(*, update_variant_runner=None):
                     cleanup_partial_install(outer_graph, env, launcher)
                     return finalize_run(False)
                 try:
-                    read_apply_result(result)
+                    _apply_envelope, apply_payload = read_apply_result(result)
                     if result.returncode != 0:
                         fail("kb-create apply --input: result did not report ok=true")
-                except ValueError:
-                    fail("kb-create apply --input: output was not one JSON document")
+                    else:
+                        receipt = apply_payload.get("receipt", {})
+                        capture_installed_receipt_digest(receipt)
+                except ValueError as error:
+                    fail(f"kb-create apply --input: result or installed receipt was invalid: {error}")
 
     outer_graph.flow("installed platform bootstrap", "install", "platform.install", lambda: None,
                      skip_note="the install operation ran earlier; this flow is only a selection marker")
@@ -2007,6 +2317,11 @@ def _main(*, update_variant_runner=None):
         first = CASE_JOURNEY.result().first_failure or {}
         if (PLATFORM_CURRENT / ".kb" / "v2" / "receipt.json").is_file():
             _run_final_uninstall(outer_graph, env, launcher)
+        return finalize_run(False)
+
+    ownership_problem = verify_listener_ownership()
+    if ownership_problem:
+        fail(ownership_problem)
         return finalize_run(False)
 
     installed_status, _ = run([launcher, "status", "--platform-root", str(PLATFORM), "--json"],
@@ -2028,13 +2343,10 @@ def _main(*, update_variant_runner=None):
                     "successful install did not leave a running, reachable host", cases=["S-040.3"],
                     requires=("step:candidate provenance",),
                     runners=("human:default", "human:nondefault"))
-    record_case("clean install leaves a running host and reports its resolved plan",
-                install_running and install_plan_summary_ok and install_marketplace_ok
-                and (mode != "secured" or first_admin_shown_once),
-                "install did not leave a reachable host, return its Commit Marketplace receipt and resolved plan, or return the secured credential exactly once",
-                cases=["PC-001.2"], requires=("step:candidate provenance",),
-                runners=("agent:commit", "agent-secured:commit", "service-local:explore",
-                         "service-secured:explore"))
+    record_clean_install_outcome(
+        install_running and install_plan_summary_ok and install_marketplace_ok
+        and (mode != "secured" or first_admin_shown_once),
+        "install did not leave a reachable host, return its Commit Marketplace receipt and resolved plan, or return the secured credential exactly once")
     evidence_case_run = CASE_JOURNEY.result().__dict__["case_run"]
     if any(claim.get("claimId") == "PC-001.2" and claim.get("kind", "journey") == "journey"
            for claim in evidence_case_run.get("claims", [])):
@@ -2056,6 +2368,63 @@ def _main(*, update_variant_runner=None):
         install_healthy = False
     record_case("post-install healthy doctor", install_healthy,
                 "successful install did not pass the healthy doctor check", cases=["PC-001.6"])
+
+    if CASE_JOURNEY.runner_selector == "agent:explore":
+        def verify_s298_installed_marketplace_flow() -> str | None:
+            try:
+                receipt = json.loads((PLATFORM_CURRENT / ".kb" / "v2" / "receipt.json").read_text())
+            except (OSError, UnicodeError, json.JSONDecodeError) as error:
+                return f"installed receipt could not be read: {error}"
+            record = commit_marketplace_install_record(receipt)
+            if record is None:
+                return "explore install receipt does not record @kb-labs/commit from Marketplace"
+
+            package = json.loads(workspace_resource("package.json").read_text(encoding="utf-8"))
+            pinned_pnpm = package.get("packageManager", "")
+            if not isinstance(pinned_pnpm, str) or not pinned_pnpm.startswith("pnpm@"):
+                return "workspace toolchain does not declare a pinned pnpm version"
+            version = pinned_pnpm.removeprefix("pnpm@")
+            package_manager_root = PLATFORM / layout_value("packageManagerStateDirectories.installer.path")
+            corepack_pnpm = package_manager_root / "corepack" / "v1" / "pnpm" / version / "bin" / "pnpm.cjs"
+            if not corepack_pnpm.is_file():
+                return ("the release-pinned Corepack pnpm package is missing from platform-managed state: "
+                        f"{corepack_pnpm}")
+            user_package_manager_paths = (
+                HOME / ".cache" / "node" / "corepack",
+                HOME / ".local" / "share" / "pnpm",
+                HOME / ".cache" / "pnpm",
+            )
+            if any(path.exists() for path in user_package_manager_paths):
+                return "the install created package-manager state under the user HOME"
+
+            pnpm_cli = shutil.which("pnpm", path=env["PATH"])
+            corepack_cli = shutil.which("corepack", path=env["PATH"])
+            standalone_pnpm = bool(pnpm_cli and not is_corepack_pnpm_shim(pnpm_cli, corepack_cli))
+            if standalone_pnpm:
+                return "Journey PATH contains a standalone pnpm executable instead of only Corepack"
+
+            with tempfile.TemporaryDirectory(prefix="s298-fresh-project-", dir=HOME) as project_dir:
+                fresh_project = Path(project_dir)
+                result, _ = run(kb_command(["commit", "--help"], executable=str(BIN / "kb")),
+                                env=env, cwd=fresh_project, timeout=90)
+                output = f"{result.stdout}\n{result.stderr}"
+                forbidden = ("PLUGIN_STORE_MISSING", "lock schema", "project lock schema")
+                if result.returncode != 0:
+                    return f"kb commit --help failed in a fresh project: {' '.join(output.split())[-500:]}"
+                if not any(marker in result.stdout.lower() for marker in ("usage:", "commands:", "options:")):
+                    return "kb commit --help returned successfully without command help output"
+                if any(marker.lower() in output.lower() for marker in forbidden):
+                    return "kb commit --help reported a missing platform plugin or invalid project lock"
+                if (fresh_project / "pnpm-lock.yaml").exists():
+                    return "kb commit --help created a project pnpm lock in the fresh project"
+            return None
+
+        s298_message = verify_s298_installed_marketplace_flow()
+        record_case("explore install exposes Marketplace Commit through Corepack",
+                    s298_message is None, s298_message or "",
+                    cases=["S-298.1"], requires=("step:launcher version",),
+                    runners=("agent:explore",))
+        capture_case_failure()
 
     probe_platform_state(outer_graph, env, launcher, include_host=False)
 
@@ -2108,8 +2477,8 @@ def _main(*, update_variant_runner=None):
                 }
                 with invocation_context(step_id="S-120.1"):
                     passed, elapsed, message = run_studio_browser_step([
-                        "/opt/kb-studio-playwright/node_modules/.bin/playwright", "test",
-                        "--config=/opt/kb-studio-playwright/playwright.config.mjs", "--grep", "@S-120.1",
+                        STUDIO_PLAYWRIGHT, "test",
+                        f"--config={STUDIO_PLAYWRIGHT_CONFIG}", "--grep", "@S-120.1",
                     ], phase_env, service_report, "local", True, cases=["S-120.1"], timeout=180,
                         project_claims_to_report=False,
                         step_name="Studio empty project registry phase")
@@ -2149,7 +2518,10 @@ def _main(*, update_variant_runner=None):
         establish_initial_secured_session(
             outer_graph, lambda: restore_secured_cli_login(BIN / "kb", env))
 
-    verify_listener_ownership()
+    ownership_problem = verify_listener_ownership()
+    if ownership_problem:
+        fail(ownership_problem)
+        return finalize_run(False)
 
     # New shell with the installed profile proves user-facing PATH and runtime isolation.
     PROJECT.mkdir(exist_ok=True)
@@ -2308,7 +2680,7 @@ def _main(*, update_variant_runner=None):
                             f"platform-channels-{access_mode}.json")
                         channel_journey = run_platform_channel_steps(
                             mode=access_mode, launcher=launcher, platform_root=PLATFORM,
-                            stable_index=HOME / ".local/share/kb-create/release-index.json",
+                            stable_index=saved_release_index(HOME, env),
                             canary_index=canary_index, request_file=channel_request,
                             stable_version=str(base_version), canary_version=str(canary_version),
                             fresh_root=HOME / "canary-fresh", project_root=PROJECT,
@@ -2409,7 +2781,7 @@ def _main(*, update_variant_runner=None):
     verify_broken_install_doctor(launcher, env)
 
     if FRONT_DOOR == "agent" and (VARIANT == "default" or VARIANT.endswith("secured")):
-        stable_index = HOME / ".local/share/kb-create/release-index.json"
+        stable_index = saved_release_index(HOME, env)
         canary_index = HOME / "release-index-canary.json"
         if not canary_index.is_file():
             canary_url = BASE_ENV["KB_CREATE_DOWNLOAD_BASE_URL"].rstrip("/") + "/journey-candidate/release-index-canary.json"
@@ -2855,7 +3227,7 @@ def _main(*, update_variant_runner=None):
                     restart_host=restart_for_workflow_history,
                 ),
             ),
-            cases=[*workflow_claims, "S-007.5", "S-029.4", "S-198.9"], record_empty_success=False,
+            cases=[*workflow_claims, "S-007.5", "S-029.4", "S-198.9", "S-270.6"], record_empty_success=False,
             runners=("service-local:explore", "service-secured:explore"),
         )
         # Persist completed workflow evidence before the optional health-run poll below.
@@ -2934,16 +3306,7 @@ def _main(*, update_variant_runner=None):
                         "KB_STUDIO_PROJECT_A_HEALTHY_RUN_ID"]
                 if studio_fixture_file.is_file():
                     analytics_fixture = json.loads(studio_fixture_file.read_text())
-                    analytics_fields = {
-                        "eventType": "KB_STUDIO_ANALYTICS_EVENT_TYPE",
-                        "source": "KB_STUDIO_ANALYTICS_SOURCE",
-                        "model": "KB_STUDIO_ANALYTICS_MODEL",
-                        "eventId": "KB_STUDIO_ANALYTICS_EVENT_ID",
-                    }
-                    if all(isinstance(analytics_fixture.get(key), str) and analytics_fixture[key]
-                           for key in analytics_fields):
-                        studio_env.update({target: analytics_fixture[key]
-                                           for key, target in analytics_fields.items()})
+                    studio_env.update(studio_analytics_fixture_environment(analytics_fixture))
                     project_event_fields = {
                         "projectAEvent": "KB_STUDIO_PROJECT_A_EVENT",
                         "projectBEvent": "KB_STUDIO_PROJECT_B_EVENT",
@@ -2957,6 +3320,32 @@ def _main(*, update_variant_runner=None):
                     studio_shell = next((step for step in recorded_service_result.get("steps", [])
                                          if step.get("capability") == "studio" and step.get("name") == "Studio shell"), None)
                     studio_shell_passed = studio_shell is not None and studio_shell.get("status") == "PASS"
+                    log_records = []
+                    workflow_log_step = next((step for step in recorded_service_result.get("steps", [])
+                                              if step.get("name") == "inspect persisted command diagnostics and outputs"), None)
+                    workflow_log_details = workflow_log_step.get("details", {}) if workflow_log_step else {}
+                    if isinstance(workflow_log_details, dict):
+                        candidates = workflow_log_details.get("workflowFailureLogRecords", [])
+                        if isinstance(candidates, list):
+                            log_records = candidates
+                    if workflow_log_step is None:
+                        error_step = next((step for step in recorded_service_result.get("steps", [])
+                                           if step.get("name") == "unexpected CLI error trail with host running"), None)
+                        error_details = error_step.get("details", {}) if error_step else {}
+                        candidates = error_details.get("correlatedFailureRecords", []) if isinstance(error_details, dict) else []
+                        if isinstance(candidates, list):
+                            log_records = candidates
+                    studio_log = next((record for record in log_records if isinstance(record, dict)
+                                       and all(isinstance(record.get(key), str) and record[key]
+                                               for key in ("pluginId", "executionId", "correlationId"))), None)
+                    if studio_log:
+                        studio_env.update({
+                            "KB_STUDIO_LOG_PLUGIN_ID": studio_log["pluginId"],
+                            "KB_STUDIO_LOG_EXECUTION_ID": studio_log["executionId"],
+                            "KB_STUDIO_LOG_CORRELATION_ID": studio_log["correlationId"],
+                            "KB_STUDIO_LOG_RUN_ID": studio_log.get("runId", ""),
+                            "KB_STUDIO_LOG_MESSAGE": str(studio_log.get("msg", "")),
+                        })
                 except (OSError, json.JSONDecodeError):
                     studio_shell_passed = False
                 if mode == "secured":
@@ -3003,8 +3392,8 @@ def _main(*, update_variant_runner=None):
                             **(extra_env or {}),
                         }
                         passed, elapsed, message = run_studio_browser_step([
-                            "/opt/kb-studio-playwright/node_modules/.bin/playwright", "test",
-                            "--config=/opt/kb-studio-playwright/playwright.config.mjs",
+                            STUDIO_PLAYWRIGHT, "test",
+                            f"--config={STUDIO_PLAYWRIGHT_CONFIG}",
                             "--grep", grep,
                         ], phase_env, service_report, mode, studio_shell_passed,
                             cases=cases, timeout=240, step_name=f"Studio {phase} browser phase")
@@ -3026,8 +3415,8 @@ def _main(*, update_variant_runner=None):
                     if state_error := studio_fixture_state_error():
                         return f"BLOCKED: {state_error}"
                     passed, message = run_studio_phase(
-                        "empty-plugin-attachments", r"@S-046\.(1|2|3)",
-                        ["S-046.1", "S-046.2", "S-046.3"])
+                        "empty-plugin-attachments", r"@S-046\.(1|2|3)|@S-196\.5",
+                        ["S-046.1", "S-046.2", "S-046.3", "S-196.5"])
                     return None if passed else record_studio_browser_outcome(False, message)
 
                 def run_empty_project_b_history_phase() -> str | None:
@@ -3057,7 +3446,7 @@ def _main(*, update_variant_runner=None):
                     attachment_phase = CASE_JOURNEY.step(
                         "Studio project attachment isolation with empty Project A",
                         "studio", run_empty_plugin_attachment_phase,
-                        cases=["S-046.1", "S-046.2", "S-046.3"],
+                        cases=["S-046.1", "S-046.2", "S-046.3", "S-196.5"],
                         requires=("state:host-running", "state:project-registered"),
                         selection_requires=("step:Studio shell", "step:install plugin cron fixture"),
                         runners=("service-local:explore", "service-secured:explore"),
@@ -3216,8 +3605,22 @@ def _main(*, update_variant_runner=None):
                     studio_env["KB_STUDIO_PROJECT_B_CRON_ID"] = "studio-b"
                     studio_env.pop("KB_STUDIO_EMPTY_PROJECT_PHASE", None)
                     studio_env.pop("KB_STUDIO_EMPTY_PROJECT_B_PHASE", None)
-                def run_studio_browser_group(studio_cases: tuple[str, ...]) -> str | None:
-                    browser_claims = ([*studio_cases] if mode == "secured" else []) + ["S-122.1"]
+                def run_studio_browser_group(_studio_cases: tuple[str, ...]) -> str | None:
+                    owner_candidates = studio_browser_owner_cases(mode)
+                    owner_claims = selected_studio_claims(
+                        outer_graph.journey, owner_candidates,
+                        selection_active=outer_graph.selection_active)
+                    analytics_candidates = ["S-347.1", "S-347.2"] if mode == "local" else []
+                    analytics_claims = selected_studio_claims(
+                        outer_graph.journey, analytics_candidates,
+                        selection_active=outer_graph.selection_active)
+                    workflow_list_claims = selected_studio_claims(
+                        outer_graph.journey, ["S-122.1"],
+                        selection_active=outer_graph.selection_active)
+                    browser_claims = list(dict.fromkeys(
+                        [*owner_claims, *analytics_claims, *workflow_list_claims]))
+                    if not browser_claims:
+                        return None
                     studio_claims = ",".join([*browser_claims, *oauth_claims])
                     with tempfile.TemporaryDirectory(prefix=f"kb-studio-browser-{mode}-", dir="/tmp") as private_dir:
                         suite_json = Path(private_dir) / "playwright.json"
@@ -3230,9 +3633,10 @@ def _main(*, update_variant_runner=None):
                             studio_passed, studio_elapsed, studio_message = run_studio_browser_step([
                                 "/opt/kb-studio-playwright/node_modules/.bin/playwright", "test",
                                 "--config=/opt/kb-studio-playwright/playwright.config.mjs",
-                                "--grep-invert", r"@S-120\.1|@S-021\.5|@S-046\.(1|2|3)",
+                                "--grep", studio_browser_grep([*browser_claims, *oauth_claims]),
+                                "--grep-invert", r"@S-120\.1|@S-021\.5|@S-046\.(1|2|3)|@S-196\.5",
                             ], browser_env, service_report, mode, studio_shell_passed,
-                                cases=browser_claims, timeout=660)
+                            cases=browser_claims, project_claims_to_report=False, timeout=660)
                         TIMES["Studio browser journey"] = studio_elapsed
                         browser_case_results = {
                             case_id: playwright_case_passed(suite_json, case_id)
@@ -3245,6 +3649,8 @@ def _main(*, update_variant_runner=None):
                             studio_message = (
                                 "Studio Playwright exited successfully without PASS for every selected "
                                 "case and the installed Project B analytics scope case")
+                    for case_id in [*owner_claims, *workflow_list_claims]:
+                        record_studio_browser_case_claim(CASE_JOURNEY, case_id, studio_browser_verdict)
                     outcome = record_studio_browser_outcome(studio_passed, studio_message)
                     studio_browser_verdict["message"] = outcome
                     return outcome
@@ -3262,10 +3668,7 @@ def _main(*, update_variant_runner=None):
         if studio_late_browser_required:
             outer_graph.flow(
                 "Studio browser journey", "studio", "studio", None,
-                cases=[
-                    "S-106.1", "S-106.2", "S-106.3", "S-106.4", "S-106.5", "S-106.6",
-                    "S-107.1", "S-107.2", "S-107.3",
-                ], runners=("service-secured:explore",),
+                cases=[], record_empty_success=False,
                 selection_requires=(
                     "step:Studio shell", "step:install plugin cron fixture",
                     "step:inspect failed step and error",
@@ -3298,13 +3701,11 @@ def _main(*, update_variant_runner=None):
         )
         capture_case_failure()
 
-        CASE_JOURNEY.step(
-            "Studio workflow run list shows project scope and completion time",
-            "studio", lambda: studio_browser_case_outcome(studio_browser_verdict, "S-122.1"),
-            cases=["S-122.1"],
-            selection_requires=("step:Studio late browser verdict",),
-            runners=("service-local:explore", "service-secured:explore"),
-        )
+        analytics_claims = selected_studio_claims(
+            CASE_JOURNEY, ["S-347.1", "S-347.2"],
+            selection_active=outer_graph.selection_active)
+        for case_id in analytics_claims:
+            record_studio_analytics_case_claim(CASE_JOURNEY, case_id, studio_browser_verdict)
         capture_case_failure()
     update_variants_selected = outer_graph.group_selected("update-variants")
     variant_gate = "SKIPPED"
@@ -3418,11 +3819,21 @@ def main(*, update_variant_runner=None):
 
 
 def cleanup() -> None:
+    native_root_value = BASE_ENV.get("KB_JOURNEY_NATIVE_ROOT")
+    cleanup_failure = None
+    if native_root_value:
+        failures = stop_all_owned_platforms(Path(native_root_value))
+        cleanup_failure = "; ".join(failures) if failures else None
     graph = ACTIVE_OUTER_GRAPH
     for process in graph.resources if graph is not None else ():
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=10)
+    if cleanup_failure:
+        register_preserved_fixture_root(HOME)
+        print(f"Native Journey will preserve its temporary HOME because host teardown failed: {cleanup_failure}",
+              file=sys.stderr, flush=True)
+        raise RuntimeError(cleanup_failure)
     preserved = preserved_fixture_roots()
     if preserved:
         remove_tree_preserving(HOME, preserved)

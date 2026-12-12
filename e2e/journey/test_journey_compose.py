@@ -18,6 +18,43 @@ RUNNER = ROOT / "e2e" / "journey" / "run.sh"
 class JourneyNativeLaneTests(unittest.TestCase):
     """The native lane declares no container runtime; the registry owner runs Verdaccio natively."""
 
+    def test_release_matrix_preserves_artifact_scopes_when_collecting_reports(self):
+        workflow = (ROOT / ".github/workflows/reusable-installer-journey.yml").read_text()
+        for mode in ("local", "secured"):
+            restore = workflow.split(f"- name: Restore {mode} journey results", 1)[1].split("- name:", 1)[0]
+            self.assertIn(f"pattern: service-journey-results-{mode}-*", restore)
+            self.assertIn(f"path: .journey/reports/{mode}", restore)
+        self.assertNotIn("merge-multiple: true", workflow)
+        self.assertIn("--reports .journey/reports/local", workflow)
+
+    def test_compose_hydrates_full_candidate_identity_into_linux_runner(self):
+        compose_command = require_compose_command(self)
+        identity = {
+            "KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED": "true",
+            "KB_JOURNEY_EXPECTED_SOURCE_COMMIT": "b" * 40,
+            "KB_JOURNEY_EXPECTED_SOURCE_TREE": "c" * 40,
+            "KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256": "d" * 64,
+            "KB_JOURNEY_EXPECTED_RELEASE_DIGEST": "e" * 64,
+            "KB_JOURNEY_EXPECTED_INVENTORY_SHA256": "f" * 64,
+            "KB_JOURNEY_GIT_REVISION": "b" * 40,
+        }
+        env = os.environ.copy()
+        env.update({**identity, "KB_JOURNEY_NODE_BASE_IMAGE": "node:24-alpine",
+                    "KB_JOURNEY_WORKSPACE_SOURCE": str(ROOT),
+                    "KB_JOURNEY_RUNNER_UID": str(os.getuid()),
+                    "KB_JOURNEY_RUNNER_GID": str(os.getgid())})
+        result = subprocess.run(
+            [*compose_command, "-f", "e2e/docker-compose.yml", "-f", "e2e/journey/docker-compose.yml",
+             "config", "--format", "json"],
+            cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = json.loads(result.stdout)
+        runner_environment = rendered["services"]["runner"]["environment"]
+        for key, expected in identity.items():
+            with self.subTest(key=key):
+                self.assertEqual(runner_environment[key], expected)
+
     def test_native_smoke_declares_the_lane_instead_of_requiring_compose(self):
         with tempfile.TemporaryDirectory(prefix="journey-native-lane-") as temp:
             bin_dir = Path(temp) / "bin"
@@ -39,7 +76,7 @@ http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
             args_out = Path(temp) / "npx-args.txt"
             env = isolated_environment(
                 Path(temp) / "home", bin_dir,
-                required_tools=("bash", "python3", "curl", "sed", "mktemp", "mkdir", "rm", "dirname", "kill", "sleep", "env"),
+                required_tools=("bash", "python3", "curl", "sed", "mktemp", "mkdir", "rm", "dirname", "kill", "sleep", "env", "ps", "lsof"),
                 overrides={"NPX_ARGS_OUT": str(args_out), "RUNNER_TEMP": temp})
             script = (
                 'set -e\n'
@@ -173,6 +210,12 @@ printf '%s\\n' "$@" > "$COMPOSE_ARGS_OUT"
                                                        tuple(compose_command)),
                                        overrides={
                                            "KB_JOURNEY_GIT_REVISION": "test-revision",
+                                           "KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED": "true",
+                                           "KB_JOURNEY_EXPECTED_SOURCE_COMMIT": "b" * 40,
+                                           "KB_JOURNEY_EXPECTED_SOURCE_TREE": "c" * 40,
+                                           "KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256": "d" * 64,
+                                           "KB_JOURNEY_EXPECTED_RELEASE_DIGEST": "e" * 64,
+                                           "KB_JOURNEY_EXPECTED_INVENTORY_SHA256": "f" * 64,
                                            "KB_JOURNEY_RUNNER_UID": str(os.getuid()),
                                            "KB_JOURNEY_RUNNER_GID": str(os.getgid()),
                                        })
@@ -395,6 +438,13 @@ if (!configResult.ok) {
                              "services/state/daemon/Dockerfile")
             self.assertEqual(rendered["services"]["marketplace-tamper"]["profiles"], ["marketplace-registry"])
             runner_environment = rendered["services"]["runner"]["environment"]
+            self.assertEqual(runner_environment["KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED"], "true")
+            self.assertEqual(runner_environment["KB_JOURNEY_EXPECTED_SOURCE_COMMIT"], "b" * 40)
+            self.assertEqual(runner_environment["KB_JOURNEY_EXPECTED_SOURCE_TREE"], "c" * 40)
+            self.assertEqual(runner_environment["KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256"], "d" * 64)
+            self.assertEqual(runner_environment["KB_JOURNEY_EXPECTED_RELEASE_DIGEST"], "e" * 64)
+            self.assertEqual(runner_environment["KB_JOURNEY_EXPECTED_INVENTORY_SHA256"], "f" * 64)
+            self.assertEqual(runner_environment["KB_JOURNEY_GIT_REVISION"], "test-revision")
             self.assertEqual(runner_environment["KB_JOURNEY_MARKETPLACE_PUBLISH_URL"],
                              "http://marketplace-registry:5071/api/v1")
             self.assertEqual(runner_environment["KB_JOURNEY_MARKETPLACE_AUTHOR_HANDLE"], "journey")

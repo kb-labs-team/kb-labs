@@ -38,15 +38,6 @@ def _find_plan(value: object) -> dict | None:
         plan = value.get("plan")
         if isinstance(plan, dict):
             return plan
-        for nested in value.values():
-            found = _find_plan(nested)
-            if found is not None:
-                return found
-    elif isinstance(value, list):
-        for nested in value:
-            found = _find_plan(nested)
-            if found is not None:
-                return found
     return None
 
 

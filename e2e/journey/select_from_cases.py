@@ -184,42 +184,63 @@ def fixture_group_declarations(groups, selector: str, root: Path) -> dict[str, d
         except ValueError as error:
             raise ValueError(f"fixture group {group.__name__!r} is outside the journey source tree") from error
         tree = _source_tree(source, root)
-        owner = next((node for node in ast.walk(tree)
+        owner = next((node for node in tree.body
                       if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                       and node.name == group.__name__), None)
         if owner is None:
             raise ValueError(f"fixture group {group.__name__!r} has no registered source function")
+        # A fixture group may delegate real journey steps to helper functions in
+        # the same module. Include declarations from those helpers only when the
+        # group actually calls them, so selection follows the executable path.
+        functions = {node.name: node for node in tree.body
+                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        reachable = {owner.name: owner}
+        pending = [owner]
+        while pending:
+            function_node = pending.pop()
+            for call in (node for node in ast.walk(function_node) if isinstance(node, ast.Call)):
+                if not isinstance(call.func, ast.Name):
+                    continue
+                called_name = call.func.id
+                target = functions.get(called_name)
+                if target is not None and called_name not in reachable:
+                    reachable[called_name] = target
+                    pending.append(target)
+        reachable_ranges = [(node.lineno, node.end_lineno) for node in reachable.values()]
+
+        def declaration_is_reachable(line: int) -> bool:
+            return any(start <= line <= end for start, end in reachable_ranges)
+
         source_registry = _source_step_declarations({source}, root)
         steps = set()
         for declaration in source_registry.values():
+            if declaration.get("name") is None:
+                continue
             runners = declaration_runners(declaration, source)
             if (selector and selector not in runners):
                 continue
-            if any(registered_source == source and owner.lineno <= line <= owner.end_lineno
+            if any(registered_source == source and declaration_is_reachable(line)
                    for registered_source, line, _ in declaration.get("locations", ())):
                 steps.add(declaration["name"])
         claims = set()
         for line, declaration in _case_declarations(source, root).items():
             runners = declaration_runners(declaration, source)
-            if owner.lineno <= line <= owner.end_lineno and (not selector or selector in runners):
+            if declaration_is_reachable(line) and (not selector or selector in runners):
                 claims.update(declaration.get("cases") or ())
-        for node in ast.walk(owner):
-            if not isinstance(node, ast.Call):
-                continue
-            function = node.func
-            call = function.id if isinstance(function, ast.Name) else (
-                function.attr if isinstance(function, ast.Attribute) else "")
-            if call != "run_fixture_group":
-                continue
-            cases_node = next((keyword.value for keyword in node.keywords if keyword.arg == "cases"), None)
-            if cases_node is None:
-                continue
-            if not isinstance(cases_node, (ast.Tuple, ast.List)) or any(
-                    not isinstance(item, ast.Constant) or not isinstance(item.value, str)
-                    for item in cases_node.elts):
-                raise ValueError(
-                    f"{source}:{node.lineno}: fixture claim declaration is not statically resolvable")
-            claims.update(item.value for item in cases_node.elts)
+        for function_node in reachable.values():
+            for node in ast.walk(function_node):
+                if (not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name)
+                        or node.func.id != "run_fixture_group"):
+                    continue
+                cases_node = next((keyword.value for keyword in node.keywords if keyword.arg == "cases"), None)
+                if cases_node is None:
+                    continue
+                if not isinstance(cases_node, (ast.Tuple, ast.List)) or any(
+                        not isinstance(item, ast.Constant) or not isinstance(item.value, str)
+                        for item in cases_node.elts):
+                    raise ValueError(
+                        f"{source}:{node.lineno}: fixture claim declaration is not statically resolvable")
+                claims.update(item.value for item in cases_node.elts)
         declarations_by_group[group.__name__] = {"cases": claims, "steps": steps}
 
     result = {}
@@ -1021,13 +1042,14 @@ def read_coverage_result(result: CompletedProcess[str]) -> dict:
 
 
 def selectors_from_coverage(results: list[dict]) -> list[str]:
+    """Select entry points for active release cases and planned release evidence runs."""
     selected: set[str] = set()
     for coverage in results:
         mode = coverage.get("mode")
         if mode not in {"local", "secured"}:
             raise ValueError(f"unsupported QA coverage mode: {mode!r}")
         for case in coverage.get("cases", []):
-            if case.get("status") != "active" or case.get("release") is not True:
+            if case.get("status") not in {"active", "planned"} or case.get("release") is not True:
                 continue
             for step in case.get("steps", []):
                 for claim in step.get("claims", []):
@@ -1035,6 +1057,11 @@ def selectors_from_coverage(results: list[dict]) -> list[str]:
                         continue
                     selected.update(runners_for_source(str(claim.get("source", "")), mode))
     return sorted(selected)
+
+
+def installer_matrix_cases(results: list[dict]) -> list[dict[str, str]]:
+    return [{"selector": selector, "mode": RUNNERS[selector].mode}
+            for selector in selectors_from_coverage(results)]
 
 
 def _area_step_groups(results: list[dict], area: str, mode: str | None = None) -> tuple[list[str], list[str]]:
@@ -1109,7 +1136,8 @@ def selection_from_coverage(results: list[dict], requested: str, *, mode: str | 
     root = resource_root()
     for coverage in results:
         for case in coverage.get("cases", []):
-            if case.get("status") != "active":
+            if (case.get("status") != "active"
+                    and not (case.get("status") == "planned" and case.get("release") is True)):
                 continue
             case_id = case.get("id")
             if not isinstance(case_id, str):
@@ -1225,6 +1253,9 @@ def runners_for_case_selection(results: list[dict], requested: str, mode: str) -
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--installer-matrix"]:
+        print_report_text(json.dumps(installer_matrix_cases(coverage_results())), flush=True)
+        return 0
     if sys.argv[1:] == ["--write-plan-baseline"]:
         root = resource_root()
         print_report_text(str(write_full_runner_plan_baseline(root)), flush=True)

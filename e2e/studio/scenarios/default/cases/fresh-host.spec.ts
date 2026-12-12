@@ -154,6 +154,64 @@ test('Studio navigation opens first-tier pages @S-020.6 @S-125.2', async ({ page
   }
 })
 
+test('Studio filters the installed plugin failure record @S-270.4', async ({ page }) => {
+  test.skip(!enabled, 'Enabled by the fresh-host journey hook')
+  const pluginId = process.env.KB_STUDIO_LOG_PLUGIN_ID
+  const executionId = process.env.KB_STUDIO_LOG_EXECUTION_ID
+  const correlationId = process.env.KB_STUDIO_LOG_CORRELATION_ID
+  const runId = process.env.KB_STUDIO_LOG_RUN_ID
+  const message = process.env.KB_STUDIO_LOG_MESSAGE
+  expect(pluginId, 'The installed Journey must pass the real plugin ID').toBeTruthy()
+  expect(executionId, 'The installed Journey must pass the real execution ID').toBeTruthy()
+  expect(correlationId, 'The installed Journey must pass the real correlation ID').toBeTruthy()
+  expect(message, 'The installed Journey must pass the real log message').toBeTruthy()
+  expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
+  await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId)
+  await openAdminStudio(page)
+
+  const projectLogsPath = projectServicePath(projectId!, 'rest', 'logs')
+  const query = new URLSearchParams({
+    mode: 'history',
+    projectId: projectId!,
+    executionId: executionId!,
+    ...(runId ? { runId } : {}),
+  })
+  const initialQuery = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname === projectLogsPath
+      && url.searchParams.get('executionId') === executionId
+      && url.searchParams.get('runId') === (runId || null)
+  })
+  await page.goto(`${GATEWAY}/observability/logs?${query}`)
+  await initialQuery
+  await expect(page.getByRole('heading', { name: 'Logs', exact: true })).toBeVisible()
+
+  const filteredQuery = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname === projectLogsPath
+      && url.searchParams.get('plugin') === pluginId
+      && url.searchParams.get('executionId') === executionId
+      && url.searchParams.get('runId') === (runId || null)
+      && url.searchParams.get('level') === 'error'
+  })
+  await page.getByText('All levels', { exact: true }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('Error', { exact: true }).click()
+  await page.getByText('All plugins', { exact: true }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText(pluginId!, { exact: true }).click()
+
+  const response = await filteredQuery
+  expect(response.ok()).toBe(true)
+  await expect(page.getByText('Historical Logs', { exact: true })).toBeVisible()
+  const matchingRow = page.getByRole('button').filter({ hasText: message! }).first()
+  await expect(matchingRow).toBeVisible()
+  await matchingRow.click()
+  await expect(page.getByText(correlationId!, { exact: false }).last()).toBeVisible()
+  await expect(page.getByText(executionId!, { exact: false }).last()).toBeVisible()
+  if (runId) {
+    await expect(page.getByText(runId, { exact: false }).last()).toBeVisible()
+  }
+})
+
 test('fresh-host analytics uses durable default history @S-121.6', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
@@ -236,6 +294,27 @@ test('local selected project keeps dashboard platform scoped @S-120.2', async ({
   await assertSelectedProjectDashboard(page)
 })
 
+test('Studio-only profile selects a registered project from the dashboard @S-348.4', async ({ page }) => {
+  test.skip(process.env.KB_STUDIO_COMPONENT_SELECTION_PROFILE !== 'studio-only',
+    'Enabled for the installed Studio-only component profile')
+  const projectId = process.env.KB_STUDIO_PROJECT_ID
+  const projectName = process.env.KB_STUDIO_PROJECT_NAME
+  const otherProjectId = process.env.KB_STUDIO_OTHER_PROJECT_ID
+  expect(projectId, 'the installed project ID must be provided').toBeTruthy()
+  expect(projectName, 'the installed project name must be provided').toBeTruthy()
+  expect(otherProjectId, 'a second registered project must make project selection observable').toBeTruthy()
+  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), otherProjectId!)
+  await page.goto(`${GATEWAY}/`)
+  const selector = page.getByRole('combobox', { name: 'Active project' })
+  await expect(selector).toBeVisible()
+  await selector.click()
+  await page.getByRole('option', { name: projectName!, exact: true }).click()
+  await expect(selector).toContainText(projectName!)
+  await expect(page.getByRole('heading', { name: 'Intelligence Dashboard', exact: true })).toBeVisible()
+  await expect(page.getByText('Gateway health', { exact: true })).toBeVisible()
+  await expect(page.getByText('Healthy', { exact: true })).toBeVisible()
+})
+
 test('secured selected project keeps dashboard platform scoped @S-120.4', async ({ page }) => {
   test.skip(!enabled || mode !== 'secured', 'Enabled in the secured fresh-host journey')
   await assertSelectedProjectDashboard(page)
@@ -313,7 +392,7 @@ test('notifications show empty and error log states @S-120.6', async ({ page }) 
   await expect(page).toHaveURL(/\/observability\/logs\/fixture-log-1206$/)
 })
 
-test('project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3', async ({ page }) => {
+test('project selector scopes data and restores the active project @S-046.1 @S-046.2 @S-046.3 @S-196.5', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project A').toBeTruthy()
   const projectBId = process.env.KB_STUDIO_PROJECT_B_ID
@@ -322,6 +401,11 @@ test('project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3', as
   expect(projectBId, 'KB_STUDIO_PROJECT_B_ID must identify the registered project B').toBeTruthy()
   expect(projectAName, 'KB_STUDIO_PROJECT_A_NAME must come from real fixture setup').toBeTruthy()
   expect(projectBName, 'KB_STUDIO_PROJECT_B_NAME must come from real fixture setup').toBeTruthy()
+  const registryRequests: string[] = []
+  page.on('request', request => {
+    const { pathname } = new URL(request.url())
+    if (request.method() === 'GET' && pathname.endsWith('/rest/studio/registry')) registryRequests.push(pathname)
+  })
   await openAdminStudio(page)
   const activeProject = page.getByRole('combobox', { name: 'Active project' })
   await activeProject.press('ArrowDown')
@@ -344,6 +428,25 @@ test('project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3', as
   await expect(page.getByText(projectBName!, { exact: true }).first()).toBeVisible()
   await expect(page.getByRole('row')).toHaveCount(3)
   await expect(page.getByText(/adapter settings/i)).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe(projectBId)
+
+  const projectBRegistry = page.waitForResponse(response => new URL(response.url()).pathname ===
+    projectServicePath(projectBId!, 'rest', 'studio/registry'))
+  await page.reload()
+  await projectBRegistry
+  await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectBName! }).first()).toHaveText(projectBName!)
+  await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
+  expect(registryRequests).toContain(projectServicePath(projectBId!, 'rest', 'studio/registry'))
+
+  await page.evaluate(() => localStorage.setItem('kb-studio-active-project', 'stale-project-id'))
+  const projectARegistry = page.waitForResponse(response => new URL(response.url()).pathname ===
+    projectServicePath(projectId!, 'rest', 'studio/registry'))
+  await page.reload()
+  await projectARegistry
+  await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectAName! }).first()).toHaveText(projectAName!)
+  await expect(page.getByText('@kb-labs/commit', { exact: true })).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe(projectId)
+  expect(registryRequests).toContain(projectServicePath(projectId!, 'rest', 'studio/registry'))
 })
 
 test('Agents WebSocket follows the selected project @S-337.1 @S-337.2 @S-337.3', async ({ page }) => {

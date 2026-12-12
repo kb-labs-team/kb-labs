@@ -38,6 +38,7 @@ from invocations import (
     decode_ux_error_result,
     decode_ux_success_result,
     export_project_identity_to_child_environment,
+    invocation_context,
     open_http,
     print_report_text,
     read_ux_cli_result,
@@ -56,7 +57,8 @@ from marketplace_steps import _registry_version, _output
 from dispatch_registry import MARKETPLACE_REGISTRY_LANE, lane_for_runner
 from adapter_defaults_steps import _config_difference_keys, run_adapter_default_steps
 from analytics_steps import run_analytics_steps
-from gateway_steps import run_adapter_catalog_step, run_gateway_steps
+from gateway_steps import (run_adapter_catalog_step, run_gateway_steps, run_llm_provider_steps,
+                           run_vibeproxy_install_step)
 from installed_cli_contract_steps import run_installed_cli_contract_steps
 from worktree_steps import run_worktree_steps
 from project_identity_steps import (run_project_identity_steps, run_project_registration_case_steps,
@@ -546,6 +548,57 @@ def request_mcp(path: str, *, step: str, method="POST", payload=None, token="",
 def request_raw(path: str, *, accept="application/json") -> tuple[int, bytes, dict[str, str]]:
     status, body, headers = request(path, accept=accept, response_kind="raw")
     return status, body, headers
+
+
+S0225_PRIVATE_UPSTREAM_MARKER = "s022-upstream-marker.invalid"
+S0225_UNTRUSTED_ORIGIN = f"https://{S0225_PRIVATE_UPSTREAM_MARKER}"
+S0225_PRIVATE_QUERY_MARKER = "S0225_PRIVATE_QUERY_MARKER"
+
+
+def _s0225_gateway_error_problem(status: int, raw: bytes) -> str | None:
+    if status != 500:
+        return f"Gateway returned HTTP {status}, expected upstream HTTP 500"
+    try:
+        envelope = read_ux_http_result(raw, status)
+        error = decode_ux_error_result(envelope)
+    except ValueError as failure:
+        return f"Gateway HTTP 500 response was not a catalogued UX error: {failure}"
+    details = error.get("details") if isinstance(error, dict) else None
+    if not isinstance(error, dict) or error.get("code") != "KB_RUNTIME_COMMAND_FAILED":
+        return "Gateway did not return KB_RUNTIME_COMMAND_FAILED for the workflow upstream failure"
+    if not isinstance(details, dict):
+        return "Gateway error omitted its details object"
+    if details.get("route") != "POST /workflow/api/v1/workflows/greet/runs":
+        return "Gateway error did not identify POST /workflow/api/v1/workflows/greet/runs"
+    if details.get("upstreamStatus") != "500":
+        return "Gateway error did not include upstream status 500"
+    if not isinstance(error.get("message"), str) or not error["message"].strip():
+        return "Gateway catalog error omitted its message"
+    if not isinstance(error.get("hint"), str) or not error["hint"].strip():
+        return "Gateway catalog error omitted its recovery hint"
+    serialized = raw.decode("utf-8", errors="replace")
+    if S0225_PRIVATE_QUERY_MARKER in serialized:
+        return "Gateway error exposed the request query value"
+    if S0225_PRIVATE_UPSTREAM_MARKER in serialized:
+        return "Gateway error exposed the upstream response body"
+    return None
+
+
+def verify_s0225_gateway_error(project_id: str, token: str | None, *, opener=HTTP.open) -> str | None:
+    """POST through the active installed Gateway and require its sanitized workflow 500."""
+    route = project_service_path(project_id, "workflow", "workflows/greet/runs")
+    url = f"{BASE_URL}{route}?journeyMarker={S0225_PRIVATE_QUERY_MARKER}"
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Origin": S0225_UNTRUSTED_ORIGIN,
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, data=b"{}", headers=headers, method="POST")
+    with invocation_context(step_id="S-022.5"):
+        status, raw, _ = open_http(opener, request, timeout=15, env=os.environ)
+    return _s0225_gateway_error_problem(status, raw)
 
 
 def expect_html(path: str, capability: str) -> str | None:
@@ -1339,6 +1392,18 @@ SERVICE_GROUPS = {
                               "depends_on": ("host-running", "project-registered", "marketplace-available", "service-api-session")},
     "commit-first-use": {"capabilities": {"commit-plugin"},
                          "depends_on": ("host-running", "project-registered", "marketplace-available", "fixtures-installed", "service-api-session")},
+    "adapter-author": {"capabilities": {"adapter-author"},
+                       "depends_on": ("host-running", "project-registered", "marketplace-available"),
+                       "cases": tuple(f"S-346.{step}" for step in range(1, 7)),
+                       "steps": (
+                           "scaffold standalone local adapter",
+                           "install dependencies and build generated adapter",
+                           "implement deterministic Commit plan in ILLM adapter",
+                           "build link bind and restart local adapter",
+                           "prepare isolated project with S-350 Commit fixture",
+                           "run Commit dry-run through the generated platform adapter",
+                           "verify resolved adapter and remaining slots",
+                       )},
     "marketplace-registry": {"capabilities": {"marketplace-registry"},
                              "depends_on": ("host-running", "project-registered", "service-api-session")},
     "marketplace-fixtures": {"capabilities": set(),
@@ -1346,12 +1411,27 @@ SERVICE_GROUPS = {
                              "produces": ("fixtures-installed",)},
     "mcp": {"capabilities": {"mcp"}, "depends_on": ("host-running", "project-registered", "fixtures-installed", "service-api-session")},
     "studio": {"capabilities": {"studio"}, "depends_on": ("host-running", "project-registered", "service-api-session")},
-    "analytics": {"capabilities": {"analytics"}, "depends_on": ("host-running", "project-registered", "fixtures-installed", "service-api-session")},
+    "analytics": {"capabilities": {"analytics"}, "cases": ("S-347.1", "S-347.2"),
+                  "depends_on": ("host-running", "project-registered", "fixtures-installed", "service-api-session")},
     "gateway-extra": {"capabilities": {"gateway-extra"}, "depends_on": ("host-running", "session", "service-api-session")},
+    "gateway-origin-contract": {"capabilities": {"gateway-origin-contract"},
+                                "cases": ("S-022.5",),
+                                "depends_on": ("host-running", "project-registered", "service-api-session")},
+    "vibeproxy-install": {"capabilities": set(), "depends_on": ("host-running",)},
     "agent-session": {"capabilities": {"agent-session"},
                        "depends_on": ("host-running", "project-registered", "agent-plugin-installed", "service-api-session"),
                        "produces": ("agent-plugin-installed",)},
-    "project-registry": {"capabilities": {"project-registry"}, "depends_on": ("host-running", "project-registered")},
+    "project-registry": {
+        "capabilities": {"project-registry"},
+        "cases": ("S-196.1", "S-196.2", "S-196.3", "S-196.4"),
+        "steps": (
+            "register isolated project A and B",
+            "list and select each current project",
+            "resolve effective config from each project subdirectory",
+            "reject unknown project context and keep local CLI commands available",
+        ),
+        "depends_on": ("host-running", "project-registered"),
+    },
     "project-identity": {"capabilities": {"project-identity"}, "depends_on": ("host-running", "project-registered")},
     "workspace": {"capabilities": {"workspace"}, "depends_on": ("host-running",),
                    "produces": ("workspace-checkout",)},
@@ -1494,7 +1574,7 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
         "unexpected-error-trail",
         "cli",
         lambda: run_unexpected_error_steps(journey, mode=journey.mode, env=env),
-        cases=["S-203.26"],
+        cases=["S-203.26", "S-270.1", "S-270.2", "S-270.3", "S-270.5"],
         record_empty_success=False,
     )
     project_id = service_project(graph)["id"]
@@ -1508,7 +1588,8 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
                             project_id,
                             service_api_token(graph) or "",
                             lambda path, token: request(path, token=token))),
-               cases=["S-043.1", "S-196.1", "S-124.1", "S-124.2", "S-124.3", "S-124.4",
+               cases=["S-043.1", "S-196.1", "S-196.2", "S-196.3", "S-196.4",
+                      "S-124.1", "S-124.2", "S-124.3", "S-124.4",
                       "S-124.5", "S-124.6", "S-124.8", "S-124.9", "S-124.12", "S-051.1",
                       "S-320.1", "S-320.2"],
                record_empty_success=False)
@@ -1946,6 +2027,22 @@ def main() -> int:
         graph.flow("Commit plugin first use", "commit-first-use", "commit-plugin",
                    commit_first_use, record_empty_success=False)
 
+        def adapter_author() -> None:
+            if not project_root:
+                raise RuntimeError("project-registered state did not provide a root for the adapter author loop")
+            if not isinstance(fixture_entry, dict):
+                raise RuntimeError("S-350 Commit fixture was not prepared before the adapter author loop")
+            from adapter_author_steps import run_adapter_author_steps
+            adapter_env = env.copy()
+            adapter_env["KB_JOURNEY_PLATFORM_ROOT"] = journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)
+            adapter_env["KB_JOURNEY_REGISTRY"] = registry
+            run_adapter_author_steps(journey, adapter_env["KB_JOURNEY_PLATFORM_ROOT"],
+                                     Path.home() / ".local/bin/kb", registry,
+                                     run_command, adapter_env, fixture_entry)
+
+        graph.flow("Local adapter author loop", "adapter-author", "adapter-author",
+                   adapter_author, record_empty_success=False)
+
         def registry_marketplace_lane() -> str | None:
             if not project_root:
                 return "project-registered state did not provide the Registry lane project root"
@@ -1992,6 +2089,17 @@ def main() -> int:
         export_project_state_to_child_environment(graph)
         declared_steps = list(checks(args.mode, graph))
         run_service_steps(journey, declared_steps, args.mode, graph=graph)
+
+        def verify_gateway_workflow_error_case() -> str | None:
+            if not project_id:
+                return "project-registered state did not provide a project ID"
+            return verify_s0225_gateway_error(project_id, service_api_token(graph))
+
+        graph.flow("Gateway sanitizes unstructured project workflow failure",
+                   "gateway-origin-contract", "gateway-origin-contract",
+                   verify_gateway_workflow_error_case, cases=["S-022.5"],
+                   runners=("service-local:explore", "service-secured:explore"))
+
         def install_project_agent_plugin() -> str | None:
             if not project_root:
                 return "project-registered state did not provide a project root"
@@ -2021,7 +2129,22 @@ def main() -> int:
                                      if graph.states.get("fixtures-installed", {}).get("passed") is True else ""),
                        project_b_root=(service_project_b(graph).get("projectBRoot", "")
                                        if graph.states.get("fixtures-installed", {}).get("passed") is True else "")),
-                   cases=["S-191.1", "S-201.3"], record_empty_success=False)
+                   cases=["S-191.1", "S-201.3", "S-347.1", "S-347.2"], record_empty_success=False)
+        graph.flow("install VibeProxy adapter prerequisite", "vibeproxy-install", "gateway",
+                   lambda: run_vibeproxy_install_step(
+                       journey, project_root=project_root or str(Path.cwd())),
+                   cases=["S-292.1"], runners=("service-local:explore",),
+                   record_empty_success=False)
+        graph.flow("gateway provider extras", "gateway-extra", "gateway-extra",
+                   lambda: run_llm_provider_steps(
+                       journey, project_id=project_id, project_root=project_root,
+                       project_b_id=(service_project_b(graph).get("projectBId", "")
+                                     if graph.states.get("fixtures-installed", {}).get("passed") is True else ""),
+                       project_b_root=(service_project_b(graph).get("projectBRoot", "")
+                                       if graph.states.get("fixtures-installed", {}).get("passed") is True else "")),
+                   cases=["S-017.1", "S-017.2", "S-017.3", "S-017.4", "S-017.5",
+                          "S-018.1", "S-018.2", "S-018.3"],
+                   record_empty_success=False)
         graph.flow("gateway extras", "gateway-extra", "gateway-extra",
                    lambda: run_gateway_steps(
                        journey, token=service_api_token(graph), project_id=project_id,
@@ -2029,9 +2152,9 @@ def main() -> int:
                        project_b_id=(service_project_b(graph).get("projectBId", "")
                                      if graph.states.get("fixtures-installed", {}).get("passed") is True else ""),
                        project_b_root=(service_project_b(graph).get("projectBRoot", "")
-                                       if graph.states.get("fixtures-installed", {}).get("passed") is True else "")),
-                   cases=["S-017.1", "S-017.2", "S-017.3", "S-017.4", "S-017.5",
-                          "S-018.1", "S-018.2", "S-018.3", "S-189.2",
+                                       if graph.states.get("fixtures-installed", {}).get("passed") is True else ""),
+                       include_provider_steps=False),
+                   cases=["S-189.2",
                           "S-189.3", "S-189.4", "S-189.5", "S-189.6", "S-189.7", "S-190.1", "S-190.2"],
                    record_empty_success=False)
         graph.dispatch_step("discover platform adapter method catalog", "gateway-extra", "gateway-extra",

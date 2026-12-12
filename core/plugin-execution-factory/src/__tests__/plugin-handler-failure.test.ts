@@ -33,6 +33,31 @@ const logContext = {
 };
 
 describe('normalizePluginHandlerFailure', () => {
+  it('keeps the plugin execution ID on its correlated failure log', () => {
+    const records: Array<Record<string, unknown>> = [];
+
+    normalizePluginHandlerFailure(new Error('fixture failure'), {
+      pluginId: '@kb-labs/test-plugin',
+      pluginVersion: '1.0.0',
+      command: 'test run',
+      correlationId: 'failure-correlation',
+      executionId: 'execution-270',
+      runId: 'workflow-run-270',
+      logger: loggerFor(records),
+      logContext,
+    });
+
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      event: 'plugin.handler.failed',
+      correlationId: 'failure-correlation',
+      executionId: 'execution-270',
+      runId: 'workflow-run-270',
+      pluginId: '@kb-labs/test-plugin',
+      level: 'error',
+    });
+  });
+
   // S-243.8: module-load failures keep the catalogued plugin/command/specifier contract.
   it('classifies handler module resolution failures as plugin load failures', () => {
     const records: Array<Record<string, unknown>> = [];

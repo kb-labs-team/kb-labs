@@ -27,6 +27,9 @@ class HostBashTests(unittest.TestCase):
             journey = repo / "e2e/journey"
             journey.mkdir(parents=True)
             (repo / "e2e/verdaccio").mkdir(parents=True)
+            candidate = repo / ".journey/release/journey-candidate/release-index.json"
+            candidate.parent.mkdir(parents=True)
+            candidate.write_text("{}\n", encoding="utf-8")
             shutil.copy2(ROOT / "package.json", repo / "package.json")
             generated_policy = subprocess.run(
                 ["node", str(ROOT / "tools/clikit/toolchain/generate-node-policy.mjs"), "--root", str(repo)],

@@ -29,11 +29,15 @@ from service_runner import (SERVICE_GROUPS, STATE_PRODUCERS, checks, service_sel
                             prepare_mcp_projects, prepare_registry_install_project,
                             cleanup_registry_install_project,
                             request as request_result,
+                            S0225_PRIVATE_QUERY_MARKER, S0225_PRIVATE_UPSTREAM_MARKER,
+                            S0225_UNTRUSTED_ORIGIN, _s0225_gateway_error_problem,
+                            verify_s0225_gateway_error,
                             project_plugin_settings_isolation, repository_git_status,
                             _prepare_mcp_projects, _write_mcp_commit_plan,
                             journey_result_exit_code, main as service_main, mcp_probe,
                             prepare_service_api_session, service_api_token,
                             run_grouped_service_steps, run_service_steps)
+from gateway_steps import run_vibeproxy_install_step
 from service_steps import FlowGraph, Journey, record_runner_exception, record_runner_failure, replay_steps
 from journey_selection import JourneySelection
 from invocations import catalogued_error_hint, run_pty_command, store_report_secret
@@ -134,6 +138,252 @@ class UninstallShimResultTest(unittest.TestCase):
 
 
 class ServiceJourneyTests(unittest.TestCase):
+    def test_s0225_requires_the_catalogued_sanitized_gateway_failure(self):
+        def body(*, code="KB_RUNTIME_COMMAND_FAILED", route="POST /workflow/api/v1/workflows/greet/runs",
+                 upstream_status="500", hint="Inspect the workflow service and retry."):
+            return json.dumps({"ok": False, "error": {
+                "code": code, "message": "Workflow command failed", "hint": hint,
+                "details": {"route": route, "upstreamStatus": upstream_status},
+            }}).encode()
+
+        self.assertIsNone(_s0225_gateway_error_problem(500, body()))
+        invalid_responses = (
+            (502, body()),
+            (500, body(code="KB_RUNTIME_UNEXPECTED")),
+            (500, body(route="POST /api/v1/workflows/greet/runs")),
+            (500, body(route="POST /api/v1/other")),
+            (500, body(upstream_status="502")),
+            (500, body(hint="")),
+            (500, body() + S0225_PRIVATE_QUERY_MARKER.encode()),
+            (500, body() + S0225_PRIVATE_UPSTREAM_MARKER.encode()),
+            (500, b"plain upstream error"),
+        )
+        for status, raw in invalid_responses:
+            with self.subTest(status=status, raw=raw[-40:]):
+                self.assertIsNotNone(_s0225_gateway_error_problem(status, raw))
+
+    def test_s0225_posts_through_gateway_with_untrusted_origin_and_private_query_marker(self):
+        gateway_error = json.dumps({"ok": False, "error": {
+            "code": "KB_RUNTIME_COMMAND_FAILED", "message": "Workflow command failed",
+            "hint": "Inspect the workflow service and retry.",
+            "details": {"route": "POST /workflow/api/v1/workflows/greet/runs", "upstreamStatus": "500"},
+        }}).encode()
+        with tempfile.TemporaryDirectory() as invocations, \
+                patch.dict(os.environ, {"KB_JOURNEY_INVOCATIONS": invocations}, clear=False), \
+                patch("service_runner.open_http", return_value=(500, gateway_error, {})) as open_http, \
+                patch("service_runner.project_service_path",
+                      return_value="/api/v1/projects/prj_fixture/workflow/workflows/greet/runs"):
+            problem = verify_s0225_gateway_error("prj_fixture", "service-token-fixture")
+
+        self.assertIsNone(problem)
+        request = open_http.call_args.args[1]
+        self.assertEqual(request.method, "POST")
+        self.assertEqual(request.full_url.split("?", 1)[0],
+                         "http://127.0.0.1:4000/api/v1/projects/prj_fixture/workflow/workflows/greet/runs")
+        self.assertEqual(request.get_header("Origin"), S0225_UNTRUSTED_ORIGIN)
+        self.assertIn(S0225_PRIVATE_QUERY_MARKER, request.full_url)
+        self.assertEqual(request.get_header("Authorization"), "Bearer service-token-fixture")
+        self.assertEqual(request.data, b"{}")
+
+    def test_s0225_claim_selects_an_isolated_gateway_flow_in_both_modes(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/service_runner.py"
+        from select_from_cases import _case_declarations, selection_from_coverage
+
+        declarations = _case_declarations(source, root)
+        claim_line = next((line for line, declaration in declarations.items()
+                           if "S-022.5" in (declaration.get("cases") or ())), None)
+        self.assertIsNotNone(claim_line, f"S-022.5 has no owning declaration in {source}")
+        for mode, runner in (("local", "service-local:explore"),
+                             ("secured", "service-secured:explore")):
+            with self.subTest(mode=mode):
+                resolved = selection_from_coverage([{
+                    "mode": mode,
+                    "cases": [{"id": "S-022", "status": "active", "release": True,
+                               "steps": [{"stepId": "S-022.5", "claims": [{
+                                   "kind": "journey", "source": source, "line": claim_line,
+                               }]}]}],
+                }], "S-022.5", mode=mode)
+                self.assertEqual(resolved["runners"], [runner])
+                self.assertEqual(resolved["capabilities"], ["gateway-origin-contract"])
+
+                groups = service_selection_groups(root, runner_selector=runner)
+                group = groups["gateway-origin-contract"]
+                self.assertEqual(group["cases"], ("S-022.5",))
+                self.assertEqual(group["depends_on"],
+                                 ("host-running", "project-registered", "service-api-session"))
+                self.assertNotIn("S-022.5", groups["gateway-extra"].get("cases", ()))
+
+                name = "Gateway sanitizes unstructured project workflow failure"
+                selection = JourneySelection(
+                    requested=("S-022.5",), claims=frozenset({"S-022.5"}),
+                    owning_steps={}, prerequisite_steps=frozenset(), prerequisite_flows=frozenset(),
+                    capabilities=frozenset({"gateway-origin-contract"}), runner_selector=runner,
+                    requested_runners="", completion_owners={name: ("S-022.5",)},
+                )
+                journey = Journey(mode, f"s0225-{mode}", selection=selection)
+                graph = FlowGraph(
+                    journey, {key: spec["depends_on"] for key, spec in groups.items()},
+                    states={state: {"passed": True, "evidence": "fixture prerequisite"}
+                            for state in group["depends_on"]},
+                    state_producers=STATE_PRODUCERS, groups=groups,
+                )
+                graph.flow(name, "gateway-origin-contract", "gateway-origin-contract",
+                           lambda: None, cases=["S-022.5"],
+                           runners=("service-local:explore", "service-secured:explore"))
+                self.assertEqual({claim["claimId"]: claim["status"]
+                                  for claim in journey.result().case_run["claims"]},
+                                 {"S-022.5": "PASS"})
+
+    def test_s196_selected_owner_invokes_the_project_registry_flow(self):
+        root = Path(__file__).resolve().parents[2]
+        owner_steps = {
+            "S-196.1": "register isolated project A and B",
+            "S-196.2": "list and select each current project",
+            "S-196.3": "resolve effective config from each project subdirectory",
+            "S-196.4": "reject unknown project context and keep local CLI commands available",
+        }
+        outer_cases = ["S-043.1", "S-196.1", "S-196.2", "S-196.3", "S-196.4",
+                       "S-124.1", "S-124.2", "S-124.3", "S-124.4",
+                       "S-124.5", "S-124.6", "S-124.8", "S-124.9", "S-124.12", "S-051.1",
+                       "S-320.1", "S-320.2"]
+        selected_runners = ("service-local:explore", "service-secured:explore")
+        for case_id, selected_step in owner_steps.items():
+            with self.subTest(case=case_id):
+                groups = service_selection_groups(root, runner_selector="service-local:explore")
+                project_registry = groups["project-registry"]
+                self.assertIn(case_id, project_registry["cases"])
+                self.assertIn(selected_step, project_registry["steps"])
+                selection = JourneySelection(
+                    requested=(case_id,), claims=frozenset({case_id}),
+                    owning_steps={selected_step: (case_id,)},
+                    prerequisite_steps=frozenset(
+                        {"register isolated project A and B"} if case_id != "S-196.1" else set()),
+                    prerequisite_flows=frozenset(), capabilities=frozenset({"projects"}),
+                    runner_selector="service-local:explore", requested_runners="",
+                    completion_owners={selected_step: (case_id,)},
+                )
+                journey = Journey("local", f"s196-flow-{case_id}", selection=selection)
+                graph = FlowGraph(
+                    journey, {name: spec.get("depends_on", ()) for name, spec in groups.items()},
+                    states={state: {"passed": True, "evidence": "fixture prerequisite"}
+                            for state in project_registry["depends_on"]},
+                    state_producers=STATE_PRODUCERS, groups=groups,
+                )
+                calls = []
+
+                def invoke_project_registry_steps():
+                    calls.append("run_project_registry_steps")
+                    for registered_case, name in owner_steps.items():
+                        journey.step(name, "projects", lambda: None, cases=[registered_case],
+                                     runners=selected_runners)
+
+                status = graph.flow(
+                    "project registry and current-project flows", "project-registry", "projects",
+                    invoke_project_registry_steps, cases=outer_cases, record_empty_success=False,
+                )
+
+                self.assertTrue(graph.group_selected("project-registry"))
+                self.assertEqual(calls, ["run_project_registry_steps"])
+                self.assertEqual(status, "PASS")
+                statuses = {claim["claimId"]: claim["status"]
+                            for claim in journey.result().case_run["claims"]}
+                self.assertEqual(statuses[case_id], "PASS")
+
+    def test_s292_vibeproxy_install_claim_is_owned_and_selected_without_neighbor_claims(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/gateway_steps.py"
+        from select_from_cases import _case_declarations, selection_from_coverage
+
+        declarations = _case_declarations(source, root)
+        claim_line = next((line for line, declaration in declarations.items()
+                           if "S-292.1" in (declaration.get("cases") or ())), None)
+        self.assertIsNotNone(claim_line, f"S-292.1 has no owning declaration in {source}")
+        resolved = selection_from_coverage([{
+            "mode": "local",
+            "cases": [{"id": "S-292", "status": "active", "release": True,
+                       "steps": [{"stepId": "S-292.1", "claims": [{
+                           "kind": "journey", "source": source, "line": claim_line,
+                       }]}]}],
+        }], "S-292.1", mode="local")
+        self.assertEqual(resolved["runners"], ["service-local:explore"])
+
+        service_source = Path(__file__).with_name("service_runner.py").read_text(encoding="utf-8")
+        tree = ast.parse(service_source)
+        install_cases = None
+        install_runners = None
+        gateway_cases = None
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if not node.args or not isinstance(node.args[0], ast.Constant):
+                continue
+            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+            if node.func.attr == "flow" and node.args[0].value == "install VibeProxy adapter prerequisite":
+                cases = keywords.get("cases")
+                runners = keywords.get("runners")
+                install_cases = [item.value for item in cases.elts if isinstance(item, ast.Constant)]
+                install_runners = [item.value for item in runners.elts if isinstance(item, ast.Constant)]
+            if node.func.attr == "flow" and node.args[0].value == "gateway extras":
+                cases = keywords.get("cases")
+                gateway_cases = [item.value for item in cases.elts if isinstance(item, ast.Constant)]
+
+        self.assertEqual(install_cases, ["S-292.1"])
+        self.assertEqual(install_runners, ["service-local:explore"])
+        self.assertNotIn("S-292.1", gateway_cases)
+
+        selection = JourneySelection(
+            requested=("S-292.1",), claims=frozenset({"S-292.1"}),
+            owning_steps={"install VibeProxy adapter prerequisite": ("S-292.1",)},
+            prerequisite_steps=frozenset(), prerequisite_flows=frozenset(),
+            capabilities=frozenset(), runner_selector="service-local:explore",
+            requested_runners="", completion_owners={"install VibeProxy adapter prerequisite": ("S-292.1",)},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            platform_root = Path(directory) / "platform"
+            lock_path = platform_root / ".kb" / "marketplace.lock"
+            lock_path.parent.mkdir(parents=True)
+            lock_path.write_text(json.dumps({"adapters": {"@kb-labs/adapters-vibeproxy": {
+                "version": "1.2.3", "source": "marketplace", "integrity": "sha512-fixture",
+                "marketplaceSource": "registry", "resolvedPath": "adapters-vibeproxy",
+            }}}))
+            calls = []
+
+            def install(command, **_kwargs):
+                calls.append(command)
+                return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {
+                    "scope": "platform", "installed": [{
+                        "id": "@kb-labs/adapters-vibeproxy", "version": "1.2.3", "primaryKind": "adapter",
+                    }],
+                }}), "")
+
+            with patch.dict(os.environ, {"KB_JOURNEY_PLATFORM_ROOT": str(platform_root)}, clear=False), \
+                    patch("gateway_steps.active_platform_root", return_value=platform_root):
+                journey = Journey("local", "selected-s292-vibeproxy", selection=selection)
+                graph = FlowGraph(journey, {"vibeproxy-install": ("host-running",), "gateway-extra": ()},
+                                  states={"host-running": {"passed": True, "evidence": "host ready"}},
+                                  groups={
+                                      "vibeproxy-install": {"capabilities": set(),
+                                                             "depends_on": ("host-running",)},
+                                      "gateway-extra": {"capabilities": {"gateway-extra"},
+                                                        "depends_on": (), "cases": tuple(gateway_cases)},
+                                  })
+                graph.flow(
+                    "install VibeProxy adapter prerequisite", "vibeproxy-install", "gateway",
+                    lambda: run_vibeproxy_install_step(journey, project_root=directory, runner=install),
+                    cases=install_cases, runners=install_runners, record_empty_success=False,
+                )
+                gateway_outcome = graph.flow("gateway extras", "gateway-extra", "gateway-extra",
+                                              lambda: self.fail("neighbor scenarios must not execute"),
+                                              cases=gateway_cases, record_empty_success=False)
+
+        self.assertEqual(gateway_outcome, "SKIPPED")
+        self.assertEqual(calls, [["kb", "marketplace", "install", "@kb-labs/adapters-vibeproxy",
+                                  "--scope", "platform", "--json"]])
+        self.assertEqual([(step.cases, step.status) for step in journey.steps if step.cases],
+                         [(["S-292.1"], "PASS")],
+                         [step.message for step in journey.steps])
+
     def test_selected_claim_projection_uses_resolved_completion_owners(self):
         selection = JourneySelection(
             requested=("S-179.2", "S-203.1"),
@@ -1285,6 +1535,10 @@ raise SystemExit(1)
                             patch("service_runner.run_analytics_steps"),
                             patch("service_runner.run_gateway_steps"),
                             patch("service_runner.run_project_identity_steps"),
+                            # Keep this dispatch-closure test independent of built workspace
+                            # artifacts; checkout preflight has its own focused coverage.
+                            patch("service_runner.record_workspace_checkout_preflight",
+                                  return_value=None),
                             patch("workspace_steps.run_command", side_effect=capture_workspace_command),
                             patch("service_runner.archive_service_logs"),
                             patch.dict(os.environ, env, clear=True),

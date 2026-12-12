@@ -81,7 +81,7 @@ COPY core/platform/contracts/ux-result /opt/kb-contracts/ux-result
 COPY core/platform/src/error-envelope/error-envelope.schema.json /opt/kb-contracts/error-envelope.schema.json
 COPY e2e/journey/entrypoint.py /usr/local/bin/kb-journey-runner
 ENV PYTHONPATH="/opt/kb-journey/e2e/journey"
-COPY e2e/journey/studio-playwright.config.mjs /opt/kb-studio-playwright/playwright.config.mjs
+COPY e2e/studio/journey-playwright.config.mjs /opt/kb-studio-playwright/playwright.config.mjs
 COPY .journey/runner-inputs/studio-specs /opt/kb-studio-playwright/specs
 RUN chmod +x /usr/local/share/kb-create/install.sh /usr/local/bin/kb-journey-runner /usr/local/bin/kb-create-release-index
 

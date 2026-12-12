@@ -1,5 +1,8 @@
 import json
+import subprocess
 import sys
+import tempfile
+import time
 import unittest
 import threading
 import urllib.error
@@ -173,6 +176,30 @@ class OpenAIStreamFixtureTests(unittest.TestCase):
         self.assertIn('"content": "OPENAI_MOCK_RESPONSE"', body)
         self.assertIn("data: {malformed provider stream frame\n\n", body)
         self.assertNotIn("[DONE]", body)
+
+
+class NativeMockServerTests(unittest.TestCase):
+    def test_native_server_binds_loopback_ephemeral_port_and_reports_it(self):
+        source = Path(__file__).with_name("mock_llm_server.py")
+        with tempfile.TemporaryDirectory(prefix="journey-mock-native-") as temporary:
+            port_file = Path(temporary) / "server.port"
+            process = subprocess.Popen([
+                sys.executable, str(source), "--host", "127.0.0.1", "--port", "0",
+                "--port-file", str(port_file),
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            try:
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and process.poll() is None and not port_file.exists():
+                    time.sleep(0.02)
+                self.assertIsNone(process.poll(), "native mock server exited before readiness")
+                port = int(port_file.read_text(encoding="ascii"))
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2) as response:
+                    self.assertEqual(response.status, 200)
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
+                if process.stderr is not None:
+                    process.stderr.close()
 
 
 if __name__ == "__main__":

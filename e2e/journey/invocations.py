@@ -950,6 +950,9 @@ def run_harness_command(argv: list[str], *, timeout: float = 300) -> subprocess.
     return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
 
 
+CommandTimeout = TimeoutExpired
+
+
 def probe_harness_command(argv: list[str], *, timeout: float = 5) -> subprocess.CompletedProcess[str] | None:
     """Run a best-effort harness probe, returning None when it cannot succeed."""
     try:
@@ -1034,10 +1037,17 @@ def run_pty_command(argv: list[str], *, cwd: str | Path | None = None,
                     monitor_process: Callable[[int], None] | None = None,
                     start_new_session: bool = False,
                     raise_on_timeout: bool = True) -> tuple[subprocess.CompletedProcess[str], float]:
-    """Run a command on a PTY and record its complete transcript and case step."""
-    if on_read_ready and not sys.platform.startswith("linux"):
+    """Run a command on a PTY and record its complete transcript and case step.
+
+    Linux uses procfs to confirm the child is blocked in a terminal read before
+    answering. Other supported POSIX hosts answer only after the complete prompt
+    is visible in the PTY transcript.
+    """
+    linux_readiness = bool(on_read_ready and sys.platform.startswith("linux"))
+    portable_prompt_check = getattr(on_read_ready, "prompt_is_visible", None) if on_read_ready else None
+    if on_read_ready and not linux_readiness and not callable(portable_prompt_check):
         raise PtyReadinessUnsupported(
-            f"PTY read readiness is not supported on {platform.system()}; the journey requires Linux procfs"
+            "non-Linux PTY readiness requires a callback with prompt_is_visible(transcript)"
         )
     if on_read_ready and not start_new_session:
         raise ValueError("PTY read readiness requires a new session with a controlling terminal")
@@ -1055,7 +1065,7 @@ def run_pty_command(argv: list[str], *, cwd: str | Path | None = None,
                                    stdin=slave, stdout=slave, stderr=slave,
                                    close_fds=True, start_new_session=start_new_session,
                                    preexec_fn=(lambda: _acquire_controlling_terminal(slave))
-                                   if on_read_ready else None)
+                                   if linux_readiness else None)
         if not on_read_ready:
             os.close(slave)
             slave = -1
@@ -1063,6 +1073,10 @@ def run_pty_command(argv: list[str], *, cwd: str | Path | None = None,
         while process.poll() is None and time.monotonic() < deadline:
             if monitor_process:
                 monitor_process(process.pid)
+            # A select timeout has not observed output in this iteration. Reset
+            # this flag before select so portable readiness cannot reuse a stale
+            # result or reference an unassigned local when the first prompt is delayed.
+            output_changed = False
             readable, _, _ = select.select([master], [], [], 0.05)
             if readable:
                 if on_read_ready:
@@ -1083,7 +1097,7 @@ def run_pty_command(argv: list[str], *, cwd: str | Path | None = None,
                     answer = on_output(transcript.decode(errors="replace"))
                     if answer:
                         os.write(master, answer.encode() if isinstance(answer, str) else answer)
-            if on_read_ready:
+            if on_read_ready and linux_readiness:
                 # Readiness is one invariant: the same child task is still
                 # blocked in terminal read(0), all output queued before that
                 # read has been drained into the transcript, and the PTY has
@@ -1101,6 +1115,13 @@ def run_pty_command(argv: list[str], *, cwd: str | Path | None = None,
                         answer = on_read_ready(transcript.decode(errors="replace"))
                         if answer:
                             os.write(master, answer.encode() if isinstance(answer, str) else answer)
+            elif on_read_ready and output_changed and portable_prompt_check(transcript.decode(errors="replace")):
+                # Darwin does not expose Linux procfs task/syscall state. The
+                # prompt responder itself requires the complete expected prompt
+                # and rejects unexpected prompts before sending input.
+                answer = on_read_ready(transcript.decode(errors="replace"))
+                if answer:
+                    os.write(master, answer.encode() if isinstance(answer, str) else answer)
         if process.poll() is None and time.monotonic() >= deadline:
             timed_out = True
         if timed_out:
@@ -1230,35 +1251,65 @@ class BackgroundCommand:
     """A recorded long-running process whose complete output is drained in the helper."""
 
     def __init__(self, process: subprocess.Popen[str], argv: list[str], cwd: str | Path | None,
-                 env: Mapping[str, str] | None, started: float):
+                 env: Mapping[str, str] | None, started: float, *,
+                 output_path: str | Path | None = None,
+                 on_output_line: Callable[[str], None] | None = None,
+                 retain_output: bool = True,
+                 start_new_session: bool = False):
         self.process = process
         self.argv = argv
         self.cwd = cwd
         self.env = env
         self.started = started
+        self.output_path = Path(output_path) if output_path is not None else None
+        self.on_output_line = on_output_line
+        self.retain_output = retain_output
+        self.start_new_session = start_new_session
         self.lines: list[str] = []
         self.changed = threading.Condition()
         self.recorded = False
+        self.ownership_lock = threading.RLock()
         self.reader = threading.Thread(target=self._read_output, daemon=True)
         self.reader.start()
 
     def _read_output(self) -> None:
         assert self.process.stdout is not None
-        with self.process.stdout as stream:
+        output = self.output_path.open("a", encoding="utf-8") if self.output_path else None
+        try:
+            stream = self.process.stdout
             for line in stream:
-                with self.changed:
-                    self.lines.append(line)
-                    self.changed.notify_all()
+                if output:
+                    output.write(line)
+                    output.flush()
+                if self.retain_output:
+                    with self.changed:
+                        self.lines.append(line)
+                        self.changed.notify_all()
+                if self.on_output_line:
+                    self.on_output_line(line)
+        finally:
+            self.process.stdout.close()
+            if output:
+                output.close()
         with self.changed:
             self.changed.notify_all()
 
+    @property
+    def pid(self) -> int:
+        return self.process.pid
+
+    @property
+    def returncode(self) -> int | None:
+        return self.process.returncode
+
     def poll(self) -> int | None:
-        return self.process.poll()
+        with self.ownership_lock:
+            return self.process.poll()
 
     def wait_for_output(self, expected: str, timeout: float) -> bool:
         deadline = time.monotonic() + timeout
         with self.changed:
-            while expected not in "".join(self.lines) and self.process.poll() is None:
+            while expected not in "".join(self.lines) and self.poll() is None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return False
@@ -1266,51 +1317,92 @@ class BackgroundCommand:
             return expected in "".join(self.lines)
 
     def terminate(self) -> None:
-        self.process.terminate()
+        with self.ownership_lock:
+            if self.process.poll() is None:
+                self.process.terminate()
+
+    def signal_owned_group(self, signum: int) -> bool:
+        """Signal this command's session only while its unreaped leader proves ownership."""
+        with self.ownership_lock:
+            if not self.start_new_session:
+                raise RuntimeError("background command does not own an isolated process session")
+            if self.process.poll() is not None:
+                return False
+            try:
+                group_id = os.getpgid(self.process.pid)
+                session_id = os.getsid(self.process.pid)
+            except ProcessLookupError:
+                return False
+            if group_id != self.process.pid or session_id != self.process.pid:
+                raise RuntimeError("background command no longer owns its isolated process session")
+            if self.process.poll() is not None:
+                return False
+            os.killpg(group_id, signum)
+            return True
 
     def stop(self, timeout: float = 10) -> int:
         """Stop a background process and guarantee it is reaped before returning."""
-        if self.process.poll() is None:
-            self.process.terminate()
-        try:
-            return self.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            return self.wait(timeout=timeout)
+        with self.ownership_lock:
+            if self.process.poll() is None:
+                if self.start_new_session:
+                    self.signal_owned_group(signal.SIGTERM)
+                else:
+                    self.process.terminate()
+            try:
+                return self.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                if self.process.poll() is not None:
+                    raise
+                if self.start_new_session:
+                    self.signal_owned_group(signal.SIGKILL)
+                else:
+                    self.process.kill()
+                return self.wait(timeout=timeout)
 
-    def wait(self, timeout: float | None = None) -> int:
-        try:
+    def wait(self, timeout: float | None = None, *, drain_timeout: float = 5.0) -> int:
+        with self.ownership_lock:
             result = self.process.wait(timeout=timeout)
-        finally:
-            if self.process.poll() is not None:
-                self.reader.join()
-                self._record()
-        return result
+            self.reader.join(timeout=drain_timeout)
+            if self.reader.is_alive():
+                self._record(error="output pipe remained open after the command leader exited")
+                raise TimeoutExpired(self.argv, drain_timeout, output="".join(self.lines))
+            self._record()
+            return result
 
-    def _record(self) -> None:
+    def _record(self, *, error: str | None = None) -> None:
         if self.recorded:
             return
         self.recorded = True
         record_invocation(kind="command", argv=self.argv, cwd=self.cwd, env=self.env,
                           exit_code=self.process.returncode, stdout="".join(self.lines),
-                          duration_seconds=time.monotonic() - self.started)
+                          duration_seconds=time.monotonic() - self.started, error=error)
 
 
 def start_background_command(argv: list[str], *, cwd: str | Path | None = None,
-                             env: Mapping[str, str] | None = None) -> BackgroundCommand:
+                             env: Mapping[str, str] | None = None,
+                             start_new_session: bool = False,
+                             output_path: str | Path | None = None,
+                             on_output_line: Callable[[str], None] | None = None,
+                             retain_output: bool = True) -> BackgroundCommand:
     """Start a background command and capture its full output until it exits."""
     started = time.monotonic()
     try:
+        if output_path is not None:
+            path = Path(output_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch(exist_ok=True)
         process = subprocess.Popen(argv, cwd=str(cwd) if cwd else None,
                                    env=dict(env) if env is not None else None,
                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   bufsize=1)
+                                   bufsize=1, start_new_session=start_new_session)
     except OSError as error:
         record_invocation(kind="command", argv=argv, cwd=cwd, env=env, exit_code=None,
                           duration_seconds=time.monotonic() - started,
                           error=f"{error.__class__.__name__}: {error}")
         raise
-    return BackgroundCommand(process, argv, cwd, env, started)
+    return BackgroundCommand(process, argv, cwd, env, started,
+                             output_path=output_path, on_output_line=on_output_line,
+                             retain_output=retain_output, start_new_session=start_new_session)
 
 
 def open_http(opener: Callable[..., Any], request: Any, *, timeout: float,

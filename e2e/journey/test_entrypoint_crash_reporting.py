@@ -17,6 +17,24 @@ from service_steps import Journey
 
 
 class RunnerCrashReportingTests(unittest.TestCase):
+    def test_receipt_digest_is_snapshotted_before_runner_cleanup(self):
+        import entrypoint
+
+        with tempfile.TemporaryDirectory(prefix="journey-receipt-snapshot-") as temporary:
+            root = Path(temporary)
+            runner = root / "runner.py"
+            runner.write_text(
+                "CLEAN_INSTALL_RECEIPT_DIGEST = None\n"
+                "def main():\n    global CLEAN_INSTALL_RECEIPT_DIGEST\n"
+                "    CLEAN_INSTALL_RECEIPT_DIGEST = 'f' * 64\n    return 0\n"
+                "def cleanup():\n    global CLEAN_INSTALL_RECEIPT_DIGEST\n"
+                "    CLEAN_INSTALL_RECEIPT_DIGEST = None\n",
+                encoding="utf-8",
+            )
+            result = entrypoint.run_runner(runner, root / "summary.md", "local")
+        self.assertEqual(result, 0)
+        self.assertEqual(entrypoint.RUNNER_INSTALLED_RECEIPT_DIGEST, "f" * 64)
+
     def test_partial_journey_merge_preserves_e2e_and_journey_claims(self):
         with tempfile.TemporaryDirectory() as directory:
             report_path = Path(directory) / "service-local.json"

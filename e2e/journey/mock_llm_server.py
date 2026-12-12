@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import json
+import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 import re
 import select
 import socket
+import socketserver
+import sys
 import time
 
 
@@ -245,5 +249,38 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
+class JourneyThreadingHTTPServer(ThreadingHTTPServer):
+    """HTTP server that avoids reverse DNS during startup."""
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    # Keep the existing Compose endpoint as the default. Native execution
+    # supplies an explicit loopback address and port 0.
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8317)
+    parser.add_argument("--port-file")
+    args = parser.parse_args(argv)
+    print(f"Starting deterministic mock LLM bind on {args.host}:{args.port}.", file=sys.stderr, flush=True)
+    server = JourneyThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"Deterministic mock LLM bound to {server.server_address!r}.", file=sys.stderr, flush=True)
+    if args.port_file:
+        port_file = Path(args.port_file)
+        port_file.parent.mkdir(parents=True, exist_ok=True)
+        port_file.write_text(f"{server.server_port}\n", encoding="ascii")
+        print(f"Published deterministic mock LLM port to {port_file}.", file=sys.stderr, flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", 8317), Handler).serve_forever()
+    raise SystemExit(main())

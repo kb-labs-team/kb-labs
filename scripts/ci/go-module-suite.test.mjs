@@ -368,17 +368,61 @@ test('reusable installer workflow runs a native macOS install from the candidate
   assert.equal(coverageNodeSetup.with['node-version-file'], 'package.json');
   const downloads = native.steps.find((step) => step.uses?.startsWith('actions/download-artifact@'));
   assert.equal(downloads.with.name, 'installer-journey-candidate');
-  const setup = native.steps.find((step) => step.name === 'Install candidate natively and smoke the installed CLI');
-  assert.equal(setup.run, 'e2e/journey/native-macos-smoke.sh');
+  const nativeBuild = native.steps.find((step) => step.name === 'Build native Journey runner inputs');
+  assert.match(nativeBuild.run, /mktemp \"\$GITHUB_WORKSPACE\/\.devkit-native\.XXXXXX\.yaml\"/);
+  assert.match(nativeBuild.run, /trap .*rm -f \"\$NATIVE_DEVKIT_CONFIG\"/);
+  assert.match(nativeBuild.run, /extends:\n\s+- \$GITHUB_WORKSPACE\/devkit\.yaml/);
+  assert.match(nativeBuild.run, /task_memory_mb: 4096/);
+  assert.match(nativeBuild.run, /run build --affected --concurrency 1/);
+  assert.equal(nativeBuild.env.NODE_OPTIONS, '--max-old-space-size=4096',
+    'native build worker heaps are raised to match the explicit DevKit task memory budget');
+  const failureLogs = native.steps.find((step) => step.name === 'Upload DevKit task logs on failure');
+  assert.equal(failureLogs.if, 'failure()');
+  assert.match(failureLogs.with.path, /\.kb\/devkit\/logs\/\*\.log/);
+  assert.equal(failureLogs.with['include-hidden-files'], true);
+  const playwrightInstall = native.steps.find((step) => step.name === 'Install isolated Playwright browser');
+  assert.equal(playwrightInstall.run, 'corepack pnpm --dir e2e/studio exec playwright install chromium',
+    'Playwright runs from the workspace package that owns the dependency');
+  const nativeRunner = readFileSync(path.join(root, 'e2e/journey/native-run.sh'), 'utf8');
+  assert.match(nativeRunner, /e2e\/studio\/node_modules\/\.bin\/playwright/);
+  assert.match(nativeRunner, /e2e\/studio\/journey-playwright\.config\.mjs/);
+  const runnerDockerfile = readFileSync(path.join(root, 'e2e/journey/Dockerfile.runner'), 'utf8');
+  assert.match(runnerDockerfile, /COPY e2e\/studio\/journey-playwright\.config\.mjs/);
+  const setup = native.steps.find((step) => step.name === 'Run the registered release Journey natively');
+  assert.equal(setup.run, 'e2e/journey/native-run.sh');
   assert.doesNotThrow(() => accessSync(path.join(root, setup.run), constants.X_OK));
-  assert.deepEqual(native.steps.filter((step) => step.run).map((step) => step.run), ['e2e/journey/native-macos-smoke.sh']);
   const upload = native.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
-  assert.equal(upload.with?.name, 'service-journey-results-macos-native');
-  assert.match(upload.with?.path, /\.journey\/reports\/service-native-macos\.json/);
+  assert.equal(upload.with?.name, 'service-journey-results-local-macos-native');
+  assert.ok(upload.with?.path.includes('.journey/reports/*-native-macos-*.json'));
   assert.match(upload.with?.path, /\.journey\/reports\/invocations\/native-macos\/\*\*/);
   assert.ok(coverage.needs.includes('native_macos'), 'release coverage includes the native Marketplace run');
   assert.ok(!native.steps.some((step) => step.uses?.startsWith('docker/')));
   assert.equal(native['timeout-minutes'] > 0, true);
+});
+
+test('installer matrix restores and verifies producer-built workspace outputs before no-build runs', () => {
+  const workflow = load(readFileSync(path.join(root, '.github/workflows/reusable-installer-journey.yml'), 'utf8'));
+  const prepareUpload = workflow.jobs.prepare.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
+  const archive = workflow.jobs.prepare.steps.find((step) => step.name === 'Archive workspace package build outputs');
+  const journey = workflow.jobs.journey.steps;
+  const download = journey.find((step) => step.uses?.startsWith('actions/download-artifact@'));
+  const verify = journey.find((step) => step.name === 'Verify and restore workspace build inputs');
+  const identity = journey.find((step) => step.name === 'Verify the builder candidate artifact identity');
+  const run = journey.find((step) => step.name === 'Run journey in a fresh container');
+
+  assert.match(archive.run, /mkdir -p \.journey/);
+  assert.match(archive.run, /pnpm -r list --depth -1 --parseable/);
+  assert.match(archive.run, /workspace_dist_archive\.py/);
+  assert.match(prepareUpload.with.path, /\.journey\/workspace-dist\.tar/,
+    'the candidate artifact carries inventoried workspace package outputs');
+  assert.doesNotMatch(prepareUpload.with.path, /\*\*\/dist\/\*/,
+    'the candidate artifact does not upload unrelated dist directories');
+  assert.equal(download.with.name, 'installer-journey-candidate');
+  assert.match(verify.run, /tar -xf \.journey\/workspace-dist\.tar/);
+  assert.match(verify.run, /python3 e2e\/journey\/verify_workspace_checkout\.py/);
+  assert.ok(journey.indexOf(download) < journey.indexOf(verify));
+  assert.ok(journey.indexOf(identity) < journey.indexOf(verify), 'provenance authenticates the archive before extraction');
+  assert.ok(journey.indexOf(verify) < journey.indexOf(run));
 });
 
 test('installer journey artifacts use safe names and preserve redacted command logs', () => {
@@ -387,7 +431,8 @@ test('installer journey artifacts use safe names and preserve redacted command l
   const sanitizer = workflow.jobs.journey.steps.find((step) => step.id === 'artifact-name');
   assert.equal(sanitizer.if, 'always()');
   assert.equal(sanitizer.env.MATRIX_OS, '${{ matrix.os }}');
-  assert.equal(sanitizer.env.MATRIX_CASE, '${{ matrix.case }}');
+  assert.equal(sanitizer.env.MATRIX_CASE, '${{ matrix.case.selector }}');
+  assert.equal(sanitizer.env.MATRIX_MODE, '${{ matrix.case.mode }}');
   assert.equal(upload.with.name, '${{ steps.artifact-name.outputs.name }}');
   assert.match(upload.with.path, /\.journey\/reports\/invocations\/\*\*/);
   assert.doesNotMatch(upload.with.path, /container-outcomes\.json|containers\/\*\*/);

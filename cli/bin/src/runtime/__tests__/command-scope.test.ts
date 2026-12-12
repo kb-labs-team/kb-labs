@@ -5,6 +5,17 @@ import { resolveProjectScope } from '../command-scope';
 import type { RegisteredCommand } from '@kb-labs/cli-commands';
 
 describe('bootstrap command scope resolution', () => {
+  // case: S-346.1
+  it('lets platform-root adapter scaffolding run without a registered project context', () => {
+    registerBuiltinSystemCommands();
+    const route = registry.resolve(['scaffold', 'run']);
+
+    expect(route.type).toBe('system-cmd');
+    if (route.type !== 'system-cmd') {throw new Error('scaffold run is not a system command');}
+    expect(route.cmd.scope).toBe('platform');
+    expect(resolveProjectScope(route, {}, ['scaffold', 'run', 'adapter', 'demo-adapter'])).toBe('platform');
+  });
+
   it('resolves the current-project lookup before initializing platform adapters', () => {
     registerBuiltinSystemCommands();
     const route = registry.resolve(['project', 'show']);

@@ -8,6 +8,10 @@ on:
         type: string
         required: false
         default: ''
+      require_secured:
+        description: Require secured results for the nightly diagnostic workflow
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,12 +54,20 @@ jobs:
           cache-dependency-path: tools/kb-devkit/go.sum
       - name: Run journey static preflight
         run: bash e2e/journey/static-preflight.sh
+      - name: Reject dirty release source inputs before candidate build
+        run: python3 e2e/journey/native_source_clean.py --root "$GITHUB_WORKSPACE"
       - name: Build kb-devkit
         run: make build -C tools/kb-devkit
       - name: Install workspace dependencies
         run: e2e/journey/install-workspace-dependencies.sh
       - name: Build affected workspace packages
         run: ./tools/kb-devkit/kb-devkit run build --affected
+      - name: Archive workspace package build outputs
+        run: |
+          mkdir -p .journey
+          pnpm -r list --depth -1 --parseable > .journey/workspace-packages.txt
+          python3 e2e/journey/workspace_dist_archive.py "$GITHUB_WORKSPACE" \
+            .journey/workspace-packages.txt .journey/workspace-dist.tar
       - name: Verify packed SDK consumer contract
         run: pnpm --filter @kb-labs/sdk test:packed-consumer
       - name: Validate QA cases and test claims
@@ -73,24 +85,27 @@ jobs:
         run: e2e/journey/prepare-candidate.sh
       - id: matrix
         name: Select journeys from release case claims
-        run: printf 'journeys=%s\n' "$(python3 e2e/journey/select_from_cases.py)" >> "$GITHUB_OUTPUT"
+        run: |
+          cases=$(python3 e2e/journey/select_from_cases.py --installer-matrix)
+          printf 'journeys=%s\n' "$cases" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: installer-journey-candidate
           path: |
             e2e/packages/*.tgz
-            tools/kb-devkit/kb-devkit
             .journey/release/**
             .journey/runner-inputs/**
+            .journey/workspace-dist.tar
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: true
 
   journey:
-    name: Journey ${{ matrix.case }}
+    name: Journey ${{ matrix.case.selector }}
     needs: prepare
     runs-on: ${{ matrix.os }}
     timeout-minutes: 105
+    continue-on-error: ${{ matrix.case.mode == 'secured' && !inputs.require_secured }}
     strategy:
       fail-fast: false
       matrix:
@@ -103,12 +118,35 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: installer-journey-candidate
-      - name: Make kb-devkit executable for the workspace journey
-        run: chmod +x tools/kb-devkit/kb-devkit
+      - name: Verify the builder candidate artifact identity
+        env:
+          EXPECTED_SOURCE_COMMIT: ${{ inputs.ref || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_COMMIT"
+          expected_tree="$(git rev-parse "$EXPECTED_SOURCE_COMMIT^{tree}")"
+          identity="$(python3 e2e/journey/candidate_provenance.py verify \
+            --root "$GITHUB_WORKSPACE" \
+            --expected-commit "$EXPECTED_SOURCE_COMMIT" \
+            --expected-tree "$expected_tree")"
+          python3 - "$identity" "$EXPECTED_SOURCE_COMMIT" "$expected_tree" >> "$GITHUB_ENV" <<'PY'
+          import json, sys
+          value = json.loads(sys.argv[1])
+          print("KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED=true")
+          print(f"KB_JOURNEY_EXPECTED_SOURCE_COMMIT={sys.argv[2]}")
+          print(f"KB_JOURNEY_EXPECTED_SOURCE_TREE={sys.argv[3]}")
+          print(f"KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256={value['releaseIndexSha256']}")
+          print(f"KB_JOURNEY_EXPECTED_RELEASE_DIGEST={value['releaseDigest']}")
+          print(f"KB_JOURNEY_EXPECTED_INVENTORY_SHA256={value['inventorySha256']}")
+          PY
+      - name: Verify and restore workspace build inputs
+        run: |
+          # Verify the archive digest via candidate provenance before extracting it.
+          tar -xf .journey/workspace-dist.tar
+          python3 e2e/journey/verify_workspace_checkout.py
       - name: Run journey in a fresh container
         env:
-          KB_JOURNEY_SERVICE_PROFILE: ${{ startsWith(matrix.case, 'service-') && 'nightly' || '' }}
-          KB_JOURNEY_ONLY: ${{ matrix.case }}
+          KB_JOURNEY_SERVICE_PROFILE: ${{ startsWith(matrix.case.selector, 'service-') && 'nightly' || '' }}
+          KB_JOURNEY_ONLY: ${{ matrix.case.selector }}
         run: e2e/journey/run.sh --no-build
       - name: Stop journey containers
         if: always()
@@ -155,8 +193,22 @@ jobs:
         if: always()
         env:
           MATRIX_OS: ${{ matrix.os }}
-          MATRIX_CASE: ${{ matrix.case }}
-        run: printf 'name=%s\n' "$(node scripts/ci/sanitize-artifact-name.mjs "$MATRIX_OS" "$MATRIX_CASE")" >> "$GITHUB_OUTPUT"
+          MATRIX_CASE: ${{ matrix.case.selector }}
+          MATRIX_MODE: ${{ matrix.case.mode }}
+        run: |
+          name=$(node scripts/ci/sanitize-artifact-name.mjs "$MATRIX_OS" "$MATRIX_CASE")
+          printf 'name=service-journey-results-%s-%s\n' "$MATRIX_MODE" "${name#service-journey-results-}" >> "$GITHUB_OUTPUT"
+      - name: Record journey job outcome
+        if: always()
+        env:
+          MATRIX_MODE: ${{ matrix.case.mode }}
+          MATRIX_CASE: ${{ matrix.case.selector }}
+          JOURNEY_STATUS: ${{ job.status }}
+        run: |
+          mkdir -p .journey/reports
+          jq -n --arg mode "$MATRIX_MODE" --arg selector "$MATRIX_CASE" --arg status "$JOURNEY_STATUS" \
+            '{mode: $mode, selector: $selector, status: $status}' > .journey/reports/installer-journey-job.json
+          printf 'Journey %s (%s) finished with %s.\n' "$MATRIX_CASE" "$MATRIX_MODE" "$JOURNEY_STATUS" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -167,14 +219,15 @@ jobs:
             .journey/reports/qa-evidence/**
             .journey/reports/invocations/**
             .journey/reports/journey-summary.md
+            .journey/reports/installer-journey-job.json
           if-no-files-found: ignore
           retention-days: 90
 
   native_macos:
-    name: Native macOS installer smoke
+    name: Native macOS installed Journey
     needs: prepare
     runs-on: macos-latest
-    timeout-minutes: 35
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -185,20 +238,79 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
+      - name: Reject dirty source inputs before native candidate build
+        run: python3 e2e/journey/native_source_clean.py --root "$GITHUB_WORKSPACE"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: installer-journey-candidate
-      - name: Install candidate natively and smoke the installed CLI
-        run: e2e/journey/native-macos-smoke.sh
+      - name: Verify the builder candidate artifact identity
+        env:
+          EXPECTED_SOURCE_COMMIT: ${{ inputs.ref || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_COMMIT"
+          expected_tree="$(git rev-parse "$EXPECTED_SOURCE_COMMIT^{tree}")"
+          identity="$(python3 e2e/journey/candidate_provenance.py verify \
+            --root "$GITHUB_WORKSPACE" \
+            --expected-commit "$EXPECTED_SOURCE_COMMIT" \
+            --expected-tree "$expected_tree")"
+          python3 - "$identity" "$EXPECTED_SOURCE_COMMIT" "$expected_tree" >> "$GITHUB_ENV" <<'PY'
+          import json, sys
+          value = json.loads(sys.argv[1])
+          print("KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED=true")
+          print(f"KB_JOURNEY_EXPECTED_SOURCE_COMMIT={sys.argv[2]}")
+          print(f"KB_JOURNEY_EXPECTED_SOURCE_TREE={sys.argv[3]}")
+          print(f"KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256={value['releaseIndexSha256']}")
+          print(f"KB_JOURNEY_EXPECTED_RELEASE_DIGEST={value['releaseDigest']}")
+          print(f"KB_JOURNEY_EXPECTED_INVENTORY_SHA256={value['inventorySha256']}")
+          PY
+      - name: Enable the Node Corepack shim
+        run: corepack enable
+      - name: Install workspace dependencies through native registry
+        run: e2e/journey/install-workspace-dependencies.sh --native
+      - name: Build native Journey runner inputs
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          make build -C tools/kb-devkit
+          NATIVE_DEVKIT_CONFIG="$(mktemp "$GITHUB_WORKSPACE/.devkit-native.XXXXXX.yaml")"
+          trap 'rm -f "$NATIVE_DEVKIT_CONFIG"' EXIT
+          cat > "$NATIVE_DEVKIT_CONFIG" <<EOF
+          schemaVersion: 2
+          extends:
+            - $GITHUB_WORKSPACE/devkit.yaml
+          run:
+            concurrency: 1
+            task_memory_mb: 4096
+          EOF
+          ./tools/kb-devkit/kb-devkit --config "$NATIVE_DEVKIT_CONFIG" run build --affected --concurrency 1
+      - name: Install isolated Playwright browser
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
+        run: corepack pnpm --dir e2e/studio exec playwright install chromium
+      - name: Run the registered release Journey natively
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
+          KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED: 'true'
+        run: e2e/journey/native-run.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: service-journey-results-macos-native
+          name: service-journey-results-local-macos-native
           path: |
-            .journey/reports/service-native-macos.json
+            .journey/reports/*-native-macos-*.json
+            .journey/reports/native/macos/**
             .journey/reports/invocations/native-macos/**
           if-no-files-found: ignore
           retention-days: 90
+      - name: Upload DevKit task logs on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: native-macos-devkit-failure-logs
+          path: .kb/devkit/logs/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+          include-hidden-files: true
 
   coverage:
     name: Release case coverage
@@ -220,13 +332,23 @@ jobs:
         with:
           go-version: '1.26.12'
           cache-dependency-path: tools/kb-devkit/go.sum
-      - name: Restore journey results
+      - name: Restore local journey results
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         continue-on-error: true
         with:
-          pattern: service-journey-results-*
-          path: .journey/reports
-          merge-multiple: true
+          pattern: service-journey-results-local-*
+          path: .journey/reports/local
+      - name: Restore secured journey results
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        continue-on-error: true
+        with:
+          pattern: service-journey-results-secured-*
+          path: .journey/reports/secured
+      - name: Restore the sealed candidate for cross-OS verification
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: installer-journey-candidate
+          path: .journey/candidate
       - name: Build the case coverage CLI
         run: |
           make build -C tools/kb-devkit
@@ -236,19 +358,31 @@ jobs:
         shell: bash
         env:
           KB_PLATFORM_ROOT: ${{ github.workspace }}
+          REQUIRE_SECURED: ${{ inputs.require_secured }}
         run: |
+          shopt -s nullglob
           mkdir -p .journey/reports/case-coverage
           coverage_status=0
-          run_files=''
-          while IFS= read -r report; do
-            if jq -e '(.case_run == null) and any(.steps[]?; .name == "runner crash" and .status == "FAIL")' "$report" >/dev/null; then
-              echo "Runner crash left no claim evidence in $report." >&2
-              coverage_status=1
-              continue
-            fi
-            run_files="${run_files:+$run_files,}$report"
-          done < <(find .journey/reports -type f -name 'service-*.json' -print | sort)
           for mode in local secured; do
+            mode_status=0
+            run_files=''
+            for report in .journey/reports/"$mode"/service-journey-results-*/service-*.json; do
+              if ! jq -e 'type == "object"' "$report" >/dev/null; then
+                echo "Could not read $mode Journey report $report." >&2
+                mode_status=1
+                continue
+              fi
+              if jq -e '(.case_run == null) and any(.steps[]?; .name == "runner crash" and .status == "FAIL")' "$report" >/dev/null; then
+                echo "Runner crash left no claim evidence in $report." >&2
+                mode_status=1
+                continue
+              fi
+              run_files="${run_files:+$run_files,}$report"
+            done
+            if [ -z "$run_files" ]; then
+              echo "No readable $mode Journey reports." >&2
+              mode_status=1
+            fi
             args=(qa coverage show --level all --mode "$mode" --json)
             if [ -n "$run_files" ]; then args+=(--run "$run_files"); fi
             file=".journey/reports/case-coverage/case-coverage-${mode}.json"
@@ -264,10 +398,27 @@ jobs:
               if [ "$diagnostics" != "[]" ]; then
                 echo "Coverage diagnostics for $mode: $diagnostics" >&2
               fi
+              mode_status=1
+            fi
+            if [ "$mode_status" -ne 0 ] && { [ "$mode" = local ] || [ "$REQUIRE_SECURED" = true ]; }; then
               coverage_status=1
             fi
           done
           exit "$coverage_status"
+      - name: Require one exact release candidate across Linux and macOS
+        env:
+          EXPECTED_SOURCE_COMMIT: ${{ inputs.ref || github.sha }}
+        run: |
+          index=.journey/candidate/.journey/release/journey-candidate/release-index.json
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_COMMIT"
+          source_tree="$(git rev-parse "$EXPECTED_SOURCE_COMMIT^{tree}")"
+          python3 e2e/journey/validate_release_candidate_matrix.py \
+            --reports .journey/reports/local \
+            --catalog docs/qa/scenarios \
+            --release-index "$index" \
+            --candidate-root .journey/candidate \
+            --source-commit "$EXPECTED_SOURCE_COMMIT" \
+            --source-tree "$source_tree"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -275,11 +426,17 @@ jobs:
           path: .journey/reports/case-coverage/case-coverage-*.json
           if-no-files-found: ignore
           retention-days: 90
-      - name: Enforce local and secured release case coverage
+      - name: Enforce required release case coverage
         if: always()
+        env:
+          REQUIRE_SECURED: ${{ inputs.require_secured }}
         run: |
           status=0
-          for mode in local secured; do
+          required_modes=(local)
+          if [ "$REQUIRE_SECURED" = true ]; then
+            required_modes+=(secured)
+          fi
+          for mode in "${required_modes[@]}"; do
             file=".journey/reports/case-coverage/case-coverage-${mode}.json"
             if [ ! -f "$file" ] || ! jq -e '.releasePassed == true' "$file" >/dev/null; then
               echo "required release case coverage failed or missing for $mode"
@@ -315,7 +472,6 @@ jobs:
         with:
           pattern: service-journey-results-*
           path: .journey/reports
-          merge-multiple: true
       - name: Restore candidate for diagnostics
         id: restore-candidate
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c

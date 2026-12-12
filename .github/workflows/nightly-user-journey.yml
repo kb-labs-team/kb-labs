@@ -19,6 +19,7 @@ jobs:
     uses: ./.github/workflows/reusable-installer-journey.yml
     with:
       ref: ${{ github.sha }}
+      require_secured: true
     permissions:
       contents: read
 

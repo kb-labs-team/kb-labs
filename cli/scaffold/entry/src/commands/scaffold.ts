@@ -303,7 +303,7 @@ async function runDefault(
 
 export const scaffoldRun = defineSystemCommand({
   name: 'run',
-  scope: 'project',
+  scope: 'platform',
   jsonTest: { noSafeValidPath: 'Scaffold writes generated files into the selected output directory.' },
   description: 'Scaffold <entity> <name> from blocks',
   category: 'scaffold',

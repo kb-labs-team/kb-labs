@@ -45,6 +45,11 @@ function writeEvidence(root: string, claim: Record<string, unknown>): { run: str
   return { run, plan };
 }
 
+function executeCoverageCommand(context: unknown, input: unknown): unknown {
+  const executable = command as unknown as { handler: { execute: (context: unknown, input: unknown) => unknown } };
+  return executable.handler.execute(context, input);
+}
+
 afterEach(() => { for (const dir of dirs.splice(0)) { rmSync(dir, { recursive: true, force: true }); } });
 
 describe('qa:coverage-show evidence mode', () => {
@@ -63,7 +68,7 @@ describe('qa:coverage-show evidence mode', () => {
     const ui = { warn: vi.fn(), success: vi.fn() };
     for (const [status, passed] of [['PASS', true], ['FAIL', false]] as const) {
       writeFileSync(run, JSON.stringify(nativeCaseReport(status, 'native smoke failed')));
-      const result = await command.handler.execute({ ui, cwd: root } as never, { flags: {
+      const result = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
         run, level: 'all', mode: 'local', json: true,
       } } as never);
       expect(result).toMatchObject({ schema: 'kb.qa-case-coverage/v1', releasePassed: passed });
@@ -76,7 +81,7 @@ describe('qa:coverage-show evidence mode', () => {
       configDigest: 'a'.repeat(64), logRef: 'artifacts/missing.log', logDigest: 'b'.repeat(64),
     });
     const ui = { warn: vi.fn(), success: vi.fn() };
-    const result = await command.handler.execute({ ui, cwd: root } as never, { flags: {
+    const result = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
       evidence: true, 'evidence-plan': plan, run, level: 'release', mode: 'local', json: false,
     } } as never) as { ok: boolean; error: { code: string; diagnostics?: Array<{ code: string; path?: string; message: string }> } };
 
@@ -90,7 +95,7 @@ describe('qa:coverage-show evidence mode', () => {
     const root = fixture();
     const { run, plan } = writeEvidence(root, { claimId: 'S-010.1', kind: {}, status: 'PASS' });
     const ui = { warn: vi.fn(), success: vi.fn() };
-    const malformed = await command.handler.execute({ ui, cwd: root } as never, { flags: {
+    const malformed = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
       evidence: true, 'evidence-plan': plan, run, level: 'release', mode: 'local', json: true,
     } } as never) as { ok: boolean; error: { code: string } };
     expect(malformed).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID' } });
@@ -104,7 +109,7 @@ describe('qa:coverage-show evidence mode', () => {
       configRef: 'config-redacted.json', configDigest: createHash('sha256').update('{"source":"user","secret":"[redacted]"}').digest('hex'),
       logRef: 'step.log', logDigest: createHash('sha256').update('journey passed\n').digest('hex'),
     });
-    const complete = await command.handler.execute({ ui, cwd: root } as never, { flags: {
+    const complete = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
       evidence: true, 'evidence-plan': validRun.plan, run: validRun.run, level: 'release', mode: 'local', json: true,
     } } as never);
     expect(complete).toMatchObject({ schema: 'kb.qa-case-coverage/v2', releasePassed: true, evidencePassed: true });
@@ -122,7 +127,7 @@ describe('qa:coverage-show evidence mode', () => {
       logRef: '../outside.log', logDigest: createHash('sha256').update(logText).digest('hex'),
     });
     const ui = { warn: vi.fn(), success: vi.fn() };
-    const result = await command.handler.execute({ ui, cwd: root } as never, { flags: {
+    const result = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
       evidence: true, 'evidence-plan': plan, run, level: 'release', mode: 'local', json: true,
     } } as never);
     expect(result).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED' } });
@@ -132,12 +137,65 @@ describe('qa:coverage-show evidence mode', () => {
   it('keeps legacy case-level coverage diagnostics unchanged', async () => {
     const root = fixture();
     const ui = { warn: vi.fn(), success: vi.fn() };
-    const result = await command.handler.execute({ ui, cwd: root } as never, { flags: {
+    const result = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
       level: 'release', mode: 'local', json: false,
     } } as never) as { ok: boolean; error: { diagnostics: Array<{ code: string; path: string; message: string }> } };
     expect(result.error.diagnostics).toEqual([
       expect.objectContaining({ code: 'KB_QA_CASE_COVERAGE_INCOMPLETE', path: 'S-010', message: 'Case S-010 is NOT RUN.' }),
     ]);
+  });
+
+  // case: S-315.3
+  it('blocks a planned release case until its journey result passes', async () => {
+    const root = fixture();
+    const scenario = join(root, 'docs', 'qa', 'scenarios', 'S-010-example.md');
+    writeFileSync(scenario, readFileSync(scenario, 'utf8').replace('status: active', 'status: planned'));
+    const ui = { warn: vi.fn(), success: vi.fn() };
+    const missing = await executeCoverageCommand({ ui, cwd: root }, { flags: {
+      level: 'release', mode: 'local', json: true,
+    } } as never) as { ok: boolean; error: { code: string; diagnostics: Array<{ code: string; path: string; message: string }> } };
+    expect(missing).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED' } });
+    expect(missing.error.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'KB_QA_CASE_COVERAGE_INCOMPLETE', path: 'S-010', message: expect.stringContaining('Case S-010 is planned with coverage result NOT RUN') }),
+    ]));
+
+    const run = join(root, 'runs', 'planned-pass.json');
+    writeFileSync(run, JSON.stringify({
+      schema: 'kb.qa-case-run/v2', runId: 'planned-pass', mode: 'local',
+      claims: [{ claimId: 'S-010.1', kind: 'journey', status: 'PASS' }],
+    }));
+    const passed = await executeCoverageCommand({ ui, cwd: root }, { flags: {
+      level: 'release', mode: 'local', run, json: true,
+    } } as never) as { ok: boolean; error: { code: string; diagnostics: Array<{ code: string; path: string; message: string }> } };
+    expect(passed).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED' } });
+    expect(passed.error.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'KB_QA_CASE_COVERAGE_INCOMPLETE', path: 'S-010', message: expect.stringContaining('Case S-010 is planned with coverage result PASS') }),
+    ]));
+
+    writeFileSync(scenario, readFileSync(scenario, 'utf8').replace('status: planned', 'status: active'));
+    const active = await executeCoverageCommand({ ui, cwd: root }, { flags: {
+      level: 'release', mode: 'local', run, json: true,
+    } } as never);
+    expect(active).toMatchObject({
+      schema: 'kb.qa-case-coverage/v1', releasePassed: true,
+      cases: [{ id: 'S-010', status: 'active', release: true, statusResult: 'PASS' }],
+    });
+  });
+
+  // case: S-315.1
+  it('fails closed when the release catalog has no applicable case steps', async () => {
+    const root = fixture();
+    const scenario = join(root, 'docs', 'qa', 'scenarios', 'S-010-example.md');
+    writeFileSync(scenario, readFileSync(scenario, 'utf8').replace('release: true', 'release: false'));
+    const ui = { warn: vi.fn(), success: vi.fn() };
+    const result = await executeCoverageCommand({ ui, cwd: root }, { flags: {
+      level: 'release', mode: 'local', json: true,
+    } } as never) as { ok: boolean; error: { code: string; diagnostics: Array<{ code: string; path: string; message: string }> } };
+    expect(result).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED' } });
+    expect(result.error.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'KB_QA_CASE_COVERAGE_INCOMPLETE', path: 'S-010', message: 'Case S-010 is NOT RUN.' }),
+      expect.objectContaining({ code: 'KB_QA_CASE_COVERAGE_INCOMPLETE', path: '<release-matrix>' }),
+    ]));
   });
 
   it('fails closed for a missing evidence plan and an inapplicable release matrix', async () => {
@@ -147,12 +205,12 @@ describe('qa:coverage-show evidence mode', () => {
     const casePath = join(emptyRoot, 'docs', 'qa', 'scenarios', 'S-010-example.md');
     writeFileSync(casePath, readFileSync(casePath, 'utf8').replace('modes: [local]', 'modes: [secured]'));
     const ui = { warn: vi.fn(), success: vi.fn() };
-    const missingPlan = await command.handler.execute({ ui, cwd: root } as never, { flags: {
+    const missingPlan = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
       evidence: true, run, level: 'release', mode: 'local', json: true,
     } } as never);
     expect(missingPlan).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED' } });
 
-    const empty = await command.handler.execute({ ui, cwd: emptyRoot } as never, { flags: {
+    const empty = await executeCoverageCommand({ ui, cwd: emptyRoot } as never, { flags: {
       evidence: true, level: 'release', mode: 'local', json: true,
     } } as never);
     expect(empty).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED' } });
@@ -188,7 +246,7 @@ describe('qa:coverage-show evidence mode', () => {
       }));
     }
     const ui = { warn: vi.fn(), success: vi.fn() };
-    const result = await command.handler.execute({ ui, cwd: root } as never, { flags: {
+    const result = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
       evidence: true, 'evidence-plan': plan, run: 'runs/one/run.json,runs/two/run.json', level: 'all', mode: 'local', json: true,
     } } as never) as { cases: Array<{ steps: Array<{ configRefs: Array<{ runId: string; runRoot: string; path: string }>; logRefs: Array<{ runId: string; runRoot: string; path: string }> }> }> };
     expect(result.cases[0]?.steps[0]?.configRefs).toEqual([
@@ -232,7 +290,7 @@ describe('qa:coverage-show evidence mode', () => {
     cpSync(upload, restored, { recursive: true });
     rmSync(join(restored, 'qa-evidence', 'pc001-2', 'step-PC-001.2.log'));
     const ui = { warn: vi.fn(), success: vi.fn() };
-    const result = await command.handler.execute({ ui, cwd: root } as never, { flags: {
+    const result = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
       evidence: true, 'evidence-plan': join(root, 'plan.json'),
       run: join(restored, 'installer-case-local-agent-commit-default.json'),
       level: 'release', mode: 'local', json: false,
@@ -244,7 +302,7 @@ describe('qa:coverage-show evidence mode', () => {
     ]));
 
     writeFileSync(join(restored, 'qa-evidence', 'pc001-2', 'step-PC-001.2.log'), 'corrupted after restore\n');
-    const damaged = await command.handler.execute({ ui, cwd: root } as never, { flags: {
+    const damaged = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
       evidence: true, 'evidence-plan': join(root, 'plan.json'),
       run: join(restored, 'installer-case-local-agent-commit-default.json'),
       level: 'release', mode: 'local', json: false,

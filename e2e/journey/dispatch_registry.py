@@ -56,6 +56,14 @@ RUNNER_GROUPS = {
     "service-modes": ("agent:commit", "service-secured:explore"),
 }
 
+
+def runner_installs_platform(selector: str) -> bool:
+    """Whether the registered runner must provide an installed-receipt identity."""
+    runner = RUNNERS.get(selector)
+    if runner is None:
+        raise ValueError(f"unknown journey runner: {selector}")
+    return selector != "devkit:agent-guidance"
+
 def runners_for_source(source: str, mode: str) -> set[str]:
     if source == "e2e/journey/agent_guidance_steps.py":
         return {"devkit:agent-guidance"} if mode == "local" else set()

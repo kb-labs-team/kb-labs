@@ -901,6 +901,38 @@ class DispatchRegistryTests(unittest.TestCase):
             self.assertEqual(local_declarations["selected_fixture"]["cases"], ("TEST-MODE.1",))
             self.assertEqual(full_declarations, declarations)
 
+    def test_fixture_helper_reachability_ignores_nested_name_collisions(self):
+        with tempfile.TemporaryDirectory(prefix="journey-fixture-helper-collision-") as temporary:
+            root = Path(temporary)
+            source_path = root / "e2e/journey/fixture_group.py"
+            source_path.parent.mkdir(parents=True)
+            source_path.write_text(
+                "def selected_fixture(journey):\n"
+                "    journey.step('owner claim', 'test', lambda: None, cases=['TEST.OWNER'])\n"
+                "    def nested_declaration():\n"
+                "        journey.step('nested owner claim', 'test', lambda: None, cases=['TEST.NESTED'])\n"
+                "    same_name(journey)\n"
+                "\n"
+                "def same_name(journey):\n"
+                "    journey.step('module helper claim', 'test', lambda: None, cases=['TEST.MODULE'])\n"
+                "\n"
+                "def unrelated_scope():\n"
+                "    def same_name(journey):\n"
+                "        journey.step('colliding nested claim', 'test', lambda: None, cases=['TEST.COLLISION'])\n",
+                encoding="utf-8",
+            )
+            namespace = {"__file__": str(source_path)}
+            exec(compile(source_path.read_text(encoding="utf-8"), str(source_path), "exec"), namespace)
+            local_runner = SimpleNamespace(
+                journey_sources=("e2e/journey/fixture_group.py",), mode="local", claim_family="journey")
+            with patch.dict("dispatch_registry.RUNNERS", {"fixture:local": local_runner}, clear=True):
+                declarations = fixture_group_declarations(
+                    (namespace["selected_fixture"],), "fixture:local", root)
+
+            self.assertEqual(declarations["selected_fixture"]["cases"],
+                             ("TEST.MODULE", "TEST.NESTED", "TEST.OWNER"))
+            self.assertNotIn("TEST.COLLISION", declarations["selected_fixture"]["cases"])
+
     def test_installer_fixture_claims_are_declared_for_the_outer_graph(self):
         from installer_case_steps import (run_apply_scenario_step, run_doctor_root_isolation_step,
                                           run_installer_case_steps, run_invalid_request_step,
@@ -925,6 +957,91 @@ class DispatchRegistryTests(unittest.TestCase):
                           {name: spec.get("depends_on", ()) for name, spec in graph_groups.items()},
                           groups=graph_groups)
         self.assertTrue(graph.group_selected(f"isolated-fixture:{run_installer_case_steps.__name__}"))
+
+        selection = JourneySelection(
+            requested=("S-348.4",), claims=frozenset({"S-348.4"}), owning_steps={},
+            prerequisite_steps=frozenset(), prerequisite_flows=frozenset(), capabilities=frozenset(),
+            runner_selector="service-local:explore", requested_runners="",
+        )
+        local_declarations = fixture_group_declarations(groups, "service-local:explore", root)
+        self.assertTrue(
+            {f"S-348.{step}" for step in range(1, 8)}.issubset(
+                set(local_declarations[run_installer_case_steps.__name__]["cases"])),
+            "S-348 helper claims must route through the local installer fixture group",
+        )
+        local_groups = {f"isolated-fixture:{name}": spec for name, spec in local_declarations.items()}
+        local_graph = FlowGraph(
+            Journey("local", "s348-installer-fixture-selection", selection=selection),
+            {name: spec.get("depends_on", ()) for name, spec in local_groups.items()},
+            groups=local_groups,
+        )
+        self.assertTrue(local_graph.group_selected(f"isolated-fixture:{run_installer_case_steps.__name__}"))
+
+    def test_s2704_studio_browser_claim_resolves_for_local_and_keeps_secured_owner(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/runner.py"
+        line, declaration = next(
+            (line, item) for line, item in _case_declarations(source, root).items()
+            if item.get("name") == "Studio browser result for S-270.4"
+            and "S-270.4" in item.get("cases", ())
+        )
+        self.assertEqual(declaration["runners"], ["service-local:explore"])
+        coverage = [{"mode": "local", "cases": [{"id": "S-270", "status": "planned", "release": True, "steps": [{
+            "stepId": "S-270.4", "claims": [{"source": source, "kind": "journey", "line": line}],
+        }]}]}]
+        resolved = selection_from_coverage(coverage, "S-270.4", mode="local")
+        self.assertEqual(resolved["runners"], ["service-local:explore"])
+        self.assertIn(source, resolved["stepSources"])
+        self.assertTrue(resolved["prerequisiteSteps"], "Studio browser prerequisites must remain selected")
+
+    def test_s347_studio_analytics_claims_are_local_and_individually_registered(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/runner.py"
+        for case_id in ("S-347.1", "S-347.2"):
+            with self.subTest(case=case_id):
+                line, declaration = next(
+                    (line, item) for line, item in _case_declarations(source, root).items()
+                    if case_id in (item.get("cases") or ())
+                    and item.get("name") == "Studio analytics overview shows local event totals after restart"
+                )
+                self.assertEqual(declaration["cases"], [case_id])
+                self.assertEqual(declaration["runners"], ["service-local:explore"])
+                coverage = [{"mode": "local", "cases": [{"id": "S-347", "status": "planned",
+                    "release": True, "steps": [{"stepId": case_id, "claims": [{
+                        "source": source, "kind": "journey", "line": line,
+                    }]}]}]}]
+                resolved = selection_from_coverage(coverage, case_id, mode="local")
+                self.assertEqual(resolved["runners"], ["service-local:explore"])
+
+    def test_s196_cli_claims_route_to_the_service_runner_that_executes_them(self):
+        root = Path(__file__).resolve().parents[2]
+        expected_runners = {"service-local:explore", "service-secured:explore"}
+        declarations = (
+            ("S-196.1", "e2e/journey/project_identity_steps.py"),
+            ("S-196.2", "e2e/journey/project_identity_steps.py"),
+            ("S-196.3", "e2e/journey/project_identity_steps.py"),
+            ("S-196.4", "e2e/journey/project_identity_steps.py"),
+            ("S-196.5", "e2e/journey/runner.py"),
+        )
+        for case_id, source in declarations:
+            with self.subTest(case=case_id):
+                line, declaration = next(
+                    (line, item) for line, item in _case_declarations(source, root).items()
+                    if case_id in (item.get("cases") or ())
+                )
+                self.assertEqual(set(declaration["runners"]), expected_runners)
+                coverage = [{"mode": "secured", "cases": [{
+                    "id": "S-196", "status": "planned", "release": True,
+                    "steps": [{"stepId": case_id, "claims": [{
+                        "source": source, "kind": "journey", "line": line,
+                    }]}],
+                }]}]
+                resolved = selection_from_coverage(coverage, case_id, mode="secured")
+                self.assertEqual(resolved["runners"], ["service-secured:explore"])
+                self.assertIn("e2e/journey/project_identity_steps.py" if case_id != "S-196.5"
+                              else "e2e/journey/runner.py", resolved["stepSources"])
+                if case_id in {"S-196.2", "S-196.3", "S-196.4"}:
+                    self.assertIn("register isolated project A and B", resolved["prerequisiteSteps"])
 
     def test_fixture_claim_prerequisites_use_the_shared_resolver_steps(self):
         from tempfile import TemporaryDirectory

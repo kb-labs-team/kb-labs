@@ -82,6 +82,11 @@ beforeEach(() => {
 });
 
 describe('scaffold:run', () => {
+  // case: S-346.1
+  it('is available from the platform root without registered project context', () => {
+    expect(scaffoldRun.scope).toBe('platform');
+  });
+
   it('SS-01: missing entity name — exits with an error and does not write files', async () => {
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });

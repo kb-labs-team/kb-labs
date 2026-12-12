@@ -5,6 +5,7 @@ from journey_values import journey_value
 
 import json
 import os
+import platform
 import runpy
 import shlex
 import signal
@@ -16,18 +17,22 @@ from pathlib import Path
 from collections.abc import Mapping
 
 from platform_state_dump import dump_platform_state, failure_dump_environment
-from dispatch_registry import RUNNERS
+from dispatch_registry import RUNNERS, runner_installs_platform
 from scoreboard import write_scoreboards
 from journey_resources import case_catalog_root, journey_module
 from invocations import print_report_text, write_report_json, write_report_text
 from journey_selection import JourneySelection, JourneySelectionError, read_journey_selection, use_journey_selection
 import redaction
+from journey_evidence import bind_release_candidate_to_report, fetch_verified_release_candidate_identity
 
 
 class RunnerSignalTermination(RuntimeError):
     def __init__(self, signum: int):
         self.signum = signum
         super().__init__(f"received {signal.Signals(signum).name}")
+
+
+RUNNER_INSTALLED_RECEIPT_DIGEST: str | None = None
 
 
 @contextmanager
@@ -86,6 +91,49 @@ def _runner_report_environment(namespace: dict | None) -> dict[str, str]:
 def write_case_scoreboards(summary_path: str | Path) -> None:
     report_dir = Path(summary_path).parent
     write_scoreboards(report_dir, case_catalog_root())
+
+
+def _report_file_state(report_dir: Path) -> dict[Path, tuple[int, int]]:
+    state = {}
+    for path in (*report_dir.glob("service-*.json"), *report_dir.glob("installer-case-*.json")):
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        state[path] = (stat.st_mtime_ns, stat.st_size)
+    return state
+
+
+def _bind_release_candidate_reports(report_dir: Path, before: Mapping[Path, tuple[int, int]],
+                                    identity: Mapping[str, str], *, runner_exit_code: int,
+                                    runner_selector: str, installed_release_digest: str | None) -> None:
+    """Bind only report files changed by this runner invocation."""
+    for path, state in _report_file_state(report_dir).items():
+        if before.get(path) == state:
+            continue
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        case_run = report.get("case_run") if isinstance(report, dict) else None
+        if not isinstance(case_run, Mapping) or case_run.get("mode") != "local":
+            continue
+        report_selector = case_run.get("runnerSelector")
+        if not isinstance(report_selector, str):
+            raise ValueError(f"Journey report {path.name} has no registered runner identity")
+        requires_installed_receipt = runner_installs_platform(report_selector)
+        existing_digest = case_run.get("installedReleaseDigest")
+        if (installed_release_digest is None and requires_installed_receipt):
+            raise ValueError("Journey runner did not snapshot the installed receipt digest before teardown")
+        if existing_digest is not None and existing_digest != installed_release_digest:
+            raise ValueError(f"Journey report {path.name} receipt digest does not match installed platform")
+        if installed_release_digest is not None:
+            report["case_run"] = {**case_run, "installedReleaseDigest": installed_release_digest}
+        bound = bind_release_candidate_to_report(
+            report, identity, os_name=platform.system(),
+            require_installed_receipt=requires_installed_receipt)
+        bound["execution"] = {"runnerSelector": runner_selector, "exitCode": runner_exit_code}
+        write_report_json(path, bound, env=os.environ)
 
 
 def record_runner_failure(summary_path: str | Path, mode: str, error: BaseException, phase: str,
@@ -229,6 +277,8 @@ def _record_process_failure(summary_path: str | Path, mode: str, error: BaseExce
 
 def run_runner(runner_path: str | Path, summary_path: str | Path, mode: str,
                selection: JourneySelection | None = None) -> int:
+    global RUNNER_INSTALLED_RECEIPT_DIGEST
+    RUNNER_INSTALLED_RECEIPT_DIGEST = None
     namespace = None
     phase = "startup"
     exit_code = 0
@@ -279,6 +329,10 @@ def run_runner(runner_path: str | Path, summary_path: str | Path, mode: str,
             _record_process_failure(summary_path, mode, error, phase, namespace, selection)
             exit_code = 1
     finally:
+        if namespace is not None:
+            digest = namespace.get("CLEAN_INSTALL_RECEIPT_DIGEST")
+            if isinstance(digest, str) and len(digest) == 64:
+                RUNNER_INSTALLED_RECEIPT_DIGEST = digest.casefold()
         cleanup = namespace.get("cleanup") if namespace is not None else None
         if callable(cleanup):
             try:
@@ -301,7 +355,30 @@ def main() -> int:
                 raise ValueError(f"unknown registered journey runner {selection.runner_selector!r}")
             runner_path = journey_module("runner.py")
             mode = runner.mode
-            return run_runner(runner_path, summary_path, mode, selection)
+            identity = None
+            report_dir = Path(summary_path).parent
+            before = {}
+            if journey_value("KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED", "false").casefold() == "true":
+                identity = fetch_verified_release_candidate_identity(
+                    expected_source_commit=journey_value("KB_JOURNEY_EXPECTED_SOURCE_COMMIT", ""),
+                    actual_source_commit=journey_value("KB_JOURNEY_GIT_REVISION", ""),
+                    expected_release_index_sha256=journey_value("KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256", ""),
+                    download_base_url=journey_value("KB_CREATE_DOWNLOAD_BASE_URL", ""),
+                )
+                identity.update({
+                    "sourceTree": journey_value("KB_JOURNEY_EXPECTED_SOURCE_TREE", ""),
+                    "releaseDigest": journey_value("KB_JOURNEY_EXPECTED_RELEASE_DIGEST", ""),
+                    "inventorySha256": journey_value("KB_JOURNEY_EXPECTED_INVENTORY_SHA256", ""),
+                })
+                before = _report_file_state(report_dir)
+            result = run_runner(runner_path, summary_path, mode, selection)
+            if identity is not None:
+                _bind_release_candidate_reports(
+                    report_dir, before, identity, runner_exit_code=result,
+                    runner_selector=selection.runner_selector,
+                    installed_release_digest=RUNNER_INSTALLED_RECEIPT_DIGEST,
+                )
+            return result
     except BaseException as error:
         if isinstance(error, SystemExit) and error.code in (None, 0):
             return 0

@@ -20,6 +20,8 @@ export interface PluginHandlerFailureContext {
   pluginVersion: string;
   command: string;
   correlationId: string;
+  executionId?: string;
+  runId?: string;
   logger: ILogger;
   logContext: PlatformLogContext;
   returnedFailure?: boolean;
@@ -44,7 +46,11 @@ function recordPluginFailure(
   sourceFailure?: { sourceCode?: string; sourceErrorClass: string; sourceMessage?: string; failureMode: 'thrown' | 'returned'; sourceHintType: string },
 ): void {
   const logger = createContextLogger(context.logger, context.logContext)
-    .forOperation('plugin.handler.failed', { correlationId: context.correlationId })
+    .forOperation('plugin.handler.failed', {
+      correlationId: context.correlationId,
+      executionId: context.executionId,
+      runId: context.runId,
+    })
     .forPlugin({ pluginId: context.pluginId });
   const logError = asError(error);
   const stack = diagnosticStack ?? error.stack;

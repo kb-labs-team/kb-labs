@@ -241,5 +241,90 @@ class CleanInstallCaseEvidenceTests(unittest.TestCase):
             self.assertEqual(pc_case["claimedCount"], 0)
 
 
+class ReleaseMatrixReportCollectionTests(unittest.TestCase):
+    def test_scoped_artifact_download_keeps_same_named_linux_and_macos_runner_reports(self):
+        from validate_release_candidate_matrix import load_reports
+
+        with tempfile.TemporaryDirectory(prefix="journey-scoped-reports-") as temporary:
+            root = Path(temporary)
+            linux_agent = root / "service-journey-results-ubuntu-agent-explore"
+            linux_service = root / "service-journey-results-ubuntu-service-local-explore"
+            macos = root / "service-journey-results-macos-native"
+            for directory in (linux_agent, linux_service, macos):
+                directory.mkdir(parents=True)
+            duplicate_name = "installer-case-local-agent-explore-default.json"
+            reports = (
+                (linux_agent / duplicate_name, "agent:explore", "linux"),
+                (linux_service / duplicate_name, "service-local:explore", "linux"),
+                (macos / "installer-case-local-native-macos-agent-explore-run.json",
+                 "agent:explore", "darwin"),
+            )
+            for path, selector, os_name in reports:
+                path.write_text(json.dumps({
+                    "schema": "kb.service-journey/v1", "status": "PASS", "steps": [],
+                    "case_run": {"mode": "local", "runnerSelector": selector,
+                                 "profile": {"os": os_name}, "claims": [
+                                     {"claimId": "S-298.1", "kind": "journey", "status": "PASS"},
+                                 ]},
+                }), encoding="utf-8")
+
+            collected, problems = load_reports(root)
+
+            self.assertEqual(problems, [])
+            self.assertEqual(len(collected), 3)
+            identities = {(item["case_run"]["runnerSelector"], item["case_run"]["profile"]["os"])
+                          for item in collected}
+            self.assertEqual(identities, {
+                ("agent:explore", "linux"), ("service-local:explore", "linux"),
+                ("agent:explore", "darwin"),
+            })
+
+    def test_unpacked_artifact_scope_uses_promoted_reports_and_resolves_native_manifest_locally(self):
+        from hashlib import sha256
+        from validate_release_candidate_matrix import load_reports, native_execution_problems
+
+        with tempfile.TemporaryDirectory(prefix="journey-unpacked-artifacts-") as temporary:
+            root = Path(temporary)
+            linux_scope = root / "service-journey-results-ubuntu-agent-explore"
+            mac_scope = root / "service-journey-results-macos-native"
+            native_scope = mac_scope / "native/macos/commit/index/run-123"
+            native_scope.mkdir(parents=True)
+            linux_scope.mkdir()
+            candidate = {
+                "sourceCommit": "b" * 40, "sourceTree": "c" * 40,
+                "releaseIndexSha256": "d" * 64, "releaseDigest": "e" * 64,
+                "inventorySha256": "f" * 64,
+            }
+            linux_report = {"schema": "kb.service-journey/v1", "status": "PASS",
+                            "steps": [], "case_run": {"runnerSelector": "agent:explore"}}
+            (linux_scope / "service-local.json").write_text(json.dumps(linux_report), encoding="utf-8")
+
+            promoted_name = "installer-case-native-macos-agent-explore-run-123.json"
+            promoted = {"schema": "kb.service-journey/v1", "status": "PASS", "steps": [],
+                        "case_run": {"runnerSelector": "agent:explore"},
+                        "nativeExecution": {"runId": "run-123", "runnerSelector": "agent:explore",
+                                            "exitCode": 0}}
+            promoted_bytes = (json.dumps(promoted, sort_keys=True) + "\n").encode()
+            (mac_scope / promoted_name).write_bytes(promoted_bytes)
+            # Raw runner output is retained for diagnosis but is not matrix evidence.
+            (native_scope / "service-raw.json").write_text(
+                json.dumps({"status": "FAIL", "unpromoted": True}), encoding="utf-8")
+            manifest = {
+                "schema": "kb.journey-native-execution/v1", "runId": "run-123", "status": "PASS",
+                **candidate,
+                "runners": [{"runnerSelector": "agent:explore", "exitCode": 0,
+                             "reports": [{"path": promoted_name,
+                                          "sha256": sha256(promoted_bytes).hexdigest()}]}],
+            }
+            (native_scope / "native-execution.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+            reports, problems = load_reports(root)
+
+            self.assertEqual(problems, [])
+            self.assertEqual(len(reports), 2)
+            self.assertFalse(any(report.get("unpromoted") for report in reports))
+            self.assertEqual(native_execution_problems(root, candidate), [])
+
+
 if __name__ == "__main__":
     unittest.main()

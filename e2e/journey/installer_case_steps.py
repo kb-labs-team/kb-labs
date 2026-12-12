@@ -8,6 +8,8 @@ import json
 import hashlib
 import base64
 import copy
+import ipaddress
+import errno
 import os
 import platform
 import re
@@ -19,12 +21,14 @@ import sys
 import tempfile
 import tarfile
 import threading
+import time
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Mapping, Sequence
 from urllib.parse import urlsplit
+from invocations import BackgroundCommand, start_background_command
 
 from platform_update_steps import _json_command
 from installed_fixture import (
@@ -53,9 +57,11 @@ from invocations import (
     read_ux_cli_stream,
     run_command as evidence_run_command,
     run_pty_command,
+    store_report_secret,
 )
 from journey_resources import (installer_case_fixture_root, installer_scenario_resources,
                                active_platform_root,
+                               preserved_fixture_roots,
                                register_preserved_fixture_root,
                                resource_root, snapshot_tree, workspace_resource)
 from commit_fixture import commit_fixture_source_version
@@ -82,6 +88,73 @@ def optional_component_selection_matrix() -> tuple[tuple[str, ...], ...]:
     return ((), ("workflow",), ("mcp",), ("studio",),
             ("workflow", "mcp"), ("workflow", "studio"),
             ("mcp", "studio"), ("workflow", "mcp", "studio"))
+
+
+@contextmanager
+def _temporary_installed_component_home(prefix: str, parent: Path):
+    """Keep a failed native S-348 installation available for owner-verified teardown."""
+    home = Path(tempfile.mkdtemp(prefix=prefix, dir=parent)).resolve()
+    try:
+        yield str(home)
+    except BaseException:
+        native_root = journey_value("KB_JOURNEY_NATIVE_ROOT", "")
+        current_name = Path(layout_value("currentLink")).name
+        host_state = Path(layout_value("hostStateDirectory"))
+        receipt_present = any(current.is_symlink()
+                              and (current / ".kb" / "v2" / "receipt.json").is_file()
+                              for current in home.rglob(current_name))
+        pid_present = any(record.parent == record.parents[len(host_state.parts)] / host_state
+                          for record in home.rglob("host.pid")
+                          if len(record.parents) > len(host_state.parts))
+        if native_root and (receipt_present or pid_present):
+            register_preserved_fixture_root(home)
+        raise
+    finally:
+        if home not in preserved_fixture_roots():
+            shutil.rmtree(home, ignore_errors=False)
+
+
+def component_profile_cli_command(platform_root: Path, args: Sequence[str]) -> list[str]:
+    """Address the CLI installed in this profile rather than relying on a shared PATH shim."""
+    executable = active_platform_root(platform_root) / ".kb/v2/bin/kb"
+    if not executable.is_file():
+        raise RuntimeError(f"installed component profile CLI is missing: {executable}")
+    return [str(executable), *args]
+
+
+def studio_component_browser_profile(components: Sequence[str]) -> str | None:
+    """Return the Studio browser profile explicitly required by S-348."""
+    selected = set(components)
+    if selected == {"studio"}:
+        return "studio-only"
+    if selected == {"workflow", "studio"}:
+        return "workflow-studio"
+    if selected == {"workflow", "mcp", "studio"}:
+        return "all"
+    return None
+
+
+def loopback_gateway_origin(health_url: str) -> str:
+    """Validate the installer's health URL before the Journey contacts its host."""
+    if not isinstance(health_url, str):
+        raise ValueError("Gateway health URL must be a string")
+    parsed = urlsplit(health_url)
+    try:
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("Gateway health URL has an invalid authority") from error
+    if (parsed.scheme not in {"http", "https"} or not hostname or not parsed.netloc
+            or parsed.username is not None or parsed.password is not None
+            or port is None or not 1 <= port <= 65535):
+        raise ValueError("Gateway health URL must be an HTTP(S) loopback URL with a valid port")
+    try:
+        is_loopback = ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        is_loopback = hostname.lower().rstrip(".") == "localhost"
+    if not is_loopback:
+        raise ValueError("Gateway health URL host must be loopback")
+    return f"{parsed.scheme}://{parsed.netloc}"
 
 
 def selected_component_service_ids(platform_bundle: dict, components: Sequence[str]) -> set[str]:
@@ -118,6 +191,62 @@ def selected_component_service_ids(platform_bundle: dict, components: Sequence[s
     return selected
 
 
+def component_profile_environment(base: Mapping[str, str], home: Path, project: Path,
+                                  label: str) -> dict[str, str]:
+    """Build a profile env that cannot inherit another Journey project or platform."""
+    home = Path(home).expanduser().resolve()
+    project = Path(project).expanduser().resolve()
+    child_env = dict(base)
+    child_env.update({
+        "HOME": str(home),
+        "XDG_DATA_HOME": str(home / ".local" / "share"),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+        "KB_JOURNEY_HOME_LABEL": label,
+        "KB_PROJECT_ROOT": str(project),
+    })
+    for key in ("KB_HOME", "KB_PLATFORM_ROOT", "KB_PROJECT_ID", "KB_NET_OFFSET", "OPENAI_API_KEY"):
+        child_env.pop(key, None)
+    child_env["PATH"] = str(home / ".local" / "bin") + os.pathsep + child_env.get("PATH", "")
+    return child_env
+
+
+def start_historical_workflow_port_holder(port: int = 7778) -> BackgroundCommand | None:
+    """Start an unrelated child listener, or preserve an existing listener untouched."""
+    source = (
+        "import socket, sys, time\n"
+        "listener = socket.socket()\n"
+        "try:\n"
+        "    listener.bind(('127.0.0.1', int(sys.argv[1])))\n"
+        "    listener.listen(1)\n"
+        "except OSError as error:\n"
+        "    print(f'bind-error:{error.errno}', flush=True)\n"
+        "    raise SystemExit(0)\n"
+        "print('listening', flush=True)\n"
+        "time.sleep(3600)\n"
+    )
+    process = start_background_command([sys.executable, "-c", source, str(port)])
+    if process.wait_for_output("listening", timeout=5):
+        if process.poll() is not None:
+            process.wait(timeout=5)
+            raise RuntimeError("historical Workflow-port holder exited after reporting readiness")
+        return process
+    if process.poll() is None:
+        process.stop(timeout=5)
+    else:
+        process.wait(timeout=5)
+    output = "".join(process.lines)
+    if f"bind-error:{errno.EADDRINUSE}" in output:
+        return None
+    raise RuntimeError(f"historical Workflow-port holder did not start safely: {output}")
+
+
+def stop_historical_workflow_port_holder(process: BackgroundCommand | None) -> None:
+    """Stop only the child listener created by start_historical_workflow_port_holder."""
+    if process is not None:
+        process.stop(timeout=5)
+
+
 def gateway_graph_port(plan: dict, label: str) -> int:
     """Read the externally allocated Gateway port without treating service metadata as listeners."""
     services = plan.get("serviceGraph", {}).get("services", [])
@@ -149,7 +278,8 @@ def assert_unselected_capability_absent(status: int, body: bytes, capability: st
 def run_installed_component_selection_matrix_step(*, launcher: str, stable_index: Path,
                                                    platform_root: Path,
                                                    selection: JourneySelection | None,
-                                                   env: Mapping[str, str] | None) -> Journey:
+                                                   env: Mapping[str, str] | None,
+                                                   registry: str) -> Journey:
     """Install each public component selection into its own HOME and root."""
     journey = Journey("local", "installed-component-selection-matrix", selection=selection)
 
@@ -174,21 +304,14 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
 
         selections = optional_component_selection_matrix()
         for profile_index, components in enumerate(selections):
-            with tempfile.TemporaryDirectory(prefix=f"s348-profile-{profile_index}-",
-                                             dir=Path(env["HOME"])) as isolated_home:
+            with _temporary_installed_component_home(f"s348-profile-{profile_index}-",
+                                                      Path(env["HOME"])) as isolated_home:
                 home = Path(isolated_home)
                 root = home / "platform"
                 project = home / "project"
                 project.mkdir()
-                child_env = dict(env)
-                child_env["HOME"] = str(home)
-                child_env["XDG_DATA_HOME"] = str(home / ".local" / "share")
-                child_env["XDG_CONFIG_HOME"] = str(home / ".config")
-                child_env["XDG_CACHE_HOME"] = str(home / ".cache")
-                child_env["KB_JOURNEY_HOME_LABEL"] = f"s348-profile-{profile_index}"
-                for key in ("KB_HOME", "KB_PLATFORM_ROOT", "KB_NET_OFFSET", "OPENAI_API_KEY"):
-                    child_env.pop(key, None)
-                child_env["PATH"] = str(home / ".local" / "bin") + os.pathsep + child_env.get("PATH", "")
+                child_env = component_profile_environment(
+                    env, home, project, f"s348-profile-{profile_index}")
                 answered: set[str] = set()
 
                 def answer_prompts(transcript: str) -> str | None:
@@ -205,6 +328,8 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                             answered.add(prefix)
                             return answer
                     return None
+
+                historical_workflow_process = start_historical_workflow_port_holder()
 
                 try:
                     completed, _ = run_pty_command(
@@ -240,19 +365,22 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         raise RuntimeError(f"{components!r} install service graph {sorted(service_ids)!r} "
                                            f"does not match selection {sorted(expected_services)!r}")
 
-                    cli_version = evidence_run_command(["kb", "--version"], env=child_env, timeout=60)
+                    cli_version = evidence_run_command(
+                        component_profile_cli_command(root, ["--version"]), env=child_env, timeout=60)
                     if cli_version.returncode != 0 or not (cli_version.stdout or "").strip():
                         raise RuntimeError(f"CLI is unavailable after {components!r} install")
-                    auth_status = evidence_run_command(["kb", "auth", "status", "--json"],
-                                                       env=child_env, timeout=60)
+                    auth_status = evidence_run_command(
+                        component_profile_cli_command(root, ["auth", "status", "--json"]),
+                        env=child_env, timeout=60)
                     auth_data = decode_ux_success_result(read_ux_cli_result(auth_status))
                     sessions = auth_data.get("sessions", [])
                     if (auth_status.returncode != 0 or not isinstance(sessions, list) or not sessions
                             or sessions[0].get("authenticated") is not False):
                         raise RuntimeError(f"{components!r} install did not retain unauthenticated local CLI state")
 
-                    workflow_help = evidence_run_command(["kb", "workflow", "--help"],
-                                                         cwd=str(project), env=child_env, timeout=60)
+                    workflow_help = evidence_run_command(
+                        component_profile_cli_command(root, ["workflow", "--help"]),
+                        cwd=str(project), env=child_env, timeout=60)
                     workflow_available = workflow_help.returncode == 0
                     if workflow_available != ("workflow" in components):
                         raise RuntimeError(f"{components!r} selection produced workflow CLI availability="
@@ -272,11 +400,15 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                             or json.loads(local_access_patch.get("json", "null")) != "local"):
                         raise RuntimeError(f"{components!r} install did not resolve the local no-login scope")
                     health_url = plan.get("host", {}).get("healthUrl")
-                    parsed_health = urlsplit(health_url or "")
-                    if not parsed_health.scheme or not parsed_health.netloc:
+                    try:
+                        gateway_url = loopback_gateway_origin(health_url or "")
+                    except ValueError:
                         raise RuntimeError(f"{components!r} plan omitted a loopback host health URL")
-                    gateway_url = f"{parsed_health.scheme}://{parsed_health.netloc}"
+                    parsed_health = urlsplit(health_url)
                     project_id = receipt.get("projectId")
+                    if not isinstance(project_id, str) or not project_id:
+                        raise RuntimeError(f"{components!r} install receipt omitted its registered project ID")
+                    child_env["KB_PROJECT_ID"] = project_id
 
                     # The baseline REST route starts the registered project's runtime. All
                     # missing-capability probes below use the same local, tokenless scope.
@@ -293,6 +425,152 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         read_ux_http_result(rest_body, rest_status)
                     except ValueError as error:
                         raise RuntimeError("registered local project runtime health returned no UX envelope") from error
+
+                    workflow_run_ids: dict[str, str] = {}
+                    if "workflow" in components:
+                        from workflow_steps import (_run_id, _terminal_run, _wait_for_workflow_fixtures,
+                                                    _workflow_run_jobs, prepare_workflow_fixtures)
+
+                        prepare_workflow_fixtures(project, include_command_fixture=True)
+                        _wait_for_workflow_fixtures(env=child_env, cwd=project,
+                                                    clock=time.monotonic, sleep=time.sleep)
+                        success_envelope = evidence_run_command(
+                            ["kb", "workflow", "run", "--workflow-id=journey-hello",
+                             '--input={"message":"s348-selected"}', "--json"],
+                            cwd=str(project), env=child_env, timeout=120)
+                        if success_envelope.returncode != 0:
+                            raise RuntimeError(f"selected Workflow profile could not start the success fixture: "
+                                               f"{(success_envelope.stdout or '')[-800:]}")
+                        success_data = decode_ux_success_result(read_ux_cli_result(success_envelope))
+                        success_id = _run_id(success_data)
+                        success_detail = _terminal_run(success_id, env=child_env, cwd=project)
+                        success_steps = [step for job in _workflow_run_jobs(
+                            success_detail, "kb workflow runs view --json=all") for step in job["steps"]]
+                        if (success_detail.get("status") != "success"
+                                or not any("s348-selected" in json.dumps(step.get("outputs", {}))
+                                           or "s348-selected" in str(step.get("output", ""))
+                                           for step in success_steps)):
+                            raise RuntimeError(f"selected Workflow success fixture did not complete as expected: "
+                                               f"{success_detail!r}")
+
+                        failure_envelope = evidence_run_command(
+                            ["kb", "workflow", "run", "--workflow-id=journey-fails", "--json"],
+                            cwd=str(project), env=child_env, timeout=120)
+                        if failure_envelope.returncode != 0:
+                            raise RuntimeError(f"selected Workflow profile could not start the failure fixture: "
+                                               f"{(failure_envelope.stdout or '')[-800:]}")
+                        failure_data = decode_ux_success_result(read_ux_cli_result(failure_envelope))
+                        failure_id = _run_id(failure_data)
+                        failure_detail = _terminal_run(failure_id, env=child_env, cwd=project)
+                        failure_steps = [step for job in _workflow_run_jobs(
+                            failure_detail, "kb workflow runs view --json=all") for step in job["steps"]
+                            if step.get("status") == "failed"]
+                        failure_message = str(failure_steps[0].get("error", {}).get("message", "")) \
+                            if failure_steps and isinstance(failure_steps[0].get("error"), dict) else ""
+                        if (failure_detail.get("status") != "failed" or not failure_steps
+                                or "exit code 23" not in failure_message):
+                            raise RuntimeError(f"selected Workflow failure fixture omitted its catalogued error: "
+                                               f"{failure_detail!r}")
+                        workflow_run_ids = {"success": success_id, "failure": failure_id}
+
+                    if "mcp" in components:
+                        from service_runner import prepare_mcp_projects, request_mcp
+                        from mcp_project_steps import cli_mcp_read_parity
+                        from mcp_tool_names import commit_tool
+                        from unittest.mock import patch
+
+                        if not registry:
+                            raise RuntimeError("MCP component checks require the installed Journey package registry")
+                        (home / ".npmrc").write_text(f"registry={registry}\n", encoding="utf-8")
+                        child_env.update({
+                            "NPM_CONFIG_REGISTRY": registry,
+                            "KB_JOURNEY_PLATFORM_ROOT": str(root),
+                            "KB_JOURNEY_PROJECT_FIXTURES_FILE": str(home / "project-fixtures.json"),
+                            "GATEWAY_URL": gateway_url,
+                        })
+                        store_report_secret(child_env, "OPENAI_API_KEY", "kb-labs-s348-mock-key",
+                                            "S-348 optional MCP fixture key")
+                        git_init = evidence_run_command(["git", "init", "-q", str(project)],
+                                                       cwd=str(home), env=child_env, timeout=30)
+                        if git_init.returncode != 0:
+                            raise RuntimeError("could not initialize the MCP profile's disposable project fixture")
+                        staged_fixture = project / "s348-commit-fixture.md"
+                        staged_fixture.write_text("S-348 selected MCP component fixture.\n", encoding="utf-8")
+                        git_add = evidence_run_command(["git", "-C", str(project), "add", staged_fixture.name],
+                                                      cwd=str(project), env=child_env, timeout=30)
+                        if git_add.returncode != 0:
+                            raise RuntimeError("could not stage the MCP profile's deterministic Commit plan input")
+                        try:
+                            with patch.dict(os.environ, child_env):
+                                prepare_mcp_projects(str(project), registry, child_env, evidence_run_command)
+                                initialize_status, initialized, _ = request_mcp(
+                                    project_service_path(project_id, "mcp"), step="S-348.4 MCP initialize",
+                                    payload={"jsonrpc": "2.0", "id": 3484, "method": "initialize",
+                                             "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                                                        "clientInfo": {"name": "kb-labs-s348", "version": "1.0"}}})
+                                if (initialize_status != 200 or not isinstance(initialized, dict)
+                                        or not isinstance(initialized.get("result"), dict)):
+                                    raise RuntimeError("selected project MCP endpoint did not initialize")
+                                list_status, listed, _ = request_mcp(
+                                    project_service_path(project_id, "mcp"), step="S-348.4 MCP tools/list",
+                                    payload={"jsonrpc": "2.0", "id": 3485, "method": "tools/list", "params": {}})
+                                tools = listed.get("result", {}).get("tools", []) if isinstance(listed, dict) else []
+                                tool_name = commit_tool("commit plan show")
+                                if (list_status != 200 or not isinstance(tools, list)
+                                        or not any(isinstance(tool, dict) and tool.get("name") == tool_name
+                                                   for tool in tools)):
+                                    raise RuntimeError(f"selected project MCP catalog omitted {tool_name}")
+                                parity_error = cli_mcp_read_parity(project_id, "", str(project))
+                                if parity_error:
+                                    raise RuntimeError(f"selected MCP Commit plan call did not match CLI: {parity_error}")
+                        except Exception as error:
+                            raise RuntimeError(f"selected MCP project fixture failed: {error}") from error
+
+                    profile = studio_component_browser_profile(components)
+                    if profile is not None:
+                        from studio_steps import playwright_case_passed, run_studio_browser_step
+
+                        other_project = home / "other-project"
+                        other_project.mkdir()
+                        other_registration = evidence_run_command(
+                            ["kb", "project", "add", str(other_project), "--json"],
+                            cwd=str(project), env=child_env, timeout=120)
+                        if other_registration.returncode != 0:
+                            raise RuntimeError("could not register a second project for the Studio selection check")
+                        other_payload = decode_ux_success_result(read_ux_cli_result(other_registration))
+                        other_id = other_payload.get("project", {}).get("id")
+                        if not isinstance(other_id, str) or not other_id or other_id == project_id:
+                            raise RuntimeError("Studio project-selection fixture did not register a distinct project")
+                        studio_env = dict(child_env)
+                        studio_env.update({
+                            "GATEWAY_URL": gateway_url,
+                            "KB_ACCESS_MODE": "local",
+                            "KB_STUDIO_COMPONENT_SELECTION_PROFILE": profile,
+                            "KB_STUDIO_FRESH_HOST_JOURNEY": "1",
+                            "KB_STUDIO_FIRST_TIER_JOURNEY": "1",
+                            "KB_STUDIO_PROJECT_ID": project_id,
+                            "KB_STUDIO_PROJECT_NAME": project.name,
+                            "KB_STUDIO_OTHER_PROJECT_ID": other_id,
+                        })
+                        if profile == "all":
+                            studio_env["KB_STUDIO_PROJECT_A_HEALTHY_RUN_ID"] = workflow_run_ids["success"]
+                            studio_env["KB_STUDIO_DIAGNOSTIC_RUN_ID"] = workflow_run_ids["failure"]
+                        studio_json = home / "studio-component-selection.json"
+                        studio_env.update({
+                            "KB_STUDIO_PLAYWRIGHT_JSON": str(studio_json),
+                            "KB_STUDIO_PLAYWRIGHT_OUTPUT_DIR": str(home / "studio-component-selection-results"),
+                        })
+                        studio_selector = ("Studio-only profile selects a registered project"
+                                           if profile == "studio-only"
+                                           else "all selected capabilities expose successful and catalogued failed")
+                        passed, _, message = run_studio_browser_step(
+                            ["/opt/kb-studio-playwright/node_modules/.bin/playwright", "test",
+                             "--config=/opt/kb-studio-playwright/playwright.config.mjs",
+                             "--grep", studio_selector],
+                            studio_env, home / "studio-component-selection-report.json", "local", True,
+                            cases=["S-348.4"], timeout=300, step_name=f"Studio {profile} component selection")
+                        if not passed or not playwright_case_passed(studio_json, "S-348.4"):
+                            raise RuntimeError(f"selected Studio profile did not pass its browser check: {message}")
 
                     if "workflow" not in components:
                         workflow_path = project_service_path(project_id, "workflow", "health")
@@ -333,8 +611,9 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         assert_unselected_capability_absent(status, body, "Studio")
 
                     if not components:
-                        adapter_list = evidence_run_command(["kb", "adapter", "list", "--json"],
-                                                            cwd=str(project), env=child_env, timeout=120)
+                        adapter_list = evidence_run_command(
+                            component_profile_cli_command(root, ["adapter", "list", "--json"]),
+                            cwd=str(project), env=child_env, timeout=120)
                         adapter_data = decode_ux_success_result(read_ux_cli_result(adapter_list))
                         rows = {row.get("slot"): row for row in adapter_data.get("adapters", [])
                                 if isinstance(row, dict)}
@@ -374,6 +653,7 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                                           and user.get("handle") != "local-admin")):
                         raise RuntimeError(f"{components!r} local /auth/me did not identify local-admin")
                 finally:
+                    stop_historical_workflow_port_holder(historical_workflow_process)
                     if installed_path(root, "currentLink").is_symlink():
                         stopped = evidence_run_command([launcher, "stop", "--platform-root", str(root), "--json"],
                                                        env=child_env, timeout=120)
@@ -382,7 +662,236 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
 
     journey.step("install and verify all eight optional-component profiles",
                  "platform.install", install_and_inspect_matrix,
-                 cases=["S-348.1", "S-348.2", "S-348.3", "S-348.5"])
+                 cases=["S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5"],
+                 runners=("service-local:explore", "service-secured:explore"))
+    return journey
+
+
+def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
+                                         platform_root: Path,
+                                         selection: JourneySelection | None,
+                                         env: Mapping[str, str] | None,
+                                         registry: str) -> Journey:
+    """Exercise the installed request/plan/apply/receipt/restart contract for every selection."""
+    journey = Journey("local", "machine-component-selection", selection=selection)
+
+    def install_machine_requests() -> None:
+        if env is None or "HOME" not in env:
+            raise RuntimeError("machine component selection requires an isolated Journey HOME")
+        try:
+            index = json.loads(Path(stable_index).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError("could not read the sealed release index for machine component selection") from error
+        bundles = index.get("platforms", []) if isinstance(index, dict) else []
+        platform_bundle = next((item for item in bundles if isinstance(item, dict)
+                                and item.get("serviceSelection")), None)
+        if not isinstance(platform_bundle, dict):
+            raise RuntimeError("sealed release index does not declare serviceSelection metadata")
+
+        def child_environment(home: Path, label: str) -> dict[str, str]:
+            (home / ".npmrc").write_text(f"registry={registry}\n", encoding="utf-8")
+            child_env = dict(env)
+            child_env.update({
+                "HOME": str(home),
+                "XDG_DATA_HOME": str(home / ".local" / "share"),
+                "XDG_CONFIG_HOME": str(home / ".config"),
+                "XDG_CACHE_HOME": str(home / ".cache"),
+                "KB_JOURNEY_HOME_LABEL": label,
+                "NPM_CONFIG_REGISTRY": registry,
+                "npm_config_registry": registry,
+                "PATH": str(home / ".local" / "bin") + os.pathsep + child_env.get("PATH", ""),
+            })
+            for key in ("KB_HOME", "KB_PLATFORM_ROOT", "KB_NET_OFFSET", "OPENAI_API_KEY"):
+                child_env.pop(key, None)
+            return child_env
+
+        def write_request(path: Path, root: Path, project: Path, components: list[str] | None,
+                          gateway_url: str) -> None:
+            request = {
+                "schema": "kb.create/v2",
+                "platform": {"channel": "stable"},
+                "serviceProfile": "default",
+                "source": "registry",
+                "policy": "compatible",
+                "platformRoot": str(root),
+                "projectRoot": str(project),
+                "gatewayUrl": gateway_url,
+            }
+            if components is not None:
+                request["components"] = components
+            path.write_text(json.dumps(request, sort_keys=True), encoding="utf-8")
+
+        def assert_plan(plan: dict, components: list[str], bundle: dict) -> None:
+            canonical_components = sorted(components)
+            request = plan.get("request", {})
+            if request.get("components") != canonical_components:
+                raise RuntimeError(f"machine request {components!r} planned components "
+                                   f"{request.get('components')!r}")
+            patch = next((item for item in plan.get("configPatches", [])
+                          if isinstance(item, dict) and item.get("path") == "/platform/components"), None)
+            if (not isinstance(patch, dict)
+                    or json.loads(patch.get("json", "null")) != canonical_components):
+                raise RuntimeError(f"machine request {components!r} did not preserve its component config patch")
+            actual = {row.get("id") for row in plan.get("serviceGraph", {}).get("services", [])
+                      if isinstance(row, dict)}
+            expected = selected_component_service_ids(bundle, components)
+            if actual != expected:
+                raise RuntimeError(f"machine request {components!r} graph {sorted(actual)!r} "
+                                   f"does not match selection {sorted(expected)!r}")
+
+        selections: tuple[list[str], ...] = tuple(list(items) for items in optional_component_selection_matrix())
+        for selection_index, components in enumerate(selections):
+            with _temporary_installed_component_home(f"s348-agent-{selection_index}-",
+                                                      Path(env["HOME"])) as isolated_home:
+                home = Path(isolated_home)
+                child_env = child_environment(home, f"s348-agent-{selection_index}")
+                root, project = home / "platform", home / "project"
+                project.mkdir()
+                request_path = home / "install-request.json"
+                write_request(request_path, root, project, components,
+                              unused_loopback_gateway_url())
+                try:
+                    planned = evidence_run_command(
+                        [launcher, "plan", "--json", "--index", str(stable_index), "--input", str(request_path)],
+                        env=child_env, timeout=180)
+                    if planned.returncode != 0:
+                        raise RuntimeError(f"agent/CI plan for {components!r} failed: "
+                                           f"{(planned.stdout or '')[-1600:]} {(planned.stderr or '')[-800:]}")
+                    plan_data = decode_ux_success_result(read_kb_create_cli_result("plan", planned))
+                    plan = plan_data.get("plan") if isinstance(plan_data, dict) else None
+                    if not isinstance(plan, dict):
+                        raise RuntimeError(f"agent/CI plan for {components!r} omitted the resolved plan")
+                    assert_plan(plan, components, platform_bundle)
+
+                    applied = evidence_run_command(
+                        [launcher, "apply", "--json", "--index", str(stable_index), "--input", str(request_path)],
+                        env=child_env, timeout=1200)
+                    if applied.returncode != 0:
+                        raise RuntimeError(f"agent/CI apply for {components!r} failed: "
+                                           f"{(applied.stdout or '')[-1600:]} {(applied.stderr or '')[-800:]}")
+                    apply_data = decode_ux_success_result(read_kb_create_cli_result("apply", applied))
+                    receipt_path = installed_path(root, "currentLink", ".kb/v2/receipt.json")
+                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                    receipt_plan = receipt.get("plan", {})
+                    if (receipt.get("ok") is False or receipt_plan.get("request", {}).get("components") != components
+                            or (isinstance(apply_data, dict) and apply_data.get("receipt") is not None
+                                and apply_data["receipt"].get("plan", {}).get("request", {}).get("components")
+                                != components)):
+                        raise RuntimeError(f"agent/CI apply receipt lost component selection {components!r}")
+                    assert_plan(receipt_plan, components, platform_bundle)
+
+                    restarted = evidence_run_command(
+                        [launcher, "restart", "--platform-root", str(root), "--json"],
+                        env=child_env, timeout=180)
+                    if restarted.returncode != 0:
+                        raise RuntimeError(f"agent/CI restart for {components!r} failed: "
+                                           f"{(restarted.stdout or '')[-1200:]} {(restarted.stderr or '')[-800:]}")
+                    doctor = evidence_run_command([launcher, "doctor", "--platform-root", str(root), "--json"],
+                                                  env=child_env, timeout=180)
+                    doctor_data = decode_ux_success_result(read_kb_create_cli_result("doctor", doctor))
+                    if (doctor.returncode != 0 or doctor_data.get("installed") is not True
+                            or doctor_data.get("running") is not True or doctor_data.get("reachable") is not True):
+                        raise RuntimeError(f"agent/CI selection {components!r} did not survive restart")
+                    restarted_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                    assert_plan(restarted_receipt.get("plan", {}), components, platform_bundle)
+                finally:
+                    if installed_path(root, "currentLink").is_symlink():
+                        stopped = evidence_run_command([launcher, "stop", "--platform-root", str(root), "--json"],
+                                                       env=child_env, timeout=120)
+                        if stopped.returncode != 0:
+                            raise RuntimeError(f"could not stop temporary agent/CI host for {components!r}")
+
+        # An omitted field is normalized to the supported minimum profile by the request boundary.
+        with _temporary_installed_component_home("s348-agent-omitted-",
+                                                 Path(env["HOME"])) as isolated_home:
+            home = Path(isolated_home)
+            root, project = home / "platform", home / "project"
+            project.mkdir()
+            request_path = home / "install-request.json"
+            child_env = child_environment(home, "s348-agent-omitted")
+            write_request(request_path, root, project, None, unused_loopback_gateway_url())
+            omitted = evidence_run_command(
+                [launcher, "plan", "--json", "--index", str(stable_index), "--input", str(request_path)],
+                env=child_env, timeout=180)
+            omitted_data = decode_ux_success_result(read_kb_create_cli_result("plan", omitted))
+            omitted_plan = omitted_data.get("plan", {})
+            assert_plan(omitted_plan, [], platform_bundle)
+            applied = evidence_run_command(
+                [launcher, "apply", "--json", "--index", str(stable_index), "--input", str(request_path)],
+                env=child_env, timeout=1200)
+            if applied.returncode != 0:
+                raise RuntimeError(f"omitted agent selection failed to apply: "
+                                   f"{(applied.stdout or '')[-1600:]} {(applied.stderr or '')[-800:]}")
+            receipt_path = installed_path(root, "currentLink", ".kb/v2/receipt.json")
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            omitted_receipt_plan = receipt.get("plan", {})
+            if omitted_receipt_plan.get("request", {}).get("components") != []:
+                raise RuntimeError("omitted agent selection was not normalized to empty in the receipt")
+            assert_plan(omitted_receipt_plan, [], platform_bundle)
+            try:
+                restarted = evidence_run_command(
+                    [launcher, "restart", "--platform-root", str(root), "--json"],
+                    env=child_env, timeout=180)
+                if restarted.returncode != 0:
+                    raise RuntimeError(f"omitted agent selection did not restart: "
+                                       f"{(restarted.stdout or '')[-1200:]} {(restarted.stderr or '')[-800:]}")
+                doctor = evidence_run_command(
+                    [launcher, "doctor", "--platform-root", str(root), "--json"],
+                    env=child_env, timeout=180)
+                doctor_data = decode_ux_success_result(read_kb_create_cli_result("doctor", doctor))
+                if (doctor.returncode != 0 or doctor_data.get("installed") is not True
+                        or doctor_data.get("running") is not True or doctor_data.get("reachable") is not True):
+                    raise RuntimeError("omitted agent selection did not remain healthy after restart")
+                assert_plan(json.loads(receipt_path.read_text(encoding="utf-8")).get("plan", {}),
+                            [], platform_bundle)
+            finally:
+                if installed_path(root, "currentLink").is_symlink():
+                    stopped = evidence_run_command([launcher, "stop", "--platform-root", str(root), "--json"],
+                                                   env=child_env, timeout=120)
+                    if stopped.returncode != 0:
+                        raise RuntimeError("could not stop temporary omitted-selection host")
+
+        # Unknown names and indexes without release-owned selection metadata fail before apply.
+        with _temporary_installed_component_home("s348-agent-reject-",
+                                                 Path(env["HOME"])) as isolated_home:
+            home = Path(isolated_home)
+            root, project = home / "platform", home / "project"
+            project.mkdir()
+            child_env = child_environment(home, "s348-agent-reject")
+            request_path = home / "install-request.json"
+            write_request(request_path, root, project, ["unknown"], unused_loopback_gateway_url())
+            unknown = evidence_run_command(
+                [launcher, "plan", "--json", "--index", str(stable_index), "--input", str(request_path)],
+                env=child_env, timeout=180)
+            unknown_error = decode_ux_error_result(read_kb_create_cli_result("plan", unknown))
+            if unknown.returncode == 0 or unknown_error.get("code") != "KB_INSTALL_INCOMPATIBLE_COMPONENTS":
+                raise RuntimeError(f"unknown agent component was not rejected by planning: {unknown_error!r}")
+            if installed_path(root, "currentLink").exists():
+                raise RuntimeError("unknown agent component created an installation before rejection")
+
+            old_index = home / "index-without-selection-metadata.json"
+            old_index_fixture = workspace_resource("e2e/platform/fixtures/release-index-v2.json")
+            old_index_data = json.loads(old_index_fixture.read_text(encoding="utf-8"))
+            old_index_bundles = old_index_data.get("platforms", [])
+            if (not old_index_bundles or any(item.get("serviceSelection")
+                                             for item in old_index_bundles if isinstance(item, dict))):
+                raise RuntimeError("metadata-less V2 release-index fixture unexpectedly has selection metadata")
+            shutil.copyfile(old_index_fixture, old_index)
+            write_request(request_path, root, project, [], unused_loopback_gateway_url())
+            unsupported = evidence_run_command(
+                [launcher, "plan", "--json", "--index", str(old_index), "--input", str(request_path)],
+                env=child_env, timeout=180)
+            unsupported_error = decode_ux_error_result(read_kb_create_cli_result("plan", unsupported))
+            if (unsupported.returncode == 0 or unsupported_error.get("code") != "KB_INSTALL_INCOMPATIBLE_COMPONENTS"
+                    or "does not declare component selection metadata" not in unsupported_error.get("message", "")):
+                raise RuntimeError(f"metadata-less release index was not rejected at the selection boundary: "
+                                   f"{unsupported_error!r}")
+            if installed_path(root, "currentLink").exists():
+                raise RuntimeError("metadata-less release index created an installation before rejection")
+
+    journey.step("resolve, apply, receipt, and restart all machine component selections",
+                 "platform.install", install_machine_requests, cases=["S-348.7"],
+                 runners=("service-local:explore", "service-secured:explore"))
     return journey
 
 
@@ -448,7 +957,8 @@ def run_local_component_selection_prompt_step(*, launcher: str, stable_index: Pa
             temporary_root.cleanup()
 
     journey.step("show optional component choices before applying the install plan",
-                 "platform.install", inspect_component_choices, cases=["S-348.6"])
+                 "platform.install", inspect_component_choices, cases=["S-348.6"],
+                 runners=("service-local:explore", "service-secured:explore"))
     return journey
 
 
@@ -2907,8 +3417,14 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
         journey.steps.extend(profile_journey.steps)
         matrix_journey = run_installed_component_selection_matrix_step(
             launcher=launcher, stable_index=stable_index,
-            platform_root=platform_root, selection=journey.selection_boundary, env=env)
+            platform_root=platform_root, selection=journey.selection_boundary, env=env,
+            registry=registry)
         journey.steps.extend(matrix_journey.steps)
+        machine_journey = run_machine_component_selection_step(
+            launcher=launcher, stable_index=stable_index,
+            platform_root=platform_root, selection=journey.selection_boundary, env=env,
+            registry=registry)
+        journey.steps.extend(machine_journey.steps)
 
     journey.step_guard = installer_primary_host_guard(platform_root, launcher, run_command)
     journey.step("compare installed candidate bytes with sealed provenance", "platform.install",

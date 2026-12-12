@@ -18,6 +18,37 @@ import jsonl
 
 
 class WorkflowJourneyTests(unittest.TestCase):
+    def test_s351_input_log_check_requires_the_step_output_marker(self):
+        self.assertTrue(workflow_steps._workflow_input_marker_present(
+            "journey-input=hello\n", "hello"))
+        for unrelated in ("journey-hello\n", "other hello-workflow\n", "journey-input=hello-world\n"):
+            with self.subTest(logs=unrelated):
+                self.assertFalse(workflow_steps._workflow_input_marker_present(unrelated, "hello"))
+
+    def test_s270_workflow_log_query_requires_exact_filters_and_distinct_step_execution_ids(self):
+        plugin_id = "@kb-labs/journey-workflow-command"
+        run_id = "workflow-run-1"
+        matching = {"pluginId": plugin_id, "runId": run_id, "level": "error",
+                    "executionId": "step-execution-1"}
+        envelope = {"data": {"data": {"logs": [matching]}}}
+
+        self.assertEqual(workflow_steps._workflow_failure_log_records(
+            envelope, plugin_id=plugin_id, run_id=run_id), [matching])
+
+        invalid_records = (
+            [matching, None],
+            [{**matching, "pluginId": "@other/plugin"}],
+            [{**matching, "runId": "another-run"}],
+            [{**matching, "level": "info"}],
+            [{**matching, "executionId": run_id}],
+            [{key: value for key, value in matching.items() if key != "executionId"}],
+        )
+        for records in invalid_records:
+            with self.subTest(records=records):
+                with self.assertRaises(AssertionError):
+                    workflow_steps._workflow_failure_log_records(
+                        {"data": {"data": {"logs": records}}}, plugin_id=plugin_id, run_id=run_id)
+
     def test_local_process_probe_uses_the_shared_harness_process_owner(self):
         with patch("workflow_steps.probe_harness_command") as probe:
             probe.return_value = CompletedProcess(["ps"], 0, "S\n", "")
@@ -510,6 +541,15 @@ class WorkflowJourneyTests(unittest.TestCase):
                               "journey-cancel": "cancel-run", "journey-progress": "progress-run",
                               "real-work": "real-run", "journey-rerun": "source-run"}.get(workflow_arg, "failed-run")
                     output = {"ok": True, "data": {"runId": run_id, "status": "queued"}}
+                elif args[:3] == ["logs", "query", "--plugin-id"]:
+                    plugin_id = args[3]
+                    run_id = args[args.index("--run-id") + 1]
+                    self.assertEqual(plugin_id, "@kb-labs/journey-workflow-command")
+                    output = {"ok": True, "data": {"data": {"logs": [{
+                        "level": "error", "pluginId": plugin_id, "runId": run_id,
+                        "executionId": "step-execution-270", "correlationId": "workflow-error-correlation",
+                        "msg": "workflow plugin failure [REDACTED]", "source": "workflow-plugin-execution",
+                    }]}}}
                 elif args[:3] == ["workflow", "runs", "cancel"]:
                     if cancelled[0]:
                         return CompletedProcess(args, 1, "", stderr="Run is already finished")
@@ -572,7 +612,7 @@ class WorkflowJourneyTests(unittest.TestCase):
                         }]}]
                 elif args[:3] == ["workflow", "runs", "logs"]:
                     run_id = args[3]
-                    message = "hello hello-workflow" if run_id == "ok-run" else "journey-failure-diagnostic"
+                    message = "journey-input=hello" if run_id == "ok-run" else "journey-failure-diagnostic"
                     if run_id == "real-run":
                         marker = cwd / ".kb" / "workflow-marker"
                         marker.write_text("done")
@@ -717,6 +757,8 @@ class WorkflowJourneyTests(unittest.TestCase):
                 workflow_steps._local_process_running = old_process_running
 
         self.assertEqual(journey_env.get("KB_STUDIO_DIAGNOSTIC_RUN_ID"), "failed-run")
+        self.assertEqual(journey_env.get("KB_STUDIO_LOG_RUN_ID"), "command-failed-run")
+        self.assertEqual(journey_env.get("KB_STUDIO_LOG_EXECUTION_ID"), "step-execution-270")
         self.assertEqual(successful_workflow_commands, ["journey-hello"])
 
         result = journey.result()
@@ -737,7 +779,7 @@ class WorkflowJourneyTests(unittest.TestCase):
             "S-143.1", "S-143.2", "S-143.3", "S-143.4",
             "S-006.3", "S-007.1", "S-007.2", "S-007.3", "S-351.1", "S-351.2", "S-351.3", "S-009.1", "S-009.2", "S-009.3", "S-009.4", "PC-002.5",
             "S-198.9",
-            "S-029.1", "S-029.2", "S-029.3", "S-029.4", "S-044.1", "S-044.2", "S-044.3", "S-044.4",
+            "S-029.1", "S-029.2", "S-029.3", "S-029.4", "S-270.6", "S-044.1", "S-044.2", "S-044.3", "S-044.4",
             "S-044.5", "S-044.6", "S-044.7", "S-044.8", "S-044.9",
             "S-056.1", "S-056.2", "S-056.3",
         })

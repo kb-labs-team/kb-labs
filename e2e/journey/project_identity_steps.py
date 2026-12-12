@@ -8,6 +8,7 @@ from project_service_path import project_service_path
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -32,6 +33,37 @@ def _cli_success(result: CompletedProcess[str]):
 
 def _cli_error(result: CompletedProcess[str]):
     return decode_ux_error_result(read_ux_cli_result(result))
+
+
+def project_add_identity_problem(payload: object, project: Path) -> str | None:
+    """Validate the public project identity returned by `kb project add`."""
+    row = payload.get("project", {}) if isinstance(payload, dict) else {}
+    if not isinstance(row, dict):
+        return f"project add omitted the identity for {project.name}"
+    identifier = row.get("id")
+    path = row.get("path")
+    name = row.get("name")
+    if not isinstance(identifier, str) or not identifier:
+        return f"project add omitted the ID for {project.name}"
+    if path != str(project.resolve()):
+        return f"project add omitted the canonical path for {project.name}"
+    if name != project.name:
+        return f"project add returned the wrong project name for {project.name}"
+    return None
+
+
+def has_unknown_project_recovery_action(hint: object) -> bool:
+    """Accept only the concrete recovery actions promised by S-196.4."""
+    if not isinstance(hint, str):
+        return False
+    normalized = " ".join(hint.replace("`", "").replace('"', "").split())
+    add_action = re.search(r"\bkb\s+project\s+add\s+(?:<[^>]+>|[^\s\"'`]+)", normalized, re.IGNORECASE)
+    cd_action = re.search(
+        r"\bcd\s+(?:into|to)\s+(?:(?:an?|the)\s+)?registered\s+project\b",
+        normalized,
+        re.IGNORECASE,
+    )
+    return add_action is not None or cd_action is not None
 
 
 def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], registry: str,
@@ -75,25 +107,27 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
             if len(projects) != len(step_ids):
                 raise RuntimeError("project registry fixture step mapping is incomplete")
             for project, step_id in zip(projects, step_ids):
-                result = run(project, "project", "add", str(project), "--json", step_id=step_id)
+                result = run(fixture_root, "project", "add", str(project), "--json", step_id=step_id)
                 if result.returncode != 0:
                     return f"kb project add failed for {project.name}: {(result.stderr or result.stdout).strip()}"
                 try:
                     payload = _cli_success(result)
                 except ValueError as error:
                     return f"kb project add returned an invalid UX result for {project.name}: {error}"
-                row = payload.get("project", {}) if isinstance(payload, dict) else {}
-                identifier = row.get("id") if isinstance(row, dict) else None
-                path = row.get("path") if isinstance(row, dict) else None
-                if not isinstance(identifier, str) or not identifier or path != str(project.resolve()):
-                    return f"kb project add omitted the canonical ID or path for {project.name}"
-                ids[project] = identifier
+                identity_problem = project_add_identity_problem(payload, project)
+                if identity_problem:
+                    return identity_problem
+                row = payload["project"]
+                ids[project] = row["id"]
+            if any(not project.is_dir() or not (project / ".git").is_dir() for project in projects):
+                return "project registration did not preserve both initialized repository directories"
             if ids[projects[0]] == ids[projects[1]] or (projects[1] / ".kb").exists():
                 return "project registrations were not distinct or project B was modified"
             return None
 
         journey.step("register isolated project A and B", "projects", registration,
-                     cases=["S-043.1", "S-196.1"])
+                     cases=["S-043.1", "S-196.1"],
+                     runners=("service-local:explore", "service-secured:explore"))
 
         def list_projects() -> str | None:
             result = run(fixture_root, "project", "list", "--json", step_id="S-043.2")
@@ -223,7 +257,8 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
             return None
 
         journey.step("list and select each current project", "projects", current_project_identity,
-                     cases=["S-196.2"], requires=("step:register isolated project A and B",))
+                     cases=["S-196.2"], requires=("step:register isolated project A and B",),
+                     runners=("service-local:explore", "service-secured:explore"))
 
         def project_plugin_commands() -> str | None:
             commands = ((projects[0], ("qa", "cases", "list", "--help"), "@kb-labs/qa"),
@@ -343,6 +378,22 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
 
         def current_project_config() -> str | None:
             for project in projects:
+                try:
+                    lock_path = project / layout_value('versionStatePaths.kb_marketplace_lock')
+                    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    lock = {"plugins": {}}
+                except (OSError, json.JSONDecodeError):
+                    return f"could not inspect installed plugins before configuring {project.name}"
+                locked_plugins = lock.get("plugins") if isinstance(lock, dict) else None
+                if not isinstance(locked_plugins, dict):
+                    return f"could not inspect installed plugins before configuring {project.name}"
+                if "@kb-labs/commit" not in locked_plugins:
+                    version = _registry_version("@kb-labs/commit", registry, project, env, command_runner)
+                    installed = run(project, "marketplace", "install", f"@kb-labs/commit@{version}",
+                                    "--json", step_id="journey.setup")
+                    if installed.returncode != 0:
+                        return f"could not install Commit settings schema in {project.name}: {(installed.stderr or installed.stdout).strip()}"
                 value = json.dumps([{
                     "id": f"journey-{project.name}", "label": project.name, "path": ".",
                 }])
@@ -361,7 +412,9 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
                     payload = _cli_success(result)
                 except ValueError as error:
                     return f"config show returned an invalid UX result from {project.name} subdirectory: {error}"
-                rows = payload.get("rows", []) if isinstance(payload, dict) else []
+                # `kb config show --json` exposes its flattened config rows as
+                # `fields` in the public success payload.
+                rows = payload.get("fields", []) if isinstance(payload, dict) else []
                 scopes = next((row for row in rows if isinstance(row, dict)
                                and row.get("field") == "plugins.commit.scope.scopes"), None)
                 if (not isinstance(scopes, dict) or scopes.get("source") not in ("project", "both")
@@ -370,7 +423,8 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
             return None
 
         journey.step("resolve effective config from each project subdirectory", "projects", current_project_config,
-                     cases=["S-196.3"], requires=("step:register isolated project A and B",))
+                     cases=["S-196.3"], requires=("step:register isolated project A and B",),
+                     runners=("service-local:explore", "service-secured:explore"))
 
         def unknown_project_and_local_command() -> str | None:
             result = run(fixture_root, "config", "show", "--json", step_id="S-196.4")
@@ -381,7 +435,7 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
             if result.returncode == 0 or error.get("code") != "KB_PROJECT_UNKNOWN":
                 return "project-scoped config show outside registered roots did not return KB_PROJECT_UNKNOWN"
             hint = error.get("hint", "")
-            if "kb project add" not in hint and "cd" not in hint:
+            if not has_unknown_project_recovery_action(hint):
                 return "KB_PROJECT_UNKNOWN did not explain the project registration or cd recovery"
             local = run(fixture_root, "--version", step_id="S-196.4")
             if local.returncode != 0:
@@ -390,7 +444,8 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
 
         journey.step("reject unknown project context and keep local CLI commands available", "projects",
                      unknown_project_and_local_command, cases=["S-196.4"],
-                     requires=("step:register isolated project A and B",))
+                     requires=("step:register isolated project A and B",),
+                     runners=("service-local:explore", "service-secured:explore"))
 
 
 def run_project_registration_case_steps(journey: Journey, cli: str, env: dict[str, str],
@@ -681,7 +736,7 @@ def run_project_registry_corruption_case_step(
                                 redacted_record_path = str(record.get("path", "")).replace(
                                     str(Path(env["HOME"]).resolve()), "~", 1)
                                 reason = f"projects[{record_index}].id {corrupt_id} does not match registered path {redacted_record_path}"
-                                redacted_registry_file = str(registry_file).replace(
+                                redacted_registry_file = str(registry_file.resolve()).replace(
                                     str(Path(env["HOME"]).resolve()), "~", 1)
                                 expected_diagnostic_message = catalogued_error_message(
                                     "KB_PROJECT_REGISTRY_CORRUPT").format(

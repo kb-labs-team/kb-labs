@@ -8,12 +8,13 @@ export function computeQACaseCoverage(
   mode: QACaseMode,
 ): QACaseCoverage {
   const matchingRuns = runs.filter(run => run.mode === mode);
+  const applicableCaseIds = new Set(cases.filter(testCase => testCase.modes.includes(mode)).map(testCase => testCase.id));
   const coverageCases = cases.map(testCase => {
     if (!testCase.modes.includes(mode)) {
       return { id: testCase.id, title: testCase.title, status: testCase.status, release: testCase.release, statusResult: 'NOT REQUIRED' as const, reason: `Case does not apply to ${mode} mode.`, steps: [] };
     }
-    if (testCase.status !== 'active') {
-      return { id: testCase.id, title: testCase.title, status: testCase.status, release: testCase.release, statusResult: 'NOT REQUIRED' as const, reason: `${testCase.status} cases are retained for reference and are not gated.`, steps: [] };
+    if (testCase.status !== 'active' && !testCase.release) {
+      return { id: testCase.id, title: testCase.title, status: testCase.status, release: testCase.release, statusResult: 'NOT REQUIRED' as const, reason: `${testCase.status} cases without a release obligation are retained for reference and are not gated.`, steps: [] };
     }
     const steps = testCase.steps.map(step => {
       const stepClaims = claims.filter(claim => claim.stepId === step.id);
@@ -41,18 +42,24 @@ export function computeQACaseCoverage(
       return { stepId: step.id, status, ...(reason ? { reason } : {}), claims: stepClaims };
     });
     const statuses = steps.map(step => step.status);
-    const statusResult: QACaseCoverage['cases'][number]['statusResult'] = testCase.status !== 'active' ? 'NOT REQUIRED'
-      : statuses.includes('FAIL') ? 'FAIL'
+    const statusResult: QACaseCoverage['cases'][number]['statusResult'] = testCase.status !== 'active' && !testCase.release ? 'NOT REQUIRED'
+      : testCase.release && steps.length === 0 ? 'NOT COVERED'
+        : statuses.includes('FAIL') ? 'FAIL'
         : statuses.includes('NOT COVERED') ? 'NOT COVERED'
           : statuses.includes('NOT RUN') ? 'NOT RUN'
             : 'PASS';
-    const reason = statusResult === 'PASS'
-      ? undefined
-      : steps.find(step => step.status === statusResult)?.reason ?? (statusResult === 'NOT REQUIRED' ? 'Case is not gated.' : undefined);
+    const reason = testCase.release && testCase.status !== 'active'
+      ? `${testCase.status} release case has coverage result ${statusResult}; release cases must be active after installed journey verification before release readiness can pass.`
+      : statusResult === 'PASS'
+        ? undefined
+        : steps.find(step => step.status === statusResult)?.reason ?? (statusResult === 'NOT REQUIRED' ? 'Case is not gated.' : undefined);
     return { id: testCase.id, title: testCase.title, status: testCase.status, release: testCase.release, statusResult, ...(reason ? { reason } : {}), steps };
   });
-  const releasePassed = coverageCases.every(testCase =>
-    testCase.status !== 'active' || !testCase.release || testCase.statusResult === 'PASS' || testCase.statusResult === 'NOT REQUIRED');
+  const requiredCases = cases.filter(testCase => testCase.release && testCase.modes.includes(mode));
+  const hasRequiredMatrix = requiredCases.length > 0 && requiredCases.every(testCase => testCase.steps.length > 0);
+  const releasePassed = hasRequiredMatrix && coverageCases.every(testCase =>
+    !testCase.release || !applicableCaseIds.has(testCase.id)
+      || testCase.status === 'active' && testCase.statusResult === 'PASS');
   return { schema: 'kb.qa-case-coverage/v1', mode, cases: coverageCases, releasePassed };
 }
 
@@ -69,6 +76,7 @@ export function computeQACaseEvidenceCoverage(
     mode: run.mode,
     claims: run.claims.map(({ claimId, kind, status }) => ({ claimId, kind, status })),
   })), mode);
+  const applicableCaseIds = new Set(cases.filter(testCase => testCase.modes.includes(mode)).map(testCase => testCase.id));
   const matchingRuns = runs.filter(run => run.mode === mode);
   const profileKey = (profile: Record<string, string> | undefined): string => JSON.stringify(Object.entries(profile ?? {}).sort(([a], [b]) => a.localeCompare(b)));
   const planValid = Boolean(expectedPlan && expectedPlan.schema === 'kb.qa-evidence-plan/v1' && expectedPlan.mode === mode
@@ -114,10 +122,9 @@ export function computeQACaseEvidenceCoverage(
       };
     }),
   }));
-  const evidencePassed = coverageCases.every(testCase => testCase.status !== 'active' || !testCase.release
-    || testCase.statusResult === 'NOT REQUIRED'
+  const evidencePassed = coverageCases.every(testCase => !testCase.release || !applicableCaseIds.has(testCase.id)
     || testCase.steps.every(step => step.evidenceStatus === 'COMPLETE'));
-  const requiredCases = cases.filter(testCase => testCase.status === 'active' && testCase.release && testCase.modes.includes(mode));
+  const requiredCases = cases.filter(testCase => testCase.release && testCase.modes.includes(mode));
   const hasRequiredMatrix = requiredCases.length > 0 && requiredCases.every(testCase => testCase.steps.length > 0);
   return {
     schema: 'kb.qa-case-coverage/v2',

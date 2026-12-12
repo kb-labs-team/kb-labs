@@ -403,21 +403,66 @@ describe('QA case coverage', () => {
     expect(isQACaseClaimKind(['unit'])).toBe(false);
   });
 
-  it('filters by mode and marks planned, draft, or historical cases NOT REQUIRED', () => {
+  it('gates planned release cases but excludes release-false cases and inapplicable modes', () => {
     const directory = fixture();
     const active = parsedCase(directory);
-    const planned = { ...active, id: 'S-011', status: 'planned' as const, release: true, modes: ['secured' as const], steps: active.steps.map(step => ({ ...step, id: step.id.replace('S-010', 'S-011') })) };
+    const planned = { ...active, id: 'S-011', status: 'planned' as const, release: true, modes: ['local' as const], steps: active.steps.map(step => ({ ...step, id: step.id.replace('S-010', 'S-011') })) };
     const historical = { ...planned, id: 'S-012', status: 'historical' as const };
     const draft = { ...planned, id: 'S-013', status: 'draft' as const, release: false };
     const modeOnly = { ...active, id: 'S-014', modes: ['secured' as const], steps: active.steps.map(step => ({ ...step, id: step.id.replace('S-010', 'S-014') })) };
     const result = computeQACaseCoverage([active, planned, draft, historical, modeOnly], [], [], 'local');
     expect(result.cases[0]?.steps[0]).toMatchObject({ status: 'NOT COVERED', reason: expect.any(String) });
-    expect(result.cases[1]).toMatchObject({ statusResult: 'NOT REQUIRED', reason: expect.any(String) });
+    expect(result.cases[1]?.steps[0]).toMatchObject({ status: 'NOT COVERED' });
+    expect(result.cases[1]).toMatchObject({ statusResult: 'NOT COVERED', status: 'planned', release: true });
     expect(result.cases[2]).toMatchObject({ statusResult: 'NOT REQUIRED', reason: expect.any(String) });
-    expect(result.cases[3]).toMatchObject({ statusResult: 'NOT REQUIRED', reason: expect.any(String) });
+    expect(result.cases[3]).toMatchObject({ statusResult: 'NOT COVERED', status: 'historical', release: true });
     expect(result.cases[4]).toMatchObject({ statusResult: 'NOT REQUIRED', reason: expect.stringContaining('local') });
+    expect(computeQACaseCoverage([historical], [], [], 'local').releasePassed).toBe(false);
     expect(result.cases.every(item => item.reason || item.statusResult === 'NOT COVERED')).toBe(true);
     expect(result.releasePassed).toBe(false);
+  });
+
+  // case: S-315.3
+  it('lets a planned release case pass only after each applicable step has a passing journey result', () => {
+    const directory = fixture();
+    const active = parsedCase(directory);
+    const planned = { ...active, status: 'planned' as const };
+    const claims = planned.steps.map(step => ({ id: step.id, stepId: step.id, kind: 'journey' as const, source: 'journey.py', line: 1 }));
+    const missing = computeQACaseCoverage([planned], claims, [], 'local');
+    expect(missing.cases[0]?.statusResult).toBe('NOT RUN');
+    expect(missing.releasePassed).toBe(false);
+    const complete = computeQACaseCoverage([planned], claims, planned.steps.map(step => run('local', step.id, 'PASS')), 'local');
+    expect(complete.cases[0]).toMatchObject({ status: 'planned', statusResult: 'PASS' });
+    expect(complete.cases[0]?.reason).toContain('must be active');
+    expect(complete.releasePassed).toBe(false);
+    const activeComplete = computeQACaseCoverage([{ ...planned, status: 'active' as const }], claims,
+      planned.steps.map(step => run('local', step.id, 'PASS')), 'local');
+    expect(activeComplete.releasePassed).toBe(true);
+
+    const evidencePlan: QACaseEvidencePlan = { schema: 'kb.qa-evidence-plan/v1', mode: 'local', candidateId: 'candidate-a', profile: { os: 'linux' } };
+    const evidenceMissing = computeQACaseEvidenceCoverage([planned], claims, [], 'local', evidencePlan);
+    expect(evidenceMissing.cases[0]).toMatchObject({ status: 'planned', statusResult: 'NOT RUN' });
+    expect(evidenceMissing.evidencePassed).toBe(false);
+    expect(evidenceMissing.releasePassed).toBe(false);
+    const completeEvidenceRun: QACaseEvidenceRunResult = {
+      schema: QA_CASE_EVIDENCE_RUN_SCHEMA, runId: 'planned-run', mode: 'local', recordPath: 'runs/planned.json',
+      candidateId: 'candidate-a', profile: evidencePlan.profile,
+      claims: planned.steps.map(step => ({ claimId: step.id, kind: 'journey' as const, status: 'PASS' as const,
+        configRef: 'artifacts/config.json', configDigest: 'a'.repeat(64), configVerified: true as const,
+        logRef: 'artifacts/log.txt', logDigest: 'b'.repeat(64), logVerified: true as const })),
+    };
+    const evidencePassForPlanned = computeQACaseEvidenceCoverage([planned], claims, [completeEvidenceRun], 'local', evidencePlan);
+    expect(evidencePassForPlanned).toMatchObject({ evidencePassed: true, releasePassed: false });
+  });
+
+  // case: S-315.3
+  it('fails closed when the legacy release matrix has no applicable release steps', () => {
+    expect(computeQACaseCoverage([], [], [], 'local').releasePassed).toBe(false);
+    const directory = fixture();
+    const testCase = parsedCase(directory);
+    const stepFree = computeQACaseCoverage([{ ...testCase, steps: [] }], [], [], 'local');
+    expect(stepFree.cases[0]).toMatchObject({ statusResult: 'NOT COVERED' });
+    expect(stepFree.releasePassed).toBe(false);
   });
 
   it('gives an executed failure precedence, reports unrun claims, and rejects unit-only release coverage', () => {
@@ -435,7 +480,7 @@ describe('QA case coverage', () => {
     expect(unitOnly.releasePassed).toBe(false);
   });
 
-  it('passes only when every active release step has a passing journey result for that mode', () => {
+  it('passes only when every applicable release step has a passing journey result for that mode', () => {
     const directory = fixture();
     const testCase = parsedCase(directory);
     const claims = testCase.steps.map(step => ({ id: step.id, stepId: step.id, kind: 'journey' as const, source: 'journey.py', line: 1 }));
