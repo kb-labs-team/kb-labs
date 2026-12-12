@@ -384,6 +384,13 @@ function main() {
     strict: true,
     skipLibCheck: true,
     esModuleInterop: true,
+    // Resolve workspace token types from their source. The built package
+    // declarations can widen `keyof typeof spacing` to `string | number |
+    // symbol`, which makes generated component props differ after a build.
+    baseUrl: srcPath,
+    paths: {
+      '@kb-labs/studio-ui-core': ['../../ui-core/src/index.ts'],
+    },
   });
   const checker = program.getTypeChecker();
 

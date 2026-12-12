@@ -20,10 +20,12 @@ class JourneyNativeLaneTests(unittest.TestCase):
 
     def test_release_matrix_preserves_artifact_scopes_when_collecting_reports(self):
         workflow = (ROOT / ".github/workflows/reusable-installer-journey.yml").read_text()
-        restore = workflow.split("- name: Restore journey results", 1)[1].split("- name:", 1)[0]
-        self.assertIn("pattern: service-journey-results-*", restore)
+        for mode in ("local", "secured"):
+            restore = workflow.split(f"- name: Restore {mode} journey results", 1)[1].split("- name:", 1)[0]
+            self.assertIn(f"pattern: service-journey-results-{mode}-*", restore)
+            self.assertIn(f"path: .journey/reports/{mode}", restore)
         self.assertNotIn("merge-multiple: true", workflow)
-        self.assertIn("find .journey/reports -type f -name 'service-*.json'", workflow)
+        self.assertIn("--reports .journey/reports/local", workflow)
 
     def test_compose_hydrates_full_candidate_identity_into_linux_runner(self):
         compose_command = require_compose_command(self)

@@ -368,13 +368,12 @@ test('reusable installer workflow runs a native macOS install from the candidate
   assert.equal(coverageNodeSetup.with['node-version-file'], 'package.json');
   const downloads = native.steps.find((step) => step.uses?.startsWith('actions/download-artifact@'));
   assert.equal(downloads.with.name, 'installer-journey-candidate');
-  const setup = native.steps.find((step) => step.name === 'Install candidate natively and smoke the installed CLI');
-  assert.equal(setup.run, 'e2e/journey/native-macos-smoke.sh');
+  const setup = native.steps.find((step) => step.name === 'Run the registered release Journey natively');
+  assert.equal(setup.run, 'e2e/journey/native-run.sh');
   assert.doesNotThrow(() => accessSync(path.join(root, setup.run), constants.X_OK));
-  assert.deepEqual(native.steps.filter((step) => step.run).map((step) => step.run), ['e2e/journey/native-macos-smoke.sh']);
   const upload = native.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
-  assert.equal(upload.with?.name, 'service-journey-results-macos-native');
-  assert.match(upload.with?.path, /\.journey\/reports\/service-native-macos\.json/);
+  assert.equal(upload.with?.name, 'service-journey-results-local-macos-native');
+  assert.ok(upload.with?.path.includes('.journey/reports/*-native-macos-*.json'));
   assert.match(upload.with?.path, /\.journey\/reports\/invocations\/native-macos\/\*\*/);
   assert.ok(coverage.needs.includes('native_macos'), 'release coverage includes the native Marketplace run');
   assert.ok(!native.steps.some((step) => step.uses?.startsWith('docker/')));
@@ -387,7 +386,8 @@ test('installer journey artifacts use safe names and preserve redacted command l
   const sanitizer = workflow.jobs.journey.steps.find((step) => step.id === 'artifact-name');
   assert.equal(sanitizer.if, 'always()');
   assert.equal(sanitizer.env.MATRIX_OS, '${{ matrix.os }}');
-  assert.equal(sanitizer.env.MATRIX_CASE, '${{ matrix.case }}');
+  assert.equal(sanitizer.env.MATRIX_CASE, '${{ matrix.case.selector }}');
+  assert.equal(sanitizer.env.MATRIX_MODE, '${{ matrix.case.mode }}');
   assert.equal(upload.with.name, '${{ steps.artifact-name.outputs.name }}');
   assert.match(upload.with.path, /\.journey\/reports\/invocations\/\*\*/);
   assert.doesNotMatch(upload.with.path, /container-outcomes\.json|containers\/\*\*/);

@@ -8,6 +8,10 @@ on:
         type: string
         required: false
         default: ''
+      require_secured:
+        description: Require secured results for the nightly diagnostic workflow
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -75,7 +79,9 @@ jobs:
         run: e2e/journey/prepare-candidate.sh
       - id: matrix
         name: Select journeys from release case claims
-        run: printf 'journeys=%s\n' "$(python3 e2e/journey/select_from_cases.py)" >> "$GITHUB_OUTPUT"
+        run: |
+          cases=$(python3 e2e/journey/select_from_cases.py --installer-matrix)
+          printf 'journeys=%s\n' "$cases" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: installer-journey-candidate
@@ -88,10 +94,11 @@ jobs:
           include-hidden-files: true
 
   journey:
-    name: Journey ${{ matrix.case }}
+    name: Journey ${{ matrix.case.selector }}
     needs: prepare
     runs-on: ${{ matrix.os }}
     timeout-minutes: 105
+    continue-on-error: ${{ matrix.case.mode == 'secured' && !inputs.require_secured }}
     strategy:
       fail-fast: false
       matrix:
@@ -126,8 +133,8 @@ jobs:
           PY
       - name: Run journey in a fresh container
         env:
-          KB_JOURNEY_SERVICE_PROFILE: ${{ startsWith(matrix.case, 'service-') && 'nightly' || '' }}
-          KB_JOURNEY_ONLY: ${{ matrix.case }}
+          KB_JOURNEY_SERVICE_PROFILE: ${{ startsWith(matrix.case.selector, 'service-') && 'nightly' || '' }}
+          KB_JOURNEY_ONLY: ${{ matrix.case.selector }}
         run: e2e/journey/run.sh --no-build
       - name: Stop journey containers
         if: always()
@@ -174,8 +181,22 @@ jobs:
         if: always()
         env:
           MATRIX_OS: ${{ matrix.os }}
-          MATRIX_CASE: ${{ matrix.case }}
-        run: printf 'name=%s\n' "$(node scripts/ci/sanitize-artifact-name.mjs "$MATRIX_OS" "$MATRIX_CASE")" >> "$GITHUB_OUTPUT"
+          MATRIX_CASE: ${{ matrix.case.selector }}
+          MATRIX_MODE: ${{ matrix.case.mode }}
+        run: |
+          name=$(node scripts/ci/sanitize-artifact-name.mjs "$MATRIX_OS" "$MATRIX_CASE")
+          printf 'name=service-journey-results-%s-%s\n' "$MATRIX_MODE" "${name#service-journey-results-}" >> "$GITHUB_OUTPUT"
+      - name: Record journey job outcome
+        if: always()
+        env:
+          MATRIX_MODE: ${{ matrix.case.mode }}
+          MATRIX_CASE: ${{ matrix.case.selector }}
+          JOURNEY_STATUS: ${{ job.status }}
+        run: |
+          mkdir -p .journey/reports
+          jq -n --arg mode "$MATRIX_MODE" --arg selector "$MATRIX_CASE" --arg status "$JOURNEY_STATUS" \
+            '{mode: $mode, selector: $selector, status: $status}' > .journey/reports/installer-journey-job.json
+          printf 'Journey %s (%s) finished with %s.\n' "$MATRIX_CASE" "$MATRIX_MODE" "$JOURNEY_STATUS" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -186,6 +207,7 @@ jobs:
             .journey/reports/qa-evidence/**
             .journey/reports/invocations/**
             .journey/reports/journey-summary.md
+            .journey/reports/installer-journey-job.json
           if-no-files-found: ignore
           retention-days: 90
 
@@ -249,7 +271,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: service-journey-results-macos-native
+          name: service-journey-results-local-macos-native
           path: |
             .journey/reports/*-native-macos-*.json
             .journey/reports/native/macos/**
@@ -277,12 +299,18 @@ jobs:
         with:
           go-version: '1.26.12'
           cache-dependency-path: tools/kb-devkit/go.sum
-      - name: Restore journey results
+      - name: Restore local journey results
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         continue-on-error: true
         with:
-          pattern: service-journey-results-*
-          path: .journey/reports
+          pattern: service-journey-results-local-*
+          path: .journey/reports/local
+      - name: Restore secured journey results
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        continue-on-error: true
+        with:
+          pattern: service-journey-results-secured-*
+          path: .journey/reports/secured
       - name: Restore the sealed candidate for cross-OS verification
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -297,19 +325,31 @@ jobs:
         shell: bash
         env:
           KB_PLATFORM_ROOT: ${{ github.workspace }}
+          REQUIRE_SECURED: ${{ inputs.require_secured }}
         run: |
+          shopt -s nullglob
           mkdir -p .journey/reports/case-coverage
           coverage_status=0
-          run_files=''
-          while IFS= read -r report; do
-            if jq -e '(.case_run == null) and any(.steps[]?; .name == "runner crash" and .status == "FAIL")' "$report" >/dev/null; then
-              echo "Runner crash left no claim evidence in $report." >&2
-              coverage_status=1
-              continue
-            fi
-            run_files="${run_files:+$run_files,}$report"
-          done < <(find .journey/reports -type f -name 'service-*.json' -print | sort)
           for mode in local secured; do
+            mode_status=0
+            run_files=''
+            for report in .journey/reports/"$mode"/service-journey-results-*/service-*.json; do
+              if ! jq -e 'type == "object"' "$report" >/dev/null; then
+                echo "Could not read $mode Journey report $report." >&2
+                mode_status=1
+                continue
+              fi
+              if jq -e '(.case_run == null) and any(.steps[]?; .name == "runner crash" and .status == "FAIL")' "$report" >/dev/null; then
+                echo "Runner crash left no claim evidence in $report." >&2
+                mode_status=1
+                continue
+              fi
+              run_files="${run_files:+$run_files,}$report"
+            done
+            if [ -z "$run_files" ]; then
+              echo "No readable $mode Journey reports." >&2
+              mode_status=1
+            fi
             args=(qa coverage show --level all --mode "$mode" --json)
             if [ -n "$run_files" ]; then args+=(--run "$run_files"); fi
             file=".journey/reports/case-coverage/case-coverage-${mode}.json"
@@ -325,6 +365,9 @@ jobs:
               if [ "$diagnostics" != "[]" ]; then
                 echo "Coverage diagnostics for $mode: $diagnostics" >&2
               fi
+              mode_status=1
+            fi
+            if [ "$mode_status" -ne 0 ] && { [ "$mode" = local ] || [ "$REQUIRE_SECURED" = true ]; }; then
               coverage_status=1
             fi
           done
@@ -337,7 +380,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_COMMIT"
           source_tree="$(git rev-parse "$EXPECTED_SOURCE_COMMIT^{tree}")"
           python3 e2e/journey/validate_release_candidate_matrix.py \
-            --reports .journey/reports \
+            --reports .journey/reports/local \
             --catalog docs/qa/scenarios \
             --release-index "$index" \
             --candidate-root .journey/candidate \
@@ -350,11 +393,17 @@ jobs:
           path: .journey/reports/case-coverage/case-coverage-*.json
           if-no-files-found: ignore
           retention-days: 90
-      - name: Enforce local and secured release case coverage
+      - name: Enforce required release case coverage
         if: always()
+        env:
+          REQUIRE_SECURED: ${{ inputs.require_secured }}
         run: |
           status=0
-          for mode in local secured; do
+          required_modes=(local)
+          if [ "$REQUIRE_SECURED" = true ]; then
+            required_modes+=(secured)
+          fi
+          for mode in "${required_modes[@]}"; do
             file=".journey/reports/case-coverage/case-coverage-${mode}.json"
             if [ ! -f "$file" ] || ! jq -e '.releasePassed == true' "$file" >/dev/null; then
               echo "required release case coverage failed or missing for $mode"

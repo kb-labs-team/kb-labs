@@ -13,7 +13,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import select_from_cases
-from select_from_cases import (read_coverage_result, runners_for_case_selection,
+from select_from_cases import (installer_matrix_cases, read_coverage_result,
+                               runners_for_case_selection,
                                claim_step_ids_for_area, uncovered_step_ids_for_area,
                                selection_from_coverage, selectors_from_coverage)
 from service_steps import Journey
@@ -379,6 +380,10 @@ class CaseJourneySelectionTests(unittest.TestCase):
             coverage("local", source="e2e/journey/runner.py", release=False),
         ]
         self.assertEqual(selectors_from_coverage(results), ["service-local:explore", "service-secured:explore"])
+        self.assertEqual(installer_matrix_cases(results), [
+            {"selector": "service-local:explore", "mode": "local"},
+            {"selector": "service-secured:explore", "mode": "secured"},
+        ])
 
     def test_planned_release_claims_can_be_selected_to_collect_installed_evidence(self):
         planned = coverage("local", source="e2e/journey/service_runner.py",
