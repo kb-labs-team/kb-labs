@@ -83,6 +83,8 @@ exit "$status"
         unlisted_extra.mkdir(parents=True)
         (unlisted_extra / "manifest.js").write_text("export const manifest = {};\n", encoding="utf-8")
         (self.root / "core/fixture/dist").mkdir(parents=True)
+        (self.root / "cli/bin/dist").mkdir(parents=True)
+        (self.root / "cli/bin/dist/bin.js").write_text("// workspace CLI build input\n", encoding="utf-8")
         (self.root / "pnpm-workspace.yaml").write_text("packages: []\n")
         (self.root / "package.json").write_text('{"name":"journey-fixture","private":true}\n')
         (self.root / "core/fixture/package.json").write_text('{"name":"fixture-build-output","private":true}\n')
@@ -305,7 +307,7 @@ exit 2
 ''')
         self._script(self.bin / "pnpm", '''#!/bin/sh
 [ "$*" = "-r list --depth -1 --parseable" ] || exit 2
-printf '%s\\n' "$ROOT" "$ROOT/core/fixture"
+printf '%s\\n' "$ROOT" "$ROOT/core/fixture" "$ROOT/cli/bin"
 ''')
         real_tar = shutil.which("tar")
         self._script(self.bin / "tar", '''#!/bin/sh
@@ -1426,6 +1428,8 @@ exec "$REAL_TAR" "$@"
         listed = subprocess.run(
             ["tar", "-tf", str(archive)], cwd=self.root, text=True, capture_output=True, check=True,
         ).stdout.splitlines()
+        self.assertIn("./cli/bin/dist/bin.js", listed,
+                      "batch consumers need the producer-built workspace CLI in their mounted checkout")
         self.assertIn("./e2e/journey/fixtures/analytics-emitter/dist/manifest.js", listed)
         self.assertNotIn("./e2e/journey/fixtures/unlisted/dist/manifest.js", listed)
 

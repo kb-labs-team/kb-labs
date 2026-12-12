@@ -62,6 +62,11 @@ jobs:
         run: e2e/journey/install-workspace-dependencies.sh
       - name: Build affected workspace packages
         run: ./tools/kb-devkit/kb-devkit run build --affected
+      - name: Archive workspace package build outputs
+        run: |
+          pnpm -r list --depth -1 --parseable > .journey/workspace-packages.txt
+          python3 e2e/journey/workspace_dist_archive.py "$GITHUB_WORKSPACE" \
+            .journey/workspace-packages.txt .journey/workspace-dist.tar
       - name: Verify packed SDK consumer contract
         run: pnpm --filter @kb-labs/sdk test:packed-consumer
       - name: Validate QA cases and test claims
@@ -89,6 +94,7 @@ jobs:
             e2e/packages/*.tgz
             .journey/release/**
             .journey/runner-inputs/**
+            .journey/workspace-dist.tar
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: true
@@ -131,6 +137,11 @@ jobs:
           print(f"KB_JOURNEY_EXPECTED_RELEASE_DIGEST={value['releaseDigest']}")
           print(f"KB_JOURNEY_EXPECTED_INVENTORY_SHA256={value['inventorySha256']}")
           PY
+      - name: Verify and restore workspace build inputs
+        run: |
+          # Verify the archive digest via candidate provenance before extracting it.
+          tar -xf .journey/workspace-dist.tar
+          python3 e2e/journey/verify_workspace_checkout.py
       - name: Run journey in a fresh container
         env:
           KB_JOURNEY_SERVICE_PROFILE: ${{ startsWith(matrix.case.selector, 'service-') && 'nightly' || '' }}

@@ -62,6 +62,24 @@ class CandidateProvenanceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "inventory digest or ordering"):
                 verify_manifest(root, expected_commit="b" * 40, expected_tree="c" * 40)
 
+    def test_manifest_binds_workspace_archive_before_it_is_extracted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.candidate(root)
+            archive = root / ".journey/workspace-dist.tar"
+            archive.parent.mkdir(parents=True, exist_ok=True)
+            archive.write_bytes(b"producer workspace outputs")
+            value = create_manifest(root, "b" * 40, "c" * 40)
+            paths = {item["path"] for item in value["inventory"]}
+            self.assertIn(".journey/workspace-dist.tar", paths)
+            manifest_path = root / MANIFEST_RELATIVE
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            manifest_path.write_text(json.dumps(value), encoding="utf-8")
+
+            archive.write_bytes(b"substituted archive")
+            with self.assertRaisesRegex(ValueError, "workspace-dist.tar"):
+                verify_manifest(root, expected_commit="b" * 40, expected_tree="c" * 40)
+
     def test_native_devkit_build_does_not_mutate_the_release_candidate_inventory(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

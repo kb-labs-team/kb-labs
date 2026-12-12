@@ -33,6 +33,9 @@ def sha256_file(path: Path) -> str:
 def inventory(root: Path) -> list[dict[str, str]]:
     selected = [*root.glob(".journey/release/journey-candidate/**/*"),
                 *root.glob("e2e/packages/*.tgz")]
+    workspace_archive = root / ".journey/workspace-dist.tar"
+    if workspace_archive.is_file():
+        selected.append(workspace_archive)
     root = root.resolve()
     files = sorted(
         {path.resolve() for path in selected if path.is_file()},

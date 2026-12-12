@@ -383,6 +383,30 @@ test('reusable installer workflow runs a native macOS install from the candidate
   assert.equal(native['timeout-minutes'] > 0, true);
 });
 
+test('installer matrix restores and verifies producer-built workspace outputs before no-build runs', () => {
+  const workflow = load(readFileSync(path.join(root, '.github/workflows/reusable-installer-journey.yml'), 'utf8'));
+  const prepareUpload = workflow.jobs.prepare.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
+  const archive = workflow.jobs.prepare.steps.find((step) => step.name === 'Archive workspace package build outputs');
+  const journey = workflow.jobs.journey.steps;
+  const download = journey.find((step) => step.uses?.startsWith('actions/download-artifact@'));
+  const verify = journey.find((step) => step.name === 'Verify and restore workspace build inputs');
+  const identity = journey.find((step) => step.name === 'Verify the builder candidate artifact identity');
+  const run = journey.find((step) => step.name === 'Run journey in a fresh container');
+
+  assert.match(archive.run, /pnpm -r list --depth -1 --parseable/);
+  assert.match(archive.run, /workspace_dist_archive\.py/);
+  assert.match(prepareUpload.with.path, /\.journey\/workspace-dist\.tar/,
+    'the candidate artifact carries inventoried workspace package outputs');
+  assert.doesNotMatch(prepareUpload.with.path, /\*\*\/dist\/\*/,
+    'the candidate artifact does not upload unrelated dist directories');
+  assert.equal(download.with.name, 'installer-journey-candidate');
+  assert.match(verify.run, /tar -xf \.journey\/workspace-dist\.tar/);
+  assert.match(verify.run, /python3 e2e\/journey\/verify_workspace_checkout\.py/);
+  assert.ok(journey.indexOf(download) < journey.indexOf(verify));
+  assert.ok(journey.indexOf(identity) < journey.indexOf(verify), 'provenance authenticates the archive before extraction');
+  assert.ok(journey.indexOf(verify) < journey.indexOf(run));
+});
+
 test('installer journey artifacts use safe names and preserve redacted command logs', () => {
   const workflow = load(readFileSync(path.join(root, '.github/workflows/reusable-installer-journey.yml'), 'utf8'));
   const upload = workflow.jobs.journey.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
