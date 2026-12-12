@@ -136,7 +136,7 @@ RUNNER_IMAGE_RESOURCES = (
     RunnerImageResource("core/platform/src/error-envelope/error-envelope.schema.json",
                         "/opt/kb-contracts/error-envelope.schema.json"),
     RunnerImageResource("e2e/journey/entrypoint.py", "/usr/local/bin/kb-journey-runner"),
-    RunnerImageResource("e2e/journey/studio-playwright.config.mjs",
+    RunnerImageResource("e2e/studio/journey-playwright.config.mjs",
                         "/opt/kb-studio-playwright/playwright.config.mjs"),
     RunnerImageResource(".journey/runner-inputs/studio-specs", "/opt/kb-studio-playwright/specs"),
     RunnerImageResource("tools/clikit/diag/gen/main.go", "/opt/kb-journey/tools/clikit/diag/gen/main.go"),

@@ -380,6 +380,14 @@ test('reusable installer workflow runs a native macOS install from the candidate
   assert.equal(failureLogs.if, 'failure()');
   assert.match(failureLogs.with.path, /\.kb\/devkit\/logs\/\*\.log/);
   assert.equal(failureLogs.with['include-hidden-files'], true);
+  const playwrightInstall = native.steps.find((step) => step.name === 'Install isolated Playwright browser');
+  assert.equal(playwrightInstall.run, 'corepack pnpm --dir e2e/studio exec playwright install chromium',
+    'Playwright runs from the workspace package that owns the dependency');
+  const nativeRunner = readFileSync(path.join(root, 'e2e/journey/native-run.sh'), 'utf8');
+  assert.match(nativeRunner, /e2e\/studio\/node_modules\/\.bin\/playwright/);
+  assert.match(nativeRunner, /e2e\/studio\/journey-playwright\.config\.mjs/);
+  const runnerDockerfile = readFileSync(path.join(root, 'e2e/journey/Dockerfile.runner'), 'utf8');
+  assert.match(runnerDockerfile, /COPY e2e\/studio\/journey-playwright\.config\.mjs/);
   const setup = native.steps.find((step) => step.name === 'Run the registered release Journey natively');
   assert.equal(setup.run, 'e2e/journey/native-run.sh');
   assert.doesNotThrow(() => accessSync(path.join(root, setup.run), constants.X_OK));

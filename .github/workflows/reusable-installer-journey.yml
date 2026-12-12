@@ -286,7 +286,7 @@ jobs:
       - name: Install isolated Playwright browser
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
-        run: corepack pnpm exec playwright install chromium
+        run: corepack pnpm --dir e2e/studio exec playwright install chromium
       - name: Run the registered release Journey natively
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
