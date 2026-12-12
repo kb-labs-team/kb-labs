@@ -420,7 +420,7 @@ def _source_step_declarations_cached(sources: tuple[str, ...], root: Path) -> di
     # recorder. Their call sites, rather than the wrapper body, are declarations.
     for source, tree in trees.items():
         for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or call_name(node) not in {"step", "flow"}:
+            if not isinstance(node, ast.Call) or call_name(node) not in {"step", "flow", "dispatch_step"}:
                 continue
             required = next((keyword.value for keyword in node.keywords if keyword.arg == "requires"), None)
             if not isinstance(required, ast.Name):
@@ -487,7 +487,14 @@ def _source_step_declarations_cached(sources: tuple[str, ...], root: Path) -> di
         if tree is None:
             continue
         for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or call_name(node) not in {"step", "flow", "service_check"}:
+            if not isinstance(node, ast.Call) or call_name(node) not in {
+                    "step", "flow", "dispatch_step", "service_check"}:
+                continue
+            if (call_name(node) == "dispatch_step"
+                    and (not node.args or not isinstance(node.args[0], ast.Constant)
+                         or not isinstance(node.args[0].value, str))):
+                # Generic service-step loops forward dynamic names; those are not
+                # declarations. Only a literal dispatch call can own a claim.
                 continue
             if any(keyword.arg is None for keyword in node.keywords):
                 raise ValueError(f"{source}:{node.lineno}: dependency declaration is not statically resolvable")
@@ -648,7 +655,8 @@ def lint_direct_module_global_state_handoffs(sources: set[str], root: Path) -> N
         parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
         state_accesses: dict[str, dict[int, bool]] = {}
         for call in ast.walk(tree):
-            if not isinstance(call, ast.Call) or _call_name(call) not in {"step", "flow", "service_check"}:
+            if not isinstance(call, ast.Call) or _call_name(call) not in {
+                    "step", "flow", "dispatch_step", "service_check"}:
                 continue
             case_declaration = next((keyword.value for keyword in call.keywords if keyword.arg == "cases"), None)
             if case_declaration is not None and not isinstance(case_declaration, (ast.List, ast.Tuple)):
@@ -923,7 +931,8 @@ def validate_dependency_edges(declarations: dict[str, dict], reachable: dict[str
         tree = _source_tree(source, root)
         parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
         for call in ast.walk(tree):
-            if not isinstance(call, ast.Call) or _call_name(call) not in {"step", "claim_step"}:
+            if not isinstance(call, ast.Call) or _call_name(call) not in {
+                    "step", "dispatch_step", "claim_step"}:
                 continue
             name_node = call.args[0] if call.args else None
             if not isinstance(name_node, ast.Constant) or name_node.value not in required_step_names:

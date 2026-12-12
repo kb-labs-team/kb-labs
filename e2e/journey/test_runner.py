@@ -240,21 +240,30 @@ class WorkflowHostStateBoundaryTests(unittest.TestCase):
         self.assertIn("fixtures-installed", service["depends_on"])
 
     # case: S-120.1
-    def test_empty_project_studio_claim_selects_a_host_only_group(self):
+    def test_selected_project_studio_claim_requires_registered_project_and_host(self):
         groups = runner.outer_selection_groups()
-        self.assertEqual(runner.OUTER_GROUP_DEPENDENCIES["studio-empty-project"], ("host-running",))
-        self.assertIn("S-120.1", groups["studio-empty-project"]["cases"])
+        self.assertEqual(
+            runner.OUTER_GROUP_DEPENDENCIES["studio-project-dashboard"],
+            ("host-running", "project-registered"),
+        )
+        self.assertIn("S-120.1", groups["studio-project-dashboard"]["cases"])
         selection = JourneySelection(
             requested=("S-120.1",), claims=frozenset({"S-120.1"}), owning_steps={},
             prerequisite_steps=frozenset(), prerequisite_flows=frozenset(), capabilities=frozenset(),
             runner_selector="service-local:explore", requested_runners="",
         )
-        journey = Journey("local", "s120-empty-project-selection", selection=selection)
+        journey = Journey("local", "s120-selected-project-selection", selection=selection)
         graph = FlowGraph(journey, runner.OUTER_GROUP_DEPENDENCIES,
-                          states={"host-running": {"passed": True, "evidence": "isolated host ready"}},
+                          states={
+                              "host-running": {"passed": True, "evidence": "isolated host ready"},
+                              "project-registered": {
+                                  "passed": True, "evidence": "registered project verified",
+                                  "value": {"id": "prj_s120_test", "name": "journey-project"},
+                              },
+                          },
                           groups=groups)
         calls = []
-        status = graph.flow("Studio dashboard with empty project registry", "studio-empty-project", "studio",
+        status = graph.flow("Studio dashboard with selected project", "studio-project-dashboard", "studio",
                             lambda: calls.append("browser") or None, cases=["S-120.1"])
         self.assertEqual(status, "PASS")
         self.assertEqual(calls, ["browser"])
@@ -1814,7 +1823,7 @@ thread.join()
         self.assertEqual(code, 0, output)
         self.assertEqual(outer["status"], "PASS", json.dumps(outer, sort_keys=True))
         required_studio_rows = {
-            "Studio dashboard with empty project registry",
+            "Studio dashboard with selected project",
             "Studio project attachment isolation with empty Project A",
             "Studio workflow history with empty Project B",
             "Studio late browser verdict",
@@ -1843,7 +1852,7 @@ thread.join()
             "uninstall",
         ])
         self.assertEqual(observed["project_registry_events"][:5], [
-            "list:1", "remove:prj_main", "list:0", "add:prj_main", "list:1",
+            "list:1", "list:1", "remove:prj_main", "list:0", "add:prj_main",
         ])
 
     def test_stop_failure_is_captured_and_final_uninstall_still_runs(self):
@@ -2493,6 +2502,7 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             }), encoding="utf-8")
             secret = "doctor-test-secret-sentinel"
             seen = []
+            diagnostics = {}
 
             def apply(args, *, env, timeout):
                 seen.append(args)
@@ -2508,13 +2518,76 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                   patch.object(runner, "PLATFORM_CURRENT", current),
                   patch.object(runner, "run", side_effect=apply)):
                 self.assertTrue(runner.ensure_doctor_secret_configured(
-                    "kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret}, secret))
+                    "kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret}, secret,
+                    diagnostics=diagnostics))
 
             self.assertEqual(len(seen), 1)
             args = seen[0]
             self.assertIn("--input", args)
             self.assertIn(str(platform), args)
             self.assertIn("gateway.internalSecret=KB_JOURNEY_DOCTOR_SECRET", args)
+            self.assertEqual(list(home.glob(".doctor-secret-request-*.json")), [])
+            self.assertEqual(diagnostics, {
+                "alreadyConfigured": False,
+                "setupAttempted": True,
+                "setupExitCode": 0,
+                "setupErrorClass": None,
+                "failureStage": "configured",
+                "configured": True,
+            })
+            self.assertNotIn(secret, json.dumps(diagnostics))
+
+    def test_failed_secret_apply_records_only_safe_error_metadata(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-doctor-secret-failure-") as temp:
+            root = Path(temp)
+            home = root / "home"
+            platform = root / "platform"
+            current = platform / "current"
+            receipt = current / ".kb/v2/receipt.json"
+            secret_state = platform / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+            home.mkdir()
+            receipt.parent.mkdir(parents=True)
+            secret_state.parent.mkdir(parents=True)
+            receipt.write_text(json.dumps({"plan": {"request": {
+                "platformRoot": str(platform), "serviceProfile": "default",
+            }}}), encoding="utf-8")
+            secret = "doctor-test-secret-sentinel"
+            previous_secret = "previous-configured-value"
+            secret_state.write_text(json.dumps({
+                "schema": 2, "generation": 1,
+                "requirements": {"gateway.internalSecret": previous_secret},
+            }), encoding="utf-8")
+            result = subprocess.CompletedProcess(
+                ["kb-create", "apply", "--json"], 1,
+                json.dumps({"ok": False, "error": {
+                    "code": "KB_RESTART_WORK_IN_FLIGHT",
+                    "message": f"unsafe raw detail containing {secret}",
+                    "cause": f"private state {previous_secret}",
+                }}), "private stderr output")
+            diagnostics = {}
+
+            with (patch.object(runner, "HOME", home),
+                  patch.object(runner, "PLATFORM", platform),
+                  patch.object(runner, "PLATFORM_CURRENT", current),
+                  patch.object(runner, "run", return_value=(result, 0.0))):
+                self.assertFalse(runner.ensure_doctor_secret_configured(
+                    "kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret}, secret,
+                    diagnostics=diagnostics))
+
+            self.assertEqual(diagnostics, {
+                "alreadyConfigured": False,
+                "setupAttempted": True,
+                "setupExitCode": 1,
+                "setupErrorClass": "restart_work_in_flight",
+                "failureStage": "apply_failed",
+                "configured": False,
+            })
+            serialized = json.dumps(diagnostics)
+            self.assertNotIn(secret, serialized)
+            self.assertNotIn(previous_secret, serialized)
+            self.assertNotIn("private stderr", serialized)
             self.assertEqual(list(home.glob(".doctor-secret-request-*.json")), [])
 
     def test_receipt_diagnostic_checks_the_stored_secret_and_all_output_streams(self):
@@ -2613,6 +2686,12 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             self.assertTrue(base_claim[1])
             s349_claim = next(args for args, kwargs in recorded if kwargs.get("cases") == ["S-349.2"])
             self.assertTrue(s349_claim[1])
+            s349_details = next(kwargs["details"] for _, kwargs in recorded
+                                if kwargs.get("cases") == ["S-349.2"])
+            self.assertEqual(s349_details["secretSetup"]["failureStage"], "already_configured")
+            self.assertTrue(s349_details["secretSetup"]["alreadyConfigured"])
+            self.assertTrue(s349_details["correlationIdsDistinct"])
+            self.assertNotIn(secret, json.dumps(s349_details))
 
     def test_base_claim_is_independent_of_secret_and_s349_claim_detects_leaks(self):
         runner = importlib.import_module("runner")
