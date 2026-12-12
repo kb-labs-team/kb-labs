@@ -2840,13 +2840,29 @@ func TestUpdateCommandNeedsAnInstallation(t *testing.T) {
 	if err := os.Remove(receipt.Path(platformRootForTest(t, inst.root))); err != nil {
 		t.Fatal(err)
 	}
+	indexPath := filepath.Join(t.TempDir(), "release-index.json")
+	index, err := sealTestCatalog(t, testReleaseCatalog(t, "2.0.0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexData, err := json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(indexPath, indexData, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	before, err := treeDigest(inst.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, code, raw := inst.update(t, updatePlan(t, inst.root, freeLoopbackPort(t)), &recordingInstaller{})
-	if code != 1 || errorCode(payload) != contracts.CodeReceiptUnavailable {
-		t.Fatalf("update: %d %s", code, raw)
+	_, failure := executeUpdate(context.Background(), updateCommandInput{
+		Index:        indexPath,
+		Direct:       directRequest{PlatformRoot: inst.root, PlatformVersion: "2.0.0", GatewayURL: "http://127.0.0.1:5500"},
+		RetryCommand: "kb-create update --platform-root " + inst.root,
+	}, commandDependencies{NodeCheck: func() error { return nil }})
+	if failure == nil || failure.Code != contracts.CodeReceiptUnavailable {
+		t.Fatalf("update failure = %#v; want %s", failure, contracts.CodeReceiptUnavailable)
 	}
 	after, err := treeDigest(inst.root)
 	if err != nil || before != after {

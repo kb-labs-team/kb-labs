@@ -1189,6 +1189,10 @@ func TestDetachedStartReadinessFailureCleansUpChildProcesses(t *testing.T) {
 }
 
 func TestDetachedStartHostIdentityTimeoutCleansUpChildProcesses(t *testing.T) {
+	// Build the Go helper before newInstallation changes HOME to a temporary
+	// fixture. Otherwise go build may populate HOME/go/pkg/mod with read-only
+	// module files that testing.T cannot remove during TempDir cleanup.
+	helperBinary := hostSupervisorHelperBinary(t)
 	inst := newInstallation(t, "-stderr-line=API_TOKEN=fake-secret-token")
 	runner, err := host.NewRunner(inst.root)
 	if err != nil {
@@ -1196,7 +1200,6 @@ func TestDetachedStartHostIdentityTimeoutCleansUpChildProcesses(t *testing.T) {
 	}
 	runner.Spec.ReadyTimeout = 8 * time.Second
 	state := runner.State
-	helperBinary := hostSupervisorHelperBinary(t)
 	hostPIDFile := filepath.Join(t.TempDir(), "host.pid")
 	t.Setenv("TEST_HOST_PID_FILE", hostPIDFile)
 	var supervisorPID int
