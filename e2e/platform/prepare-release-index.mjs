@@ -31,6 +31,7 @@ const packagesDir = resolve(required('--packages-dir'));
 const registryManifest = JSON.parse(readFileSync(resolve(required('--registry-manifest')), 'utf8'));
 const releaseConfigPath = resolve(value('--release-config') ?? 'tools/kb-create/config/platform-release.jsonc');
 const releaseConfig = readPlatformReleaseConfig(releaseConfigPath);
+const releaseConfigArgs = ['--release-config', releaseConfigPath];
 const output = resolve(required('--output'));
 ensureBinaryManifestDirectory(output);
 clearGeneratedReleasePackages(packagesDir, resolve(output, '..'));
@@ -89,6 +90,7 @@ const adapterOverrides = JSON.stringify({
 });
 const result = spawnSync(process.execPath, [
   prepareScript,
+  ...releaseConfigArgs,
   '--flow', 'platform',
   '--channel', 'stable',
   '--artifacts-dir', stage,
@@ -132,6 +134,7 @@ prepareJourneyUpdatePackages(stage, updatePackagesDir, updateVersion, { publishD
 const updateProvenance = writeProvenanceManifest(updatePackagesDir, sourceRevision);
 const update = spawnSync(process.execPath, [
   prepareScript,
+  ...releaseConfigArgs,
   '--flow', 'platform',
   '--channel', 'stable',
   '--artifacts-dir', updatePackagesDir,
@@ -159,6 +162,7 @@ const jumpOutput = join(resolve(output, '..'), 'release-index-update-jump.json')
 const jumpHistoryArgs = ['--history-index', output, '--history-index', updateOutput];
 const jump = spawnSync(process.execPath, [
   prepareScript,
+  ...releaseConfigArgs,
   '--flow', 'platform',
   '--channel', 'stable',
   '--artifacts-dir', jumpPackagesDir,
@@ -183,7 +187,7 @@ prepareJourneyUpdatePackages(stage, minorPackagesDir, minorVersion, { publishDir
 const minorProvenance = writeProvenanceManifest(minorPackagesDir, sourceRevision);
 const minorOutput = join(resolve(output, '..'), 'release-index-update-minor.json');
 const minor = spawnSync(process.execPath, [
-  prepareScript, '--flow', 'platform', '--channel', 'stable',
+  prepareScript, ...releaseConfigArgs, '--flow', 'platform', '--channel', 'stable',
   '--artifacts-dir', minorPackagesDir, '--provenance-manifest', minorProvenance, '--binary-manifest', binaryManifestFor(minorVersion),
   '--platform-version', minorVersion, '--platform-requires', platformRequires,
   '--platform-adapter-config', adapterConfig, '--platform-adapter-options', adapterOptions,
@@ -206,6 +210,7 @@ const failedHostProvenance = writeProvenanceManifest(failedHostPackagesDir, sour
 const failedHostOutput = join(resolve(output, '..'), 'release-index-update-failed-host.json');
 const failedHost = spawnSync(process.execPath, [
   prepareScript,
+  ...releaseConfigArgs,
   '--flow', 'platform',
   '--channel', 'stable',
   '--artifacts-dir', failedHostPackagesDir,
@@ -233,6 +238,7 @@ const healthyHostProvenance = writeProvenanceManifest(healthyHostPackagesDir, so
 const healthyHostOutput = join(resolve(output, '..'), 'release-index-update-healthy-host.json');
 const healthyHost = spawnSync(process.execPath, [
   prepareScript,
+  ...releaseConfigArgs,
   '--flow', 'platform',
   '--channel', 'stable',
   '--artifacts-dir', healthyHostPackagesDir,
@@ -269,6 +275,7 @@ const badChecksumManifest = {
 writeFileSync(badChecksumManifestPath, `${JSON.stringify(badChecksumManifest, null, 2)}\n`);
 const badChecksum = spawnSync(process.execPath, [
   prepareScript,
+  ...releaseConfigArgs,
   '--flow', 'platform',
   '--channel', 'stable',
   '--artifacts-dir', updatePackagesDir,
@@ -323,7 +330,7 @@ for (const candidate of stagedFailureCandidates) {
   const candidateProvenance = writeProvenanceManifest(candidatePackages, sourceRevision);
   const candidateOutput = join(resolve(output, '..'), `release-index-update-${candidate.key}-failure.json`);
   const sealed = spawnSync(process.execPath, [
-    prepareScript, '--flow', 'platform', '--channel', 'stable', '--artifacts-dir', candidatePackages,
+    prepareScript, ...releaseConfigArgs, '--flow', 'platform', '--channel', 'stable', '--artifacts-dir', candidatePackages,
     '--provenance-manifest', candidateProvenance, '--binary-manifest', binaryManifestFor(candidate.version), '--platform-version', candidate.version,
     '--platform-requires', platformRequires, '--platform-adapter-config', adapterConfig,
     '--platform-adapter-options', adapterOptions, '--platform-member-packages', platformMembers,
@@ -343,6 +350,7 @@ const canaryProvenance = writeProvenanceManifest(canaryPackagesDir, sourceRevisi
 const canaryOutput = join(resolve(output, '..'), 'release-index-canary.json');
 const canary = spawnSync(process.execPath, [
   prepareScript,
+  ...releaseConfigArgs,
   '--flow', 'platform',
   '--channel', 'canary',
   '--artifacts-dir', canaryPackagesDir,

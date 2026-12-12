@@ -85,7 +85,9 @@ func (s *Server) Token() string { return s.token }
 
 // Close stops serving and removes control.json.
 func (s *Server) Close() error {
-	_ = os.Remove(s.State.Control())
+	if s.State.ValidateDirectory() == nil {
+		_ = os.Remove(s.State.Control())
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err := s.http.Shutdown(ctx)
@@ -215,7 +217,7 @@ func (s *Server) failWith(w http.ResponseWriter, err error) {
 	var typed *diag.Diag
 	if errors.As(err, &typed) {
 		status := http.StatusInternalServerError
-		if typed.Code == contracts.CodeHostAlreadyRunning {
+		if typed.Code == contracts.CodeHostAlreadyRunning || typed.Code == contracts.CodeOperationInProgress {
 			status = http.StatusConflict
 		}
 		s.fail(w, status, typed)

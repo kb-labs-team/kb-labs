@@ -5,7 +5,7 @@ persona: solo-developer
 area: platform
 priority: P1
 status: planned
-release: true
+release: false
 modes: [local]
 surfaces: [cli]
 ---

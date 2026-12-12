@@ -134,7 +134,7 @@ export async function platformSync(
       continue;
     }
 
-    const entryPath = entry.resolvedPath ?? entry.link;
+    const entryPath = entry.source === 'local' ? entry.link : entry.resolvedPath;
     if (!entryPath) {
       result.missing.push(packageId);
       result.ok = false;

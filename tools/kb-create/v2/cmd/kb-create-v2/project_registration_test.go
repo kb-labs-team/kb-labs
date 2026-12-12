@@ -506,6 +506,17 @@ func TestSecuredInstallRerunsDoNotCallGatewayForEitherRecordedSpelling(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
+		beforeComponents, marshalErr := json.Marshal(unregisteredBeforeRepeat.Plan.Request.Components)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		afterComponents, marshalErr := json.Marshal(updated.Plan.Request.Components)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		if !bytes.Equal(beforeComponents, afterComponents) {
+			t.Fatalf("repeat install changed recorded component selection: before=%s after=%s", beforeComponents, afterComponents)
+		}
 		if repeatResult.ProjectRegistrationNotice != "" {
 			if updated.ProjectSelectedPath != "" || updated.ProjectID != "" || updated.ProjectCanonicalPath != "" {
 				t.Fatalf("unregistered completed repeat changed project identity: selected=%q id=%q canonical=%q", updated.ProjectSelectedPath, updated.ProjectID, updated.ProjectCanonicalPath)
@@ -693,6 +704,9 @@ func TestSecuredInstallRerunsDoNotCallGatewayForEitherRecordedSpelling(t *testin
 		}
 		t.Fatalf("human secured repeat install exit=%d; stdout=%s stderr=%s", humanCode.Code(), redact(humanStdout.String()), redact(humanStderr.String()))
 	}
+	if strings.Contains(humanStdout.String(), "Optional components") {
+		t.Fatalf("repeat install asked for a component selection instead of retaining the receipt selection: %s", humanStdout.String())
+	}
 	if registrarCalls != humanRegistrarCallsBefore || requestCounts["login"] != 0 || requestCounts["register"] != 0 {
 		t.Fatalf("human repeat install made registration calls: registrar %d, Gateway login %d, registration %d",
 			registrarCalls-humanRegistrarCallsBefore, requestCounts["login"], requestCounts["register"])
@@ -774,13 +788,19 @@ func TestSecuredInstallRerunsDoNotCallGatewayForEitherRecordedSpelling(t *testin
 	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".kb", "kb.config.jsonc"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, contracts.GeneratedRuntimeConfigPath())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, contracts.GeneratedRuntimeConfigPath()), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(activeRoot, ".kb"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(activeRoot, ".kb", "kb.config.jsonc"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(activeRoot, contracts.GeneratedRuntimeConfigPath())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(activeRoot, contracts.GeneratedRuntimeConfigPath()), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, commandName := range []string{"install", "apply", "update", "rollback"} {

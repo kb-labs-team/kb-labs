@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/kb-labs/create/v2/contracts"
 )
 
 func TestConfiguredPathsReturnsPresenceOnly(t *testing.T) {
@@ -11,7 +13,10 @@ func TestConfiguredPathsReturnsPresenceOnly(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".kb", "kb.config.jsonc"), []byte(`{"plugin":{"url":"https://example.test"}}`), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, contracts.GeneratedRuntimeConfigPath())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, contracts.GeneratedRuntimeConfigPath()), []byte(`{"plugin":{"url":"https://example.test"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	paths, err := ConfiguredPaths(root, []string{"/plugin/url", "/plugin/token"})
@@ -25,7 +30,10 @@ func TestConfiguredPathsChecksEnvironmentReferencesWithoutReturningValues(t *tes
 	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".kb", "kb.config.jsonc"), []byte(`{"platform":{"adapterOptions":{"llm":{"apiKey":"${KB_DOCTOR_TEST_OPENAI_KEY}"}}}}`), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, contracts.GeneratedRuntimeConfigPath())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, contracts.GeneratedRuntimeConfigPath()), []byte(`{"platform":{"adapterOptions":{"llm":{"apiKey":"${KB_DOCTOR_TEST_OPENAI_KEY}"}}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("KB_DOCTOR_TEST_OPENAI_KEY", "present")

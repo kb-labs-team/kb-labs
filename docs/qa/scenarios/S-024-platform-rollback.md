@@ -5,7 +5,7 @@ persona: solo-developer
 area: platform-core
 priority: P1
 status: active
-release: true
+release: false
 modes: [local, secured]
 surfaces: [cli]
 ---
@@ -26,6 +26,10 @@ plan or manually editing generated configuration.
 | S-024.5 | Run `kb-create doctor --platform-root "$PLATFORM_ROOT" --json` | The restored platform is reported healthy |
 | S-024.6 | After update, restart the host and make the N+1 health check fail | The launcher automatically restores the last-healthy root (N), starts N, and returns `KB_UPDATE_HOST_NOT_HEALTHY` naming the restored version, recovery snapshot, and operation log. Status and doctor report healthy N and persistent data is intact. |
 | S-024.7 | Update N→N+1, restart healthy, update N+1→N+2, restart healthy so N+1 is pruned, then roll back using the snapshot ID returned by the first update | Rollback reads its immutable snapshot from the install-root `installer/snapshots/` store, independent of version-root retention, restores N and its launcher-managed files, and reports a healthy running host. If the required sealed artifacts are unavailable, it refuses with a catalogued diagnostic naming the missing artifact and the exact next command. |
+| S-024.8 | Pause a rollback of root A after its Gateway registration is published. Register an address for root B, then make A's activation fail and read the Gateway address index. | A's prior address is restored. The index retains B's newly registered address. |
+| S-024.9 | With N still running and N+1 installed pending restart, roll back to an older snapshot whose host fails its readiness check. Run `kb-create status --platform-root "$PLATFORM_ROOT" --json` after the rollback error. | The installed receipt and generated config still belong to N+1. The host is running N at its previous address, and status still reports the pending restart. |
+| S-024.10 | While rollback has stopped N and is preparing the target, run `kb-create start`, `kb-create stop`, and `kb-create restart` for the same installation. Then fail rollback. | Each concurrent command returns `KB_INSTALL_OPERATION_IN_PROGRESS`. The rollback can still restart N from its original tree and report the failure. |
+| S-024.11 | With N+1 installed pending restart, let the N host child exit while its supervisor stays alive. Fail a rollback after it stops that supervisor, then run `kb-create status --platform-root "$PLATFORM_ROOT" --json`. | Rollback still reports the failure and restarts the last supervised version N. Status shows N running and N+1 installed with its restart still pending. |
 
 ## Pass criteria
 

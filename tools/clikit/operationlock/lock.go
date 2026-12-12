@@ -6,6 +6,7 @@ package operationlock
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -40,7 +41,10 @@ func Acquire(path, operation string) (*Lease, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrIO, err)
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := openLockFile(path, os.O_CREATE|os.O_RDWR)
+	if errors.Is(err, ErrUnsupportedPlatform) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrIO, err)
 	}
@@ -86,7 +90,12 @@ func Held(path string) *Lease {
 // Holder reads descriptive metadata only. It never decides whether a lock is
 // held; only the kernel lock result does that.
 func Holder(path string) (int, bool) {
-	data, err := os.ReadFile(path)
+	file, err := openLockFile(path, os.O_RDONLY)
+	if err != nil {
+		return 0, false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 1024))
 	if err != nil {
 		return 0, false
 	}

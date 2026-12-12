@@ -27,6 +27,8 @@ import (
 // read from package state.
 type hostCommand struct {
 	PlatformRoot             string
+	ResumeVersionRoot        string
+	ResumeReceipt            string
 	Foreground               bool
 	Executable               string // launcher binary re-executed by `start` to run `supervise`
 	Version                  string
@@ -36,21 +38,22 @@ type hostCommand struct {
 	testBeforeSupervisorKill func(int)
 	testSupervisorHealthy    func(context.Context, host.State) bool
 	testBackstopGrace        time.Duration
+	releaseOperation         func()
 	Interrupt                bool
 }
 
 type hostCommandResult map[string]any
 
 func executeHostStart(ctx context.Context, command hostCommand) (hostCommandResult, *diag.Diag) {
-	return command.run(ctx, "start", command.start)
+	return command.runPublic(ctx, "start", hostCommand.start)
 }
 
 func executeHostStop(ctx context.Context, command hostCommand) (hostCommandResult, *diag.Diag) {
-	return command.run(ctx, "stop", command.stop)
+	return command.runPublic(ctx, "stop", hostCommand.stop)
 }
 
 func executeHostRestart(ctx context.Context, command hostCommand) (hostCommandResult, *diag.Diag) {
-	return command.run(ctx, "restart", command.restart)
+	return command.runPublic(ctx, "restart", hostCommand.restart)
 }
 
 func executeHostSupervise(ctx context.Context, command hostCommand) (hostCommandResult, *diag.Diag) {
@@ -70,7 +73,8 @@ func (c hostCommand) setup(runnerOperation string) (*host.ProcessRunner, host.St
 		}
 		return runner, runner.State, nil
 	}
-	if layoutErr == nil {
+	pinned := c.ResumeVersionRoot != "" || c.ResumeReceipt != ""
+	if layoutErr == nil && !pinned {
 		if runnerOperation == "restart" {
 			layoutErr = layout.ValidateStructure()
 		} else {
@@ -80,7 +84,13 @@ func (c hostCommand) setup(runnerOperation string) (*host.ProcessRunner, host.St
 	if layoutErr != nil {
 		return nil, host.State{}, unsupportedPlatformLayout(c.PlatformRoot, layoutErr)
 	}
-	runner, err := host.NewRunner(c.PlatformRoot)
+	var runner *host.ProcessRunner
+	var err error
+	if pinned {
+		runner, err = host.NewVersionRunner(c.PlatformRoot, c.ResumeVersionRoot, c.ResumeReceipt)
+	} else {
+		runner, err = host.NewRunner(c.PlatformRoot)
+	}
 	if err != nil {
 		return nil, host.State{}, asDiag(err)
 	}
@@ -101,11 +111,50 @@ func (c hostCommand) run(ctx context.Context, runnerOperation string, action fun
 	return action(ctx, runner, state)
 }
 
+// runPublic holds the installation lease before loading a runner from current.
+func (c hostCommand) runPublic(ctx context.Context, operation string, action func(hostCommand, context.Context, *host.ProcessRunner, host.State) (hostCommandResult, *diag.Diag)) (hostCommandResult, *diag.Diag) {
+	if c.PlatformRoot == "" {
+		return c.run(ctx, operation, func(ctx context.Context, runner *host.ProcessRunner, state host.State) (hostCommandResult, *diag.Diag) {
+			return action(c, ctx, runner, state)
+		})
+	}
+	layout, err := versionroot.ForPlatformPath(c.PlatformRoot)
+	if err != nil {
+		return nil, unsupportedPlatformLayout(c.PlatformRoot, err)
+	}
+	if _, err := versionroot.InstallationIDForPath(layout.InstallRoot()); err != nil {
+		if _, _, failure := c.setup(operation); failure != nil {
+			return nil, failure
+		}
+		return nil, unsupportedPlatformLayout(c.PlatformRoot, err)
+	}
+	state, err := host.StateForRoot(layout.InstallRoot())
+	if err != nil {
+		return nil, unsupportedPlatformLayout(c.PlatformRoot, err)
+	}
+	release, err := state.AcquireOperation(operation)
+	if err != nil {
+		return nil, asDiag(err)
+	}
+	defer release()
+	c.releaseOperation = release
+	c.PlatformRoot = layout.InstallRoot()
+	return c.run(ctx, operation, func(ctx context.Context, runner *host.ProcessRunner, state host.State) (hostCommandResult, *diag.Diag) {
+		return action(c, ctx, runner, state)
+	})
+}
+
+func (c hostCommand) releasePublicOperation() {
+	if c.releaseOperation != nil {
+		c.releaseOperation()
+	}
+}
+
 func (c hostCommand) start(ctx context.Context, process *host.ProcessRunner, state host.State) (hostCommandResult, *diag.Diag) {
 	if c.Foreground {
 		// Direct host: no control channel, the host is a child of this process
 		// and stops when the launcher is interrupted.
-		if err := host.RunForeground(ctx, process); err != nil {
+		if err := host.RunForeground(ctx, process, c.releasePublicOperation); err != nil {
 			return nil, asDiag(err)
 		}
 		return nil, nil
@@ -121,6 +170,7 @@ func (c hostCommand) start(ctx context.Context, process *host.ProcessRunner, sta
 		if connectErr != nil {
 			return nil, asDiag(host.HostUnreachable(process.Spec.HealthURL, connectErr))
 		}
+		c.releasePublicOperation() // The supervisor takes its own restart lease.
 		response, restartErr := client.Restart(ctx, false)
 		if restartErr != nil {
 			return nil, asDiag(restartErr)
@@ -155,6 +205,9 @@ func (c hostCommand) spawnSupervisor(ctx context.Context, process *host.ProcessR
 }
 
 func (c hostCommand) spawnSupervisorUntil(ctx context.Context, process *host.ProcessRunner, state host.State, startupDeadline time.Time) (host.Info, error) {
+	if record, alive := activeLauncher(state); alive {
+		return host.Info{}, supervisor.Refusal(record, process.InstallRoot)
+	}
 	if err := state.Ensure(); err != nil {
 		return host.Info{}, contracts.NewDiag("KB_HOST_STATE_DIR_UNWRITABLE", "Cannot write to the state directory "+state.Dir+".", "Fix the directory permissions or free disk space.", err)
 	}
@@ -170,7 +223,11 @@ func (c hostCommand) spawnSupervisorUntil(ctx context.Context, process *host.Pro
 		return host.Info{}, contracts.NewDiag("KB_HOST_STATE_DIR_UNWRITABLE", "Cannot write to the state directory "+state.Dir+".", "Fix the directory permissions or free disk space.", err)
 	}
 	defer logFile.Close()
-	cmd := exec.Command(executable, "supervise", "--json", "--platform-root", c.PlatformRoot)
+	args := []string{"supervise", "--json", "--platform-root", c.PlatformRoot}
+	if c.ResumeVersionRoot != "" {
+		args = append(args, "--resume-version-root", c.ResumeVersionRoot, "--resume-receipt", c.ResumeReceipt)
+	}
+	cmd := exec.Command(executable, args...)
 	started := time.Now()
 	backstopGrace := stopBudget(process)
 	if c.testBackstopGrace > 0 {
@@ -240,11 +297,8 @@ func (c hostCommand) spawnSupervisorUntil(ctx context.Context, process *host.Pro
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if c.supervisorHealthyNow(ctx, state) {
-			truth, statusErr := supervisor.Observe(ctx, process, state)
-			if statusErr == nil && truth.Kind == supervisor.KindRunning {
-				return host.Info{Runner: process.Name(), PID: truth.Status.PID, HealthURL: process.Spec.HealthURL}, nil
-			}
+		if info, ready := c.supervisorReady(ctx, process, state, cmd.Process.Pid, identityToken); ready {
+			return info, nil
 		}
 		select {
 		case <-exited:
@@ -258,16 +312,30 @@ func (c hostCommand) spawnSupervisorUntil(ctx context.Context, process *host.Pro
 	}
 }
 
-func (c hostCommand) supervisorHealthyNow(ctx context.Context, state host.State) bool {
-	if c.testSupervisorHealthy != nil {
-		return c.testSupervisorHealthy(ctx, state)
+func (c hostCommand) supervisorReady(ctx context.Context, process *host.ProcessRunner, state host.State, pid int, identityToken string) (host.Info, bool) {
+	if c.testSupervisorHealthy != nil && !c.testSupervisorHealthy(ctx, state) {
+		return host.Info{}, false
+	}
+	record, ok := supervisor.ReadRecord(state)
+	if !ok || record.PID != pid || record.ProcessIdentity != identityToken || record.InstallationID != process.InstallationID {
+		return host.Info{}, false
 	}
 	client, err := control.Connect(state)
-	if err != nil {
-		return false
+	if err != nil || client.File.PID != pid || client.File.ProcessIdentity != identityToken {
+		return host.Info{}, false
 	}
-	status, err := client.Status(ctx)
-	return err == nil && status.Host.State == host.StateRunning
+	reported, err := client.Status(ctx)
+	if err != nil || !reported.OK || reported.Protocol != control.ProtocolVersion ||
+		reported.Launcher.PID != pid || reported.Host.State != host.StateRunning {
+		return host.Info{}, false
+	}
+	running, err := process.Status(ctx)
+	if err != nil || running.State != host.StateRunning || running.PID != reported.Host.PID ||
+		running.ReceiptID != process.Identity.ReceiptID || running.ReceiptID != reported.Host.ReceiptID ||
+		running.TreeRoot != process.TreeRoot || running.HealthURL != process.Spec.HealthURL {
+		return host.Info{}, false
+	}
+	return host.Info{Runner: process.Name(), PID: running.PID, HealthURL: running.HealthURL}, true
 }
 
 func (c hostCommand) supervisorExited(state host.State, process *host.ProcessRunner, exit error, waited time.Duration) error {
@@ -455,6 +523,7 @@ func (c hostCommand) restart(ctx context.Context, runner *host.ProcessRunner, st
 	if connectErr != nil {
 		return nil, asDiag(host.HostUnreachable(runner.Spec.HealthURL, connectErr))
 	}
+	c.releasePublicOperation() // The supervisor takes its own restart lease.
 	response, restartErr := client.Restart(ctx, c.Interrupt)
 	if restartErr != nil {
 		return nil, asDiag(restartErr)
@@ -466,14 +535,20 @@ func (c hostCommand) restart(ctx context.Context, runner *host.ProcessRunner, st
 // calls build their runner from the receipt as it is at that moment, so a
 // Resume after an update starts the new version and after a restore the old.
 type lifecycleHost struct {
-	command hostCommand
-	state   host.State
+	command    hostCommand
+	state      host.State
+	beforeHalt func(context.Context, *host.ProcessRunner) error
 }
 
 func (h lifecycleHost) Halt(ctx context.Context) (bool, error) {
 	runner, err := host.NewRunner(h.command.PlatformRoot)
 	if err != nil {
 		return false, err
+	}
+	if h.beforeHalt != nil {
+		if err := h.beforeHalt(ctx, runner); err != nil {
+			return false, err
+		}
 	}
 	result, err := halt(ctx, runner, runner.State)
 	return result.WasRunning, err

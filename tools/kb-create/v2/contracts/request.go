@@ -81,10 +81,16 @@ type MarketplaceInstallRecord struct {
 // resolution. Values only carry non-secret input; secret input is referenced by
 // key and retrieved through the engine's secret store at apply time.
 type InstallRequest struct {
-	Schema                  string              `json:"schema"`
-	Platform                VersionSelector     `json:"platform"`
-	SDK                     VersionSelector     `json:"sdk,omitempty"`
-	ServiceProfile          string              `json:"serviceProfile,omitempty"`
+	Schema         string          `json:"schema"`
+	Platform       VersionSelector `json:"platform"`
+	SDK            VersionSelector `json:"sdk,omitempty"`
+	ServiceProfile string          `json:"serviceProfile,omitempty"`
+	// Components is the optional product capability selection. An omitted value
+	// normalizes to an empty selection for local installs. The client service
+	// profile remains a distinct remote mode and may keep this field nil. The
+	// resolver maps these public names to
+	// services declared by the selected platform release.
+	Components              *[]string           `json:"components,omitempty"`
 	GatewayURL              string              `json:"gatewayUrl,omitempty"`
 	MarketplaceSources      *MarketplaceSources `json:"marketplaceSources,omitempty"`
 	ServiceTransportURLs    map[string]string   `json:"serviceTransportURLs,omitempty"`
@@ -133,6 +139,16 @@ func (r InstallRequest) Normalize() (InstallRequest, error) {
 	r.ServiceProfile = strings.TrimSpace(r.ServiceProfile)
 	if r.ServiceProfile == "" {
 		r.ServiceProfile = "default"
+	}
+	if r.Components != nil {
+		components, err := normalizeOptionalComponents(*r.Components)
+		if err != nil {
+			return InstallRequest{}, err
+		}
+		r.Components = &components
+	} else if r.ServiceProfile != "client" {
+		components := []string{}
+		r.Components = &components
 	}
 	if r.Schema == "" {
 		r.Schema = RequestSchema
@@ -429,6 +445,33 @@ func normalizeComponents(kind string, components []ComponentRequest) ([]Componen
 		result = append(result, component)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	return result, nil
+}
+
+func normalizeOptionalComponents(components []string) ([]string, error) {
+	seen := make(map[string]struct{}, len(components))
+	result := make([]string, 0, len(components))
+	for _, component := range components {
+		component = strings.TrimSpace(component)
+		if component == "" {
+			return nil, invalidRequestField("components",
+				"optional component name cannot be empty",
+				"Use `workflow`, `mcp`, or `studio` in the components array, then retry.", nil)
+		}
+		switch component {
+		case "workflow", "mcp", "studio":
+		default:
+			return nil, invalidRequestField("components",
+				fmt.Sprintf("unsupported optional component %q", component),
+				"Use `workflow`, `mcp`, or `studio` in the components array, then retry.", nil)
+		}
+		if _, exists := seen[component]; exists {
+			continue
+		}
+		seen[component] = struct{}{}
+		result = append(result, component)
+	}
+	sort.Strings(result)
 	return result, nil
 }
 

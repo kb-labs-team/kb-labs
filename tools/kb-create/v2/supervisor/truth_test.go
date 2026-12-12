@@ -11,6 +11,27 @@ import (
 	"github.com/kb-labs/create/v2/host"
 )
 
+// case: S-296.8
+func TestWriteExitRefusesAnExternallyRedirectedInstallationDirectory(t *testing.T) {
+	state, err := host.StateForRoot(installedRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(state.Dir); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, state.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeExit(state, ExitRecord{Died: true, ChildPID: 1}); err == nil {
+		t.Fatal("writing exit evidence followed the redirected host state path")
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("foreign directory was changed: %v, %v", entries, err)
+	}
+}
+
 func TestRestartBudgetAllowsThreeRestartsPerWindowAndSlides(t *testing.T) {
 	start := time.Date(2026, 11, 11, 10, 0, 0, 0, time.UTC)
 	var restarts []time.Time

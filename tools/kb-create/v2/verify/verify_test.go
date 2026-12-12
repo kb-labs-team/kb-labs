@@ -21,7 +21,10 @@ func writeConfig(t *testing.T, root string) {
 	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".kb", "kb.config.jsonc"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, contracts.GeneratedRuntimeConfigPath())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, contracts.GeneratedRuntimeConfigPath()), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

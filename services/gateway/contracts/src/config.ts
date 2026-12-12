@@ -172,6 +172,8 @@ export const StudioHostingConfigSchema = z.object({
   dir: z.string().min(1).optional(),
   /** Injected as `KB_API_BASE_URL`. Default: same-origin `/api/v1`. */
   apiBaseUrl: z.string().min(1).optional(),
+  /** Selected optional platform capabilities, exposed to the Studio shell. */
+  components: z.array(z.enum(["workflow", "mcp", "studio"])).optional(),
   /** Injected as `KB_EVENTS_BASE_URL` (SSE/events base). Omitted when unset. */
   eventsBaseUrl: z.string().min(1).optional(),
 });

@@ -1,6 +1,6 @@
 {
   "schema": "kb.create.release-index/v2",
-  "digest": "1cb32645da1e07401ec56018dd23ed05ae116230ccb0bbb31ab1b56af8ebe6d2",
+  "digest": "9cc75dda1897d67d175eca39025861ecc98db862d3a826bd60299181c3cf24e6",
   "channels": {
     "stable": "3.2.0"
   },
@@ -88,7 +88,69 @@
         "default": {
           "platformVersion": "3.2.0",
           "profile": "",
-          "services": null
+          "services": [
+            {
+              "id": "gateway",
+              "command": "",
+              "port": 4000,
+              "required": true
+            },
+            {
+              "id": "marketplace",
+              "command": "",
+              "required": true
+            },
+            {
+              "id": "marketplace-registry",
+              "command": "",
+              "required": true
+            },
+            {
+              "id": "rest",
+              "command": "",
+              "required": true
+            },
+            {
+              "id": "state-daemon",
+              "command": "",
+              "required": true
+            },
+            {
+              "id": "workflow",
+              "command": "",
+              "required": true
+            },
+            {
+              "id": "mcp-daemon",
+              "command": "",
+              "required": true
+            },
+            {
+              "id": "studio",
+              "command": "",
+              "required": true
+            }
+          ]
+        }
+      },
+      "serviceSelection": {
+        "baselineServices": [
+          "gateway",
+          "marketplace",
+          "marketplace-registry",
+          "rest",
+          "state-daemon"
+        ],
+        "optionalComponents": {
+          "mcp": [
+            "mcp-daemon"
+          ],
+          "studio": [
+            "studio"
+          ],
+          "workflow": [
+            "workflow"
+          ]
         }
       },
       "host": {

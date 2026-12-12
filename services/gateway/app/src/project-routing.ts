@@ -378,6 +378,14 @@ export async function registerProjectRoutes(
 
     const projectHandler = async (request: FastifyRequest<{ Params: { projectId: string; serviceId: string } }>, reply: FastifyReply) => {
         const { projectId, serviceId } = request.params;
+        if (!projectId.trim()) {
+          const error = createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+            message: "A project ID is required for project service routing.",
+            hint: "Include a registered project ID in `/api/v1/projects/<project-id>/...`, then retry.",
+            correlationId: String(request.id),
+          });
+          return reply.code(400).send(createUxFailureResult(error));
+        }
         const suppressTrustedOrigin = isTrustedGatewayOrigin({
           origin: typeof request.headers.origin === "string" ? request.headers.origin : undefined,
           host: typeof request.raw.headers.host === "string" ? request.raw.headers.host : undefined,

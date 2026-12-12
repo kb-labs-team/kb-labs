@@ -84,6 +84,56 @@ func TestRegisterForTransactionRestoresExactRegistryAndActiveReceiptOnCommitFail
 	}
 }
 
+// case: S-024.8
+func TestRegistryRollbackPreservesOtherInstallationsWrittenDuringActivation(t *testing.T) {
+	for _, initialA := range []bool{false, true} {
+		t.Run(strconv.FormatBool(initialA), func(t *testing.T) {
+			base := t.TempDir()
+			rootA, currentA, _ := installedRootSpellings(t, filepath.Join(base, "a"))
+			rootB, currentB, _ := installedRootSpellings(t, filepath.Join(base, "b"))
+			rootC, _, _ := installedRootSpellings(t, filepath.Join(base, "c"))
+			registry := Registry{Path: filepath.Join(base, "launcher", "gateway-roots.json")}
+			if initialA {
+				if err := registry.Writer(Apply).Register(rootA, "http://127.0.0.1:4100"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := registry.Writer(Apply).Register(rootC, "http://127.0.0.1:4400"); err != nil {
+				t.Fatal(err)
+			}
+			failed := errors.New("injected activation failure")
+			err := registry.Writer(Rollback).RegisterForTransaction(rootA, "http://127.0.0.1:4200", func() error {
+				if err := registry.Writer(Install).RegisterMany([]Root{{PlatformRoot: rootB, URL: "http://127.0.0.1:4300"}}); err != nil {
+					return err
+				}
+				if err := registry.Writer(Uninstall).Remove(rootC); err != nil {
+					return err
+				}
+				return failed
+			})
+			if !errors.Is(err, failed) {
+				t.Fatalf("activation error = %v, want the injected failure", err)
+			}
+			roots, err := registry.readFile()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{currentB: "http://127.0.0.1:4300"}
+			if initialA {
+				want[currentA] = "http://127.0.0.1:4100"
+			}
+			if len(roots) != len(want) {
+				t.Fatalf("registry after rollback = %#v, want %v", roots, want)
+			}
+			for _, row := range roots {
+				if row.URL != want[row.PlatformRoot] {
+					t.Fatalf("registry after rollback = %#v, want %v", roots, want)
+				}
+			}
+		})
+	}
+}
+
 func TestRegistryUnreadableIndexReturnsActionableCataloguedDiagnostic(t *testing.T) {
 	base := t.TempDir()
 	root, _, _ := installedRootSpellings(t, filepath.Join(base, "platform"))
@@ -173,7 +223,8 @@ func TestAllocateUsesNextHundredPortOffsetAndKeepsRootAddress(t *testing.T) {
 	}
 }
 
-func TestAllocateRejectsNextOffsetWhoseServicePortEntersEphemeralRange(t *testing.T) {
+// case: PC-001.16, PC-001.20
+func TestAllocateIgnoresUnboundServiceGraphPorts(t *testing.T) {
 	base := t.TempDir()
 	rootA, _, _ := installedRootSpellings(t, filepath.Join(base, "a"))
 	rootB, _, _ := installedRootSpellings(t, filepath.Join(base, "b"))
@@ -182,12 +233,30 @@ func TestAllocateRejectsNextOffsetWhoseServicePortEntersEphemeralRange(t *testin
 		{ID: "gateway", Port: 4000},
 		{ID: "mcp-daemon", Port: 30000},
 	}}
-	if err := registry.Writer(Apply).Register(rootA, "http://127.0.0.1:6700"); err != nil {
+	if err := registry.Writer(Apply).Register(rootA, "http://127.0.0.1:4000"); err != nil {
 		t.Fatal(err)
 	}
-	allocated, err := registry.Allocate(rootB, "http://127.0.0.1:6700", "", graph)
-	if err == nil {
-		t.Fatalf("allocated unsafe next Gateway %q; derived mcp-daemon port would be %d", allocated, 30000+(portFromOrigin(t, allocated)-4000))
+	allocated, err := registry.Allocate(rootB, "http://127.0.0.1:4000", "", graph)
+	if err != nil || allocated != "http://127.0.0.1:4100" {
+		t.Fatalf("allocated = %q, error = %v; unbound graph ports must not constrain Gateway allocation", allocated, err)
+	}
+}
+
+// case: PC-001.16, PC-001.20
+func TestAllocateDoesNotRejectGatewayDueToDerivedPortRange(t *testing.T) {
+	base := t.TempDir()
+	rootA, _, _ := installedRootSpellings(t, filepath.Join(base, "a"))
+	rootB, _, _ := installedRootSpellings(t, filepath.Join(base, "b"))
+	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json")}
+	graph := contracts.ServiceGraph{Services: []contracts.Service{
+		{ID: "gateway", Port: 4000}, {ID: "mcp-daemon", Port: 40000},
+	}}
+	if err := registry.Writer(Apply).Register(rootA, "http://127.0.0.1:4000"); err != nil {
+		t.Fatal(err)
+	}
+	allocated, err := registry.Allocate(rootB, "http://127.0.0.1:4000", "", graph)
+	if err != nil || allocated != "http://127.0.0.1:4100" {
+		t.Fatalf("allocated = %q, error = %v; workflow metadata must not constrain automatic Gateway allocation", allocated, err)
 	}
 }
 
@@ -247,6 +316,53 @@ func TestRemoveReleasesAddressForNextRoot(t *testing.T) {
 	if err != nil || allocated != "http://127.0.0.1:4000" {
 		t.Fatalf("allocated after remove = %q, error = %v", allocated, err)
 	}
+}
+
+// case: S-181.8
+func TestApplySeedsOnlyMissingShimOwnerGateway(t *testing.T) {
+	base := t.TempDir()
+	rootA, currentA, _ := installedRootSpellings(t, filepath.Join(base, "a"))
+	rootB, _, _ := installedRootSpellings(t, filepath.Join(base, "b"))
+	activeA, err := receipt.Read(currentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeA.Plan.Request.GatewayURL = "http://127.0.0.1:4000"
+	if err := receipt.Write(currentA, activeA); err != nil {
+		t.Fatal(err)
+	}
+	registry := Registry{Path: filepath.Join(base, "gateway-roots.json")}
+	assertAddresses := func(wantA, wantB string) {
+		t.Helper()
+		roots, err := registry.readFile()
+		if err != nil || len(roots) != 2 {
+			t.Fatalf("read registrations: %#v, %v", roots, err)
+		}
+		addresses := make(map[string]string, len(roots))
+		for _, root := range roots {
+			addresses[root.PlatformRoot] = root.URL
+		}
+		layoutB, err := versionroot.ForPlatformPath(rootB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if addresses[currentA] != wantA || addresses[layoutB.PlatformRoot()] != wantB {
+			t.Fatalf("registrations = %#v; want A = %q and B = %q", roots, wantA, wantB)
+		}
+	}
+	writer := registry.Writer(Apply)
+	if err := writer.RegisterWithShimOwner(rootB, "http://127.0.0.1:4200", rootA); err != nil {
+		t.Fatal(err)
+	}
+	assertAddresses("http://127.0.0.1:4000", "http://127.0.0.1:4200")
+
+	if err := registry.Writer(Update).RegisterForTransaction(rootA, "http://127.0.0.1:4100", func() error {
+		// A has published its new address, but still has its older active receipt.
+		return writer.RegisterWithShimOwner(rootB, "http://127.0.0.1:4300", rootA)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertAddresses("http://127.0.0.1:4100", "http://127.0.0.1:4300")
 }
 
 func TestStoppedRootKeepsItsGatewayAllocationUntilUninstall(t *testing.T) {

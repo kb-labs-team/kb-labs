@@ -587,7 +587,7 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
                  assert_doctor_manifest_repair_is_explicit, cases=["S-054.13", "S-025.11"])
 
     def assert_unbound_analytics_uses_manifest_default() -> None:
-        config_file = active_platform_root(platform_root) / ".kb" / "kb.config.jsonc"
+        config_file = active_platform_root(platform_root) / layout_value("generatedRuntimeConfig")
         original = config_file.read_bytes()
         analytics_db = project_state / "analytics" / "analytics.sqlite"
         analytics_db.parent.mkdir(parents=True, exist_ok=True)
@@ -1057,7 +1057,10 @@ def _assert_missing_llm(runner: CommandRunner, env: dict[str, str], project: Pat
     try:
         target.write_bytes(original_file + b"\n<!-- adapter-default-case -->\n")
         command = ["commit", "plan", "create", "--json"]
-        result = runner(kb_command(command), cwd=str(project), env=env, capture_output=True, text=True, timeout=300)
+        missing_key_env = dict(env)
+        missing_key_env.pop("OPENAI_API_KEY", None)
+        result = runner(kb_command(command), cwd=str(project), env=missing_key_env,
+                        capture_output=True, text=True, timeout=300)
         payload = _json(result, command)
         error = payload.get("error")
         if result.returncode == 0 or not isinstance(error, dict) or error.get("code") != "KB_ADAPTER_CREDENTIALS_MISSING":

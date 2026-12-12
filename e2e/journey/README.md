@@ -5,7 +5,8 @@ For a retained local install from the current candidate, use
 Docker Compose must be available; the script starts the shared journey
 Verdaccio service and keeps its persistent third-party cache volume. It invokes
 `prepare-candidate.sh`, plans an explicit non-default Gateway URL
-and verifies the complete service-port graph before installation. The output
+and verifies that only the Gateway listener is reserved; host and project
+runtime module addresses are assigned ephemerally at runtime. The output
 includes the isolated HOME and the commands to stop and remove the root.
 
 `run.sh` installs a candidate platform into a fresh container HOME, exercises

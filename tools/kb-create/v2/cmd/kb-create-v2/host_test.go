@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/kb-labs/clikit/diag"
+	"github.com/kb-labs/create/v2/artifacts"
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/gateway"
@@ -470,6 +471,8 @@ func newInstallationWithRoot(t *testing.T, launcher, fakehost, root, kbHome stri
 	}
 	t.Setenv(host.KBHomeEnv, kbHome)
 	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(artifacts.BinarySourceEnv, "")
 	state, err := host.StateHome(root)
 	if err != nil {
 		t.Fatal(err)
@@ -491,6 +494,8 @@ func newEmptyInstallation(t *testing.T) installation {
 	kbHome := t.TempDir()
 	home := t.TempDir()
 	t.Setenv(host.KBHomeEnv, kbHome)
+	t.Setenv("HOME", home)
+	t.Setenv(artifacts.BinarySourceEnv, "")
 	state, err := host.StateHome(root)
 	if err != nil {
 		t.Fatal(err)
@@ -1242,6 +1247,45 @@ func TestDetachedStartReadyBeforeDeadlineSucceeds(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed < 2*time.Second {
 		t.Fatalf("delayed host returned in %s, expected the launch delay", elapsed)
+	}
+}
+
+func TestDetachedStartReadinessRequiresTheLaunchedSupervisorAndVersion(t *testing.T) {
+	inst := newInstallation(t)
+	if _, code, raw := inst.run("start", "--json"); code != 0 {
+		t.Fatalf("start: %d %s", code, raw)
+	}
+	process, err := host.NewRunner(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, ok := supervisor.ReadRecord(process.State)
+	if !ok {
+		t.Fatal("supervisor did not publish its identity")
+	}
+	c := hostCommand{PlatformRoot: inst.root}
+	ctx := context.Background()
+	if _, ready := c.supervisorReady(ctx, process, process.State, record.PID, record.ProcessIdentity); !ready {
+		t.Fatal("live supervisor with the expected running version was refused")
+	}
+	if _, ready := c.supervisorReady(ctx, process, process.State, record.PID+1, record.ProcessIdentity); ready {
+		t.Fatal("another supervisor proved startup readiness")
+	}
+	if _, ready := c.supervisorReady(ctx, process, process.State, record.PID, "another-launch-token"); ready {
+		t.Fatal("a different launch proved startup readiness")
+	}
+	otherProcess, err := host.NewRunner(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherProcess.Identity.ReceiptID += "-another-receipt"
+	if _, ready := c.supervisorReady(ctx, otherProcess, process.State, record.PID, record.ProcessIdentity); ready {
+		t.Fatal("another version receipt proved startup readiness")
+	}
+	otherProcess.Identity.ReceiptID = process.Identity.ReceiptID
+	otherProcess.TreeRoot = filepath.Join(inst.root, "another-tree")
+	if _, ready := c.supervisorReady(ctx, otherProcess, process.State, record.PID, record.ProcessIdentity); ready {
+		t.Fatal("another version tree proved startup readiness")
 	}
 }
 

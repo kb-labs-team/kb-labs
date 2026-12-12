@@ -102,6 +102,7 @@ type Metadata struct {
 	InitialTarget   string `json:"initialTarget,omitempty"`
 	LastHealthyRoot string `json:"lastHealthyRoot,omitempty"`
 	RecoveryRoot    string `json:"recoveryRoot,omitempty"`
+	RollbackPending bool   `json:"rollbackPending,omitempty"`
 }
 
 type Ownership struct {
@@ -263,15 +264,25 @@ func AtomicWriteFileWithBoundaryHook(path string, data []byte, mode fs.FileMode,
 }
 
 func atomicWriteFile(path string, data []byte, mode fs.FileMode, hook AtomicWriteBoundaryHook) error {
+	destination, err := atomicWriteDestination(path)
+	if err != nil {
+		return err
+	}
+	return atomicWriteDestinationFile(destination, data, mode, hook)
+}
+
+// AtomicWriteRecord writes directly to a lifecycle record pathname without
+// resolving a link at that name.
+func AtomicWriteRecord(path string, data []byte, mode fs.FileMode) error {
+	return atomicWriteDestinationFile(path, data, mode, nil)
+}
+
+func atomicWriteDestinationFile(destination string, data []byte, mode fs.FileMode, hook AtomicWriteBoundaryHook) error {
 	failAt := func(boundary string) error {
 		if hook == nil {
 			return nil
 		}
 		return hook(boundary)
-	}
-	destination, err := atomicWriteDestination(path)
-	if err != nil {
-		return err
 	}
 	temporaryFile, err := os.CreateTemp(filepath.Dir(destination), "."+filepath.Base(destination)+".tmp-*")
 	if err != nil {
@@ -820,6 +831,15 @@ func (l Layout) prepareVersionRoot(root string, linkSharedState bool) error {
 				return err
 			}
 		case "file":
+			if shared.ID == "userConfig" {
+				if _, err := os.Lstat(statePath); os.IsNotExist(err) {
+					if err := AtomicWriteFile(statePath, []byte("{}\n"), 0o600); err != nil {
+						return fmt.Errorf("initialize shared user config: %w", err)
+					}
+				} else if err != nil {
+					return err
+				}
+			}
 		default:
 			return fmt.Errorf("shared runtime path %q has unsupported kind %q", shared.PlatformPath, shared.Kind)
 		}
@@ -838,11 +858,70 @@ func (l Layout) prepareVersionRoot(root string, linkSharedState bool) error {
 }
 
 func (l Layout) Activate(stage, version, planHash, runningRoot string) (string, error) {
-	return l.activate(stage, version, planHash, runningRoot, nil, nil)
+	recovery, err := l.activate(stage, version, planHash, runningRoot, nil, nil)
+	if err == nil {
+		_ = l.Retain(runningRoot)
+	}
+	return recovery, err
 }
 
 func (l Layout) ActivateUpdate(stage, version, planHash, runningRoot string, metadata UpdateMetadata) (string, error) {
 	return l.activate(stage, version, planHash, runningRoot, &metadata, nil)
+}
+
+// RollbackActivation keeps the outgoing trees and records until the caller
+// confirms that the supervisor published the restored host.
+type RollbackActivation struct {
+	layout             Layout
+	outgoingRoot       string
+	layoutBefore       Metadata
+	updateRecordBefore []byte
+}
+
+func (l Layout) ActivateRollback(stage, outgoingRoot string, metadata UpdateMetadata) (RollbackActivation, error) {
+	restored, err := receipt.Read(stage)
+	if err != nil {
+		return RollbackActivation{}, fmt.Errorf("read staged rollback receipt: %w", err)
+	}
+	owner, err := l.readOwnership()
+	if err != nil || restored.InstallationID != owner.InstallationID {
+		return RollbackActivation{}, fmt.Errorf("staged rollback receipt does not match the install-root identity")
+	}
+	current, err := l.Active()
+	if err != nil || current != outgoingRoot {
+		return RollbackActivation{}, fmt.Errorf("the active version changed while preparing rollback")
+	}
+	previous, err := l.readMetadata()
+	if err != nil {
+		return RollbackActivation{}, err
+	}
+	updateRecord, err := os.ReadFile(l.updateMetadataPath())
+	if err != nil && !os.IsNotExist(err) {
+		return RollbackActivation{}, err
+	}
+	plan := restored.Plan
+	_, err = l.activateVersion(stage, plan.ServiceGraph.PlatformVersion, plan.PlanHash, outgoingRoot, &metadata, true, nil)
+	if err != nil {
+		return RollbackActivation{}, err
+	}
+	return RollbackActivation{layout: l, outgoingRoot: outgoingRoot, layoutBefore: previous, updateRecordBefore: updateRecord}, nil
+}
+
+func (a RollbackActivation) Commit() error {
+	metadata, err := a.layout.readMetadata()
+	if err != nil {
+		return err
+	}
+	metadata.RollbackPending = false
+	return a.layout.writeMetadata(metadata)
+}
+
+func (a RollbackActivation) Restore() error {
+	if err := a.layout.switchActiveRoot(a.outgoingRoot); err != nil {
+		return err
+	}
+	recordErr := a.layout.restoreUpdateMetadata(a.updateRecordBefore)
+	return errors.Join(a.layout.writeMetadata(a.layoutBefore), recordErr)
 }
 
 type HandoffPoint string
@@ -893,7 +972,12 @@ func notifyHandoff(after func(HandoffPoint) error, point HandoffPoint) error {
 	return after(point)
 }
 
-func (l Layout) activate(stage, version, planHash, runningRoot string, updateMetadata *UpdateMetadata,
+func (l Layout) activate(stage, version, planHash, retainedRoot string, updateMetadata *UpdateMetadata,
+	after func(HandoffPoint) error) (activeRecoveryRoot string, returnErr error) {
+	return l.activateVersion(stage, version, planHash, retainedRoot, updateMetadata, false, after)
+}
+
+func (l Layout) activateVersion(stage, version, planHash, retainedRoot string, updateMetadata *UpdateMetadata, rollbackPending bool,
 	after func(HandoffPoint) error) (activeRecoveryRoot string, returnErr error) {
 	switched := false
 	previous := ""
@@ -925,26 +1009,17 @@ func (l Layout) activate(stage, version, planHash, runningRoot string, updateMet
 		return "", err
 	}
 	var previousUpdateMetadata []byte
-	updateMetadataExists := false
 	updateMetadataWritten := false
 	if updateMetadata != nil {
 		previousUpdateMetadata, returnErr = os.ReadFile(l.updateMetadataPath())
-		if returnErr == nil {
-			updateMetadataExists = true
-		} else if !os.IsNotExist(returnErr) {
+		if returnErr != nil && !os.IsNotExist(returnErr) {
 			return "", fmt.Errorf("read previous update recovery record: %w", returnErr)
 		}
 		defer func() {
 			if returnErr == nil || !updateMetadataWritten {
 				return
 			}
-			var restoreErr error
-			if updateMetadataExists {
-				restoreErr = l.writeUpdateMetadataBytes(previousUpdateMetadata)
-			} else if err := os.Remove(l.updateMetadataPath()); err != nil && !os.IsNotExist(err) {
-				restoreErr = err
-			}
-			if restoreErr != nil {
+			if restoreErr := l.restoreUpdateMetadata(previousUpdateMetadata); restoreErr != nil {
 				returnErr = errors.Join(returnErr, fmt.Errorf("restore previous update recovery record: %w", restoreErr))
 			}
 		}()
@@ -957,6 +1032,13 @@ func (l Layout) activate(stage, version, planHash, runningRoot string, updateMet
 	if err != nil {
 		return "", err
 	}
+	metadataBefore := metadata
+	metadataWritten := false
+	defer func() {
+		if returnErr != nil && metadataWritten {
+			returnErr = errors.Join(returnErr, l.writeMetadata(metadataBefore))
+		}
+	}()
 	recovery := metadata.LastHealthyRoot
 	if recovery == "" {
 		recovery = metadata.RecoveryRoot
@@ -968,6 +1050,8 @@ func (l Layout) activate(stage, version, planHash, runningRoot string, updateMet
 		return "", fmt.Errorf("recovery root is unavailable: %w", err)
 	}
 	metadata.RecoveryRoot = recovery
+	metadata.RollbackPending = rollbackPending
+	metadataWritten = true
 	if err := l.writeMetadata(metadata); err != nil {
 		return "", fmt.Errorf("record recovery root: %w", err)
 	}
@@ -977,15 +1061,22 @@ func (l Layout) activate(stage, version, planHash, runningRoot string, updateMet
 		}
 	}
 	target = filepath.Join(l.VersionsDir(), versionKey(version, planHash))
-	if _, err := os.Lstat(target); err == nil {
-		installed, readErr := receipt.Read(target)
-		if readErr != nil || installed.Plan.ServiceGraph.PlatformVersion != version || installed.Plan.PlanHash != planHash {
+	if info, err := os.Lstat(target); err == nil {
+		if !info.IsDir() {
+			return "", fmt.Errorf("version root already exists and is not a version directory: %s", target)
+		}
+		installed, owned := readOwnedVersion(target, metadata.InstallationID)
+		if !owned || installed.Plan.ServiceGraph.PlatformVersion != version || installed.Plan.PlanHash != planHash {
 			return "", fmt.Errorf("version root already exists and is not a recoverable interrupted update: %s", target)
 		}
-		if filepath.Clean(target) == filepath.Clean(previous) || filepath.Clean(target) == filepath.Clean(recovery) || filepath.Clean(target) == filepath.Clean(runningRoot) {
-			return "", fmt.Errorf("version root already exists and is retained for recovery: %s", target)
-		}
-		if err := os.RemoveAll(target); err != nil {
+		if target == previous || target == recovery || target == filepath.Clean(retainedRoot) {
+			// A repeated plan can match a version root that is still needed for
+			// recovery. Keep it intact and publish the verified stage alongside it.
+			target += "-" + strings.TrimPrefix(filepath.Base(stage), ".stage-")
+			if _, err := os.Lstat(target); !os.IsNotExist(err) {
+				return "", fmt.Errorf("alternate version root is unavailable: %s", target)
+			}
+		} else if err := os.RemoveAll(target); err != nil {
 			return "", fmt.Errorf("remove interrupted target version root: %w", err)
 		}
 	} else if !os.IsNotExist(err) {
@@ -1047,9 +1138,6 @@ func (l Layout) activate(stage, version, planHash, runningRoot string, updateMet
 		if err := after(HandoffBeforeVersionRetention); err != nil {
 			return recovery, err
 		}
-	}
-	if err := l.Retain(runningRoot); err != nil {
-		return recovery, fmt.Errorf("prune obsolete version roots: %w", err)
 	}
 	return recovery, nil
 }
@@ -1450,7 +1538,32 @@ func validateContainerSymlinks(root, installRoot string, packageManagerStateRoot
 }
 
 func (l Layout) validateVersionTreeSymlinks() error {
-	return filepath.WalkDir(l.VersionsDir(), func(path string, _ os.DirEntry, walkErr error) error {
+	return l.validateTreeSymlinks(l.VersionsDir())
+}
+
+// ValidateRetainedTree checks the exact physical tree independently of current.
+func (l Layout) ValidateRetainedTree(root string) error {
+	resolved, err := l.resolveVersionPath(root)
+	if err != nil {
+		return err
+	}
+	if resolved != root || filepath.Dir(root) != l.VersionsDir() {
+		return fmt.Errorf("the retained tree is not a physical version directory: %s", root)
+	}
+	if err := l.validateContractStatePaths(); err != nil {
+		return err
+	}
+	if err := l.validateSharedStateSymlinks(l.SharedStateDir()); err != nil {
+		return err
+	}
+	if err := validateNoSymlinks(l.InstallerStateDir()); err != nil {
+		return err
+	}
+	return l.validateTreeSymlinks(root)
+}
+
+func (l Layout) validateTreeSymlinks(root string) error {
+	return filepath.WalkDir(root, func(path string, _ os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -1784,6 +1897,16 @@ func (l Layout) writeUpdateMetadataBytes(data []byte) error {
 	return os.Rename(temporary, l.updateMetadataPath())
 }
 
+func (l Layout) restoreUpdateMetadata(data []byte) error {
+	if data != nil {
+		return l.writeUpdateMetadataBytes(data)
+	}
+	if err := os.Remove(l.updateMetadataPath()); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
 func (l Layout) UpdateMetadata() (UpdateMetadata, error) {
 	data, err := os.ReadFile(l.updateMetadataPath())
 	if err != nil {
@@ -1801,21 +1924,37 @@ func (l Layout) RestorePrevious() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := l.switchActiveRoot(previous); err != nil {
+		return previous, err
+	}
+	return previous, l.Retain("")
+}
+
+func (l Layout) switchActiveRoot(previous string) error {
+	previous, err := l.resolveVersionPath(previous)
+	if err != nil {
+		return err
+	}
+	owner, err := l.readOwnership()
+	if err != nil {
+		return err
+	}
+	installed, err := receipt.Read(previous)
+	if err != nil {
+		return err
+	}
+	if installed.InstallationID != owner.InstallationID {
+		return fmt.Errorf("previous version receipt does not match the install-root identity")
+	}
 	link, err := l.prepareCurrentLink(previous)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer os.Remove(link)
 	if err := os.Rename(link, l.PlatformRoot()); err != nil {
-		return "", fmt.Errorf("atomically restore last-healthy version root: %w", err)
+		return fmt.Errorf("atomically restore previous version root: %w", err)
 	}
-	if err := syncDirectory(l.Root); err != nil {
-		return previous, err
-	}
-	if err := l.Retain(""); err != nil {
-		return previous, err
-	}
-	return previous, nil
+	return syncDirectory(l.Root)
 }
 
 func (l Layout) Retained(runningRoot string) ([]RetainedVersion, error) {
@@ -1889,6 +2028,9 @@ func (l Layout) Retain(runningRoot string) error {
 	if err != nil {
 		return err
 	}
+	if metadata.RollbackPending {
+		return nil
+	}
 	keep := map[string]struct{}{filepath.Clean(active): {}}
 	for _, root := range []string{metadata.LastHealthyRoot, metadata.RecoveryRoot, runningRoot} {
 		if root == "" {
@@ -1905,17 +2047,37 @@ func (l Layout) Retain(runningRoot string) error {
 	}
 	for _, entry := range entries {
 		path := filepath.Join(l.VersionsDir(), entry.Name())
-		resolved, resolveErr := filepath.EvalSymlinks(path)
-		if resolveErr == nil {
-			if _, ok := keep[filepath.Clean(resolved)]; ok {
-				continue
-			}
+		if _, ok := keep[path]; ok || !entry.IsDir() || strings.HasPrefix(entry.Name(), ".stage-") {
+			continue
+		}
+		if _, owned := readOwnedVersion(path, metadata.InstallationID); !owned {
+			continue
 		}
 		if err := os.RemoveAll(path); err != nil {
 			return fmt.Errorf("prune version root %s: %w", path, err)
 		}
 	}
 	return nil
+}
+
+func readOwnedVersion(root, installationID string) (contracts.InstallReceipt, bool) {
+	for _, directory := range []string{filepath.Join(root, ".kb"), filepath.Join(root, ".kb", "v2")} {
+		if info, err := os.Lstat(directory); err != nil || !info.IsDir() {
+			return contracts.InstallReceipt{}, false
+		}
+	}
+	layoutPath := filepath.Join(root, ".kb", "v2", "platform-layout.json")
+	for _, path := range []string{layoutPath, receipt.Path(root)} {
+		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+			return contracts.InstallReceipt{}, false
+		}
+	}
+	layout, err := os.ReadFile(layoutPath)
+	if err != nil || !bytes.Equal(layout, contracts.PlatformLayoutDocument()) {
+		return contracts.InstallReceipt{}, false
+	}
+	installed, err := receipt.Read(root)
+	return installed, err == nil && installed.InstallationID == installationID
 }
 
 func (l Layout) RemoveOwned() error {

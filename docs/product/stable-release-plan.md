@@ -1,0 +1,68 @@
+# Release 1: path to stable
+
+Release 1 is the local, selectable platform described in the
+[product decision](decisions.md#release-1-a-selectable-local-platform-for-one-developer).
+The case catalog is the source of product requirements; this plan orders the
+remaining work and does not replace the cases or their run evidence.
+
+## Release rule
+
+- Every `release: true` local case must be implemented and active, with all
+  applicable steps passing an installed journey on both macOS and Linux.
+- Workflow, MCP, and Studio are optional selections. Verify CLI-only and the
+  eight component combinations required by S-348, including the user-visible
+  operation of each selected component. Do not silently skip an unavailable
+  profile. Keep the candidate identity and run artifacts with the results.
+- The current coverage command does not gate planned cases or model selected
+  components. Until it does, review planned release cases and profile evidence
+  explicitly; a green active-case report alone is not release readiness.
+- Run the repository release checks and clean-machine installation against the
+  same candidate. A stable tag and publication are release operations and need
+  explicit owner authorization after the candidate has passed verification.
+
+## Work in priority order
+
+| Priority | Work and cases | Completion evidence | Dependencies |
+|---|---|---|---|
+| 1 | Define and implement component selection, dependency resolution, CLI-only startup, and local access: [S-348](../qa/scenarios/S-348-local-install-and-component-selection.md). | The installed journey checks all declared combinations, no human login, component absence, and the selected component operations. | A release candidate, isolated install roots, project and Commit fixtures; Studio and MCP portions depend on their working flows below. |
+| 2 | Establish an actionable first-install failure and recovery path: [S-349](../qa/scenarios/S-349-local-install-diagnostics.md). | An installed journey observes healthy doctor output, the named missing-receipt error, and recovery without project data changes. | S-348 local baseline. |
+| 3 | Install, exercise, and remove a representative plugin: [S-350](../qa/scenarios/S-350-local-commit-plugin-first-use.md). | Installed journey proves project-scoped install, discovery, deterministic Commit preview and removal. | Local install, registered Git project, deterministic LLM fixture. The fixture also supports MCP and adapter-author journeys. |
+| 4 | Complete project selection and isolation: [S-196](../qa/scenarios/S-196-multiple-projects-current-context.md), with existing S-043. | CLI resolves both project roots and nested directories correctly; Studio switches the selected project when installed. | Local install and two projects; Studio step needs selected Studio. |
+| 5 | Run a workflow with input and inspect its output: [S-351](../qa/scenarios/S-351-local-workflow-inputs.md), with existing S-002 and S-009. | Installed journey proves the input, terminal result, and logs in the Workflow-selected profile. | Registered project and selected Workflow. |
+| 6 | Install and use an adapter, then author and exercise one locally: [S-292](../qa/scenarios/S-292-vibeproxy-marketplace-adapter.md), [S-346](../qa/scenarios/S-346-adapter-author-local-loop.md). | Installed journey proves Marketplace install and scaffold → build → bind → real Commit call; the unmodified generated adapter builds. | Plugin fixture from S-350, platform adapter binding, and scaffold dependencies. |
+| 7 | Prove local investigation and basic usage visibility: [S-270](../qa/scenarios/S-270-platform-plugin-workflow-logs.md), [S-347](../qa/scenarios/S-347-basic-local-analytics.md). | Installed journeys find the failure by correlation/execution ID, verify redaction, and show basic analytics; Studio checks run in Studio-selected profiles. | Plugin/workflow fixtures and selected Studio where applicable. |
+| 8 | Verify and stabilize the exact candidate. | Case coverage and candidate evidence are complete for required OS and profiles; clean-install, failure recovery, uninstall safety, and the release checks pass. Triage failures and rerun affected checks against the final candidate. | All previous rows, built release artifacts, and the required test environments. |
+
+Work can proceed concurrently when dependencies permit. A case remains
+`planned` until its user-observable steps are implemented and verified; source
+claims and unit tests alone are not a successful installed journey. Existing
+scenarios outside the gate remain available for future releases.
+
+## Work started
+
+- S-348 has interactive component selection and an installed journey matrix
+  for all eight combinations. Candidate runs and evidence of selected
+  component operations remain outstanding on both required operating systems.
+- S-349 has journey assertions for the missing-receipt diagnostic, secret
+  redaction, and project-file preservation, in addition to the healthy and
+  restored-state checks. These still need installed candidate evidence.
+- S-350 has an isolated project journey for installing, exercising, and
+  removing Commit with a deterministic LLM fixture. It still needs an installed
+  candidate run.
+- S-351 reuses the installed workflow journey's existing input, terminal-state,
+  and log assertions; its three steps are now claimed by that journey. The
+  selected-profile run still needs to pass on the release candidate.
+- S-346's generated LLM implementation has been aligned with the `ILLM`
+  response and streaming contract. A regression test type-checks the rendered
+  source against the platform interfaces; the generated package and full
+  author loop still need a clean build and installed journey verification.
+- After the scope change, the stale S-054.9 release-claim baseline was removed;
+  `qa cases validate` reports no catalog or claim diagnostics. This validates
+  declarations and claims, not installed run results or planned obligations.
+- A separate Journey repair worktree reports a local canary install, project
+  registration, workflow, and local plugin/adapter add and remove. Its local
+  adapter-link and packaged-scaffold fixes have been integrated into this
+  checkout, with focused tests; the rest of that worktree remains unintegrated.
+  Its canary adapter install failed while resolving dependencies through npmjs,
+  and its workflow health and metrics calls returned errors. Reproduce these
+  against the release candidate and the configured package source.

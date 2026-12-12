@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"github.com/kb-labs/clikit/diag"
 	"maps"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -30,12 +29,15 @@ import (
 // Options describe the launcher doing the resolving. Zero values mean the
 // running process: its OS/arch, and no launcher-version constraint check.
 type Options struct {
-	BinarySource         string
-	Registry             string
-	LauncherVersion      string
-	OS, Arch             string
-	ProjectRootSelection bool
-	Operation            Operation
+	BinarySource                      string
+	Registry                          string
+	MarketplaceNpmFromPackageRegistry bool
+	MarketplaceNpmURL                 string
+	ResolvedMarketplaceNpmURL         *string
+	LauncherVersion                   string
+	OS, Arch                          string
+	ProjectRootSelection              bool
+	Operation                         Operation
 }
 
 type Operation uint8
@@ -172,9 +174,18 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 	if err := catalog.CheckLauncher(platform, options.LauncherVersion); err != nil {
 		return contracts.ResolvedInstallPlan{}, err
 	}
+	if platform.ServiceSelection == nil {
+		return contracts.ResolvedInstallPlan{}, incompatible("components", "selection", platform.Version, "optional component selection", "the platform release index does not declare component selection metadata")
+	}
 	graph, ok := platform.Profiles[request.ServiceProfile]
 	if !ok {
 		return contracts.ResolvedInstallPlan{}, incompatible("service profile", request.ServiceProfile, platform.Version, "service profile "+request.ServiceProfile, "is not supplied by platform "+platform.Version)
+	}
+	if request.Components != nil {
+		graph, err = selectedServiceGraph(platform, request.ServiceProfile, *request.Components)
+		if err != nil {
+			return contracts.ResolvedInstallPlan{}, incompatible("components", "selection", platform.Version, "optional component selection", err.Error())
+		}
 	}
 	graph.PlatformVersion, graph.Profile = platform.Version, request.ServiceProfile
 	artifacts := []contracts.Artifact{{ID: platform.ID, Kind: "platform", Package: platform.Package, Version: platform.Version, SHA256: platform.SHA256, Tarball: platform.Tarball, SizeBytes: platform.SizeBytes, Config: platform.Config}}
@@ -231,7 +242,7 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 			return contracts.ResolvedInstallPlan{}, err
 		}
 		plan := contracts.ResolvedInstallPlan{
-			Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, Request: request, Artifacts: clientArtifacts,
+			Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, MarketplaceNpmURL: resolvedMarketplaceNpmURL(request, nil, options), Request: request, Artifacts: clientArtifacts,
 			ServiceGraph: graph, PlatformChannel: resolvedChannel(source, request.Platform, platform.Version),
 			ReleaseDigest: source.Digest, ScenarioStateDigest: request.ScenarioStateDigest,
 		}
@@ -327,7 +338,7 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 		return contracts.ResolvedInstallPlan{}, err
 	}
 	bindings = uniqueBindings(bindings)
-	patches, err := configPatches(platform, artifacts, bindings, source, request, allowMissingRequiredInputs)
+	patches, err := configPatches(platform, artifacts, bindings, source, request, graph, allowMissingRequiredInputs)
 	if err != nil {
 		return contracts.ResolvedInstallPlan{}, err
 	}
@@ -347,7 +358,7 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 			return contracts.ResolvedInstallPlan{}, err
 		}
 	}
-	plan := contracts.ResolvedInstallPlan{Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, Request: request, Artifacts: artifacts, ServiceGraph: graph, PlatformChannel: resolvedChannel(source, request.Platform, platform.Version), ProviderBindings: bindings, Host: selectedHost, ConfigPatches: patches, ReleaseDigest: source.Digest, ScenarioStateDigest: request.ScenarioStateDigest}
+	plan := contracts.ResolvedInstallPlan{Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, MarketplaceNpmURL: resolvedMarketplaceNpmURL(request, patches, options), Request: request, Artifacts: artifacts, ServiceGraph: graph, PlatformChannel: resolvedChannel(source, request.Platform, platform.Version), ProviderBindings: bindings, Host: selectedHost, ConfigPatches: patches, ReleaseDigest: source.Digest, ScenarioStateDigest: request.ScenarioStateDigest}
 	plan.PlanHash = hash(plan)
 	return plan, nil
 }
@@ -443,24 +454,17 @@ func configureGatewayAddress(address string, graph *contracts.ServiceGraph, host
 	if baseGatewayPort < 1 || baseGatewayPort > 65535 {
 		return resolutionDiag(contracts.CodeConfigRequired, "the selected service profile does not declare a valid Gateway port", map[string]string{"field": "gatewayUrl"})
 	}
-	offset := port - baseGatewayPort
-	ports := make(map[string]int, len(graph.Services))
 	for index := range graph.Services {
-		if graph.Services[index].Port == 0 {
-			continue
+		if graph.Services[index].ID == "gateway" {
+			graph.Services[index].Port = port
 		}
-		resolvedPort := graph.Services[index].Port + offset
-		if resolvedPort < 1 || resolvedPort > 65535 {
-			return resolutionDiag(contracts.CodeInputRequired, "the declared Gateway port shifts a platform service outside the valid port range", map[string]string{"gatewayUrl": address, "service": graph.Services[index].ID})
-		}
-		graph.Services[index].Port = resolvedPort
-		ports[graph.Services[index].ID] = resolvedPort
 	}
 	configured := false
 	for index := range patches {
 		if patches[index].Path != "/platform/adapterOptions" {
 			continue
 		}
+		manifestDefault := strings.HasPrefix(patches[index].Owner, "manifest:")
 		var config map[string]any
 		if err := json.Unmarshal([]byte(patches[index].JSON), &config); err != nil {
 			return resolutionDiag(contracts.CodeConfigRequired, "the declared platform adapter options are not valid JSON", map[string]string{"field": patches[index].Path})
@@ -471,26 +475,28 @@ func configureGatewayAddress(address string, graph *contracts.ServiceGraph, host
 		}
 		// These addresses are resolved below; the HTTP transport must not apply
 		// the host's local network offset to them a second time.
+		// The plan already contains canonical absolute transport URLs. In
+		// particular, the Gateway URL must bind the same port recorded by the
+		// plan and used by preflight/health checks, even when adapterOptions
+		// were supplied by the request.
 		serviceTransport["offset"] = 0
 		services, ok := serviceTransport["services"].(map[string]any)
 		if !ok {
 			return resolutionDiag(contracts.CodeConfigRequired, "serviceTransport does not declare service addresses", map[string]string{"field": patches[index].Path})
 		}
-		for serviceID, resolvedPort := range ports {
-			settings, ok := services[serviceID].(map[string]any)
-			if !ok {
-				continue
+		// Service-graph modules run under the installed host or project runtime,
+		// which publishes its own ephemeral loopback address. Manifest defaults
+		// for these IDs are catalog metadata, not external listener overrides.
+		// Explicit request.ServiceTransportURLs are appended as request-owned
+		// patches later; external services such as marketplace-registry are not
+		// members of this graph and keep their declared URLs.
+		if manifestDefault {
+			for _, service := range graph.Services {
+				if service.ID == "gateway" || service.ID == "marketplace-registry" {
+					continue
+				}
+				delete(services, service.ID)
 			}
-			currentAddress, ok := settings["url"].(string)
-			if !ok {
-				continue
-			}
-			serviceURL, err := url.Parse(currentAddress)
-			if err != nil || serviceURL.Hostname() == "" {
-				return resolutionDiag(contracts.CodeConfigRequired, "serviceTransport contains an invalid service URL", map[string]string{"field": patches[index].Path})
-			}
-			serviceURL.Host = net.JoinHostPort(serviceURL.Hostname(), strconv.Itoa(resolvedPort))
-			settings["url"] = serviceURL.String()
 		}
 		gateway, ok := services["gateway"].(map[string]any)
 		if !ok {
@@ -511,9 +517,69 @@ func configureGatewayAddress(address string, graph *contracts.ServiceGraph, host
 	if host.Env == nil {
 		host.Env = map[string]string{}
 	}
-	host.Env["KB_NET_OFFSET"] = strconv.Itoa(offset)
+	// The configured Gateway URL is the full bind address. Host and project
+	// runtime modules publish their own ephemeral loopback addresses.
+	host.Env["KB_NET_OFFSET"] = "0"
 	host.HealthURL = address + "/health"
 	return nil
+}
+
+func resolvedMarketplaceNpmURL(request contracts.InstallRequest, patches []contracts.ConfigPatch, options Options) string {
+	if options.ResolvedMarketplaceNpmURL != nil {
+		return *options.ResolvedMarketplaceNpmURL
+	}
+	if request.MarketplaceSources != nil {
+		if request.MarketplaceSources.NpmURL != "" {
+			return request.MarketplaceSources.NpmURL
+		}
+		if options.MarketplaceNpmFromPackageRegistry {
+			return options.Registry
+		}
+		return ""
+	}
+	// An explicitly supplied Marketplace config value wins over the generic
+	// package registry selector.
+	for _, patch := range patches {
+		if patch.Path == "/marketplace/sources" && strings.HasPrefix(patch.Owner, "request:") {
+			if value := npmURLFromMarketplaceSources(patch.JSON); value != "" {
+				return value
+			}
+			if options.MarketplaceNpmFromPackageRegistry {
+				return options.Registry
+			}
+			return ""
+		}
+	}
+	if options.MarketplaceNpmFromPackageRegistry && options.Registry != "" {
+		return options.Registry
+	}
+	if options.MarketplaceNpmURL != "" {
+		return options.MarketplaceNpmURL
+	}
+	for _, patch := range patches {
+		if patch.Path == "/marketplace/sources" {
+			if value := npmURLFromMarketplaceSources(patch.JSON); value != "" {
+				return value
+			}
+		}
+	}
+	return ""
+}
+
+func npmURLFromMarketplaceSources(raw string) string {
+	var sources []struct {
+		Kind string `json:"kind"`
+		URL  string `json:"url"`
+	}
+	if err := json.Unmarshal([]byte(raw), &sources); err != nil {
+		return ""
+	}
+	for _, source := range sources {
+		if source.Kind == "npm" && source.URL != "" {
+			return source.URL
+		}
+	}
+	return ""
 }
 
 func annotateArtifactResolution(request contracts.InstallRequest, artifacts []contracts.Artifact, binarySource, registry string) error {
@@ -779,7 +845,7 @@ func uniqueBindings(values []contracts.ProviderBinding) []contracts.ProviderBind
 	sort.Slice(result, func(i, j int) bool { return result[i].Capability < result[j].Capability })
 	return result
 }
-func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifact, bindings []contracts.ProviderBinding, source catalog.Catalog, request contracts.InstallRequest, allowMissingRequiredInputs bool) ([]contracts.ConfigPatch, error) {
+func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifact, bindings []contracts.ProviderBinding, source catalog.Catalog, request contracts.InstallRequest, selectedGraph contracts.ServiceGraph, allowMissingRequiredInputs bool) ([]contracts.ConfigPatch, error) {
 	result := []contracts.ConfigPatch{{Path: "/platform/version", Value: platform.Version, Owner: "platform"}}
 	for _, v := range bindings {
 		result = append(result, contracts.ConfigPatch{Path: "/platform/adapters/" + v.Capability, Value: v.Package + "@" + v.Version, Owner: "adapter:" + v.AdapterID})
@@ -804,6 +870,11 @@ func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifa
 				requirements = append(requirements, adapter.Config...)
 			}
 		}
+	}
+	var err error
+	requirements, err = scopeConfigRequirements(request, requirements, platform.Profiles[request.ServiceProfile], selectedGraph)
+	if err != nil {
+		return nil, err
 	}
 	known := map[string]bool{}
 	secrets := map[string]bool{}
@@ -841,7 +912,11 @@ func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifa
 			return nil, resolutionDiag(contracts.CodeConfigRequired, "required configuration "+requirement.ID+" is missing", map[string]string{"field": requirement.ID})
 		}
 		if value != "" {
-			result = append(result, contracts.ConfigPatch{Path: requirement.Path, JSON: value, Owner: "manifest:" + requirement.ID})
+			owner := "manifest:" + requirement.ID
+			if supplied {
+				owner = "request:" + requirement.ID
+			}
+			result = append(result, contracts.ConfigPatch{Path: requirement.Path, JSON: value, Owner: owner})
 		}
 	}
 	serviceTransportIDs := declaredServiceTransportIDs(platform.Config)
@@ -874,6 +949,15 @@ func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifa
 	}
 	if err := validateSecretInputIDs(request.SecretInputs, func(id string) bool { return known[id] && secrets[id] }); err != nil {
 		return nil, err
+	}
+	componentSelectionPatch, err := componentSelectionConfigPatch(request)
+	if err != nil {
+		return nil, fmt.Errorf("encode component selection config: %w", err)
+	}
+	if componentSelectionPatch != nil {
+		// Keep the request as the source of truth if a manifest default or
+		// request value targets the same reserved config path.
+		result = append(result, *componentSelectionPatch)
 	}
 	return result, nil
 }

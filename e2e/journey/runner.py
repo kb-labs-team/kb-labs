@@ -221,6 +221,15 @@ def runner_scenario(name: str, *, secured: bool) -> dict:
     }
 
 
+def journey_component_install_args(runner_selector: str, scenario: str,
+                                  mode: str, variant: str) -> list[str]:
+    """Install the optional capabilities exercised by the full local Explore Journey."""
+    if (runner_selector == "service-local:explore" and scenario == "explore"
+            and mode == "local" and variant == "default"):
+        return ["--components", "mcp,studio,workflow"]
+    return []
+
+
 def run_selected_first_value_smoke(graph: FlowGraph, check: Callable[[], object]):
     """Run the Commit execution smoke only when the selected journey needs it."""
     return run_selected_smoke(graph, "kb commit first value", "platform.install", check)
@@ -417,6 +426,7 @@ def outer_selection_groups() -> dict[str, dict]:
         groups[group] = spec
     for group, source in (
             ("marketplace-lifecycle", "e2e/journey/marketplace_steps.py"),
+            ("commit-first-use", "e2e/journey/commit_first_use_steps.py"),
             ("update", "e2e/journey/platform_update_steps.py"),
             ("update-variants", "e2e/journey/platform_update_variant_steps.py")):
         resolved = journey_source_group_declaration(source, resource_root())
@@ -1289,12 +1299,63 @@ def _healthy_workflow_run_detail(result: CompletedProcess[str]) -> dict[str, Any
     return detail if isinstance(detail, dict) else None
 
 
+def ensure_doctor_secret_configured(launcher: str, env: dict[str, str], secret: str) -> bool:
+    """Persist the redaction sentinel through kb-create before doctor inspects the root."""
+    secret_state = PLATFORM / layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+
+    def contains_secret() -> bool:
+        try:
+            state = json.loads(secret_state.read_text(encoding="utf-8"))
+            return state.get("requirements", {}).get("gateway.internalSecret") == secret
+        except (OSError, json.JSONDecodeError, AttributeError):
+            return False
+
+    if contains_secret():
+        return True
+    receipt_path = PLATFORM_CURRENT / ".kb" / "v2" / "receipt.json"
+    request_path = HOME / f".doctor-secret-request-{uuid.uuid4().hex}.json"
+    try:
+        receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
+        request = receipt_data.get("plan", {}).get("request")
+        if not isinstance(request, dict):
+            return False
+        descriptor = os.open(request_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as request_file:
+            json.dump(request, request_file)
+            request_file.write("\n")
+        args = [launcher, "apply", "--json", "--index",
+                str(HOME / ".local/share/kb-create/release-index.json"),
+                "--input", str(request_path), "--platform-root", str(PLATFORM),
+                "--secret-env", "gateway.internalSecret=KB_JOURNEY_DOCTOR_SECRET"]
+        result, _ = run(args, env=env, timeout=1200)
+        if result.returncode != 0:
+            return False
+        read_apply_result(result)
+        return contains_secret()
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, AttributeError):
+        return False
+    finally:
+        try:
+            request_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def verify_broken_install_doctor(launcher: str, env: dict[str, str]) -> None:
     receipt = PLATFORM_CURRENT / ".kb" / "v2" / "receipt.json"
     hidden_receipt = receipt.with_name("receipt.journey-hidden.json")
+    known_project_file = PROJECT / "note.txt"
+    doctor_secret = env.get("KB_JOURNEY_DOCTOR_SECRET")
+    try:
+        project_file_before = known_project_file.read_bytes()
+    except OSError:
+        fail(f"broken-install doctor fixture requires {known_project_file}")
+        project_file_before = None
     if not receipt.is_file() or hidden_receipt.exists():
         fail("broken-install doctor fixture requires one active receipt")
         return
+    secret_is_stored = bool(doctor_secret and ensure_doctor_secret_configured(launcher, env, doctor_secret))
+    receipt_before = receipt.read_bytes()
     os.replace(receipt, hidden_receipt)
     try:
         result, _ = run([launcher, "doctor", "--platform-root", str(PLATFORM), "--json"], env=env, timeout=120)
@@ -1303,14 +1364,56 @@ def verify_broken_install_doctor(launcher: str, env: dict[str, str]) -> None:
         except (json.JSONDecodeError, AttributeError):
             diagnostic = {}
         human, _ = run([launcher, "doctor", "--platform-root", str(PLATFORM)], env=env, timeout=120)
-        human_output = human.stdout + human.stderr
-        typed_ok = (result.returncode == 1 and diagnostic.get("code") == "KB_INSTALL_RECEIPT_UNAVAILABLE"
-                    and diagnostic.get("hint") and diagnostic.get("correlationId")
-                    and "KB_INSTALL_RECEIPT_UNAVAILABLE" in human_output
-                    and "correlationId" in human_output)
+        json_output = (result.stdout or "") + (result.stderr or "")
+        human_stdout, human_stderr = human.stdout or "", human.stderr or ""
+        human_output = human_stdout + human_stderr
+        json_correlation_id = diagnostic.get("correlationId")
+        expected_hint = "Run `kb-create install` to create the platform, then retry `kb-create doctor`."
+        json_output_is_clean = all(
+            doctor_secret not in output if doctor_secret else True
+            for output in (result.stdout or "", result.stderr or "")
+        )
+        human_output_is_clean = all(
+            doctor_secret not in output if doctor_secret else True
+            for output in (human_stdout, human_stderr)
+        )
+        human_correlation_match = re.search(
+            r"(?im)^\s*correlation(?:Id| ID)\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._-]{7,127})\s*$",
+            human_output,
+        )
+        human_correlation_id = human_correlation_match.group(1) if human_correlation_match else None
+        json_correlation_ok = isinstance(json_correlation_id, str) and bool(
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{7,127}", json_correlation_id)
+        )
+        human_correlation_ok = isinstance(human_correlation_id, str)
+        typed_ok = (
+            result.returncode == 1
+            and human.returncode == 1
+            and diagnostic.get("code") == "KB_INSTALL_RECEIPT_UNAVAILABLE"
+            and diagnostic.get("message") == "No active installation receipt was found."
+            and diagnostic.get("hint") == expected_hint
+            and json_correlation_ok
+            and "KB_INSTALL_RECEIPT_UNAVAILABLE" in human_output
+            and "No active installation receipt was found." in human_output
+            and expected_hint in human_output
+            and not any(contains_stack_trace(output) for output in (json_output, human_output))
+            and project_file_before is not None
+            and known_project_file.read_bytes() == project_file_before
+        )
         record_case("doctor reports missing receipt", typed_ok,
                     "doctor did not return the typed missing-receipt diagnostic in both modes",
                     cases=["PC-003.2", "S-203.11"])
+        s349_ok = (
+            typed_ok
+            and bool(doctor_secret)
+            and secret_is_stored
+            and human_correlation_ok
+            and json_output_is_clean
+            and human_output_is_clean
+        )
+        record_case("doctor redacts configured secret with independent correlation IDs", s349_ok,
+                    "doctor did not preserve the configured secret while redacting both independent diagnostics",
+                    cases=["S-349.2"])
     finally:
         os.replace(hidden_receipt, receipt)
     restored, _ = run([launcher, "doctor", "--platform-root", str(PLATFORM), "--json"], env=env, timeout=120)
@@ -1323,9 +1426,36 @@ def verify_broken_install_doctor(launcher: str, env: dict[str, str]) -> None:
                                                 restored.returncode)
     restored_ok = (restored.returncode == 0 and restored_payload.get("installed") is True and restored_payload.get("running") is True
                    and restored_payload.get("reachable") is True
-                   and restored_payload.get("platform", {}).get("ok") is True)
+                   and restored_payload.get("platform", {}).get("ok") is True
+                   and receipt.is_file() and receipt.read_bytes() == receipt_before
+                   and project_file_before is not None and known_project_file.read_bytes() == project_file_before)
     record_case("doctor recovers after receipt restore", restored_ok,
-               restored_message, cases=["PC-003.3"])
+               restored_message, cases=["PC-003.3", "S-349.3"])
+
+
+def contains_stack_trace(output: str) -> bool:
+    """Recognize common Python, JavaScript, and Go frames without matching hints or paths."""
+    patterns = (
+        r"(?m)^Traceback \(most recent call last\):\s*$",
+        r"(?m)^goroutine \d+ \[[^]]+\]:\s*$",
+        r"(?m)^\s*at (?:async )?.*?(?:\([^\n]*:\d+:\d+\)|[^\s]+:\d+:\d+)\s*$",
+        r"(?m)^[ \t]+[^\s]+\.go:\d+\s+\+0x[0-9a-fA-F]+\s*$",
+    )
+    return any(re.search(pattern, output) is not None for pattern in patterns)
+
+
+def set_secret_env_mapping(args: list[str], requirement: str, environment_name: str) -> None:
+    """Set one public installer secret mapping without putting its value in argv."""
+    mapping = f"{requirement}={environment_name}"
+    try:
+        index = args.index("--secret-env")
+    except ValueError:
+        args.extend(["--secret-env", mapping])
+        return
+    mappings = [item for item in args[index + 1].split(",")
+                if item.split("=", 1)[0] != requirement]
+    mappings.append(mapping)
+    args[index + 1] = ",".join(mappings)
 
 
 
@@ -1465,6 +1595,16 @@ def _main(*, update_variant_runner=None):
     env["KB_CREATE_DOWNLOAD_BASE_URL"] = BASE_ENV["KB_CREATE_DOWNLOAD_BASE_URL"]
     mode = "secured" if VARIANT.endswith("secured") else "local"
     scenario_setup = runner_scenario(SCENARIO, secured=mode == "secured")
+    selection = active_journey_selection()
+    env.pop("KB_JOURNEY_DOCTOR_SECRET", None)
+    doctor_secret_requested = (
+        selection is None or not selection.active or "S-349.2" in selection.claims
+    )
+    doctor_secret = None
+    if doctor_secret_requested:
+        doctor_secret = f"journey-doctor-secret-{uuid.uuid4().hex}"
+        store_report_secret(env, "KB_JOURNEY_DOCTOR_SECRET", doctor_secret,
+                            "doctor redaction journey sentinel")
     CASE_JOURNEY = Journey(mode, f"installer-{mode}-{FRONT_DOOR}-{SCENARIO}-{VARIANT}")
     CLEAN_INSTALL_EVIDENCE_RUN_ID = f"{CASE_JOURNEY.run_id}-{uuid.uuid4().hex}"
     summary_root = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).parent
@@ -1590,9 +1730,12 @@ def _main(*, update_variant_runner=None):
         PROJECT.mkdir(parents=True, exist_ok=True)
         choice = "commit" if VARIANT == "human-nondefault" else ""
         access_mode = "secured" if VARIANT.endswith("secured") else "local"
+        human_install_args = [launcher, "install", "--registry", REGISTRY, *marketplace_flags]
+        if doctor_secret:
+            set_secret_env_mapping(human_install_args, "gateway.internalSecret", "KB_JOURNEY_DOCTOR_SECRET")
         with invocation_context(step_id="PC-001.2", report_root=CLEAN_INSTALL_ATTEMPT_ROOT):
             code, output, duration, apply_offset = pty_install(
-                [launcher, "install", "--registry", REGISTRY, *marketplace_flags], env, choice, access_mode
+                human_install_args, env, choice, access_mode
             )
         TIMES["questions"] = apply_offset if apply_offset is not None else duration
         if apply_offset is not None:
@@ -1630,6 +1773,9 @@ def _main(*, update_variant_runner=None):
         args = [launcher, operation, "--json", "--index", str(HOME / ".local/share/kb-create/release-index.json"),
                 "--platform-root", str(PLATFORM), "--service-profile", "default", "--scenario", install_scenario,
                 "--registry", REGISTRY, *marketplace_flags, "--project-root", str(PROJECT)]
+        if operation == "install":
+            args.extend(journey_component_install_args(
+                CASE_JOURNEY.runner_selector, SCENARIO, mode, VARIANT))
         if VARIANT.endswith("secured"):
             answers = json.dumps({
                 "access.mode": "secured",
@@ -1687,6 +1833,10 @@ def _main(*, update_variant_runner=None):
             args = [launcher, "apply", "--json", "--index", str(index_path),
                     "--input", str(plan_path), "--config", str(config_path), "--registry", REGISTRY,
                     "--secret-env", "gateway.internalSecret=GATEWAY_INTERNAL_SECRET"]
+        if doctor_secret and operation == "install":
+            set_secret_env_mapping(args, "gateway.internalSecret", "KB_JOURNEY_DOCTOR_SECRET")
+        elif doctor_secret and operation == "apply":
+            set_secret_env_mapping(args, "gateway.internalSecret", "KB_JOURNEY_DOCTOR_SECRET")
         if operation == "install":
             with invocation_context(step_id="PC-001.2", report_root=CLEAN_INSTALL_ATTEMPT_ROOT):
                 result, elapsed = run(args, env=env, timeout=1200)
@@ -1891,7 +2041,7 @@ def _main(*, update_variant_runner=None):
         report_root = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).parent
         CLEAN_INSTALL_EVIDENCE_CAPTURE = capture_clean_install_artifacts(
             report_root=report_root, run_id=CLEAN_INSTALL_EVIDENCE_RUN_ID, claim_id="PC-001.2",
-            config_path=PLATFORM_CURRENT / ".kb" / "kb.config.jsonc",
+            config_path=PLATFORM_CURRENT / layout_value("generatedRuntimeConfig"),
             installation_root=PLATFORM,
             invocation_log_path=CLEAN_INSTALL_ATTEMPT_ROOT / "invocations" / "calls.jsonl",
         )
@@ -2190,14 +2340,15 @@ def _main(*, update_variant_runner=None):
             try:
                 health = decode_ux_success_result(read_kb_create_cli_result("doctor", result))
                 passed = (result.returncode == 0 and health.get("installed") is True and health.get("running") is True
-                          and health.get("reachable") is True and health.get("platform", {}).get("ok") is True)
+                          and health.get("reachable") is True and health.get("platform", {}).get("ok") is True
+                          and (PROJECT / "note.txt").read_bytes() == b"journey first value\n")
             except json.JSONDecodeError:
                 passed = False
             if not passed:
                 fail(f"kb-create doctor: expected healthy JSON report; {' '.join(result.stdout.split())[-1000:]}")
             record_case("healthy doctor", passed,
                        "doctor JSON did not report a healthy installation and platform",
-                       cases=["PC-001.6", "PC-003.1", "S-039.3"])
+                       cases=["PC-001.6", "PC-003.1", "S-039.3", "S-349.1"])
             if FRONT_DOOR == "human" and not VARIANT.endswith("secured"):
                 record_case("human install doctor", passed,
                            "doctor JSON did not report a healthy installation", cases=["S-040.4"],
@@ -2316,7 +2467,7 @@ def _main(*, update_variant_runner=None):
                     update_index=container_update_indexes["update"],
                     jump_index=container_update_indexes["jump"], canary_index=canary_index,
                     platform_root=PLATFORM, secret_value=installer_secret, registry=REGISTRY,
-                    run_command=installer_command_for_fixture)
+                    run_command=installer_command_for_fixture, env=env)
                 register_supplied_password_absence_step(
                     fixture_journey, Path(env["HOME"]), installer_secret)
                 return fixture_journey

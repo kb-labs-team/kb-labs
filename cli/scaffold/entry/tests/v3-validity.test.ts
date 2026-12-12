@@ -68,9 +68,33 @@ describe('generated plugin manifest passes V3 validation', () => {
       }
     });
   }
+
+  it('points CLI handlers at the output path produced by the generated tsup config', async () => {
+    const { manifest, files } = await buildFor(['base', 'cli']);
+    const commands = (manifest as { cli?: { commands?: Array<{ handler?: string }> } }).cli?.commands ?? [];
+    const tsupConfig = files.find(file => file.path === 'tsup.config.ts')?.contents ?? '';
+
+    expect(commands.map(command => command.handler)).toEqual([
+      './cli/commands/hello.js#default',
+      './cli/commands/ping.js#default',
+    ]);
+    expect(tsupConfig).toContain("'src/**/*.ts'");
+    expect(tsupConfig).toContain("'!src/**/*.test.ts'");
+  });
 });
 
 describe('generated plugin files are type-safe', () => {
+  it('annotates exported CLI command handler types for portable standalone declarations', async () => {
+    const { files } = await buildFor(['base', 'cli']);
+    const hello = files.find(file => file.path === 'src/cli/commands/hello.ts');
+    const ping = files.find(file => file.path === 'src/cli/commands/ping.ts');
+
+    expect(hello?.contents).toContain('type HelloCommand = ReturnType<typeof defineCommand<unknown, CLIInput<HelloFlags>, unknown>>;');
+    expect(ping?.contents).toContain('type PingCommand = ReturnType<typeof defineCommand<unknown, CLIInput<PingFlags>, unknown>>;');
+    expect(hello?.contents).toContain('export default helloCommand;');
+    expect(ping?.contents).toContain('export default pingCommand;');
+  });
+
   it('uses the configured npm channel for generated package specs', async () => {
     const entity = await loadEntity(templatesRoot, 'plugin');
     const { files } = await build({

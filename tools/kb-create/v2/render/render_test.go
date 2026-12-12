@@ -148,7 +148,7 @@ func TestDefaultInstallRendersReleaseMarketplaceSourcesAndBootsMarketplace(t *te
 	plan.ConfigPatches = append(plan.ConfigPatches, contracts.ConfigPatch{
 		Path: "/marketplace/sources", JSON: string(defaultSourcesJSON), Owner: "release:marketplace.sources",
 	})
-	output, err := Build(plan)
+	output, err := Write(plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,13 +169,6 @@ func TestDefaultInstallRendersReleaseMarketplaceSourcesAndBootsMarketplace(t *te
 	validateRenderedMarketplaceSources(t, root, output.Config)
 
 	platformRoot := plan.Request.PlatformRoot
-	configDir := filepath.Join(platformRoot, ".kb")
-	if err := os.MkdirAll(configDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(configDir, "kb.config.jsonc"), output.Config, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	bootScript := fmt.Sprintf(`import { setup } from %q;
 import { NoOpLogger } from %q;
 const published = [];
@@ -381,7 +374,7 @@ func TestWriteProducesTheRuntimeConfigAndNoServiceManagerFile(t *testing.T) {
 	if _, err := Write(testPlan(root)); err != nil {
 		t.Fatal(err)
 	}
-	relative := ".kb/kb.config.jsonc"
+	relative := contracts.GeneratedRuntimeConfigPath()
 	data, err := os.ReadFile(filepath.Join(root, relative))
 	if err != nil || len(data) == 0 {
 		t.Fatalf("%s = %q, %v", relative, data, err)
@@ -394,7 +387,7 @@ func TestWriteProducesTheRuntimeConfigAndNoServiceManagerFile(t *testing.T) {
 	}
 }
 
-func TestWritePreservesSharedConfigLinkAndUpdatesItsInstallRootTarget(t *testing.T) {
+func TestWritePreservesSharedUserConfig(t *testing.T) {
 	installRoot := t.TempDir()
 	versionRoot := filepath.Join(installRoot, "versions", "v1")
 	if err := os.MkdirAll(filepath.Join(versionRoot, ".kb"), 0o700); err != nil {
@@ -404,13 +397,17 @@ func TestWritePreservesSharedConfigLinkAndUpdatesItsInstallRootTarget(t *testing
 	if err := os.MkdirAll(stateRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	configLink := filepath.Join(versionRoot, ".kb", ConfigFilename)
-	configTarget := filepath.Join(stateRoot, ConfigFilename)
+	configLink := filepath.Join(versionRoot, ".kb", "kb.config.jsonc")
+	configTarget := filepath.Join(stateRoot, "kb.config.jsonc")
 	relativeTarget, err := filepath.Rel(filepath.Dir(configLink), configTarget)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(relativeTarget, configLink); err != nil {
+		t.Fatal(err)
+	}
+	userConfig := []byte("{\n  // operator setting\n  \"analytics\": {\"enabled\": false}\n}\n")
+	if err := os.WriteFile(configTarget, userConfig, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	plan := contracts.ResolvedInstallPlan{Schema: contracts.ResolvedPlanSchema,
@@ -424,8 +421,8 @@ func TestWritePreservesSharedConfigLinkAndUpdatesItsInstallRootTarget(t *testing
 	if err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("shared config link was replaced: info=%v err=%v", info, err)
 	}
-	if _, err := os.Stat(configTarget); err != nil {
-		t.Fatalf("shared install-root config was not created: %v", err)
+	if data, err := os.ReadFile(configTarget); err != nil || string(data) != string(userConfig) {
+		t.Fatalf("shared config = %q, %v; want %q", data, err, userConfig)
 	}
 }
 
@@ -453,6 +450,7 @@ func testPlan(root string) contracts.ResolvedInstallPlan {
 func TestBuildUsesRegistryForDefaultMarketplaceNpmSource(t *testing.T) {
 	plan := testPlan(t.TempDir())
 	plan.Registry = "http://127.0.0.1:4873"
+	plan.MarketplaceNpmURL = plan.Registry
 	_, filename, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("cannot locate release configuration")
@@ -492,5 +490,111 @@ func TestBuildUsesRegistryForDefaultMarketplaceNpmSource(t *testing.T) {
 	}
 	if len(config.Marketplace.Sources) != 1 || config.Marketplace.Sources[0].URL != plan.Registry {
 		t.Fatalf("Marketplace sources = %+v, want registry %s", config.Marketplace.Sources, plan.Registry)
+	}
+}
+
+func TestBuildDoesNotUseAmbientPackageRegistryForMarketplaceSource(t *testing.T) {
+	plan := testPlan(t.TempDir())
+	plan.Registry = "http://ambient-registry.example.test"
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate release configuration")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(filename), "../../../.."))
+	var index catalog.Catalog
+	if err := json.Unmarshal(testfixtures.ReleaseIndexJSON("2.0.0", "2.0.0", runtime.GOOS, runtime.GOARCH), &index); err != nil {
+		t.Fatal(err)
+	}
+	defaultSources := releaseMarketplaceSources(t, root)
+	index.Platforms[0].Config = append(index.Platforms[0].Config, catalog.ConfigRequirement{ID: "marketplace.sources", Path: "/marketplace/sources", Default: string(defaultSources)})
+	for _, item := range index.Platforms[0].Config {
+		if item.Path == "/marketplace/sources" {
+			plan.ConfigPatches = append(plan.ConfigPatches, contracts.ConfigPatch{Path: item.Path, JSON: item.Default})
+		}
+	}
+	output, err := Build(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Marketplace struct {
+			Sources []struct {
+				URL string `json:"url"`
+			} `json:"sources"`
+		} `json:"marketplace"`
+	}
+	if err := json.Unmarshal(output.Config, &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Marketplace.Sources) != 1 || config.Marketplace.Sources[0].URL != "https://registry.npmjs.org" {
+		t.Fatalf("ambient package registry replaced Marketplace's explicit release source: %+v", config.Marketplace.Sources)
+	}
+}
+
+// case: S-039.1
+func TestBuildOverridesMarketplaceNpmWithoutDroppingRegistry(t *testing.T) {
+	plan := testPlan(t.TempDir())
+	plan.ConfigPatches = []contracts.ConfigPatch{{Path: "/marketplace/sources", JSON: `[
+		{"kind":"registry","url":"https://marketplace.example.test/catalog","signingPublicKey":"${KB_REGISTRY_KEY}","authToken":"${KB_REGISTRY_TOKEN}"},
+		{"kind":"npm","url":"https://previous-npm.example.test"}
+	]`, Owner: "request:marketplace.sources"}}
+	plan.Request.MarketplaceSources = &contracts.MarketplaceSources{NpmURL: "https://next-npm.example.test"}
+	output, err := Build(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Marketplace struct{ Sources []map[string]string }
+	}
+	if err := json.Unmarshal(output.Config, &config); err != nil {
+		t.Fatal(err)
+	}
+	sources := config.Marketplace.Sources
+	if len(sources) != 2 || sources[0]["url"] != "https://marketplace.example.test/catalog" ||
+		sources[0]["authToken"] != "${KB_REGISTRY_TOKEN}" || sources[1]["url"] != "https://next-npm.example.test" {
+		t.Fatalf("rendered marketplace sources = %v", sources)
+	}
+}
+
+func TestBuildKeepsRegistryOnlyMarketplaceSourcesNpmFree(t *testing.T) {
+	plan := testPlan(t.TempDir())
+	plan.Request.MarketplaceSources = &contracts.MarketplaceSources{RegistryURL: "https://marketplace.example.test"}
+	plan.MarketplaceNpmURL = ""
+	output, err := Build(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Marketplace struct {
+			Sources []map[string]string `json:"sources"`
+		} `json:"marketplace"`
+	}
+	if err := json.Unmarshal(output.Config, &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Marketplace.Sources) != 1 || config.Marketplace.Sources[0]["kind"] != "registry" {
+		t.Fatalf("Registry-only source selection rendered an unexpected npm fallback: %#v", config.Marketplace.Sources)
+	}
+}
+
+func TestBuildRendersExplicitPackageRegistryFallbackWithRegistrySource(t *testing.T) {
+	plan := testPlan(t.TempDir())
+	plan.Request.MarketplaceSources = &contracts.MarketplaceSources{RegistryURL: "https://marketplace.example.test"}
+	plan.MarketplaceNpmURL = "https://explicit-package-registry.example.test"
+	output, err := Build(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Marketplace struct {
+			Sources []map[string]string `json:"sources"`
+		} `json:"marketplace"`
+	}
+	if err := json.Unmarshal(output.Config, &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Marketplace.Sources) != 2 || config.Marketplace.Sources[0]["kind"] != "registry" ||
+		config.Marketplace.Sources[1]["kind"] != "npm" || config.Marketplace.Sources[1]["url"] != plan.MarketplaceNpmURL {
+		t.Fatalf("explicit package-registry fallback was not rendered with the Registry source: %#v", config.Marketplace.Sources)
 	}
 }

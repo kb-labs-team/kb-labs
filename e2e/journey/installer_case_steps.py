@@ -23,7 +23,7 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from platform_update_steps import _json_command
@@ -49,8 +49,10 @@ from invocations import (
     catalogued_error_message,
     open_http,
     read_ux_cli_result,
+    read_ux_http_result,
     read_ux_cli_stream,
     run_command as evidence_run_command,
+    run_pty_command,
 )
 from journey_resources import (installer_case_fixture_root, installer_scenario_resources,
                                active_platform_root,
@@ -59,9 +61,395 @@ from journey_resources import (installer_case_fixture_root, installer_scenario_r
 from commit_fixture import commit_fixture_source_version
 from service_port_assertions import (assert_managed_root_offset, assert_root_offset, service_ports,
                                      service_transport_ports, service_transport_urls)
+from journey_selection import JourneySelection
+from project_service_path import project_service_path
 from service_steps import Journey
 
 CommandRunner = Callable[..., CompletedProcess]
+
+def optional_component_selection_prompts(transcript: str) -> list[str]:
+    """Return interactive prompts that expose the optional component choices."""
+    without_ansi = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", transcript)
+    before_plan = without_ansi.split("Plan:", 1)[0]
+    prompt_lines = [line.strip() for line in before_plan.splitlines()
+                    if re.search(r"\[[^\]\n]*\].*:\s*$", line)]
+    optional_words = re.compile(r"\b(?:workflow|mcp)\b|\bstudio\b(?!\s+access)", re.IGNORECASE)
+    return [line for line in prompt_lines if optional_words.search(line)]
+
+
+def optional_component_selection_matrix() -> tuple[tuple[str, ...], ...]:
+    """The complete public selection matrix, including the supported empty profile."""
+    return ((), ("workflow",), ("mcp",), ("studio",),
+            ("workflow", "mcp"), ("workflow", "studio"),
+            ("mcp", "studio"), ("workflow", "mcp", "studio"))
+
+
+def selected_component_service_ids(platform_bundle: dict, components: Sequence[str]) -> set[str]:
+    """Resolve selected and baseline services through the sealed default graph."""
+    metadata = platform_bundle.get("serviceSelection", {})
+    baseline = metadata.get("baselineServices", [])
+    optional = metadata.get("optionalComponents", {})
+    profiles = platform_bundle.get("profiles", {})
+    default_graph = profiles.get("default", {}) if isinstance(profiles, dict) else {}
+    services = default_graph.get("services", []) if isinstance(default_graph, dict) else []
+    service_by_id = {row.get("id"): row for row in services if isinstance(row, dict)}
+    roots = list(baseline)
+    for component in components:
+        roots.extend(optional[component])
+    selected: set[str] = set()
+    active: set[str] = set()
+
+    def include(service_id: str) -> None:
+        if service_id in active:
+            raise RuntimeError(f"sealed default service graph contains a cycle at {service_id}")
+        if service_id in selected:
+            return
+        service = service_by_id.get(service_id)
+        if not isinstance(service, dict):
+            raise RuntimeError(f"sealed service selection references unknown service {service_id}")
+        active.add(service_id)
+        selected.add(service_id)
+        for dependency in service.get("dependsOn", []):
+            include(dependency)
+        active.remove(service_id)
+
+    for service_id in roots:
+        include(service_id)
+    return selected
+
+
+def gateway_graph_port(plan: dict, label: str) -> int:
+    """Read the externally allocated Gateway port without treating service metadata as listeners."""
+    services = plan.get("serviceGraph", {}).get("services", [])
+    gateway_rows = [item for item in services if isinstance(item, dict) and item.get("id") == "gateway"]
+    if len(gateway_rows) != 1:
+        raise RuntimeError(f"{label} must contain exactly one Gateway service")
+    gateway_port = gateway_rows[0].get("port")
+    if not isinstance(gateway_port, int) or gateway_port <= 0:
+        raise RuntimeError(f"{label} Gateway must have an allocated external port")
+    return gateway_port
+
+
+def assert_unselected_capability_absent(status: int, body: bytes, capability: str,
+                                        *, expected_error_code: str | None = None) -> None:
+    """Require an absent capability to be unroutable, rather than unauthenticated or unhealthy."""
+    if status != 404:
+        raise RuntimeError(f"unselected {capability} capability returned HTTP {status}, expected 404")
+    if expected_error_code is not None:
+        try:
+            envelope = read_ux_http_result(body, status)
+            error = decode_ux_error_result(envelope)
+        except ValueError as failure:
+            raise RuntimeError(f"unselected {capability} route returned no typed 404 envelope") from failure
+        if error.get("code") != expected_error_code:
+            raise RuntimeError(f"unselected {capability} route returned {error.get('code')!r}, "
+                               f"expected {expected_error_code}")
+
+
+def run_installed_component_selection_matrix_step(*, launcher: str, stable_index: Path,
+                                                   platform_root: Path,
+                                                   selection: JourneySelection | None,
+                                                   env: Mapping[str, str] | None) -> Journey:
+    """Install each public component selection into its own HOME and root."""
+    journey = Journey("local", "installed-component-selection-matrix", selection=selection)
+
+    def install_and_inspect_matrix() -> None:
+        if env is None or "HOME" not in env:
+            raise RuntimeError("installed component selection requires the isolated Journey environment")
+        try:
+            index = json.loads(Path(stable_index).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError("could not read the sealed release index for component selection") from error
+        bundles = index.get("platforms", []) if isinstance(index, dict) else []
+        platform_bundle = next((item for item in bundles if isinstance(item, dict)
+                                and item.get("serviceSelection")), None)
+        metadata = platform_bundle.get("serviceSelection") if isinstance(platform_bundle, dict) else None
+        if not isinstance(metadata, dict):
+            raise RuntimeError("sealed release index does not declare serviceSelection metadata")
+        baseline = metadata.get("baselineServices")
+        optional = metadata.get("optionalComponents")
+        if (not isinstance(baseline, list) or not all(isinstance(item, str) for item in baseline)
+                or not isinstance(optional, dict)):
+            raise RuntimeError("sealed release index has invalid serviceSelection metadata")
+
+        selections = optional_component_selection_matrix()
+        for profile_index, components in enumerate(selections):
+            with tempfile.TemporaryDirectory(prefix=f"s348-profile-{profile_index}-",
+                                             dir=Path(env["HOME"])) as isolated_home:
+                home = Path(isolated_home)
+                root = home / "platform"
+                project = home / "project"
+                project.mkdir()
+                child_env = dict(env)
+                child_env["HOME"] = str(home)
+                child_env["XDG_DATA_HOME"] = str(home / ".local" / "share")
+                child_env["XDG_CONFIG_HOME"] = str(home / ".config")
+                child_env["XDG_CACHE_HOME"] = str(home / ".cache")
+                child_env["KB_JOURNEY_HOME_LABEL"] = f"s348-profile-{profile_index}"
+                for key in ("KB_HOME", "KB_PLATFORM_ROOT", "KB_NET_OFFSET", "OPENAI_API_KEY"):
+                    child_env.pop(key, None)
+                child_env["PATH"] = str(home / ".local" / "bin") + os.pathsep + child_env.get("PATH", "")
+                answered: set[str] = set()
+
+                def answer_prompts(transcript: str) -> str | None:
+                    answers = (
+                        ("Scenario [", "\n"),
+                        ("Platform channel [", "\n"),
+                        ("Optional components [", ", ".join(components) + "\n"),
+                        ("Studio access [", "\n"),
+                        ("Plugins (comma-separated IDs; blank for none)", "\n"),
+                        ("Adapters (comma-separated IDs; blank for automatic providers)", "\n"),
+                    )
+                    for prefix, answer in answers:
+                        if prefix in transcript and prefix not in answered:
+                            answered.add(prefix)
+                            return answer
+                    return None
+
+                try:
+                    completed, _ = run_pty_command(
+                        [launcher, "install", "--index", str(stable_index),
+                         "--platform-root", str(root), "--project-root", str(project)],
+                        env=child_env, timeout=1200, on_output=answer_prompts,
+                        raise_on_timeout=False)
+                    transcript = completed.stdout or ""
+                    if completed.returncode != 0:
+                        raise RuntimeError(f"interactive install for {components!r} failed with "
+                                           f"exit {completed.returncode}: {transcript[-1800:]}")
+                    receipt_path = installed_path(root, "currentLink", ".kb/v2/receipt.json")
+                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                    plan = receipt.get("plan", {})
+                    request = plan.get("request", {})
+                    canonical_components = sorted(components)
+                    if request.get("components") != canonical_components:
+                        raise RuntimeError(f"{components!r} install receipt recorded components "
+                                           f"{request.get('components')!r}")
+                    component_patch = next((item for item in plan.get("configPatches", [])
+                                            if isinstance(item, dict)
+                                            and item.get("path") == "/platform/components"), None)
+                    if (not isinstance(component_patch, dict)
+                            or json.loads(component_patch.get("json", "null")) != canonical_components):
+                        raise RuntimeError(f"{components!r} install plan did not preserve the explicit selection in config")
+                    if (receipt.get("projectCanonicalPath") != str(project.resolve())
+                            or not receipt.get("projectId")):
+                        raise RuntimeError(f"{components!r} install receipt omitted its registered project")
+                    service_ids = {row.get("id") for row in plan.get("serviceGraph", {}).get("services", [])
+                                   if isinstance(row, dict)}
+                    expected_services = selected_component_service_ids(platform_bundle, components)
+                    if service_ids != expected_services:
+                        raise RuntimeError(f"{components!r} install service graph {sorted(service_ids)!r} "
+                                           f"does not match selection {sorted(expected_services)!r}")
+
+                    cli_version = evidence_run_command(["kb", "--version"], env=child_env, timeout=60)
+                    if cli_version.returncode != 0 or not (cli_version.stdout or "").strip():
+                        raise RuntimeError(f"CLI is unavailable after {components!r} install")
+                    auth_status = evidence_run_command(["kb", "auth", "status", "--json"],
+                                                       env=child_env, timeout=60)
+                    auth_data = decode_ux_success_result(read_ux_cli_result(auth_status))
+                    sessions = auth_data.get("sessions", [])
+                    if (auth_status.returncode != 0 or not isinstance(sessions, list) or not sessions
+                            or sessions[0].get("authenticated") is not False):
+                        raise RuntimeError(f"{components!r} install did not retain unauthenticated local CLI state")
+
+                    workflow_help = evidence_run_command(["kb", "workflow", "--help"],
+                                                         cwd=str(project), env=child_env, timeout=60)
+                    workflow_available = workflow_help.returncode == 0
+                    if workflow_available != ("workflow" in components):
+                        raise RuntimeError(f"{components!r} selection produced workflow CLI availability="
+                                           f"{workflow_available}")
+
+                    doctor = evidence_run_command([launcher, "doctor", "--platform-root", str(root), "--json"],
+                                                  env=child_env, timeout=180)
+                    doctor_data = decode_ux_success_result(read_kb_create_cli_result("doctor", doctor))
+                    if (doctor.returncode != 0 or doctor_data.get("installed") is not True
+                            or doctor_data.get("running") is not True or doctor_data.get("reachable") is not True):
+                        raise RuntimeError(f"{components!r} install did not pass installed doctor")
+
+                    local_access_patch = next((item for item in plan.get("configPatches", [])
+                                               if isinstance(item, dict)
+                                               and item.get("path") == "/gateway/access/mode"), None)
+                    if (not isinstance(local_access_patch, dict)
+                            or json.loads(local_access_patch.get("json", "null")) != "local"):
+                        raise RuntimeError(f"{components!r} install did not resolve the local no-login scope")
+                    health_url = plan.get("host", {}).get("healthUrl")
+                    parsed_health = urlsplit(health_url or "")
+                    if not parsed_health.scheme or not parsed_health.netloc:
+                        raise RuntimeError(f"{components!r} plan omitted a loopback host health URL")
+                    gateway_url = f"{parsed_health.scheme}://{parsed_health.netloc}"
+                    project_id = receipt.get("projectId")
+
+                    # The baseline REST route starts the registered project's runtime. All
+                    # missing-capability probes below use the same local, tokenless scope.
+                    rest_path = project_service_path(project_id, "rest", "health")
+                    rest_request = urllib.request.Request(gateway_url + rest_path)
+                    if "Authorization" in rest_request.headers:
+                        raise RuntimeError("S-348 local runtime trigger unexpectedly sent authorization")
+                    rest_status, rest_body, _ = open_http(
+                        urllib.request.urlopen, rest_request, timeout=60, env=child_env)
+                    if rest_status != 200:
+                        raise RuntimeError(f"registered local project runtime did not start: GET {rest_path} "
+                                           f"returned HTTP {rest_status}")
+                    try:
+                        read_ux_http_result(rest_body, rest_status)
+                    except ValueError as error:
+                        raise RuntimeError("registered local project runtime health returned no UX envelope") from error
+
+                    if "workflow" not in components:
+                        workflow_path = project_service_path(project_id, "workflow", "health")
+                        workflow_request = urllib.request.Request(gateway_url + workflow_path)
+                        if "Authorization" in workflow_request.headers:
+                            raise RuntimeError("S-348 local workflow absence probe unexpectedly sent authorization")
+                        status, body, _ = open_http(
+                            urllib.request.urlopen, workflow_request, timeout=30, env=child_env)
+                        assert_unselected_capability_absent(
+                            status, body, "workflow", expected_error_code="KB_PROJECT_SERVICE_NOT_FOUND")
+
+                    if "mcp" not in components:
+                        mcp_path = project_service_path(project_id, "mcp")
+                        mcp_request = urllib.request.Request(
+                            gateway_url + mcp_path,
+                            data=json.dumps({
+                                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                                           "clientInfo": {"name": "kb-labs-s348", "version": "1.0.0"}},
+                            }).encode(),
+                            headers={"Content-Type": "application/json",
+                                     "Accept": "application/json, text/event-stream"},
+                            method="POST",
+                        )
+                        if "Authorization" in mcp_request.headers:
+                            raise RuntimeError("S-348 local MCP absence probe unexpectedly sent authorization")
+                        status, body, _ = open_http(urllib.request.urlopen, mcp_request,
+                                                    timeout=30, env=child_env)
+                        assert_unselected_capability_absent(
+                            status, body, "project MCP", expected_error_code="KB_PROJECT_SERVICE_NOT_FOUND")
+
+                    if "studio" not in components:
+                        studio_request = urllib.request.Request(gateway_url + "/", method="GET")
+                        if "Authorization" in studio_request.headers:
+                            raise RuntimeError("S-348 local Studio absence probe unexpectedly sent authorization")
+                        status, body, _ = open_http(urllib.request.urlopen, studio_request,
+                                                    timeout=30, env=child_env)
+                        assert_unselected_capability_absent(status, body, "Studio")
+
+                    if not components:
+                        adapter_list = evidence_run_command(["kb", "adapter", "list", "--json"],
+                                                            cwd=str(project), env=child_env, timeout=120)
+                        adapter_data = decode_ux_success_result(read_ux_cli_result(adapter_list))
+                        rows = {row.get("slot"): row for row in adapter_data.get("adapters", [])
+                                if isinstance(row, dict)}
+                        expected_adapters = {
+                            "storage": ("@kb-labs/adapters-fs", None),
+                            "embeddings": ("@kb-labs/adapters-openai/embeddings", "missing"),
+                            "vectorStore": ("@kb-labs/adapters-sqlite/vector-store", None),
+                        }
+                        if adapter_list.returncode != 0 or any(
+                                rows.get(slot, {}).get("implementation") != implementation
+                                or (credentials and rows.get(slot, {}).get("credentialsStatus") != credentials)
+                                for slot, (implementation, credentials) in expected_adapters.items()):
+                            raise RuntimeError("CLI-only project did not report the expected built-in adapter defaults")
+                        embeddings = rows["embeddings"]
+                        if embeddings.get("missingCredentials") != ["OPENAI_API_KEY"]:
+                            raise RuntimeError("CLI-only embeddings adapter did not identify its missing optional key")
+                        findings = doctor_data.get("findings", [])
+                        warnings = [item for item in findings if isinstance(item, dict)
+                                    and item.get("code") == "KB_ADAPTER_CREDENTIALS_MISSING"]
+                        warning_paths = {item.get("path") for item in warnings
+                                         if item.get("severity") == "warning"
+                                         and "OPENAI_API_KEY" in json.dumps(item)}
+                        expected_warning_paths = {
+                            "/platform/adapterOptions/llm/apiKey",
+                            "/platform/adapterOptions/embeddings/apiKey",
+                        }
+                        if warning_paths != expected_warning_paths:
+                            raise RuntimeError("CLI-only doctor did not report the expected optional OpenAI "
+                                               f"credential warnings: {warnings!r}")
+
+                    me_url = f"{parsed_health.scheme}://{parsed_health.netloc}/auth/me"
+                    status, body, _ = open_http(urllib.request.urlopen,
+                        urllib.request.Request(me_url), timeout=30, env=child_env)
+                    profile = json.loads(body)
+                    user = profile.get("user", profile) if isinstance(profile, dict) else {}
+                    if (status != 200 or (user.get("userId") != "local-admin"
+                                          and user.get("handle") != "local-admin")):
+                        raise RuntimeError(f"{components!r} local /auth/me did not identify local-admin")
+                finally:
+                    if installed_path(root, "currentLink").is_symlink():
+                        stopped = evidence_run_command([launcher, "stop", "--platform-root", str(root), "--json"],
+                                                       env=child_env, timeout=120)
+                        if stopped.returncode != 0:
+                            raise RuntimeError(f"could not stop temporary S-348 host for {components!r}")
+
+    journey.step("install and verify all eight optional-component profiles",
+                 "platform.install", install_and_inspect_matrix,
+                 cases=["S-348.1", "S-348.2", "S-348.3", "S-348.5"])
+    return journey
+
+
+def run_local_component_selection_prompt_step(*, launcher: str, stable_index: Path,
+                                              platform_root: Path,
+                                              selection: JourneySelection | None,
+                                              env: Mapping[str, str] | None) -> Journey:
+    """Exercise the installed candidate's real interactive install prompt."""
+    journey = Journey("local", "local-component-selection-prompt", selection=selection)
+
+    def inspect_component_choices() -> None:
+        if env is None or "HOME" not in env:
+            raise RuntimeError("component selection journey requires the isolated installer HOME")
+        temporary_root = tempfile.TemporaryDirectory(prefix="s348-choice-prompt-", dir=platform_root.parent)
+        root = Path(temporary_root.name) / "platform"
+        answered: set[str] = set()
+        selection_prompts: list[str] = []
+
+        def respond(transcript: str) -> str | None:
+            nonlocal selection_prompts
+            selection_prompts = optional_component_selection_prompts(transcript)
+            for prompt in selection_prompts:
+                if prompt not in answered:
+                    answered.add(prompt)
+                    return "\n"  # blank selection must be the CLI-only choice
+            prompt_defaults = (
+                ("Project directory (", "\n"),
+                ("Scenario [", "\n"),
+                ("Platform channel [", "\n"),
+                ("Service profile [", "\n"),
+                ("Studio access [", "\n"),
+            )
+            for prefix, answer in prompt_defaults:
+                if prefix in transcript and prefix not in answered:
+                    answered.add(prefix)
+                    return answer
+            if "KB_INSTALL_INCOMPATIBLE_COMPONENTS" in transcript:
+                return None
+            if "Plan:" in transcript:
+                return "\x03"
+            return None
+
+        try:
+            completed, _ = run_pty_command(
+                [launcher, "install", "--index", str(stable_index), "--platform-root", str(root),
+                 "--platform-version", "0.0.0"],
+                env=dict(env), timeout=180, on_output=respond, raise_on_timeout=False)
+            transcript = completed.stdout or ""
+            selection_prompts = optional_component_selection_prompts(transcript)
+            if completed.returncode == 0 or "KB_INSTALL_INCOMPATIBLE_COMPONENTS" not in transcript:
+                raise RuntimeError("the interactive install did not stop at the deliberate unavailable-version "
+                                   f"diagnostic; exit={completed.returncode}; transcript={transcript[-1200:]!r}")
+            prompt_text = " ".join(selection_prompts).lower()
+            missing = [name for name in ("workflow", "mcp", "studio") if name not in prompt_text]
+            has_cli_only_choice = bool(re.search(r"\b(none|no optional|skip|blank for none)\b", prompt_text))
+            if missing or not has_cli_only_choice:
+                raise RuntimeError("the interactive install has no complete optional-component chooser; "
+                                   f"missing component choices={missing}; CLI-only/none choice="
+                                   f"{has_cli_only_choice}; observed selection prompts={selection_prompts!r}")
+            if installed_path(root, "currentLink").exists() or installed_path(root, "currentLink", ".kb/v2/receipt.json").exists():
+                raise RuntimeError("the diagnostic install unexpectedly wrote an active platform receipt")
+        finally:
+            temporary_root.cleanup()
+
+    journey.step("show optional component choices before applying the install plan",
+                 "platform.install", inspect_component_choices, cases=["S-348.6"])
+    return journey
 
 
 def parse_install_refusal(result: CompletedProcess[str]) -> dict | None:
@@ -1062,8 +1450,9 @@ def verify_request_file_gateway_input(*, launcher: str, stable_index: Path,
             health_url = receipt.get("verification", {}).get("hostHealthUrl")
             installed_gateway = next((item for item in installed_plan.get("serviceGraph", {}).get("services", [])
                                       if item.get("id") == "gateway"), {})
-            config_path = active_platform_root(root) / layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')
-            config = json.loads(config_path.read_text(encoding="utf-8"))
+            config_path = active_platform_root(root) / layout_value("generatedRuntimeConfig")
+            original_config = config_path.read_bytes()
+            config = json.loads(original_config)
             gateway_config = (config.get("platform", {}).get("adapterOptions", {})
                               .get("serviceTransport", {}).get("services", {}).get("gateway", {}))
             marketplace_sources = config.get("marketplace", {}).get("sources", [])
@@ -1081,16 +1470,22 @@ def verify_request_file_gateway_input(*, launcher: str, stable_index: Path,
             if status.get("running") is not True or status.get("reachable") is not True:
                 raise RuntimeError("request-file Gateway install did not leave a running, reachable host")
 
-            updated = _data(run_command([launcher, "update", "--json", "--index", str(update_index),
-                                         "--platform-root", str(root), "--registry", registry]),
+            user_config = root / layout_value("sharedRuntimePaths.kb_kb_config_jsonc.statePath")
+            user_config.write_text('{\n  // operator setting\n  "analytics": {"enabled": false}\n}\n', encoding="utf-8")
+            user_before_update = user_config.read_bytes()
+            update_args = [launcher, "update", "--json", "--index", str(update_index),
+                           "--platform-root", str(root), "--registry", registry]
+            updated = _data(run_command(update_args),
                             "PC-001 request-file Gateway update")
-            updated_receipt = json.loads((active_platform_root(root) / ".kb/v2/receipt.json").read_text(encoding="utf-8"))
+            updated_root = active_platform_root(root)
+            updated_receipt = json.loads((updated_root / ".kb/v2/receipt.json").read_text(encoding="utf-8"))
             updated_plan = updated_receipt.get("plan", {})
             updated_request = updated_plan.get("request", {})
             updated_health = updated_receipt.get("verification", {}).get("hostHealthUrl")
             updated_gateway = next((item for item in updated_plan.get("serviceGraph", {}).get("services", [])
                                     if item.get("id") == "gateway"), {})
-            updated_config = json.loads((active_platform_root(root) / layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')).read_text(encoding="utf-8"))
+            updated_config_bytes = (updated_root / layout_value("generatedRuntimeConfig")).read_bytes()
+            updated_config = json.loads(updated_config_bytes)
             effective_gateway = (updated_config.get("platform", {}).get("adapterOptions", {})
                                  .get("serviceTransport", {}).get("services", {}).get("gateway", {}))
             updated_marketplace_sources = updated_config.get("marketplace", {}).get("sources", [])
@@ -1105,6 +1500,33 @@ def verify_request_file_gateway_input(*, launcher: str, stable_index: Path,
                     or effective_gateway.get("url") != gateway_url
                     or updated_marketplace_sources != [{"kind": "npm", "url": registry}]):
                 raise RuntimeError("update did not preserve the request-file Gateway and Marketplace config")
+            if user_config.read_bytes() != user_before_update:
+                raise RuntimeError("update modified the shared user config")
+            if updated_config["platform"]["version"] != updated_plan["serviceGraph"]["platformVersion"]:
+                raise RuntimeError("update did not activate matching generated config and receipt versions")
+
+            user_after_update = user_before_update.replace(b"operator setting", b"edited operator setting")
+            user_config.write_bytes(user_after_update)
+            snapshot_id = updated["snapshot"]["id"]
+            _data(run_command([launcher, "stop", "--json", "--platform-root", str(root)]),
+                  "S-316 stop before rollback")
+            _data(run_command([launcher, "rollback", "--json", "--yes", "--platform-root", str(root),
+                               "--snapshot", snapshot_id, "--registry", registry]),
+                  "S-316 rollback")
+            restored_root = active_platform_root(root)
+            restored_receipt = json.loads((restored_root / ".kb/v2/receipt.json").read_text(encoding="utf-8"))
+            if (restored_root == updated_root
+                    or restored_receipt["id"] != receipt["id"]
+                    or (restored_root / layout_value("generatedRuntimeConfig")).read_bytes() != original_config
+                    or user_config.read_bytes() != user_after_update):
+                raise RuntimeError("rollback did not restore the prior generated config and preserve shared settings")
+            _data(run_command(update_args), "S-316 repeat update after rollback")
+            repeated_root = active_platform_root(root)
+            repeated_receipt = json.loads((repeated_root / ".kb/v2/receipt.json").read_text(encoding="utf-8"))
+            if (repeated_root == restored_root or repeated_receipt["plan"]["planHash"] != updated_plan["planHash"]
+                    or (repeated_root / layout_value("generatedRuntimeConfig")).read_bytes() != updated_config_bytes
+                    or user_config.read_bytes() != user_after_update):
+                raise RuntimeError("the same update plan did not reactivate its generated config after rollback")
         finally:
             cleanup_installer_fixture_root(root, launcher, run_command)
 
@@ -1134,7 +1556,6 @@ def installer_primary_host_guard(root: Path, launcher: str,
             host_url = plan.get("host", {}).get("healthUrl")
             if host_url and urlsplit(host_url).port:
                 ports.append(str(urlsplit(host_url).port))
-            ports.extend(str(port) for port in service_ports(plan).values())
         except (OSError, json.JSONDecodeError, AttributeError, TypeError) as error:
             return f"root {root}, pid {pid}, port(s) unavailable: {error}"
         listeners = listener_state(ports)
@@ -1178,7 +1599,6 @@ def installer_primary_host_guard(root: Path, launcher: str,
             host_url = plan.get("host", {}).get("healthUrl")
             if host_url and urlsplit(host_url).port:
                 ports.append(str(urlsplit(host_url).port))
-            ports.extend(str(port) for port in service_ports(plan).values())
             listeners = listener_state(ports)
         except (OSError, json.JSONDecodeError, AttributeError, TypeError) as error:
             return running, pid if running else "stopped", f"listener state unavailable: {error}", ()
@@ -1803,11 +2223,10 @@ def private_json_file(document: dict, parent: Path, prefix: str):
 
 
 def external_transport_config(plan: dict) -> dict:
-    """Build declared config with the same external service transport URLs."""
-    services = service_ports(plan)
-    external_urls = {service_id: url for service_id, url in service_transport_urls(plan).items()
-                     if service_id not in services}
-    return {"serviceTransportURLs": external_urls} if external_urls else {}
+    """Carry stable non-Gateway service addresses into a plan with a Gateway override."""
+    stable_urls = {service_id: url for service_id, url in service_transport_urls(plan).items()
+                   if service_id != "gateway"}
+    return {"serviceTransportURLs": stable_urls} if stable_urls else {}
 
 
 @contextmanager
@@ -1833,15 +2252,13 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
     journey = Journey(mode, f"gateway-allocation-{mode}")
 
     def assert_allocation_domain(plan: dict, gateway_port: int, label: str) -> None:
+        if gateway_graph_port(plan, label) != gateway_port:
+            raise RuntimeError(f"{label} Gateway allocation does not match the asserted address")
         if gateway_port < 4000 or gateway_port > 9900 or (gateway_port - 4000) % 100:
             raise RuntimeError(f"{label} Gateway allocation left the 4000–9900 product domain: {gateway_port}")
-        services = plan.get("serviceGraph", {}).get("services", [])
-        service_port_values = [service["port"] for service in services
-                               if isinstance(service.get("port"), int) and service.get("port", 0)]
-        graph_ids = set(service_ports(plan))
         transport_ports = (port for service_id, port in service_transport_ports(plan).items()
-                           if service_id in graph_ids)
-        unsafe_ports = [port for port in [*service_port_values, *transport_ports] if port >= 32768]
+                           if service_id == "gateway")
+        unsafe_ports = [port for port in [gateway_port, *transport_ports] if port >= 32768]
         if unsafe_ports:
             raise RuntimeError(f"{label} produced service ports in the conventional ephemeral range: {unsafe_ports}")
 
@@ -1857,6 +2274,7 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
         automatic_services = automatic_plan.get("serviceGraph", {}).get("services", [])
         assert_allocation_domain(automatic_plan, automatic_port, "secondary receipt")
         primary_plan = primary_receipt.get("plan", {})
+        assert_allocation_domain(primary_plan, primary_port, "primary receipt")
         primary_ports = service_ports(primary_plan)
         primary_transport_urls = service_transport_urls(primary_plan)
         assert_root_offset(automatic_plan, primary_ports, primary_transport_urls, 100,
@@ -1903,6 +2321,27 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
             assert_root_offset(persisted_plan, primary_ports, primary_transport_urls, 200,
                                "persisted explicit secondary receipt")
 
+            registry_path = (primary_root.parent / "pc001-gateway-xdg-data" / "kb-create"
+                             / "gateway-roots.json")
+            registry = json.loads(registry_path.read_text(encoding="utf-8"))
+            roots = registry.get("roots", [])
+            expected_roots = {
+                primary_receipt.get("installationId"): (primary_root,
+                    primary_url.removesuffix("/health")),
+                explicit_receipt.get("installationId"): (explicit_root,
+                    explicit_url.removesuffix("/health")),
+            }
+            if (not all(isinstance(installation_id, str) and installation_id
+                        for installation_id in expected_roots)
+                    or len(roots) != len(expected_roots)
+                    or len({row.get("installationId") for row in roots if isinstance(row, dict)}) != len(roots)
+                    or any(sum(1 for row in roots if isinstance(row, dict)
+                               and row.get("installationId") == installation_id
+                               and same_platform_root(row.get("platformRoot"), expected_root)
+                               and row.get("url") == expected_url) != 1
+                           for installation_id, (expected_root, expected_url) in expected_roots.items())):
+                raise RuntimeError("Gateway registry did not retain exactly one row for primary A and installed root C")
+
             next_plan = _data(run_command([launcher, "plan", "--json", "--index", str(stable_index),
                                            "--platform-channel", "stable", "--platform-root",
                                            str(explicit_root.parent / "root-d")]), "plan after stopped root allocation").get("plan", {})
@@ -1929,6 +2368,68 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
                  "platform.install", verify_gateway_addresses, cases=["PC-001.10", "PC-001.16"])
 
     return journey
+
+
+def isolated_gateway_registry_runner(*, primary_root: Path, env: Mapping[str, str],
+                                     run_command: CommandRunner) -> CommandRunner:
+    """Use a fresh registry seeded only with the primary installation for PC-001.10."""
+    primary_receipt_path = active_platform_root(primary_root) / ".kb/v2/receipt.json"
+    primary_receipt = json.loads(primary_receipt_path.read_text(encoding="utf-8"))
+    verification = primary_receipt.get("verification", {})
+    health_url = verification.get("hostHealthUrl") if isinstance(verification, dict) else None
+    installation_id = primary_receipt.get("installationId")
+    parsed = urlsplit(health_url) if isinstance(health_url, str) else None
+    if (not isinstance(installation_id, str) or not installation_id or parsed is None
+            or not parsed.scheme or not parsed.netloc):
+        raise RuntimeError("PC-001.10 primary receipt omitted its installation identity or Gateway URL")
+    primary_url = parsed._replace(path=parsed.path.removesuffix("/health").rstrip("/"),
+                                  query="", fragment="").geturl()
+    user_data_home = Path(env.get("XDG_DATA_HOME") or
+                          (Path(env.get("HOME", str(Path.home()))) / ".local" / "share"))
+    source_registry_path = user_data_home / "kb-create" / "gateway-roots.json"
+    try:
+        source_registry = json.loads(source_registry_path.read_text(encoding="utf-8"))
+        primary_rows = [row for row in source_registry.get("roots", [])
+                        if isinstance(row, dict) and row.get("installationId") == installation_id]
+    except (OSError, UnicodeError, json.JSONDecodeError, AttributeError) as error:
+        raise RuntimeError("PC-001.10 primary Gateway registry row is unavailable") from error
+    if len(primary_rows) != 1:
+        raise RuntimeError("PC-001.10 expected exactly one registered Gateway row for primary root A")
+    primary_row = primary_rows[0]
+    if (not same_platform_root(primary_row.get("platformRoot"), primary_root)
+            or primary_row.get("url") != primary_url):
+        raise RuntimeError("PC-001.10 primary Gateway registry row disagrees with its receipt")
+    data_home = primary_root.parent / "pc001-gateway-xdg-data"
+    registry_dir = data_home / "kb-create"
+    registry_dir.mkdir(parents=True, exist_ok=True)
+    registry_path = registry_dir / "gateway-roots.json"
+    registry = {
+        "schema": 2,
+        "roots": [primary_row],
+    }
+    registry_path.write_text(json.dumps(registry, indent=2) + "\n", encoding="utf-8")
+    registry_path.chmod(0o600)
+
+    def run_isolated(args: list[str], **kwargs):
+        command_env = dict(env)
+        supplied_env = kwargs.pop("env", None)
+        if supplied_env:
+            command_env.update(supplied_env)
+        command_env["XDG_DATA_HOME"] = str(data_home)
+        return run_command(args, env=command_env, **kwargs)
+
+    return run_isolated
+
+
+def same_platform_root(recorded_root: object, expected_root: Path) -> bool:
+    """Compare install paths by filesystem identity, including `current` symlinks."""
+    if not isinstance(recorded_root, str) or not recorded_root:
+        return False
+    try:
+        expected_platform_root = installed_path(expected_root, "currentLink")
+        return Path(recorded_root).resolve(strict=True) == expected_platform_root.resolve(strict=True)
+    except OSError:
+        return False
 
 
 def run_json_install_project_step(*, mode: str, launcher: str, stable_index: Path,
@@ -2361,11 +2862,20 @@ def run_apply_scenario_step(*, mode: str, launcher: str, stable_index: Path,
     return journey
 
 
+def candidate_commit_install_args(launcher: str, stable_index: Path,
+                                  install_root: Path, registry: str) -> list[str]:
+    """Install the Commit scenario from the disposable candidate npm source."""
+    return [launcher, "install", "--json", "--index", str(stable_index),
+            "--platform-root", str(install_root), "--service-profile", "default",
+            "--scenario", "commit", "--marketplace-npm-url", registry]
+
+
 def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                              update_index: Path, jump_index: Path,
                              canary_index: Path, platform_root: Path,
                              secret_value: str, registry: str,
-                             run_command: CommandRunner) -> Journey:
+                             run_command: CommandRunner,
+                             env: Mapping[str, str] | None = None) -> Journey:
     """Claim request, configuration, doctor-repair, and compatibility cases.
 
     Install roots used by the request-selection steps are children of the
@@ -2389,6 +2899,16 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
         journey.step("preflight installer case fixtures", "journey.orchestration",
                      lambda: "missing installer journey resource(s): " + ", ".join(missing_resources))
         return journey
+
+    if mode == "local":
+        profile_journey = run_local_component_selection_prompt_step(
+            launcher=launcher, stable_index=stable_index,
+            platform_root=platform_root, selection=journey.selection_boundary, env=env)
+        journey.steps.extend(profile_journey.steps)
+        matrix_journey = run_installed_component_selection_matrix_step(
+            launcher=launcher, stable_index=stable_index,
+            platform_root=platform_root, selection=journey.selection_boundary, env=env)
+        journey.steps.extend(matrix_journey.steps)
 
     journey.step_guard = installer_primary_host_guard(platform_root, launcher, run_command)
     journey.step("compare installed candidate bytes with sealed provenance", "platform.install",
@@ -2459,7 +2979,7 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                  lambda: verify_request_file_gateway_input(
                      launcher=launcher, stable_index=stable_index, update_index=update_index,
                      registry=registry, run_command=run_command),
-                 cases=["PC-001.20"])
+                 cases=["PC-001.20", "S-316.4"])
 
     def isolated_container_install() -> None:
         with tempfile.TemporaryDirectory(prefix="pc001-container-") as temporary:
@@ -2469,9 +2989,8 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
             request_path = Path(request_handle.name)
             request_handle.close()
             try:
-                result = _data(run_command([launcher, "install", "--json", "--index", str(stable_index),
-                                            "--platform-root", str(install_root),
-                                            "--service-profile", "default", "--scenario", "commit"]),
+                result = _data(run_command(candidate_commit_install_args(
+                                            launcher, stable_index, install_root, registry)),
                                "PC-001 install container")
                 current = install_root / layout_value('currentLink')
                 versions = install_root / layout_value('versionRoots.path')
@@ -2529,9 +3048,8 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
             (install_root / layout_value('versionRoots.path') / ".stage-interrupted").mkdir(parents=True)
             (install_root / layout_value('ownershipRecord')).write_text(
                 json.dumps({"schema": "kb.create.installation-owner/v1", "installationId": "a" * 32}) + "\n")
-            retried = _data(run_command([launcher, "install", "--json", "--index", str(stable_index),
-                                         "--platform-root", str(install_root),
-                                         "--service-profile", "default", "--scenario", "commit"]),
+            retried = _data(run_command(candidate_commit_install_args(
+                                         launcher, stable_index, install_root, registry)),
                             "PC-001 interrupted install retry")
             if (retried.get("operation") != "apply" or not (install_root / layout_value('currentLink')).is_symlink()
                     or (install_root / layout_value('versionRoots.path') / ".stage-interrupted").exists()
@@ -2546,9 +3064,8 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
             install_root = parent / "install"
             install_root.mkdir()
             try:
-                result = _data(run_command([launcher, "install", "--json", "--index", str(stable_index),
-                                            "--platform-root", str(install_root),
-                                            "--service-profile", "default", "--scenario", "commit"]),
+                result = _data(run_command(candidate_commit_install_args(
+                                            launcher, stable_index, install_root, registry)),
                                "PC-001 empty-root install")
                 if (result.get("operation") != "apply" or not (install_root / layout_value('currentLink')).is_symlink()
                         or sorted(path.name for path in parent.iterdir()) != ["install"]):
@@ -2627,7 +3144,7 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                  isolated_container_install, cases=["PC-001.17", "PC-001.18", "S-023.17", "S-050.8", "S-223.4"])
 
     def inspect_generated_config() -> None:
-        config_path = active_platform_root(apply_root) / layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')
+        config_path = active_platform_root(apply_root) / layout_value("generatedRuntimeConfig")
         if not config_path.is_file():
             raise RuntimeError("apply did not generate the runtime config")
         config = json.loads(_without_jsonc_comments(config_path.read_text()))
@@ -2718,6 +3235,9 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
 
     secret_root = platform_root.parent / "s181-secret-root"
     explicit_gateway_root = platform_root.parent / "pc001-explicit-gateway-root"
+    gateway_command = isolated_gateway_registry_runner(
+        primary_root=platform_root, env=env or {}, run_command=run_command)
+
     def secret_apply() -> None:
         if not secret_value:
             raise RuntimeError("isolated journey secret is unavailable for S-181.3")
@@ -2728,18 +3248,18 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
         plan_args = [launcher, "plan", "--json", "--index", str(stable_index),
                      "--platform-channel", "stable", "--platform-root", str(secret_root),
                      "--service-profile", "default", "--scenario", "custom", "--scenario-answers", answers]
-        preview = _data(run_command(plan_args), "secondary secure plan").get("plan", {})
+        preview = _data(gateway_command(plan_args), "secondary secure plan").get("plan", {})
         preview_gateway = preview.get("request", {}).get("gatewayUrl")
         config = external_transport_config(primary_plan)
         with private_json_file(config, secret_root.parent, ".pc001-config-") as config_path:
-            planned = _data(run_command([*plan_args, "--config", str(config_path)]),
+            planned = _data(gateway_command([*plan_args, "--config", str(config_path)]),
                             "configured secondary secure plan").get("plan", {})
             if planned.get("request", {}).get("gatewayUrl") != preview_gateway:
                 raise RuntimeError("secondary install config changed its automatically allocated Gateway URL")
             with secondary_install_request_file(planned, secret_root) as request_path:
-                apply_result = run_command([launcher, "apply", "--json", "--index", str(stable_index),
-                                            "--input", str(request_path), "--config", str(config_path),
-                                            "--secret-env", "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD"])
+                apply_result = gateway_command([launcher, "apply", "--json", "--index", str(stable_index),
+                                                "--input", str(request_path), "--config", str(config_path),
+                                                "--secret-env", "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD"])
         payload = _data(apply_result, "secret apply")
         if not shim_owner_matches(payload, install_root=secret_root, expected_owner=platform_root):
             raise RuntimeError(f"secret apply changed the live command owner: {payload.get('shim')}")
@@ -2811,7 +3331,7 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
     run_fixture_group(journey, "gateway allocation", lambda: run_gateway_allocation_step(
         mode=mode, launcher=launcher, stable_index=stable_index,
         primary_root=platform_root, automatic_root=secret_root,
-        explicit_root=explicit_gateway_root, run_command=run_command))
+        explicit_root=explicit_gateway_root, run_command=gateway_command))
 
     def verify_primary_spellings() -> None:
         verify_primary_installation_spellings(
@@ -3206,7 +3726,7 @@ def run_installer_fixture_steps(*, mode: str, launcher: str, platform_root: Path
             _add_installed_manifest_requirement(root, requirement)
             result = run_command([launcher, "doctor", "--fix", "--platform-root", str(root), "--json"])
             payload = _data(result, "doctor safe-default repair")
-            config = active_path(root, "sharedRuntimePaths.kb_kb_config_jsonc.platformPath").read_text()
+            config = active_path(root, "generatedRuntimeConfig").read_text()
             if payload.get("operation") != "doctor-fix" or not payload.get("snapshot", {}).get("id") or "hostRestarted" not in payload:
                 raise RuntimeError("doctor --fix omitted operation, snapshot, or host restart result")
             if "manifest-safe-value" not in config:
@@ -3223,7 +3743,7 @@ def run_installer_fixture_steps(*, mode: str, launcher: str, platform_root: Path
             _add_installed_manifest_requirement(root, requirement)
             inject_existing_fault(
                 root, "currentLink", lambda _current: None,
-                layout_value("sharedRuntimePaths.kb_kb_config_jsonc.platformPath"))
+                layout_value("generatedRuntimeConfig"))
             result = run_command([launcher, "doctor", "--fix", "--platform-root", str(root), "--json"])
             envelope, payload = _payload(result, "doctor fix unresolved input")
             repair = payload.get("repair", {})

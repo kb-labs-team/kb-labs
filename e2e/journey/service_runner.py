@@ -93,6 +93,65 @@ ADMIN_PASSWORD = journey_value("KB_JOURNEY_ADMIN_PASSWORD", "")
 HTTP = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
+def platform_components_for_journey() -> list[str]:
+    """Read v1 selection from the installed receipt and verify its config patch.
+
+    An omitted request component list is the empty selection. The selection in
+    the recorded install request must agree with the recorded
+    ``/platform/components`` patch; runtime HTTP probes then verify the required
+    baseline endpoints and Workflow when selected.
+    """
+    platform_root_value = journey_value("KB_JOURNEY_PLATFORM_ROOT", "")
+    if not platform_root_value:
+        raise RuntimeError("installed platform root is unavailable for component readiness")
+    active_root = active_platform_root(Path(platform_root_value))
+    receipt_path = active_root / ".kb" / "v2" / "receipt.json"
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"installed receipt cannot be read for component readiness: {error}") from error
+    if not isinstance(receipt, dict) or not isinstance(receipt.get("plan"), dict):
+        raise RuntimeError("installed receipt has no install plan for component readiness")
+    request = receipt["plan"].get("request", {})
+    if not isinstance(request, dict):
+        raise RuntimeError("installed receipt has an invalid install request for component readiness")
+    requested = request.get("components", [])
+    if not isinstance(requested, list) or any(not isinstance(item, str) for item in requested):
+        raise RuntimeError("installed receipt components must be an array of component IDs")
+    if len(set(requested)) != len(requested):
+        raise RuntimeError("installed receipt components must not contain duplicates")
+    allowed = {"workflow", "mcp", "studio"}
+    unknown = sorted(set(requested) - allowed)
+    if unknown:
+        raise RuntimeError("installed receipt has unknown components: " + ", ".join(unknown))
+    selected = list(dict.fromkeys(requested))
+
+    patches = receipt["plan"].get("configPatches")
+    if not isinstance(patches, list):
+        raise RuntimeError("installed receipt has no config patch plan for component readiness")
+    components_patches = [patch for patch in patches if isinstance(patch, dict)
+                          and patch.get("path") == "/platform/components"]
+    if len(components_patches) != 1:
+        raise RuntimeError("installed plan must contain exactly one /platform/components config patch")
+    components_patch = components_patches[0]
+    if not isinstance(components_patch.get("json"), str):
+        raise RuntimeError("installed plan has an invalid /platform/components config patch")
+    try:
+        projected = json.loads(components_patch["json"])
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"installed plan has invalid /platform/components patch: {error}") from error
+    if not isinstance(projected, list) or any(not isinstance(item, str) for item in projected):
+        raise RuntimeError("installed plan /platform/components patch must be an array of component IDs")
+    if len(set(projected)) != len(projected):
+        raise RuntimeError("installed plan components must not contain duplicates")
+    unknown = sorted(set(projected) - allowed)
+    if unknown:
+        raise RuntimeError("installed plan has unknown components: " + ", ".join(unknown))
+    if set(projected) != set(selected):
+        raise RuntimeError("installed receipt selection does not match /platform/components plan")
+    return selected
+
+
 def repository_git_status(project: Path) -> str | None:
     result = run_command(
         ["git", "status", "--porcelain", "--untracked-files=all"], cwd=project,
@@ -123,9 +182,7 @@ def _adapter_defaults_probe_error(journey: Journey, snapshot: dict[str, object],
     changed_keys = _config_difference_keys(original_contents, restored_contents)
     if changed_keys:
         return "platform adapter config differs from its snapshot at keys: " + ", ".join(changed_keys)
-    config_path = active_platform_root(platform_root) / ".kb" / "kb.config.jsonc"
-    if not config_path.is_file():
-        config_path = active_platform_root(platform_root) / ".kb" / "kb.config.json"
+    config_path = active_platform_root(platform_root) / layout_value("generatedRuntimeConfig")
     try:
         value = json.loads(config_path.read_text())
     except (OSError, json.JSONDecodeError) as error:
@@ -134,6 +191,28 @@ def _adapter_defaults_probe_error(journey: Journey, snapshot: dict[str, object],
     if not isinstance(platform_config, dict):
         return "restored platform adapter config has no platform object"
     return None
+
+
+def _workflow_active_job_ids(run: dict) -> set[str]:
+    jobs = run.get("jobs")
+    if not isinstance(jobs, list):
+        return set()
+    active_statuses = {"queued", "running", "waiting_approval", "waiting_child", "retrying"}
+    return {
+        job["id"] for job in jobs
+        if isinstance(job, dict) and isinstance(job.get("id"), str)
+        and job.get("status") in active_statuses
+    }
+
+
+def _workflow_and_jobs_terminal(run: dict | None) -> bool:
+    if not isinstance(run, dict) or run.get("status") not in {"success", "failed", "cancelled", "interrupted"}:
+        return False
+    jobs = run.get("jobs")
+    terminal_statuses = {"success", "failed", "cancelled", "interrupted", "skipped"}
+    return isinstance(jobs, list) and all(
+        isinstance(job, dict) and job.get("status") in terminal_statuses for job in jobs
+    )
 
 
 def project_plugin_settings_isolation(service_token: str) -> str | None:
@@ -659,12 +738,18 @@ def _checks(mode: str, graph: FlowGraph | None = None):
 
     def platform_readiness() -> str | None:
         gateway_error = expect_json("/ready", "gateway readiness")
-        workflow_error = expect_project_service_health(
-            project_service_path(project_id(), "workflow", "health"), "workflow", token=auth_token())
-        errors = [error for error in (gateway_error, workflow_error) if error]
+        rest_error = expect_project_service_health(
+            project_service_path(project_id(), "rest", "health"), "rest", token=auth_token())
+        errors = [error for error in (gateway_error, rest_error) if error]
+        components = platform_components_for_journey()
+        if "workflow" in components:
+            workflow_error = expect_project_service_health(
+                project_service_path(project_id(), "workflow", "health"), "workflow", token=auth_token())
+            if workflow_error:
+                errors.append(workflow_error)
         return "; ".join(errors) if errors else None
 
-    yield service_check("platform readiness (gateway + project workflow)", "gateway", platform_readiness,
+    yield service_check("platform readiness (gateway + baseline project and selected services)", "gateway", platform_readiness,
                         cases=["PC-002.3"])
 
     project = lambda: expect(f"/api/v1/projects/{project_id()}", {200}, "project registry lookup", token=auth_token())
@@ -696,16 +781,6 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             return "registered project runtime REST health returned no JSON object"
         if body.get("status") not in {"ok", "healthy", "degraded"}:
             return "registered project runtime REST health payload has no recognized status"
-        workflow_error = expect_project_service_health(
-            project_service_path(pid_value, "workflow", "health"),
-            "workflow",
-            token=auth_token(),
-        )
-        if workflow_error:
-            return workflow_error
-        mcp_error = mcp_initialize(pid_value, auth_token())
-        if mcp_error:
-            return mcp_error
         try:
             health_status, health_body, _ = request_ux_success("/health", token=auth_token())
         except ValueError as error:
@@ -732,7 +807,7 @@ def _checks(mode: str, graph: FlowGraph | None = None):
 
 
     yield service_check("registered project runtime identity", "projects", project_runtime_identity,
-                        cases=["PC-002.8", "S-124.11", "S-124.13", "S-226.3"])
+                        cases=["PC-002.8", "S-124.11", "S-124.13"])
 
     def project_runtime_active_work_restart() -> str | None:
         project_info = project_data()
@@ -791,15 +866,17 @@ def _checks(mode: str, graph: FlowGraph | None = None):
                 return f"kb-create restart returned unexpected error while workflow work was active: {error}"
             details = error.get("details")
             items = details.get("items") if isinstance(details, dict) else None
+            run = workflow_view(run_id)
+            active_job_ids = _workflow_active_job_ids(run) if isinstance(run, dict) else set()
             if not isinstance(items, list) or not any(
                 isinstance(item, dict)
-                and item.get("kind") == "workflow"
-                and item.get("id") == run_id
+                and ((item.get("kind") == "workflow" and item.get("id") == run_id)
+                     or (item.get("kind") == "job" and item.get("id") in active_job_ids))
                 and isinstance(item.get("owningService"), str)
                 and item.get("owningService")
                 for item in items
             ):
-                return "host active-work refusal did not identify the live project workflow"
+                return "host active-work refusal did not identify the live project workflow or one of its active jobs"
             return None
 
         def runtime_snapshot() -> dict | None:
@@ -923,16 +1000,28 @@ def _checks(mode: str, graph: FlowGraph | None = None):
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 view = workflow_view(run_id)
-                if isinstance(view, dict) and view.get("status") == "cancelled":
+                if isinstance(view, dict) and view.get("status") == "cancelled" and _workflow_and_jobs_terminal(view):
                     run_cancelled = True
                     return None
                 time.sleep(0.5)
-            return "project runtime did not persist the cancellation state after runtime recovery"
+            return "project runtime did not persist cancellation and terminal job states after runtime recovery"
         finally:
             release_marker.touch(exist_ok=True)
             workflow_path.unlink(missing_ok=True)
             if run_id and not run_cancelled:
-                run_cli(["workflow", "runs", "cancel", run_id], timeout=30)
+                cancelled = run_cli(["workflow", "runs", "cancel", run_id], timeout=30)
+                if cancelled.returncode != 0:
+                    view = workflow_view(run_id)
+                    if not _workflow_and_jobs_terminal(view):
+                        detail = " ".join((cancelled.stdout or "", cancelled.stderr or "").split())[-300:]
+                        raise RuntimeError(f"could not cancel runtime recovery workflow during cleanup: {detail}")
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    if _workflow_and_jobs_terminal(workflow_view(run_id)):
+                        break
+                    time.sleep(0.25)
+                else:
+                    raise RuntimeError("runtime recovery workflow jobs remained active after fixture cleanup")
 
     yield service_check(
         "project runtime active work across restart",
@@ -1248,6 +1337,8 @@ SERVICE_GROUPS = {
                      "depends_on": ("host-running", "project-registered", "service-api-session")},
     "marketplace-lifecycle": {"capabilities": {"commit-plugin"},
                               "depends_on": ("host-running", "project-registered", "marketplace-available", "service-api-session")},
+    "commit-first-use": {"capabilities": {"commit-plugin"},
+                         "depends_on": ("host-running", "project-registered", "marketplace-available", "fixtures-installed", "service-api-session")},
     "marketplace-registry": {"capabilities": {"marketplace-registry"},
                              "depends_on": ("host-running", "project-registered", "service-api-session")},
     "marketplace-fixtures": {"capabilities": set(),
@@ -1288,6 +1379,12 @@ def service_selection_groups(root: Path | None = None, runner_selector: str = ""
     # The imported source closure includes unrelated runner owners. Case IDs identify
     # marketplace flows without making those cross-module step names select this group.
     groups[group_name] = group
+    commit_declaration = journey_source_group_declaration(
+        "e2e/journey/commit_first_use_steps.py", source_root, runner_selector)
+    commit_group = dict(groups["commit-first-use"])
+    commit_group["cases"] = tuple(sorted(set(commit_group.get("cases", ())) | set(commit_declaration["cases"])))
+    commit_group["steps"] = tuple(sorted(set(commit_group.get("steps", ())) | set(commit_declaration["steps"])))
+    groups["commit-first-use"] = commit_group
     adapter_declaration = journey_source_group_declaration(
         "e2e/journey/adapter_defaults_steps.py", source_root, runner_selector)
     adapter_group = dict(groups["adapters"])
@@ -1368,8 +1465,22 @@ def _run_workspace_flows(journey: Journey, graph: FlowGraph) -> None:
                       "S-142.5", "S-203.1", "S-203.19", "S-204.7"], record_empty_success=False)
 
 
+def _project_registry_environment(env: dict[str, str]) -> dict[str, str]:
+    # The service runner exposes its disposable platform under the Journey-specific
+    # name. Project identity fixtures exercise the installed CLI contract, which
+    # reads the ordinary runtime variables, so bridge them for those flows only.
+    project_env = env.copy()
+    journey_platform_root = project_env.get("KB_JOURNEY_PLATFORM_ROOT")
+    if journey_platform_root and not project_env.get("KB_PLATFORM_ROOT"):
+        project_env["KB_PLATFORM_ROOT"] = journey_platform_root
+    if not project_env.get("KB_HOME") and project_env.get("HOME"):
+        project_env["KB_HOME"] = str(Path(project_env["HOME"]) / ".kb")
+    return project_env
+
+
 def _run_installed_flows(journey: Journey, project_root: str, registry: str, graph: FlowGraph) -> None:
     env = os.environ.copy()
+    project_env = _project_registry_environment(env)
     graph.flow(
         "installed CLI help and unknown-command contract",
         "cli",
@@ -1389,10 +1500,10 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
     project_id = service_project(graph)["id"]
     cli_path = Path.home() / ".local/bin/kb"
     graph.flow("project registry and current-project flows", "project-registry", "projects",
-               lambda: (run_project_registry_steps(journey, str(cli_path), env, registry),
-                        run_project_registration_case_steps(journey, str(cli_path), env),
+               lambda: (run_project_registry_steps(journey, str(cli_path), project_env, registry),
+                        run_project_registration_case_steps(journey, str(cli_path), project_env),
                         run_project_registry_corruption_case_step(
-                            journey, str(cli_path), env,
+                            journey, str(cli_path), project_env,
                             Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)),
                             project_id,
                             service_api_token(graph) or "",
@@ -1826,6 +1937,14 @@ def main() -> int:
         graph.flow("marketplace lifecycle assertions", "marketplace-lifecycle", "marketplace",
                    marketplace_lifecycle,
                    record_empty_success=False)
+
+        def commit_first_use() -> None:
+            from commit_first_use_steps import run_commit_first_use_steps
+            run_commit_first_use_steps(journey, project_root, Path.home() / ".local/bin/kb",
+                                       registry, run_command, env.copy(), fixture_entry)
+
+        graph.flow("Commit plugin first use", "commit-first-use", "commit-plugin",
+                   commit_first_use, record_empty_success=False)
 
         def registry_marketplace_lane() -> str | None:
             if not project_root:

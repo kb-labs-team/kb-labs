@@ -249,7 +249,12 @@ test('release-index Docker stage copies the package preparation helper', () => {
   const platformDirectory = dirname(fileURLToPath(import.meta.url));
   const dockerfile = readFileSync(join(platformDirectory, 'Dockerfile'), 'utf8');
   const prepareScript = readFileSync(join(platformDirectory, 'prepare-release-index.mjs'), 'utf8');
+  const exporterInvocations = prepareScript.split('prepareScript,').slice(1).map(invocation => invocation.trimStart());
   assert.match(prepareScript, /from '\.\/prepare-release-index-config\.mjs'/);
+  assert.ok(exporterInvocations.length > 0);
+  assert.ok(exporterInvocations.every(invocation => invocation.startsWith('...releaseConfigArgs')),
+    'every base and update candidate must carry the canonical release config into the sealer');
+  assert.match(prepareScript, /const releaseConfigArgs = \['--release-config', releaseConfigPath\]/);
   assert.match(dockerfile, /COPY e2e\/platform\/prepare-release-index-config\.mjs \/src\/prepare-release-index-config\.mjs/);
   assert.match(dockerfile, /COPY e2e\/platform\/release-provenance\.mjs \/src\/release-provenance\.mjs/);
   assert.match(dockerfile, /COPY e2e\/platform\/journey-update-packages\.mjs \/src\/journey-update-packages\.mjs/);

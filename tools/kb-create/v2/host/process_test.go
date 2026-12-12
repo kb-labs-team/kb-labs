@@ -411,7 +411,9 @@ func TestSeparateGatewayResourcesCanRunConcurrently(t *testing.T) {
 	}
 }
 
+// case: PC-001.16, PC-001.20
 func TestPortInUse(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	f := newRunner(t, 10, 5)
 	f.runner.Operation = "apply"
 	blocker, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", f.port))
@@ -421,6 +423,10 @@ func TestPortInUse(t *testing.T) {
 	defer blocker.Close()
 	plan := contracts.ResolvedInstallPlan{Request: contracts.InstallRequest{PlatformRoot: f.runner.PlatformRoot},
 		Host: &contracts.HostSpec{HealthURL: fmt.Sprintf("http://127.0.0.1:%d/health", f.port)}}
+	retryRoot := f.runner.PlatformRoot
+	if layout, layoutErr := versionroot.ForPlatformPath(retryRoot); layoutErr == nil {
+		retryRoot = layout.InstallRoot()
+	}
 	if err := CheckPorts(plan, "apply"); err == nil {
 		t.Fatal("expected early port conflict")
 	} else {
@@ -438,18 +444,18 @@ func TestPortInUse(t *testing.T) {
 		if wire.Code != "KB_INSTALL_PORT_IN_USE" || wire.Details["port"] != fmt.Sprint(f.port) {
 			t.Fatalf("actual kb-create wire diagnostic = %+v, want details.port=%d", wire, f.port)
 		}
-		if !strings.Contains(typed.Hint, contracts.ShellCommand("kb-create", "apply", "--platform-root", f.runner.PlatformRoot)) ||
+		if !strings.Contains(typed.Hint, contracts.ShellCommand("kb-create", "apply", "--platform-root", retryRoot)) ||
 			!strings.Contains(typed.Hint, typed.Meta["pid"].(string)) || !strings.Contains(typed.Hint, typed.Meta["command"].(string)) {
 			t.Fatalf("port hint omits the owning process or attempted command: %#v", err)
 		}
-		if !strings.Contains(typed.Hint, contracts.ShellCommand("kb-create", "apply", "--platform-root", f.runner.PlatformRoot, "--gateway-url", "http://127.0.0.1:"+strconv.Itoa(f.port+100))) {
+		if !strings.Contains(typed.Hint, contracts.ShellCommand("kb-create", "apply", "--platform-root", retryRoot, "--gateway-url", "http://127.0.0.1:"+strconv.Itoa(f.port+100))) {
 			t.Fatalf("port hint omits explicit Gateway recovery: %#v", err)
 		}
 	}
 	planFailure := CheckPorts(plan, "plan")
 	var planDiagnostic *diag.Diag
 	if !errors.As(planFailure, &planDiagnostic) || planDiagnostic.Code != "KB_INSTALL_PORT_IN_USE" ||
-		!strings.Contains(planDiagnostic.Hint, contracts.ShellCommand("kb-create", "plan", "--platform-root", f.runner.PlatformRoot, "--gateway-url", "http://127.0.0.1:"+strconv.Itoa(f.port+100))) {
+		!strings.Contains(planDiagnostic.Hint, contracts.ShellCommand("kb-create", "plan", "--platform-root", retryRoot, "--gateway-url", "http://127.0.0.1:"+strconv.Itoa(f.port+100))) {
 		t.Fatalf("plan port diagnostic does not suggest a Gateway address: %#v", planFailure)
 	}
 	_, err = startProcessForTest(t, f.runner, context.Background())
@@ -458,6 +464,69 @@ func TestPortInUse(t *testing.T) {
 	}
 	if _, statErr := os.Stat(f.runner.State.HostPID()); !os.IsNotExist(statErr) {
 		t.Fatal("no process should have been spawned")
+	}
+}
+
+// case: PC-001.9
+func TestApplyPortConflictRetryUsesInstallRootForStagedRequest(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	installRoot := t.TempDir()
+	layout, err := versionroot.ForPlatformPath(installRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installRoot = layout.InstallRoot()
+	stageRoot := filepath.Join(installRoot, "versions", ".stage-initial-install")
+	if err := os.MkdirAll(stageRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blocker, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close()
+	port := blocker.Addr().(*net.TCPAddr).Port
+	plan := contracts.ResolvedInstallPlan{
+		Request: contracts.InstallRequest{PlatformRoot: stageRoot},
+		Host:    &contracts.HostSpec{HealthURL: fmt.Sprintf("http://127.0.0.1:%d/health", port)},
+	}
+
+	err = CheckPorts(plan, "apply")
+	var typed *diag.Diag
+	if !errors.As(err, &typed) || typed.Code != "KB_INSTALL_PORT_IN_USE" {
+		t.Fatalf("staged apply conflict = %v; want KB_INSTALL_PORT_IN_USE", err)
+	}
+	stableRetry := contracts.ShellCommand("kb-create", "apply", "--platform-root", installRoot,
+		"--gateway-url", fmt.Sprintf("http://127.0.0.1:%d", port+100))
+	if !strings.Contains(typed.Hint, stableRetry) || strings.Contains(typed.Hint, stageRoot) {
+		t.Fatalf("staged apply retry hint = %q; want stable root command %q", typed.Hint, stableRetry)
+	}
+}
+
+// case: PC-001.16, PC-001.20
+func TestCheckPortsIgnoresBusyHistoricalWorkflowPort(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	listener, err := net.Listen("tcp", "127.0.0.1:7778")
+	if err != nil {
+		// A pre-existing listener already provides the occupied-port condition.
+		connection, dialErr := net.DialTimeout("tcp", "127.0.0.1:7778", 100*time.Millisecond)
+		if dialErr != nil {
+			t.Skipf("could not establish occupied historical Workflow port: %v", err)
+		}
+		_ = connection.Close()
+	} else {
+		defer listener.Close()
+	}
+	f := newRunner(t, 10, 5)
+	plan := contracts.ResolvedInstallPlan{
+		Request: contracts.InstallRequest{PlatformRoot: f.runner.PlatformRoot},
+		Host:    &contracts.HostSpec{HealthURL: fmt.Sprintf("http://127.0.0.1:%d/health", f.port)},
+		ServiceGraph: contracts.ServiceGraph{Services: []contracts.Service{
+			{ID: "gateway", Port: f.port}, {ID: "workflow", Port: 7778}, {ID: "mcp-daemon", Port: 7779},
+		}},
+	}
+	if err := CheckPorts(plan, "plan"); err != nil {
+		t.Fatalf("occupied historical Workflow port blocked a free Gateway: %v", err)
 	}
 }
 
@@ -947,6 +1016,35 @@ func TestTypedStartupEnvelopeIsTheHostFailureCause(t *testing.T) {
 	}
 }
 
+// case: PC-002.1
+func TestUnexpectedTypedStartupFailureKeepsHostFailureEvidence(t *testing.T) {
+	startup := diag.New("KB_RUNTIME_UNEXPECTED", "An unexpected error occurred.",
+		diag.WithHint("Run `kb logs query` to inspect the failure details and stack."))
+	envelope, err := diag.ToEnvelope(startup)
+	if err != nil {
+		t.Fatalf("serialize unexpected startup error: %v", err)
+	}
+	stderr, err := json.Marshal(map[string]any{"ok": false, "error": envelope})
+	if err != nil {
+		t.Fatalf("marshal unexpected startup error: %v", err)
+	}
+	failure := StartFailure(State{Dir: t.TempDir()}, errors.New("service setup failed"), map[string]string{
+		"stderrTail": string(stderr), "waited": "5s", "readinessURL": "http://127.0.0.1:5250/health",
+		"readinessError": "connection refused",
+	})
+	result, err := diag.ToEnvelope(failure)
+	if err != nil {
+		t.Fatalf("serialize host startup failure: %v", err)
+	}
+	if result.Code != "KB_HOST_START_FAILED" ||
+		result.Details["hostStartupCode"] != "KB_RUNTIME_UNEXPECTED" ||
+		result.Details["waited"] != "5s" ||
+		result.Details["readinessURL"] != "http://127.0.0.1:5250/health" ||
+		result.Details["readinessError"] != "connection refused" {
+		t.Fatalf("host startup envelope = %+v; want catalogued host failure with original code and evidence", result)
+	}
+}
+
 func TestTypedConfigStartupFailureKeepsReadinessEvidence(t *testing.T) {
 	configFailure := diag.New("KB_CONFIG_INVALID", "Analytics retention must be a positive integer.",
 		diag.WithCause("platform.adapterOptions.analytics.retentionDays must be a positive integer"),
@@ -1045,7 +1143,7 @@ func TestRunForegroundStopsHostOnCancel(t *testing.T) {
 	f := newRunner(t, 10, 5)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- RunForeground(ctx, f.runner) }()
+	go func() { done <- RunForeground(ctx, f.runner, nil) }()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if status, _ := f.runner.Status(context.Background()); status.State == StateRunning {
@@ -1117,6 +1215,38 @@ func TestNewRunnerRunsTheHostTheReceiptDeclares(t *testing.T) {
 	installationID, identityErr := versionroot.InstallationIDForPath(root)
 	if runner.Spec.Command != filepath.Join(layout.PlatformRoot(), "bin/host") || stateErr != nil || identityErr != nil || runner.State != rootState || runner.SecretEnv == nil || runner.Identity.InstallationID != installationID {
 		t.Fatalf("runner: %#v", runner)
+	}
+}
+
+// case: S-024.9
+func TestVersionRunnerRequiresTheRecordedTreeAndReceipt(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	spec := &contracts.HostSpec{Command: "bin/host", HealthURL: "http://127.0.0.1:9/health"}
+	writeReceipt(t, root, spec)
+	writeReceipt(t, other, spec)
+	runner, err := NewRunner(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := NewRunner(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := NewVersionRunner(root, runner.TreeRoot, runner.Identity.ReceiptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pinned.Spec.Command != filepath.Join(runner.TreeRoot, "bin/host") || pinned.Spec.WorkingDir != runner.TreeRoot {
+		t.Fatalf("recorded host did not use its physical version root: %#v", pinned.Spec)
+	}
+	for _, request := range []struct{ root, id string }{
+		{runner.PlatformRoot, runner.Identity.ReceiptID},
+		{runner.TreeRoot, "different-receipt"},
+		{foreign.TreeRoot, foreign.Identity.ReceiptID},
+	} {
+		if _, err := NewVersionRunner(root, request.root, request.id); err == nil {
+			t.Fatalf("accepted version root %s with receipt %s", request.root, request.id)
+		}
 	}
 }
 

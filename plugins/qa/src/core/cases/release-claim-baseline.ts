@@ -2,9 +2,7 @@ import type { QACase, QACaseClaim } from '../../contracts/index.js';
 import type { QACatalogDiagnostic } from './catalog.js';
 
 /** Active release steps retained here until the installed journey can prove them. */
-export const RELEASE_CASE_CLAIM_BASELINE = [
-  'S-054.9',
-] as const;
+export const RELEASE_CASE_CLAIM_BASELINE: readonly string[] = [];
 
 const BASELINE_SOURCE = 'plugins/qa/src/core/cases/release-claim-baseline.ts';
 

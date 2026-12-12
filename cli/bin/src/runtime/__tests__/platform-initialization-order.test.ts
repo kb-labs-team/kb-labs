@@ -3,6 +3,7 @@ import { mkdtemp, rm, access, mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { canonicalizeProjectPath, createProjectRegistry } from "@kb-labs/core-project-registry";
+import { registry } from "@kb-labs/cli-commands";
 import { createJsonPresenter } from "@kb-labs/cli-runtime";
 import type { LoadPlatformConfigResult } from "@kb-labs/core-runtime";
 
@@ -65,7 +66,7 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     return isolatedHome;
   }
 
-  async function mockConfig(projectRoot: string, projectScope: 'required' | 'platform' = 'platform', rawConfig = {
+  async function mockConfig(projectRoot: string, projectScope: 'required' | 'platform' = 'platform', rawConfig: Record<string, unknown> = {
     gateway: { access: { mode: "local" } },
     platform: { deployment: { topology: "local" } },
   }, registeredProject = true) {
@@ -145,6 +146,38 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
 
     expect(mocks.resolveProjectConfig).not.toHaveBeenCalled();
     expect(mocks.initializePlatform).toHaveBeenCalledExactlyOnceWith(platformConfig, { skipAdapterInitialization: false, resultWriter: expect.any(Function) });
+  });
+
+  // case: S-348.4
+  it('uses platform-owned component selection before command discovery and resets singleton visibility between invocations', async () => {
+    const cwd = await isolateEnvironment();
+    const observed: Array<{ workflow: boolean; mcp: boolean }> = [];
+
+    for (const components of [[], ['workflow'], undefined] as const) {
+      const platformConfig = await mockConfig(cwd, 'platform', {
+        gateway: { access: { mode: 'local' } },
+        platform: components === undefined ? { deployment: { topology: 'local' } } : { deployment: { topology: 'local' }, components },
+      });
+      mocks.loadPlatformConfiguration.mockResolvedValue(platformConfig);
+      mockInitialization();
+
+      await executeCli(['hello', '--help'], {
+        cwd,
+        registerBuiltinCommands: () => {
+          const visible = new Set(registry.listSystemTopLevel().map(({ name }) => name));
+          observed.push({ workflow: visible.has('workflow'), mcp: visible.has('mcp') });
+        },
+      });
+    }
+
+    expect(observed).toEqual([
+      { workflow: false, mcp: false },
+      { workflow: true, mcp: false },
+      { workflow: true, mcp: true },
+    ]);
+    // The invocation-local selection must not leak into direct registry use.
+    expect(registry.resolve(['workflow', 'runs', 'list']).type).toBe('system-cmd');
+    expect(registry.resolve(['mcp', 'config']).type).toBe('system-cmd');
   });
 
   it("uses the root-resolution project for plugin discovery while initializing adapters from platform config", async () => {

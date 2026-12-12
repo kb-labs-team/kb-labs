@@ -90,6 +90,7 @@ func CatalogWithTarballURLs(source catalog.Catalog) catalog.Catalog {
 // SealCatalogWithArchives uses supplied fixture archives by package identity
 // and generates the remaining package archives through PackageTarball.
 func SealCatalogWithArchives(source catalog.Catalog, archives map[string][]byte) (catalog.Catalog, error) {
+	WithSyntheticServiceSelection(&source)
 	packages := make(map[string]artifacts.PackageManifestInput)
 	add := func(name, version string) {
 		if name == "" || version == "" {
@@ -153,6 +154,52 @@ func SealCatalogWithArchives(source catalog.Catalog, archives map[string][]byte)
 		})
 	}
 	return source, nil
+}
+
+// addSyntheticSelectionFixtures makes generic test catalogs valid v1 release
+// fixtures. Existing default-graph services remain baseline unless they use a
+// public optional root ID; missing roots get explicit synthetic services.
+// Production catalog validation does not call this helper.
+func WithSyntheticServiceSelection(source *catalog.Catalog) {
+	for index := range source.Platforms {
+		platform := &source.Platforms[index]
+		if platform.ServiceSelection != nil {
+			continue
+		}
+		graph, ok := platform.Profiles["default"]
+		if !ok {
+			continue
+		}
+		services := make(map[string]contracts.Service, len(graph.Services))
+		for _, service := range graph.Services {
+			services[service.ID] = service
+		}
+		baseline := make([]string, 0, len(graph.Services))
+		for id := range services {
+			if id != "workflow" && id != "mcp-daemon" && id != "studio" {
+				baseline = append(baseline, id)
+			}
+		}
+		if len(baseline) == 0 {
+			baseline = append(baseline, "gateway")
+			services["gateway"] = contracts.Service{ID: "gateway", Port: 4000, Required: true}
+		}
+		optionalRoots := map[string][]string{}
+		for component, id := range map[string]string{"workflow": "workflow", "mcp": "mcp-daemon", "studio": "studio"} {
+			if _, exists := services[id]; !exists {
+				services[id] = contracts.Service{ID: id, Required: true}
+			}
+			optionalRoots[component] = []string{id}
+		}
+		sort.Strings(baseline)
+		graph.Services = graph.Services[:0]
+		for _, service := range services {
+			graph.Services = append(graph.Services, service)
+		}
+		sort.Slice(graph.Services, func(i, j int) bool { return graph.Services[i].ID < graph.Services[j].ID })
+		platform.Profiles["default"] = graph
+		platform.ServiceSelection = &catalog.ServiceSelectionMetadata{BaselineServices: baseline, OptionalComponents: optionalRoots}
+	}
 }
 
 func setPackageSHA256(source *catalog.Catalog, name, version, digest string) {

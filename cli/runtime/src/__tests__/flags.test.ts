@@ -43,6 +43,18 @@ describe('parseArgs', () => {
     expect(global.help).toBe(true);
   });
 
+  it('treats root help as the global help alias', () => {
+    const parsed = parseArgs(['help']);
+    expect(parsed.cmdPath).toEqual([]);
+    expect(parsed.global.help).toBe(true);
+  });
+
+  it('routes help followed by a command path as command help', () => {
+    const parsed = parseArgs(['help', 'project', 'list']);
+    expect(parsed.cmdPath).toEqual(['project', 'list']);
+    expect(parsed.global.help).toBe(true);
+  });
+
   it('parses --version', () => {
     const { global } = parseArgs(['--version']);
     expect(global.version).toBe(true);

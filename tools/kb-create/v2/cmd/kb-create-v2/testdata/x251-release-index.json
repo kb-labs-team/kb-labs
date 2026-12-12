@@ -1,6 +1,6 @@
 {
   "schema": "kb.create.release-index/v2",
-  "digest": "7eb10cc88ef5266b325cf48ec857c67bbb2f4f77337b406c1c5dc5bc4c18e427",
+  "digest": "e9bd54ac7fe3dbff93c741248ad8c49b27384c222b2e3aafc7007ddb4dc4db81",
   "channels": {
     "canary": "2.121.0-canary.cec6dacc6"
   },
@@ -156,8 +156,7 @@
               "port": 4000,
               "healthCheck": "/health",
               "dependsOn": [
-                "rest",
-                "workflow"
+                "rest"
               ],
               "required": true
             },
@@ -205,6 +204,26 @@
               "healthCheck": "/health",
               "required": true
             }
+          ]
+        }
+      },
+      "serviceSelection": {
+        "baselineServices": [
+          "gateway",
+          "marketplace",
+          "marketplace-registry",
+          "rest",
+          "state-daemon"
+        ],
+        "optionalComponents": {
+          "mcp": [
+            "mcp-daemon"
+          ],
+          "studio": [
+            "studio"
+          ],
+          "workflow": [
+            "workflow"
           ]
         }
       },

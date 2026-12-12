@@ -1005,7 +1005,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           severity: 'error',
           packageId: id,
           diagnosticCode: 'PACKAGE_NOT_FOUND',
-          message: `Pinned package ${id}@${entry.version ?? 'unknown version'} was not found at its configured location`,
+          message: `Pinned package ${id}@${('version' in entry ? entry.version : undefined) ?? 'unknown version'} was not found at its configured location`,
           remediation: `Run "kb marketplace install ${id}" to restore`,
         });
         continue;
@@ -1177,7 +1177,7 @@ function findInstalledPin(
     return { version: plugin.version, integrity: plugin.integrity };
   }
   const adapter = Object.entries(lock.adapters ?? {}).find(([id]) => identities.has(id))?.[1];
-  return adapter ? { version: adapter.version, integrity: adapter.integrity } : undefined;
+  return adapter && adapter.source !== 'local' ? { version: adapter.version, integrity: adapter.integrity } : undefined;
 }
 
 function getExactSpecVersion(spec: string): string | undefined {

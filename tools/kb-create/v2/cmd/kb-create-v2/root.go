@@ -36,7 +36,7 @@ type versionCommandInput struct{}
 type streamCompletion struct{ ExitStatus diag.ExitStatus }
 
 var operationDescriptors = []operationDescriptor{
-	{Name: "install", JSONStream: true, Short: "Install KB Labs interactively", Args: cobra.NoArgs, Flags: []string{"index", "input", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "plugins", "adapters", "provider", "policy", "offline", "secret-env", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "scenario", "scenario-answers", "resume", "telemetry-endpoint", "telemetry-consent"}, Human: renderInstall, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
+	{Name: "install", JSONStream: true, Short: "Install KB Labs interactively", Args: cobra.NoArgs, Flags: []string{"index", "input", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "components", "plugins", "adapters", "provider", "policy", "offline", "secret-env", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "scenario", "scenario-answers", "resume", "telemetry-endpoint", "telemetry-consent"}, Human: renderInstall, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
 		deps.Command = cmd
 		input := installCommandInput{Index: flags.String("index"), RequestFile: flags.String("input"), Direct: readDirectRequest(flags), ScenarioID: flags.String("scenario"), Answers: flags.String("scenario-answers"), Resume: flags.Bool("resume"), SecretEnv: flags.String("secret-env"), Executable: deps.Executable, TelemetryEndpoint: flags.String("telemetry-endpoint"), TelemetryConsent: flags.Bool("telemetry-consent"), Arguments: command.Arguments(cmd)}
 		if jsonMode(cmd) {
@@ -44,7 +44,7 @@ var operationDescriptors = []operationDescriptor{
 		}
 		return executeInstall(ctx, input, deps)
 	}},
-	{Name: "plan", Short: "Resolve an install request", Args: cobra.NoArgs, Flags: []string{"index", "input", "config", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "plugins", "adapters", "provider", "policy", "offline", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "scenario", "scenario-answers", "resume", "telemetry-endpoint", "telemetry-consent"}, Human: renderPlan, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
+	{Name: "plan", Short: "Resolve an install request", Args: cobra.NoArgs, Flags: []string{"index", "input", "config", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "components", "plugins", "adapters", "provider", "policy", "offline", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "scenario", "scenario-answers", "resume", "telemetry-endpoint", "telemetry-consent"}, Human: renderPlan, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
 		invocation, err := flags.Invocation()
 		if err != nil {
 			return nil, contracts.NewDiag(contracts.CodeOperationFailed, "the plan invocation could not be reconstructed", "rerun the command with its original flags", err)
@@ -52,7 +52,7 @@ var operationDescriptors = []operationDescriptor{
 		input := planCommandInput{Index: flags.String("index"), RequestFile: flags.String("input"), ConfigFile: flags.String("config"), RetryCommand: invocation, Direct: readDirectRequest(flags), ScenarioID: flags.String("scenario"), Answers: flags.String("scenario-answers"), Resume: flags.Bool("resume"), Executable: deps.Executable, KnownGateways: knownGatewayRoots(deps.Executable), TelemetryEndpoint: flags.String("telemetry-endpoint"), TelemetryConsent: flags.Bool("telemetry-consent"), Arguments: command.Arguments(cmd)}
 		return executePlan(ctx, input)
 	}},
-	{Name: "apply", Short: "Apply an install request", Args: cobra.NoArgs, Flags: []string{"index", "input", "config", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "plugins", "adapters", "provider", "policy", "offline", "secret-env", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "scenario", "scenario-answers", "telemetry-endpoint", "telemetry-consent"}, Human: renderApply, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
+	{Name: "apply", Short: "Apply an install request", Args: cobra.NoArgs, Flags: []string{"index", "input", "config", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "components", "plugins", "adapters", "provider", "policy", "offline", "secret-env", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "scenario", "scenario-answers", "telemetry-endpoint", "telemetry-consent"}, Human: renderApply, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
 		deps.Command = cmd
 		input := applyCommandInput{Plan: planInput{Operation: "apply", Index: flags.String("index"), RequestFile: flags.String("input"), ConfigFile: flags.String("config"), Direct: readDirectRequest(flags), ScenarioID: flags.String("scenario"), Answers: flags.String("scenario-answers"), Executable: deps.Executable, KnownGateways: knownGatewayRoots(deps.Executable), Arguments: command.Arguments(cmd)}, SecretEnv: flags.String("secret-env"), Executable: deps.Executable, TelemetryEndpoint: flags.String("telemetry-endpoint"), TelemetryConsent: flags.Bool("telemetry-consent")}
 		return executeApply(ctx, input, deps)
@@ -73,7 +73,7 @@ var operationDescriptors = []operationDescriptor{
 	{Name: "restart", Short: "Restart the local host", Args: cobra.NoArgs, Flags: []string{"platform-root", "interrupt"}, Human: renderRestart, Handler: func(ctx context.Context, _ *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
 		return executeHostRestart(ctx, hostCommand{PlatformRoot: flags.String("platform-root"), Interrupt: flags.Bool("interrupt"), Executable: deps.Executable, Version: buildVersion})
 	}},
-	{Name: "update", Short: "Update the installation", Args: cobra.NoArgs, Flags: []string{"index", "input", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "plugins", "adapters", "provider", "policy", "offline", "secret-env", "scenario", "scenario-answers", "resume", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "telemetry-endpoint", "telemetry-consent"}, Human: renderUpdate, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
+	{Name: "update", Short: "Update the installation", Args: cobra.NoArgs, Flags: []string{"index", "input", "platform-root", "project-root", "platform-version", "platform-channel", "gateway-url", "sdk-version", "service-profile", "components", "plugins", "adapters", "provider", "policy", "offline", "secret-env", "scenario", "scenario-answers", "resume", "registry", "binary-source", "marketplace-registry-url", "marketplace-registry-public-key-env", "marketplace-registry-token-env", "marketplace-npm-url", "telemetry-endpoint", "telemetry-consent"}, Human: renderUpdate, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
 		invocation, err := flags.Invocation()
 		if err != nil {
 			return nil, contracts.NewDiag(contracts.CodeOperationFailed, "the update invocation could not be reconstructed", "rerun the command with its original flags", err)
@@ -95,8 +95,9 @@ var operationDescriptors = []operationDescriptor{
 		}
 		return executeRollback(ctx, rollbackCommandInput{PlatformRoot: flags.String("platform-root"), Registry: flags.String("registry"), Executable: deps.Executable, Snapshot: flags.String("snapshot"), Yes: flags.Bool("yes"), JSON: jsonMode(cmd), Command: cmd, Artifacts: artifactInstaller, ArtifactRunner: deps.ArtifactRunner})
 	}},
-	{Name: "supervise", Short: "Run the host supervisor", Hidden: true, Args: cobra.NoArgs, Flags: []string{"platform-root", "foreground"}, Human: renderSupervise, Handler: func(ctx context.Context, _ *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
-		return executeHostSupervise(ctx, hostCommand{PlatformRoot: flags.String("platform-root"), Foreground: flags.Bool("foreground"), Executable: deps.Executable, Version: buildVersion})
+	{Name: "supervise", Short: "Run the host supervisor", Hidden: true, Args: cobra.NoArgs, Flags: []string{"platform-root", "foreground", "resume-version-root", "resume-receipt"}, Human: renderSupervise, Handler: func(ctx context.Context, _ *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
+		return executeHostSupervise(ctx, hostCommand{PlatformRoot: flags.String("platform-root"), Foreground: flags.Bool("foreground"), Executable: deps.Executable, Version: buildVersion,
+			ResumeVersionRoot: flags.String("resume-version-root"), ResumeReceipt: flags.String("resume-receipt")})
 	}},
 	{Name: "version", Short: "Show launcher build identity", Args: cobra.NoArgs, Human: renderVersion, Handler: func(ctx context.Context, _ *cobra.Command, _ *commandFlagReader, _ commandDependencies) (any, *diag.Diag) {
 		return executeVersion(ctx, versionCommandInput{})
@@ -112,7 +113,18 @@ func readUpdateRequest(flags *commandFlagReader) directRequest {
 }
 
 func readDirectRequestAt(flags *commandFlagReader, platformRootFlag string) directRequest {
-	return directRequest{Registry: flags.String("registry"), BinarySource: flags.String("binary-source"), PlatformRoot: flags.String(platformRootFlag), ProjectRoot: flags.String("project-root"), PlatformVersion: flags.String("platform-version"), PlatformChannel: flags.String("platform-channel"), GatewayURL: flags.String("gateway-url"), SDKVersion: flags.String("sdk-version"), ServiceProfile: flags.String("service-profile"), Plugins: flags.String("plugins"), Adapters: flags.String("adapters"), Providers: flags.Strings("provider"), Policy: flags.String("policy"), Offline: flags.Bool("offline"), MarketplaceRegistryURL: flags.String("marketplace-registry-url"), MarketplaceSigningKeyEnv: flags.String("marketplace-registry-public-key-env"), MarketplaceTokenEnv: flags.String("marketplace-registry-token-env"), MarketplaceNpmURL: flags.String("marketplace-npm-url")}
+	request := directRequest{Registry: flags.String("registry"), BinarySource: flags.String("binary-source"), PlatformRoot: flags.String(platformRootFlag), ProjectRoot: flags.String("project-root"), PlatformVersion: flags.String("platform-version"), PlatformChannel: flags.String("platform-channel"), GatewayURL: flags.String("gateway-url"), SDKVersion: flags.String("sdk-version"), ServiceProfile: flags.String("service-profile"), Plugins: flags.String("plugins"), Adapters: flags.String("adapters"), Providers: flags.Strings("provider"), Policy: flags.String("policy"), Offline: flags.Bool("offline"), MarketplaceRegistryURL: flags.String("marketplace-registry-url"), MarketplaceSigningKeyEnv: flags.String("marketplace-registry-public-key-env"), MarketplaceTokenEnv: flags.String("marketplace-registry-token-env"), MarketplaceNpmURL: flags.String("marketplace-npm-url")}
+	if flags.Changed("components") {
+		value := strings.TrimSpace(flags.String("components"))
+		components := []string{}
+		if value != "" {
+			components = strings.Split(value, ",")
+		}
+		request.Components = &components
+	} else {
+		flags.String("components")
+	}
+	return request
 }
 
 func executablePath() string {

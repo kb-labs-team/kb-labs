@@ -12,6 +12,7 @@ import {
   canonicalizeProjectPath,
   deriveProjectId,
 } from "@kb-labs/core-project-registry";
+import { resolvePlatformComponents, type PlatformComponent } from "@kb-labs/core-contracts";
 import { RUNTIME_ARGS } from "./protocol.js";
 
 const MIN_TOKEN_LENGTH = 16;
@@ -29,6 +30,8 @@ export interface RuntimeArgs {
   token: string;
   /** Host process to watch; the runtime exits when it is gone. */
   parentPid?: number;
+  /** Platform-wide optional component snapshot from the host, if provided. */
+  components?: readonly PlatformComponent[];
 }
 
 /** Raised for a bad command line; the executable prints it and exits with code 2. */
@@ -149,11 +152,31 @@ export async function parseRuntimeArgs(
     }
   }
 
+  const rawComponents = readFlag(argv, RUNTIME_ARGS.components);
+  let components: readonly PlatformComponent[] | undefined;
+  if (rawComponents !== undefined) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawComponents);
+    } catch {
+      throw new RuntimeArgsError(`${RUNTIME_ARGS.components} must be a JSON array of component ids`);
+    }
+    try {
+      components = resolvePlatformComponents(parsed);
+    } catch (error) {
+      throw new RuntimeArgsError(error instanceof Error ? error.message : String(error));
+    }
+    if (components === undefined) {
+      throw new RuntimeArgsError(`${RUNTIME_ARGS.components} must be a JSON array of component ids`);
+    }
+  }
+
   return {
     projectRoot,
     projectId,
     listen,
     token,
+    ...(components !== undefined ? { components } : {}),
     ...(parentPid !== undefined ? { parentPid } : {}),
   };
 }

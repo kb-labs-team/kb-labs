@@ -2,6 +2,7 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -9,9 +10,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/create/v2/contracts"
@@ -29,10 +32,6 @@ const (
 	// AllocatedGatewayPortStep is the fixed allocation increment.
 	AllocatedGatewayPortStep = 100
 )
-
-// The lower conventional ephemeral boundary is shared by Linux and macOS;
-// derived service ports must remain below it.
-const firstEphemeralPort = 32768
 
 type Root struct {
 	PlatformRoot   string `json:"platformRoot"`
@@ -111,35 +110,45 @@ func (r Registry) Read() ([]Root, error) {
 }
 
 func (r Registry) readFile() ([]Root, error) {
+	state, err := r.readState()
+	return state.roots, err
+}
+
+type registryState struct {
+	roots []Root
+	data  []byte
+}
+
+func (r Registry) readState() (registryState, error) {
 	r, err := r.resolved()
 	if err != nil {
-		return nil, err
+		return registryState{}, err
 	}
 	data, err := os.ReadFile(r.Path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return registryState{}, nil
 	}
 	if err != nil {
-		return nil, r.unavailable(err)
+		return registryState{}, r.unavailable(err)
 	}
 	var value file
 	if err := json.Unmarshal(data, &value); err != nil || value.Schema != registrySchema || value.Roots == nil {
 		if err == nil {
 			err = fmt.Errorf("unsupported schema %d (this launcher requires schema %d)", value.Schema, registrySchema)
 		}
-		return nil, r.unavailable(err)
+		return registryState{}, r.unavailable(err)
 	}
 	for index, root := range value.Roots {
 		if !filepath.IsAbs(root.PlatformRoot) || !validOrigin(root.URL) || !validInstallationID(root.InstallationID) {
-			return nil, r.unavailable(fmt.Errorf("root %d has an invalid platform root, installation identity, or Gateway origin", index))
+			return registryState{}, r.unavailable(fmt.Errorf("root %d has an invalid platform root, installation identity, or Gateway origin", index))
 		}
 		for _, previous := range value.Roots[:index] {
 			if previous.InstallationID == root.InstallationID {
-				return nil, r.unavailable(fmt.Errorf("duplicate installation identity for root %s", root.PlatformRoot))
+				return registryState{}, r.unavailable(fmt.Errorf("duplicate installation identity for root %s", root.PlatformRoot))
 			}
 		}
 	}
-	return value.Roots, nil
+	return registryState{roots: value.Roots, data: data}, nil
 }
 
 func (r Registry) unavailable(reason error) error {
@@ -229,13 +238,10 @@ func (r Registry) AllocateWithKnown(platformRoot, defaultURL, explicitURL string
 	if baseGatewayPort < 1 {
 		return "", fmt.Errorf("service graph has no valid Gateway port for allocation")
 	}
-	if !inAllocatedGatewayDomain(port) || !derivedServicePortsAreAllocatable(port, baseGatewayPort, graph.Services) {
+	if !inAllocatedGatewayDomain(port) {
 		port = AllocatedGatewayPortMin
 	}
 	for ; port <= AllocatedGatewayPortMax; port += AllocatedGatewayPortStep {
-		if !derivedServicePortsAreAllocatable(port, baseGatewayPort, graph.Services) {
-			continue
-		}
 		candidate := *parsed
 		candidate.Host = strings.TrimSuffix(parsed.Host, ":"+parsed.Port()) + ":" + strconv.Itoa(port)
 		origin := candidate.String()
@@ -249,19 +255,6 @@ func (r Registry) AllocateWithKnown(platformRoot, defaultURL, explicitURL string
 func inAllocatedGatewayDomain(port int) bool {
 	return port >= AllocatedGatewayPortMin && port <= AllocatedGatewayPortMax &&
 		(port-AllocatedGatewayPortMin)%AllocatedGatewayPortStep == 0
-}
-
-func derivedServicePortsAreAllocatable(gatewayPort, baseGatewayPort int, services []contracts.Service) bool {
-	for _, service := range services {
-		if service.Port == 0 {
-			continue
-		}
-		port := gatewayPort + service.Port - baseGatewayPort
-		if port < 1 || port > 65535 || port >= firstEphemeralPort {
-			return false
-		}
-	}
-	return true
 }
 
 func (r Registry) Claimant(platformRoot, gatewayURL string) (Root, bool, error) {
@@ -316,76 +309,106 @@ func (r Registry) removeMissingRoots(roots []Root) ([]Root, error) {
 }
 
 func (r Writer) RegisterMany(values []Root) error {
+	return r.registerMany(values, "")
+}
+
+// RegisterWithShimOwner records the applied root and repairs a missing shim
+// owner's registration from its current validated receipt.
+func (r Writer) RegisterWithShimOwner(platformRoot, gatewayURL, ownerRoot string) error {
+	r.OperationRoot = platformRoot
+	return r.registerMany([]Root{{PlatformRoot: platformRoot, URL: gatewayURL}}, ownerRoot)
+}
+
+func (r Writer) registerMany(values []Root, ownerRoot string) error {
 	if err := r.authorize(); err != nil {
 		return err
 	}
 	if r.OperationRoot == "" && len(values) > 0 {
 		r.OperationRoot = values[0].PlatformRoot
 	}
-	roots, err := r.Read()
-	if err != nil {
-		return err
-	}
-	byRoot := append([]Root(nil), roots...)
+	registrations := make([]Root, 0, len(values))
 	for _, root := range values {
-		if !filepath.IsAbs(root.PlatformRoot) || !validOrigin(root.URL) {
-			return fmt.Errorf("platform root and Gateway URL must be absolute and valid")
-		}
-		canonicalRoot, installationID, err := validatedPlatformIdentity(root.PlatformRoot)
+		registration, err := newRegistration(root.PlatformRoot, root.URL)
 		if err != nil {
 			return err
 		}
-		root.PlatformRoot = canonicalRoot
-		root.InstallationID = installationID
-		replaced := false
-		for index := range byRoot {
-			if byRoot[index].InstallationID == root.InstallationID {
-				byRoot[index] = root
-				replaced = true
-				break
-			}
-		}
-		if !replaced {
-			byRoot = append(byRoot, root)
-		}
+		registrations = append(registrations, registration)
 	}
-	return r.write(byRoot)
+	return r.withWriteLock(func(registry Registry) error {
+		roots, err := registry.readFile()
+		if err != nil {
+			return err
+		}
+		if owner, ok := missingShimOwnerRegistration(roots, ownerRoot); ok {
+			roots = append(roots, owner)
+		}
+		for _, registration := range registrations {
+			roots = upsertRegistration(roots, registration)
+		}
+		return registry.write(roots)
+	})
+}
+
+func missingShimOwnerRegistration(roots []Root, ownerRoot string) (Root, bool) {
+	if ownerRoot == "" {
+		return Root{}, false
+	}
+	current, installationID, err := validatedPlatformIdentity(ownerRoot)
+	if err != nil || registrationIndex(roots, installationID) >= 0 {
+		return Root{}, false
+	}
+	active, err := receipt.Read(current)
+	if err != nil || active.InstallationID != installationID {
+		return Root{}, false
+	}
+	origin := RecordedOrigin(active)
+	if !validOrigin(origin) {
+		return Root{}, false
+	}
+	return Root{PlatformRoot: current, InstallationID: installationID, URL: origin}, true
+}
+
+// RecordedOrigin selects the requested Gateway origin, falling back to the
+// origin recorded by installation verification.
+func RecordedOrigin(active contracts.InstallReceipt) string {
+	if active.Plan.Request.GatewayURL != "" {
+		return active.Plan.Request.GatewayURL
+	}
+	origin, _ := OriginFromHealthURL(active.Verification.HostHealthURL)
+	return origin
 }
 
 func (r Writer) Register(platformRoot, gatewayURL string) error {
-	if err := r.authorize(); err != nil {
-		return err
-	}
 	r.OperationRoot = platformRoot
+	return r.RegisterMany([]Root{{PlatformRoot: platformRoot, URL: gatewayURL}})
+}
+
+func newRegistration(platformRoot, gatewayURL string) (Root, error) {
 	if !filepath.IsAbs(platformRoot) || !validOrigin(gatewayURL) {
-		return fmt.Errorf("platform root and Gateway URL must be absolute and valid")
+		return Root{}, fmt.Errorf("platform root and Gateway URL must be absolute and valid")
 	}
 	canonicalRoot, installationID, err := validatedPlatformIdentity(platformRoot)
 	if err != nil {
-		return err
+		return Root{}, err
 	}
-	roots, err := r.Read()
-	if err != nil {
-		return err
-	}
-	updated := false
-	for index := range roots {
-		if roots[index].InstallationID == installationID {
-			roots[index].PlatformRoot = canonicalRoot
-			roots[index].URL = gatewayURL
-			updated = true
-			break
-		}
-	}
-	if !updated {
-		roots = append(roots, Root{PlatformRoot: canonicalRoot, InstallationID: installationID, URL: gatewayURL})
-	}
-	return r.write(roots)
+	return Root{PlatformRoot: canonicalRoot, InstallationID: installationID, URL: gatewayURL}, nil
 }
 
-// RegisterForTransaction publishes a root registration only for the duration of
-// a caller-owned commit. If the commit fails, the exact prior registry bytes (or
-// prior absence) are restored before the error is returned.
+func registrationIndex(roots []Root, installationID string) int {
+	return slices.IndexFunc(roots, func(root Root) bool { return root.InstallationID == installationID })
+}
+
+func upsertRegistration(roots []Root, registration Root) []Root {
+	if index := registrationIndex(roots, registration.InstallationID); index >= 0 {
+		roots[index] = registration
+		return roots
+	}
+	return append(roots, registration)
+}
+
+// RegisterForTransaction publishes the registration before invoking the
+// caller's commit. A failed commit rolls back its own row while retaining
+// changes made by other registry writers during the commit.
 func (r Writer) RegisterForTransaction(platformRoot, gatewayURL string, commit func() error) error {
 	if err := r.authorize(); err != nil {
 		return err
@@ -393,60 +416,62 @@ func (r Writer) RegisterForTransaction(platformRoot, gatewayURL string, commit f
 	if commit == nil {
 		return fmt.Errorf("Gateway registration transaction requires a commit operation")
 	}
-	resolved, err := r.Registry.resolved()
+	r.OperationRoot = platformRoot
+	registration, err := newRegistration(platformRoot, gatewayURL)
 	if err != nil {
 		return err
 	}
-	r.Registry = resolved
-	previous, err := os.ReadFile(r.Path)
-	previousExists := err == nil
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return r.unavailable(err)
-	}
-	if err := r.Register(platformRoot, gatewayURL); err != nil {
-		return err
-	}
-	if err := commit(); err != nil {
-		if restoreErr := r.restoreBytes(previous, previousExists); restoreErr != nil {
-			return errors.Join(err, fmt.Errorf("restore Gateway registry after failed update commit: %w", restoreErr))
-		}
-		return err
-	}
-	return nil
-}
-
-func (r Registry) restoreBytes(data []byte, existed bool) error {
-	if !existed {
-		if err := os.Remove(r.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	var previous registryState
+	var previousRow Root
+	var published []byte
+	err = r.withWriteLock(func(registry Registry) error {
+		var err error
+		previous, err = registry.readState()
+		if err != nil {
 			return err
 		}
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(r.Path), 0o700); err != nil {
-		return err
-	}
-	temporary, err := os.CreateTemp(filepath.Dir(r.Path), ".gateway-roots-restore-*.tmp")
+		if index := registrationIndex(previous.roots, registration.InstallationID); index >= 0 {
+			previousRow = previous.roots[index]
+		}
+		published, err = encodeRoots(upsertRegistration(previous.roots, registration))
+		if err != nil {
+			return err
+		}
+		return registry.writeBytes(published)
+	})
 	if err != nil {
 		return err
 	}
-	name := temporary.Name()
-	defer os.Remove(name)
-	if err := temporary.Chmod(0o600); err != nil {
-		_ = temporary.Close()
-		return err
+	commitErr := commit()
+	if commitErr == nil {
+		return nil
 	}
-	if _, err := temporary.Write(data); err != nil {
-		_ = temporary.Close()
-		return err
+	restoreErr := r.withWriteLock(func(registry Registry) error {
+		current, err := registry.readState()
+		if err != nil {
+			return err
+		}
+		index := registrationIndex(current.roots, registration.InstallationID)
+		if index < 0 || current.roots[index] != registration {
+			return nil
+		}
+		if bytes.Equal(current.data, published) {
+			if previous.data == nil {
+				return os.Remove(registry.Path)
+			}
+			return registry.writeBytes(previous.data)
+		}
+		if previousRow.InstallationID != "" {
+			current.roots[index] = previousRow
+		} else {
+			current.roots = slices.Delete(current.roots, index, index+1)
+		}
+		return registry.write(current.roots)
+	})
+	if restoreErr != nil {
+		return errors.Join(commitErr, fmt.Errorf("restore Gateway registration after failed commit: %w", restoreErr))
 	}
-	if err := temporary.Sync(); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, r.Path)
+	return commitErr
 }
 
 func (r Writer) Remove(platformRoot string) error {
@@ -470,17 +495,16 @@ func (r Writer) RemoveInstallation(installationID string) error {
 	if !validInstallationID(installationID) {
 		return fmt.Errorf("installation identity is invalid")
 	}
-	roots, err := r.Read()
-	if err != nil {
-		return err
-	}
-	filtered := roots[:0]
-	for _, entry := range roots {
-		if entry.InstallationID != installationID {
-			filtered = append(filtered, entry)
+	return r.withWriteLock(func(registry Registry) error {
+		roots, err := registry.readFile()
+		if err != nil {
+			return err
 		}
-	}
-	return r.write(filtered)
+		if index := registrationIndex(roots, installationID); index >= 0 {
+			roots = slices.Delete(roots, index, index+1)
+		}
+		return registry.write(roots)
+	})
 }
 
 // SameInstallation reports whether two validated platform paths belong to the
@@ -540,24 +564,55 @@ func validInstallationID(value string) bool {
 	return err == nil
 }
 
-func (r Registry) write(roots []Root) error {
-	var err error
-	r, err = r.resolved()
+// withWriteLock serializes a read-modify-write across launcher processes.
+// The separate lock inode remains stable while the registry is atomically replaced.
+func (r Writer) withWriteLock(update func(Registry) error) error {
+	registry, err := r.Registry.resolved()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(r.Path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(registry.Path), 0o700); err != nil {
 		return fmt.Errorf("create installed Gateway root index directory: %w", err)
 	}
+	lock, err := os.OpenFile(registry.Path+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return fmt.Errorf("open Gateway root index lock: %w", err)
+	}
+	defer lock.Close()
+	for {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("lock Gateway root index: %w", err)
+		}
+		break
+	}
+	return update(registry)
+}
+
+func encodeRoots(roots []Root) ([]byte, error) {
 	sort.Slice(roots, func(i, j int) bool { return roots[i].PlatformRoot < roots[j].PlatformRoot })
 	if roots == nil {
 		roots = []Root{}
 	}
 	data, err := json.MarshalIndent(file{Schema: registrySchema, Roots: roots}, "", "  ")
 	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
+func (r Registry) write(roots []Root) error {
+	data, err := encodeRoots(roots)
+	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
+	return r.writeBytes(data)
+}
+
+func (r Registry) writeBytes(data []byte) error {
 	temp, err := os.CreateTemp(filepath.Dir(r.Path), ".gateway-roots-*.tmp")
 	if err != nil {
 		return fmt.Errorf("stage installed Gateway root index: %w", err)

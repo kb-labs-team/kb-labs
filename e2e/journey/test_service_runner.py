@@ -53,6 +53,44 @@ class SecuredCliLoginTests(unittest.TestCase):
             )
 
 
+class ProjectRegistryEnvironmentTests(unittest.TestCase):
+    def test_bridges_journey_platform_and_home_without_mutating_source(self):
+        source = {"HOME": "/isolated-home", "KB_JOURNEY_PLATFORM_ROOT": "/platform"}
+
+        actual = service_runner._project_registry_environment(source)
+
+        self.assertEqual(actual["KB_PLATFORM_ROOT"], "/platform")
+        self.assertEqual(actual["KB_HOME"], "/isolated-home/.kb")
+        self.assertEqual(source, {"HOME": "/isolated-home", "KB_JOURNEY_PLATFORM_ROOT": "/platform"})
+
+    def test_preserves_explicit_runtime_roots(self):
+        source = {"HOME": "/isolated-home", "KB_JOURNEY_PLATFORM_ROOT": "/journey-platform",
+                  "KB_PLATFORM_ROOT": "/explicit-platform", "KB_HOME": "/explicit-home"}
+
+        actual = service_runner._project_registry_environment(source)
+
+        self.assertEqual(actual["KB_PLATFORM_ROOT"], "/explicit-platform")
+        self.assertEqual(actual["KB_HOME"], "/explicit-home")
+
+
+class WorkflowActiveWorkTests(unittest.TestCase):
+    def test_lists_only_running_workflow_jobs_as_active(self):
+        run = {"jobs": [
+            {"id": "job-running", "status": "running"},
+            {"id": "job-finished", "status": "success"},
+        ]}
+
+        self.assertEqual(service_runner._workflow_active_job_ids(run), {"job-running"})
+
+    def test_workflow_cleanup_waits_until_run_and_jobs_are_terminal(self):
+        self.assertFalse(service_runner._workflow_and_jobs_terminal({
+            "status": "cancelled", "jobs": [{"id": "job-active", "status": "running"}],
+        }))
+        self.assertTrue(service_runner._workflow_and_jobs_terminal({
+            "status": "cancelled", "jobs": [{"id": "job-cancelled", "status": "interrupted"}],
+        }))
+
+
 class ProjectPluginSettingsFixtureTests(unittest.TestCase):
     def test_installs_commit_into_project_before_reading_manifest_defaults(self):
         calls = []

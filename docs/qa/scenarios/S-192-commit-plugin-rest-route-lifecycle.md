@@ -5,7 +5,7 @@ persona: platform-developer
 area: marketplace
 priority: P0
 status: planned
-release: true
+release: false
 modes: [local, secured]
 surfaces: [cli, api]
 ---

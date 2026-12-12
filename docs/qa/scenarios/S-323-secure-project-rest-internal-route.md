@@ -5,7 +5,7 @@ persona: team-member
 area: gateway
 priority: P0
 status: planned
-release: true
+release: false
 modes: [secured]
 surfaces: [api]
 ---
@@ -25,6 +25,7 @@ credential to satisfy the REST service's separate internal adapter-call check.
 | # | Action | Expected |
 |---|---|---|
 | S-323.1 | Send `POST /api/v1/projects/<project-id>/rest/internal/adapter-call` with a valid Gateway bearer token and adapter-call body, first without `x-internal-secret`, then with an invalid `x-internal-secret` | Both requests return HTTP 403 with `KB_AUTH_FORBIDDEN`; Gateway does not let its trusted identity header satisfy this endpoint's separate internal-secret check, and the adapter call is not executed. |
+| S-323.2 | Send `POST /api/v1/projects//rest/internal/adapter-call` without a project ID | HTTP 400 returns `KB_RUNTIME_INPUT_INVALID`, a hint that names the missing project ID, and a correlation ID. The Gateway does not resolve a project service or pass an empty identifier into project lookup. |
 
 ## Pass criteria
 

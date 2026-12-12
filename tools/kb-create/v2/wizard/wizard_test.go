@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -27,7 +28,7 @@ func TestChoiceAtEOFUsesDeclaredDefault(t *testing.T) {
 func TestNonTerminalSuppliedAnswersNameMissingRequiredField(t *testing.T) {
 	source, err := catalog.Seal(catalog.Catalog{
 		Channels:  map[contracts.Channel]string{contracts.ChannelCanary: "2.0.0"},
-		Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://example.test/platform.tgz", SHA256: "platform", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: map[string]contracts.ServiceGraph{"default": {}}}},
+		Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://example.test/platform.tgz", SHA256: "platform", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: selectionProfiles(), ServiceSelection: selectionMetadata()}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +81,7 @@ func TestRequestScenarioUsesSharedProjectSelectionValidation(t *testing.T) {
 	base := t.TempDir()
 	platformRoot := filepath.Join(base, "platform")
 	_, err = RequestScenario(source, platformRoot, "explore", filepath.Join(base, "missing-project"), IO{
-		In: bytes.NewBufferString("\n\n"), Out: &bytes.Buffer{},
+		In: bytes.NewBufferString("\n\n\n"), Out: &bytes.Buffer{},
 	})
 	var validation *contracts.RequestValidationError
 	if !errors.As(err, &validation) || validation.Field != "projectRoot" || validation.Diagnostic().Code != contracts.CodeInputRequired {
@@ -92,7 +93,7 @@ func TestRequestScenarioUsesSharedProjectSelectionValidation(t *testing.T) {
 }
 
 func TestRequestBuildsSharedCompatibleRequest(t *testing.T) {
-	source, err := catalog.Seal(catalog.Catalog{Channels: map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"}, Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://example.test/platform.tgz", SHA256: "platform", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: map[string]contracts.ServiceGraph{"default": {}}}}, Plugins: []catalog.Component{{ID: "review", Version: "1", Package: "@kb/review", Tarball: "https://example.test/review.tgz", SHA256: "review"}}, Adapters: []catalog.Adapter{{Component: catalog.Component{ID: "pino", Version: "1", Package: "@kb/pino", Tarball: "https://example.test/pino.tgz", SHA256: "pino"}}}})
+	source, err := catalog.Seal(catalog.Catalog{Channels: map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"}, Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://example.test/platform.tgz", SHA256: "platform", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: selectionProfiles(), ServiceSelection: selectionMetadata()}}, Plugins: []catalog.Component{{ID: "review", Version: "1", Package: "@kb/review", Tarball: "https://example.test/review.tgz", SHA256: "review"}}, Adapters: []catalog.Adapter{{Component: catalog.Component{ID: "pino", Version: "1", Package: "@kb/pino", Tarball: "https://example.test/pino.tgz", SHA256: "pino"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +102,7 @@ func TestRequestBuildsSharedCompatibleRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if request.Policy != contracts.PolicyCompatible || request.Platform.Channel != contracts.ChannelStable || len(request.Plugins) != 1 || request.Plugins[0].ID != "review" || len(request.Adapters) != 1 {
+	if request.Policy != contracts.PolicyCompatible || request.Platform.Channel != contracts.ChannelStable || request.Components == nil || len(*request.Components) != 0 || len(request.Plugins) != 1 || request.Plugins[0].ID != "review" || len(request.Adapters) != 1 {
 		t.Fatalf("request = %#v", request)
 	}
 }
@@ -116,14 +117,14 @@ func TestRequestRejectsUnknownInteractiveChoice(t *testing.T) {
 func TestRequestScenarioCompilesSameDeclarativeAnswersAsMachineRequest(t *testing.T) {
 	source, err := catalog.Seal(catalog.Catalog{
 		Channels:  map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"},
-		Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://example.test/platform.tgz", SHA256: "platform", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: map[string]contracts.ServiceGraph{"default": {}}}},
+		Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://example.test/platform.tgz", SHA256: "platform", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: selectionProfiles(), ServiceSelection: selectionMetadata()}},
 		Plugins:   []catalog.Component{{ID: "@kb-labs/commit", Version: "1", Package: "@kb-labs/commit", Tarball: "https://example.test/commit.tgz", SHA256: "commit"}},
 		Adapters:  []catalog.Adapter{{Component: catalog.Component{ID: "state-broker", Version: "1", Package: "@kb/state", Tarball: "https://example.test/state.tgz", SHA256: "state"}, Provides: []string{"cache"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Provider metadata supplies the scenario default, so only channel/profile
+	// Provider metadata supplies the scenario default, so only channel/component
 	// are prompted and this journey works with a finite non-terminal reader.
 	var output bytes.Buffer
 	projectRoot := t.TempDir()
@@ -137,6 +138,9 @@ func TestRequestScenarioCompilesSameDeclarativeAnswersAsMachineRequest(t *testin
 	}
 	if request.ScenarioID != "commit" || request.Platform.Channel != contracts.ChannelStable || request.ProviderPreferences["cache"] != "state-broker" || request.ProjectRoot != projectRoot {
 		t.Fatalf("request = %#v", request)
+	}
+	if request.Components == nil || len(*request.Components) != 0 || !bytes.Contains(output.Bytes(), []byte("Optional components")) || bytes.Contains(output.Bytes(), []byte("Service profile")) {
+		t.Fatalf("wizard should compile the empty component selection without a service profile: request=%#v output=%s", request.Components, output.String())
 	}
 	if bytes.Contains(output.Bytes(), []byte("Cache provider")) {
 		t.Fatalf("infrastructure provider should use its declared default: %s", output.String())
@@ -164,10 +168,86 @@ func TestRequestScenarioCompilesSameDeclarativeAnswersAsMachineRequest(t *testin
 	}
 }
 
+// case: S-348.6
+func TestRequestScenarioOffersOptionalComponentsAndAcceptsEmptySelection(t *testing.T) {
+	source, err := catalog.Seal(catalog.Catalog{
+		Channels:  map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"},
+		Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://example.test/platform.tgz", SHA256: "platform", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: selectionProfiles(), ServiceSelection: selectionMetadata()}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	request, err := RequestScenario(source, "/platform", "explore", t.TempDir(), IO{
+		In: bytes.NewBufferString("\n"), Out: &output, PlatformChannel: "stable",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request.Components == nil || len(*request.Components) != 0 {
+		t.Fatalf("empty interactive selection must be explicit in request: %#v", request.Components)
+	}
+	for _, want := range []string{"Workflow", "project MCP", "Studio", "blank for none", "workflow, mcp, studio"} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("chooser prompt missing %q: %s", want, output.String())
+		}
+	}
+}
+
+// case: S-348.6
+func TestInteractiveAndMachineComponentSelectionCompileToSameRequest(t *testing.T) {
+	source, err := catalog.Seal(catalog.Catalog{
+		Channels:  map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"},
+		Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://example.test/platform.tgz", SHA256: "platform", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: selectionProfiles(), ServiceSelection: selectionMetadata()}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := t.TempDir()
+	project, err = filepath.EvalSymlinks(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := []string{"workflow", "mcp"}
+	var output bytes.Buffer
+	interactive, err := RequestScenario(source, "/platform", "explore", project, IO{
+		In: bytes.NewBufferString("workflow,mcp\n"), Out: &output, PlatformChannel: "stable",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine, err := RequestScenario(source, "/platform", "explore", project, IO{
+		In: strings.NewReader(""), Out: &bytes.Buffer{}, PlatformChannel: "stable", Components: &selected,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(interactive, machine) {
+		t.Fatalf("interactive and machine requests differ:\ninteractive=%#v\nmachine=%#v", interactive, machine)
+	}
+}
+
 // case: S-284.19
 func TestMultiChoiceAtEOFDoesNotAcceptPartialInput(t *testing.T) {
 	got, err := chooseMany(bufio.NewReader(strings.NewReader("review")), &bytes.Buffer{}, "plugins", []string{"review"})
 	if err != nil || len(got) != 0 {
 		t.Fatalf("EOF must not supply an answer: got %v, error %v", got, err)
+	}
+}
+
+func selectionProfiles() map[string]contracts.ServiceGraph {
+	return map[string]contracts.ServiceGraph{"default": {Services: []contracts.Service{
+		{ID: "baseline"}, {ID: "workflow"}, {ID: "mcp-daemon"}, {ID: "studio"},
+	}}}
+}
+
+func selectionMetadata() *catalog.ServiceSelectionMetadata {
+	return &catalog.ServiceSelectionMetadata{
+		BaselineServices: []string{"baseline"},
+		OptionalComponents: map[string][]string{
+			"workflow": {"workflow"},
+			"mcp":      {"mcp-daemon"},
+			"studio":   {"studio"},
+		},
 	}
 }
