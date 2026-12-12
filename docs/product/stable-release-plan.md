@@ -16,18 +16,21 @@ remaining work and does not replace the cases or their run evidence.
 - The current coverage command does not gate planned cases or model selected
   components. Until it does, review planned release cases and profile evidence
   explicitly; a green active-case report alone is not release readiness.
-- The preliminary first-candidate package scope is the standalone Marketplace
-  plugin `@kb-labs/commit` and the adapter package closure declared by
-  `tools/kb-create/config/platform-release.jsonc` and adapter manifests:
-  `@kb-labs/adapters-fs`, `@kb-labs/adapters-sqlite` (including `kv` and
-  `vector-store`), `@kb-labs/adapters-analytics-sqlite`,
-  `@kb-labs/adapters-state-broker`, `@kb-labs/adapters-eventbus-cache`,
-  `@kb-labs/adapters-pino`, `@kb-labs/adapters-log-ringbuffer`,
-  `@kb-labs/adapters-log-document`,
-  `@kb-labs/adapters-service-transport-http`, and
-  `@kb-labs/adapters-openai` (including embeddings). This is a scope baseline,
-  not a published or verified package set; exact versions and the sealed index
-  identity must come from the same candidate used for the installed journeys.
+- The platform candidate contains platform core, services, release binaries,
+  and shared runtime packages required by those platform packages. Marketplace
+  adapter and plugin package roots, including `@kb-labs/commit`, and packages
+  used only by those extension artifacts are separate Marketplace release
+  artifacts and stay outside the platform candidate and sealed platform
+  package graph. Shared packages required by the platform remain in its
+  candidate even when extensions also use them. Clean installs automatically
+  provision declared default adapters from Marketplace without user bindings
+  or adapter options; Marketplace installation evidence records source,
+  resolved version, and integrity. The preliminary adapter package list from
+  the earlier plan is not a verified or published package set and must not be
+  treated as part of the platform candidate. The exact Marketplace package
+  inventory and versions, and the physical installation location for those
+  artifacts, remain to be established by the corresponding cases and release
+  workflow evidence.
 - The clean CLI-only profile must install and start without adapter bindings,
   adapter options, or `OPENAI_API_KEY`. Doctor reports missing OpenAI
   credentials as warnings; first-use credentials for an external OpenAI

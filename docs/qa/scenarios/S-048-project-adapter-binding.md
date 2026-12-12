@@ -19,7 +19,7 @@ independently without changing adapter behavior.
 ## Prerequisites
 
 - [ ] Platform installed with the built-in filesystem storage adapter and two registered projects.
-- [ ] An adapter package is installed in the platform package graph.
+- [ ] An adapter package is available through Marketplace at platform scope.
 - [ ] A plugin is available to attach to a project.
 
 ## Steps

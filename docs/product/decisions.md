@@ -1,5 +1,40 @@
 # Product decisions log
 
+## 2026-12-13
+
+### Marketplace defaults are separate release artifacts
+
+A clean local Release 1 install still resolves its standard adapter defaults
+without user bindings or adapter options. The platform candidate contains the
+platform core, services, binaries, and the shared runtime packages required by
+those platform packages. It does not contain Marketplace adapter or plugin
+package roots, or packages used only by those extension artifacts. Shared
+packages required by the platform remain in its candidate even when
+Marketplace extensions also depend on them. Candidate verification rejects
+adapter/plugin roots and extension-only artifacts in the platform artifact
+set; it does not reject shared platform dependencies.
+
+The platform declares the default provider identities, and installation
+obtains their package artifacts from Marketplace automatically. The
+Marketplace installation record must retain source, resolved version, and
+integrity provenance. OpenAI remains the default LLM and embeddings provider;
+its missing external credential is a warning during install/startup, and a
+request that needs it returns the typed missing-credentials error without
+sending a request. Default local providers require no external credentials.
+
+Marketplace plugins and adapters, including `@kb-labs/commit`, are separate
+release artifacts and are not platform package members. This is a logical and
+artifact boundary; it does not decide their physical installation location or
+the format used to represent provider declarations. Marketplace package
+versioning is also outside this decision. Journey fixtures remain test-only and
+are not production package roots.
+
+This decision supersedes the 2026-12-12 preliminary combined package scope and
+"bundled adapter defaults" wording, the historical built-in-adapter packaging
+statement, and the earlier statement that platform adapters remain in the
+sealed platform package graph. Those earlier entries remain as decision
+history. Cases: S-054.1, S-348.5, S-353, S-350.1, PC-001.4.
+
 ## 2026-12-12
 
 ### Release 1 requires a no-configuration local install and bundled adapter defaults
