@@ -805,9 +805,14 @@ class CaseJourneySelectionTests(unittest.TestCase):
             selectors_from_coverage([coverage("nightly", source="e2e/journey/service_runner.py")])
 
     def test_resolves_cases_and_steps_from_the_qa_claim_registry(self):
+        source = "e2e/journey/service_runner.py"
+        root = Path(__file__).resolve().parents[2]
+        owner_name = "platform readiness (gateway + baseline project and selected services)"
+        owner_line = next(declaration["line"] for declaration in _case_declarations(source, root).values()
+                          if declaration.get("name") == owner_name)
         result = selection_from_coverage([
-            coverage("local", source="e2e/journey/service_runner.py"),
-            coverage("secured", source="e2e/journey/service_runner.py"),
+            coverage("local", source=source),
+            coverage("secured", source=source),
         ], "S-042,S-042.1")
         self.assertEqual(result, {
             "selection": ["S-042", "S-042.1"], "steps": ["S-042.1"],
@@ -825,10 +830,10 @@ class CaseJourneySelectionTests(unittest.TestCase):
             "selectedOwningSourcesByRunner": {
                 "service-local:explore": {
                     "platform readiness (gateway + baseline project and selected services)": {
-                        "S-042.1": ["e2e/journey/service_runner.py:805"]}},
+                        "S-042.1": [f"{source}:{owner_line}"]}},
                 "service-secured:explore": {
                     "platform readiness (gateway + baseline project and selected services)": {
-                        "S-042.1": ["e2e/journey/service_runner.py:805"]}},
+                        "S-042.1": [f"{source}:{owner_line}"]}},
             },
             "selectedClaimOwners": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
         })
