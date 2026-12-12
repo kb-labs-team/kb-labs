@@ -2294,18 +2294,28 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             home = root / "home"
             platform = root / "platform"
             current = platform / "current"
+            active = platform / "versions" / "2.120.1"
+            active.mkdir(parents=True)
+            current.symlink_to(Path("versions") / active.name)
             receipt = current / ".kb/v2/receipt.json"
-            secret_state = platform / runner.layout_value(
+            secret_state = active / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+            decoy_secret_state = platform / runner.layout_value(
                 "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
             home.mkdir()
             receipt.parent.mkdir(parents=True)
-            secret_state.parent.mkdir(parents=True)
+            secret_state.parent.mkdir(parents=True, exist_ok=True)
+            decoy_secret_state.parent.mkdir(parents=True, exist_ok=True)
             receipt.write_text(json.dumps({"plan": {"request": {
                 "platformRoot": str(platform), "serviceProfile": "default",
             }}}), encoding="utf-8")
             secret_state.write_text(json.dumps({
                 "schema": 2, "generation": 1,
                 "requirements": {"gateway.internalSecret": "previous-configured-value"},
+            }), encoding="utf-8")
+            decoy_secret_state.write_text(json.dumps({
+                "schema": 2, "generation": 1,
+                "requirements": {"gateway.internalSecret": "unrelated-decoy-value"},
             }), encoding="utf-8")
             secret = "doctor-test-secret-sentinel"
             seen = []
@@ -2329,6 +2339,8 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                     diagnostics=diagnostics))
 
             self.assertEqual(len(seen), 1)
+            self.assertEqual(json.loads(secret_state.read_text(encoding="utf-8"))["generation"], 2)
+            self.assertEqual(json.loads(decoy_secret_state.read_text(encoding="utf-8"))["generation"], 1)
             args = seen[0]
             self.assertIn("--input", args)
             self.assertIn(str(platform), args)
