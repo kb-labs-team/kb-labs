@@ -48,7 +48,9 @@ class PlatformUpdateStepsTest(unittest.TestCase):
         self.root = Path(self.temp.name) / "install"
         self.version_root = self.root / "versions" / "3.0.0"
         (self.version_root / ".kb/v2").mkdir(parents=True)
-        (self.version_root / ".kb/kb.config.jsonc").write_text('{"stable":true}\n')
+        generated = self.version_root / _platform_layout()["generatedRuntimeConfig"]
+        generated.parent.mkdir(parents=True)
+        generated.write_text('{"stable":true}\n')
         (self.root / "versions").mkdir(parents=True, exist_ok=True)
         (self.root / "state").mkdir(parents=True, exist_ok=True)
         self.state_file = self.root / "state" / "opaque-runtime-state.bin"
@@ -64,7 +66,9 @@ class PlatformUpdateStepsTest(unittest.TestCase):
         self.secret_values = {"gateway.jwtSecret": "install-secret"}
         (self.version_root / ".kb/marketplace.lock").write_text('{"plugins":[]}\n')
         self.root.joinpath("current").symlink_to(Path("versions") / "3.0.0")
-        self.config = self.root / "current/.kb/kb.config.jsonc"
+        self.config = self.root / "current" / _platform_layout()["generatedRuntimeConfig"]
+        self.user_config = self.root / "state/kb.config.jsonc"
+        self.user_config.write_text("{}\n")
         self.receipt = self.root / "current/.kb/v2/receipt.json"
         self.update_index = self.root / "update-index.json"
         self.update_index.write_text(json.dumps({"platforms": [{"version": "3.0.1", "releaseNotes": "Patch notes."}]}))
@@ -156,18 +160,18 @@ class PlatformUpdateStepsTest(unittest.TestCase):
         stdout = ""
         code = 0
         if args[1] == "config":
-            value = json.loads(self.config.read_text())
+            value = json.loads(self.user_config.read_text())
             if args[2] == "set":
                 value.setdefault("platform", {}).setdefault("adapterOptions", {})["storage"] = {
                     "baseDir": "case-storage",
                 }
-                self.config.write_text(json.dumps(value) + "\n")
-                stdout = json.dumps({"ok": True, "file": str(self.config), "value": value})
+                self.user_config.write_text(json.dumps(value) + "\n")
+                stdout = json.dumps({"ok": True, "file": str(self.user_config), "value": value})
             else:
                 storage = value.get("platform", {}).get("adapterOptions", {}).get("storage")
                 stdout = json.dumps({"ok": True, "key": "platform.adapterOptions.storage",
                                      "scope": "platform", "found": storage is not None,
-                                     "value": storage, "layer": "platform", "source": str(self.config)})
+                                     "value": storage, "layer": "platform", "source": str(self.user_config)})
         elif args[1] == "plan":
             stdout = json.dumps({"ok": True, "plan": self._plan("3.0.1"), "updateSummary": {
                 "components": [{"id": "platform", "package": "@kb/platform", "fromVersion": "3.0.0", "toVersion": "3.0.1"}],
@@ -364,7 +368,7 @@ class PlatformUpdateStepsTest(unittest.TestCase):
         self.assertEqual(steps["existing admin can log in after update"]["status"], "PASS")
         self.assertEqual(steps["existing admin can log in after rollback"]["status"], "PASS")
         self.assertEqual(steps["save installed receipt, config, and host status"]["status"], "PASS")
-        self.assertEqual(json.loads(self.config.read_text())["platform"]["adapterOptions"]["storage"],
+        self.assertEqual(json.loads(self.user_config.read_text())["platform"]["adapterOptions"]["storage"],
                          {"baseDir": "case-storage"})
         self.assertEqual(self.commands[0][1:5], ["config", "set", "--scope", "platform"])
         self.assertEqual(self.state_file.read_bytes(), original_state)
@@ -469,7 +473,7 @@ class PlatformUpdateStepsTest(unittest.TestCase):
         def mutate_during_recovery(args: list[str]) -> subprocess.CompletedProcess:
             result = self.fake_kb(args)
             if args[1] == "rollback" and "missing-journey-snapshot" in args:
-                self.config.write_text('{"stable":true,"recoveryRewrite":true}\n')
+                self.user_config.write_text('{"stable":true,"recoveryRewrite":true}\n')
             return result
 
         result = run_platform_update_steps(

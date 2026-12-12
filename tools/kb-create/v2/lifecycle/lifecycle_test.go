@@ -19,7 +19,10 @@ func TestMutateRestoresReceiptAndConfigWhenVerificationFails(t *testing.T) {
 	if err := receipt.Write(root, contracts.InstallReceipt{Schema: contracts.ReceiptSchema, ID: "before"}); err != nil {
 		t.Fatal(err)
 	}
-	config := filepath.Join(root, ".kb", "kb.config.jsonc")
+	config := filepath.Join(root, contracts.GeneratedRuntimeConfigPath())
+	if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(config, []byte("before"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +52,10 @@ func TestRollbackRestoresNamedSnapshot(t *testing.T) {
 	if err := receipt.Write(root, contracts.InstallReceipt{Schema: contracts.ReceiptSchema, ID: "before"}); err != nil {
 		t.Fatal(err)
 	}
-	config := filepath.Join(root, ".kb", "kb.config.jsonc")
+	config := filepath.Join(root, contracts.GeneratedRuntimeConfigPath())
+	if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(config, []byte("before"), 0o600); err != nil {
 		t.Fatal(err)
 	}

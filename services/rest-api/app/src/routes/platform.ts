@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import type { RestApiConfig } from '@kb-labs/rest-api-core';
 import type { PlatformConfigResponse, PlatformConfigPayload } from '@kb-labs/rest-api-contracts';
 import { normalizeBasePath, resolvePaths } from './path-helpers';
-import { readRawKbConfig } from '@kb-labs/core-config';
+import { loadEffectiveConfig } from '@kb-labs/core-config';
 import { platform } from '@kb-labs/core-runtime';
 import { restDomainOperationMetrics } from '../middleware/metrics.js';
 
@@ -56,7 +56,7 @@ function redactSensitiveData(
 }
 
 /**
- * Load platform configuration from kb.config.json using core-config utilities
+ * Load the installed platform configuration layers.
  */
 async function loadPlatformConfig(repoRoot: string): Promise<{
   adapters: Record<string, string | null>;
@@ -64,7 +64,7 @@ async function loadPlatformConfig(repoRoot: string): Promise<{
   execution: { mode: string };
 }> {
   try {
-    const configResult = await readRawKbConfig(repoRoot);
+    const configResult = await loadEffectiveConfig({ platformRoot: repoRoot });
 
     if (!configResult || !configResult.data) {
       // Return empty/default values if config not found

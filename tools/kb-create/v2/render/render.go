@@ -13,8 +13,6 @@ import (
 	"github.com/kb-labs/create/v2/versionroot"
 )
 
-const ConfigFilename = "kb.config.jsonc"
-
 // Output is the platform's generated runtime configuration. There is no
 // service-manager projection: the host process is the one runtime, and it is
 // described by the plan's HostSpec, not by a rendered file.
@@ -68,39 +66,8 @@ func Build(plan contracts.ResolvedInstallPlan) (Output, error) {
 	// was dropped whenever a manifest declared a /platform/adapters default.
 	config := map[string]any{"platform": map[string]any{"version": plan.ServiceGraph.PlatformVersion, "adapters": stringMapAsAny(adapters)}, "plugins": stringMapAsAny(plugins)}
 	merge(config, extra)
-	if plan.Registry != "" && (plan.Request.MarketplaceSources == nil || plan.Request.MarketplaceSources.NpmURL == "") {
-		if marketplace, ok := config["marketplace"].(map[string]any); ok {
-			if sources, ok := marketplace["sources"].([]any); ok {
-				for _, entry := range sources {
-					if source, ok := entry.(map[string]any); ok && source["kind"] == "npm" {
-						source["url"] = plan.Registry
-					}
-				}
-			}
-		}
-	}
-	if plan.Request.MarketplaceSources != nil {
-		source := plan.Request.MarketplaceSources
-		var sources []any
-		if source.RegistryURL != "" {
-			registry := map[string]any{"kind": "registry", "url": source.RegistryURL, "signingPublicKey": "${" + source.SigningPublicKeyEnv + "}"}
-			if source.RegistryTokenEnv != "" {
-				registry["authToken"] = "${" + source.RegistryTokenEnv + "}"
-			}
-			sources = append(sources, registry)
-		}
-		if source.NpmURL != "" {
-			sources = append(sources, map[string]any{"kind": "npm", "url": source.NpmURL})
-		}
-		if len(sources) == 0 {
-			return Output{}, fmt.Errorf("Marketplace source configuration must include a Registry or npm URL")
-		}
-		marketplace, _ := config["marketplace"].(map[string]any)
-		if marketplace == nil {
-			marketplace = map[string]any{}
-			config["marketplace"] = marketplace
-		}
-		marketplace["sources"] = sources
+	if err := configureMarketplaceSources(config, plan.Request.MarketplaceSources, plan.MarketplaceNpmURL); err != nil {
+		return Output{}, err
 	}
 	// Development workspace resolution is enabled only by the checkout's
 	// explicit marker. The installer must never activate that source.
@@ -129,6 +96,48 @@ func Build(plan contracts.ResolvedInstallPlan) (Output, error) {
 // settings.ts): the installer derives auth from the selected gateway access
 // mode. host.auth is a host-facing projection of that one decision, so a
 // manifest default cannot override it.
+func configureMarketplaceSources(config map[string]any, explicit *contracts.MarketplaceSources, npmURL string) error {
+	marketplace, _ := config["marketplace"].(map[string]any)
+	sources, hasSources := marketplace["sources"].([]any)
+	if explicit != nil {
+		if explicit.NpmURL != "" {
+			npmURL = explicit.NpmURL
+		}
+		if explicit.RegistryURL != "" {
+			registry := map[string]any{
+				"kind": "registry", "url": explicit.RegistryURL,
+				"signingPublicKey": "${" + explicit.SigningPublicKeyEnv + "}",
+			}
+			if explicit.RegistryTokenEnv != "" {
+				registry["authToken"] = "${" + explicit.RegistryTokenEnv + "}"
+			}
+			sources = []any{registry}
+		} else if npmURL == "" {
+			return fmt.Errorf("Marketplace source configuration must include a Registry or npm URL")
+		}
+	} else if !hasSources || npmURL == "" {
+		return nil
+	}
+	if npmURL != "" {
+		found := false
+		for _, entry := range sources {
+			if source, ok := entry.(map[string]any); ok && source["kind"] == "npm" {
+				source["url"] = npmURL
+				found = true
+			}
+		}
+		if !found {
+			sources = append(sources, map[string]any{"kind": "npm", "url": npmURL})
+		}
+	}
+	if marketplace == nil {
+		marketplace = map[string]any{}
+		config["marketplace"] = marketplace
+	}
+	marketplace["sources"] = sources
+	return nil
+}
+
 func applyHostSection(config map[string]any) {
 	section, _ := config["host"].(map[string]any)
 	if section == nil {
@@ -242,15 +251,12 @@ func Write(plan contracts.ResolvedInstallPlan) (Output, error) {
 	if err != nil {
 		return Output{}, err
 	}
-	root := plan.Request.PlatformRoot
-	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0o750); err != nil {
-		return Output{}, fmt.Errorf("create config root: %w", err)
+	path := filepath.Join(plan.Request.PlatformRoot, contracts.GeneratedRuntimeConfigPath())
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return Output{}, fmt.Errorf("create generated config directory: %w", err)
 	}
-	// The platform owns generated configuration. Selecting a project is only a
-	// registry operation; the installer never writes into the repository.
-	path := filepath.Join(root, ".kb", ConfigFilename)
 	if err := writeAtomic(path, output.Config, 0o600); err != nil {
-		return Output{}, fmt.Errorf("replace runtime config: %w", err)
+		return Output{}, fmt.Errorf("replace generated runtime config: %w", err)
 	}
 	return output, nil
 }

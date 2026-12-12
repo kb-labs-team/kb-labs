@@ -56,6 +56,8 @@ var flagCatalog = map[string]flagDefinition{
 	"generate":                            {Name: "generate", Usage: "generate and print a recovery password once", Kind: boolFlag},
 	"yes":                                 {Name: "yes", Usage: "confirm recovery, uninstall, or rollback", Kind: boolFlag},
 	"platform-root":                       {Name: "platform-root", Usage: "platform root for an install request or lifecycle operation"},
+	"resume-version-root":                 {Name: "resume-version-root", Usage: "physical version root of the previously running host"},
+	"resume-receipt":                      {Name: "resume-receipt", Usage: "receipt identity of the previously running host"},
 	"snapshot":                            {Name: "snapshot", Usage: "snapshot ID for rollback"},
 	"binary-source":                       {Name: "binary-source", Usage: "base URL for checksum-verified release binary assets", URL: true},
 	"registry":                            {Name: "registry", Usage: "npm registry for exact artifact installation", URL: true},

@@ -184,9 +184,7 @@ def _adapter_defaults_probe_error(journey: Journey, snapshot: dict[str, object],
     changed_keys = _config_difference_keys(original_contents, restored_contents)
     if changed_keys:
         return "platform adapter config differs from its snapshot at keys: " + ", ".join(changed_keys)
-    config_path = active_platform_root(platform_root) / ".kb" / "kb.config.jsonc"
-    if not config_path.is_file():
-        config_path = active_platform_root(platform_root) / ".kb" / "kb.config.json"
+    config_path = active_platform_root(platform_root) / layout_value("generatedRuntimeConfig")
     try:
         value = json.loads(config_path.read_text())
     except (OSError, json.JSONDecodeError) as error:

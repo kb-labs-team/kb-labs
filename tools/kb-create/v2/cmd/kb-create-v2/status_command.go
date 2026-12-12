@@ -150,7 +150,7 @@ func executeStatus(ctx context.Context, inv statusCommandInput) (map[string]any,
 }
 
 func marketplaceSourceStatus(platformRoot string) ([]map[string]any, error) {
-	data, err := os.ReadFile(filepath.Join(platformRoot, ".kb", "kb.config.jsonc"))
+	data, err := os.ReadFile(filepath.Join(platformRoot, contracts.GeneratedRuntimeConfigPath()))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

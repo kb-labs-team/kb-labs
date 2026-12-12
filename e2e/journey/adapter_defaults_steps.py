@@ -587,7 +587,7 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
                  assert_doctor_manifest_repair_is_explicit, cases=["S-054.13", "S-025.11"])
 
     def assert_unbound_analytics_uses_manifest_default() -> None:
-        config_file = active_platform_root(platform_root) / ".kb" / "kb.config.jsonc"
+        config_file = active_platform_root(platform_root) / layout_value("generatedRuntimeConfig")
         original = config_file.read_bytes()
         analytics_db = project_state / "analytics" / "analytics.sqlite"
         analytics_db.parent.mkdir(parents=True, exist_ok=True)

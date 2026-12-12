@@ -581,6 +581,9 @@ func TestCanaryUppercaseRegistryEnvironmentDefault(t *testing.T) {
 	if payload.Data.Plan.Registry != server.URL {
 		t.Fatalf("registry=%q, want uppercase NPM_CONFIG_REGISTRY %q", payload.Data.Plan.Registry, server.URL)
 	}
+	if payload.Data.Plan.MarketplaceNpmURL == server.URL {
+		t.Fatal("ambient NPM_CONFIG_REGISTRY must not become the Marketplace npm source")
+	}
 	for _, item := range payload.Data.Plan.Artifacts {
 		if !item.IsBinary() && !strings.HasPrefix(item.ResolvedURL, server.URL+"/") {
 			t.Errorf("%s: %s", item.ID, item.ResolvedURL)
@@ -609,7 +612,13 @@ func TestCanaryRegistryDefaultsToRecordedReceipt(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
+	if payload.Data.Plan.MarketplaceNpmURL != server.URL {
+		t.Fatalf("explicit --registry Marketplace fallback = %q, want %q", payload.Data.Plan.MarketplaceNpmURL, server.URL)
+	}
 	writeVersionedReceipt(t, root, contracts.InstallReceipt{Schema: contracts.ReceiptSchema, ID: "test-receipt", Plan: payload.Data.Plan})
+	ambientRegistry := httptest.NewServer(http.NotFoundHandler())
+	defer ambientRegistry.Close()
+	t.Setenv("NPM_CONFIG_REGISTRY", ambientRegistry.URL)
 	out.Reset()
 	errout.Reset()
 	args = []string{"plan", "--platform-root", root, "--platform-version", "2.121.0-canary.cec6dacc6", "--json"}
@@ -620,8 +629,11 @@ func TestCanaryRegistryDefaultsToRecordedReceipt(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Data.Plan.Registry != server.URL {
-		t.Fatalf("recorded registry = %q", payload.Data.Plan.Registry)
+	if payload.Data.Plan.Registry != ambientRegistry.URL {
+		t.Fatalf("ambient package registry = %q, want %q", payload.Data.Plan.Registry, ambientRegistry.URL)
+	}
+	if payload.Data.Plan.MarketplaceNpmURL != server.URL {
+		t.Fatalf("recorded Marketplace npm URL = %q, want prior effective URL %q", payload.Data.Plan.MarketplaceNpmURL, server.URL)
 	}
 	requestBytes, err := json.Marshal(payload.Data.Plan.Request)
 	if err != nil {
@@ -640,7 +652,10 @@ func TestCanaryRegistryDefaultsToRecordedReceipt(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Data.Plan.Registry != server.URL {
-		t.Fatalf("request file recorded registry = %q", payload.Data.Plan.Registry)
+	if payload.Data.Plan.Registry != ambientRegistry.URL {
+		t.Fatalf("request file package registry = %q", payload.Data.Plan.Registry)
+	}
+	if payload.Data.Plan.MarketplaceNpmURL != server.URL {
+		t.Fatalf("request file Marketplace npm URL = %q, want %q", payload.Data.Plan.MarketplaceNpmURL, server.URL)
 	}
 }

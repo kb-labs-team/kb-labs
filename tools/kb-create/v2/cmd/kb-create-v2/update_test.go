@@ -892,6 +892,7 @@ func TestUpdateCommandKeepsRunningHostOnPreviousVersionAndReportsPendingRestart(
 
 // case: PC-001.7, S-023.3
 func TestFreshInstallWritesCompleteRunningIdentityBeforeFirstUpdate(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	launcher, fakehost := binaries(t)
 	home := t.TempDir()
 	kbHome := filepath.Join(home, ".kb")
@@ -971,8 +972,9 @@ func TestFreshInstallWritesCompleteRunningIdentityBeforeFirstUpdate(t *testing.T
 	}
 }
 
-// case: PC-001.17, S-023.17, S-223.4
+// case: PC-001.17, S-023.17, S-223.4, S-316.4
 func TestFreshContainerInstallUpdateUpdateRestartRollbackRepeatUpdateUninstallWritesStayInsideRoot(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	launcher, fakehost := binaries(t)
 	base := t.TempDir()
 	parent := filepath.Join(base, "parent")
@@ -1025,6 +1027,24 @@ func TestFreshContainerInstallUpdateUpdateRestartRollbackRepeatUpdateUninstallWr
 	processID = int(status["host"].(map[string]any)["pid"].(float64))
 	assertContainerParent(t, parent)
 
+	active := platformRootForTest(t, root)
+	generatedPath := filepath.Join(active, ".kb", "generated", "platform.json")
+	initialConfig, err := os.ReadFile(generatedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedConfig := filepath.Join(root, "state", "kb.config.jsonc")
+	userConfig := []byte("{\n  // shared operator setting\n  \"analytics\": {\"enabled\": false}\n}\n")
+	if err := os.WriteFile(sharedConfig, userConfig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertSharedConfig := func() {
+		t.Helper()
+		if data, err := os.ReadFile(sharedConfig); err != nil || !bytes.Equal(data, userConfig) {
+			t.Fatalf("shared config = %q, %v; want %q", data, err, userConfig)
+		}
+	}
+
 	var rollbackSnapshot string
 	for _, version := range []string{"2.0.0", "3.0.0"} {
 		target := updatePlan(t, root, port)
@@ -1040,6 +1060,17 @@ func TestFreshContainerInstallUpdateUpdateRestartRollbackRepeatUpdateUninstallWr
 				t.Fatalf("update to %s omitted its rollback snapshot: %#v", version, updated)
 			}
 		}
+		active := platformRootForTest(t, root)
+		data, err := os.ReadFile(filepath.Join(active, ".kb", "generated", "platform.json"))
+		if err != nil || !bytes.Contains(data, []byte(`"version": "`+version+`"`)) {
+			t.Fatalf("generated config for %s = %q, %v", version, data, err)
+		}
+		committed, err := receipt.Read(active)
+		digest := sha256.Sum256(data)
+		if err != nil || committed.Verification.ConfigSHA256 != hex.EncodeToString(digest[:]) {
+			t.Fatalf("receipt config digest = %s, %v; want %x", committed.Verification.ConfigSHA256, err, digest)
+		}
+		assertSharedConfig()
 		assertContainerParent(t, parent)
 	}
 	if running, _ := inst.hostState(t); running != host.StateRunning {
@@ -1052,6 +1083,10 @@ func TestFreshContainerInstallUpdateUpdateRestartRollbackRepeatUpdateUninstallWr
 	assertContainerParent(t, parent)
 	if _, code, output := inst.run("stop", "--json"); code != 0 {
 		t.Fatalf("stop before rollback: %s", output)
+	}
+	userConfig = bytes.Replace(userConfig, []byte("operator setting"), []byte("edited operator setting"), 1)
+	if err := os.WriteFile(sharedConfig, userConfig, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	rollback, rollbackCode, rollbackOutput := invoke(t, operationTestSetup{Operation: "rollback", PlatformRoot: root, Snapshot: rollbackSnapshot,
 		Yes: true, JSON: true, RuntimeDeps: &runtime.Dependencies{Artifacts: &recordingInstaller{}}})
@@ -1074,8 +1109,13 @@ func TestFreshContainerInstallUpdateUpdateRestartRollbackRepeatUpdateUninstallWr
 	if code != 0 || status["host"].(map[string]any)["state"] != host.StateStopped || status["installedVersion"] != "1.0.0" {
 		t.Fatalf("status after rollback: %d %#v %s", code, status, output)
 	}
+	data, err := os.ReadFile(generatedPath)
+	if err != nil || !bytes.Equal(data, initialConfig) {
+		t.Fatalf("generated config after rollback = %q, %v; want %q", data, err, initialConfig)
+	}
+	assertSharedConfig()
 	repeat := updatePlan(t, root, port)
-	repeat.PlanHash, repeat.ServiceGraph.PlatformVersion = "container-after-rollback", "2.0.0"
+	repeat.PlanHash, repeat.ServiceGraph.PlatformVersion = "container-3.0.0", "3.0.0"
 	if _, code, output := inst.update(t, repeat, &recordingInstaller{}); code != 0 {
 		t.Fatalf("repeat update after rollback: %d %s", code, output)
 	}
@@ -1767,6 +1807,144 @@ console.log(JSON.stringify({ id: installed.id, version: installed.version }));
 	}
 }
 
+func TestUpdateRequestDefaultsPreserveExplicitValuesAndTransportEndpoints(t *testing.T) {
+	stored := contracts.ResolvedInstallPlan{
+		MarketplaceNpmURL: "https://npm-a.example.test",
+		Request: contracts.InstallRequest{
+			Values:               map[string]string{"platform.adapterOptions": `{"preserved":true}`, "gateway.access.mode": `"local"`},
+			ServiceTransportURLs: map[string]string{"rest": "http://rest-a:4000", "workflow": "http://workflow-a:4001"},
+		},
+	}
+	request := contracts.InstallRequest{
+		Values:               map[string]string{"gateway.access.mode": `"secured"`},
+		ServiceTransportURLs: map[string]string{"rest": "http://rest-request:5000"},
+		MarketplaceSources:   &contracts.MarketplaceSources{RegistryURL: "https://new-marketplace.example.test"},
+	}
+	merged := mergeUpdateRequestDefaults(request, stored)
+	if merged.Values["gateway.access.mode"] != `"secured"` || merged.Values["platform.adapterOptions"] != `{"preserved":true}` {
+		t.Fatalf("update did not merge prior config values with explicit request precedence: %#v", merged.Values)
+	}
+	if merged.ServiceTransportURLs["rest"] != "http://rest-request:5000" || merged.ServiceTransportURLs["workflow"] != "http://workflow-a:4001" {
+		t.Fatalf("update did not merge prior transport URLs with explicit request precedence: %#v", merged.ServiceTransportURLs)
+	}
+	if merged.MarketplaceSources.RegistryURL != "https://new-marketplace.example.test" || merged.MarketplaceSources.NpmURL != "" {
+		t.Fatalf("update changed explicit Marketplace source presence: %+v", merged.MarketplaceSources)
+	}
+	merged = mergeExplicitMarketplaceSources(merged, &contracts.MarketplaceSources{NpmURL: "https://npm-flag.example.test"})
+	if merged.MarketplaceSources.NpmURL != "https://npm-flag.example.test" {
+		t.Fatalf("explicit Marketplace URL did not override receipt/request defaults: %+v", merged.MarketplaceSources)
+	}
+}
+
+func TestUpdateDefaultsScopeMarketplaceCredentialsToOrigin(t *testing.T) {
+	active := contracts.ResolvedInstallPlan{
+		MarketplaceNpmURL: "https://npm-a.example.test",
+		Request: contracts.InstallRequest{MarketplaceSources: &contracts.MarketplaceSources{
+			RegistryURL: "https://marketplace-a.example.test/api", SigningPublicKeyEnv: "MARKETPLACE_KEY_A", RegistryTokenEnv: "MARKETPLACE_TOKEN_A",
+		}},
+	}
+	plain := mergeUpdateRequestDefaults(contracts.InstallRequest{}, active)
+	if plain.MarketplaceSources == nil || plain.MarketplaceSources.NpmURL != "" {
+		t.Fatalf("plain update changed the explicitly configured sources: %+v", plain.MarketplaceSources)
+	}
+	if plain.MarketplaceSources.RegistryTokenEnv != "MARKETPLACE_TOKEN_A" || plain.MarketplaceSources.SigningPublicKeyEnv != "MARKETPLACE_KEY_A" {
+		t.Fatalf("same-origin credentials were not retained: %+v", plain.MarketplaceSources)
+	}
+
+	changedOrigin := contracts.InstallRequest{MarketplaceSources: &contracts.MarketplaceSources{RegistryURL: "https://marketplace-b.example.test/api"}}
+	merged := mergeUpdateRequestDefaults(changedOrigin, active)
+	if merged.MarketplaceSources.RegistryTokenEnv != "" || merged.MarketplaceSources.SigningPublicKeyEnv != "" {
+		t.Fatalf("credentials from Registry origin A crossed to origin B: %+v", merged.MarketplaceSources)
+	}
+
+	flagChangedOrigin := mergeExplicitMarketplaceSources(plain, &contracts.MarketplaceSources{RegistryURL: "https://marketplace-b.example.test/api"})
+	if flagChangedOrigin.MarketplaceSources.RegistryTokenEnv != "" || flagChangedOrigin.MarketplaceSources.SigningPublicKeyEnv != "" {
+		t.Fatalf("explicit Registry origin change retained old credentials: %+v", flagChangedOrigin.MarketplaceSources)
+	}
+	flagChangedOrigin = mergeExplicitMarketplaceSources(plain, &contracts.MarketplaceSources{
+		RegistryURL: "https://marketplace-b.example.test/api", RegistryTokenEnv: "MARKETPLACE_TOKEN_B",
+	})
+	if flagChangedOrigin.MarketplaceSources.RegistryTokenEnv != "MARKETPLACE_TOKEN_B" {
+		t.Fatalf("explicit new-origin credential was not retained: %+v", flagChangedOrigin.MarketplaceSources)
+	}
+}
+
+// cases: PC-001.20, S-285.14
+func TestRepeatedUpdateKeepsEffectiveRegistryFallbackBelowExplicitRegistry(t *testing.T) {
+	home := installCanaryIndex(t)
+	index := savedReleaseIndex(home)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	root := filepath.Join(home, "platform")
+	const oldNpm = "https://npm-before-update.example.test"
+	const newNpm = "https://npm-after-update.example.test"
+	direct := directRequest{PlatformRoot: root, PlatformVersion: "2.121.0-canary.cec6dacc6"}
+	active := contracts.ResolvedInstallPlan{
+		MarketplaceNpmURL: oldNpm,
+		Request: contracts.InstallRequest{MarketplaceSources: &contracts.MarketplaceSources{
+			RegistryURL: "https://marketplace.example.test/api", SigningPublicKeyEnv: "MARKETPLACE_KEY",
+		}},
+	}
+	writeVersionedReceipt(t, root, contracts.InstallReceipt{ID: "registry-before-update", Plan: active})
+	plain, failure := resolvePlan(planInput{Operation: "update", Index: index, Direct: direct})
+	if failure != nil {
+		t.Fatalf("resolve plain update: %v", failure)
+	}
+	if plain.Plan.MarketplaceNpmURL != oldNpm || plain.Plan.Request.MarketplaceSources.NpmURL != "" {
+		t.Fatalf("plain update effective npm = %q, sources = %+v", plain.Plan.MarketplaceNpmURL, plain.Plan.Request.MarketplaceSources)
+	}
+	activeRoot, err := activePlatformRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed, err := receipt.Read(activeRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed.Plan = plain.Plan
+	if err := receipt.Write(activeRoot, installed); err != nil {
+		t.Fatal(err)
+	}
+	direct.Registry = newNpm
+	configured, failure := resolvePlan(planInput{Operation: "update", Index: index, Direct: direct})
+	if failure != nil {
+		t.Fatalf("resolve explicitly configured update: %+v (%v)", failure, failure.Cause)
+	}
+	if configured.Plan.MarketplaceNpmURL != newNpm || configured.Plan.Request.MarketplaceSources.NpmURL != "" {
+		t.Fatalf("configured update effective npm = %q, sources = %+v", configured.Plan.MarketplaceNpmURL, configured.Plan.Request.MarketplaceSources)
+	}
+}
+
+func TestUpdateDirectMarketplaceURLScopesCredentialReferences(t *testing.T) {
+	home := installCanaryIndex(t)
+	index := savedReleaseIndex(home)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	root := filepath.Join(home, "platform")
+	writeVersionedReceipt(t, root, contracts.InstallReceipt{ID: "registry-before-update", Plan: contracts.ResolvedInstallPlan{
+		Request: contracts.InstallRequest{MarketplaceSources: &contracts.MarketplaceSources{
+			RegistryURL: "https://marketplace.example.test/api", SigningPublicKeyEnv: "MARKETPLACE_KEY", RegistryTokenEnv: "MARKETPLACE_TOKEN",
+		}},
+	}})
+	for _, tc := range []struct{ name, endpoint, key, wantToken string }{
+		{"same origin", "https://MARKETPLACE.example.test:443/new-api", "", "MARKETPLACE_TOKEN"},
+		{"new origin", "https://other.example.test/api", "OTHER_MARKETPLACE_KEY", ""},
+		{"changed port", "https://marketplace.example.test:444/api", "OTHER_MARKETPLACE_KEY", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, failure := resolvePlan(planInput{Operation: "update", Index: index, Direct: directRequest{
+				PlatformRoot: root, PlatformVersion: "2.121.0-canary.cec6dacc6",
+				MarketplaceRegistryURL: tc.endpoint, MarketplaceSigningKeyEnv: tc.key,
+			}})
+			if failure != nil {
+				t.Fatalf("resolve update: %v", failure)
+			}
+			source := result.Plan.Request.MarketplaceSources
+			if source == nil || source.RegistryURL != tc.endpoint || source.RegistryTokenEnv != tc.wantToken {
+				t.Fatalf("resolved sources = %+v, want URL %q and token reference %q", source, tc.endpoint, tc.wantToken)
+			}
+		})
+	}
+}
+
 func TestUpdatePlanRetainsInstalledMarketplaceAdapterFromActiveLock(t *testing.T) {
 	root := t.TempDir()
 	const adapterID = "@kb-labs/adapters-vibeproxy"
@@ -2315,6 +2493,51 @@ func TestUpdateCommandKeepsStoppedHostStoppedWithoutPendingRestart(t *testing.T)
 	}
 	if _, err := receipt.Read(platformRootForTest(t, inst.root)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// case: S-316.4
+func TestStoppedRollbackRestoresVersionRootAndCanRepeatExactUpdate(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	root := filepath.Join(t.TempDir(), "install")
+	target := updatePlan(t, root, freeLoopbackPort(t))
+	initial := updatePlan(t, root, freeLoopbackPort(t))
+	initial.ServiceGraph.PlatformVersion = "1.0.0"
+	initial.PlanHash = "rollback-source-plan"
+	writeVersionedReceipt(t, root, contracts.InstallReceipt{ID: "rollback-source", Plan: initial,
+		Verification: contracts.Verification{HostHealthURL: initial.Host.HealthURL}})
+	layout, err := versionroot.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst := installation{root: root, t: t}
+	updated, code, output := inst.update(t, target, &recordingInstaller{})
+	if code != 0 {
+		t.Fatalf("first update: %d %s", code, output)
+	}
+	if err := layout.RecordHealthy(); err != nil {
+		t.Fatal(err)
+	}
+	newRoot, err := layout.Active()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshotID := updated["snapshot"].(map[string]any)["id"].(string)
+	if _, failure := executeRollback(context.Background(), rollbackCommandInput{
+		PlatformRoot: root, Snapshot: snapshotID, Yes: true, Artifacts: &recordingInstaller{},
+	}); failure != nil {
+		t.Fatalf("rollback: %v", failure)
+	}
+	restored, err := receipt.Read(layout.PlatformRoot())
+	if err != nil || restored.ID != "rollback-source" {
+		t.Fatalf("rollback restored receipt %q, error %v", restored.ID, err)
+	}
+	if _, code, output := inst.update(t, target, &recordingInstaller{}); code != 0 {
+		t.Fatalf("repeat same update: %d %s", code, output)
+	}
+	priorTarget, err := receipt.Read(newRoot)
+	if err != nil || priorTarget.Plan.PlanHash != target.PlanHash {
+		t.Fatalf("rollback rewrote the recovery tree receipt: %#v, %v", priorTarget, err)
 	}
 }
 

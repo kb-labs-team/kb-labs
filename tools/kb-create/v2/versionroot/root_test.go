@@ -129,6 +129,69 @@ func TestRollbackSnapshotSurvivesVersionRootPruning(t *testing.T) {
 	}
 }
 
+// case: S-024.4, S-316.4
+func TestRollbackActivationKeepsOutgoingTreeUntilSupervisorConfirms(t *testing.T) {
+	layout, outgoing := initialLayout(t, filepath.Join(t.TempDir(), "install"), "2.0.0")
+	if err := layout.RecordHealthy(); err != nil {
+		t.Fatal(err)
+	}
+	previous := []byte("{ \"snapshotId\": \"previous\", \"logPath\": \"previous.log\" }\n")
+	if err := os.WriteFile(layout.updateMetadataPath(), previous, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stage := stageVersion(t, layout, "1.0.0")
+	activation, err := layout.ActivateRollback(stage, outgoing, UpdateMetadata{SnapshotID: "rollback-backup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.RecordHealthy(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := receipt.Read(outgoing); err != nil {
+		t.Fatalf("health check pruned the outgoing tree before the supervisor finished: %v", err)
+	}
+	if err := activation.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := layout.Active(); err != nil || got != outgoing {
+		t.Fatalf("active after failed supervisor start = %q, %v; want %q", got, err, outgoing)
+	}
+	if got, err := os.ReadFile(layout.updateMetadataPath()); err != nil || !bytes.Equal(got, previous) {
+		t.Fatalf("recovery record after failed supervisor start = %q, %v; want %q", got, err, previous)
+	}
+}
+
+func TestRetainPrunesOwnedVersionRootsAndPreservesUnrelatedEntries(t *testing.T) {
+	layout, old := initialLayout(t, filepath.Join(t.TempDir(), "install"), "1.0.0")
+	next := stageVersion(t, layout, "2.0.0")
+	if _, err := layout.Activate(next, "2.0.0", "plan-2.0.0", ""); err != nil {
+		t.Fatal(err)
+	}
+	unrelated := filepath.Join(layout.VersionsDir(), "user-directory", "note.txt")
+	if err := os.MkdirAll(filepath.Dir(unrelated), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(layout.PlatformRoot(), ".kb"), filepath.Join(filepath.Dir(unrelated), ".kb")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{unrelated, filepath.Join(layout.VersionsDir(), "user-file.txt")} {
+		if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if got, err := os.ReadFile(path); err != nil || string(got) != "keep" {
+				t.Errorf("retention changed %q to %q (%v)", path, got, err)
+			}
+		})
+	}
+	if err := layout.RecordHealthy(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(old); !os.IsNotExist(err) {
+		t.Fatalf("obsolete owned root was retained: %v", err)
+	}
+}
+
 // case: S-023.10, S-024.6
 func TestPlatformDataSurvivesUpdateAndRollback(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "platform")

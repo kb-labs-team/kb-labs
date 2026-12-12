@@ -2,9 +2,11 @@ package v2cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	"github.com/kb-labs/create/v2/runtime"
 	"github.com/kb-labs/create/v2/secrets"
 	"github.com/kb-labs/create/v2/shim"
+	"github.com/kb-labs/create/v2/supervisor"
 	"github.com/kb-labs/create/v2/swap"
 	"github.com/kb-labs/create/v2/versionroot"
 	"github.com/spf13/cobra"
@@ -191,6 +194,11 @@ func executeRollback(ctx context.Context, input rollbackCommandInput) (recoveryC
 	if failure := confirmDestructive(input.Yes, "This will replace platform root "+root+" and its active receipt with a saved snapshot. Continue? [y/N] ", commandLine, input.Command); failure != nil {
 		return recoveryCommandResult{}, failure
 	}
+	release, err := state.AcquireOperation("rollback")
+	if err != nil {
+		return recoveryCommandResult{}, asDiag(err)
+	}
+	defer release()
 	active, err := receipt.Read(platformRoot)
 	if err != nil {
 		failure := contracts.NewDiag(contracts.CodeReceiptUnavailable, "active V2 receipt could not be read", "run apply first or restore a named V2 snapshot", err)
@@ -203,18 +211,7 @@ func executeRollback(ctx context.Context, input rollbackCommandInput) (recoveryC
 			return recoveryCommandResult{}, contracts.NewDiag(contracts.CodeUpdateNoSnapshot, "There is no snapshot to roll back to.", "Reinstall the previous version with \"kb-create apply\", or name a snapshot with --snapshot.", nil)
 		}
 	}
-	release, err := state.AcquireOperation("rollback")
-	if err != nil {
-		return recoveryCommandResult{}, asDiag(err)
-	}
-	defer release()
-	result, failure := runRecoveryMutation(ctx, recoveryRuntimeInput{Registry: input.Registry, Executable: input.Executable, Artifacts: input.Artifacts, ArtifactRunner: input.ArtifactRunner}, root, state, "rollback", target, false, func(_ context.Context, deps runtime.Dependencies) (contracts.Snapshot, error) {
-		installer := deps.Artifacts
-		return lifecycle.Mutate(platformRoot, platformRoot, layout.SnapshotsDir(), time.Now().UTC(), func() error {
-			_, rollbackErr := runtime.Rollback(platformRoot, target, deps)
-			return rollbackErr
-		}, nil, restoreReceiptArtifacts(installer))
-	})
+	result, failure := runVersionRollback(ctx, input, layout, state, active, target)
 	if failure != nil {
 		return recoveryCommandResult{}, failure
 	}
@@ -226,17 +223,158 @@ func executeRollback(ctx context.Context, input rollbackCommandInput) (recoveryC
 				"the project registration state could not be read", "check platform-root permissions, then rerun `"+contracts.ShellCommand("kb-create", "rollback", "--platform-root", root)+"`", err)
 		}
 	}
-	if restored, readErr := receipt.Read(platformRoot); readErr == nil && restored.Plan.Host != nil {
-		origin, originErr := gateway.OriginFromHealthURL(restored.Verification.HostHealthURL)
-		if originErr != nil {
-			return recoveryCommandResult{}, contracts.HostSpecDiagnostic("the restored Gateway address could not be recorded", "rerun `"+contracts.ShellCommand("kb-create", "rollback", "--platform-root", root, "--snapshot", target, "--yes")+"`", originErr.Error(), originErr)
-		}
-		if err := (gateway.Registry{OperationRoot: platformRoot}).Writer(gateway.Rollback).Register(platformRoot, origin); err != nil {
-			return recoveryCommandResult{}, asDiag(err)
-		}
-	}
 	return recoveryCommandResult{OK: true, Operation: "rollback", Snapshot: snapshotSummary(result.Snapshot), HostRestarted: result.WasRunning, LogPath: result.LogPath,
 		ProjectRegistrationNotice: registrationNotice}, nil
+}
+
+func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout versionroot.Layout, state host.State,
+	outgoing contracts.InstallReceipt, target string) (recoveryMutationResult, *diag.Diag) {
+	root, platformRoot := layout.InstallRoot(), layout.PlatformRoot()
+	outgoingRoot, err := layout.Active()
+	if err != nil {
+		return recoveryMutationResult{}, unsupportedPlatformLayout(root, err)
+	}
+	correlationID := fmt.Sprintf("rollback-%d", time.Now().UTC().UnixNano())
+	transcript, err := logs.New(layout.OperationLogsDir(), correlationID, nil)
+	if err != nil {
+		return recoveryMutationResult{}, contracts.NewDiag("KB_INSTALL_LOG_UNAVAILABLE", "could not create local operation log", "check that the platform root is writable", err)
+	}
+	defer transcript.Close()
+	logRelative, err := filepath.Rel(root, transcript.Path())
+	if err != nil {
+		return recoveryMutationResult{}, asDiag(err)
+	}
+	snapshot, err := receipt.ReadSnapshot(layout.SnapshotsDir(), target)
+	if err == nil {
+		var saved contracts.InstallReceipt
+		saved, err = receipt.SnapshotReceipt(snapshot)
+		if err == nil && saved.InstallationID != outgoing.InstallationID {
+			err = fmt.Errorf("snapshot %s belongs to a different installation", target)
+		}
+	}
+	if err != nil {
+		failure := contracts.NewDiag(contracts.CodeUpdateApplyFailed,
+			"The rollback snapshot could not be used. The current version is still installed.",
+			"Run `kb-create doctor` to check the installation and retry with an available snapshot.", err)
+		failure.Meta = map[string]any{"version": outgoing.Plan.ServiceGraph.PlatformVersion}
+		return recoveryMutationResult{}, operationDiagnostic(root, correlationID, transcript.Path(), failure, nil)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	command := hostCommand{PlatformRoot: root, Executable: input.Executable, Version: buildVersion}
+	lifecycle := lifecycleHost{command: command, state: state}
+	resumePrevious := lifecycle.Resume
+	lifecycle.beforeHalt = func(ctx context.Context, runner *host.ProcessRunner) error {
+		truth, err := supervisor.Observe(ctx, runner, state)
+		if err != nil {
+			return err
+		}
+		treeRoot, receiptID := truth.Status.TreeRoot, truth.Status.ReceiptID
+		if truth.Kind == supervisor.KindHostExited {
+			if truth.LastChild == nil {
+				return contracts.NewDiag(contracts.CodeReceiptUnavailable,
+					"The last supervised host version could not be verified.", "Run `kb-create doctor` to check the installation before retrying rollback.", nil)
+			}
+			treeRoot, receiptID = truth.LastChild.TreeRoot, truth.LastChild.ReceiptID
+		} else if truth.Kind == supervisor.KindStopped {
+			return nil
+		}
+		previous, err := host.NewVersionRunner(root, treeRoot, receiptID)
+		if err != nil {
+			return err
+		}
+		resumePrevious = func(ctx context.Context) error {
+			resume := command
+			resume.ResumeVersionRoot = previous.TreeRoot
+			resume.ResumeReceipt = previous.Identity.ReceiptID
+			_, err := resume.spawnSupervisor(ctx, previous, previous.State)
+			return err
+		}
+		return nil
+	}
+	gatewayWriter := (gateway.Registry{OperationRoot: root}).Writer(gateway.Rollback)
+	switchVersion := func(installed contracts.InstallReceipt, activate func() error) error {
+		if installed.Plan.Host == nil {
+			return activate()
+		}
+		origin, err := gateway.OriginFromHealthURL(installed.Verification.HostHealthURL)
+		if err != nil {
+			return fmt.Errorf("resolve the rollback Gateway origin: %w", err)
+		}
+		return gatewayWriter.RegisterForTransaction(platformRoot, origin, activate)
+	}
+	var recovery contracts.Snapshot
+	var activation versionroot.RollbackActivation
+	operation := swap.Operation{Name: "rollback", PreviousVersion: outgoing.Plan.ServiceGraph.PlatformVersion,
+		Change: func(ctx context.Context, _ bool) (_ string, changeErr error) {
+			stage, err := layout.Stage()
+			if err != nil {
+				return "", err
+			}
+			defer func() {
+				if changeErr != nil {
+					changeErr = errors.Join(changeErr, os.RemoveAll(stage))
+				}
+			}()
+			installer := input.Artifacts
+			if installer == nil {
+				release, err := catalog.DecodeVerified(outgoing.Plan.ReleaseCatalog)
+				if err != nil {
+					return "", err
+				}
+				registry := input.Registry
+				if registry == "" {
+					registry = outgoing.Plan.Registry
+				}
+				installer, err = newArtifactExecutor(layout, stage, registry, false, transcript, input.ArtifactRunner,
+					release, nil, outgoingRoot, nil)
+				if err != nil {
+					return "", err
+				}
+			}
+			deps := runtime.Dependencies{Artifacts: installer, CorrelationID: correlationID, MarketplaceLockSourceRoot: outgoingRoot}
+			if _, err := runtime.Rollback(stage, target, deps); err != nil {
+				return "", err
+			}
+			restored, err := receipt.Read(stage)
+			if err != nil {
+				return "", err
+			}
+			if err := shim.EnsureVersionTarget(platformRoot, stage); err != nil {
+				return "", err
+			}
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			recovery, err = receipt.CreateSnapshot(outgoingRoot, layout.SnapshotsDir(), time.Now().UTC())
+			if err != nil {
+				return "", err
+			}
+			err = switchVersion(restored, func() error {
+				activation, err = layout.ActivateRollback(stage, outgoingRoot, versionroot.UpdateMetadata{SnapshotID: recovery.ID, LogPath: logRelative})
+				return err
+			})
+			return recovery.ID, err
+		},
+		Restore: func(_ context.Context, _ string) error {
+			return switchVersion(outgoing, activation.Restore)
+		},
+		ResumePrevious: func(ctx context.Context) error { return resumePrevious(ctx) },
+	}
+	result, err := swap.Run(ctx, lifecycle, operation)
+	if err != nil {
+		return recoveryMutationResult{}, operationDiagnostic(root, correlationID, transcript.Path(), asDiag(err), nil)
+	}
+	if err := activation.Commit(); err != nil {
+		return recoveryMutationResult{}, operationDiagnostic(root, correlationID, transcript.Path(), asDiag(err), nil)
+	}
+	if err := layout.Retain(""); err != nil {
+		fmt.Fprintf(transcript, "Prune obsolete version roots: %v\n", err)
+	}
+	return recoveryMutationResult{Snapshot: recovery, WasRunning: result.WasRunning, LogPath: transcript.Path()}, nil
 }
 
 type recoveryMutationResult struct {

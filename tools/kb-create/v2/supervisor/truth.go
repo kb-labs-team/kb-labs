@@ -38,6 +38,25 @@ type ExitRecord struct {
 	Restarts     []time.Time `json:"restarts,omitempty"`
 	RestartsUsed int         `json:"restartsUsed"`
 	Exhausted    bool        `json:"exhausted"`
+	lastChild    *lastChildRecord
+}
+
+// ChildVersion identifies the last healthy version supervised for this installation.
+type ChildVersion struct {
+	TreeRoot  string `json:"treeRoot"`
+	ReceiptID string `json:"receiptId"`
+}
+
+type lastChildRecord struct {
+	ChildVersion
+	SupervisorPID      int    `json:"supervisorPid"`
+	SupervisorIdentity string `json:"supervisorIdentity"`
+	InstallationID     string `json:"installationId"`
+}
+
+type exitFile struct {
+	ExitRecord
+	LastChild *lastChildRecord `json:"lastChild,omitempty"`
 }
 
 // Truth is the typed host state. start, status, doctor and stop read it
@@ -48,7 +67,8 @@ type Truth struct {
 	Supervisor *Record
 	// Exit is set only for KindHostExited, and is nil until the supervisor has
 	// recorded the death of the current host child.
-	Exit *ExitRecord
+	Exit      *ExitRecord
+	LastChild *ChildVersion
 }
 
 // Observe computes the host state for one installation.
@@ -72,8 +92,16 @@ func Observe(ctx context.Context, runner *host.ProcessRunner, state host.State) 
 		truth.Kind = KindStopped
 		if truth.Supervisor != nil {
 			truth.Kind = KindHostExited
-			if exit, ok := ReadExit(state); ok && exit.Died {
-				truth.Exit = &exit
+			if exit, ok := ReadExit(state); ok {
+				if exit.Died {
+					truth.Exit = &exit
+				}
+				if child := exit.lastChild; child != nil &&
+					child.SupervisorPID == truth.Supervisor.PID &&
+					child.SupervisorIdentity == truth.Supervisor.ProcessIdentity &&
+					child.InstallationID == truth.Supervisor.InstallationID {
+					truth.LastChild = &child.ChildVersion
+				}
 			}
 		}
 	}
@@ -86,16 +114,20 @@ func ReadExit(state host.State) (ExitRecord, bool) {
 	if err != nil {
 		return ExitRecord{}, false
 	}
-	var record ExitRecord
-	if json.Unmarshal(data, &record) != nil {
+	var stored exitFile
+	if json.Unmarshal(data, &stored) != nil {
 		return ExitRecord{}, false
 	}
-	return record, true
+	stored.ExitRecord.lastChild = stored.LastChild
+	return stored.ExitRecord, true
 }
 
 func writeExit(state host.State, record ExitRecord) error {
+	if err := state.ValidateDirectory(); err != nil {
+		return err
+	}
 	record.RestartsUsed = len(record.Restarts)
-	data, err := json.Marshal(record)
+	data, err := json.Marshal(exitFile{ExitRecord: record, LastChild: record.lastChild})
 	if err != nil {
 		return err
 	}
