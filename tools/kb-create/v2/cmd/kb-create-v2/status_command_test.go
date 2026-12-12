@@ -31,7 +31,7 @@ func TestUnhealthyHostStatusUsesCataloguedModuleDetail(t *testing.T) {
 
 func TestMarketplaceSourceStatusRedactsCredentialValues(t *testing.T) {
 	root := t.TempDir()
-	configPath := filepath.Join(root, ".kb", "kb.config.jsonc")
+	configPath := filepath.Join(root, contracts.GeneratedRuntimeConfigPath())
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestMarketplaceSourceStatusReadsGoRenderedSourceShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(root, ".kb", render.ConfigFilename)
+	configPath := filepath.Join(root, contracts.GeneratedRuntimeConfigPath())
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestMarketplaceNpmOnlySourceStatusReadsGoRenderedMirror(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(root, ".kb", render.ConfigFilename)
+	configPath := filepath.Join(root, contracts.GeneratedRuntimeConfigPath())
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}

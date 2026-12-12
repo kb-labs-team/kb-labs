@@ -184,6 +184,105 @@ func activePlatformRoot(installRoot string) (string, error) {
 	return layout.ExistingPlatformRoot()
 }
 
+func mergeUpdateRequestDefaults(request contracts.InstallRequest, active contracts.ResolvedInstallPlan) contracts.InstallRequest {
+	requestHadMarketplaceSources := request.MarketplaceSources != nil
+	_, requestHadMarketplaceValue := request.Values["marketplace.sources"]
+	if len(active.Request.ServiceTransportURLs) > 0 {
+		if request.ServiceTransportURLs == nil {
+			request.ServiceTransportURLs = map[string]string{}
+		}
+		for id, endpoint := range active.Request.ServiceTransportURLs {
+			if _, supplied := request.ServiceTransportURLs[id]; !supplied {
+				request.ServiceTransportURLs[id] = endpoint
+			}
+		}
+	}
+	if len(active.Request.Values) > 0 {
+		if request.Values == nil {
+			request.Values = map[string]string{}
+		}
+		for id, value := range active.Request.Values {
+			if _, supplied := request.Values[id]; !supplied && (id != "marketplace.sources" || !requestHadMarketplaceSources) {
+				request.Values[id] = value
+			}
+		}
+	}
+	if previous := active.Request.MarketplaceSources; previous != nil && !requestHadMarketplaceValue {
+		current := request.MarketplaceSources
+		if current == nil {
+			copy := *previous
+			request.MarketplaceSources = &copy
+		} else {
+			merged := *current
+			if merged.RegistryURL == "" {
+				merged.RegistryURL = previous.RegistryURL
+			}
+			if sameMarketplaceOrigin(merged.RegistryURL, previous.RegistryURL) {
+				if merged.SigningPublicKeyEnv == "" {
+					merged.SigningPublicKeyEnv = previous.SigningPublicKeyEnv
+				}
+				if merged.RegistryTokenEnv == "" {
+					merged.RegistryTokenEnv = previous.RegistryTokenEnv
+				}
+			}
+			if merged.NpmURL == "" {
+				merged.NpmURL = previous.NpmURL
+			}
+			request.MarketplaceSources = &merged
+		}
+	}
+	return request
+}
+
+func sameMarketplaceOrigin(left, right string) bool {
+	leftURL, leftErr := url.Parse(left)
+	rightURL, rightErr := url.Parse(right)
+	if leftErr != nil || rightErr != nil || leftURL.Scheme == "" || rightURL.Scheme == "" || leftURL.Hostname() == "" || rightURL.Hostname() == "" {
+		return false
+	}
+	port := func(parsed *url.URL) string {
+		if explicit := parsed.Port(); explicit != "" {
+			return explicit
+		}
+		if strings.EqualFold(parsed.Scheme, "https") {
+			return "443"
+		}
+		if strings.EqualFold(parsed.Scheme, "http") {
+			return "80"
+		}
+		return ""
+	}
+	return strings.EqualFold(leftURL.Scheme, rightURL.Scheme) && strings.EqualFold(leftURL.Hostname(), rightURL.Hostname()) && port(leftURL) == port(rightURL)
+}
+
+func mergeExplicitMarketplaceSources(request contracts.InstallRequest, explicit *contracts.MarketplaceSources) contracts.InstallRequest {
+	if explicit == nil {
+		return request
+	}
+	merged := contracts.MarketplaceSources{}
+	if request.MarketplaceSources != nil {
+		merged = *request.MarketplaceSources
+	}
+	if explicit.RegistryURL != "" {
+		if merged.RegistryURL != "" && !sameMarketplaceOrigin(explicit.RegistryURL, merged.RegistryURL) {
+			merged.SigningPublicKeyEnv = ""
+			merged.RegistryTokenEnv = ""
+		}
+		merged.RegistryURL = explicit.RegistryURL
+	}
+	if explicit.SigningPublicKeyEnv != "" {
+		merged.SigningPublicKeyEnv = explicit.SigningPublicKeyEnv
+	}
+	if explicit.RegistryTokenEnv != "" {
+		merged.RegistryTokenEnv = explicit.RegistryTokenEnv
+	}
+	if explicit.NpmURL != "" {
+		merged.NpmURL = explicit.NpmURL
+	}
+	request.MarketplaceSources = &merged
+	return request
+}
+
 // resolvePlan performs the shared, read-only request and release resolution
 // used by plan, apply, update, and install. The caller owns operation-specific
 // validation and mutation after resolution.
@@ -225,17 +324,29 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		registryRoot = decoded.PlatformRoot
 	}
 	registrySource := input.Direct.Registry
+	marketplaceNpmFromPackageRegistry := input.Direct.Registry != ""
+	marketplaceNpmURL := ""
+	var activePlan *contracts.ResolvedInstallPlan
 	if registrySource == "" {
 		registrySource = os.Getenv("npm_config_registry")
 	}
-	if registrySource == "" && registryRoot != "" {
+	if registrySource == "" {
+		registrySource = os.Getenv("NPM_CONFIG_REGISTRY")
+	}
+	if registryRoot != "" && (input.Operation == "update" || input.Direct.Registry == "") {
 		activeRoot, activeErr := activePlatformRoot(registryRoot)
 		if activeErr == nil {
 			active, readErr := receipt.Read(activeRoot)
 			if readErr != nil {
 				return resolvedPlan{}, failure(contracts.CodeReceiptUnavailable, "recorded registry could not be read", "Inspect the install receipt and rerun the command.", readErr)
 			}
-			registrySource = active.Plan.Registry
+			activePlan = &active.Plan
+			if registrySource == "" {
+				registrySource = active.Plan.Registry
+			}
+			if input.Direct.Registry == "" {
+				marketplaceNpmURL = active.Plan.MarketplaceNpmURL
+			}
 		} else if !errors.Is(activeErr, versionroot.ErrPlatformNotInstalled) {
 			return resolvedPlan{}, unsupportedPlatformLayout(registryRoot, activeErr)
 		}
@@ -248,9 +359,21 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 	if sourceErr != nil {
 		return resolvedPlan{}, failure(contracts.CodeInputRequired, "binary source is invalid", "Pass an HTTP(S) base URL without credentials using --binary-source or set "+artifacts.BinarySourceEnv+", then rerun the command.", sourceErr)
 	}
-	planOptions := resolve.Options{LauncherVersion: buildVersion, ProjectRootSelection: input.Operation != "update", BinarySource: binarySource, Registry: registrySource}
+	planOptions := resolve.Options{LauncherVersion: buildVersion, ProjectRootSelection: input.Operation != "update", BinarySource: binarySource, Registry: registrySource, MarketplaceNpmFromPackageRegistry: marketplaceNpmFromPackageRegistry, MarketplaceNpmURL: marketplaceNpmURL}
 	if input.Operation == "update" {
 		planOptions.Operation = resolve.OperationUpdate
+	}
+	updateRequestDefaults := func(request contracts.InstallRequest) contracts.InstallRequest {
+		if input.Operation != "update" || activePlan == nil {
+			return request
+		}
+		_, hasMarketplaceValue := request.Values["marketplace.sources"]
+		if request.MarketplaceSources == nil && !hasMarketplaceValue && input.Direct.MarketplaceNpmURL == "" && marketplaceNpmURL != "" {
+			// Carry the effective fallback forward as a plan value. Writing it into
+			// the request would give it explicit precedence over future --registry.
+			planOptions.ResolvedMarketplaceNpmURL = &marketplaceNpmURL
+		}
+		return mergeUpdateRequestDefaults(request, *activePlan)
 	}
 	var response transport.PlanResponse
 	var pendingScenario *compiledScenarioState
@@ -262,12 +385,15 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		}
 	}
 	if input.Request != nil {
-		request := *input.Request
+		request := updateRequestDefaults(*input.Request)
 		if input.ConfigFile != "" {
 			request, err = mergeInstallConfig(request, config)
 			if err != nil {
 				return resolvedPlan{}, failure("KB_INSTALL_INPUT_REQUIRED", "install config is invalid", "correct the declared config values and retry", err)
 			}
+		}
+		if input.Operation == "update" {
+			request = mergeExplicitMarketplaceSources(request, input.Direct.marketplaceSources())
 		}
 		data, marshalErr := json.Marshal(request)
 		if marshalErr != nil {
@@ -279,16 +405,15 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		if decodeErr != nil {
 			return resolvedPlan{}, failure("KB_INSTALL_INPUT_REQUIRED", "request could not be read", "supply a V2 request or saved kb-create plan JSON", decodeErr)
 		}
-		if input.Operation == "update" {
-			if sources := input.Direct.marketplaceSources(); sources != nil {
-				request.MarketplaceSources = sources
-			}
-		}
+		request = updateRequestDefaults(request)
 		if input.ConfigFile != "" {
 			request, err = mergeInstallConfig(request, config)
 			if err != nil {
 				return resolvedPlan{}, failure("KB_INSTALL_INPUT_REQUIRED", "install config is invalid", "correct the declared config values and retry", err)
 			}
+		}
+		if input.Operation == "update" {
+			request = mergeExplicitMarketplaceSources(request, input.Direct.marketplaceSources())
 		}
 		data, marshalErr := json.Marshal(request)
 		if marshalErr != nil {
@@ -296,7 +421,16 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		}
 		response = transport.PlanWith(data, source, planOptions)
 	} else {
-		request, requestErr := input.Direct.normalize()
+		direct := input.Direct
+		var marketplaceSources *contracts.MarketplaceSources
+		if input.Operation == "update" {
+			marketplaceSources = direct.marketplaceSources()
+			direct.MarketplaceRegistryURL = ""
+			direct.MarketplaceSigningKeyEnv = ""
+			direct.MarketplaceTokenEnv = ""
+			direct.MarketplaceNpmURL = ""
+		}
+		request, requestErr := direct.normalize()
 		if requestErr != nil {
 			var diagnostic *diag.Diag
 			if errors.As(requestErr, &diagnostic) {
@@ -312,6 +446,8 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			setRequestRetryHint(diagnostic, input, "request")
 			return resolvedPlan{}, diagnostic
 		}
+		request = updateRequestDefaults(request)
+		request = mergeExplicitMarketplaceSources(request, marketplaceSources)
 		if input.Operation != "update" && request.ProjectRoot != "" {
 			request.ProjectRoot, requestErr = contracts.ValidateProjectSelection(request.ProjectRoot)
 			if requestErr != nil {
@@ -358,10 +494,8 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		if marshalErr != nil {
 			return resolvedPlan{}, failure(contracts.CodeInputRequired, "direct request is invalid", "correct direct CI flags or provide --input", marshalErr)
 		}
-		directOptions := resolve.Options{LauncherVersion: buildVersion, BinarySource: binarySource, Registry: registrySource}
-		if input.Operation == "update" {
-			directOptions.Operation = resolve.OperationUpdate
-		}
+		directOptions := planOptions
+		directOptions.ProjectRootSelection = false
 		response = transport.PlanWith(data, source, directOptions)
 	}
 	if !response.OK {

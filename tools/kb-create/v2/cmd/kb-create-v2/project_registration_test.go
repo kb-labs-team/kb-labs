@@ -788,13 +788,19 @@ func TestSecuredInstallRerunsDoNotCallGatewayForEitherRecordedSpelling(t *testin
 	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".kb", "kb.config.jsonc"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, contracts.GeneratedRuntimeConfigPath())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, contracts.GeneratedRuntimeConfigPath()), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(activeRoot, ".kb"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(activeRoot, ".kb", "kb.config.jsonc"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(activeRoot, contracts.GeneratedRuntimeConfigPath())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(activeRoot, contracts.GeneratedRuntimeConfigPath()), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, commandName := range []string{"install", "apply", "update", "rollback"} {

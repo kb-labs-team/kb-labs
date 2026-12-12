@@ -81,9 +81,8 @@ def _marketplace_server_kb_home(env: dict[str, str]) -> Path:
 
 
 def marketplace_platform_config_path(platform_root: Path) -> Path:
-    """Resolve the installed config through the active version's shared-state link."""
-    return active_platform_root(platform_root) / layout_value(
-        "sharedRuntimePaths.kb_kb_config_jsonc.platformPath")
+    """Resolve Marketplace configuration generated for the active version."""
+    return active_platform_root(platform_root) / layout_value("generatedRuntimeConfig")
 
 
 def _assert_registry_gateway_config(env: dict[str, str]) -> None:
@@ -91,7 +90,7 @@ def _assert_registry_gateway_config(env: dict[str, str]) -> None:
     registry_upstream = env.get("KB_JOURNEY_MARKETPLACE_REGISTRY_URL")
     if not platform_root or not registry_upstream:
         raise RuntimeError("Registry journey has no installed Gateway route fixture")
-    config_path = active_platform_root(Path(platform_root)) / ".kb" / "kb.config.jsonc"
+    config_path = active_platform_root(Path(platform_root)) / layout_value("generatedRuntimeConfig")
     config = json.loads(config_path.read_text(encoding="utf-8"))
     route = config.get("gateway", {}).get("upstreams", {}).get("marketplaceRegistry")
     transport = (config.get("platform", {}).get("adapterOptions", {})
@@ -1757,7 +1756,7 @@ def _run_marketplace_lifecycle_steps(journey: Journey, project_root: str | Path,
                  assert_stopped_host_error, cases=["S-203.14"])
 
     def assert_default_gateway_config() -> None:
-        config_path = active_platform_root(platform_root) / ".kb" / "kb.config.jsonc"
+        config_path = active_platform_root(platform_root) / layout_value("generatedRuntimeConfig")
         config = json.loads(config_path.read_text())
         gateway = config.get("gateway")
         if not isinstance(gateway, dict) or "port" in gateway:

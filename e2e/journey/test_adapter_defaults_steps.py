@@ -517,7 +517,10 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
                 'overrides:\n  "@kb-labs/workflow-daemon": "file:.kb/v2/cache/packages/workflow-digest.tgz"\n')
             platform_config = platform_root / ".kb" / "kb.config.jsonc"
             platform_config.parent.mkdir(parents=True, exist_ok=True)
-            platform_config.write_text(json.dumps({"platform": {
+            platform_config.write_text("{}\n")
+            generated_config = platform_root / layout_value("generatedRuntimeConfig")
+            generated_config.parent.mkdir(parents=True, exist_ok=True)
+            generated_config.write_text(json.dumps({"platform": {
                 "adapters": {
                     "analytics": "@kb-labs/adapters-analytics-sqlite",
                     "eventBus": "@kb-labs/adapters-eventbus-cache",
@@ -539,6 +542,14 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
                 config_file = jsonc_file if jsonc_file.exists() else root / ".kb" / "kb.config.json"
                 config_file.parent.mkdir(parents=True, exist_ok=True)
                 config_file.write_text(json.dumps(value))
+
+            def effective_platform_config() -> dict:
+                generated = json.loads(generated_config.read_text()).get("platform", {})
+                user = config(platform_root).get("platform", {})
+                return {
+                    key: {**generated.get(key, {}), **user.get(key, {})}
+                    for key in ("adapters", "adapterOptions")
+                }
 
             project_plugins: dict[Path, set[str]] = {project_a.resolve(): set()}
 
@@ -583,7 +594,7 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
                             return subprocess.CompletedProcess(command, 0, json.dumps(result), "")
                         return subprocess.CompletedProcess(command, 0,
                             f'Finding KB_ADAPTER_CREDENTIALS_MISSING: package=openai path=/platform/adapterOptions/llm/apiKey\nAdapters: Adapter status cannot be checked while the host is stopped.\nNext: Run `{shlex.join(["kb-create", "start", "--platform-root", str(install_root)])}`.\n', "")
-                    analytics_provider = config(platform_root).get("platform", {}).get("adapters", {}).get(
+                    analytics_provider = effective_platform_config().get("adapters", {}).get(
                         "analytics", "@kb-labs/adapters-analytics-sqlite")
                     statuses = [
                         {"slot": "storage", "mode": "real", "implementation": "@kb-labs/adapters-fs"},
@@ -625,8 +636,7 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
                         error = {"code": "KB_ADAPTER_PROJECT_SCOPE", "message": "Project adapter configuration is unsupported.",
                                  "hint": "Move `platform.adapters` and `platform.adapterOptions` to the platform config."}
                         return subprocess.CompletedProcess(command, 1, json.dumps({"ok": False, "error": error}), "")
-                    platform_value = config(platform_root)
-                    platform_settings = platform_value.get("platform", {})
+                    platform_settings = effective_platform_config()
                     options = platform_settings.get("adapterOptions", {}).get("storage", {})
                     document_path = platform_settings.get("adapterOptions", {}).get("documentDatabase", {}).get("filename")
                     if isinstance(document_path, str) and (document_path.startswith(".kb/") or document_path.startswith("../")):
@@ -820,7 +830,7 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
 
             def health_adapters() -> list[dict]:
                 # The host reports the provider currently bound in the platform config.
-                bound = config(platform_root).get("platform", {}).get("adapters", {})
+                bound = effective_platform_config().get("adapters", {})
                 provider = bound.get("analytics", "@kb-labs/adapters-analytics-sqlite")
                 return [{**row, "implementation": provider} if row["slot"] == "analytics" else row
                         for row in runtime_adapters]

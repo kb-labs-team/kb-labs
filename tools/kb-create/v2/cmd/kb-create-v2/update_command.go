@@ -64,21 +64,6 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 	if err := commandDeps.NodeCheck(); err != nil {
 		return updateCommandResult{}, sharedtoolchain.NodeCheckDiagnostic(err)
 	}
-	if input.Direct.MarketplaceRegistryURL == "" && input.Direct.MarketplaceSigningKeyEnv == "" && input.Direct.MarketplaceTokenEnv == "" && input.Direct.MarketplaceNpmURL == "" {
-		root := input.Direct.PlatformRoot
-		if root == "" {
-			root = defaultPlatformRoot()
-		}
-		if layout, err := versionroot.ForPlatformPath(root); err == nil {
-			if active, readErr := receipt.Read(layout.PlatformRoot()); readErr == nil && active.Plan.Request.MarketplaceSources != nil {
-				sources := active.Plan.Request.MarketplaceSources
-				input.Direct.MarketplaceRegistryURL = sources.RegistryURL
-				input.Direct.MarketplaceSigningKeyEnv = sources.SigningPublicKeyEnv
-				input.Direct.MarketplaceTokenEnv = sources.RegistryTokenEnv
-				input.Direct.MarketplaceNpmURL = sources.NpmURL
-			}
-		}
-	}
 	resolved, failure := resolvePlan(planInput{Operation: "update", Index: input.Index, RequestFile: input.RequestFile, Direct: input.Direct,
 		ScenarioID: input.ScenarioID, Answers: input.Answers, Resume: input.Resume, Executable: input.Executable, Arguments: input.Arguments})
 	if failure != nil {
@@ -146,7 +131,7 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 		if marshalErr != nil {
 			return updateCommandResult{}, contracts.NewDiag(contracts.CodeInputRequired, "the update request could not be encoded", "rerun `kb-create update` with the same request", marshalErr)
 		}
-		response := transport.PlanWith(encoded, resolved.Catalog, resolve.Options{LauncherVersion: buildVersion, Operation: resolve.OperationUpdate, BinarySource: plan.BinarySource, Registry: plan.Registry})
+		response := transport.PlanWith(encoded, resolved.Catalog, resolve.Options{LauncherVersion: buildVersion, Operation: resolve.OperationUpdate, BinarySource: plan.BinarySource, Registry: plan.Registry, ResolvedMarketplaceNpmURL: &plan.MarketplaceNpmURL})
 		if !response.OK {
 			return updateCommandResult{}, response.Error
 		}
@@ -197,7 +182,7 @@ func planUpdateWithMarketplaceLock(activeRoot string, plan contracts.ResolvedIns
 			"retry `"+retryCommand+"` with the same request", err)
 		return contracts.ResolvedInstallPlan{}, failure
 	}
-	response := transport.PlanWith(encoded, source, resolve.Options{LauncherVersion: buildVersion, Operation: resolve.OperationUpdate, BinarySource: plan.BinarySource, Registry: plan.Registry})
+	response := transport.PlanWith(encoded, source, resolve.Options{LauncherVersion: buildVersion, Operation: resolve.OperationUpdate, BinarySource: plan.BinarySource, Registry: plan.Registry, ResolvedMarketplaceNpmURL: &plan.MarketplaceNpmURL})
 	if !response.OK {
 		return contracts.ResolvedInstallPlan{}, response.Error
 	}
@@ -280,6 +265,11 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	if err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeInstallLayoutUnsupported, "The install root cannot use the required atomic layout.", "Run `"+contracts.ShellCommand("kb-create", "install", "--platform-root", "NEW_ROOT")+"` on Linux or macOS.", err)
 	}
+	release, err := state.AcquireOperation("update")
+	if err != nil {
+		return updateCommandResult{}, asDiag(err)
+	}
+	defer release()
 	root := layout.PlatformRoot()
 	previousReceipt, err := receipt.Read(root)
 	if err != nil {
@@ -337,11 +327,6 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 		return updateCommandResult{}, contracts.NewDiag("KB_INSTALL_LOG_UNAVAILABLE", "could not create local operation log", "check that the staged version root is writable", err)
 	}
 	defer transcript.Close()
-	release, err := state.AcquireOperation("update")
-	if err != nil {
-		return updateCommandResult{}, asDiag(err)
-	}
-	defer release()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -362,8 +347,7 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeInstallLayoutUnsupported, "the shared artifact cache path could not be resolved", "run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` before retrying the update", err)
 	}
 	deps := runtime.Dependencies{Artifacts: installer, CorrelationID: correlationID, Secrets: &store}
-	deps.PreserveGeneratedConfig = true
-	deps.VerificationConfigRoot = activeRoot
+	deps.SnapshotSourceRoot = activeRoot
 	deps.MarketplaceLockSourceRoot = activeRoot
 	if runtimeOverrides != nil {
 		if runtimeOverrides.Artifacts != nil {
@@ -378,7 +362,6 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 			deps.Secrets = &readOnly
 		}
 		deps.Progress = runtimeOverrides.Progress
-		deps.PreserveGeneratedConfig = true
 	}
 	deps.Host = nil
 	// Staging verification is deliberately offline. A second host would bind
@@ -446,6 +429,9 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeApplyFailed, "the verified update could not be atomically activated", updateActivationRetryHint(input), err)
 	}
 	activated = true
+	if err := layout.Retain(runningRoot); err != nil {
+		fmt.Fprintf(transcript, "Prune obsolete version roots: %v\n", err)
+	}
 	outcome, errorCode = "success", ""
 	return updateCommandResult{OK: true, Operation: "update", Receipt: updated, Snapshot: snapshotSummary(snapshot), HostRestarted: false,
 		PendingRestart: pendingRestart(updated, running, installRoot), LogPath: transcriptPath,

@@ -16,9 +16,9 @@ The V2 boundary is executable and covered by an offline journey test:
 - `resolve/` emits the immutable `ResolvedInstallPlan` and fails on missing or
   ambiguous providers instead of selecting one by iteration order.
 - `render/` projects that plan into the generated runtime config
-  `kb.config.jsonc` (including the host's own `host` section), with atomic
-  writes. There is no service-manager file: the platform runs as one host
-  process.
+  `.kb/generated/platform.json` in each version root, including the host's
+  own `host` section. The user can override these settings in the shared
+  `.kb/kb.config.jsonc`. The platform runs as one host process.
 - `verify/` checks the generated config and the plan's host declaration before
   a receipt is committed; a trial run of the host (`host.Prober`) proves that it
   really starts.
@@ -387,10 +387,12 @@ After a verified apply, V2 writes an immutable receipt containing:
 - engine journal/correlation ID and verification evidence;
 - snapshot parent/ID and active channel/version axes.
 
-Before update or uninstall, V2 creates a snapshot of receipt, generated
-configuration, service graph, managed locks and resolved artifacts. Failed
-verification restores that snapshot; `rollback --to <snapshot>` is explicit
-and uses the same engine/recovery model.
+Before update or uninstall, V2 creates a snapshot of the receipt, generated
+configuration, service graph, managed locks and resolved artifacts.
+`kb-create rollback --platform-root "$PLATFORM_ROOT" --snapshot "$SNAPSHOT_ID" --yes`
+rebuilds the selected snapshot in a separate version root and switches the
+active link once the receipt, generated config and artifacts are ready. The
+same update can be applied again after rollback.
 
 ## Errors, logs and diagnostics
 

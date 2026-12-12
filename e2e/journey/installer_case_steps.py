@@ -1450,8 +1450,9 @@ def verify_request_file_gateway_input(*, launcher: str, stable_index: Path,
             health_url = receipt.get("verification", {}).get("hostHealthUrl")
             installed_gateway = next((item for item in installed_plan.get("serviceGraph", {}).get("services", [])
                                       if item.get("id") == "gateway"), {})
-            config_path = active_platform_root(root) / layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')
-            config = json.loads(config_path.read_text(encoding="utf-8"))
+            config_path = active_platform_root(root) / layout_value("generatedRuntimeConfig")
+            original_config = config_path.read_bytes()
+            config = json.loads(original_config)
             gateway_config = (config.get("platform", {}).get("adapterOptions", {})
                               .get("serviceTransport", {}).get("services", {}).get("gateway", {}))
             marketplace_sources = config.get("marketplace", {}).get("sources", [])
@@ -1469,16 +1470,22 @@ def verify_request_file_gateway_input(*, launcher: str, stable_index: Path,
             if status.get("running") is not True or status.get("reachable") is not True:
                 raise RuntimeError("request-file Gateway install did not leave a running, reachable host")
 
-            updated = _data(run_command([launcher, "update", "--json", "--index", str(update_index),
-                                         "--platform-root", str(root), "--registry", registry]),
+            user_config = root / layout_value("sharedRuntimePaths.kb_kb_config_jsonc.statePath")
+            user_config.write_text('{\n  // operator setting\n  "analytics": {"enabled": false}\n}\n', encoding="utf-8")
+            user_before_update = user_config.read_bytes()
+            update_args = [launcher, "update", "--json", "--index", str(update_index),
+                           "--platform-root", str(root), "--registry", registry]
+            updated = _data(run_command(update_args),
                             "PC-001 request-file Gateway update")
-            updated_receipt = json.loads((active_platform_root(root) / ".kb/v2/receipt.json").read_text(encoding="utf-8"))
+            updated_root = active_platform_root(root)
+            updated_receipt = json.loads((updated_root / ".kb/v2/receipt.json").read_text(encoding="utf-8"))
             updated_plan = updated_receipt.get("plan", {})
             updated_request = updated_plan.get("request", {})
             updated_health = updated_receipt.get("verification", {}).get("hostHealthUrl")
             updated_gateway = next((item for item in updated_plan.get("serviceGraph", {}).get("services", [])
                                     if item.get("id") == "gateway"), {})
-            updated_config = json.loads((active_platform_root(root) / layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')).read_text(encoding="utf-8"))
+            updated_config_bytes = (updated_root / layout_value("generatedRuntimeConfig")).read_bytes()
+            updated_config = json.loads(updated_config_bytes)
             effective_gateway = (updated_config.get("platform", {}).get("adapterOptions", {})
                                  .get("serviceTransport", {}).get("services", {}).get("gateway", {}))
             updated_marketplace_sources = updated_config.get("marketplace", {}).get("sources", [])
@@ -1493,6 +1500,33 @@ def verify_request_file_gateway_input(*, launcher: str, stable_index: Path,
                     or effective_gateway.get("url") != gateway_url
                     or updated_marketplace_sources != [{"kind": "npm", "url": registry}]):
                 raise RuntimeError("update did not preserve the request-file Gateway and Marketplace config")
+            if user_config.read_bytes() != user_before_update:
+                raise RuntimeError("update modified the shared user config")
+            if updated_config["platform"]["version"] != updated_plan["serviceGraph"]["platformVersion"]:
+                raise RuntimeError("update did not activate matching generated config and receipt versions")
+
+            user_after_update = user_before_update.replace(b"operator setting", b"edited operator setting")
+            user_config.write_bytes(user_after_update)
+            snapshot_id = updated["snapshot"]["id"]
+            _data(run_command([launcher, "stop", "--json", "--platform-root", str(root)]),
+                  "S-316 stop before rollback")
+            _data(run_command([launcher, "rollback", "--json", "--yes", "--platform-root", str(root),
+                               "--snapshot", snapshot_id, "--registry", registry]),
+                  "S-316 rollback")
+            restored_root = active_platform_root(root)
+            restored_receipt = json.loads((restored_root / ".kb/v2/receipt.json").read_text(encoding="utf-8"))
+            if (restored_root == updated_root
+                    or restored_receipt["id"] != receipt["id"]
+                    or (restored_root / layout_value("generatedRuntimeConfig")).read_bytes() != original_config
+                    or user_config.read_bytes() != user_after_update):
+                raise RuntimeError("rollback did not restore the prior generated config and preserve shared settings")
+            _data(run_command(update_args), "S-316 repeat update after rollback")
+            repeated_root = active_platform_root(root)
+            repeated_receipt = json.loads((repeated_root / ".kb/v2/receipt.json").read_text(encoding="utf-8"))
+            if (repeated_root == restored_root or repeated_receipt["plan"]["planHash"] != updated_plan["planHash"]
+                    or (repeated_root / layout_value("generatedRuntimeConfig")).read_bytes() != updated_config_bytes
+                    or user_config.read_bytes() != user_after_update):
+                raise RuntimeError("the same update plan did not reactivate its generated config after rollback")
         finally:
             cleanup_installer_fixture_root(root, launcher, run_command)
 
@@ -2287,6 +2321,27 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
             assert_root_offset(persisted_plan, primary_ports, primary_transport_urls, 200,
                                "persisted explicit secondary receipt")
 
+            registry_path = (primary_root.parent / "pc001-gateway-xdg-data" / "kb-create"
+                             / "gateway-roots.json")
+            registry = json.loads(registry_path.read_text(encoding="utf-8"))
+            roots = registry.get("roots", [])
+            expected_roots = {
+                primary_receipt.get("installationId"): (str(primary_root.resolve()),
+                    primary_url.removesuffix("/health")),
+                explicit_receipt.get("installationId"): (str(explicit_root.resolve()),
+                    explicit_url.removesuffix("/health")),
+            }
+            if (not all(isinstance(installation_id, str) and installation_id
+                        for installation_id in expected_roots)
+                    or len(roots) != len(expected_roots)
+                    or len({row.get("installationId") for row in roots if isinstance(row, dict)}) != len(roots)
+                    or any(sum(1 for row in roots if isinstance(row, dict)
+                               and row.get("installationId") == installation_id
+                               and row.get("platformRoot") == expected_root
+                               and row.get("url") == expected_url) != 1
+                           for installation_id, (expected_root, expected_url) in expected_roots.items())):
+                raise RuntimeError("Gateway registry did not retain exactly one row for primary A and installed root C")
+
             next_plan = _data(run_command([launcher, "plan", "--json", "--index", str(stable_index),
                                            "--platform-channel", "stable", "--platform-root",
                                            str(explicit_root.parent / "root-d")]), "plan after stopped root allocation").get("plan", {})
@@ -2313,6 +2368,57 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
                  "platform.install", verify_gateway_addresses, cases=["PC-001.10", "PC-001.16"])
 
     return journey
+
+
+def isolated_gateway_registry_runner(*, primary_root: Path, env: Mapping[str, str],
+                                     run_command: CommandRunner) -> CommandRunner:
+    """Use a fresh registry seeded only with the primary installation for PC-001.10."""
+    primary_receipt_path = active_platform_root(primary_root) / ".kb/v2/receipt.json"
+    primary_receipt = json.loads(primary_receipt_path.read_text(encoding="utf-8"))
+    verification = primary_receipt.get("verification", {})
+    health_url = verification.get("hostHealthUrl") if isinstance(verification, dict) else None
+    installation_id = primary_receipt.get("installationId")
+    parsed = urlsplit(health_url) if isinstance(health_url, str) else None
+    if (not isinstance(installation_id, str) or not installation_id or parsed is None
+            or not parsed.scheme or not parsed.netloc):
+        raise RuntimeError("PC-001.10 primary receipt omitted its installation identity or Gateway URL")
+    primary_url = parsed._replace(path=parsed.path.removesuffix("/health").rstrip("/"),
+                                  query="", fragment="").geturl()
+    user_data_home = Path(env.get("XDG_DATA_HOME") or
+                          (Path(env.get("HOME", str(Path.home()))) / ".local" / "share"))
+    source_registry_path = user_data_home / "kb-create" / "gateway-roots.json"
+    try:
+        source_registry = json.loads(source_registry_path.read_text(encoding="utf-8"))
+        primary_rows = [row for row in source_registry.get("roots", [])
+                        if isinstance(row, dict) and row.get("installationId") == installation_id]
+    except (OSError, UnicodeError, json.JSONDecodeError, AttributeError) as error:
+        raise RuntimeError("PC-001.10 primary Gateway registry row is unavailable") from error
+    if len(primary_rows) != 1:
+        raise RuntimeError("PC-001.10 expected exactly one registered Gateway row for primary root A")
+    primary_row = primary_rows[0]
+    if (primary_row.get("platformRoot") != str(primary_root.resolve())
+            or primary_row.get("url") != primary_url):
+        raise RuntimeError("PC-001.10 primary Gateway registry row disagrees with its receipt")
+    data_home = primary_root.parent / "pc001-gateway-xdg-data"
+    registry_dir = data_home / "kb-create"
+    registry_dir.mkdir(parents=True, exist_ok=True)
+    registry_path = registry_dir / "gateway-roots.json"
+    registry = {
+        "schema": 2,
+        "roots": [primary_row],
+    }
+    registry_path.write_text(json.dumps(registry, indent=2) + "\n", encoding="utf-8")
+    registry_path.chmod(0o600)
+
+    def run_isolated(args: list[str], **kwargs):
+        command_env = dict(env)
+        supplied_env = kwargs.pop("env", None)
+        if supplied_env:
+            command_env.update(supplied_env)
+        command_env["XDG_DATA_HOME"] = str(data_home)
+        return run_command(args, env=command_env, **kwargs)
+
+    return run_isolated
 
 
 def run_json_install_project_step(*, mode: str, launcher: str, stable_index: Path,
@@ -2854,7 +2960,7 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                  lambda: verify_request_file_gateway_input(
                      launcher=launcher, stable_index=stable_index, update_index=update_index,
                      registry=registry, run_command=run_command),
-                 cases=["PC-001.20"])
+                 cases=["PC-001.20", "S-316.4"])
 
     def isolated_container_install() -> None:
         with tempfile.TemporaryDirectory(prefix="pc001-container-") as temporary:
@@ -3022,7 +3128,7 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                  isolated_container_install, cases=["PC-001.17", "PC-001.18", "S-023.17", "S-050.8", "S-223.4"])
 
     def inspect_generated_config() -> None:
-        config_path = active_platform_root(apply_root) / layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')
+        config_path = active_platform_root(apply_root) / layout_value("generatedRuntimeConfig")
         if not config_path.is_file():
             raise RuntimeError("apply did not generate the runtime config")
         config = json.loads(_without_jsonc_comments(config_path.read_text()))
@@ -3113,6 +3219,9 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
 
     secret_root = platform_root.parent / "s181-secret-root"
     explicit_gateway_root = platform_root.parent / "pc001-explicit-gateway-root"
+    gateway_command = isolated_gateway_registry_runner(
+        primary_root=platform_root, env=env or {}, run_command=run_command)
+
     def secret_apply() -> None:
         if not secret_value:
             raise RuntimeError("isolated journey secret is unavailable for S-181.3")
@@ -3123,18 +3232,18 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
         plan_args = [launcher, "plan", "--json", "--index", str(stable_index),
                      "--platform-channel", "stable", "--platform-root", str(secret_root),
                      "--service-profile", "default", "--scenario", "custom", "--scenario-answers", answers]
-        preview = _data(run_command(plan_args), "secondary secure plan").get("plan", {})
+        preview = _data(gateway_command(plan_args), "secondary secure plan").get("plan", {})
         preview_gateway = preview.get("request", {}).get("gatewayUrl")
         config = external_transport_config(primary_plan)
         with private_json_file(config, secret_root.parent, ".pc001-config-") as config_path:
-            planned = _data(run_command([*plan_args, "--config", str(config_path)]),
+            planned = _data(gateway_command([*plan_args, "--config", str(config_path)]),
                             "configured secondary secure plan").get("plan", {})
             if planned.get("request", {}).get("gatewayUrl") != preview_gateway:
                 raise RuntimeError("secondary install config changed its automatically allocated Gateway URL")
             with secondary_install_request_file(planned, secret_root) as request_path:
-                apply_result = run_command([launcher, "apply", "--json", "--index", str(stable_index),
-                                            "--input", str(request_path), "--config", str(config_path),
-                                            "--secret-env", "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD"])
+                apply_result = gateway_command([launcher, "apply", "--json", "--index", str(stable_index),
+                                                "--input", str(request_path), "--config", str(config_path),
+                                                "--secret-env", "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD"])
         payload = _data(apply_result, "secret apply")
         if not shim_owner_matches(payload, install_root=secret_root, expected_owner=platform_root):
             raise RuntimeError(f"secret apply changed the live command owner: {payload.get('shim')}")
@@ -3206,7 +3315,7 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
     run_fixture_group(journey, "gateway allocation", lambda: run_gateway_allocation_step(
         mode=mode, launcher=launcher, stable_index=stable_index,
         primary_root=platform_root, automatic_root=secret_root,
-        explicit_root=explicit_gateway_root, run_command=run_command))
+        explicit_root=explicit_gateway_root, run_command=gateway_command))
 
     def verify_primary_spellings() -> None:
         verify_primary_installation_spellings(
@@ -3601,7 +3710,7 @@ def run_installer_fixture_steps(*, mode: str, launcher: str, platform_root: Path
             _add_installed_manifest_requirement(root, requirement)
             result = run_command([launcher, "doctor", "--fix", "--platform-root", str(root), "--json"])
             payload = _data(result, "doctor safe-default repair")
-            config = active_path(root, "sharedRuntimePaths.kb_kb_config_jsonc.platformPath").read_text()
+            config = active_path(root, "generatedRuntimeConfig").read_text()
             if payload.get("operation") != "doctor-fix" or not payload.get("snapshot", {}).get("id") or "hostRestarted" not in payload:
                 raise RuntimeError("doctor --fix omitted operation, snapshot, or host restart result")
             if "manifest-safe-value" not in config:
@@ -3618,7 +3727,7 @@ def run_installer_fixture_steps(*, mode: str, launcher: str, platform_root: Path
             _add_installed_manifest_requirement(root, requirement)
             inject_existing_fault(
                 root, "currentLink", lambda _current: None,
-                layout_value("sharedRuntimePaths.kb_kb_config_jsonc.platformPath"))
+                layout_value("generatedRuntimeConfig"))
             result = run_command([launcher, "doctor", "--fix", "--platform-root", str(root), "--json"])
             envelope, payload = _payload(result, "doctor fix unresolved input")
             repair = payload.get("repair", {})

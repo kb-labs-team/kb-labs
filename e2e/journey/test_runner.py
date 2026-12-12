@@ -25,7 +25,8 @@ from installer_case_steps import (commit_marketplace_install_record,
                                   first_admin_credential_disclosed_once,
                                   requested_commit_marketplace_install_satisfied)
 import runner
-from runner import (REGISTRY, _healthy_workflow_run_detail, marketplace_install_flags,
+from runner import (REGISTRY, _healthy_workflow_run_detail, journey_component_install_args,
+                    marketplace_install_flags,
                     read_apply_result, registry_gateway_url_from_plan, registry_install_config)
 import journey_resources
 
@@ -91,6 +92,24 @@ class HealthyWorkflowRunLookupTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "KB_RUNTIME_WORKFLOW_UNAVAILABLE"):
             _healthy_workflow_run_detail(result)
+
+
+class JourneyComponentInstallArgsTests(unittest.TestCase):
+    # case: S-120.1
+    def test_local_explore_installs_components_used_by_journey_claims(self):
+        self.assertEqual(
+            journey_component_install_args("service-local:explore", "explore", "local", "default"),
+            ["--components", "mcp,studio,workflow"],
+        )
+
+    def test_other_runner_profiles_keep_their_component_selection(self):
+        for selector, scenario, mode, variant in (
+            ("service-secured:explore", "explore", "secured", "secured"),
+            ("service-local:explore", "explore", "local", "studio"),
+            ("agent:commit", "commit", "local", "default"),
+        ):
+            with self.subTest(selector=selector, variant=variant):
+                self.assertEqual(journey_component_install_args(selector, scenario, mode, variant), [])
 
 
 class WorkflowHostStateBoundaryTests(unittest.TestCase):
@@ -2222,6 +2241,52 @@ class ProjectRegistrationContractTests(unittest.TestCase):
 
 
 class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
+    def test_missing_doctor_sentinel_is_persisted_through_apply(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-doctor-secret-setup-") as temp:
+            root = Path(temp)
+            home = root / "home"
+            platform = root / "platform"
+            current = platform / "current"
+            receipt = current / ".kb/v2/receipt.json"
+            secret_state = platform / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+            home.mkdir()
+            receipt.parent.mkdir(parents=True)
+            secret_state.parent.mkdir(parents=True)
+            receipt.write_text(json.dumps({"plan": {"request": {
+                "platformRoot": str(platform), "serviceProfile": "default",
+            }}}), encoding="utf-8")
+            secret_state.write_text(json.dumps({
+                "schema": 2, "generation": 1,
+                "requirements": {"gateway.internalSecret": "previous-configured-value"},
+            }), encoding="utf-8")
+            secret = "doctor-test-secret-sentinel"
+            seen = []
+
+            def apply(args, *, env, timeout):
+                seen.append(args)
+                secret_state.write_text(json.dumps({
+                    "schema": 2, "generation": 2,
+                    "requirements": {"gateway.internalSecret": secret},
+                }), encoding="utf-8")
+                return (subprocess.CompletedProcess(args, 0, json.dumps({"ok": True,
+                    "data": {"operation": "apply"}}), ""), 0.0)
+
+            with (patch.object(runner, "HOME", home),
+                  patch.object(runner, "PLATFORM", platform),
+                  patch.object(runner, "PLATFORM_CURRENT", current),
+                  patch.object(runner, "run", side_effect=apply)):
+                self.assertTrue(runner.ensure_doctor_secret_configured(
+                    "kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret}, secret))
+
+            self.assertEqual(len(seen), 1)
+            args = seen[0]
+            self.assertIn("--input", args)
+            self.assertIn(str(platform), args)
+            self.assertIn("gateway.internalSecret=KB_JOURNEY_DOCTOR_SECRET", args)
+            self.assertEqual(list(home.glob(".doctor-secret-request-*.json")), [])
+
     def test_receipt_diagnostic_checks_the_stored_secret_and_all_output_streams(self):
         runner = importlib.import_module("runner")
         with tempfile.TemporaryDirectory(prefix="journey-broken-doctor-") as temp:

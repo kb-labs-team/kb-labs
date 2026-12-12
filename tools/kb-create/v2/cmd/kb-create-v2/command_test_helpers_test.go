@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -115,6 +116,15 @@ func writeVersionedReceipt(t *testing.T, root string, installed contracts.Instal
 	}
 	if err := receipt.Write(stage, installed); err != nil {
 		t.Fatal(err)
+	}
+	if installed.Plan.Host != nil {
+		config := filepath.Join(stage, contracts.GeneratedRuntimeConfigPath())
+		if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(config, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	version := installed.Plan.ServiceGraph.PlatformVersion
 	if version == "" {

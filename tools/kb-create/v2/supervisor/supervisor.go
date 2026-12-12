@@ -6,6 +6,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -33,9 +34,10 @@ type Supervisor struct {
 
 	// mu guards Runner and exit; a control restart holds it for the whole swap
 	// so the exit watcher never mistakes an intended stop for a death.
-	mu      sync.Mutex
-	exit    ExitRecord
-	changed chan struct{}
+	mu       sync.Mutex
+	exit     ExitRecord
+	identity Record
+	changed  chan struct{}
 }
 
 // A host child that dies unexpectedly is restarted at most MaxRestarts times
@@ -93,13 +95,14 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	if err := host.WriteRecordFile(s.State.SupervisorPID(), append(data, '\n')); err != nil {
 		return contracts.NewDiag("KB_HOST_STATE_DIR_UNWRITABLE", "Cannot write to the state directory "+s.State.Dir+".", "Fix the directory permissions or free disk space.", err)
 	}
-	defer os.Remove(s.State.SupervisorPID())
+	s.identity = record
+	defer s.removeRecord(s.State.SupervisorPID())
 	if err := s.prepareHostStart(s.Runner); err != nil {
 		return err
 	}
 	// A record left by a crashed supervisor describes a child that is not ours.
-	_ = os.Remove(s.State.HostExit())
-	defer os.Remove(s.State.HostExit())
+	s.removeRecord(s.State.HostExit())
+	defer s.removeRecord(s.State.HostExit())
 	started, err := s.Runner.Start(ctx)
 	if err != nil {
 		return err
@@ -116,6 +119,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	s.watch(ctx)
 	// Close the channel first so no restart races the shutdown stop.
 	_ = server.Close()
+	if err := s.State.ValidateDirectory(); err != nil {
+		return err
+	}
 	_, err = s.Runner.Stop(context.Background())
 	return err
 }
@@ -153,7 +159,7 @@ func (s *Supervisor) recover(ctx context.Context, dead *host.ProcessRunner) {
 		}
 		now := time.Now().UTC()
 		kept, spent := spendRestart(s.exit.Restarts, now)
-		s.exit = ExitRecord{ChildPID: s.exit.ChildPID, Died: true, At: now, Cause: cause, Restarts: kept, Exhausted: spent}
+		s.exit = ExitRecord{ChildPID: s.exit.ChildPID, Died: true, At: now, Cause: cause, Restarts: kept, Exhausted: spent, lastChild: s.exit.lastChild}
 		s.writeExit()
 		exhausted := s.exit.Exhausted
 		s.mu.Unlock()
@@ -165,34 +171,74 @@ func (s *Supervisor) recover(ctx context.Context, dead *host.ProcessRunner) {
 			return
 		case <-time.After(restartDelay):
 		}
-		s.mu.Lock()
-		if s.Runner != host.Runner(dead) {
-			s.mu.Unlock()
+		err := s.recoverChild(ctx, dead)
+		if err == nil || ctx.Err() != nil {
 			return
 		}
-		_, _ = dead.Status(ctx) // drops the dead child's pid record
-		var startErr error
-		var started host.Info
-		s.retireExit()
-		if startErr = s.prepareHostStart(dead); startErr == nil {
-			started, startErr = dead.Start(ctx)
-		}
-		if startErr == nil {
-			s.recordStart(started.PID)
-		}
-		s.mu.Unlock()
-		if startErr == nil {
-			return
-		}
-		cause = "restart failed: " + startErr.Error()
+		cause = "restart failed: " + err.Error()
 	}
+}
+
+// recoverChild waits for concurrent launcher operations without spending
+// restart attempts. It reopens the exact tree of the departed child while
+// holding the same operation lease as update, rollback, and explicit restart.
+func (s *Supervisor) recoverChild(ctx context.Context, dead *host.ProcessRunner) error {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		release, err := s.State.AcquireOperation("recover-host")
+		if err == nil {
+			defer release()
+			return s.startRecoveredChild(ctx, dead)
+		}
+		var failure *diag.Diag
+		if !errors.As(err, &failure) || failure.Code != contracts.CodeOperationInProgress {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
+		}
+	}
+	return ctx.Err()
+}
+
+func (s *Supervisor) startRecoveredChild(ctx context.Context, dead *host.ProcessRunner) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.Runner != host.Runner(dead) {
+		return nil
+	}
+	recovered, err := host.NewVersionRunner(dead.InstallRoot, dead.TreeRoot, dead.Identity.ReceiptID)
+	if err != nil {
+		return err
+	}
+	if recovered.InstallationID != dead.InstallationID {
+		return fmt.Errorf("installation ownership changed after the host started")
+	}
+	recovered.Operation = dead.Operation
+	_, _ = dead.Status(ctx) // drops the dead child's pid record
+	s.retireExit()
+	if err := s.prepareHostStart(recovered); err != nil {
+		return err
+	}
+	started, err := recovered.Start(ctx)
+	if err != nil {
+		return err
+	}
+	s.Runner = recovered
+	s.recordStart(started.PID)
+	return nil
 }
 
 // retireExit withdraws the previous death record before a new host child is
 // started: from then on a dead child can only be the new one, whose death the
 // supervisor has not recorded yet. The caller holds s.mu.
 func (s *Supervisor) retireExit() {
-	s.exit = ExitRecord{Restarts: s.exit.Restarts}
+	s.exit = ExitRecord{Restarts: s.exit.Restarts, lastChild: s.exit.lastChild}
 	s.writeExit()
 }
 
@@ -200,7 +246,19 @@ func (s *Supervisor) retireExit() {
 // previous death record. The caller holds s.mu.
 func (s *Supervisor) recordStart(pid int) {
 	s.exit = ExitRecord{ChildPID: pid, Restarts: s.exit.Restarts}
+	if child, ok := s.Runner.(*host.ProcessRunner); ok {
+		s.exit.lastChild = &lastChildRecord{
+			ChildVersion:  ChildVersion{TreeRoot: child.TreeRoot, ReceiptID: child.Identity.ReceiptID},
+			SupervisorPID: s.identity.PID, SupervisorIdentity: s.identity.ProcessIdentity, InstallationID: child.InstallationID,
+		}
+	}
 	s.writeExit()
+}
+
+func (s *Supervisor) removeRecord(path string) {
+	if s.State.ValidateDirectory() == nil {
+		_ = os.Remove(path)
+	}
 }
 
 // writeExit persists s.exit; the record is advisory, so a failure is reported
@@ -232,6 +290,14 @@ func (s *Supervisor) prepareHostStart(runner host.Runner) error {
 }
 
 func (s *Supervisor) restart(ctx context.Context, interrupt bool) (control.RestartResponse, error) {
+	release, err := s.State.AcquireOperation("restart")
+	if err != nil {
+		return control.RestartResponse{}, err
+	}
+	defer release()
+	if err := ctx.Err(); err != nil {
+		return control.RestartResponse{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous, ok := s.Runner.(*host.ProcessRunner)

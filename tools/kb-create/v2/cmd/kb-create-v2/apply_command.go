@@ -209,7 +209,7 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 		if marshalErr != nil {
 			return applyCommandResult{}, contracts.NewDiag(contracts.CodeInputRequired, "the install request could not be encoded", "rerun `kb-create apply` with the same request", marshalErr)
 		}
-		response := transport.PlanWith(encoded, resolved.Catalog, resolve.Options{LauncherVersion: buildVersion, BinarySource: planned.BinarySource, Registry: planned.Registry})
+		response := transport.PlanWith(encoded, resolved.Catalog, resolve.Options{LauncherVersion: buildVersion, BinarySource: planned.BinarySource, Registry: planned.Registry, ResolvedMarketplaceNpmURL: &planned.MarketplaceNpmURL})
 		if !response.OK {
 			return applyCommandResult{}, response.Error
 		}
@@ -421,23 +421,15 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 		return applyCommandResult{}, failure
 	}
 	if planned.Host != nil {
-		roots := make([]gateway.Root, 0, 2)
+		var shimOwner string
 		if owner, ok := shim.Owner(input.Executable); ok && !shim.Correct(input.Executable, platformRoot) {
-			ownerLayout, layoutErr := versionroot.ForPlatformPath(owner)
-			if layoutErr == nil {
-				if activeOwner, ownerErr := receipt.Read(ownerLayout.PlatformRoot()); ownerErr == nil {
-					if ownerURL := recordedGatewayURL(activeOwner); ownerURL != "" {
-						roots = append(roots, gateway.Root{PlatformRoot: ownerLayout.PlatformRoot(), URL: ownerURL})
-					}
-				}
-			}
+			shimOwner = owner
 		}
 		origin, originErr := gateway.OriginFromHealthURL(applied.Verification.HostHealthURL)
 		if originErr != nil {
 			return applyCommandResult{}, contracts.HostSpecDiagnostic("the applied Gateway address could not be recorded", "rerun `"+contracts.ShellCommand("kb-create", "update", "--platform-root", root)+"` after checking the receipt", originErr.Error(), originErr)
 		}
-		roots = append(roots, gateway.Root{PlatformRoot: platformRoot, URL: origin})
-		if err := (gateway.Registry{OperationRoot: root}).Writer(gateway.Apply).RegisterMany(roots); err != nil {
+		if err := (gateway.Registry{OperationRoot: root}).Writer(gateway.Apply).RegisterWithShimOwner(platformRoot, origin, shimOwner); err != nil {
 			return applyCommandResult{}, asDiag(err)
 		}
 	}

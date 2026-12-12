@@ -223,7 +223,7 @@ def run_platform_update_variant_steps(
         target = _target(bad_checksum_index)
         _request_for(request_file, target, request)
         before_receipt = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
-        before_config = hashlib.sha256((platform_root / layout_relative('currentLink', layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath'))).read_bytes()).hexdigest()
+        before_config = hashlib.sha256((platform_root / layout_relative('currentLink', layout_value('generatedRuntimeConfig'))).read_bytes()).hexdigest()
         shared_before = capture_shared_update_state()
         result = cli([launcher, "update", "--platform-root", root, "--json", "--index",
                       str(bad_checksum_index), "--input", str(request)])
@@ -237,7 +237,7 @@ def run_platform_update_variant_steps(
             raise RuntimeError("bad-checksum update did not return the exact catalogued apply failure")
         if hashlib.sha256(receipt_path.read_bytes()).hexdigest() != before_receipt:
             raise RuntimeError("checksum failure changed the active receipt")
-        if hashlib.sha256((platform_root / layout_relative('currentLink', layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath'))).read_bytes()).hexdigest() != before_config:
+        if hashlib.sha256((platform_root / layout_relative('currentLink', layout_value('generatedRuntimeConfig'))).read_bytes()).hexdigest() != before_config:
             raise RuntimeError("checksum failure changed generated config")
         assert_shared_update_state_unchanged("checksum failure", shared_before)
         status = _payload(cli([launcher, "status", "--platform-root", root, "--json"]), "status after checksum failure")
@@ -255,7 +255,7 @@ def run_platform_update_variant_steps(
             target = _target(index)
             _request_for(request_file, target, request)
             receipt_hash = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
-            config_path = platform_root / layout_relative('currentLink', layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath'))
+            config_path = platform_root / layout_relative('currentLink', layout_value('generatedRuntimeConfig'))
             config_hash = hashlib.sha256(config_path.read_bytes()).hexdigest()
             shared_before = capture_shared_update_state()
             result = cli([launcher, "update", "--platform-root", root, "--index", str(index),

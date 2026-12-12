@@ -126,7 +126,7 @@ func TestOfflineJourneyUsesResolvedGraphAsSingleTruth(t *testing.T) {
 	if err != nil || loaded.Plan.PlanHash != plan.PlanHash {
 		t.Fatalf("receipt %#v, %v", loaded, err)
 	}
-	config, err := os.ReadFile(filepath.Join(layout.PlatformRoot(), ".kb", "kb.config.jsonc"))
+	config, err := os.ReadFile(filepath.Join(layout.PlatformRoot(), contracts.GeneratedRuntimeConfigPath()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestOfflineApplyCompletesPluginAndWorkflowReadyPath(t *testing.T) {
 	if !foundPlugin {
 		t.Fatalf("installed artifacts = %#v, plugin outcome is missing", artifacts.installed)
 	}
-	config, err := os.ReadFile(filepath.Join(layout.PlatformRoot(), ".kb", render.ConfigFilename))
+	config, err := os.ReadFile(filepath.Join(layout.PlatformRoot(), contracts.GeneratedRuntimeConfigPath()))
 	if err != nil {
 		t.Fatal(err)
 	}

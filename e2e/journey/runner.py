@@ -221,6 +221,15 @@ def runner_scenario(name: str, *, secured: bool) -> dict:
     }
 
 
+def journey_component_install_args(runner_selector: str, scenario: str,
+                                  mode: str, variant: str) -> list[str]:
+    """Install the optional capabilities exercised by the full local Explore Journey."""
+    if (runner_selector == "service-local:explore" and scenario == "explore"
+            and mode == "local" and variant == "default"):
+        return ["--components", "mcp,studio,workflow"]
+    return []
+
+
 def run_selected_first_value_smoke(graph: FlowGraph, check: Callable[[], object]):
     """Run the Commit execution smoke only when the selected journey needs it."""
     return run_selected_smoke(graph, "kb commit first value", "platform.install", check)
@@ -1290,19 +1299,53 @@ def _healthy_workflow_run_detail(result: CompletedProcess[str]) -> dict[str, Any
     return detail if isinstance(detail, dict) else None
 
 
+def ensure_doctor_secret_configured(launcher: str, env: dict[str, str], secret: str) -> bool:
+    """Persist the redaction sentinel through kb-create before doctor inspects the root."""
+    secret_state = PLATFORM / layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+
+    def contains_secret() -> bool:
+        try:
+            state = json.loads(secret_state.read_text(encoding="utf-8"))
+            return state.get("requirements", {}).get("gateway.internalSecret") == secret
+        except (OSError, json.JSONDecodeError, AttributeError):
+            return False
+
+    if contains_secret():
+        return True
+    receipt_path = PLATFORM_CURRENT / ".kb" / "v2" / "receipt.json"
+    request_path = HOME / f".doctor-secret-request-{uuid.uuid4().hex}.json"
+    try:
+        receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
+        request = receipt_data.get("plan", {}).get("request")
+        if not isinstance(request, dict):
+            return False
+        descriptor = os.open(request_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as request_file:
+            json.dump(request, request_file)
+            request_file.write("\n")
+        args = [launcher, "apply", "--json", "--index",
+                str(HOME / ".local/share/kb-create/release-index.json"),
+                "--input", str(request_path), "--platform-root", str(PLATFORM),
+                "--secret-env", "gateway.internalSecret=KB_JOURNEY_DOCTOR_SECRET"]
+        result, _ = run(args, env=env, timeout=1200)
+        if result.returncode != 0:
+            return False
+        read_apply_result(result)
+        return contains_secret()
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, AttributeError):
+        return False
+    finally:
+        try:
+            request_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def verify_broken_install_doctor(launcher: str, env: dict[str, str]) -> None:
     receipt = PLATFORM_CURRENT / ".kb" / "v2" / "receipt.json"
     hidden_receipt = receipt.with_name("receipt.journey-hidden.json")
     known_project_file = PROJECT / "note.txt"
     doctor_secret = env.get("KB_JOURNEY_DOCTOR_SECRET")
-    secret_state = PLATFORM / layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
-    secret_is_stored = False
-    if doctor_secret:
-        try:
-            state = json.loads(secret_state.read_text(encoding="utf-8"))
-            secret_is_stored = state.get("requirements", {}).get("gateway.internalSecret") == doctor_secret
-        except (OSError, json.JSONDecodeError, AttributeError):
-            secret_is_stored = False
     try:
         project_file_before = known_project_file.read_bytes()
     except OSError:
@@ -1311,6 +1354,7 @@ def verify_broken_install_doctor(launcher: str, env: dict[str, str]) -> None:
     if not receipt.is_file() or hidden_receipt.exists():
         fail("broken-install doctor fixture requires one active receipt")
         return
+    secret_is_stored = bool(doctor_secret and ensure_doctor_secret_configured(launcher, env, doctor_secret))
     receipt_before = receipt.read_bytes()
     os.replace(receipt, hidden_receipt)
     try:
@@ -1729,6 +1773,9 @@ def _main(*, update_variant_runner=None):
         args = [launcher, operation, "--json", "--index", str(HOME / ".local/share/kb-create/release-index.json"),
                 "--platform-root", str(PLATFORM), "--service-profile", "default", "--scenario", install_scenario,
                 "--registry", REGISTRY, *marketplace_flags, "--project-root", str(PROJECT)]
+        if operation == "install":
+            args.extend(journey_component_install_args(
+                CASE_JOURNEY.runner_selector, SCENARIO, mode, VARIANT))
         if VARIANT.endswith("secured"):
             answers = json.dumps({
                 "access.mode": "secured",
@@ -1994,7 +2041,7 @@ def _main(*, update_variant_runner=None):
         report_root = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).parent
         CLEAN_INSTALL_EVIDENCE_CAPTURE = capture_clean_install_artifacts(
             report_root=report_root, run_id=CLEAN_INSTALL_EVIDENCE_RUN_ID, claim_id="PC-001.2",
-            config_path=PLATFORM_CURRENT / ".kb" / "kb.config.jsonc",
+            config_path=PLATFORM_CURRENT / layout_value("generatedRuntimeConfig"),
             installation_root=PLATFORM,
             invocation_log_path=CLEAN_INSTALL_ATTEMPT_ROOT / "invocations" / "calls.jsonl",
         )

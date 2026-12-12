@@ -152,17 +152,15 @@ class MarketplaceStepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="kb-marketplace-config-layout-") as directory:
             platform = Path(directory) / "platform"
             active = platform / "versions" / "1.0.0"
-            (active / ".kb").parent.mkdir(parents=True)
-            (platform / "state").mkdir(parents=True)
-            config = platform / "state" / "kb.config.jsonc"
+            config = active / ".kb/generated/platform.json"
+            config.parent.mkdir(parents=True)
             config.write_text('{"marketplace":{"sources":[]}}\n', encoding="utf-8")
-            (active / ".kb").symlink_to("../../state", target_is_directory=True)
             (platform / "current").symlink_to("versions/1.0.0", target_is_directory=True)
 
             resolved = marketplace_platform_config_path(platform)
 
             self.assertEqual(resolved.read_text(encoding="utf-8"), config.read_text(encoding="utf-8"))
-            self.assertNotEqual(resolved, platform / ".kb" / "kb.config.jsonc")
+            self.assertEqual(resolved, config.resolve())
 
     # case: S-010.8
     def test_transitive_npm_fixture_dependency_is_not_platform_scoped(self):
@@ -410,8 +408,9 @@ class MarketplaceStepTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, json.dumps(rendered), "")
 
             platform_root = project / "platform"
-            (platform_root / ".kb").mkdir(parents=True)
-            (platform_root / ".kb" / "kb.config.jsonc").write_text(
+            config_path = platform_root / ".kb/generated/platform.json"
+            config_path.parent.mkdir(parents=True)
+            config_path.write_text(
                 '{"marketplace":{"sources":[{"signingPublicKey":"${KB_JOURNEY_MARKETPLACE_PUBLIC_KEY}",'
                 '"authToken":"${KB_JOURNEY_MARKETPLACE_TOKEN}"}]}}\n')
             env = {"HOME": directory, "KB_JOURNEY_PLATFORM_ROOT": str(project / "platform"),
@@ -1136,7 +1135,7 @@ class MarketplaceStepTests(unittest.TestCase):
             (project / ".kb" / "kb.config.json").write_text("{}\n")
             platform_root = home / "kb-platform"
             active_platform = create_test_install_container(platform_root)
-            platform_config = active_platform / ".kb" / "kb.config.jsonc"
+            platform_config = active_platform / ".kb/generated/platform.json"
             platform_config.parent.mkdir(parents=True)
             platform_config.write_text(json.dumps({"gateway": {"access": {"mode": "local"}}}))
             receipt = active_platform / ".kb" / "v2" / "receipt.json"
