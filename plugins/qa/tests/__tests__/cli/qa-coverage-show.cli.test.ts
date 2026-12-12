@@ -53,7 +53,7 @@ function executeCoverageCommand(context: unknown, input: unknown): unknown {
 afterEach(() => { for (const dir of dirs.splice(0)) { rmSync(dir, { recursive: true, force: true }); } });
 
 describe('qa:coverage-show evidence mode', () => {
-  it('accepts native macOS reports while retaining failed release claims', async () => {
+  it('accepts supplemental native macOS reports while retaining Journey claim results', async () => {
     const root = fixture();
     const scenario = join(root, 'docs', 'qa', 'scenarios', 'S-010-example.md');
     const catalog = readFileSync(scenario, 'utf8');
@@ -65,11 +65,18 @@ describe('qa:coverage-show evidence mode', () => {
     const writerUrl = new URL('../../../../../e2e/journey/native-macos-install.mjs', import.meta.url);
     const { nativeCaseReport } = await import(writerUrl.href);
     const run = join(root, 'runs', 'native.json');
+    const journeyRun = join(root, 'runs', 'journey.json');
     const ui = { warn: vi.fn(), success: vi.fn() };
     for (const [status, passed] of [['PASS', true], ['FAIL', false]] as const) {
       writeFileSync(run, JSON.stringify(nativeCaseReport(status, 'native smoke failed')));
+      writeFileSync(journeyRun, JSON.stringify({
+        schema: 'kb.qa-case-run/v2',
+        runId: `journey-${status.toLowerCase()}`,
+        mode: 'local',
+        claims: ['S-298.1', 'S-261.2'].map(claimId => ({ claimId, kind: 'journey', status })),
+      }));
       const result = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
-        run, level: 'all', mode: 'local', json: true,
+        run: `${run},${journeyRun}`, level: 'all', mode: 'local', json: true,
       } } as never);
       expect(result).toMatchObject({ schema: 'kb.qa-case-coverage/v1', releasePassed: passed });
     }

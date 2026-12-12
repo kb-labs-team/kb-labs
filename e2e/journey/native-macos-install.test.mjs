@@ -74,7 +74,7 @@ test('native macOS smoke binds the candidate but does not publish product Journe
     releaseIndexBytes: indexBytes,
   });
   const report = nativeCaseReport('FAIL', 'fixture failure', identity);
-  assert.equal(report.case_run.mode, 'supplemental');
+  assert.equal(report.case_run.mode, 'local');
   assert.deepEqual(report.case_run.claims, []);
 
   assert.deepEqual(report.case_run.profile, { os: 'darwin', surface: 'native-installed-cli' });

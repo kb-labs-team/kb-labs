@@ -5,7 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-// Supplemental install evidence is not an installed Journey claim owner.
+// Supplemental install evidence reflects local host execution, but does not
+// own an installed Journey claim.
 export const cases = [];
 
 export function nativeCaseReport(status, failure = '', releaseCandidate = null) {
@@ -13,7 +14,7 @@ export function nativeCaseReport(status, failure = '', releaseCandidate = null) 
     case_run: {
       schema: 'kb.qa-case-run/v2',
       runId: `native-macos-${randomUUID()}`,
-      mode: 'supplemental',
+      mode: 'local',
       profile: { os: 'darwin', surface: 'native-installed-cli' },
       ...(releaseCandidate ? { releaseCandidate } : {}),
       claims: cases.map(claimId => ({ claimId, kind: 'journey', status })),
