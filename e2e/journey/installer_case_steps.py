@@ -58,7 +58,8 @@ from journey_resources import (installer_case_fixture_root, installer_scenario_r
                                active_platform_root,
                                register_preserved_fixture_root,
                                resource_root, snapshot_tree, workspace_resource)
-from commit_fixture import commit_fixture_source_version
+from commit_fixture import (candidate_commit_fixture_version,
+                             commit_fixture_source_version)
 from service_port_assertions import (assert_managed_root_offset, assert_root_offset, service_ports,
                                      service_transport_ports, service_transport_urls)
 from journey_selection import JourneySelection
@@ -146,10 +147,30 @@ def assert_unselected_capability_absent(status: int, body: bytes, capability: st
                                f"expected {expected_error_code}")
 
 
+def component_profile_environment(base_env: Mapping[str, str], home: Path, *,
+                                  profile_index: int, registry: str) -> dict[str, str]:
+    """Isolate an S-348 profile and route package resolution through its candidate registry."""
+    if not registry:
+        raise RuntimeError("component selection requires the candidate npm registry URL")
+    child_env = dict(base_env)
+    child_env["HOME"] = str(home)
+    child_env["XDG_DATA_HOME"] = str(home / ".local" / "share")
+    child_env["XDG_CONFIG_HOME"] = str(home / ".config")
+    child_env["XDG_CACHE_HOME"] = str(home / ".cache")
+    child_env["KB_JOURNEY_HOME_LABEL"] = f"s348-profile-{profile_index}"
+    child_env["NPM_CONFIG_REGISTRY"] = registry
+    child_env["npm_config_registry"] = registry
+    for key in ("KB_HOME", "KB_PLATFORM_ROOT", "KB_NET_OFFSET", "OPENAI_API_KEY"):
+        child_env.pop(key, None)
+    child_env["PATH"] = str(home / ".local" / "bin") + os.pathsep + child_env.get("PATH", "")
+    return child_env
+
+
 def run_installed_component_selection_matrix_step(*, launcher: str, stable_index: Path,
                                                    platform_root: Path,
                                                    selection: JourneySelection | None,
-                                                   env: Mapping[str, str] | None) -> Journey:
+                                                   env: Mapping[str, str] | None,
+                                                   registry: str) -> Journey:
     """Install each public component selection into its own HOME and root."""
     journey = Journey("local", "installed-component-selection-matrix", selection=selection)
 
@@ -180,15 +201,8 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                 root = home / "platform"
                 project = home / "project"
                 project.mkdir()
-                child_env = dict(env)
-                child_env["HOME"] = str(home)
-                child_env["XDG_DATA_HOME"] = str(home / ".local" / "share")
-                child_env["XDG_CONFIG_HOME"] = str(home / ".config")
-                child_env["XDG_CACHE_HOME"] = str(home / ".cache")
-                child_env["KB_JOURNEY_HOME_LABEL"] = f"s348-profile-{profile_index}"
-                for key in ("KB_HOME", "KB_PLATFORM_ROOT", "KB_NET_OFFSET", "OPENAI_API_KEY"):
-                    child_env.pop(key, None)
-                child_env["PATH"] = str(home / ".local" / "bin") + os.pathsep + child_env.get("PATH", "")
+                child_env = component_profile_environment(
+                    env, home, profile_index=profile_index, registry=registry)
                 answered: set[str] = set()
 
                 def answer_prompts(transcript: str) -> str | None:
@@ -2231,11 +2245,14 @@ def external_transport_config(plan: dict) -> dict:
 
 @contextmanager
 def secondary_install_request_file(secondary_plan: dict, root: Path,
-                                   project_root: Path | None = None):
+                                   project_root: Path | None = None, *,
+                                   include_gateway_url: bool = True):
     """Write the scenario-resolved request for a secondary root."""
     request = copy.deepcopy(secondary_plan.get("request"))
     if not isinstance(request, dict) or not request:
         raise RuntimeError("secondary plan omitted its normalized request")
+    if not include_gateway_url:
+        request.pop("gatewayUrl", None)
     request["platformRoot"] = str(root)
     if project_root is not None:
         request["projectRoot"] = str(project_root)
@@ -2243,6 +2260,33 @@ def secondary_install_request_file(secondary_plan: dict, root: Path,
         request.pop("projectRoot", None)
     with private_json_file(request, root.parent, ".pc001-request-") as request_path:
         yield request_path
+
+
+@contextmanager
+def occupied_loopback_gateway_port(port: int):
+    """Hold a loopback TCP port for the duration of a Gateway allocation check."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.bind(("127.0.0.1", port))
+        listener.listen(1)
+    except OSError as error:
+        listener.close()
+        raise RuntimeError(f"cannot reserve required PC-001.10 loopback port {port}") from error
+    try:
+        yield
+    finally:
+        listener.close()
+
+
+def assert_pc001_blocked_gateway_plans(preview_plan: dict, configured_plan: dict) -> None:
+    """Require both no-override plans to skip the occupied 4100 port to 4200."""
+    expected = "http://127.0.0.1:4200"
+    preview_gateway = preview_plan.get("request", {}).get("gatewayUrl")
+    configured_gateway = configured_plan.get("request", {}).get("gatewayUrl")
+    if preview_gateway != expected:
+        raise RuntimeError(f"PC-001.10 expected the occupied-port preview to select {expected}, got {preview_gateway}")
+    if configured_gateway != expected or configured_gateway != preview_gateway:
+        raise RuntimeError(f"PC-001.10 configured plan changed the expected Gateway address: {configured_gateway}")
 
 
 def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
@@ -2268,7 +2312,7 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
         primary_url = primary_receipt.get("verification", {}).get("hostHealthUrl", "")
         automatic_url = automatic_receipt.get("verification", {}).get("hostHealthUrl", "")
         primary_port, automatic_port = urlsplit(primary_url).port, urlsplit(automatic_url).port
-        if not primary_port or automatic_port != primary_port + 100:
+        if not primary_port or automatic_port != primary_port + 200:
             raise RuntimeError(f"no-flag apply did not allocate the next Gateway offset: {automatic_url}")
         automatic_plan = automatic_receipt.get("plan", {})
         automatic_services = automatic_plan.get("serviceGraph", {}).get("services", [])
@@ -2277,7 +2321,7 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
         assert_allocation_domain(primary_plan, primary_port, "primary receipt")
         primary_ports = service_ports(primary_plan)
         primary_transport_urls = service_transport_urls(primary_plan)
-        assert_root_offset(automatic_plan, primary_ports, primary_transport_urls, 100,
+        assert_root_offset(automatic_plan, primary_ports, primary_transport_urls, 200,
                            "secondary receipt")
         InstallerHostLifecycle(launcher, run_command).set_running(automatic_root, False)
 
@@ -2285,7 +2329,7 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
         try:
             project_root = explicit_root.parent / "pc001-explicit-gateway-project"
             project_root.mkdir(parents=True, exist_ok=True)
-            explicit_gateway = "http://127.0.0.1:4200"
+            explicit_gateway = "http://127.0.0.1:4300"
             config = external_transport_config(primary_plan)
             with private_json_file(config, explicit_root.parent, ".pc001-config-") as config_path:
                 plan_result = run_command([launcher, "plan", "--json", "--index", str(stable_index),
@@ -2306,11 +2350,11 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
                 raise RuntimeError(f"explicit secondary install reported the wrong shim owner: {data.get('shim')}")
             explicit_receipt = data.get("receipt", {})
             explicit_url = explicit_receipt.get("verification", {}).get("hostHealthUrl", "")
-            if explicit_url != "http://127.0.0.1:4200/health":
+            if explicit_url != "http://127.0.0.1:4300/health":
                 raise RuntimeError(f"explicit Gateway override was not recorded in the receipt: {explicit_url}")
             explicit_plan = explicit_receipt.get("plan", {})
-            assert_allocation_domain(explicit_plan, 4200, "explicit secondary receipt")
-            assert_root_offset(explicit_plan, primary_ports, primary_transport_urls, 200,
+            assert_allocation_domain(explicit_plan, 4300, "explicit secondary receipt")
+            assert_root_offset(explicit_plan, primary_ports, primary_transport_urls, 300,
                                "explicit secondary receipt")
             persisted_explicit = json.loads(
                 (active_platform_root(explicit_root) / ".kb/v2/receipt.json").read_text())
@@ -2318,7 +2362,7 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
             if (persisted_explicit.get("verification", {}).get("hostHealthUrl") != explicit_url
                     or service_transport_urls(persisted_plan) != service_transport_urls(explicit_plan)):
                 raise RuntimeError("explicit secondary receipt did not persist the configured transport URLs")
-            assert_root_offset(persisted_plan, primary_ports, primary_transport_urls, 200,
+            assert_root_offset(persisted_plan, primary_ports, primary_transport_urls, 300,
                                "persisted explicit secondary receipt")
 
             registry_path = (primary_root.parent / "pc001-gateway-xdg-data" / "kb-create"
@@ -2328,10 +2372,13 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
             expected_roots = {
                 primary_receipt.get("installationId"): (primary_root,
                     primary_url.removesuffix("/health")),
+                automatic_receipt.get("installationId"): (automatic_root,
+                    automatic_url.removesuffix("/health")),
                 explicit_receipt.get("installationId"): (explicit_root,
                     explicit_url.removesuffix("/health")),
             }
-            if (not all(isinstance(installation_id, str) and installation_id
+            if (len(expected_roots) != 3
+                    or not all(isinstance(installation_id, str) and installation_id
                         for installation_id in expected_roots)
                     or len(roots) != len(expected_roots)
                     or len({row.get("installationId") for row in roots if isinstance(row, dict)}) != len(roots)
@@ -2340,16 +2387,16 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
                                and same_platform_root(row.get("platformRoot"), expected_root)
                                and row.get("url") == expected_url) != 1
                            for installation_id, (expected_root, expected_url) in expected_roots.items())):
-                raise RuntimeError("Gateway registry did not retain exactly one row for primary A and installed root C")
+                raise RuntimeError("Gateway registry did not retain exactly one row for each of roots A, B, and C")
 
             next_plan = _data(run_command([launcher, "plan", "--json", "--index", str(stable_index),
                                            "--platform-channel", "stable", "--platform-root",
                                            str(explicit_root.parent / "root-d")]), "plan after stopped root allocation").get("plan", {})
             next_url = next_plan.get("request", {}).get("gatewayUrl", "")
-            if urlsplit(next_url).port != automatic_port + 200:
-                raise RuntimeError(f"stopped root did not retain its allocation: new root planned {next_url}")
+            if urlsplit(next_url).port != primary_port + 100:
+                raise RuntimeError(f"released loopback port was not reused by the next root: new root planned {next_url}")
             assert_allocation_domain(next_plan, urlsplit(next_url).port, "next planned root")
-            assert_managed_root_offset(next_plan, primary_ports, primary_transport_urls, 300,
+            assert_managed_root_offset(next_plan, primary_ports, primary_transport_urls, 100,
                                        "next planned root")
 
             planned = _data(run_command([launcher, "plan", "--json", "--index", str(stable_index),
@@ -2907,7 +2954,7 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
         journey.steps.extend(profile_journey.steps)
         matrix_journey = run_installed_component_selection_matrix_step(
             launcher=launcher, stable_index=stable_index,
-            platform_root=platform_root, selection=journey.selection_boundary, env=env)
+            platform_root=platform_root, selection=journey.selection_boundary, env=env, registry=registry)
         journey.steps.extend(matrix_journey.steps)
 
     journey.step_guard = installer_primary_host_guard(platform_root, launcher, run_command)
@@ -2958,7 +3005,8 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
             assert_apply_shim_owner(result, apply_root)
             assert_commit_marketplace_receipt(result["receipt"])
             assert_commit_fixture_marketplace_receipt(
-                result["receipt"], commit_fixture_source_version(resource_root()))
+                result["receipt"], candidate_commit_fixture_version(
+                    Path((env or {}).get("KB_JOURNEY_WORKSPACE_ROOT", str(resource_root()))) / "e2e" / "packages"))
             status = _data(run_command([apply_launcher, "status", "--json", "--platform-root", str(apply_root)]),
                            "PC-001 apply status")
             host = status.get("host", {})
@@ -3248,23 +3296,23 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
         plan_args = [launcher, "plan", "--json", "--index", str(stable_index),
                      "--platform-channel", "stable", "--platform-root", str(secret_root),
                      "--service-profile", "default", "--scenario", "custom", "--scenario-answers", answers]
-        preview = _data(gateway_command(plan_args), "secondary secure plan").get("plan", {})
-        preview_gateway = preview.get("request", {}).get("gatewayUrl")
         config = external_transport_config(primary_plan)
-        with private_json_file(config, secret_root.parent, ".pc001-config-") as config_path:
-            planned = _data(gateway_command([*plan_args, "--config", str(config_path)]),
-                            "configured secondary secure plan").get("plan", {})
-            if planned.get("request", {}).get("gatewayUrl") != preview_gateway:
-                raise RuntimeError("secondary install config changed its automatically allocated Gateway URL")
-            with secondary_install_request_file(planned, secret_root) as request_path:
-                apply_result = gateway_command([launcher, "apply", "--json", "--index", str(stable_index),
-                                                "--input", str(request_path), "--config", str(config_path),
-                                                "--secret-env", "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD"])
+        with occupied_loopback_gateway_port(4100):
+            preview = _data(gateway_command(plan_args), "secondary secure plan").get("plan", {})
+            with private_json_file(config, secret_root.parent, ".pc001-config-") as config_path:
+                planned = _data(gateway_command([*plan_args, "--config", str(config_path)]),
+                                "configured secondary secure plan").get("plan", {})
+                assert_pc001_blocked_gateway_plans(preview, planned)
+                with secondary_install_request_file(planned, secret_root,
+                                                    include_gateway_url=False) as request_path:
+                    apply_result = gateway_command([launcher, "apply", "--json", "--index", str(stable_index),
+                                                    "--input", str(request_path), "--config", str(config_path),
+                                                    "--secret-env", "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD"])
         payload = _data(apply_result, "secret apply")
         if not shim_owner_matches(payload, install_root=secret_root, expected_owner=platform_root):
             raise RuntimeError(f"secret apply changed the live command owner: {payload.get('shim')}")
         secondary_receipt = json.loads((active_platform_root(secret_root) / ".kb/v2/receipt.json").read_text())
-        if secondary_receipt.get("verification", {}).get("hostHealthUrl") != "http://127.0.0.1:4100/health":
+        if secondary_receipt.get("verification", {}).get("hostHealthUrl") != "http://127.0.0.1:4200/health":
             raise RuntimeError("secondary apply did not record its automatically allocated Gateway address")
         shim_path = Path(shutil.which(launcher) or launcher).absolute().parent / "kb"
         if not shim_path.is_symlink() or shim_path.readlink() != platform_root / layout_relative('currentLink', '.kb/v2/bin/kb'):
