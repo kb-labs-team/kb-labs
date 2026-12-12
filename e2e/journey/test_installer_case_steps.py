@@ -6,6 +6,7 @@ import fnmatch
 import hashlib
 import io
 import subprocess
+import socket
 import shlex
 import tempfile
 import tarfile
@@ -38,6 +39,8 @@ from installer_case_steps import (_add_installed_manifest_requirement, _data, _s
                                   run_stable_layout_contract_refusal_step,
                                   run_gateway_allocation_step, run_port_conflict_step,
                                   isolated_gateway_registry_runner,
+                                  occupied_loopback_gateway_port,
+                                  assert_pc001_blocked_gateway_plans,
                                   same_platform_root,
                                   external_transport_config, secondary_install_request_file,
                                   verify_request_file_gateway_input,
@@ -118,7 +121,7 @@ class OptionalComponentPromptTests(unittest.TestCase):
                 "PATH": "/usr/bin",
             }
             child = installer_case_steps.component_profile_environment(
-                inherited, home, project, "s348-isolated")
+                inherited, home, project, "s348-isolated", "http://verdaccio:4873")
             self.assertEqual(child["HOME"], str(home.resolve()))
             self.assertEqual(child["KB_PROJECT_ROOT"], str(project.resolve()))
             self.assertNotIn("KB_PROJECT_ID", child)
@@ -131,6 +134,25 @@ class OptionalComponentPromptTests(unittest.TestCase):
             ("workflow", "mcp"), ("workflow", "studio"),
             ("mcp", "studio"), ("workflow", "mcp", "studio"),
         ))
+
+    def test_component_profiles_use_the_candidate_npm_registry(self):
+        with tempfile.TemporaryDirectory(prefix="kb-s348-profile-environment-") as temporary:
+            home = Path(temporary)
+            env = {
+                "HOME": str(home),
+                "PATH": "/usr/bin",
+                "NPM_CONFIG_REGISTRY": "https://registry.npmjs.org/",
+                "npm_config_registry": "https://registry.npmjs.org/",
+            }
+
+            child_env = installer_case_steps.component_profile_environment(
+                env, home, home / "project", "s348-profile-2", "http://verdaccio:4873")
+
+            self.assertEqual(child_env["NPM_CONFIG_REGISTRY"], "http://verdaccio:4873")
+            self.assertEqual(child_env["npm_config_registry"], "http://verdaccio:4873")
+            self.assertEqual(child_env["HOME"], str(home.resolve()))
+            self.assertEqual(child_env["KB_JOURNEY_HOME_LABEL"], "s348-profile-2")
+            self.assertNotIn("OPENAI_API_KEY", child_env)
 
     def test_s348_studio_browser_profiles_match_only_the_case_profiles(self):
         profiles = {
@@ -213,7 +235,7 @@ class OptionalComponentPromptTests(unittest.TestCase):
                                               "KB_JOURNEY_SELECTED_STEPS": "S-351.1"}),
             env=None, registry="http://registry.invalid")
         self.assertEqual(journey.steps[0].cases,
-                         ["S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5"])
+                         ["S-348.1", "S-348.2", "S-348.3", "S-348.5"])
         self.assertEqual(journey.steps[0].status, "SKIPPED")
 
     def test_machine_selection_journey_claims_installed_request_to_restart_path(self):
@@ -758,6 +780,12 @@ class InstallerCaseStepsTest(unittest.TestCase):
                                  {"marketplace-registry": "https://registry.example.test:5071/api"})
                 self.assertEqual(request_path.stat().st_mode & 0o777, 0o600)
             self.assertFalse(request_path.exists())
+            with secondary_install_request_file(secondary_plan, automatic_root,
+                                                include_gateway_url=False) as request_path:
+                request = json.loads(request_path.read_text())
+                self.assertNotIn("gatewayUrl", request)
+                self.assertEqual(request["serviceTransportURLs"],
+                                 secondary_plan["request"]["serviceTransportURLs"])
 
     def test_external_transport_config_preserves_full_custom_endpoint(self):
         plan = {"serviceGraph": {"services": [{"id": "gateway", "port": 4000}]},
@@ -2451,7 +2479,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             primary, automatic, explicit = parent / "root-a", parent / "root-b", parent / "root-c"
             index = parent / "release-index.json"
             index.write_text("{}")
-            for root, port, service_port in ((primary, 4000, 5070), (automatic, 4100, 5070)):
+            for root, port, service_port in ((primary, 4000, 5070), (automatic, 4200, 5070)):
                 (root / ".kb/v2").mkdir(parents=True)
                 (root / ".kb/v2/receipt.json").write_text(json.dumps({
                     "installationId": f"install-{root.name}",
@@ -2495,7 +2523,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 if command == "plan":
                     root = Path(args[args.index("--platform-root") + 1])
                     port = int(args[args.index("--gateway-url") + 1].rsplit(":", 1)[1]) if "--gateway-url" in args else (
-                        4300 if root.name == "root-d" else 4100)
+                        4100 if root.name == "root-d" else 4200)
                     plan_request = {"platformRoot": str(root), "gatewayUrl": f"http://127.0.0.1:{port}"}
                     external_url = "http://127.0.0.1:5071"
                     if "--config" in args:
@@ -2561,6 +2589,12 @@ class InstallerCaseStepsTest(unittest.TestCase):
             isolated_runner = isolated_gateway_registry_runner(
                 primary_root=primary, env={"XDG_DATA_HOME": str(registry_root.parent)},
                 run_command=run_command)
+            isolated_registry = parent / "pc001-gateway-xdg-data" / "kb-create" / "gateway-roots.json"
+            registry_data = json.loads(isolated_registry.read_text())
+            registry_data["roots"].append({"platformRoot": str(automatic / "current"),
+                                             "installationId": "install-root-b",
+                                             "url": "http://127.0.0.1:4200"})
+            isolated_registry.write_text(json.dumps(registry_data))
             journey = run_gateway_allocation_step(mode="local", launcher="kb-create", stable_index=index,
                                                   primary_root=primary, automatic_root=automatic,
                                                   explicit_root=explicit, run_command=isolated_runner)
@@ -2569,14 +2603,36 @@ class InstallerCaseStepsTest(unittest.TestCase):
         self.assertEqual(journey.steps[0].status, "PASS", journey.steps[0].message)
         self.assertEqual([call[1] for call in calls],
                          ["stop", "plan", "install", "plan", "plan", "status", "stop", "status"])
-        self.assertEqual(calls[1][calls[1].index("--gateway-url") + 1], "http://127.0.0.1:4200")
+        self.assertEqual(calls[1][calls[1].index("--gateway-url") + 1], "http://127.0.0.1:4300")
         self.assertEqual(calls[2][calls[2].index("--project-root") + 1],
                          str(explicit.parent / "pc001-explicit-gateway-project"))
-        self.assertEqual(install_requests[0]["gatewayUrl"], "http://127.0.0.1:4200")
+        self.assertEqual(install_requests[0]["gatewayUrl"], "http://127.0.0.1:4300")
         self.assertEqual(install_requests[0]["serviceTransportURLs"],
                          {"marketplace": "http://127.0.0.1:5070",
                           "marketplace-registry": "http://127.0.0.1:5071"})
         self.assertEqual(calls[3][calls[3].index("--platform-root") + 1], str(explicit.parent / "root-d"))
+
+    def test_occupied_gateway_port_context_holds_and_releases_listener(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+
+        with occupied_loopback_gateway_port(port):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as competing:
+                with self.assertRaises(OSError):
+                    competing.bind(("127.0.0.1", port))
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as released:
+            released.bind(("127.0.0.1", port))
+
+    def test_pc001_requires_both_blocked_port_plans_to_select_4200(self):
+        expected = {"request": {"gatewayUrl": "http://127.0.0.1:4200"}}
+        assert_pc001_blocked_gateway_plans(expected, expected)
+        wrong_but_consistent = {"request": {"gatewayUrl": "http://127.0.0.1:4100"}}
+        with self.assertRaisesRegex(RuntimeError, "expected the occupied-port preview"):
+            assert_pc001_blocked_gateway_plans(wrong_but_consistent, wrong_but_consistent)
+        with self.assertRaisesRegex(RuntimeError, "configured plan changed"):
+            assert_pc001_blocked_gateway_plans(expected, wrong_but_consistent)
 
     def test_port_conflict_claim_binds_the_gateway_port_from_the_plan(self):
         with tempfile.TemporaryDirectory(prefix="journey-port-conflict-") as temp:
@@ -3210,7 +3266,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                         "S-025.3", "S-025.4", "S-025.5", "S-025.6", "S-191.7",
                         "S-053.2", "S-053.3", "S-053.4", "S-053.5", "S-053.6", "S-053.7", "S-053.8",
                         "S-187.4", "S-187.5", "S-187.6", "S-187.9", "S-187.11", "S-187.12", "S-124.14",
-                        "S-316.4", "S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5", "S-348.6", "S-348.7"}
+                        "S-316.4", "S-348.1", "S-348.2", "S-348.3", "S-348.5", "S-348.6", "S-348.7"}
             self.assertEqual(set(claims), expected)
             self.assertEqual(owners["S-023.17"], "install, update twice, restart, and uninstall inside a fresh container")
             blocked = {"PC-001.5", "S-023.16", "S-223.3", "S-181.6"}

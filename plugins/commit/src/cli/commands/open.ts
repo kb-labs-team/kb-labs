@@ -64,7 +64,7 @@ export default defineCommand({
         return output;
       } else {
         if (!plan) {
-          ctx.ui?.info?.('No commit plan found. Run `kb commit:generate` to create one.');
+          ctx.ui?.info?.('No commit plan found. Run `kb commit plan create` to create one.');
         } else {
           if (stale) {
             ctx.ui?.warn?.(`Plan is outdated: ${staleReason}`);

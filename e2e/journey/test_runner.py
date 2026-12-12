@@ -317,6 +317,45 @@ class WorkflowHostStateBoundaryTests(unittest.TestCase):
 
 
 class EmptyProjectStudioFixtureTests(unittest.TestCase):
+    def test_selected_project_studio_check_keeps_registered_project_available(self):
+        with tempfile.TemporaryDirectory(prefix="journey-registered-studio-") as directory:
+            project = Path(directory) / "fresh-project"
+            project.mkdir()
+            row = {"id": "prj_fixture", "path": str(project.resolve()),
+                   "name": "friendly-alias", "status": "active"}
+            calls = []
+
+            def execute(args):
+                calls.append(args)
+                return subprocess.CompletedProcess(args, 0,
+                    json.dumps({"ok": True, "data": {"projects": [row]}}), "")
+
+            def browser_check():
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0], ["project", "list", "--json"])
+                return "selected project dashboard passed"
+
+            result = runner.run_with_registered_project(
+                project, "prj_fixture", "friendly-alias", execute, browser_check)
+
+        self.assertEqual(result, "selected project dashboard passed")
+        self.assertEqual(calls, [["project", "list", "--json"]])
+
+    def test_selected_project_studio_check_is_blocked_when_project_is_not_registered(self):
+        with tempfile.TemporaryDirectory(prefix="journey-missing-studio-project-") as directory:
+            project = Path(directory) / "fresh-project"
+            project.mkdir()
+
+            def execute(args):
+                return subprocess.CompletedProcess(args, 0,
+                    json.dumps({"ok": True, "data": {"projects": []}}), "")
+
+            result = runner.run_with_registered_project(
+                project, "prj_fixture", "friendly-alias", execute,
+                lambda: self.fail("browser check must not run without the selected registered project"))
+
+        self.assertEqual(result, "selected Studio project is not registered and active before the browser check")
+
     def test_empty_registry_check_restores_selected_project_even_after_browser_failure(self):
         with tempfile.TemporaryDirectory(prefix="journey-empty-studio-") as directory:
             project = Path(directory) / "fresh-project"
@@ -606,6 +645,20 @@ def build_wizard_pty_fixture(binary: Path) -> None:
 
 
 class RunnerInstallFailureTests(unittest.TestCase):
+    def test_install_stream_failure_reports_typed_receipt_error_without_error_text(self):
+        runner_module = importlib.import_module("runner")
+        records = [
+            {"ok": True, "data": {"receipt": {}}, "meta": {"stream": {"result": True}}},
+            {"ok": True, "data": None,
+             "meta": {"stream": {"terminal": True, "exitCode": 0}}},
+        ]
+        error = ValueError("sensitive receipt content must not enter the report")
+
+        details = runner_module.install_stream_failure_details(records, error, True)
+
+        self.assertEqual(details, ["receipt_snapshot_error=ValueError"])
+        self.assertNotIn("sensitive", " ".join(details))
+
     def test_cleanup_preserves_failed_fixture_evidence_inside_home(self):
         with tempfile.TemporaryDirectory(prefix="journey-cleanup-preserve-") as temporary:
             home = Path(temporary) / "home"
@@ -772,6 +825,34 @@ class RunnerInstallFailureTests(unittest.TestCase):
             responder._normalize_redraws("Applying installation…\r\nChoose access mode: "),
             "Applying installation…\nChoose access mode:",
         )
+
+    def test_pty_install_answers_the_optional_components_prompt_before_installing(self):
+        runner_module = importlib.import_module("runner")
+        for access_mode, expected in (
+                ("local", [str(runner_module.PROJECT), "commit", "stable", ""]),
+                ("secured", [str(runner_module.PROJECT), "commit", "stable", "", "secured",
+                             "journey-admin@example.test", "journey", "JourneyPassw0rd!",
+                             "JourneyPassw0rd!"])):
+            with self.subTest(access_mode=access_mode):
+                answers = []
+                def fake_pty(command, *, on_read_ready, **_kwargs):
+                    transcript = ""
+                    prompts = ["Project directory: ", "Scenario: ", "Platform channel: ",
+                               "Optional components: "]
+                    if access_mode == "secured":
+                        prompts.extend(["Studio access: ", "Admin email: ", "Admin tenant: ",
+                                        "Admin password: ", "Confirm admin password: "])
+                    for prompt in prompts:
+                        transcript += prompt
+                        answers.append(on_read_ready(transcript))
+                    transcript += "Applying installation…\n"
+                    return subprocess.CompletedProcess(command, 0, transcript, ""), 1.0
+
+                with patch.object(runner_module, "run_pty_command", side_effect=fake_pty):
+                    code, _output, _duration, _offset = runner_module.pty_install(
+                        ["kb-create", "install"], {}, "commit", access_mode)
+                self.assertEqual(code, 0)
+                self.assertEqual(answers, [value + "\n" for value in expected])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux procfs is required for PTY read readiness")
     def test_real_pty_adversarial_readiness_uses_complete_prompt_and_answers_once(self):
@@ -1851,9 +1932,7 @@ thread.join()
             "host:stop", "host:start", "host:stop", *isolated_groups, "host:start", "host:stop",
             "uninstall",
         ])
-        self.assertEqual(observed["project_registry_events"][:5], [
-            "list:1", "list:1", "remove:prj_main", "list:0", "add:prj_main",
-        ])
+        self.assertEqual(observed["project_registry_events"], ["list:1", "list:1"])
 
     def test_stop_failure_is_captured_and_final_uninstall_still_runs(self):
         with tempfile.TemporaryDirectory(prefix="journey-main-stop-failure-") as temporary:
@@ -2487,20 +2566,30 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             home = root / "home"
             platform = root / "platform"
             current = platform / "current"
+            active = platform / "versions" / "2.120.1"
+            active.mkdir(parents=True)
+            current.symlink_to(Path("versions") / active.name)
             receipt = current / ".kb/v2/receipt.json"
-            secret_state = platform / runner.layout_value(
+            secret_state = active / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+            decoy_secret_state = platform / runner.layout_value(
                 "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
             home.mkdir()
             receipt.parent.mkdir(parents=True)
-            secret_state.parent.mkdir(parents=True)
+            secret_state.parent.mkdir(parents=True, exist_ok=True)
+            decoy_secret_state.parent.mkdir(parents=True)
             receipt.write_text(json.dumps({"plan": {"request": {
                 "platformRoot": str(platform), "serviceProfile": "default",
             }}}), encoding="utf-8")
+            secret = "doctor-test-secret-sentinel"
             secret_state.write_text(json.dumps({
                 "schema": 2, "generation": 1,
                 "requirements": {"gateway.internalSecret": "previous-configured-value"},
             }), encoding="utf-8")
-            secret = "doctor-test-secret-sentinel"
+            decoy_secret_state.write_text(json.dumps({
+                "schema": 2, "generation": 1,
+                "requirements": {"gateway.internalSecret": secret},
+            }), encoding="utf-8")
             seen = []
             diagnostics = {}
 
@@ -2544,12 +2633,18 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             home = root / "home"
             platform = root / "platform"
             current = platform / "current"
+            active = platform / "versions" / "2.120.1"
+            active.mkdir(parents=True)
+            current.symlink_to(Path("versions") / active.name)
             receipt = current / ".kb/v2/receipt.json"
-            secret_state = platform / runner.layout_value(
+            secret_state = active / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+            decoy_secret_state = platform / runner.layout_value(
                 "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
             home.mkdir()
             receipt.parent.mkdir(parents=True)
-            secret_state.parent.mkdir(parents=True)
+            secret_state.parent.mkdir(parents=True, exist_ok=True)
+            decoy_secret_state.parent.mkdir(parents=True)
             receipt.write_text(json.dumps({"plan": {"request": {
                 "platformRoot": str(platform), "serviceProfile": "default",
             }}}), encoding="utf-8")
@@ -2558,6 +2653,10 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             secret_state.write_text(json.dumps({
                 "schema": 2, "generation": 1,
                 "requirements": {"gateway.internalSecret": previous_secret},
+            }), encoding="utf-8")
+            decoy_secret_state.write_text(json.dumps({
+                "schema": 2, "generation": 1,
+                "requirements": {"gateway.internalSecret": secret},
             }), encoding="utf-8")
             result = subprocess.CompletedProcess(
                 ["kb-create", "apply", "--json"], 1,
@@ -2600,8 +2699,10 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             active.mkdir(parents=True)
             current.symlink_to(Path("versions") / "2.120.1")
             receipt = current / ".kb/v2/receipt.json"
-            secret_state = active / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
-            decoy_secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+            secret_state = active / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+            decoy_secret_state = platform / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
             project = root / "project"
             note = project / "note.txt"
             receipt.parent.mkdir(parents=True)
@@ -2716,8 +2817,10 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                     current.symlink_to(Path("versions") / "2.120.1")
                     receipt = current / ".kb/v2/receipt.json"
                     project, note = root / "project", root / "project/note.txt"
-                    secret_state = active / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
-                    decoy_secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+                    secret_state = active / runner.layout_value(
+                        "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+                    decoy_secret_state = platform / runner.layout_value(
+                        "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
                     receipt.parent.mkdir(parents=True)
                     secret_state.parent.mkdir(parents=True, exist_ok=True)
                     decoy_secret_state.parent.mkdir(parents=True, exist_ok=True)
@@ -2731,6 +2834,10 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                         stored_state.write_text(json.dumps({
                             "schema": 2, "generation": 1,
                             "requirements": {"gateway.internalSecret": secret_value},
+                        }), encoding="utf-8")
+                        decoy_secret_state.write_text(json.dumps({
+                            "schema": 2, "generation": 1,
+                            "requirements": {"gateway.internalSecret": "different-decoy-value"},
                         }), encoding="utf-8")
                     hint = "Run `kb-create install` to create the platform, then retry `kb-create doctor`."
                     human_text = (

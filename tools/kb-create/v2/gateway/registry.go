@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -50,6 +51,7 @@ type file struct {
 type Registry struct {
 	Path          string
 	OperationRoot string
+	canBindPort   func(address string) bool
 }
 
 // DataDir is the launcher-owned data directory shared by the saved index and registry.
@@ -245,11 +247,27 @@ func (r Registry) AllocateWithKnown(platformRoot, defaultURL, explicitURL string
 		candidate := *parsed
 		candidate.Host = strings.TrimSuffix(parsed.Host, ":"+parsed.Port()) + ":" + strconv.Itoa(port)
 		origin := candidate.String()
-		if _, exists := claimed[origin]; !exists {
-			return origin, nil
+		if _, exists := claimed[origin]; exists {
+			continue
 		}
+		address := net.JoinHostPort(parsed.Hostname(), strconv.Itoa(port))
+		if !r.loopbackPortIsAvailable(address) {
+			continue
+		}
+		return origin, nil
 	}
-	return "", fmt.Errorf("no Gateway port remains in the allocated port domain after release port %s", parsed.Port())
+	return "", fmt.Errorf("no unclaimed and unoccupied Gateway port remains in the allocated port domain after release port %s", parsed.Port())
+}
+
+func (r Registry) loopbackPortIsAvailable(address string) bool {
+	if r.canBindPort != nil {
+		return r.canBindPort(address)
+	}
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return false
+	}
+	return listener.Close() == nil
 }
 
 func inAllocatedGatewayDomain(port int) bool {

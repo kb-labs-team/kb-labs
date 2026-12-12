@@ -20,6 +20,16 @@ const mockedLoadPlan = vi.mocked(loadPlan);
 describe('commit:open', () => {
   beforeEach(() => mockedLoadPlan.mockReset());
 
+  it('points to the published command when no plan exists', async () => {
+    mockedLoadPlan.mockResolvedValueOnce(null);
+
+    const { ui, captured } = createCapturedUI();
+    await commitOpenCommand.execute(createMockContext({ ui }), {});
+
+    expect(captured.infos.map((entry) => entry.message).join('\n'))
+      .toContain('Run `kb commit plan create` to create one.');
+  });
+
   it('keeps a malformed plan error hint attributable through commit plan show error handling', async () => {
     mockedLoadPlan.mockRejectedValueOnce(Object.assign(new Error('Plan could not be loaded.'), {
       code: 'COMMIT_PLAN_FAILED',

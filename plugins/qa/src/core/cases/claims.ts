@@ -11,7 +11,9 @@ const JOURNEY_CLAIM_DECLARATION_CALLS = new Set([
   'step', 'flow', 'claim_step', 'record_case', 'record', 'record_flow_step',
   'dispatch_step', 'service_check', '_record_step',
 ]);
-const JOURNEY_CASE_EVIDENCE_CALLS = new Set(['run_studio_browser_step', 'blocked']);
+const JOURNEY_CASE_EVIDENCE_CALLS = new Set([
+  'run_studio_browser_step', 'playwright_case_passed', 'blocked',
+]);
 
 function maskPythonCommentsAndDocstrings(source: string): string {
   const characters = source.split('');
@@ -245,6 +247,7 @@ export function scanQACaseClaims(root: string, cases: QACase[]): { claims: QACas
       for (const match of journeySource.matchAll(CLAIM_ID_LITERAL)) {
         if (claimSpans.some(span => match.index! >= span.start && match.index! < span.end)
             || declaredStepIds.has(match[1]!)) {continue;}
+        if (JOURNEY_CASE_EVIDENCE_CALLS.has(pythonCallNameBefore(journeySource, match.index!) ?? '')) {continue;}
         const claimLine = journeySource.slice(0, match.index).split(/\r?\n/).length;
         diagnostics.push({ file, line: claimLine,
           message: 'case claim outside a literal cases=[...]; the validator cannot see it' });

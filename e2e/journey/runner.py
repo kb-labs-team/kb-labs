@@ -444,6 +444,32 @@ def run_with_empty_project_registry(project_root: Path, disposable_root: Path,
     return test_failure
 
 
+def run_with_registered_project(project_root: Path, project_id: str, project_name: str,
+                                execute: Callable[[list[str]], CompletedProcess[str]],
+                                check: Callable[[], str | None]) -> str | None:
+    """Verify the selected project is registered, then run its Studio check unchanged."""
+    project_root = project_root.resolve()
+    result = execute(["project", "list", "--json"])
+    if result.returncode != 0:
+        return f"kb project list --json exited {result.returncode}"
+    try:
+        payload = decode_ux_success_result(read_ux_cli_result(result))
+    except Exception as error:
+        return f"kb project list --json failed ({type(error).__name__})"
+    projects = payload.get("projects") if isinstance(payload, dict) else None
+    if not isinstance(projects, list):
+        return "kb project list --json omitted its projects array"
+    if not any(isinstance(project, dict)
+               and project.get("id") == project_id
+               and project.get("name") == project_name
+               and project.get("status") == "active"
+               and isinstance(project.get("path"), str)
+               and Path(project["path"]).resolve() == project_root
+               for project in projects):
+        return "selected Studio project is not registered and active before the browser check"
+    return check()
+
+
 DOCTOR_ROOT_ISOLATION_GROUP = run_doctor_root_isolation_step
 INSTALLER_CASE_GROUP = run_installer_case_steps
 APPLY_SCENARIO_GROUP = run_apply_scenario_step
@@ -1322,7 +1348,8 @@ def pty_install(command: list[str], env: dict[str, str], choice: str = "", acces
     global MAX_PNPM_RSS_MIB
     expectations = [(r"Project directory", str(PROJECT)),
                     (r"(?:scenario|journey|setup)", choice),
-                    (r"Platform channel", "stable")]
+                    (r"Platform channel", "stable"),
+                    (r"Optional components", "")]
     if access_mode == "secured":
         expectations.extend([
             (r"Studio access", "secured"),
@@ -1520,6 +1547,37 @@ def capture_installed_receipt_digest(stream_receipt: dict | None = None) -> str:
     CLEAN_INSTALL_RECEIPT_DIGEST = digest
     CLEAN_INSTALL_CANDIDATE_DIGEST = digest
     return digest
+
+
+def install_stream_failure_details(records: list[dict], receipt_snapshot_error: BaseException | None,
+                                   install_plan_summary_ok: bool,
+                                   stream_parse_error: BaseException | None = None) -> list[str]:
+    """Return safe, typed reasons why the install stream cannot supply evidence."""
+    failures: list[str] = []
+    result_records = [record for record in records[:-1]
+                      if record.get("meta", {}).get("stream", {}).get("result") is True]
+    if not records:
+        failures.append("stream_records=missing")
+    elif len(result_records) != 1:
+        failures.append(f"result_records={len(result_records)} (expected 1)")
+    elif not isinstance(result_records[0].get("data"), dict):
+        failures.append("result_payload=not_object")
+    if records:
+        terminal = records[-1]
+        terminal_stream = terminal.get("meta", {}).get("stream", {})
+        if terminal.get("ok") is not True or terminal.get("data", "not-null") is not None:
+            failures.append("terminal_record=invalid")
+        if terminal_stream.get("terminal") is not True:
+            failures.append("terminal_marker=missing")
+        if terminal_stream.get("exitCode") != 0:
+            failures.append(f"terminal_exit_code={terminal_stream.get('exitCode')!r}")
+    if not install_plan_summary_ok:
+        failures.append("install_plan_summary=incomplete")
+    if receipt_snapshot_error is not None:
+        failures.append(f"receipt_snapshot_error={type(receipt_snapshot_error).__name__}")
+    if stream_parse_error is not None:
+        failures.append(f"stream_parse_error={type(stream_parse_error).__name__}")
+    return failures
 
 
 def _listener_pids_for_port(port: int) -> set[str]:
@@ -2279,9 +2337,11 @@ def _main(*, update_variant_runner=None):
             cleanup_partial_install(outer_graph, env, launcher)
             return finalize_run(False)
         if executed_operation == "install":
+            stream_parse_error = None
             try:
                 records = read_ux_cli_stream(result)
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as error:
+                stream_parse_error = error
                 records = []
             terminal = records[-1] if records else {}
             stream_meta = terminal.get("meta", {}).get("stream", {}) if isinstance(terminal, dict) else {}
@@ -2289,9 +2349,11 @@ def _main(*, update_variant_runner=None):
                               and record.get("meta", {}).get("stream", {}).get("result") is True]
             install_receipt = result_records[0].get("data", {}).get("receipt", {}) if len(result_records) == 1 else {}
             install_plan = install_receipt.get("plan", {}) if isinstance(install_receipt, dict) else {}
+            receipt_snapshot_error = None
             try:
                 capture_installed_receipt_digest(install_receipt)
-            except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+            except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
+                receipt_snapshot_error = error
                 CLEAN_INSTALL_RECEIPT_DIGEST = None
                 CLEAN_INSTALL_CANDIDATE_DIGEST = None
             receipt_matches_stream = CLEAN_INSTALL_RECEIPT_DIGEST is not None
@@ -2307,12 +2369,17 @@ def _main(*, update_variant_runner=None):
                           and isinstance(result_records[0].get("data"), dict)
                           and install_plan_summary_ok and receipt_matches_stream)
             record_case("JSON install progress", install_ok,
-                       "install stream omitted progress or its terminal success record",
+                       ("install stream omitted progress or its terminal success record"
+                        if install_ok else "install completion evidence failed: " + "; ".join(
+                            install_stream_failure_details(records, receipt_snapshot_error,
+                                                           install_plan_summary_ok, stream_parse_error))),
                        cases=["S-203.10", "S-203.13"],
                        runners=("agent:commit", "agent-secured:commit", "service-local:explore",
                                 "service-secured:explore"))
             if not install_ok:
-                fail("kb-create install --json: stream did not finish successfully")
+                fail("kb-create install --json: " + "; ".join(
+                    install_stream_failure_details(records, receipt_snapshot_error,
+                                                   install_plan_summary_ok, stream_parse_error)))
             if VARIANT.endswith("secured"):
                 credentials = [
                     record.get("data", {}).get("firstAdmin")
@@ -2619,7 +2686,13 @@ def _main(*, update_variant_runner=None):
                     return "S-120.1 selected-project phase did not report an executed Playwright PASS"
                 return None
 
-        return run_browser_check()
+        def project_cli(args: list[str]) -> CompletedProcess[str]:
+            result, _ = run(kb_command(args, executable=str(BIN / "kb")),
+                            env=env, cwd=PROJECT, timeout=90)
+            return result
+
+        return run_with_registered_project(PROJECT, project_registration.project_id,
+                                           project_registration.name, project_cli, run_browser_check)
 
     if mode == "local":
         CASE_JOURNEY.step(

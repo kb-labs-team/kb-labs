@@ -46,6 +46,8 @@ test('only registered journey declarations create claims from cases arguments', 
     mkdirSync(sourceDir, { recursive: true });
     writeFileSync(join(sourceDir, 'sample.py'), [
       'journey.step("declared step", "test", check, cases=["S-001.1"])',
+      'if playwright_case_passed(report, "S-001.2"):',
+      '    pass',
       'run_studio_browser_step(command, env, report, "local", True, cases=["S-001.1"])',
       'helper(evidence, cases=["S-001.1"])',
       'cases = ["S-001.1"]',
@@ -54,7 +56,9 @@ test('only registered journey declarations create claims from cases arguments', 
       '',
     ].join('\n'));
 
-    const scan = scanQACaseClaims(root, [{ id: 'S-001', steps: [{ id: 'S-001.1' }] }]);
+    const scan = scanQACaseClaims(root, [{ id: 'S-001', steps: [
+      { id: 'S-001.1' }, { id: 'S-001.2' },
+    ] }]);
     assert.equal(scan.claims.length, 1);
     assert.equal(scan.claims[0].id, 'S-001.1');
     assert.equal(scan.diagnostics.length, 3);
