@@ -742,6 +742,8 @@ def run_plugin_author_flow(
         _run(["pnpm", "build"], cwd=plugin_root, env=child_env, command_runner=command_runner)
         if not (entry / "dist/manifest.js").is_file():
             raise RuntimeError("pnpm -w build did not emit the plugin manifest")
+        if not (entry / "dist/cli/commands/hello.js").is_file():
+            raise RuntimeError("pnpm build did not emit the CLI command at the generated manifest handler path")
 
     def _link() -> None:
         nonlocal linked
@@ -775,8 +777,8 @@ def run_plugin_author_flow(
             (outside_project / "docs").mkdir()
             outside_output = outside_project / "docs/CLI-REFERENCE.md"
             with invocation_context(step_id="S-003.7"):
-                outside_result = _invoke(command, cwd=outside_project, env=child_env,
-                                         command_runner=command_runner)
+                outside_result = _invoke([*command, "--json"], cwd=outside_project, env=child_env,
+                                          command_runner=command_runner)
             if outside_result.returncode == 0 or outside_output.exists():
                 raise RuntimeError("kb docs generate-cli-reference succeeded or wrote output outside a registered project")
             try:
@@ -794,7 +796,7 @@ def run_plugin_author_flow(
         try:
             lock_path = project / layout_value('versionStatePaths.kb_marketplace_lock')
             before = lock_path.read_bytes()
-            command = kb_command(["marketplace", "plugins", "add", "--link", str(entry.resolve())],
+            command = kb_command(["marketplace", "plugins", "add", "--link", str(entry.resolve()), "--json"],
                                  executable=str(kb_path))
             command_env = child_env.copy()
             command_env["KB_MARKETPLACE_URL"] = marketplace_url

@@ -223,6 +223,8 @@ if args == ["build"]:
     source = (plugin / "src/core/hello.ts").read_text()
     output = "Edited demo greeting for World!" if "Edited demo greeting" in source else "Hello, World from demo!"
     (plugin / "dist").mkdir(parents=True, exist_ok=True)
+    (plugin / "dist/cli/commands").mkdir(parents=True, exist_ok=True)
+    (plugin / "dist/cli/commands/hello.js").write_text("export default {};\n")
     (plugin / "dist/manifest.js").write_text("export default {};\n")
     (plugin / ".built-output").write_text(output)
     raise SystemExit(0)
@@ -672,8 +674,8 @@ class PluginAuthorJourneyTests(unittest.TestCase):
             "kb marketplace plugins list --json",
             "kb demo hello",
             "kb docs generate-cli-reference --output docs/CLI-REFERENCE.md",
-            "kb docs generate-cli-reference --output docs/CLI-REFERENCE.md",
-            f"kb marketplace plugins add --link {self.project.resolve() / '.kb/plugins/demo'}",
+            "kb docs generate-cli-reference --output docs/CLI-REFERENCE.md --json",
+            f"kb marketplace plugins add --link {self.project.resolve() / '.kb/plugins/demo'} --json",
             "kb --help",
             "kb demo hello",
             "pnpm build",

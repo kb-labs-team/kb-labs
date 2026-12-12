@@ -68,6 +68,19 @@ describe('generated plugin manifest passes V3 validation', () => {
       }
     });
   }
+
+  it('points CLI handlers at the output path produced by the generated tsup config', async () => {
+    const { manifest, files } = await buildFor(['base', 'cli']);
+    const commands = (manifest as { cli?: { commands?: Array<{ handler?: string }> } }).cli?.commands ?? [];
+    const tsupConfig = files.find(file => file.path === 'tsup.config.ts')?.contents ?? '';
+
+    expect(commands.map(command => command.handler)).toEqual([
+      './cli/commands/hello.js#default',
+      './cli/commands/ping.js#default',
+    ]);
+    expect(tsupConfig).toContain("'src/**/*.ts'");
+    expect(tsupConfig).toContain("'!src/**/*.test.ts'");
+  });
 });
 
 describe('generated plugin files are type-safe', () => {

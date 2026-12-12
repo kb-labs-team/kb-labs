@@ -3372,6 +3372,14 @@ def run_apply_scenario_step(*, mode: str, launcher: str, stable_index: Path,
     return journey
 
 
+def candidate_commit_install_args(launcher: str, stable_index: Path,
+                                  install_root: Path, registry: str) -> list[str]:
+    """Install the Commit scenario from the disposable candidate npm source."""
+    return [launcher, "install", "--json", "--index", str(stable_index),
+            "--platform-root", str(install_root), "--service-profile", "default",
+            "--scenario", "commit", "--marketplace-npm-url", registry]
+
+
 def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                              update_index: Path, jump_index: Path,
                              canary_index: Path, platform_root: Path,
@@ -3497,9 +3505,8 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
             request_path = Path(request_handle.name)
             request_handle.close()
             try:
-                result = _data(run_command([launcher, "install", "--json", "--index", str(stable_index),
-                                            "--platform-root", str(install_root),
-                                            "--service-profile", "default", "--scenario", "commit"]),
+                result = _data(run_command(candidate_commit_install_args(
+                                            launcher, stable_index, install_root, registry)),
                                "PC-001 install container")
                 current = install_root / layout_value('currentLink')
                 versions = install_root / layout_value('versionRoots.path')
@@ -3557,9 +3564,8 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
             (install_root / layout_value('versionRoots.path') / ".stage-interrupted").mkdir(parents=True)
             (install_root / layout_value('ownershipRecord')).write_text(
                 json.dumps({"schema": "kb.create.installation-owner/v1", "installationId": "a" * 32}) + "\n")
-            retried = _data(run_command([launcher, "install", "--json", "--index", str(stable_index),
-                                         "--platform-root", str(install_root),
-                                         "--service-profile", "default", "--scenario", "commit"]),
+            retried = _data(run_command(candidate_commit_install_args(
+                                         launcher, stable_index, install_root, registry)),
                             "PC-001 interrupted install retry")
             if (retried.get("operation") != "apply" or not (install_root / layout_value('currentLink')).is_symlink()
                     or (install_root / layout_value('versionRoots.path') / ".stage-interrupted").exists()
@@ -3574,9 +3580,8 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
             install_root = parent / "install"
             install_root.mkdir()
             try:
-                result = _data(run_command([launcher, "install", "--json", "--index", str(stable_index),
-                                            "--platform-root", str(install_root),
-                                            "--service-profile", "default", "--scenario", "commit"]),
+                result = _data(run_command(candidate_commit_install_args(
+                                            launcher, stable_index, install_root, registry)),
                                "PC-001 empty-root install")
                 if (result.get("operation") != "apply" or not (install_root / layout_value('currentLink')).is_symlink()
                         or sorted(path.name for path in parent.iterdir()) != ["install"]):

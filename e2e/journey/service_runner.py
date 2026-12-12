@@ -1509,8 +1509,22 @@ def _run_workspace_flows(journey: Journey, graph: FlowGraph) -> None:
                       "S-142.5", "S-203.1", "S-203.19", "S-204.7"], record_empty_success=False)
 
 
+def _project_registry_environment(env: dict[str, str]) -> dict[str, str]:
+    # The service runner exposes its disposable platform under the Journey-specific
+    # name. Project identity fixtures exercise the installed CLI contract, which
+    # reads the ordinary runtime variables, so bridge them for those flows only.
+    project_env = env.copy()
+    journey_platform_root = project_env.get("KB_JOURNEY_PLATFORM_ROOT")
+    if journey_platform_root and not project_env.get("KB_PLATFORM_ROOT"):
+        project_env["KB_PLATFORM_ROOT"] = journey_platform_root
+    if not project_env.get("KB_HOME") and project_env.get("HOME"):
+        project_env["KB_HOME"] = str(Path(project_env["HOME"]) / ".kb")
+    return project_env
+
+
 def _run_installed_flows(journey: Journey, project_root: str, registry: str, graph: FlowGraph) -> None:
     env = os.environ.copy()
+    project_env = _project_registry_environment(env)
     graph.flow(
         "installed CLI help and unknown-command contract",
         "cli",
@@ -1530,10 +1544,10 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
     project_id = service_project(graph)["id"]
     cli_path = Path.home() / ".local/bin/kb"
     graph.flow("project registry and current-project flows", "project-registry", "projects",
-               lambda: (run_project_registry_steps(journey, str(cli_path), env, registry),
-                        run_project_registration_case_steps(journey, str(cli_path), env),
+               lambda: (run_project_registry_steps(journey, str(cli_path), project_env, registry),
+                        run_project_registration_case_steps(journey, str(cli_path), project_env),
                         run_project_registry_corruption_case_step(
-                            journey, str(cli_path), env,
+                            journey, str(cli_path), project_env,
                             Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)),
                             project_id,
                             service_api_token(graph) or "",
