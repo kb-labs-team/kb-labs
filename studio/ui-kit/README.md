@@ -122,7 +122,7 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 ## 📊 Component Stats
 
 - **Total Components:** 50
-- **With Tests:** 6/50 (12%)
+- **With Tests:** 7/50 (14%)
 
 **By Category:**
 
@@ -144,7 +144,7 @@ Foundation components for layout and typography
 
 | Component | Description | Tests |
 |-----------|-------------|-------|
-| **UIBox** | Box component - Layout primitive with spacing tokens | ❌ |
+| **UIBox** | Box component - Layout primitive with spacing tokens | ✅ |
 | **UIFlex** | Flex component - Flexbox layout primitive | ❌ |
 | **UIText** | Text component - Typography primitive with design tokens | ✅ |
 | **UITypography** | UITypography components - Rich text display | ❌ |
