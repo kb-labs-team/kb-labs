@@ -124,21 +124,30 @@ class WorkflowHostStateBoundaryTests(unittest.TestCase):
         self.assertIn("fixtures-installed", service["depends_on"])
 
     # case: S-120.1
-    def test_empty_project_studio_claim_selects_a_host_only_group(self):
+    def test_selected_project_studio_claim_requires_registered_project_and_host(self):
         groups = runner.outer_selection_groups()
-        self.assertEqual(runner.OUTER_GROUP_DEPENDENCIES["studio-empty-project"], ("host-running",))
-        self.assertIn("S-120.1", groups["studio-empty-project"]["cases"])
+        self.assertEqual(
+            runner.OUTER_GROUP_DEPENDENCIES["studio-project-dashboard"],
+            ("host-running", "project-registered"),
+        )
+        self.assertIn("S-120.1", groups["studio-project-dashboard"]["cases"])
         selection = JourneySelection(
             requested=("S-120.1",), claims=frozenset({"S-120.1"}), owning_steps={},
             prerequisite_steps=frozenset(), prerequisite_flows=frozenset(), capabilities=frozenset(),
             runner_selector="service-local:explore", requested_runners="",
         )
-        journey = Journey("local", "s120-empty-project-selection", selection=selection)
+        journey = Journey("local", "s120-selected-project-selection", selection=selection)
         graph = FlowGraph(journey, runner.OUTER_GROUP_DEPENDENCIES,
-                          states={"host-running": {"passed": True, "evidence": "isolated host ready"}},
+                          states={
+                              "host-running": {"passed": True, "evidence": "isolated host ready"},
+                              "project-registered": {
+                                  "passed": True, "evidence": "registered project verified",
+                                  "value": {"id": "prj_s120_test", "name": "journey-project"},
+                              },
+                          },
                           groups=groups)
         calls = []
-        status = graph.flow("Studio dashboard with empty project registry", "studio-empty-project", "studio",
+        status = graph.flow("Studio dashboard with selected project", "studio-project-dashboard", "studio",
                             lambda: calls.append("browser") or None, cases=["S-120.1"])
         self.assertEqual(status, "PASS")
         self.assertEqual(calls, ["browser"])
@@ -1599,7 +1608,7 @@ thread.join()
         self.assertEqual(code, 0, output)
         self.assertEqual(outer["status"], "PASS", json.dumps(outer, sort_keys=True))
         required_studio_rows = {
-            "Studio dashboard with empty project registry",
+            "Studio dashboard with selected project",
             "Studio project attachment isolation with empty Project A",
             "Studio workflow history with empty Project B",
             "Studio late browser verdict",
@@ -1628,7 +1637,7 @@ thread.join()
             "uninstall",
         ])
         self.assertEqual(observed["project_registry_events"][:5], [
-            "list:1", "remove:prj_main", "list:0", "add:prj_main", "list:1",
+            "list:1", "list:1", "remove:prj_main", "list:0", "add:prj_main",
         ])
 
     def test_stop_failure_is_captured_and_final_uninstall_still_runs(self):

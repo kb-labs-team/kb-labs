@@ -281,7 +281,7 @@ OUTER_GROUP_DEPENDENCIES = {
     "workflow": ("host-running", "project-registered", "platform-version-known", "fixtures-installed", "adapter-defaults"),
     "analytics": ("host-running", "project-registered", "fixtures-installed"),
     "studio": ("host-running", "project-registered", "workflow-ready", "fixtures-installed", "adapter-defaults"),
-    "studio-empty-project": ("host-running",),
+    "studio-project-dashboard": ("host-running", "project-registered"),
     "uninstall": (),
 }
 OUTER_GROUP_PRODUCES = {
@@ -415,11 +415,11 @@ def outer_selection_groups() -> dict[str, dict]:
         spec["capabilities"] = set(spec.get("capabilities", ())) | {group}
         spec["depends_on"] = tuple(dict.fromkeys((*spec.get("depends_on", ()), *dependencies)))
         groups[group] = spec
-    empty_project_spec = dict(groups.get("studio-empty-project", {}))
-    empty_project_spec["capabilities"] = set(empty_project_spec.get("capabilities", ())) | {"studio-empty-project"}
-    empty_project_spec["depends_on"] = OUTER_GROUP_DEPENDENCIES["studio-empty-project"]
-    empty_project_spec["cases"] = tuple(sorted(set(empty_project_spec.get("cases", ())) | {"S-120.1"}))
-    groups["studio-empty-project"] = empty_project_spec
+    dashboard_spec = dict(groups.get("studio-project-dashboard", {}))
+    dashboard_spec["capabilities"] = set(dashboard_spec.get("capabilities", ())) | {"studio-project-dashboard"}
+    dashboard_spec["depends_on"] = OUTER_GROUP_DEPENDENCIES["studio-project-dashboard"]
+    dashboard_spec["cases"] = tuple(sorted(set(dashboard_spec.get("cases", ())) | {"S-120.1"}))
+    groups["studio-project-dashboard"] = dashboard_spec
     for group, produced_states in OUTER_GROUP_PRODUCES.items():
         spec = dict(groups.get(group, {}))
         spec["produces"] = produced_states
@@ -2085,21 +2085,34 @@ def _main(*, update_variant_runner=None):
         _run_final_uninstall(outer_graph, env, launcher)
         return finalize_run(False)
 
-    def run_empty_project_studio_case() -> str | None:
+    def run_selected_project_studio_case() -> str | None:
         if mode != "local":
-            return "S-120.1 requires the local-mode empty-project fixture"
+            return "S-120.1 requires a selected project in local mode"
+        project_state = outer_graph.states.get("project-registered")
+        if project_state is None:
+            establish_project_registration(outer_graph, PROJECT, env)
+            capture_case_failure()
+            project_state = outer_graph.states.get("project-registered")
+        if project_state is None or project_state.get("passed") is not True:
+            return ("S-120.1 requires a registered project: "
+                    + outer_graph.state_failure("project-registered"))
+        project_registration = project_registration_from_state(
+            outer_graph.state_value_if_passed("project-registered"))
         studio_env = {
             **env,
             "GATEWAY_URL": "http://127.0.0.1:4000",
             "KB_ACCESS_MODE": "local",
             "KB_STUDIO_FIRST_TIER_JOURNEY": "1",
-            "KB_STUDIO_EMPTY_PROJECT_PHASE": "1",
+            "KB_STUDIO_PROJECT_ID": project_registration.project_id,
+            "KB_STUDIO_PROJECT_NAME": project_registration.name,
+            "KB_STUDIO_PROJECT_ROOT": str(PROJECT.resolve()),
+            "KB_STUDIO_KB_BIN": str(BIN / "kb"),
         }
         report = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md"))
         service_report = report.with_name("service-local.json")
 
         def run_browser_check() -> str | None:
-            with tempfile.TemporaryDirectory(prefix="kb-studio-empty-project-", dir="/tmp") as private_dir:
+            with tempfile.TemporaryDirectory(prefix="kb-studio-selected-project-", dir="/tmp") as private_dir:
                 phase_json = Path(private_dir) / "playwright.json"
                 phase_env = {
                     **studio_env,
@@ -2112,12 +2125,12 @@ def _main(*, update_variant_runner=None):
                         "--config=/opt/kb-studio-playwright/playwright.config.mjs", "--grep", "@S-120.1",
                     ], phase_env, service_report, "local", True, cases=["S-120.1"], timeout=180,
                         project_claims_to_report=False,
-                        step_name="Studio empty project registry phase")
-                TIMES["Studio empty project browser journey"] = elapsed
+                        step_name="Studio selected project dashboard phase")
+                TIMES["Studio selected project dashboard phase"] = elapsed
                 if not passed:
                     return message
                 if not playwright_case_passed(phase_json, "S-120.1"):
-                    return "S-120.1 empty-project phase did not report an executed Playwright PASS"
+                    return "S-120.1 selected-project phase did not report an executed Playwright PASS"
                 return None
 
         def project_cli(args: list[str]) -> CompletedProcess[str]:
@@ -2129,19 +2142,15 @@ def _main(*, update_variant_runner=None):
 
     if mode == "local":
         CASE_JOURNEY.step(
-            "Studio dashboard with empty project registry", "studio",
-            run_empty_project_studio_case, cases=["S-120.1"],
+            "Studio dashboard with selected project", "studio-project-dashboard",
+            run_selected_project_studio_case, cases=["S-120.1"],
             selection_requires=(
-                "step:Studio shell", "step:install plugin cron fixture",
-                "step:inspect failed step and error",
-                "step:verify terminal status and submitted input",
-                "step:Studio project attachment isolation with empty Project A",
-                "step:Studio workflow history with empty Project B",
+                "state:host-running", "state:project-registered",
             ),
             runners=("service-local:explore",),
         )
     else:
-        outer_graph.skip_unselected("Studio dashboard with empty project registry", "studio")
+        outer_graph.skip_unselected("Studio dashboard with selected project", "studio-project-dashboard")
     capture_case_failure()
 
     if mode == "secured":

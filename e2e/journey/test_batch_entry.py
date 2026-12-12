@@ -770,7 +770,7 @@ exec "$REAL_TAR" "$@"
 
         mode_dir = self.root / "selected-owner-runner-placeholder"
         mode_dir.mkdir()
-        owner = "Studio dashboard with empty project registry"
+        owner = "Studio dashboard with selected project"
         claim = "S-120.1"
         assigned = "service-local:explore"
         unassigned = "agent:commit"
