@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import select
 import socket
+import socketserver
 import sys
 import time
 
@@ -248,6 +249,14 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
+class JourneyThreadingHTTPServer(ThreadingHTTPServer):
+    """HTTP server that avoids reverse DNS during startup."""
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     # Keep the existing Compose endpoint as the default. Native execution
@@ -257,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port-file")
     args = parser.parse_args(argv)
     print(f"Starting deterministic mock LLM bind on {args.host}:{args.port}.", file=sys.stderr, flush=True)
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    server = JourneyThreadingHTTPServer((args.host, args.port), Handler)
     print(f"Deterministic mock LLM bound to {server.server_address!r}.", file=sys.stderr, flush=True)
     if args.port_file:
         port_file = Path(args.port_file)

@@ -5,7 +5,9 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
+from mock_llm_server import Handler, JourneyThreadingHTTPServer
 from native_plan_requires_studio import plan_requires_studio
 
 
@@ -13,6 +15,16 @@ ROOT = Path(__file__).parent
 
 
 class NativeRunTests(unittest.TestCase):
+    def test_mock_server_bind_does_not_use_reverse_dns(self):
+        with patch("socket.getfqdn", side_effect=AssertionError("reverse DNS is not needed")):
+            server = JourneyThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        try:
+            self.assertEqual(server.server_name, "127.0.0.1")
+            self.assertGreater(server.server_port, 0)
+            self.assertEqual(server.server_port, server.server_address[1])
+        finally:
+            server.server_close()
+
     def test_studio_plan_detection_is_independent_of_ripgrep(self):
         with tempfile.TemporaryDirectory(prefix="native-plan-") as temporary:
             plan = Path(temporary) / "selection.json"
