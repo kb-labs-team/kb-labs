@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createMarketplaceReleaseManifest } from './marketplace-release-artifact.mjs';
+import { readMarketplaceReleaseManifest } from './marketplace-release-manifest.mjs';
+
+const source = { kind: 'npm', url: 'https://registry.npmjs.org' };
+const candidate = { id: 'release-abc', commitSha: 'b'.repeat(40), runId: '123456789', platformVersion: '2.0.0' };
+const config = {
+  adapters: { storage: '@kb-labs/adapters-fs' },
+  marketplacePackages: ['@kb-labs/adapters-fs'],
+  marketplaceSources: [source],
+};
+const adapter = {
+  schema: 'kb.adapter/1',
+  manifestVersion: '1.0.0',
+  id: 'fs-storage',
+  name: 'Filesystem Storage',
+  version: '1.0.0',
+  implements: 'IStorage',
+  defaultFor: { storage: [] },
+  configSchema: { baseDir: { type: 'string' } },
+};
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'kb-marketplace-verified-release-'));
+  const artifactsDir = join(root, 'artifacts');
+  const packageRoot = join(root, 'package');
+  const manifestPath = join(artifactsDir, 'marketplace-release-manifest.json');
+  const packageName = '@kb-labs/adapters-fs';
+  const version = '2.7.0';
+  const tarball = 'adapters-fs-2.7.0.tgz';
+  mkdirSync(join(packageRoot, 'dist'), { recursive: true });
+  mkdirSync(artifactsDir, { recursive: true });
+  writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({ name: packageName, version }));
+  writeFileSync(join(packageRoot, 'dist', 'manifest.json'), JSON.stringify(adapter));
+  writeFileSync(join(packageRoot, 'dist', 'kb-create.requirements.json'), JSON.stringify({ schema: 'kb.create.requirements/v1', requirements: [] }));
+  execFileSync('tar', ['-czf', join(artifactsDir, tarball), '-C', root, 'package']);
+  // The actual stage sha is computed over the tarball bytes, as the release stage does.
+  const bytes = readFileSync(join(artifactsDir, tarball));
+  const stageManifest = [{ name: packageName, version, tarball, sha256: createHash('sha256').update(bytes).digest('hex') }];
+  writeFileSync(join(artifactsDir, 'manifest.json'), JSON.stringify(stageManifest));
+  createMarketplaceReleaseManifest({ artifactsDir, config, candidate, outputPath: manifestPath });
+  return { root, artifactsDir, manifestPath };
+}
+
+test('projects only metadata and pins tied to the verified Marketplace candidate bytes', () => {
+  const f = fixture();
+  try {
+    const result = readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    });
+    assert.equal(result.adapters[0].id, 'fs-storage');
+    assert.equal(result.marketplaceDefaults[0].version, '2.7.0');
+    assert.equal(result.marketplaceDefaults[0].sha256, result.adapters[0].sha256);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('fails closed when the verified Marketplace candidate manifest is absent', () => {
+  assert.throws(() => readMarketplaceReleaseManifest({
+    path: undefined,
+    artifactsDir: '/does/not/exist',
+    expectedCandidate: candidate,
+    expectedMarketplacePackages: config.marketplacePackages,
+    configuredAdapters: ['@kb-labs/adapters-fs'],
+    marketplaceSources: [source],
+  }), /verified Marketplace release manifest is required/i);
+});
+
+test('rejects candidate identity and stage manifest substitution', () => {
+  const f = fixture();
+  try {
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      expectedCandidate: { ...candidate, commitSha: 'c'.repeat(40) },
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    }), /commitSha does not match/i);
+    writeFileSync(join(f.artifactsDir, 'manifest.json'), '[]');
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    }), /stage manifest digest does not match/i);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('rejects substituted tarball bytes and metadata/pin digests detached from stage evidence', () => {
+  const f = fixture();
+  try {
+    const manifest = JSON.parse(readFileSync(f.manifestPath, 'utf8'));
+    manifest.marketplaceDefaults[0].sha256 = 'f'.repeat(64);
+    writeFileSync(f.manifestPath, JSON.stringify(manifest));
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    }), /pin does not match staged package evidence/i);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('rejects Marketplace pins bound to a different platform candidate version', () => {
+  const f = fixture();
+  try {
+    const manifest = JSON.parse(readFileSync(f.manifestPath, 'utf8'));
+    manifest.marketplaceDefaults[0].platformVersion = '2.1.0';
+    writeFileSync(f.manifestPath, JSON.stringify(manifest));
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    }), /platformVersion/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});

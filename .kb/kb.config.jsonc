@@ -141,6 +141,9 @@
                 "exclude": [
                   "templates/*",
                   "e2e/journey/fixtures/*",
+                  "adapters/*",
+                  "plugins/*",
+                  "plugins/fixtures/*",
                   "{{.Name}}",
                   "@product-name/*",
                   "tmp/notifier-test",

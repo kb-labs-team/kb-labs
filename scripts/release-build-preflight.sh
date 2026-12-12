@@ -73,15 +73,7 @@ if [[ ! "$commit_sha" =~ ^[0-9a-fA-F]{9,40}$ ]]; then
   exit 2
 fi
 
-adapters="$(node -e '
-  const fs = require("node:fs");
-  const lock = JSON.parse(fs.readFileSync(".kb/marketplace.lock", "utf8"));
-  process.stdout.write(Object.entries(lock.adapters ?? {}).filter(([, entry]) => entry.enabled).map(([name]) => name).sort().join(","));
-')"
 packages="@kb-labs/cli-bin,@kb-labs/release"
-if [[ -n "$adapters" ]]; then
-  packages="$packages,$adapters"
-fi
 run_step ./tools/kb-devkit/kb-devkit run build --packages "$packages" --no-cache
 
 run_step node ./cli/bin/dist/bin.js release plan \
@@ -151,6 +143,31 @@ else
     --flow "$flow" --channel "$channel" --json
 fi
 
+marketplace_artifacts_dir="${MARKETPLACE_ARTIFACTS_DIR:-.kb/release/marketplace-artifacts}"
+marketplace_platform_version=""
+marketplace_candidate_id="${CANDIDATE_ID:-}"
+marketplace_run_id="${RUN_ID:-}"
+if [[ "$flow" == platform ]]; then
+  marketplace_platform_version="${expected_version:-$(node -p 'require("./cli/bin/package.json").version')}"
+fi
+if [[ "$flow" == platform && "$mode" == preflight ]]; then
+  marketplace_roots="$(node tools/kb-create/scripts/release-flow-roots.mjs marketplace)"
+  run_step ./tools/kb-devkit/kb-devkit run build --packages "$marketplace_roots" --no-cache
+  preflight_candidate="preflight-${commit_sha:0:9}"
+  marketplace_candidate_id="$preflight_candidate"
+  marketplace_run_id=0
+  run_step node tools/kb-create/scripts/stage-marketplace-candidate.mjs \
+    --artifacts-dir "$marketplace_artifacts_dir" \
+    --candidate-id "$preflight_candidate" \
+    --commit-sha "$commit_sha" \
+    --run-id "$marketplace_run_id" \
+    --platform-version "$marketplace_platform_version"
+fi
+if [[ "$flow" == platform && ( ! -f "$marketplace_artifacts_dir/marketplace-release-manifest.json" || ! -f "$marketplace_artifacts_dir/manifest.json" ) ]]; then
+  printf 'Platform release requires a verified Marketplace candidate artifact at %s.\n' "$marketplace_artifacts_dir" >&2
+  exit 1
+fi
+
 run_step node ./cli/bin/dist/bin.js release build run --flow "$flow" --json
 run_step node ./cli/bin/dist/bin.js release artifact create --flow "$flow" --out-dir .kb/release/artifacts --json
 if [[ "$flow" == platform ]]; then
@@ -203,6 +220,11 @@ if [[ "$flow" == platform ]]; then
     GATE_RUN_ID="$gate_run_id" \
     RUN_ID="$run_id" \
     ARTIFACTS_DIR=.kb/release/artifacts \
+    MARKETPLACE_ARTIFACTS_DIR="$marketplace_artifacts_dir" \
+    MARKETPLACE_CANDIDATE_ID="$marketplace_candidate_id" \
+    MARKETPLACE_COMMIT_SHA="$commit_sha" \
+    MARKETPLACE_RUN_ID="$marketplace_run_id" \
+    MARKETPLACE_PLATFORM_VERSION="$marketplace_platform_version" \
     PROVENANCE_MANIFEST_PATH=.kb/release/provenance.json \
     RELEASE_INDEX_PATH=.kb/release/release-index.json \
     BINARY_MANIFEST_PATH=.kb/release/binary-manifest.json \

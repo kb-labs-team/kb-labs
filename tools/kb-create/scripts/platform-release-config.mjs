@@ -4,16 +4,6 @@ export const DEFAULT_PLATFORM_PACKAGE = '@kb-labs/core-runtime';
 export const DEFAULT_SDK_PACKAGE = '@kb-labs/sdk';
 export const DEFAULT_HOST_PACKAGE = '@kb-labs/host-app';
 
-export function releaseArtifactPackageNames(manifest, platformMembers) {
-  if (!Array.isArray(platformMembers)) throw new Error('release platform members are required');
-  return [...new Set([
-    ...(manifest.core ?? []).map(item => item.name),
-    ...(manifest.services ?? []).map(item => item.pkg),
-    ...(manifest.adapters ?? []).map(item => item.name),
-    ...platformMembers,
-  ].filter(Boolean))];
-}
-
 export function readPlatformReleaseConfig(path) {
   return readReleaseFlowConfig(path, 'platform');
 }
@@ -32,6 +22,7 @@ export function readReleaseFlowConfig(path, flowName) {
   }
   const adapters = config.platform?.adapters;
   const marketplaceSources = config.marketplace?.sources;
+  const marketplacePackages = config.marketplace?.packages;
   if (!Array.isArray(flow.platformMembers) || flow.platformMembers.length === 0) {
     throw new Error(`release.flows.${flowName}.platformMembers must be a non-empty array`);
   }
@@ -40,6 +31,11 @@ export function readReleaseFlowConfig(path, flowName) {
   }
   if (marketplaceSources !== undefined && (!Array.isArray(marketplaceSources) || marketplaceSources.length === 0)) {
     throw new Error('marketplace.sources must be a non-empty array when declared');
+  }
+  if (marketplacePackages !== undefined && (!Array.isArray(marketplacePackages) || marketplacePackages.length === 0 ||
+    marketplacePackages.some(name => typeof name !== 'string' || name.length === 0) ||
+    new Set(marketplacePackages).size !== marketplacePackages.length)) {
+    throw new Error('marketplace.packages must be a non-empty array of unique Marketplace adapter package names');
   }
   const additionalRequirements = flow.platformRequires ?? [];
   if (!Array.isArray(additionalRequirements) || additionalRequirements.some(slot => typeof slot !== 'string' || slot.length === 0)) {
@@ -73,13 +69,34 @@ export function readReleaseFlowConfig(path, flowName) {
       throw new Error(`release.flows.${flowName}.serviceSelection service roots must be unique and disjoint`);
     }
   }
+  const platformServices = flow.platformServices ?? {};
+  if (serviceSelection !== undefined) {
+    if (!platformServices || typeof platformServices !== 'object' || Array.isArray(platformServices)) {
+      throw new Error(`release.flows.${flowName}.platformServices must map service IDs to package names`);
+    }
+    const selectedServiceIDs = new Set([
+      ...serviceSelection.baselineServices,
+      ...Object.values(serviceSelection.optionalComponents).flat(),
+    ]);
+    if (Object.keys(platformServices).length !== selectedServiceIDs.size ||
+      [...selectedServiceIDs].some(id => typeof platformServices[id] !== 'string' || platformServices[id].length === 0) ||
+      Object.keys(platformServices).some(id => !selectedServiceIDs.has(id))) {
+      throw new Error(`release.flows.${flowName}.platformServices must map every selected service ID exactly once`);
+    }
+    if (new Set(Object.values(platformServices)).size !== Object.values(platformServices).length) {
+      throw new Error(`release.flows.${flowName}.platformServices package names must be unique`);
+    }
+  }
   return {
     platformMembers: flow.platformMembers,
+    platformServices,
     platformRequires: [...new Set([
       ...Object.keys(adapters).filter(slot => Boolean(adapters[slot])),
       ...additionalRequirements,
     ])],
     adapters,
+    marketplacePackages: marketplacePackages ?? [],
+    releasePackages: flow.packages ?? {},
     adapterOptions: config.platform.adapterOptions ?? {},
     marketplaceSources,
     ...(serviceSelection !== undefined ? { serviceSelection } : {}),
@@ -96,44 +113,25 @@ function readReleaseFlows(config) {
 }
 
 /**
- * The packages a release flow ships directly: the registry manifest's core
- * packages, services and adapters, the flow's declared platform members, the
- * configured adapters, the host, the SDK and the platform package. A build
- * closure of these roots is what the flow's artifacts need.
+ * Production roots are declared once in the release configuration: the
+ * platform package, selected services, platform members, host and SDK.
+ * Marketplace adapters and plugins are installed separately and never enter
+ * the platform build closure through test registry metadata.
  */
-export function releaseFlowRootPackages(config, registryManifest, platformPackage = DEFAULT_PLATFORM_PACKAGE) {
-  const known = new Map(releaseArtifactPackageNames(registryManifest, config.platformMembers).map(name => [name, true]));
+export function releaseFlowRootPackages(config, platformPackage = DEFAULT_PLATFORM_PACKAGE) {
   return [...new Set([
     platformPackage,
     ...platformPackageRoots({
-      servicePackages: (registryManifest.services ?? []).map(service => service.pkg),
+      servicePackages: Object.values(config.platformServices ?? {}),
       platformMembers: config.platformMembers,
-      adapterPackages: configuredAdapterPackages(config.adapters, known),
     }),
-    ...releaseArtifactPackageNames(registryManifest, config.platformMembers),
   ])];
-}
-
-export function configuredAdapterPackages(adapters, packages) {
-  const resolved = new Set();
-  for (const configuredPackage of Object.values(adapters ?? {})) {
-    if (typeof configuredPackage !== 'string' || configuredPackage.length === 0) {
-      throw new Error('platform adapter configuration must contain package strings');
-    }
-    const match = [...packages.keys()]
-      .filter(name => configuredPackage === name || configuredPackage.startsWith(`${name}/`))
-      .sort((left, right) => right.length - left.length)[0];
-    if (!match) throw new Error(`configured platform adapter ${configuredPackage} is absent from package manifests`);
-    resolved.add(match);
-  }
-  return [...resolved];
 }
 
 export function platformPackageRoots({
   servicePackages,
   hostPackage = DEFAULT_HOST_PACKAGE,
   platformMembers,
-  adapterPackages,
   platformPackage = DEFAULT_PLATFORM_PACKAGE,
   sdkPackage = DEFAULT_SDK_PACKAGE,
 }) {
@@ -141,7 +139,6 @@ export function platformPackageRoots({
     ...servicePackages,
     hostPackage,
     ...platformMembers,
-    ...adapterPackages,
     sdkPackage,
   ]);
 }
@@ -160,12 +157,26 @@ export function shippedPlatformPackageSet(roots, releaseArtifactManifests, platf
     for (const dependency of [
       ...Object.keys(manifest.dependencies ?? {}),
       ...Object.keys(manifest.optionalDependencies ?? {}),
+      ...Object.keys(manifest.peerDependencies ?? {}).filter(name => manifest.peerDependenciesMeta?.[name]?.optional !== true),
     ]) {
       if (releaseArtifactManifests.has(dependency)) visit(dependency);
     }
   };
   for (const packageName of [platformPackage, ...roots]) visit(packageName);
   return closure;
+}
+
+export function validatePlatformArtifactScope({ stagedPackageNames, expectedPackageNames, artifactKinds }) {
+  const expected = expectedPackageNames instanceof Set ? expectedPackageNames : new Set(expectedPackageNames);
+  for (const packageName of stagedPackageNames) {
+    const kind = artifactKinds.get(packageName);
+    if (kind === 'adapter' || kind === 'plugin') {
+      throw new Error(`${kind} package ${packageName} belongs to Marketplace and cannot be included in the platform candidate`);
+    }
+    if (!expected.has(packageName)) {
+      throw new Error(`package ${packageName} is outside the platform dependency closure`);
+    }
+  }
 }
 
 function stripJsonComments(source) {

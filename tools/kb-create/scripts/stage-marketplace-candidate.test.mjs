@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createMarketplaceCandidateStage } from './stage-marketplace-candidate.mjs';
+
+const config = { marketplacePackages: ['@kb-labs/adapters-test'] };
+
+function fixture({ missingShared = false } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'kb-marketplace-stage-'));
+  const packages = new Map();
+  const add = (name, version, fields = {}) => {
+    const packagePath = join(root, name.split('/').at(-1));
+    mkdirSync(packagePath, { recursive: true });
+    const manifest = { name, version, ...fields };
+    writeFileSync(join(packagePath, 'package.json'), JSON.stringify(manifest));
+    packages.set(name, packagePath);
+    return packagePath;
+  };
+  const rootPackage = add('@kb-labs/adapters-test', '1.2.3', {
+    dependencies: { '@kb-labs/shared-runtime': '^1.0.0' },
+    peerDependencies: { '@kb-labs/peer-runtime': '^1.0.0', '@kb-labs/optional-peer': '^1.0.0' },
+    peerDependenciesMeta: { '@kb-labs/optional-peer': { optional: true } },
+  });
+  if (!missingShared) add('@kb-labs/shared-runtime', '1.0.0', { dependencies: { '@kb-labs/peer-runtime': '^1.0.0' } });
+  add('@kb-labs/peer-runtime', '1.0.0');
+  add('@kb-labs/optional-peer', '1.0.0');
+  add('@kb-labs/unrelated', '1.0.0');
+  const output = join(root, 'artifacts');
+  return { root, packages, rootPackage, output };
+}
+
+function fakePack(packages) {
+  return (packagePath, output) => {
+    const packageJSON = JSON.parse(readFileSync(join(packagePath, 'package.json'), 'utf8'));
+    const name = packageJSON.name.split('/').at(-1);
+    const filename = `${name}-${packageJSON.version}.tgz`;
+    const archiveRoot = join(packagePath, '.fixture-archive');
+    const packageRoot = join(archiveRoot, 'package');
+    mkdirSync(packageRoot, { recursive: true });
+    writeFileSync(join(packageRoot, 'package.json'), JSON.stringify(packageJSON));
+    execFileSync('tar', ['-czf', join(output, filename), '-C', archiveRoot, 'package']);
+    rmSync(archiveRoot, { recursive: true, force: true });
+    return filename;
+  };
+}
+
+test('stages the exact internal runtime closure for Marketplace roots', () => {
+  const f = fixture();
+  try {
+    const entries = createMarketplaceCandidateStage({
+      repoRoot: f.root,
+      artifactsDir: f.output,
+      config,
+      packPackage: fakePack(f.packages),
+    });
+    assert.deepEqual(entries.map(item => item.name), [
+      '@kb-labs/adapters-test', '@kb-labs/peer-runtime', '@kb-labs/shared-runtime',
+    ]);
+    for (const entry of entries) {
+      assert.equal(entry.sha256, createHash('sha256').update(readFileSync(join(f.output, entry.tarball))).digest('hex'));
+    }
+    const stage = JSON.parse(readFileSync(join(f.output, 'manifest.json'), 'utf8'));
+    assert.deepEqual(stage.map(item => item.name), entries.map(item => item.name));
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('fails closed when the Marketplace stage cannot supply an internal runtime dependency', () => {
+  const f = fixture({ missingShared: true });
+  try {
+    assert.throws(() => createMarketplaceCandidateStage({
+      repoRoot: f.root,
+      artifactsDir: f.output,
+      config,
+      packPackage: fakePack(f.packages),
+    }), /missing internal workspace package @kb-labs\/shared-runtime/i);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('does not reuse a candidate stage directory that contains prior bytes', () => {
+  const f = fixture();
+  try {
+    mkdirSync(f.output, { recursive: true });
+    writeFileSync(join(f.output, 'prior.tgz'), 'old candidate');
+    assert.throws(() => createMarketplaceCandidateStage({
+      repoRoot: f.root,
+      artifactsDir: f.output,
+      config,
+      packPackage: fakePack(f.packages),
+    }), /stage directory is not empty/i);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});

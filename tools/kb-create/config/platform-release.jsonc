@@ -63,6 +63,35 @@
   "marketplace": {
     "sources": [
       { "kind": "npm", "url": "https://registry.npmjs.org" }
+    ],
+    "packages": [
+      "@kb-labs/adapters-analytics-duckdb",
+      "@kb-labs/adapters-analytics-file",
+      "@kb-labs/adapters-analytics-sqlite",
+      "@kb-labs/data-store",
+      "@kb-labs/adapters-environment-docker",
+      "@kb-labs/adapters-eventbus-cache",
+      "@kb-labs/adapters-fs",
+      "@kb-labs/adapters-kblabs-gateway",
+      "@kb-labs/adapters-log-document",
+      "@kb-labs/adapters-log-ringbuffer",
+      "@kb-labs/adapters-mongodb",
+      "@kb-labs/notifier-router",
+      "@kb-labs/adapters-openai",
+      "@kb-labs/adapters-pino",
+      "@kb-labs/adapters-qdrant",
+      "@kb-labs/adapters-redis",
+      "@kb-labs/adapters-s3",
+      "@kb-labs/adapters-service-transport-http",
+      "@kb-labs/adapters-snapshot-localfs",
+      "@kb-labs/adapters-sqlite",
+      "@kb-labs/adapters-state-broker",
+      "@kb-labs/adapters-telegram",
+      "@kb-labs/adapters-vibeproxy",
+      "@kb-labs/adapters-voyage-ai",
+      "@kb-labs/adapters-workspace-agent",
+      "@kb-labs/adapters-workspace-localfs",
+      "@kb-labs/adapters-workspace-worktree"
     ]
   },
   "profiles": [
@@ -85,6 +114,15 @@
                   "mcp": ["mcp-daemon"],
                   "studio": ["studio"]
                 }
+              },
+              "platformServices": {
+                "gateway": "@kb-labs/gateway-app",
+                "marketplace": "@kb-labs/marketplace-app",
+                "rest": "@kb-labs/rest-api-app",
+                "state-daemon": "@kb-labs/core-state-daemon",
+                "workflow": "@kb-labs/workflow-daemon",
+                "mcp-daemon": "@kb-labs/mcp-app",
+                "studio": "@kb-labs/studio-app"
               },
               "platformMembers": [
                 "@kb-labs/cli-bin",

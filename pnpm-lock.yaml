@@ -3724,9 +3724,6 @@ importers:
       '@kb-labs/core-sys':
         specifier: workspace:*
         version: link:../../../core/sys
-      '@kb-labs/data-store':
-        specifier: workspace:*
-        version: link:../../../adapters/diskio
       '@kb-labs/gateway-auth':
         specifier: workspace:*
         version: link:../auth

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { readPlatformReleaseConfig } from './platform-release-config.mjs';
+import { readPlatformReleaseConfig, validatePlatformArtifactScope } from './platform-release-config.mjs';
 
 test('the platform release config binds every persistent built-in used by a fresh install', () => {
   const releaseConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
@@ -10,6 +10,15 @@ test('the platform release config binds every persistent built-in used by a fres
   assert.deepEqual(config.serviceSelection, {
     baselineServices: ['gateway', 'marketplace', 'rest', 'state-daemon'],
     optionalComponents: { workflow: ['workflow'], mcp: ['mcp-daemon'], studio: ['studio'] },
+  });
+  assert.deepEqual(config.platformServices, {
+    gateway: '@kb-labs/gateway-app',
+    marketplace: '@kb-labs/marketplace-app',
+    rest: '@kb-labs/rest-api-app',
+    'state-daemon': '@kb-labs/core-state-daemon',
+    workflow: '@kb-labs/workflow-daemon',
+    'mcp-daemon': '@kb-labs/mcp-app',
+    studio: '@kb-labs/studio-app',
   });
   assert.deepEqual(config.platformRequires, [...Object.keys(config.adapters), 'llm']);
   assert.ok(config.platformRequires.includes('llm'), 'the default install must include the implicit OpenAI provider');
@@ -20,6 +29,12 @@ test('the platform release config binds every persistent built-in used by a fres
   const developerConfig = readPlatformReleaseConfig(developerConfigPath);
   assert.equal(developerConfig.adapterOptions.storage.baseDir, 'storage',
     'workspace development keeps its explicitly configured storage directory');
+  assert.ok(developerConfig.releasePackages.exclude.includes('adapters/*'),
+    'platform release discovery excludes Marketplace adapter roots');
+  assert.ok(developerConfig.releasePackages.exclude.includes('plugins/*'),
+    'platform release discovery excludes extension plugin roots');
+  assert.ok(developerConfig.releasePackages.exclude.includes('plugins/fixtures/*'),
+    'platform release discovery excludes nested plugin fixture packages');
   for (const slot of Object.keys(config.adapters)) {
     assert.equal(typeof config.adapters[slot], 'string', `${slot} must have a fresh-install binding`);
     assert.ok(config.platformRequires.includes(slot), `${slot} must be required in the release index`);
@@ -29,4 +44,29 @@ test('the platform release config binds every persistent built-in used by a fres
   assert.equal(config.adapters.kvStore, '@kb-labs/adapters-sqlite/kv');
   assert.equal(config.adapterOptions.documentDatabase.filename, 'database/kb.sqlite');
   assert.equal(config.adapterOptions.kvStore.filename, 'database/kb.sqlite');
+});
+
+test('platform artifact scope keeps shared closure and fails closed on Marketplace packages', () => {
+  assert.doesNotThrow(() => validatePlatformArtifactScope({
+    stagedPackageNames: ['@kb-labs/core-runtime', '@kb-labs/shared-http'],
+    expectedPackageNames: new Set(['@kb-labs/core-runtime', '@kb-labs/shared-http']),
+    artifactKinds: new Map(),
+  }));
+
+  for (const [packageName, kind] of [
+    ['@kb-labs/adapters-fs', 'adapter'],
+    ['@kb-labs/commit', 'plugin'],
+  ]) {
+    assert.throws(() => validatePlatformArtifactScope({
+      stagedPackageNames: ['@kb-labs/core-runtime', packageName],
+      expectedPackageNames: new Set(['@kb-labs/core-runtime']),
+      artifactKinds: new Map([[packageName, kind]]),
+    }), new RegExp(`${kind}.*${packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*Marketplace`, 'i'));
+  }
+
+  assert.throws(() => validatePlatformArtifactScope({
+    stagedPackageNames: ['@kb-labs/core-runtime', '@kb-labs/shared-http'],
+    expectedPackageNames: new Set(['@kb-labs/core-runtime']),
+    artifactKinds: new Map(),
+  }), /package @kb-labs\/shared-http is outside the platform dependency closure/i);
 });

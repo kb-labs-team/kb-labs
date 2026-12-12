@@ -3,24 +3,23 @@
 // line, for `kb-devkit run build --packages "$(node …/release-flow-roots.mjs platform)"`.
 // The release configuration owns which packages a flow ships; kb-devkit only
 // receives the names and expands their upstream workspace closure itself.
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { readReleaseFlowConfig, releaseFlowRootPackages } from './platform-release-config.mjs';
+import { readPlatformReleaseConfig, releaseFlowRootPackages } from './platform-release-config.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
-const DEFAULT_CONFIG = `${repoRoot}.kb/kb.config.jsonc`;
-const DEFAULT_MANIFEST = `${repoRoot}e2e/platform/registry-manifest.json`;
+const DEFAULT_CONFIG = `${repoRoot}tools/kb-create/config/platform-release.jsonc`;
 
-export function releaseFlowRoots({ configPath = DEFAULT_CONFIG, manifestPath = DEFAULT_MANIFEST, flow }) {
-  const config = readReleaseFlowConfig(configPath, flow);
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  return releaseFlowRootPackages(config, manifest);
+export function releaseFlowRoots({ configPath = DEFAULT_CONFIG, flow }) {
+  const config = readPlatformReleaseConfig(configPath);
+  if (flow === 'platform') return releaseFlowRootPackages(config);
+  if (flow === 'marketplace') return [...config.marketplacePackages];
+  throw new Error(`release flow "${flow}" is not declared; declared flows: marketplace, platform`);
 }
 
 function main(argv) {
   const [flow, ...extra] = argv;
   if (!flow || extra.length > 0) {
-    process.stderr.write('usage: release-flow-roots.mjs <flow>\n');
+    process.stderr.write('usage: release-flow-roots.mjs <platform|marketplace>\n');
     return 2;
   }
   try {

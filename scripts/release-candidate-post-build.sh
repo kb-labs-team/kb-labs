@@ -12,6 +12,11 @@ required() {
 for name in CANDIDATE_ID COMMIT_SHA FLOW CHANNEL SOURCE_REVISION GATE_POLICY GATE_RESULT RUN_ID ARTIFACTS_DIR BUNDLE_DIR RELEASE_INDEX_PATH BINARY_MANIFEST_PATH BINARIES_DIR PROVENANCE_MANIFEST_PATH; do
   required "$name"
 done
+if [[ "$FLOW" == platform ]]; then
+  for name in MARKETPLACE_ARTIFACTS_DIR MARKETPLACE_CANDIDATE_ID MARKETPLACE_COMMIT_SHA MARKETPLACE_RUN_ID MARKETPLACE_PLATFORM_VERSION; do
+    required "$name"
+  done
+fi
 if [[ "${RELEASE_PREFLIGHT_COVERAGE:-}" != shared ]]; then
   printf 'RELEASE_PREFLIGHT_COVERAGE must be shared when invoking candidate post-build.\n' >&2
   exit 2
@@ -32,8 +37,16 @@ platform_requires="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync
 platform_adapters="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8")); process.stdout.write(JSON.stringify(d.adapters));' <<< "$config_json")"
 platform_adapter_options="$(node -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8")); process.stdout.write(JSON.stringify(d.adapterOptions));' <<< "$config_json")"
 release_config_args=()
+marketplace_index_args=()
 if [[ "$FLOW" == platform ]]; then
   release_config_args=(--release-config tools/kb-create/config/platform-release.jsonc)
+  marketplace_index_args=(
+    --marketplace-artifacts-dir "$MARKETPLACE_ARTIFACTS_DIR"
+    --marketplace-candidate-id "$MARKETPLACE_CANDIDATE_ID"
+    --marketplace-commit-sha "$MARKETPLACE_COMMIT_SHA"
+    --marketplace-run-id "$MARKETPLACE_RUN_ID"
+    --marketplace-platform-version "$MARKETPLACE_PLATFORM_VERSION"
+  )
 fi
 
 node tools/kb-create/scripts/prepare-release-index.mjs \
@@ -47,6 +60,7 @@ node tools/kb-create/scripts/prepare-release-index.mjs \
   --platform-adapter-config "$platform_adapters" \
   --platform-adapter-options "$platform_adapter_options" \
   "${release_config_args[@]}" \
+  "${marketplace_index_args[@]}" \
   --output "$RELEASE_INDEX_PATH"
 
 version="$(node --input-type=module -e '

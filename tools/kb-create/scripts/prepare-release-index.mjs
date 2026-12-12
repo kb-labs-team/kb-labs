@@ -16,10 +16,11 @@ import {
   DEFAULT_PLATFORM_PACKAGE,
   DEFAULT_SDK_PACKAGE,
   readPlatformReleaseConfig,
-  configuredAdapterPackages,
   platformPackageRoots,
   shippedPlatformPackageSet,
+  validatePlatformArtifactScope,
 } from './platform-release-config.mjs';
+import { configuredAdapterPackageNames, readMarketplaceReleaseManifest } from './marketplace-release-manifest.mjs';
 
 const args = process.argv.slice(2);
 const value = name => {
@@ -59,6 +60,12 @@ const platformAdapterConfig = value('--platform-adapter-config')
 const platformAdapterOptions = value('--platform-adapter-options')
   ? JSON.parse(value('--platform-adapter-options'))
   : undefined;
+const marketplaceArtifactsDir = value('--marketplace-artifacts-dir')
+  ? resolve(value('--marketplace-artifacts-dir'))
+  : undefined;
+const marketplaceReleaseManifestPath = value('--marketplace-release-manifest')
+  ? resolve(value('--marketplace-release-manifest'))
+  : marketplaceArtifactsDir ? join(marketplaceArtifactsDir, 'marketplace-release-manifest.json') : undefined;
 const releaseConfigPath = resolve(value('--release-config') ?? fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url)));
 const releaseConfig = readPlatformReleaseConfig(releaseConfigPath);
 const marketplaceSources = releaseConfig.marketplaceSources;
@@ -79,6 +86,21 @@ const platformMemberPackages = (value('--platform-member-packages') ?? '')
 // a recovery tool (kb-create doctor --recover) is declared only when it ships.
 const hostPackage = value('--host-package') ?? DEFAULT_HOST_PACKAGE;
 const hostHealthURL = value('--host-health-url') ?? 'http://127.0.0.1:4000/health';
+const marketplaceRelease = flow === 'platform'
+  ? readMarketplaceReleaseManifest({
+      path: marketplaceReleaseManifestPath,
+      artifactsDir: marketplaceArtifactsDir,
+      expectedCandidate: {
+        id: required('--marketplace-candidate-id'),
+        commitSha: required('--marketplace-commit-sha'),
+        runId: required('--marketplace-run-id'),
+        platformVersion: required('--marketplace-platform-version'),
+      },
+      expectedMarketplacePackages: releaseConfig.marketplacePackages,
+      configuredAdapters: configuredAdapterPackageNames({ ...releaseConfig.adapters, ...(platformAdapterConfig ?? {}) }),
+      marketplaceSources,
+    })
+  : { adapters: [], marketplaceDefaults: [] };
 
 const readStage = directory => {
   const entries = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'));
@@ -95,13 +117,10 @@ const sizeBytesFor = item => statSync(resolve(sourceDirByName.get(item.name) ?? 
 const platform = byName.get(platformPackage);
 if (!platform) throw new Error(`platform package ${platformPackage} is absent from stage manifest`);
 const resolvedPlatformVersion = platform.version;
+if (flow === 'platform' && marketplaceRelease.marketplaceDefaults.some(pin => pin.platformVersion !== resolvedPlatformVersion)) {
+  throw new Error(`Marketplace default pins target platform ${marketplaceRelease.marketplaceDefaults[0]?.platformVersion}, but candidate platform is ${resolvedPlatformVersion}`);
+}
 
-// The default adapter map is part of the sealed platform configuration, not a
-// suggestion for an already-installed workspace.  Its packages must therefore
-// travel with the platform members.  Resolve subpath exports (for example
-// "@scope/adapter/kv") back to their staged package, and fail closed when the
-// release plan did not produce that package.
-const configuredPlatformAdapterPackages = configuredAdapterPackages(platformAdapterConfig, byName);
 // Keep the bindings and options for precisely the required platform slots in
 // the release index. This makes fresh-install defaults travel with the same
 // capability list the resolver uses to produce provider bindings.
@@ -214,7 +233,9 @@ const component = (item, manifest, id = item.name.split('/').pop().replace(/-ent
 
 const services = [];
 const plugins = [];
-const adapters = [];
+const adapters = [...marketplaceRelease.adapters];
+const artifactKindByPackage = new Map();
+for (const adapter of marketplaceRelease.adapters) artifactKindByPackage.set(adapter.package, 'adapter');
 // Single source of truth for each staged package's normalized catalog ID.
 // The platform `members[]` array (built below, after this loop) MUST reuse
 // these exact same IDs rather than re-deriving them from packageName via
@@ -229,6 +250,10 @@ const adapters = [];
 const normalizedIdByPackage = new Map();
 for (const item of stage) {
   const manifest = manifestFor(item);
+  if (manifest) {
+    if (manifest.schema === 'kb.adapter/1') artifactKindByPackage.set(item.name, 'adapter');
+    if (manifest.schema === 'kb.plugin/3') artifactKindByPackage.set(item.name, 'plugin');
+  }
   const normalizedID = item.name === platformPackage
     ? 'platform'
     : item.name === sdkPackage
@@ -261,6 +286,13 @@ for (const item of stage) {
   })}\n`);
   if (!manifest) continue;
   if (manifest.schema === 'kb.service/1') {
+    if (flow === 'platform') {
+      const expectedServiceID = Object.entries(releaseConfig.platformServices ?? {})
+        .find(([, packageName]) => packageName === item.name)?.[0];
+      if (!expectedServiceID || expectedServiceID !== manifest.id) {
+        throw new Error(`service package ${item.name} (${manifest.id}) is not an exact platform service root in release configuration`);
+      }
+    }
     const packageJSON = packageJSONFor(item);
     services.push({
       id: manifest.id,
@@ -310,7 +342,6 @@ const platformMemberRoots = platformPackageRoots({
   servicePackages: services.map(service => service.packageName),
   hostPackage,
   platformMembers: platformMemberPackages,
-  adapterPackages: configuredPlatformAdapterPackages,
   platformPackage,
   sdkPackage: sdk.name,
 });
@@ -324,6 +355,13 @@ const platformProvidedPackages = shippedPlatformPackageSet(
   platformPackage,
 );
 const platformPackageNames = [...platformProvidedPackages];
+if (flow === 'platform') {
+  validatePlatformArtifactScope({
+    stagedPackageNames: stage.map(item => item.name),
+    expectedPackageNames: platformProvidedPackages,
+    artifactKinds: artifactKindByPackage,
+  });
+}
 const platformPeerViolations = [];
 const packagesWithPlatformPeers = new Set([...platformPackageNames, ...stage.map(item => item.name)]);
 for (const packageName of packagesWithPlatformPeers) {
@@ -335,7 +373,7 @@ for (const packageName of packagesWithPlatformPeers) {
     .filter(([, metadata]) => metadata?.optional === true)
     .map(([name]) => name));
   for (const peer of peers) {
-    if (!platformManifests.has(peer) || optionalPeers.has(peer) || platformProvidedPackages.has(peer)) continue;
+    if (!peer.startsWith('@kb-labs/') || optionalPeers.has(peer) || platformProvidedPackages.has(peer)) continue;
     platformPeerViolations.push(`${packageName} declares platform peer ${peer}, which the platform package graph does not provide`);
   }
 }
@@ -415,6 +453,7 @@ const exportValue = {
   sdks: sdk ? [component(sdk, undefined, 'sdk')] : [],
   plugins,
   adapters,
+  marketplaceDefaults: marketplaceRelease.marketplaceDefaults,
 };
 
 mkdirSync(dirname(output), { recursive: true });

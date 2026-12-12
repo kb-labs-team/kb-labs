@@ -5,11 +5,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readPlatformReleaseConfig, releaseArtifactPackageNames } from './platform-release-config.mjs';
+import { readPlatformReleaseConfig, releaseFlowRootPackages, shippedPlatformPackageSet } from './platform-release-config.mjs';
 import { invokePackageProvenanceOwner } from './package-provenance.mjs';
-import { isPlatformPackage } from '@kb-labs/plugin-runtime';
+import { createMarketplaceReleaseManifest } from './marketplace-release-artifact.mjs';
 
 const script = new URL('./prepare-release-index.mjs', import.meta.url);
+const platformReleaseConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
+const platformReleaseConfig = readPlatformReleaseConfig(platformReleaseConfigPath);
 const temporaryRoots = new Set();
 const temporaryRoot = prefix => {
   const root = mkdtempSync(join(tmpdir(), prefix));
@@ -46,6 +48,8 @@ func main() {
   data, err := os.ReadFile(*input); must(err)
   var source catalog.Catalog
   must(json.Unmarshal(data, &source))
+  adapters := source.Adapters
+  source.Adapters = nil
   source, err = release.EnrichWithManifests(source, *manifestRoot)
   if err != nil {
     hint := "Fix the manifest named in the cause, then rerun release-index preparation."
@@ -53,6 +57,7 @@ func main() {
     if errors.As(err, &rule) { hint = rule.Hint }
     fail("manifest validation", err, hint)
   }
+  source.Adapters = adapters
   withSyntheticSelection(&source)
   for _, platform := range source.Platforms { if err := catalog.CheckLauncher(platform, ""); err != nil { fail("release-index validation", err, "Fix the release inputs named in the cause, then rerun release-index preparation.") } }
   sealed, err := catalog.Seal(source); must(err)
@@ -101,7 +106,26 @@ execFileSync('go', ['build', '-trimpath', '-o', genericSealer, genericSealerSour
 });
 const unitBuilderScript = join(digestToolDirectory, 'prepare-release-index-unit.mjs');
 writeFileSync(unitBuilderScript, `import { spawnSync } from 'node:child_process';
-const result = spawnSync(process.execPath, [${JSON.stringify(script.pathname)}, ...process.argv.slice(2), '--sealer-bin', ${JSON.stringify(genericSealer)}], { stdio: 'inherit' });
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+const args = process.argv.slice(2);
+const stageIndex = args.indexOf('--artifacts-dir');
+const stage = stageIndex >= 0 ? args[stageIndex + 1] : undefined;
+if (stage && !args.includes('--marketplace-release-manifest')) {
+  const marketplaceDir = join(dirname(stage), 'marketplace-artifacts');
+  const manifestPath = join(marketplaceDir, 'marketplace-release-manifest.json');
+  if (existsSync(manifestPath)) {
+    args.push('--marketplace-artifacts-dir', marketplaceDir);
+    args.push('--marketplace-release-manifest', manifestPath);
+    args.push('--marketplace-candidate-id', 'test-candidate');
+    args.push('--marketplace-commit-sha', 'a'.repeat(40));
+    args.push('--marketplace-run-id', '123456789');
+    const staged = JSON.parse(readFileSync(join(stage, 'manifest.json'), 'utf8'));
+    const platform = staged.find(item => item.name === '@kb-labs/core-runtime');
+    if (platform) args.push('--marketplace-platform-version', platform.version);
+  }
+}
+const result = spawnSync(process.execPath, [${JSON.stringify(script.pathname)}, ...args, '--sealer-bin', ${JSON.stringify(genericSealer)}], { stdio: 'inherit' });
 process.exit(result.status ?? 1);
 `);
 
@@ -116,7 +140,7 @@ test('dropping the provenance manifest refuses release-index production', () => 
   assert.equal(existsSync(join(root, 'release-index.json')), false);
 });
 
-test('prepares a sealed index from staged plugin, service and adapter manifests', () => {
+test('prepares a sealed platform index from service artifacts and separate Marketplace metadata', () => {
   const root = temporaryRoot('kb-release-index-');
   const stage = join(root, 'stage');
   const packageRoot = join(root, 'packages');
@@ -127,29 +151,24 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
     packageArtifact(root, packageRoot, stage, '@kb-labs/scaffold', '2.0.0', ''),
     packageArtifact(root, packageRoot, stage, '@kb-labs/sdk', '2.0.0', '', { dependencies: { '@kb-labs/core-runtime': '>=2.0.0 <3.0.0' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/host-app', '2.0.0', '', { bin: { 'kb-host': './dist/bin.js', 'kb-recover': './dist/recover.js' } }),
-    packageArtifact(root, packageRoot, stage, '@kb-labs/commit', '2.0.0', JSON.stringify({ schema: 'kb.plugin/3', id: '@kb-labs/commit', version: '2.0.0', platform: { requires: ['cache'] } })),
-    // The package name doesn't follow the "-entry" convention, so the catalog
-    // ID must come from the manifest's own id, not a package-name heuristic.
-    packageArtifact(root, packageRoot, stage, '@kb-labs/release', '2.0.0', JSON.stringify({ schema: 'kb.plugin/3', id: '@kb-labs/release', version: '2.0.0' })),
     packageArtifact(root, packageRoot, stage, '@kb-labs/workflow-daemon', '2.0.0', '{"schema":"kb.service/1","id":"workflow","runtime":{"port":7778,"healthCheck":"/health"}}', { bin: { 'kb-workflow': './dist/index.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/gateway-app', '2.0.0', '{"schema":"kb.service/1","id":"gateway","dependsOn":["rest"],"runtime":{"port":4000,"healthCheck":"/health"}}', { bin: { 'gateway-app': './dist/index.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/rest-api-app', '2.0.0', '{"schema":"kb.service/1","id":"rest","runtime":{"port":5050,"healthCheck":"/health"}}', { bin: { 'rest-api-app': './dist/index.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/marketplace-app', '2.0.0', '{"schema":"kb.service/1","id":"marketplace","runtime":{"port":5070,"healthCheck":"/health"}}', { bin: { 'marketplace-app': './dist/index.js' } }),
-    packageArtifact(root, packageRoot, stage, '@kb-labs/state-daemon', '2.0.0', '{"schema":"kb.service/1","id":"state-daemon","runtime":{"healthCheck":"/health"}}', { bin: { 'kb-state-daemon': './dist/index.js' } }),
-    packageArtifact(root, packageRoot, stage, '@kb-labs/mcp-daemon', '2.0.0', '{"schema":"kb.service/1","id":"mcp-daemon","runtime":{"port":7779,"healthCheck":"/health"}}', { bin: { 'mcp-app': './dist/index.js' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/core-state-daemon', '2.0.0', '{"schema":"kb.service/1","id":"state-daemon","runtime":{"healthCheck":"/health"}}', { bin: { 'kb-state-daemon': './dist/index.js' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/mcp-app', '2.0.0', '{"schema":"kb.service/1","id":"mcp-daemon","runtime":{"port":7779,"healthCheck":"/health"}}', { bin: { 'mcp-app': './dist/index.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/studio-app', '2.0.0', '{"schema":"kb.service/1","id":"studio","dependsOn":["rest","gateway"],"runtime":{"port":3000,"healthCheck":"/"}}', { bin: { 'studio-app': './dist/index.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-pino', '2.0.0', '{"schema":"kb.adapter/1","id":"pino-logger","implements":["ILogger"],"defaultFor":{"logger":[] }}'),
     packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-service-transport-http', '2.0.0', '{"schema":"kb.adapter/1","id":"service-transport-http","implements":["IServiceTransport"]}'),
     packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-sqlite', '2.0.0', '{"schema":"kb.adapter/1","id":"sqlite-stores","implements":["IDocumentDatabase","IKVStore"],"defaultFor":{"documentDatabase":[],"kvStore":["kv"]}}'),
-    packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-openai', '2.0.0', '{"schema":"kb.adapter/1","id":"openai","implements":["ILLM"]}'),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-openai', '2.0.0', '{"schema":"kb.adapter/1","id":"openai","implements":["ILLM"],"defaultFor":{"llm":["llm"]}}'),
   ];
   writeStageManifest(root, packageRoot, stage, artifacts);
   const binaryManifest = join(root, 'binary-manifest.json');
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [{ id: 'kb-create', version: '2.0.0', os: 'linux', arch: 'amd64', url: 'https://example.test/kb-create', filename: 'kb-create-linux-amd64', sha256: 'binary-sha' }] }));
   const output = join(root, 'release-index.json');
-  const releaseConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
-  const serviceSelection = readPlatformReleaseConfig(releaseConfigPath).serviceSelection;
-  execFileSync(process.execPath, [script.pathname, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-requires', 'serviceTransport', '--platform-adapter-config', '{"serviceTransport":"@kb-labs/adapters-service-transport-http","kvStore":"@kb-labs/adapters-sqlite/kv","llm":"@kb-labs/adapters-openai"}', '--platform-adapter-options', '{"serviceTransport":{"services":{"workflow":{"url":"http://127.0.0.1:7778"},"marketplace-registry":{"url":"http://registry:5071/api"}}},"llm":{"apiKey":"${OPENAI_API_KEY}"}}', '--platform-member-packages', '@kb-labs/core-contracts,@kb-labs/scaffold,@kb-labs/release', '--release-notes', 'Candidate release notes from the journey fixture.', '--output', output], { stdio: 'pipe' });
+  const serviceSelection = platformReleaseConfig.serviceSelection;
+  execFileSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-requires', 'serviceTransport', '--platform-adapter-config', '{"serviceTransport":"@kb-labs/adapters-service-transport-http","kvStore":"@kb-labs/adapters-sqlite/kv","llm":"@kb-labs/adapters-openai"}', '--platform-adapter-options', '{"serviceTransport":{"services":{"workflow":{"url":"http://127.0.0.1:7778"},"marketplace-registry":{"url":"http://registry:5071/api"}}},"llm":{"apiKey":"${OPENAI_API_KEY}"}}', '--platform-member-packages', '@kb-labs/core-contracts,@kb-labs/scaffold', '--release-notes', 'Candidate release notes from the journey fixture.', '--output', output], { stdio: 'pipe' });
   assert.equal(existsSync(join(stage, 'v2-manifest-root')), false, 'release-index inspection files must stay out of the staged npm artifact directory');
   assert.equal(existsSync(join(stage, 'manifest-export.json')), false, 'release-index input files must stay out of the staged npm artifact directory');
   const index = JSON.parse(readFileSync(output, 'utf8'));
@@ -170,8 +189,7 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
     'external Registry transport must not be a baseline service root');
   assert.equal(index.platforms[0].profiles.default.services.some(({ id }) => id === 'marketplace-registry'), false,
     'the release default graph must not invent an external Registry host service');
-  assert.equal(index.plugins[0].id, '@kb-labs/commit');
-  assert.equal(index.plugins.find(p => p.package === '@kb-labs/release')?.id, '@kb-labs/release');
+  assert.deepEqual(index.plugins, [], 'Marketplace plugins are not packaged with the platform');
   // The launcher runs the platform as one host process; the index must say how.
   assert.deepEqual(index.platforms[0].host, {
     command: 'node_modules/.bin/kb-host',
@@ -179,10 +197,11 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
     recover: { command: 'node_modules/.bin/kb-recover' },
   });
   assert.ok(index.platforms[0].members.some(member => member.package === '@kb-labs/host-app'), 'the host package must be installed with the platform');
-  assert.equal(index.platforms[0].profiles.default.services[0].id, 'workflow');
-  assert.equal(index.platforms[0].profiles.default.services[0].command, 'kb-workflow');
-  assert.equal(index.platforms[0].profiles.default.services[0].port, 7778);
-  assert.equal(index.platforms[0].profiles.default.services[0].healthCheck, '/health');
+  const workflow = index.platforms[0].profiles.default.services.find(({ id }) => id === 'workflow');
+  assert.ok(workflow, 'workflow service remains in the selected release graph');
+  assert.equal(workflow.command, 'kb-workflow');
+  assert.equal(workflow.port, 7778);
+  assert.equal(workflow.healthCheck, '/health');
   assert.deepEqual(index.platforms[0].profiles.client, {
     profile: 'client',
     platformVersion: index.platforms[0].version,
@@ -194,17 +213,18 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
     { id: 'platform.adapterOptions', path: '/platform/adapterOptions', default: '{"serviceTransport":{"services":{"workflow":{"url":"http://127.0.0.1:7778"},"marketplace-registry":{"url":"http://registry:5071/api"}}}}' },
     { id: 'marketplace.sources', path: '/marketplace/sources', default: '[{"kind":"npm","url":"https://registry.npmjs.org"}]' },
   ]);
-  assert.deepEqual(index.platforms[0].members.map(({ package: packageName }) => packageName), ['@kb-labs/workflow-daemon', '@kb-labs/gateway-app', '@kb-labs/rest-api-app', '@kb-labs/marketplace-app', '@kb-labs/state-daemon', '@kb-labs/mcp-daemon', '@kb-labs/studio-app', '@kb-labs/host-app', '@kb-labs/core-contracts', '@kb-labs/scaffold', '@kb-labs/release', '@kb-labs/adapters-service-transport-http', '@kb-labs/adapters-sqlite', '@kb-labs/adapters-openai']);
-  // Regression coverage for the members[]-id divergence bug: this array used
-  // to re-derive each member's catalog id from its package name (falling
-  // back to idFor() whenever the package wasn't a staged service or adapter),
-  // instead of reusing the same normalizedID already written into that
-  // package's own kb-create.manifest.json. For @kb-labs/release
-  // that produced "release-manager-cli" here but "release" in the shipped
-  // manifest file, so installed.Load()'s id equality check failed at publish
-  // time with a misleading "does not match resolved artifact" error.
-  assert.equal(index.platforms[0].members.find(m => m.package === '@kb-labs/release')?.id, '@kb-labs/release');
-  assert.equal(index.plugins.some(plugin => plugin.package === '@kb-labs/scaffold'), false);
+  assert.deepEqual(index.platforms[0].members.map(({ package: packageName }) => packageName).sort(), [
+    '@kb-labs/workflow-daemon', '@kb-labs/gateway-app', '@kb-labs/rest-api-app', '@kb-labs/marketplace-app',
+    '@kb-labs/core-state-daemon', '@kb-labs/mcp-app', '@kb-labs/studio-app', '@kb-labs/host-app',
+    '@kb-labs/core-contracts', '@kb-labs/scaffold',
+  ].sort());
+  assert.ok(index.platforms[0].members.every(member => !member.package.startsWith('@kb-labs/adapters-')),
+    'Marketplace adapters are not platform members');
+  const exported = JSON.parse(readFileSync(join(dirname(output), 'manifest-export.json'), 'utf8'));
+  assert.ok(exported.marketplaceDefaults.some(pin => pin.package === '@kb-labs/adapters-service-transport-http'));
+  assert.ok(exported.adapters.some(adapter => adapter.package === '@kb-labs/adapters-service-transport-http'));
+  assert.ok(!JSON.parse(readFileSync(join(stage, 'manifest.json'), 'utf8')).some(item => item.name.startsWith('@kb-labs/adapters-')),
+    'adapter tarballs are absent from platform candidate artifact inventory');
   assert.ok(index.platforms[0].members.every(member => member.sizeBytes > 0), 'members must carry their sealed tarball sizes');
   assert.deepEqual(index.adapters.find(adapter => adapter.id === 'pino-logger')?.provides, ['logger']);
   assert.deepEqual(index.adapters.find(adapter => adapter.id === 'pino-logger')?.defaultFor, ['logger']);
@@ -220,7 +240,7 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
 });
 
 // case: S-214.12
-test('seals the runtime range from the packed workspace SDK contract', () => {
+test('seals the SDK runtime range from the packed contract and uses only production package roots', () => {
   const workspaceRoot = fileURLToPath(new URL('../../../', import.meta.url));
   const root = temporaryRoot('kb-release-index-workspace-artifacts-');
   const stage = join(root, 'stage');
@@ -232,89 +252,50 @@ test('seals the runtime range from the packed workspace SDK contract', () => {
     pkg,
   ]));
   const releaseConfig = readPlatformReleaseConfig(join(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc'));
-  const registryManifest = JSON.parse(readFileSync(join(workspaceRoot, 'e2e/platform/registry-manifest.json'), 'utf8'));
-  const releasePackageNames = new Set(releaseArtifactPackageNames(registryManifest, releaseConfig.platformMembers));
-  const builtManifests = [];
-  for (const workspacePackage of workspacePackages) {
-    const relativePackagePath = relative(workspaceRoot, workspacePackage.path);
-    if (!relativePackagePath.startsWith('adapters/') && !relativePackagePath.startsWith('services/')) continue;
-    const packageJSON = JSON.parse(readFileSync(join(workspacePackage.path, 'package.json'), 'utf8'));
-    if (!releasePackageNames.has(packageJSON.name)) continue;
-    if (!packageJSON.kb?.manifest && !packageJSON.kb?.adapter?.manifest) continue;
-    const builtManifestPath = join(workspacePackage.path, 'dist', 'manifest.json');
-    assert.ok(
-      existsSync(builtManifestPath),
-      `${packageJSON.name} built manifest is missing; run ./tools/kb-devkit/kb-devkit run build --packages ${packageJSON.name} before this test`,
-    );
-    const manifest = JSON.parse(readFileSync(builtManifestPath, 'utf8'));
-    builtManifests.push({ packageJSON, manifest });
-  }
+  const packageJSONByName = new Map(workspacePackages.map(pkg => {
+    const packageJSON = JSON.parse(readFileSync(join(pkg.path, 'package.json'), 'utf8'));
+    return [packageJSON.name, packageJSON];
+  }));
+  const productionRoots = releaseFlowRootPackages(releaseConfig);
+  const productionClosure = shippedPlatformPackageSet(productionRoots, packageJSONByName);
+  const extensionPackages = [...productionClosure].filter(packageName => {
+    const packagePath = relative(workspaceRoot, workspaceByName.get(packageName)?.path ?? '');
+    return packagePath.startsWith('adapters/') || packagePath.startsWith('plugins/');
+  });
+  assert.deepEqual(extensionPackages, [], 'platform roots and shared dependencies must not pull Marketplace adapters or plugins into the candidate');
   const sdkWorkspace = workspaceByName.get('@kb-labs/sdk');
   assert.ok(sdkWorkspace, 'the workspace must include the published SDK package');
   const sdkArtifact = packedWorkspacePackageArtifact(root, stage, sdkWorkspace.path);
   const sdkPackageJSON = sdkArtifact.packageJSON;
-  const sdkRequiredDependencies = Object.keys(sdkPackageJSON.dependencies ?? {});
-  const version = JSON.parse(readFileSync(join(workspaceRoot, 'core/runtime/package.json'), 'utf8')).version;
-  const artifacts = [
-    packageArtifact(root, packageRoot, stage, '@kb-labs/core-runtime', version, ''),
-    packageArtifact(root, packageRoot, stage, '@kb-labs/host-app', version, '', { bin: { 'kb-host': './dist/bin.js' } }),
-    packageArtifact(root, packageRoot, stage, '@kb-labs/commit', '2.0.0', JSON.stringify({ schema: 'kb.plugin/3', id: '@kb-labs/commit', version: '2.0.0' })),
-    packageArtifact(root, packageRoot, stage, '@kb-labs/release', '2.0.0', JSON.stringify({ schema: 'kb.plugin/3', id: '@kb-labs/release', version: '2.0.0' })),
-    ...builtManifests.map(({ packageJSON, manifest }) => packageArtifact(
-      root, packageRoot, stage, packageJSON.name, '2.0.0', JSON.stringify(manifest),
-      packageJSON.bin ? { bin: packageJSON.bin } : {},
-    )),
-    sdkArtifact.artifact,
-  ];
-  const artifactNames = new Set(artifacts.map(artifact => artifact.name));
-  const candidatePackageNames = new Set([
-    ...releaseConfig.platformMembers,
-    ...registryManifest.core.map(({ name }) => name),
-    ...registryManifest.services.map(({ pkg }) => pkg),
-    ...registryManifest.plugins.map(({ pkg }) => pkg).filter(packageName => workspaceByName.has(packageName)),
-    ...releaseConfig.platformRequires
-      .map(slot => releaseConfig.adapters[slot])
-      .filter(Boolean)
-      .map(adapter => adapter.startsWith('@') ? adapter.split('/').slice(0, 2).join('/') : adapter.split('/')[0]),
-  ]);
-  for (const workspacePackage of workspacePackages) {
-    const relativePackagePath = relative(workspaceRoot, workspacePackage.path);
-    if (!relativePackagePath.startsWith('plugins/') && !relativePackagePath.startsWith('adapters/') && !relativePackagePath.startsWith('sdk/')) continue;
-    const packageJSON = JSON.parse(readFileSync(join(workspacePackage.path, 'package.json'), 'utf8'));
-    if (Object.keys(packageJSON.peerDependencies ?? {}).some(isPlatformPackage)) candidatePackageNames.add(packageJSON.name);
-  }
-  for (const packageName of candidatePackageNames) {
-    if (artifactNames.has(packageName)) continue;
-    const workspacePackage = workspaceByName.get(packageName);
-    assert.ok(workspacePackage, `candidate package ${packageName} must come from the workspace`);
-    const packageJSON = JSON.parse(readFileSync(join(workspacePackage.path, 'package.json'), 'utf8'));
-    const packageDist = join(workspacePackage.path, 'dist');
-    const files = {};
-    if (existsSync(packageDist)) {
-      const collectRuntimeFiles = directory => {
-        for (const entry of readdirSync(directory, { withFileTypes: true })) {
-          const path = join(directory, entry.name);
-          if (entry.isDirectory()) collectRuntimeFiles(path);
-          else if (/\.(?:c|m)?js$/.test(entry.name)) files[relative(workspacePackage.path, path)] = readFileSync(path, 'utf8');
-        }
-      };
-      collectRuntimeFiles(packageDist);
+  const sdkPackage = sdkPackageJSON.name;
+  writeMarketplaceReleaseFixture(root, packageJSONByName.get('@kb-labs/core-runtime').version);
+  const artifacts = [];
+  for (const packageName of productionClosure) {
+    if (packageName === sdkPackage) {
+      artifacts.push(sdkArtifact.artifact);
+      continue;
     }
+    const workspacePackage = workspaceByName.get(packageName);
+    assert.ok(workspacePackage, `production package ${packageName} must come from the workspace`);
+    const packageJSON = packageJSONByName.get(packageName);
+    const packageDist = join(workspacePackage.path, 'dist');
     const manifestPath = join(packageDist, 'manifest.json');
     const manifestText = existsSync(manifestPath) ? readFileSync(manifestPath, 'utf8') : '';
-    artifacts.push(packageArtifact(root, packageRoot, stage, packageName, packageJSON.version, manifestText,
-      packageJSON, files));
-    artifactNames.add(packageName);
-  }
-  const stagedNames = new Set(artifacts.map(artifact => artifact.name));
-  for (const packageName of sdkRequiredDependencies) {
-    if (!packageName.startsWith('@kb-labs/')) continue;
-    if (stagedNames.has(packageName)) continue;
-    const workspacePackage = workspaceByName.get(packageName);
-    assert.ok(workspacePackage, `SDK runtime package ${packageName} must come from the workspace`);
-    const packageJSON = JSON.parse(readFileSync(join(workspacePackage.path, 'package.json'), 'utf8'));
-    artifacts.push(packageArtifact(root, packageRoot, stage, packageName, packageJSON.version, '', packageJSON));
-    stagedNames.add(packageName);
+    const schema = manifestText ? JSON.parse(manifestText).schema : undefined;
+    assert.ok(!['kb.adapter/1', 'kb.plugin/3'].includes(schema), `${packageName} cannot be an extension artifact in platform closure`);
+    const configuredServiceID = Object.entries(releaseConfig.platformServices)
+      .find(([, servicePackage]) => servicePackage === packageName)?.[0];
+    const releaseManifest = schema === 'kb.service/1'
+      ? manifestText
+      : configuredServiceID
+        ? JSON.stringify({ schema: 'kb.service/1', id: configuredServiceID })
+        : '';
+    const packageFields = { ...packageJSON };
+    delete packageFields.name;
+    delete packageFields.version;
+    delete packageFields.kb;
+    artifacts.push(packageArtifact(root, packageRoot, stage, packageName, packageJSON.version, releaseManifest,
+      packageFields));
   }
   writeFileSync(join(stage, 'manifest.json'), JSON.stringify(artifacts));
   const binaryManifest = join(root, 'binary-manifest.json');
@@ -327,34 +308,18 @@ test('seals the runtime range from the packed workspace SDK contract', () => {
     '--platform-adapter-config', JSON.stringify(releaseConfig.adapters),
     '--output', output], { stdio: 'pipe' });
   const index = JSON.parse(readFileSync(output, 'utf8'));
-  const candidateManifests = [...candidatePackageNames].flatMap(packageName => {
-    const workspacePackage = workspaceByName.get(packageName);
-    if (!workspacePackage) return [];
-    const path = join(workspacePackage.path, 'dist', 'manifest.json');
-    return existsSync(path) ? [JSON.parse(readFileSync(path, 'utf8'))] : [];
-  });
-  const expectedServices = [...new Set([
-    ...registryManifest.services.map(({ id }) => id),
-    ...candidateManifests.filter(manifest => manifest.schema === 'kb.service/1').map(manifest => manifest.id),
-  ])].sort();
-  const expectedAdapters = [...new Set([
-    ...builtManifests.filter(({ manifest }) => manifest.schema === 'kb.adapter/1').map(({ manifest }) => manifest.id),
-    ...candidateManifests.filter(manifest => manifest.schema === 'kb.adapter/1').map(manifest => manifest.id),
-  ])].sort();
-  assert.ok(expectedServices.length > 0, 'the workspace build must stage service manifests');
-  assert.ok(expectedAdapters.length > 0, 'the workspace build must stage adapter manifests');
+  const expectedServices = Object.keys(releaseConfig.platformServices).sort();
   assert.deepEqual(index.platforms[0].profiles.default.services.map(item => item.id).sort(), expectedServices);
   const defaultServiceIDs = new Set(index.platforms[0].profiles.default.services.map(({ id }) => id));
   for (const serviceID of releaseConfig.serviceSelection.baselineServices) {
     assert.ok(defaultServiceIDs.has(serviceID), `baseline service ${serviceID} must exist in the actual candidate default graph`);
   }
-  assert.ok(defaultServiceIDs.has('state-daemon'),
-    'state-daemon is supplied by its core package manifest, even though it is not in registryManifest.services');
   assert.equal(defaultServiceIDs.has('marketplace-registry'), false,
     'external Registry transport must not become a bundled candidate service');
   assert.equal(releaseConfig.serviceSelection.baselineServices.includes('marketplace-registry'), false,
     'external Registry transport must not be a baseline component root');
-  assert.deepEqual(index.adapters.map(item => item.id).sort(), expectedAdapters);
+  assert.ok(index.plugins.length === 0, 'plugin Journey fixtures cannot define production bundle contents');
+  assert.ok(index.adapters.every(item => !productionClosure.has(item.package)), 'Marketplace metadata must not become platform members');
 
   const platformLabel = index.compatibility.labels.find(label => label.kind === 'platform');
   assert.deepEqual(platformLabel?.requires, [{
@@ -392,10 +357,11 @@ test('filesystem adapter contributes the project storage directory default to th
   const storage = index.adapters.find(adapter => adapter.package === '@kb-labs/adapters-fs');
   assert.deepEqual(storage.defaultFor, ['storage']);
   assert.deepEqual(storage.config, [{ ...requirement, default: JSON.stringify(requirement.default) }]);
-  assert.ok(index.platforms[0].members.some(member => member.package === '@kb-labs/adapters-fs'));
+  assert.ok(!index.platforms[0].members.some(member => member.package === '@kb-labs/adapters-fs'),
+    'Marketplace package tarballs are not platform members');
 });
 
-test('fails closed when a configured platform adapter is not staged', () => {
+test('fails closed when configured Marketplace metadata or pin is absent', () => {
   const root = temporaryRoot('kb-release-index-adapter-');
   const stage = join(root, 'stage');
   const packageRoot = join(root, 'packages');
@@ -410,7 +376,33 @@ test('fails closed when a configured platform adapter is not staged', () => {
   writeFileSync(binaryManifest, JSON.stringify({ binaries: [{ id: 'kb-create', version: '2.0.0', os: 'linux', arch: 'amd64', url: 'https://example.test/kb-create', filename: 'kb-create-linux-amd64', sha256: 'binary-sha' }] }));
   const result = spawnSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-adapter-config', '{"cache":"@kb-labs/adapters-redis"}', '--output', join(root, 'release-index.json')], { encoding: 'utf8' });
   assert.notEqual(result.status, 0);
-  assert.match(`${result.stdout}\n${result.stderr}`, /configured platform adapter @kb-labs\/adapters-redis is absent/);
+  assert.match(`${result.stdout}\n${result.stderr}`, /verified Marketplace release manifest is missing metadata or pin for configured Marketplace default @kb-labs\/adapters-redis/);
+});
+
+test('fails closed when Marketplace adapter or plugin tarballs are staged for a platform candidate', () => {
+  for (const extension of [
+    { kind: 'adapter', name: '@kb-labs/adapters-unexpected', manifest: { schema: 'kb.adapter/1', id: 'unexpected', implements: ['IStorage'] } },
+    { kind: 'plugin', name: '@kb-labs/unexpected-plugin', manifest: { schema: 'kb.plugin/3', id: '@kb-labs/unexpected-plugin' } },
+  ]) {
+    const root = temporaryRoot(`kb-release-index-${extension.kind}-scope-`);
+    const stage = join(root, 'stage');
+    const packageRoot = join(root, 'packages');
+    mkdirSync(stage, { recursive: true });
+    const artifacts = [
+      packageArtifact(root, packageRoot, stage, '@kb-labs/core-runtime', '2.0.0', ''),
+      packageArtifact(root, packageRoot, stage, '@kb-labs/sdk', '2.0.0', '', { dependencies: { '@kb-labs/core-runtime': '^2.0.0' } }),
+      packageArtifact(root, packageRoot, stage, '@kb-labs/host-app', '2.0.0', '', { bin: { 'kb-host': './dist/bin.js' } }),
+      packageArtifact(root, packageRoot, stage, extension.name, '2.0.0', JSON.stringify(extension.manifest)),
+    ];
+    writeMarketplaceReleaseFixture(root);
+    writeFileSync(join(stage, 'manifest.json'), JSON.stringify(artifacts));
+    const binaryManifest = join(root, 'binary-manifest.json');
+    writeFileSync(binaryManifest, JSON.stringify({ binaries: [] }));
+    const result = spawnSync(process.execPath, [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage,
+      ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--output', join(root, 'release-index.json')], { encoding: 'utf8' });
+    assert.notEqual(result.status, 0, `${extension.kind} artifact must fail platform candidate preparation`);
+    assert.match(`${result.stdout}\n${result.stderr}`, new RegExp(`${extension.kind} package .* belongs to Marketplace`));
+  }
 });
 
 // case: S-214.12
@@ -463,7 +455,7 @@ test('records the SDK and platform versions without a second range compatibility
 });
 
 // case: S-179.14
-test('each staged plugin must have its declared platform peers provided by the platform graph', () => {
+test('required platform peers must be provided by the platform package graph', () => {
   const root = temporaryRoot('kb-release-index-platform-peer-');
   const stage = join(root, 'stage');
   const packageRoot = join(root, 'packages');
@@ -476,10 +468,6 @@ test('each staged plugin must have its declared platform peers provided by the p
     packageArtifact(root, packageRoot, stage, '@kb-labs/workflow-entry', '2.0.0', '', {
       peerDependencies: { '@kb-labs/cli-runtime': '^2.0.0' },
     }),
-    packageArtifact(root, packageRoot, stage, '@kb-labs/marketplace-plugin', '2.0.0', '', {
-      peerDependencies: { '@kb-labs/cli-runtime': '^2.0.0' },
-    }, { 'dist/manifest.json': JSON.stringify({ schema: 'kb.plugin/3', id: '@kb-labs/marketplace-plugin', version: '2.0.0' }) }),
-    packageArtifact(root, packageRoot, stage, '@kb-labs/cli-runtime', '2.0.0', ''),
   ];
   writeStageManifest(root, packageRoot, stage, artifacts);
   const binaryManifest = join(root, 'binary-manifest.json');
@@ -492,6 +480,8 @@ test('each staged plugin must have its declared platform peers provided by the p
   assert.notEqual(missingPeer.status, 0);
   assert.match(`${missingPeer.stdout}\n${missingPeer.stderr}`, /declares platform peer @kb-labs\/cli-runtime, which the platform package graph does not provide/);
 
+  artifacts.push(packageArtifact(root, packageRoot, stage, '@kb-labs/cli-runtime', '2.0.0', ''));
+  writeStageManifest(root, packageRoot, stage, artifacts);
   args[args.indexOf('--platform-member-packages') + 1] = '@kb-labs/cli-bin,@kb-labs/workflow-entry,@kb-labs/cli-runtime';
   const providedPeer = spawnSync(process.execPath, args, { encoding: 'utf8' });
   assert.equal(providedPeer.status, 0, `${providedPeer.stdout}\n${providedPeer.stderr}`);
@@ -550,26 +540,110 @@ function provenanceArgs(stage) {
 
 function writeStageManifest(root, packageRoot, stage, artifacts) {
   const staged = [...artifacts];
-  const packages = new Set(staged.map(item => item.name));
-  if (!packages.has('@kb-labs/commit')) {
-    staged.push(packageArtifact(root, packageRoot, stage, '@kb-labs/commit', '2.0.0', JSON.stringify({ schema: 'kb.plugin/3', id: '@kb-labs/commit', version: '2.0.0', platform: { requires: ['cache'] } })));
-  }
-  if (!packages.has('@kb-labs/release')) {
-    staged.push(packageArtifact(root, packageRoot, stage, '@kb-labs/release', '2.0.0', JSON.stringify({ schema: 'kb.plugin/3', id: '@kb-labs/release', version: '2.0.0' })));
-  }
-  if (!packages.has('@kb-labs/adapters-state-broker')) {
-    staged.push(packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-state-broker', '2.0.0', '{"schema":"kb.adapter/1","id":"state-broker","implements":"ICache","defaultFor":{"cache":[] }}'));
-  }
-  if (!packages.has('@kb-labs/adapters-sqlite')) {
-    staged.push(packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-sqlite', '2.0.0', '{"schema":"kb.adapter/1","id":"sqlite-stores","implements":["IDocumentDatabase","IKVStore"],"defaultFor":{"documentDatabase":[],"kvStore":["kv"]}}'));
-  }
-  if (!packages.has('@kb-labs/adapters-service-transport-http')) {
-    staged.push(packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-service-transport-http', '2.0.0', '{"schema":"kb.adapter/1","id":"service-transport-http","implements":["IServiceTransport"]}'));
-  }
-  if (!packages.has('@kb-labs/workflow-daemon') && !packages.has('@kb-labs/gateway-app')) {
+  if (!staged.some(item => item.name === '@kb-labs/workflow-daemon' || item.name === '@kb-labs/gateway-app')) {
     staged.push(packageArtifact(root, packageRoot, stage, '@kb-labs/gateway-app', '2.0.0', '{"schema":"kb.service/1","id":"gateway","runtime":{"port":4000,"healthCheck":"/health"}}', { bin: { 'gateway-app': './dist/index.js' } }));
   }
-  writeFileSync(join(stage, 'manifest.json'), JSON.stringify(staged));
+  const marketplaceDir = join(root, 'marketplace-artifacts');
+  mkdirSync(marketplaceDir, { recursive: true });
+  const marketplaceArtifacts = [];
+  const platformArtifacts = [];
+  for (const artifact of staged) {
+    const tarballPath = join(stage, artifact.tarball);
+    const result = spawnSync('tar', ['-xOzf', tarballPath, 'package/dist/manifest.json'], { encoding: 'utf8' });
+    let packageManifest;
+    if (result.status === 0) {
+      try { packageManifest = JSON.parse(result.stdout); } catch {}
+    }
+    if (packageManifest?.schema === 'kb.adapter/1' && platformReleaseConfig.marketplacePackages.includes(artifact.name)) {
+      copyFileSync(tarballPath, join(marketplaceDir, artifact.tarball));
+      marketplaceArtifacts.push(artifact);
+      rmSync(tarballPath, { force: true });
+      continue;
+    }
+    platformArtifacts.push(artifact);
+  }
+  addMissingMarketplaceFixturePackages(root, packageRoot, marketplaceDir, marketplaceArtifacts);
+  writeFileSync(join(marketplaceDir, 'manifest.json'), JSON.stringify(marketplaceArtifacts));
+  rmSync(join(marketplaceDir, 'marketplace-release-manifest.json'), { force: true });
+  const platformVersion = staged.find(item => item.name === '@kb-labs/core-runtime')?.version ?? '2.0.0';
+  createMarketplaceReleaseManifest({
+    artifactsDir: marketplaceDir,
+    config: platformReleaseConfig,
+    candidate: { ...testMarketplaceCandidate, platformVersion },
+    outputPath: join(marketplaceDir, 'marketplace-release-manifest.json'),
+  });
+  writeFileSync(join(stage, 'manifest.json'), JSON.stringify(platformArtifacts));
+}
+
+function writeMarketplaceReleaseFixture(root, platformVersion = '2.0.0') {
+  const marketplaceDir = join(root, 'marketplace-artifacts');
+  mkdirSync(marketplaceDir, { recursive: true });
+  addMissingMarketplaceFixturePackages(root, join(root, 'fixture-packages'), marketplaceDir, []);
+  const artifacts = [];
+  for (const packageName of platformReleaseConfig.marketplacePackages) {
+    const tarball = readdirSync(marketplaceDir).find(name => name.startsWith(`${packageName.split('/').at(-1)}-`) && name.endsWith('.tgz'));
+    const sha256 = execFileSync('shasum', ['-a', '256', join(marketplaceDir, tarball)], { encoding: 'utf8' }).split(' ')[0];
+    const version = JSON.parse(execFileSync('tar', ['-xOzf', join(marketplaceDir, tarball), 'package/package.json'], { encoding: 'utf8' })).version;
+    artifacts.push({ name: packageName, version, tarball, sha256 });
+  }
+  writeFileSync(join(marketplaceDir, 'manifest.json'), JSON.stringify(artifacts));
+  createMarketplaceReleaseManifest({ artifactsDir: marketplaceDir, config: platformReleaseConfig,
+    candidate: { ...testMarketplaceCandidate, platformVersion }, outputPath: join(marketplaceDir, 'marketplace-release-manifest.json') });
+}
+
+const testMarketplaceCandidate = { id: 'test-candidate', commitSha: 'a'.repeat(40), runId: '123456789', platformVersion: '2.0.0' };
+
+function addMissingMarketplaceFixturePackages(root, packageRoot, marketplaceDir, existingArtifacts) {
+  const existing = new Set(existingArtifacts.map(item => item.name));
+  const slotForPackage = new Map();
+  for (const [slot, specifier] of Object.entries(platformReleaseConfig.adapters)) {
+    slotForPackage.set(adapterPackageRoot(specifier), [...(slotForPackage.get(adapterPackageRoot(specifier)) ?? []), slot]);
+  }
+  slotForPackage.set('@kb-labs/adapters-openai', ['llm', 'embeddings']);
+  const implementation = {
+    storage: 'IStorage', cache: 'ICache', eventBus: 'IEventBus', documentDatabase: 'IDocumentDatabase',
+    kvStore: 'IKVStore', logger: 'ILogger', logRingBuffer: 'ILogRingBuffer', logPersistence: 'ILogPersistence',
+    analytics: 'IAnalytics', serviceTransport: 'IServiceTransport', llm: 'ILLM', embeddings: 'IEmbeddings',
+  };
+  for (const packageName of platformReleaseConfig.marketplacePackages) {
+    if (existing.has(packageName)) continue;
+    const slots = slotForPackage.get(packageName) ?? [];
+    const provides = slots.length ? slots : ['extension'];
+    const manifest = {
+      schema: 'kb.adapter/1', id: testAdapterID(packageName), name: packageName,
+      version: '1.0.0', implements: provides.map(slot => implementation[slot] ?? 'IExtension'),
+      ...(slots.length && packageName !== '@kb-labs/adapters-service-transport-http'
+        ? { defaultFor: Object.fromEntries(slots.map(slot => [slot, []])) } : {}),
+    };
+    const artifact = packageArtifact(root, packageRoot, marketplaceDir, packageName, '2.0.0', JSON.stringify(manifest));
+    existingArtifacts.push(artifact);
+  }
+}
+
+function testAdapterID(packageName) {
+  return ({
+    '@kb-labs/adapters-fs': 'fs-storage',
+    '@kb-labs/adapters-state-broker': 'state-broker',
+    '@kb-labs/adapters-eventbus-cache': 'eventbus-cache',
+    '@kb-labs/adapters-sqlite': 'sqlite-stores',
+    '@kb-labs/adapters-pino': 'pino-logger',
+    '@kb-labs/adapters-log-ringbuffer': 'log-ringbuffer',
+    '@kb-labs/adapters-log-document': 'log-document',
+    '@kb-labs/adapters-analytics-sqlite': 'analytics-sqlite',
+    '@kb-labs/adapters-service-transport-http': 'service-transport-http',
+  })[packageName] ?? `test-${packageName.split('/').pop()}`;
+}
+
+function adapterPackageRoot(specifier) {
+  const segments = specifier.split('/');
+  return specifier.startsWith('@') ? segments.slice(0, 2).join('/') : segments[0];
+}
+
+function testCapability(name) {
+  const stripped = name.replace(/^I/, '');
+  return stripped.replace(/^[A-Z]+/, leading => leading.length <= 1 || leading.length === stripped.length
+    ? leading.toLowerCase()
+    : `${leading.slice(0, -1).toLowerCase()}${leading.slice(-1)}`);
 }
 
 function packedWorkspacePackageArtifact(root, stage, packageDirectory) {
@@ -630,7 +704,7 @@ test('the default platform.adapters baseline keeps the credential-free logger an
     packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-pino', '2.0.0', '{"schema":"kb.adapter/1","id":"pino-logger","implements":["ILogger"]}'),
     packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-log-ringbuffer', '2.0.0', '{"schema":"kb.adapter/1","id":"log-ringbuffer","implements":["ILogRingBuffer"]}'),
     packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-service-transport-http', '2.0.0', '{"schema":"kb.adapter/1","id":"service-transport-http","implements":["IServiceTransport"]}'),
-    packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-openai', '2.0.0', '{"schema":"kb.adapter/1","id":"openai","implements":["ILLM"]}'),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/adapters-openai', '2.0.0', '{"schema":"kb.adapter/1","id":"openai","implements":["ILLM"],"defaultFor":{"llm":["llm"]}}'),
   ];
   writeStageManifest(root, packageRoot, stage, artifacts);
   const binaryManifest = join(root, 'binary-manifest.json');
@@ -644,8 +718,8 @@ test('the default platform.adapters baseline keeps the credential-free logger an
     logger: '@kb-labs/adapters-pino',
     logRingBuffer: '@kb-labs/adapters-log-ringbuffer',
   });
-  // The excluded adapter is still shipped as a platform member for opt-in.
-  assert.ok(index.platforms[0].members.some(member => member.package === '@kb-labs/adapters-openai'));
+  assert.ok(!index.platforms[0].members.some(member => member.package === '@kb-labs/adapters-openai'),
+    'opt-in Marketplace adapters are installed from Marketplace, not platform members');
 });
 
 test('the release index requires and binds the persistent fresh-install defaults', () => {
