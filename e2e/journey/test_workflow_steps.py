@@ -173,7 +173,10 @@ class WorkflowJourneyTests(unittest.TestCase):
             workflow_steps.run_cli = original
 
         message = str(caught.exception)
-        self.assertIn("expected IDs: ['journey-cron-target', 'journey-fails', 'journey-hello']", message)
+        self.assertIn(
+            "expected IDs: ['journey-cron-target', 'journey-fails', 'journey-hello', 'journey-signal-fails']",
+            message,
+        )
         self.assertIn("observed IDs: ['journey-hello']", message)
         self.assertIn("last command error type: AssertionError", message)
         self.assertNotIn("secret-token-must-not-appear", message)
@@ -625,6 +628,7 @@ class WorkflowJourneyTests(unittest.TestCase):
                     if workflow_arg == "journey-cancel":
                         (cwd / ".kb" / "workflow-cancel-pids").write_text("321 322\n")
                     run_id = {"hello": "ok-run", "journey-hello": "ok-run", "journey-fails": "failed-run",
+                              "journey-signal-fails": "signal-failed-run",
                               "journey-command-fails": "command-failed-run",
                               "journey-cancel": "cancel-run", "journey-progress": "progress-run",
                               "real-work": "real-run", "journey-rerun": "source-run"}.get(workflow_arg, "failed-run")
@@ -643,7 +647,7 @@ class WorkflowJourneyTests(unittest.TestCase):
                             "hint": 'Run "kb workflow runs list" to inspect available runs.',
                         }}))
                     status = ("cancelled" if run_id == "cancel-run" and cancelled[0] else
-                              "failed" if run_id in {"failed-run", "command-failed-run", "source-run", "rerun-one", "rerun-failed"}
+                              "failed" if run_id in {"failed-run", "signal-failed-run", "command-failed-run", "source-run", "rerun-one", "rerun-failed"}
                               else "success")
                     if run_id == "cancel-run" and not cancelled[0]:
                         status = "running"
@@ -698,6 +702,16 @@ class WorkflowJourneyTests(unittest.TestCase):
                             },
                             "outputs": {"stdout": "partial workflow report", "stderr": "workflow failure details",
                                         "exitCode": 23},
+                        }]}]
+                    if run_id == "signal-failed-run":
+                        output["data"]["jobs"] = [{"steps": [{
+                            "spec": {"id": "signal-termination"}, "status": "failed",
+                            "error": {
+                                "code": "WORKFLOW_SHELL_PROCESS_TERMINATED",
+                                "message": "Shell process was terminated by SIGKILL.",
+                                "hint": "Inspect the failed shell step logs for captured command output.",
+                                "details": {"signal": "SIGKILL"},
+                            },
                         }]}]
                 elif args[:3] == ["workflow", "runs", "logs"]:
                     run_id = args[3]
@@ -793,6 +807,7 @@ class WorkflowJourneyTests(unittest.TestCase):
                     output = {"ok": True, "data": [
                         {"id": "journey-hello", "name": "journey-hello", "source": "standalone"},
                         {"id": "journey-fails", "name": "journey-fails", "source": "standalone"},
+                        {"id": "journey-signal-fails", "name": "journey-signal-fails", "source": "standalone"},
                         {"id": "journey-command-fails", "name": "journey-command-fails", "source": "standalone"},
                         {"id": "journey-cron-target", "name": "journey-cron-target", "source": "standalone"},
                         {"id": "hello", "name": "hello", "source": "standalone"}]}
@@ -866,7 +881,7 @@ class WorkflowJourneyTests(unittest.TestCase):
             "S-143.1", "S-143.2", "S-143.3", "S-143.4",
             "S-006.3", "S-007.1", "S-007.2", "S-007.3", "S-351.1", "S-351.2", "S-351.3", "S-009.1", "S-009.2", "S-009.3", "S-009.4", "PC-002.5",
             "S-198.9",
-            "S-029.1", "S-029.2", "S-029.3", "S-029.4", "S-044.1", "S-044.2", "S-044.3", "S-044.4",
+            "S-029.1", "S-029.2", "S-029.3", "S-029.4", "S-029.5", "S-044.1", "S-044.2", "S-044.3", "S-044.4",
             "S-044.5", "S-044.6", "S-044.7", "S-044.8", "S-044.9",
             "S-056.1", "S-056.2", "S-056.3",
         })
