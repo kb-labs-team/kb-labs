@@ -107,8 +107,10 @@ export interface PackageSource {
 export interface MarketplaceInstallOptions {
   dev?: boolean;
   bootstrap?: {
+    platformRuntimeCacheRoot: string;
     pnpm: { node: string; script: string; corepackHome: string; offline: boolean; cacheDir: string; storeDir: string };
     sealedArtifacts: Array<{ package: string; version: string; sha256: string }>;
+    platformRuntimeArtifacts: Array<{ package: string; version: string; sha256: string; integrity: string }>;
     runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[];
     sha256: string;
   };
@@ -131,9 +133,9 @@ export interface MarketplaceSource extends PackageSource {
   /** Verify exact archive bytes without mutating the installation. */
   verifyArtifact?(pkg: ResolvedPackage, expectedSha256: string, options?: { offline?: boolean }): Promise<void>;
   /** Fetch/cache an exact runtime dependency archive and bind it as a pnpm override. */
-  prepareRuntimeDependency?(dependency: MarketplaceBootstrapRuntimeDependency, root: string, options: { offline: boolean; pnpm: MarketplaceBootstrapRequest['pnpm'] }): Promise<void>;
+  prepareRuntimeDependency?(dependency: MarketplaceBootstrapRuntimeDependency, root: string, options: { offline: boolean; pnpm: MarketplaceBootstrapRequest['pnpm']; platformRuntimeCacheRoot: string }): Promise<void>;
   /** Revalidate sealed and Marketplace runtime overrides after stage installs. */
-  verifyBootstrapStage?(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[]): Promise<void>;
+  verifyBootstrapStage?(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[], platformRuntimeArtifacts?: MarketplaceBootstrapRequest['platformRuntimeArtifacts'], platformRuntimeCacheRoot?: string): Promise<void>;
   withShareToken?(token: string): MarketplaceSource;
 }
 
@@ -169,6 +171,8 @@ export interface MarketplaceBootstrapRequest {
   adapters: MarketplaceBootstrapAdapterPin[];
   preservedEntries?: MarketplaceBootstrapPreservedEntry[];
   sealedArtifacts: Array<{ package: string; version: string; sha256: string }>;
+  platformRuntimeArtifacts: Array<{ package: string; version: string; sha256: string; integrity: string }>;
+  platformRuntimeCacheRoot: string;
   pnpm: { node: string; script: string; corepackHome: string; offline: boolean; cacheDir: string; storeDir: string };
   mutationLock: { path: string; token: string };
 }

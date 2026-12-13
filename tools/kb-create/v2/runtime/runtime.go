@@ -31,6 +31,13 @@ type ArtifactInstaller interface {
 	Install([]contracts.Artifact) error
 	Restore(contracts.ResolvedInstallPlan, contracts.ResolvedInstallPlan) error
 }
+
+// PlanArtifactInstaller handles selected platform runtime inventory separately
+// from install roots while keeping both under the same verified transaction.
+type PlanArtifactInstaller interface {
+	PreparePlan(contracts.ResolvedInstallPlan) (contracts.PreparedArtifacts, error)
+	InstallPlanWithProgress(contracts.ResolvedInstallPlan, func(string, bool) error) error
+}
 type ProgressArtifactInstaller interface {
 	InstallWithProgress([]contracts.Artifact, func(string, bool) error) error
 }
@@ -53,7 +60,7 @@ type HostProbe interface {
 // MarketplaceBootstrapper provisions release-pinned Marketplace-owned defaults
 // into the inactive platform stage and verifies them before host activation.
 type MarketplaceBootstrapper interface {
-	Bootstrap(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error)
+	Bootstrap(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error)
 }
 
 type Clock interface{ Now() time.Time }
@@ -148,6 +155,8 @@ func apply(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depende
 	var artifactErr error
 	if prepared != nil {
 		artifactErr = prepared.Install(func(phase string, start bool) error { return emit(phase, start) })
+	} else if planInstaller, ok := deps.Artifacts.(PlanArtifactInstaller); ok {
+		artifactErr = planInstaller.InstallPlanWithProgress(plan, emit)
 	} else if phased, ok := deps.Artifacts.(ProgressArtifactInstaller); ok {
 		artifactErr = phased.InstallWithProgress(plan.Artifacts, emit)
 	} else {
@@ -284,7 +293,7 @@ func bootstrapMarketplaceDefaults(ctx context.Context, plan contracts.ResolvedIn
 		}
 		sealed = append(sealed, artifact)
 	}
-	installed, err := bootstrapper.Bootstrap(ctx, plan.Request.PlatformRoot, plan.MarketplaceDefaults, preserved, sealed)
+	installed, err := bootstrapper.Bootstrap(ctx, plan.Request.PlatformRoot, plan.MarketplaceDefaults, preserved, sealed, plan.PlatformRuntimeArtifacts)
 	if err != nil {
 		var busy *marketplace.MutationBusyError
 		if errors.As(err, &busy) {
@@ -465,7 +474,12 @@ func Update(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depend
 	if deps.SnapshotSourceRoot != "" {
 		snapshotSourceRoot = deps.SnapshotSourceRoot
 	}
-	prepared, err := deps.Artifacts.Prepare(plan.Artifacts)
+	var prepared contracts.PreparedArtifacts
+	if planInstaller, ok := deps.Artifacts.(PlanArtifactInstaller); ok {
+		prepared, err = planInstaller.PreparePlan(plan)
+	} else {
+		prepared, err = deps.Artifacts.Prepare(plan.Artifacts)
+	}
 	if err != nil {
 		return contracts.InstallReceipt{}, contracts.Snapshot{}, fmt.Errorf("stage and verify sealed artifacts before update snapshot: %w", err)
 	}

@@ -38,6 +38,13 @@ type BootstrapSealedArtifact struct {
 	SHA256  string `json:"sha256"`
 }
 
+type BootstrapPlatformRuntimeArtifact struct {
+	Package   string `json:"package"`
+	Version   string `json:"version"`
+	SHA256    string `json:"sha256"`
+	Integrity string `json:"integrity"`
+}
+
 type BootstrapAdapterPin struct {
 	ID                  string                         `json:"id"`
 	Package             string                         `json:"package"`
@@ -49,12 +56,14 @@ type BootstrapAdapterPin struct {
 }
 
 type BootstrapRequest struct {
-	Schema           string                    `json:"schema"`
-	Adapters         []BootstrapAdapterPin     `json:"adapters"`
-	PreservedEntries []PreservedEntry          `json:"preservedEntries,omitempty"`
-	SealedArtifacts  []BootstrapSealedArtifact `json:"sealedArtifacts"`
-	Pnpm             BootstrapPnpm             `json:"pnpm"`
-	MutationLock     *MutationLockToken        `json:"mutationLock,omitempty"`
+	Schema                   string                             `json:"schema"`
+	Adapters                 []BootstrapAdapterPin              `json:"adapters"`
+	PreservedEntries         []PreservedEntry                   `json:"preservedEntries,omitempty"`
+	SealedArtifacts          []BootstrapSealedArtifact          `json:"sealedArtifacts"`
+	PlatformRuntimeArtifacts []BootstrapPlatformRuntimeArtifact `json:"platformRuntimeArtifacts"`
+	PlatformRuntimeCacheRoot string                             `json:"platformRuntimeCacheRoot"`
+	Pnpm                     BootstrapPnpm                      `json:"pnpm"`
+	MutationLock             *MutationLockToken                 `json:"mutationLock,omitempty"`
 }
 
 type BootstrapSource struct {
@@ -105,7 +114,7 @@ type MachineBootstrapper struct {
 	MutationLock MutationLockToken
 }
 
-func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot string, pins []contracts.MarketplacePackagePin, preserved []PreservedEntry, sealed []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot string, pins []contracts.MarketplacePackagePin, preserved []PreservedEntry, sealed, platformRuntime []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
 	if stageRoot == "" || len(pins) == 0 && len(preserved) == 0 {
 		return nil, fmt.Errorf("Marketplace bootstrap requires a staged root and default pins or preserved entries")
 	}
@@ -118,6 +127,10 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 		return nil, fmt.Errorf("resolve staged package-manager state: %w", err)
 	}
 	packageManagerRoot := layout.PackageManagerStateDir()
+	platformRuntimeCacheRoot, err := layout.SharedRuntimePath(".kb/v2/cache")
+	if err != nil {
+		return nil, fmt.Errorf("resolve staged platform runtime cache: %w", err)
+	}
 	corepackHome := filepath.Join(packageManagerRoot, "corepack")
 	kbHome := contracts.KBHomeDirectory(layout.Root)
 	if override := strings.TrimSpace(os.Getenv(contracts.KBHomeEnv)); override != "" {
@@ -147,16 +160,22 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	if err != nil {
 		return nil, fmt.Errorf("resolve Marketplace bootstrap stage: %w", err)
 	}
+	platformRuntimeCacheRoot, err = filepath.Abs(platformRuntimeCacheRoot)
+	if err != nil {
+		return nil, fmt.Errorf("resolve platform runtime cache: %w", err)
+	}
 	entrypoint := filepath.Join(stageRoot, "node_modules", "@kb-labs", "marketplace-app", "dist", "bin.js")
 	if _, err := os.Stat(entrypoint); err != nil {
 		return nil, fmt.Errorf("resolve staged Marketplace bootstrap entrypoint: %w", err)
 	}
 	request := BootstrapRequest{
-		Schema:           BootstrapSchema,
-		Adapters:         make([]BootstrapAdapterPin, 0, len(pins)),
-		PreservedEntries: append([]PreservedEntry(nil), preserved...),
-		SealedArtifacts:  make([]BootstrapSealedArtifact, 0, len(sealed)),
-		Pnpm:             BootstrapPnpm{Node: nodePath, Script: pnpmScript, CorepackHome: corepackHome, Offline: bootstrapper.Offline, CacheDir: filepath.Join(packageManagerRoot, "pnpm-cache"), StoreDir: filepath.Join(packageManagerRoot, "pnpm-store")},
+		Schema:                   BootstrapSchema,
+		Adapters:                 make([]BootstrapAdapterPin, 0, len(pins)),
+		PreservedEntries:         append([]PreservedEntry(nil), preserved...),
+		SealedArtifacts:          make([]BootstrapSealedArtifact, 0, len(sealed)),
+		PlatformRuntimeArtifacts: make([]BootstrapPlatformRuntimeArtifact, 0, len(platformRuntime)),
+		PlatformRuntimeCacheRoot: platformRuntimeCacheRoot,
+		Pnpm:                     BootstrapPnpm{Node: nodePath, Script: pnpmScript, CorepackHome: corepackHome, Offline: bootstrapper.Offline, CacheDir: filepath.Join(packageManagerRoot, "pnpm-cache"), StoreDir: filepath.Join(packageManagerRoot, "pnpm-store")},
 	}
 	lockToken := bootstrapper.MutationLock
 	request.MutationLock = &lockToken
@@ -179,7 +198,21 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 		}
 		request.SealedArtifacts = append(request.SealedArtifacts, BootstrapSealedArtifact{Package: artifact.Package, Version: artifact.Version, SHA256: artifact.SHA256})
 	}
+	for _, artifact := range platformRuntime {
+		if artifact.Package == "" || artifact.Version == "" || artifact.SHA256 == "" || artifact.Provenance.Integrity == "" || artifact.Kind != "platform-runtime-dependency" {
+			return nil, fmt.Errorf("platform runtime artifact must declare package, exact version, SHA-256, integrity and runtime-dependency role")
+		}
+		for _, sealedArtifact := range request.SealedArtifacts {
+			if artifact.Package == sealedArtifact.Package {
+				return nil, fmt.Errorf("transitive platform runtime package %q leaked into top-level sealed artifacts", artifact.Package)
+			}
+		}
+		request.PlatformRuntimeArtifacts = append(request.PlatformRuntimeArtifacts, BootstrapPlatformRuntimeArtifact{Package: artifact.Package, Version: artifact.Version, SHA256: artifact.SHA256, Integrity: artifact.Provenance.Integrity})
+	}
 	sort.Slice(request.SealedArtifacts, func(i, j int) bool { return request.SealedArtifacts[i].Package < request.SealedArtifacts[j].Package })
+	sort.Slice(request.PlatformRuntimeArtifacts, func(i, j int) bool {
+		return request.PlatformRuntimeArtifacts[i].Package < request.PlatformRuntimeArtifacts[j].Package
+	})
 	input, err := json.Marshal(request)
 	if err != nil {
 		return nil, fmt.Errorf("encode Marketplace bootstrap request: %w", err)
@@ -423,7 +456,7 @@ func DecodeBootstrapRequest(reader io.Reader) (BootstrapRequest, error) {
 	if err := json.NewDecoder(reader).Decode(&request); err != nil {
 		return BootstrapRequest{}, err
 	}
-	if request.Schema != BootstrapSchema || len(request.Adapters) == 0 && len(request.PreservedEntries) == 0 || !filepath.IsAbs(request.Pnpm.Node) || !filepath.IsAbs(request.Pnpm.Script) || !filepath.IsAbs(request.Pnpm.CorepackHome) || !filepath.IsAbs(request.Pnpm.CacheDir) || !filepath.IsAbs(request.Pnpm.StoreDir) {
+	if request.Schema != BootstrapSchema || len(request.Adapters) == 0 && len(request.PreservedEntries) == 0 || !filepath.IsAbs(request.PlatformRuntimeCacheRoot) || !filepath.IsAbs(request.Pnpm.Node) || !filepath.IsAbs(request.Pnpm.Script) || !filepath.IsAbs(request.Pnpm.CorepackHome) || !filepath.IsAbs(request.Pnpm.CacheDir) || !filepath.IsAbs(request.Pnpm.StoreDir) {
 		return BootstrapRequest{}, fmt.Errorf("invalid Marketplace bootstrap request")
 	}
 	if request.MutationLock != nil && ((request.MutationLock.Path == "") != (request.MutationLock.Token == "")) {

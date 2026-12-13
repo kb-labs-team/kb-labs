@@ -149,7 +149,8 @@ test('prepares a sealed platform index from service artifacts and separate Marke
     packageArtifact(root, packageRoot, stage, '@kb-labs/core-runtime', '2.0.0', ''),
     packageArtifact(root, packageRoot, stage, '@kb-labs/core-contracts', '2.0.0', ''),
     packageArtifact(root, packageRoot, stage, '@kb-labs/scaffold', '2.0.0', ''),
-    packageArtifact(root, packageRoot, stage, '@kb-labs/sdk', '2.0.0', '', { dependencies: { '@kb-labs/core-runtime': '>=2.0.0 <3.0.0' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/sdk', '2.0.0', '', { dependencies: { '@kb-labs/core-runtime': '>=2.0.0 <3.0.0', '@kb-labs/core-platform': '2.0.0' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/core-platform', '2.0.0', ''),
     packageArtifact(root, packageRoot, stage, '@kb-labs/host-app', '2.0.0', '', { bin: { 'kb-host': './dist/bin.js', 'kb-recover': './dist/recover.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/workflow-daemon', '2.0.0', '{"schema":"kb.service/1","id":"workflow","runtime":{"port":7778,"healthCheck":"/health"}}', { bin: { 'kb-workflow': './dist/index.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/gateway-app', '2.0.0', '{"schema":"kb.service/1","id":"gateway","dependsOn":["rest"],"runtime":{"port":4000,"healthCheck":"/health"}}', { bin: { 'gateway-app': './dist/index.js' } }),
@@ -220,8 +221,25 @@ test('prepares a sealed platform index from service artifacts and separate Marke
   ].sort());
   assert.ok(index.platforms[0].members.every(member => !member.package.startsWith('@kb-labs/adapters-')),
     'Marketplace adapters are not platform members');
+  const runtimeArtifacts = new Map(index.platforms[0].runtimeArtifacts.map(item => [item.package, item]));
+  assert.ok(runtimeArtifacts.has('@kb-labs/core-runtime'));
+  assert.ok(runtimeArtifacts.has('@kb-labs/sdk'));
+  assert.ok(runtimeArtifacts.has('@kb-labs/core-platform'), 'SDK-only transitive dependency must be sealed for Marketplace bootstrap');
+  assert.ok(!index.platforms[0].members.some(member => member.package === '@kb-labs/core-platform'),
+    'transitive runtime inventory must not expand the explicit platform member roots');
+  assert.match(runtimeArtifacts.get('@kb-labs/core-platform').integrity, /^sha512-/);
+  assert.equal(runtimeArtifacts.get('@kb-labs/core-platform').sha256,
+    execFileSync('shasum', ['-a', '256', join(stage, 'core-platform-2.0.0.tgz')], { encoding: 'utf8' }).split(' ')[0]);
   const exported = JSON.parse(readFileSync(join(dirname(output), 'manifest-export.json'), 'utf8'));
+  const adapterRefs = new Map(index.platforms[0].adapterRefs.map(item => [`${item.id}\0${item.package}\0${item.version}\0${item.sha256}`, item]));
+  assert.equal(adapterRefs.size, exported.adapters.length, 'platform membership must contain the full staged adapter set');
+  for (const adapter of exported.adapters) {
+    assert.ok(adapterRefs.has(`${adapter.id}\0${adapter.package}\0${adapter.version}\0${adapter.sha256}`),
+      `platform membership must preserve exact staged adapter identity ${adapter.id}@${adapter.version}`);
+  }
   assert.ok(exported.marketplaceDefaults.some(pin => pin.package === '@kb-labs/adapters-service-transport-http'));
+  assert.ok(exported.marketplaceDefaults.every(pin => adapterRefs.has(`${pin.id}\0${pin.package}\0${pin.version}\0${pin.sha256}`)),
+    'every Marketplace default pin must reference the selected platform membership');
   assert.ok(exported.adapters.some(adapter => adapter.package === '@kb-labs/adapters-service-transport-http'));
   assert.ok(!JSON.parse(readFileSync(join(stage, 'manifest.json'), 'utf8')).some(item => item.name.startsWith('@kb-labs/adapters-')),
     'adapter tarballs are absent from platform candidate artifact inventory');

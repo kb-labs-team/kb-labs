@@ -9,8 +9,8 @@ import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { extract } from 'tar';
 import * as os from 'node:os';
-import type { MarketplaceSource, ResolvedPackage, InstalledPackage, MarketplaceInstallOptions } from '@kb-labs/marketplace-contracts';
-import { assertSealedPlatformOverrides } from './npm-source.js';
+import type { MarketplaceSource, ResolvedPackage, InstalledPackage, MarketplaceInstallOptions, MarketplaceBootstrapRuntimeDependency, MarketplaceBootstrapRequest } from '@kb-labs/marketplace-contracts';
+import { assertSealedPlatformOverrides, verifyInstalledRuntimeDependencyEdges } from './npm-source.js';
 import { registryEndpointUrl } from './registry-url.js';
 import { readCachedArtifact, writeCachedArtifact } from './artifact-cache.js';
 
@@ -116,10 +116,12 @@ export class RegistryPackageSource implements MarketplaceSource {
     await writeCachedArtifact(this.artifactCacheRoot, expectedSha256, tarball);
   }
 
-  async verifyBootstrapStage(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>): Promise<void> {
+  async verifyBootstrapStage(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies: MarketplaceBootstrapRuntimeDependency[] = [], platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts'] = [], platformRuntimeCacheRoot = path.join(root, '.kb', 'v2', 'cache')): Promise<void> {
     const first = sealedArtifacts[0];
     if (!first) { throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Candidate has no sealed platform artifacts', 'bootstrap'); }
-    await assertSealedPlatformOverrides(root, first.package, first.version, sealedArtifacts);
+    const expected = [...sealedArtifacts, ...platformRuntimeArtifacts.map(item => ({ ...item, cacheScope: 'packages' as const }))];
+    await assertSealedPlatformOverrides(root, first.package, first.version, expected, platformRuntimeCacheRoot);
+    await verifyInstalledRuntimeDependencyEdges(root, runtimeDependencies, platformRuntimeCacheRoot);
   }
 
   async install(pkg: ResolvedPackage, root: string, opts?: MarketplaceInstallOptions): Promise<InstalledPackage> {

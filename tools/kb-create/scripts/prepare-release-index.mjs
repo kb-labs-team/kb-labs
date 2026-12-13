@@ -237,6 +237,12 @@ const component = (item, manifest, id = item.name.split('/').pop().replace(/-ent
 const services = [];
 const plugins = [];
 const adapters = [...marketplaceRelease.adapters];
+const adapterRefs = adapters.map(({ id, package: packageName, version, sha256 }) => ({
+  id,
+  package: packageName,
+  version,
+  sha256: sha256.toLowerCase(),
+}));
 const artifactKindByPackage = new Map();
 for (const adapter of marketplaceRelease.adapters) artifactKindByPackage.set(adapter.package, 'adapter');
 // Single source of truth for each staged package's normalized catalog ID.
@@ -358,6 +364,25 @@ const platformProvidedPackages = shippedPlatformPackageSet(
   platformPackage,
 );
 const platformPackageNames = [...platformProvidedPackages];
+const platformRuntimeArtifacts = [...platformProvidedPackages].sort().map(packageName => {
+  const item = byName.get(packageName);
+  if (!item) throw new Error(`platform runtime package ${packageName} is missing from the verified stage manifest`);
+  const tarball = resolve(sourceDirByName.get(packageName) ?? artifactsDir, item.tarball);
+  const bytes = readFileSync(tarball);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  if (sha256 !== item.sha256.toLowerCase()) throw new Error(`platform runtime package ${packageName} sha256 does not match exact staged tarball bytes`);
+  const packageJSON = packageJSONFor(item);
+  if (packageJSON.name !== packageName || packageJSON.version !== item.version) {
+    throw new Error(`platform runtime package ${packageName} identity does not match exact staged tarball bytes`);
+  }
+  return {
+    package: packageName,
+    version: item.version,
+    tarball: tarballURL(item),
+    sha256,
+    integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+  };
+});
 if (flow === 'platform') {
   validatePlatformArtifactScope({
     stagedPackageNames: stage.map(item => item.name),
@@ -446,6 +471,8 @@ const exportValue = {
     },
     ...(serviceSelection !== undefined ? { serviceSelection } : {}),
     binaries,
+    adapterRefs,
+    runtimeArtifacts: platformRuntimeArtifacts,
     members: [...platformMemberArtifacts].filter(packageName => packageName !== sdk.name).map(packageName => {
       const item = byName.get(packageName);
       return item ? component(item, undefined,

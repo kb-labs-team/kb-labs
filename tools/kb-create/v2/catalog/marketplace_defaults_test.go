@@ -15,8 +15,9 @@ func marketplaceDefaultsFixture() Catalog {
 		Channels: map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"},
 		Platforms: []PlatformBundle{{
 			ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://example.test/platform.tgz", SHA256: "platform-sha256",
-			Host:     &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"},
-			Profiles: map[string]contracts.ServiceGraph{"default": {}},
+			Host:        &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"},
+			Profiles:    map[string]contracts.ServiceGraph{"default": {}},
+			AdapterRefs: []AdapterRef{{ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: marketplaceSHA256}},
 		}},
 		Adapters: []Adapter{{
 			Component: Component{ID: "fs", Version: "2.0.0", Package: "@kb-labs/adapters-fs", Tarball: "https://registry.npmjs.org/@kb-labs/adapters-fs/-/adapters-fs-2.0.0.tgz", SHA256: marketplaceSHA256},
@@ -28,6 +29,55 @@ func marketplaceDefaultsFixture() Catalog {
 			Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
 		}},
 	}
+}
+
+func TestCatalogRejectsDuplicateGlobalAdapterIdentities(t *testing.T) {
+	tests := []struct {
+		name      string
+		duplicate Adapter
+		want      string
+	}{
+		{
+			name: "adapter id and version with different runtime projection",
+			duplicate: Adapter{Component: Component{
+				ID: "fs", Version: "2.0.0", Package: "@kb-labs/adapters-fs", Tarball: "https://example.test/other.tgz", SHA256: strings.Repeat("c", 64),
+			}},
+			want: "repeats adapter identity",
+		},
+		{
+			name: "package and version under another adapter id",
+			duplicate: Adapter{Component: Component{
+				ID: "renamed", Version: "2.0.0", Package: "@kb-labs/adapters-fs", Tarball: "https://example.test/other.tgz", SHA256: strings.Repeat("c", 64),
+			}},
+			want: "repeats adapter package identity",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			source := marketplaceDefaultsFixture()
+			source.Adapters = append(source.Adapters, test.duplicate)
+			if _, err := Seal(source); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Seal error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestCatalogRequiresPlatformMembershipForAdapterMetadataAndPins(t *testing.T) {
+	t.Run("missing membership is not inferred from global metadata", func(t *testing.T) {
+		source := marketplaceDefaultsFixture()
+		source.Platforms[0].AdapterRefs = nil
+		if _, err := Seal(source); err == nil || !strings.Contains(err.Error(), "adapterRefs must declare") {
+			t.Fatalf("Seal error = %v, want explicit membership requirement", err)
+		}
+	})
+	t.Run("default pin must reference membership", func(t *testing.T) {
+		source := marketplaceDefaultsFixture()
+		source.Platforms[0].AdapterRefs = []AdapterRef{}
+		if _, err := Seal(source); err == nil || !strings.Contains(err.Error(), "does not reference an exact adapter row") {
+			t.Fatalf("Seal error = %v, want pin membership rejection", err)
+		}
+	})
 }
 
 // case: S-353.1
@@ -127,6 +177,8 @@ func TestMarketplaceDefaultAllowsRequiredServiceTransportWithoutDefaultFor(t *te
 	source.Adapters[0].DefaultFor = nil
 	source.Adapters[0].Provides = []string{"serviceTransport"}
 	source.Platforms[0].Requires = []Requirement{{Capability: "serviceTransport", RequiredBy: "platform"}}
+	source.Platforms[0].AdapterRefs[0].ID = source.Adapters[0].ID
+	source.Platforms[0].AdapterRefs[0].Package = source.Adapters[0].Package
 	source.MarketplaceDefaults[0].ID = source.Adapters[0].ID
 	source.MarketplaceDefaults[0].Package = source.Adapters[0].Package
 	if err := Validate(source); err != nil {
@@ -165,13 +217,27 @@ func TestMarketplaceRuntimeClosureAcceptsTransitiveSDKAndCorePackagesOutsideMemb
 	source := marketplaceDefaultsFixture()
 	source.Schema = Schema
 	dependencyIntegrity := "sha512-" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("z", 64)))
-	source.SDKs = []Component{{ID: "sdk", Version: "2.0.0", Package: "@kb-labs/sdk", Tarball: "https://example.test/sdk.tgz", SHA256: strings.Repeat("c", 64)}}
+	platformSHA := strings.Repeat("3", 64)
+	sdkSHA := strings.Repeat("c", 64)
+	coreSHA := strings.Repeat("b", 64)
+	source.Platforms[0].SHA256 = platformSHA
+	source.SDKs = []Component{{ID: "sdk", Version: "2.0.0", Package: "@kb-labs/sdk", Tarball: "https://example.test/sdk.tgz", SHA256: sdkSHA}}
+	source.Compatibility = &CompatibilityMatrix{Schema: CompatibilitySchema, Labels: []CompatibilityLabel{
+		{ID: "platform@2.0.0", Kind: "platform", ArtifactID: "platform", Version: "2.0.0", Requires: []CompatibilityRelation{{Label: "sdk@2.0.0"}}, Status: "prepared", ValidatedBy: []string{"test"}},
+		{ID: "sdk@2.0.0", Kind: "sdk", ArtifactID: "sdk", Version: "2.0.0", Status: "prepared", ValidatedBy: []string{"test"}},
+	}}
+	source.Platforms[0].RuntimeArtifacts = []contracts.PlatformRuntimeArtifact{
+		{Package: "@kb/platform", Version: "2.0.0", Tarball: source.Platforms[0].Tarball, SHA256: platformSHA, Integrity: dependencyIntegrity},
+		{Package: "@kb-labs/sdk", Version: "2.0.0", Tarball: source.SDKs[0].Tarball, SHA256: sdkSHA, Integrity: dependencyIntegrity},
+		{Package: "@kb-labs/core-platform", Version: "2.0.1", Tarball: "https://example.test/core-platform.tgz", SHA256: coreSHA, Integrity: dependencyIntegrity},
+	}
 	source.Provenance = []ArtifactProvenance{
+		{Package: "@kb/platform", Version: "2.0.0", ArtifactProvenance: contracts.ArtifactProvenance{SourceRevision: "release", Integrity: dependencyIntegrity, ContentScope: contracts.ProvenanceScopePackage, PackageSHA256: strings.Repeat("1", 64)}},
 		{Package: "@kb-labs/sdk", Version: "2.0.0", ArtifactProvenance: contracts.ArtifactProvenance{SourceRevision: "release", Integrity: dependencyIntegrity, ContentScope: contracts.ProvenanceScopePackage, PackageSHA256: strings.Repeat("1", 64)}},
 		{Package: "@kb-labs/core-platform", Version: "2.0.1", ArtifactProvenance: contracts.ArtifactProvenance{SourceRevision: "release", Integrity: dependencyIntegrity, ContentScope: contracts.ProvenanceScopePackage, PackageSHA256: strings.Repeat("2", 64)}},
 	}
 	source.Adapters[0].RuntimeDependencies = []contracts.RuntimeDependency{
-		{From: source.Adapters[0].Package, Package: "@kb-labs/sdk", Range: "^2.0.0", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: dependencyIntegrity, DependencyType: "dependency", Owner: "platform"},
+		{From: source.Adapters[0].Package, Package: "@kb-labs/sdk", Range: "^2.0.0", Version: "2.0.0", SHA256: sdkSHA, Integrity: dependencyIntegrity, DependencyType: "dependency", Owner: "platform"},
 		{From: "@kb-labs/sdk", Package: "@kb-labs/core-platform", Range: "^2.0.0", Version: "2.0.1", SHA256: strings.Repeat("b", 64), Integrity: dependencyIntegrity, DependencyType: "dependency", Owner: "platform"},
 	}
 	if err := Validate(source); err != nil {

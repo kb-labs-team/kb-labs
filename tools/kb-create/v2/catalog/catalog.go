@@ -156,6 +156,12 @@ func Validate(source Catalog) error {
 				return fmt.Errorf("platform bundle %q has incomplete member artifact", key)
 			}
 		}
+		if err := validatePlatformRuntimeArtifacts(source, platform); err != nil {
+			return fmt.Errorf("platform bundle %q has invalid runtime artifact inventory: %w", key, err)
+		}
+		if err := validatePlatformAdapterRefs(source, platform); err != nil {
+			return fmt.Errorf("platform bundle %q has invalid adapter membership: %w", key, err)
+		}
 	}
 	for _, component := range append(append([]Component(nil), source.SDKs...), source.Plugins...) {
 		if component.ID == "" || component.Version == "" || component.Package == "" || component.SHA256 == "" || component.Tarball == "" {
@@ -165,10 +171,22 @@ func Validate(source Catalog) error {
 			return err
 		}
 	}
+	adapterByIDVersion := make(map[string]Adapter, len(source.Adapters))
+	adapterByPackageVersion := make(map[string]Adapter, len(source.Adapters))
 	for _, adapter := range source.Adapters {
 		if adapter.ID == "" || adapter.Version == "" || adapter.Package == "" || adapter.SHA256 == "" || adapter.Tarball == "" {
 			return fmt.Errorf("adapter must declare ID, version, package, tarball and sha256")
 		}
+		idKey := adapter.ID + "\x00" + adapter.Version
+		packageKey := adapter.Package + "\x00" + adapter.Version
+		if _, exists := adapterByIDVersion[idKey]; exists {
+			return fmt.Errorf("release catalog repeats adapter identity %s@%s", adapter.ID, adapter.Version)
+		}
+		if _, exists := adapterByPackageVersion[packageKey]; exists {
+			return fmt.Errorf("release catalog repeats adapter package identity %s@%s", adapter.Package, adapter.Version)
+		}
+		adapterByIDVersion[idKey] = adapter
+		adapterByPackageVersion[packageKey] = adapter
 		if err := validateComponentRanges(adapter.Component); err != nil {
 			return err
 		}
@@ -178,6 +196,57 @@ func Validate(source Catalog) error {
 	}
 	if err := validateMarketplaceDefaults(source); err != nil {
 		return err
+	}
+	if err := validateAdapterRefCoverage(source); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validatePlatformAdapterRefs(source Catalog, platform PlatformBundle) error {
+	if platform.AdapterRefs == nil {
+		if len(source.Adapters) == 0 {
+			return nil
+		}
+		return fmt.Errorf("adapterRefs must declare the exact adapter membership for this platform")
+	}
+	seenIDs := make(map[string]bool, len(platform.AdapterRefs))
+	seenPackages := make(map[string]bool, len(platform.AdapterRefs))
+	for _, ref := range platform.AdapterRefs {
+		if ref.ID == "" || ref.Package == "" || ref.Version == "" || ref.SHA256 == "" {
+			return fmt.Errorf("adapter membership row must declare ID, package, exact version and SHA-256")
+		}
+		if seenIDs[ref.ID] || seenPackages[ref.Package] {
+			return fmt.Errorf("adapter membership repeats adapter ID or package %q", ref.ID)
+		}
+		seenIDs[ref.ID] = true
+		seenPackages[ref.Package] = true
+		matched := false
+		for _, adapter := range source.Adapters {
+			if adapter.ID == ref.ID && adapter.Package == ref.Package && adapter.Version == ref.Version && adapter.SHA256 == ref.SHA256 {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return fmt.Errorf("adapter membership %q@%s has no exact global adapter metadata", ref.ID, ref.Version)
+		}
+	}
+	return nil
+}
+
+func validateAdapterRefCoverage(source Catalog) error {
+	covered := make(map[string]bool, len(source.Adapters))
+	for _, platform := range source.Platforms {
+		for _, ref := range platform.AdapterRefs {
+			covered[ref.ID+"\x00"+ref.Package+"\x00"+ref.Version+"\x00"+ref.SHA256] = true
+		}
+	}
+	for _, adapter := range source.Adapters {
+		identity := adapter.ID + "\x00" + adapter.Package + "\x00" + adapter.Version + "\x00" + adapter.SHA256
+		if !covered[identity] {
+			return fmt.Errorf("global adapter metadata %q@%s is not referenced by any platform adapter membership", adapter.ID, adapter.Version)
+		}
 	}
 	return nil
 }
@@ -243,6 +312,21 @@ func validateMarketplaceDefaults(source Catalog) error {
 		}
 		if !platformFound {
 			return fmt.Errorf("Marketplace default %q references an unknown platform version", pin.ID)
+		}
+		member := false
+		for _, platform := range source.Platforms {
+			if platform.Version != pin.PlatformVersion {
+				continue
+			}
+			for _, ref := range platform.AdapterRefs {
+				if ref.ID == pin.ID && ref.Package == pin.Package && ref.Version == pin.Version && ref.SHA256 == pin.SHA256 {
+					member = true
+					break
+				}
+			}
+		}
+		if !member {
+			return fmt.Errorf("Marketplace default %q does not reference an exact adapter row in platform %s membership", pin.ID, pin.PlatformVersion)
 		}
 		if len(matched.DefaultFor) == 0 && !requiredCapability(source.Platforms, pin.PlatformVersion, matched.Provides) {
 			return fmt.Errorf("Marketplace default %q is neither a declared default nor a required platform capability adapter", pin.ID)
@@ -321,21 +405,101 @@ func validateDefaultRuntimeDependencies(source Catalog, pin contracts.Marketplac
 		if dependency.Owner != "platform" {
 			continue
 		}
-		if _, ok := findPlatform(source.Platforms, pin.PlatformVersion); !ok {
+		platform, ok := findPlatform(source.Platforms, pin.PlatformVersion)
+		if !ok {
 			return fmt.Errorf("target platform %s is absent", pin.PlatformVersion)
 		}
 		found := false
-		// Runtime closure packages can be platform bundle internals, SDK roots,
-		// or transitive packages. Only explicit platform roots appear in Members;
-		// the sealed provenance map is the complete package inventory.
-		for _, provenance := range source.Provenance {
-			if provenance.Package == dependency.Package && provenance.Version == dependency.Version && provenance.Integrity == dependency.Integrity {
+		for _, artifact := range platform.RuntimeArtifacts {
+			if artifact.Package == dependency.Package && artifact.Version == dependency.Version &&
+				artifact.SHA256 == dependency.SHA256 && artifact.Integrity == dependency.Integrity {
 				found = true
 				break
 			}
 		}
 		if !found {
-			return fmt.Errorf("platform runtime dependency %q does not match exact sealed package provenance", dependency.Package)
+			return fmt.Errorf("platform runtime dependency %q does not match the selected platform's exact sealed runtime inventory", dependency.Package)
+		}
+	}
+	return nil
+}
+
+func validatePlatformRuntimeArtifacts(source Catalog, platform PlatformBundle) error {
+	if len(platform.RuntimeArtifacts) == 0 {
+		return nil
+	}
+	byPackage := make(map[string]contracts.PlatformRuntimeArtifact, len(platform.RuntimeArtifacts))
+	provenance := make(map[string]ArtifactProvenance, len(source.Provenance))
+	for _, item := range source.Provenance {
+		provenance[item.Package+"\x00"+item.Version] = item
+	}
+	for _, artifact := range platform.RuntimeArtifacts {
+		if artifact.Package == "" || artifact.Version == "" || artifact.Tarball == "" || artifact.SHA256 == "" || artifact.Integrity == "" {
+			return fmt.Errorf("runtime artifact must declare package, exact version, tarball URL, SHA-256 and integrity")
+		}
+		if _, err := semrange.ParseVersion(artifact.Version); err != nil {
+			return fmt.Errorf("runtime artifact %q version must be exact: %w", artifact.Package, err)
+		}
+		if len(artifact.SHA256) != sha256.Size*2 {
+			return fmt.Errorf("runtime artifact %q SHA-256 must be a lowercase digest", artifact.Package)
+		}
+		if _, err := hex.DecodeString(artifact.SHA256); err != nil || strings.ToLower(artifact.SHA256) != artifact.SHA256 {
+			return fmt.Errorf("runtime artifact %q SHA-256 must be a lowercase digest", artifact.Package)
+		}
+		if !validSRI(artifact.Integrity) {
+			return fmt.Errorf("runtime artifact %q integrity is invalid", artifact.Package)
+		}
+		parsed, err := url.Parse(artifact.Tarball)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return fmt.Errorf("runtime artifact %q tarball must be an absolute HTTP(S) URL without credentials, query or fragment", artifact.Package)
+		}
+		if _, exists := byPackage[artifact.Package]; exists {
+			return fmt.Errorf("runtime artifact inventory repeats package %q", artifact.Package)
+		}
+		sealed, ok := provenance[artifact.Package+"\x00"+artifact.Version]
+		if !ok || sealed.Integrity != artifact.Integrity {
+			return fmt.Errorf("runtime artifact %q does not match exact sealed package provenance", artifact.Package)
+		}
+		for _, adapter := range source.Adapters {
+			if adapter.Package == artifact.Package {
+				return fmt.Errorf("Marketplace adapter root %q is present in the platform runtime inventory", artifact.Package)
+			}
+		}
+		for _, plugin := range source.Plugins {
+			if plugin.Package == artifact.Package {
+				return fmt.Errorf("Marketplace plugin root %q is present in the platform runtime inventory", artifact.Package)
+			}
+		}
+		byPackage[artifact.Package] = artifact
+	}
+	checkRoot := func(packageName, version, tarball, digest string) error {
+		artifact, ok := byPackage[packageName]
+		if !ok || artifact.Version != version || artifact.Tarball != tarball || artifact.SHA256 != digest {
+			return fmt.Errorf("platform root %q does not match its exact runtime artifact inventory entry", packageName)
+		}
+		return nil
+	}
+	if err := checkRoot(platform.Package, platform.Version, platform.Tarball, platform.SHA256); err != nil {
+		return err
+	}
+	for _, member := range platform.Members {
+		if err := checkRoot(member.Package, member.Version, member.Tarball, member.SHA256); err != nil {
+			return err
+		}
+	}
+	if sdkVersion := PlatformSDKVersion(source, platform.Version); sdkVersion != "" {
+		var sdk Component
+		for _, candidate := range source.SDKs {
+			if candidate.Version == sdkVersion {
+				sdk = candidate
+				break
+			}
+		}
+		if sdk.Version == "" {
+			return fmt.Errorf("selected SDK %s is absent from the release index", sdkVersion)
+		}
+		if err := checkRoot(sdk.Package, sdk.Version, sdk.Tarball, sdk.SHA256); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -881,11 +1045,22 @@ type PlatformBundle struct {
 	ServiceSelection *ServiceSelectionMetadata `json:"serviceSelection,omitempty"`
 	// Host is how the launcher runs this platform: the one supervised host
 	// process. Every platform bundle declares it; there is no other runner.
-	Host     *contracts.HostSpec `json:"host,omitempty"`
-	Requires []Requirement       `json:"requires,omitempty"`
-	Config   []ConfigRequirement `json:"config,omitempty"`
-	Binaries []Binary            `json:"binaries,omitempty"`
-	Members  []Component         `json:"members,omitempty"`
+	Host             *contracts.HostSpec                 `json:"host,omitempty"`
+	Requires         []Requirement                       `json:"requires,omitempty"`
+	Config           []ConfigRequirement                 `json:"config,omitempty"`
+	Binaries         []Binary                            `json:"binaries,omitempty"`
+	Members          []Component                         `json:"members,omitempty"`
+	AdapterRefs      []AdapterRef                        `json:"adapterRefs"`
+	RuntimeArtifacts []contracts.PlatformRuntimeArtifact `json:"runtimeArtifacts,omitempty"`
+}
+
+// AdapterRef binds a globally deduplicated adapter metadata row to the exact
+// platform release whose stage declared that adapter as available.
+type AdapterRef struct {
+	ID      string `json:"id"`
+	Package string `json:"package"`
+	Version string `json:"version"`
+	SHA256  string `json:"sha256"`
 }
 
 // ServiceSelectionMetadata is release-owned topology metadata. Baseline

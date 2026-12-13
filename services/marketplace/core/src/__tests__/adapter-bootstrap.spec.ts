@@ -105,21 +105,31 @@ class FixtureMarketplaceSource implements MarketplaceSource {
 
 describe('MarketplaceService.bootstrapAdapters', () => {
   let temporaryRoot: string | undefined;
+  let mutationLockPath: string | undefined;
 
   afterEach(async () => {
     vi.restoreAllMocks();
     if (temporaryRoot) { await fs.rm(temporaryRoot, { recursive: true, force: true }); }
     temporaryRoot = undefined;
+    mutationLockPath = undefined;
   });
 
-  async function createService(pins: readonly FixturePin[]) {
+  async function createService(pins: readonly FixturePin[], versionedLayout = false) {
     temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-bootstrap-'));
-    const mutationLockPath = path.join(temporaryRoot, '.kb', 'v2', 'marketplace.lock.guard');
+    const platformRoot = versionedLayout ? path.join(temporaryRoot, 'versions', '2.120.1') : temporaryRoot;
+    mutationLockPath = versionedLayout
+      ? path.join(temporaryRoot, 'state', 'marketplace.lock.guard')
+      : path.join(temporaryRoot, '.kb', 'v2', 'marketplace.lock.guard');
+    if (versionedLayout) {
+      await fs.mkdir(platformRoot, { recursive: true });
+      await fs.mkdir(path.join(temporaryRoot, 'state'), { recursive: true });
+      await fs.symlink(platformRoot, path.join(temporaryRoot, 'current'), 'dir');
+    }
     await fs.mkdir(path.dirname(mutationLockPath), { recursive: true });
     await fs.writeFile(mutationLockPath, JSON.stringify({ schema: 'kb.marketplace.mutation-lock/v1', token: mutationToken, pid: process.pid }), { mode: 0o600 });
     const roots = new Map<string, string>();
     for (const pin of pins) {
-      const packageRoot = path.join(temporaryRoot, 'source-packages', pin.package);
+      const packageRoot = path.join(platformRoot, 'source-packages', pin.package);
       const manifestPath = path.join(packageRoot, 'dist', 'adapter-manifest.js');
       await fs.mkdir(path.dirname(manifestPath), { recursive: true });
       await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({
@@ -140,7 +150,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     }
     const source = new FixtureMarketplaceSource(pins, roots);
     const service = new MarketplaceService({
-      platformRoot: temporaryRoot,
+      platformRoot,
       sources: [source],
       logger: new NoOpLogger(),
       resolveSelectedAdapterSlot: async () => null,
@@ -149,7 +159,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
   }
 
   function request(adapters: readonly FixturePin[], overrides: Partial<MarketplaceBootstrapRequest> = {}): MarketplaceBootstrapRequest {
-    if (!temporaryRoot) { throw new Error('test root has not been created'); }
+    if (!temporaryRoot || !mutationLockPath) { throw new Error('test root has not been created'); }
     return {
       schema: 'kb.marketplace.bootstrap/v1',
       adapters: adapters.map(({ id, package: packageName, version, sha256: digest, integrity: pinIntegrity, runtimeDependencies }) => ({
@@ -162,8 +172,10 @@ describe('MarketplaceService.bootstrapAdapters', () => {
         ...(runtimeDependencies ? { runtimeDependencies } : {}),
       })),
       sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.120.1', sha256: '1'.repeat(64) }],
+      platformRuntimeArtifacts: [],
+      platformRuntimeCacheRoot: path.join(path.dirname(mutationLockPath), 'cache'),
       pnpm: { node: '/runtime/node', script: '/runtime/pnpm.cjs', corepackHome: '/runtime/corepack', offline: false, cacheDir: '/runtime/cache', storeDir: '/runtime/store' },
-      mutationLock: { path: path.join(temporaryRoot, '.kb', 'v2', 'marketplace.lock.guard'), token: mutationToken },
+      mutationLock: { path: mutationLockPath, token: mutationToken },
       ...overrides,
     };
   }
@@ -266,19 +278,37 @@ describe('MarketplaceService.bootstrapAdapters', () => {
   });
 
   it('passes exact platform runtime dependency closure through staged verification', async () => {
+    const dependencyIntegrity = `sha512-${Buffer.alloc(64, 7).toString('base64')}`;
     const pin: FixturePin = {
       id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity,
       runtimeDependencies: [{
-        from: '@kb-labs/adapters-fs', package: '@kb-labs/platform-core', range: '^2.120.0', version: '2.120.1', sha256: '1'.repeat(64),
-        integrity: `sha512-${Buffer.alloc(64, 1).toString('base64')}`, dependencyType: 'dependency', owner: 'platform',
+        from: '@kb-labs/adapters-fs', package: '@kb-labs/sdk-helper', range: '^2.0.0', version: '2.0.1', sha256: '7'.repeat(64),
+        integrity: dependencyIntegrity, dependencyType: 'dependency', owner: 'platform',
       }],
     };
     const { service, source, root } = await createService([pin]);
-    await expect(service.bootstrapAdapters(request([pin]))).resolves.toMatchObject({ installed: [{ id: pin.id }] });
+    await expect(service.bootstrapAdapters(request([pin], {
+      platformRuntimeArtifacts: [{ package: '@kb-labs/sdk-helper', version: '2.0.1', sha256: '7'.repeat(64), integrity: dependencyIntegrity }],
+    }))).resolves.toMatchObject({ installed: [{ id: pin.id }] });
     expect(source.verified).toEqual([{ package: pin.package, sha256: pin.sha256 }]);
     expect(source.installed).toEqual([pin.package]);
     expect(source.stagedRuntimeDependencies).toEqual(pin.runtimeDependencies);
     expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).not.toBeNull();
+  });
+
+  it('rejects a platform runtime edge absent from the separate sealed inventory before mutation', async () => {
+    const dependencyIntegrity = `sha512-${Buffer.alloc(64, 8).toString('base64')}`;
+    const pin: FixturePin = {
+      id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity,
+      runtimeDependencies: [{
+        from: '@kb-labs/adapters-fs', package: '@kb-labs/sdk-helper', range: '^2.0.0', version: '2.0.1', sha256: '8'.repeat(64),
+        integrity: dependencyIntegrity, dependencyType: 'dependency', owner: 'platform',
+      }],
+    };
+    const { service, source, root } = await createService([pin]);
+    await expect(service.bootstrapAdapters(request([pin]))).rejects.toThrow('not sealed in this plan');
+    expect(source.installed).toEqual([]);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
   });
 
   // case: S-353.2
@@ -463,6 +493,24 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     expect(source.rolledBack).toEqual([pins[0]!.package]);
     expect(source.committed).toEqual([]);
     expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
+  });
+
+  // case: S-353.2
+  it('rejects a cache root outside the trusted platform shared-state projection', async () => {
+    const pin = { id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity };
+    const { service, source, root } = await createService([pin]);
+    await expect(service.bootstrapAdapters(request([pin], {
+      platformRuntimeCacheRoot: path.join(root, 'attacker-cache'),
+    }))).rejects.toThrow('cache root or mutation lease does not match');
+    expect(source.installed).toEqual([]);
+  });
+
+  it('accepts the install-owned shared cache for a staged version root without a stage cache symlink', async () => {
+    const pin = { id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity };
+    const { service, source } = await createService([pin], true);
+    const result = await service.bootstrapAdapters(request([pin]));
+    expect(result.installed).toMatchObject([{ id: pin.id, package: pin.package, version: pin.version }]);
+    expect(source.installed).toEqual([pin.package]);
   });
 
   // case: S-353.2

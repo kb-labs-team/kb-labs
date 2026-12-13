@@ -14,6 +14,8 @@ const request: MarketplaceBootstrapRequest = {
     source: { kind: 'npm', url: 'https://packages.example.test/npm' },
   }],
   sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.120.1', sha256: 'c'.repeat(64) }],
+  platformRuntimeArtifacts: [],
+  platformRuntimeCacheRoot: '/install/.kb/v2/cache',
   pnpm: { node: '/runtime/node', script: '/runtime/pnpm.cjs', corepackHome: '/runtime/corepack', offline: false, cacheDir: '/runtime/cache', storeDir: '/runtime/store' },
   mutationLock: { path: '/install/.kb/v2/marketplace.lock.guard', token: 'fixture-mutation-token' },
 };

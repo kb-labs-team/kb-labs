@@ -30,6 +30,7 @@ import (
 	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/resolve"
 	"github.com/kb-labs/create/v2/versionroot"
+	"gopkg.in/yaml.v3"
 )
 
 type journeyArchive struct {
@@ -82,6 +83,10 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sharedCache, err := layout.SharedRuntimePath(".kb/v2/cache")
+	if err != nil {
+		t.Fatal(err)
+	}
 	stage := filepath.Clean(contentRoot)
 	if _, err := os.Stat(filepath.Join(stage, "node_modules", "@kb-labs", "marketplace-app", "dist", "bin.js")); err != nil {
 		t.Fatalf("candidate stage does not contain its Marketplace app artifact: %v", err)
@@ -114,7 +119,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 		}
 	}()
 	bootstrap := marketplace.MachineBootstrapper{MutationLock: lease.Token()}
-	initialInstalls, err := bootstrap.Bootstrap(context.Background(), stage, initialPins, nil, sealedInitial)
+	initialInstalls, err := bootstrap.Bootstrap(context.Background(), stage, initialPins, nil, sealedInitial, initialReceipt.Plan.PlatformRuntimeArtifacts)
 	if err != nil {
 		t.Fatalf("Go→Node bootstrap against prepared candidate: %v", err)
 	}
@@ -122,7 +127,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if err := receipt.Write(stage, initialReceipt); err != nil {
 		t.Fatalf("write initial Marketplace provenance receipt: %v", err)
 	}
-	assertMarketplaceProvisioning(t, stage, initialPins)
+	assertMarketplaceProvisioning(t, stage, initialPins, initialReceipt.Plan.PlatformRuntimeArtifacts, initialReceipt.Plan.PlatformRuntimeProviders, sharedCache)
 	if _, err := layout.ActivateInitial(stage, initialVersion, initialReceipt.Plan.PlanHash); err != nil {
 		t.Fatalf("commit prepared StageInitial: %v", err)
 	}
@@ -130,7 +135,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertMarketplaceProvisioning(t, activeV1, initialPins)
+	assertMarketplaceProvisioning(t, activeV1, initialPins, initialReceipt.Plan.PlatformRuntimeArtifacts, initialReceipt.Plan.PlatformRuntimeProviders, sharedCache)
 	preservedV1, err := marketplace.SnapshotPreservedEntries(activeV1)
 	if err != nil {
 		t.Fatalf("snapshot initial Marketplace lock: %v", err)
@@ -140,6 +145,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stage healthy-host update: %v", err)
 	}
+	assertStageHasNoSharedCacheProjection(t, updateStage)
 	updateRequest := initialReceipt.Plan.Request
 	updateVersion := updateCatalog.Channels[contracts.ChannelStable]
 	updateRequest.Platform = contracts.VersionSelector{Version: updateVersion}
@@ -166,7 +172,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	}
 	writeJourneyMarketplaceConfig(t, updateStage, registry.server.URL)
 	sealedUpdate := bootstrapArtifacts(updatePlan.Artifacts)
-	updateInstalls, err := bootstrap.Bootstrap(context.Background(), updateStage, updatePins, preservedV1, sealedUpdate)
+	updateInstalls, err := bootstrap.Bootstrap(context.Background(), updateStage, updatePins, preservedV1, sealedUpdate, updatePlan.PlatformRuntimeArtifacts)
 	if err != nil {
 		t.Fatalf("Go→Node bootstrap during candidate update: %v", err)
 	}
@@ -178,7 +184,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if err := receipt.Write(updateStage, updateReceipt); err != nil {
 		t.Fatalf("write healthy-host update receipt: %v", err)
 	}
-	assertMarketplaceProvisioning(t, updateStage, updatePins)
+	assertMarketplaceProvisioning(t, updateStage, updatePins, updatePlan.PlatformRuntimeArtifacts, updatePlan.PlatformRuntimeProviders, sharedCache)
 	if _, err := layout.ActivateUpdate(updateStage, updatePlan.ServiceGraph.PlatformVersion, updatePlan.PlanHash, activeV1, versionroot.UpdateMetadata{SnapshotID: "marketplace-lifecycle-update"}); err != nil {
 		t.Fatalf("activate prepared healthy-host update: %v", err)
 	}
@@ -186,12 +192,13 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertMarketplaceProvisioning(t, activeV2, updatePins)
+	assertMarketplaceProvisioning(t, activeV2, updatePins, updatePlan.PlatformRuntimeArtifacts, updatePlan.PlatformRuntimeProviders, sharedCache)
 
 	rollbackStage, err := layout.Stage()
 	if err != nil {
 		t.Fatalf("stage offline rollback: %v", err)
 	}
+	assertStageHasNoSharedCacheProjection(t, rollbackStage)
 	rollbackPlan := initialReceipt.Plan
 	rollbackPlan.Request.PlatformRoot = rollbackStage
 	assertPlanDefaultsMatchCatalog(t, initialCatalog, rollbackPlan.MarketplaceDefaults)
@@ -208,7 +215,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	rollbackReceipt.Plan.Request.PlatformRoot = rollbackStage
 	registry.server.Close()
 	bootstrap.Offline = true
-	rollbackInstalls, err := bootstrap.Bootstrap(context.Background(), rollbackStage, rollbackPins, preservedV1, sealedInitial)
+	rollbackInstalls, err := bootstrap.Bootstrap(context.Background(), rollbackStage, rollbackPins, preservedV1, sealedInitial, initialReceipt.Plan.PlatformRuntimeArtifacts)
 	if err != nil {
 		t.Fatalf("Go→Node offline rollback bootstrap with registry stopped: %v", err)
 	}
@@ -216,7 +223,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if err := receipt.Write(rollbackStage, rollbackReceipt); err != nil {
 		t.Fatalf("write rollback target receipt: %v", err)
 	}
-	assertMarketplaceProvisioning(t, rollbackStage, rollbackPins)
+	assertMarketplaceProvisioning(t, rollbackStage, rollbackPins, initialReceipt.Plan.PlatformRuntimeArtifacts, initialReceipt.Plan.PlatformRuntimeProviders, sharedCache)
 	activation, err := layout.ActivateRollback(rollbackStage, activeV2, versionroot.UpdateMetadata{SnapshotID: "marketplace-lifecycle-rollback"})
 	if err != nil {
 		t.Fatalf("activate offline rollback: %v", err)
@@ -228,7 +235,26 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertMarketplaceProvisioning(t, finalRoot, rollbackPins)
+	assertMarketplaceProvisioning(t, finalRoot, rollbackPins, initialReceipt.Plan.PlatformRuntimeArtifacts, initialReceipt.Plan.PlatformRuntimeProviders, sharedCache)
+}
+
+func assertStageHasNoSharedCacheProjection(t *testing.T, stage string) {
+	t.Helper()
+	cacheProjection := filepath.Join(stage, ".kb", "v2", "cache")
+	if _, err := os.Lstat(cacheProjection); !os.IsNotExist(err) {
+		t.Fatalf("update stage unexpectedly has a shared cache projection at %s: %v", cacheProjection, err)
+	}
+	layout, err := versionroot.ForPlatformPath(stage)
+	if err != nil {
+		t.Fatalf("resolve update stage layout: %v", err)
+	}
+	sharedCache, err := layout.SharedRuntimePath(".kb/v2/cache")
+	if err != nil {
+		t.Fatalf("resolve update shared cache root: %v", err)
+	}
+	if filepath.Clean(sharedCache) == filepath.Clean(cacheProjection) {
+		t.Fatalf("trusted shared cache root unexpectedly resolves into stage: %s", sharedCache)
+	}
 }
 
 func installJourneyPlan(t *testing.T, layout versionroot.Layout, root string, plan contracts.ResolvedInstallPlan, releaseIndex catalog.Catalog, previous catalog.Catalog, registry *journeyRegistry, sharedRegistryURL, archiveDirectory string) error {
@@ -258,6 +284,16 @@ func installJourneyPlan(t *testing.T, layout versionroot.Layout, root string, pl
 		artifact.ResolvedURL = artifact.Tarball
 		artifact.ResolvedFrom = "candidate-registry"
 	}
+	for index := range plan.PlatformRuntimeArtifacts {
+		artifact := &plan.PlatformRuntimeArtifacts[index]
+		item := registry.packages[artifact.Package][artifact.Version]
+		if item == nil || item.sha256 != artifact.SHA256 || item.integrity != artifact.Provenance.Integrity {
+			return fmt.Errorf("candidate runtime package %s@%s is absent from exact prepared tarballs", artifact.Package, artifact.Version)
+		}
+		artifact.Tarball = registry.archiveURL(item)
+		artifact.ResolvedURL = artifact.Tarball
+		artifact.ResolvedFrom = "candidate-registry"
+	}
 	cacheRoot, err := layout.SharedRuntimePath(".kb/v2/cache")
 	if err != nil {
 		return err
@@ -270,7 +306,7 @@ func installJourneyPlan(t *testing.T, layout versionroot.Layout, root string, pl
 	if err != nil {
 		return err
 	}
-	return installer.Install(plan.Artifacts)
+	return installer.InstallWithRuntime(plan.Artifacts, plan.PlatformRuntimeArtifacts, plan.PlatformRuntimeProviders)
 }
 
 func verifyJourneyDefaults(t *testing.T, releaseIndex catalog.Catalog, registry *journeyRegistry) {
@@ -332,7 +368,7 @@ func localizeJourneyPins(pins []contracts.MarketplacePackagePin, sourceURL strin
 	return localized
 }
 
-func assertMarketplaceProvisioning(t *testing.T, root string, pins []contracts.MarketplacePackagePin) {
+func assertMarketplaceProvisioning(t *testing.T, root string, pins []contracts.MarketplacePackagePin, runtimeArtifacts []contracts.Artifact, runtimeProviders []string, cacheRoot string) {
 	t.Helper()
 	lockBytes, err := os.ReadFile(filepath.Join(root, ".kb", "marketplace.lock"))
 	if err != nil {
@@ -372,6 +408,55 @@ func assertMarketplaceProvisioning(t *testing.T, root string, pins []contracts.M
 			record.Integrity != pin.Integrity || record.PrimaryKind != "adapter" || record.Source != pin.Source.Kind ||
 			record.SourceURL != pin.Source.URL || record.SignatureStatus != item.SignatureStatus {
 			t.Fatalf("receipt provenance for default %q does not match exact pin/lock: %#v", pin.ID, record)
+		}
+	}
+	workspaceBytes, err := os.ReadFile(filepath.Join(root, "pnpm-workspace.yaml"))
+	if err != nil {
+		t.Fatalf("read sealed runtime overrides under %s: %v", root, err)
+	}
+	var workspace struct {
+		Overrides map[string]string `yaml:"overrides"`
+	}
+	if err := yaml.Unmarshal(workspaceBytes, &workspace); err != nil {
+		t.Fatalf("decode sealed runtime overrides under %s: %v", root, err)
+	}
+	for _, artifact := range runtimeArtifacts {
+		archivePath := filepath.Join(cacheRoot, "packages", artifact.SHA256+".tgz")
+		archive, err := os.ReadFile(archivePath)
+		if err != nil {
+			t.Fatalf("read exact platform runtime archive %s@%s: %v", artifact.Package, artifact.Version, err)
+		}
+		sha := sha256.Sum256(archive)
+		sriDigest := sha512.Sum512(archive)
+		integrity := "sha512-" + base64.StdEncoding.EncodeToString(sriDigest[:])
+		if hex.EncodeToString(sha[:]) != artifact.SHA256 || integrity != artifact.Provenance.Integrity {
+			t.Fatalf("platform runtime archive %s@%s differs from exact SHA/SRI pin", artifact.Package, artifact.Version)
+		}
+		expectedOverride := "file:" + filepath.ToSlash(filepath.Join(cacheRoot, "packages", artifact.SHA256+".tgz"))
+		if workspace.Overrides[artifact.Package] != expectedOverride {
+			t.Fatalf("platform runtime override for %s = %q, want %q", artifact.Package, workspace.Overrides[artifact.Package], expectedOverride)
+		}
+	}
+	if len(runtimeProviders) > 0 {
+		packageBytes, err := os.ReadFile(filepath.Join(root, "package.json"))
+		if err != nil {
+			t.Fatalf("read platform peer provider manifest under %s: %v", root, err)
+		}
+		var packageJSON struct {
+			Dependencies map[string]string `json:"dependencies"`
+		}
+		if err := json.Unmarshal(packageBytes, &packageJSON); err != nil {
+			t.Fatalf("decode platform peer provider manifest under %s: %v", root, err)
+		}
+		runtimeByPackage := make(map[string]contracts.Artifact, len(runtimeArtifacts))
+		for _, artifact := range runtimeArtifacts {
+			runtimeByPackage[artifact.Package] = artifact
+		}
+		for _, packageName := range runtimeProviders {
+			artifact, ok := runtimeByPackage[packageName]
+			if !ok || packageJSON.Dependencies[packageName] != "file:.kb/v2/cache/packages/"+artifact.SHA256+".tgz" {
+				t.Fatalf("platform required peer %s is not explicitly provided from its exact sealed archive", packageName)
+			}
 		}
 	}
 }

@@ -18,10 +18,10 @@ import (
 	receiptpkg "github.com/kb-labs/create/v2/receipt"
 )
 
-type marketplaceBootstrapFunc func(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error)
+type marketplaceBootstrapFunc func(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error)
 
-func (fn marketplaceBootstrapFunc) Bootstrap(ctx context.Context, root string, pins []contracts.MarketplacePackagePin, preserved []marketplace.PreservedEntry, sealed []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
-	return fn(ctx, root, pins, preserved, sealed)
+func (fn marketplaceBootstrapFunc) Bootstrap(ctx context.Context, root string, pins []contracts.MarketplacePackagePin, preserved []marketplace.PreservedEntry, sealed, runtime []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+	return fn(ctx, root, pins, preserved, sealed, runtime)
 }
 
 type orderedArtifactInstaller struct{ events *[]string }
@@ -58,7 +58,7 @@ func TestApplyBootstrapsPinnedMarketplaceDefaultsBeforeHostStart(t *testing.T) {
 		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
 	}}
 	plan.Host = testHost()
-	bootstrap := marketplaceBootstrapFunc(func(_ context.Context, gotRoot string, pins []contracts.MarketplacePackagePin, preserved []marketplace.PreservedEntry, sealed []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+	bootstrap := marketplaceBootstrapFunc(func(_ context.Context, gotRoot string, pins []contracts.MarketplacePackagePin, preserved []marketplace.PreservedEntry, sealed, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
 		if len(preserved) != 0 {
 			t.Fatalf("unexpected preserved entries: %#v", preserved)
 		}
@@ -101,7 +101,7 @@ func TestMarketplaceBootstrapResultsAreMatchedByIdentityAcrossMixedOwnership(t *
 	second := contracts.MarketplacePackagePin{ID: "default-http", Package: "@kb-labs/adapters-http", Version: "2.0.0", SHA256: strings.Repeat("b", 64), Integrity: "sha512-second", Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}}
 	plan := planIn(root, "mixed-marketplace-ownership")
 	plan.MarketplaceDefaults = []contracts.MarketplacePackagePin{first, second}
-	bootstrap := marketplaceBootstrapFunc(func(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+	bootstrap := marketplaceBootstrapFunc(func(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
 		// TS returns newly installed/replaced rows followed by preserved rows;
 		// the result order is not the plan's ordering contract.
 		return []contracts.MarketplaceInstallRecord{
@@ -125,7 +125,7 @@ func TestApplyMarketplaceBootstrapFailurePreventsHostAndReceiptActivation(t *tes
 	wantFailure := errors.New("Marketplace package failed sealed digest verification")
 	_, err := Apply(context.Background(), plan, Dependencies{
 		Artifacts: orderedArtifactInstaller{events: &events}, Host: host,
-		MarketplaceBootstrap: marketplaceBootstrapFunc(func(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+		MarketplaceBootstrap: marketplaceBootstrapFunc(func(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
 			events = append(events, "marketplace")
 			return nil, wantFailure
 		}),
@@ -151,7 +151,7 @@ func TestMarketplaceDefaultPinConflictsWithChangedPreservedIdentityBeforeExecuto
 		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
 	}}}
 	called := false
-	bootstrap := marketplaceBootstrapFunc(func(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+	bootstrap := marketplaceBootstrapFunc(func(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
 		called = true
 		return nil, nil
 	})
@@ -172,7 +172,7 @@ func TestMarketplacePreservedEntriesBecomeReceiptProvenance(t *testing.T) {
 		Version: "1.2.3", Integrity: "sha512-lock", Source: "marketplace", MarketplaceSource: "npm",
 		MarketplaceSourceURL: "https://registry.npmjs.org", SignatureStatus: "unsigned", Enabled: true,
 	}}}
-	bootstrap := marketplaceBootstrapFunc(func(_ context.Context, _ string, pins []contracts.MarketplacePackagePin, got []marketplace.PreservedEntry, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+	bootstrap := marketplaceBootstrapFunc(func(_ context.Context, _ string, pins []contracts.MarketplacePackagePin, got []marketplace.PreservedEntry, _ []contracts.Artifact, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
 		if len(pins) != 0 || !reflect.DeepEqual(got, preserved) {
 			t.Fatalf("bootstrap preserved entries = %#v; want %#v", got, preserved)
 		}
@@ -210,7 +210,7 @@ func TestUpdateMarketplaceBootstrapFailureRestoresPriorInstall(t *testing.T) {
 	initial.MarketplaceDefaults = []contracts.MarketplacePackagePin{oldPin}
 	initial.Artifacts = []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: "2.0.0"}}
 	events := []string{}
-	bootstrap := marketplaceBootstrapFunc(func(_ context.Context, stage string, pins []contracts.MarketplacePackagePin, _ []marketplace.PreservedEntry, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+	bootstrap := marketplaceBootstrapFunc(func(_ context.Context, stage string, pins []contracts.MarketplacePackagePin, _ []marketplace.PreservedEntry, _ []contracts.Artifact, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
 		if len(pins) == 0 || pins[0].Package != oldPin.Package {
 			return nil, errors.New("unexpected Marketplace pin")
 		}
@@ -245,7 +245,7 @@ func TestUpdateMarketplaceBootstrapFailureRestoresPriorInstall(t *testing.T) {
 	probe := &fakeProbe{}
 	wantFailure := errors.New("Marketplace default package failed integrity verification")
 	_, snapshot, err := Update(context.Background(), target, Dependencies{
-		Artifacts: installer, Probe: probe, MarketplaceBootstrap: marketplaceBootstrapFunc(func(_ context.Context, _ string, pins []contracts.MarketplacePackagePin, _ []marketplace.PreservedEntry, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+		Artifacts: installer, Probe: probe, MarketplaceBootstrap: marketplaceBootstrapFunc(func(_ context.Context, _ string, pins []contracts.MarketplacePackagePin, _ []marketplace.PreservedEntry, _ []contracts.Artifact, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
 			events = append(events, "update-marketplace")
 			if len(pins) != 1 || pins[0].Version != "2.1.0" {
 				t.Fatalf("update Marketplace pins = %#v", pins)
@@ -276,7 +276,7 @@ func TestRollbackRestoresTargetMarketplaceLockAndDefaultEntries(t *testing.T) {
 	oldPin := contracts.MarketplacePackagePin{ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: "sha512-old", Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}}
 	newPin := contracts.MarketplacePackagePin{ID: "fs", Package: oldPin.Package, Version: "2.1.0", SHA256: strings.Repeat("b", 64), Integrity: "sha512-new", Source: oldPin.Source}
 	bootstrap := func(want contracts.MarketplacePackagePin, expectPreserved bool) MarketplaceBootstrapper {
-		return marketplaceBootstrapFunc(func(_ context.Context, stage string, pins []contracts.MarketplacePackagePin, preserved []marketplace.PreservedEntry, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+		return marketplaceBootstrapFunc(func(_ context.Context, stage string, pins []contracts.MarketplacePackagePin, preserved []marketplace.PreservedEntry, _ []contracts.Artifact, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
 			if len(pins) != 1 || !reflect.DeepEqual(pins[0], want) {
 				t.Fatalf("bootstrap pins = %#v, want %#v", pins, want)
 			}

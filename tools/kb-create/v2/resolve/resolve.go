@@ -138,6 +138,10 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 	if !ok {
 		return contracts.ResolvedInstallPlan{}, incompatible("platform", "platform", platformVersion, "platform "+platformVersion, "is not present in the release index")
 	}
+	scopedAdapters, err := scopeAdaptersToPlatform(source, platform, request.Adapters, request.ProviderPreferences)
+	if err != nil {
+		return contracts.ResolvedInstallPlan{}, err
+	}
 	sdkVersion := request.SDK.Version
 	if sdkVersion == "" {
 		targetPlatform := platform.Version
@@ -294,7 +298,8 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 	}
 	bindings := make([]contracts.ProviderBinding, 0)
 	for _, need := range requirements {
-		adapter, found, ambiguous := selectAdapter(source.Adapters, request.Adapters, request.ProviderPreferences[need.Capability], need.Capability)
+		adapter, found, ambiguous := selectPlatformAdapter(scopedAdapters, marketplaceDefaults, request.Adapters,
+			request.ProviderPreferences[need.Capability], need.Capability)
 		if ambiguous {
 			return contracts.ResolvedInstallPlan{}, resolutionDiag(contracts.CodeProviderAmbiguous, "capability "+need.Capability+" has multiple compatible adapters; specify --provider", map[string]string{"capability": need.Capability})
 		}
@@ -332,7 +337,7 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 	// Explicit adapters are materialized even if the selected profile does not yet
 	// require them: CI and future commands may rely on an intentional binding.
 	for _, item := range request.Adapters {
-		adapter, found := selectComponentAdapter(source.Adapters, item)
+		adapter, found := selectComponentAdapter(scopedAdapters, item)
 		if !found {
 			return contracts.ResolvedInstallPlan{}, incompatible("adapter", item.ID, item.Version.Version, "adapter "+item.ID, "requested version is not present in the release index")
 		}
@@ -351,11 +356,18 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 			}
 		}
 	}
+	platformRuntimeArtifacts, platformRuntimeProviders, err := selectedPlatformRuntimeArtifacts(platform, marketplaceDefaults, artifacts)
+	if err != nil {
+		return contracts.ResolvedInstallPlan{}, err
+	}
 	if err := contracts.ValidateArtifactIdentities(artifacts); err != nil {
 		return contracts.ResolvedInstallPlan{}, err
 	}
 	sortArtifacts(artifacts)
 	if err := annotateArtifactResolution(request, artifacts, options.BinarySource, options.Registry); err != nil {
+		return contracts.ResolvedInstallPlan{}, err
+	}
+	if err := annotateArtifactResolution(request, platformRuntimeArtifacts, options.BinarySource, options.Registry); err != nil {
 		return contracts.ResolvedInstallPlan{}, err
 	}
 	if err := attachAndValidatePackageProvenance(source, artifacts); err != nil {
@@ -383,7 +395,7 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 		}
 	}
 	marketplaceDefaultConfig := marketplaceDefaultRequirements(marketplaceDefaults, source.Adapters)
-	plan := contracts.ResolvedInstallPlan{Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, MarketplaceNpmURL: resolvedMarketplaceNpmURL(request, patches, options), Request: request, Artifacts: artifacts, MarketplaceDefaults: marketplaceDefaults, MarketplaceDefaultConfig: marketplaceDefaultConfig, ServiceGraph: graph, PlatformChannel: resolvedChannel(source, request.Platform, platform.Version), ProviderBindings: bindings, Host: selectedHost, ConfigPatches: patches, ReleaseDigest: source.Digest, ScenarioStateDigest: request.ScenarioStateDigest}
+	plan := contracts.ResolvedInstallPlan{Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, MarketplaceNpmURL: resolvedMarketplaceNpmURL(request, patches, options), Request: request, Artifacts: artifacts, PlatformRuntimeArtifacts: platformRuntimeArtifacts, PlatformRuntimeProviders: platformRuntimeProviders, MarketplaceDefaults: marketplaceDefaults, MarketplaceDefaultConfig: marketplaceDefaultConfig, ServiceGraph: graph, PlatformChannel: resolvedChannel(source, request.Platform, platform.Version), ProviderBindings: bindings, Host: selectedHost, ConfigPatches: patches, ReleaseDigest: source.Digest, ScenarioStateDigest: request.ScenarioStateDigest}
 	plan.PlanHash = hash(plan)
 	return plan, nil
 }
@@ -457,6 +469,68 @@ func resolveMarketplaceDefaults(source catalog.Catalog, platformVersion, sdkVers
 		}
 	}
 	return defaults, nil
+}
+
+func selectedPlatformRuntimeArtifacts(platform catalog.PlatformBundle, pins []contracts.MarketplacePackagePin, roots []contracts.Artifact) ([]contracts.Artifact, []string, error) {
+	inventory := make(map[string]contracts.PlatformRuntimeArtifact, len(platform.RuntimeArtifacts))
+	for _, artifact := range platform.RuntimeArtifacts {
+		inventory[artifact.Package] = artifact
+	}
+	rootByPackage := make(map[string]contracts.Artifact, len(roots))
+	for _, root := range roots {
+		if root.Package != "" {
+			rootByPackage[root.Package] = root
+		}
+	}
+	selected := make(map[string]contracts.Artifact)
+	for _, pin := range pins {
+		for _, dependency := range pin.RuntimeDependencies {
+			if dependency.Owner != "platform" {
+				continue
+			}
+			sealed, ok := inventory[dependency.Package]
+			if !ok || sealed.Version != dependency.Version || sealed.SHA256 != dependency.SHA256 || sealed.Integrity != dependency.Integrity {
+				return nil, nil, contracts.NewDiag(contracts.CodeReleaseIndexInvalid,
+					"the selected platform release does not seal a Marketplace runtime dependency",
+					"Use a release index whose platform bundle contains the exact runtime package version and digest required by the Marketplace adapter.",
+					fmt.Errorf("runtime dependency %s@%s does not match platform %s runtime inventory", dependency.Package, dependency.Version, platform.Version))
+			}
+			if root, exists := rootByPackage[dependency.Package]; exists {
+				if root.Version != sealed.Version || root.SHA256 != sealed.SHA256 || root.Tarball != sealed.Tarball {
+					return nil, nil, contracts.PlanArtifactIdentityFailure(dependency.Package)
+				}
+				continue
+			}
+			artifact := contracts.Artifact{
+				ID: dependency.Package, Kind: "platform-runtime-dependency", Package: sealed.Package,
+				Version: sealed.Version, SHA256: sealed.SHA256, Tarball: sealed.Tarball,
+				Provenance: contracts.ArtifactProvenance{Integrity: sealed.Integrity, ContentScope: contracts.ProvenanceScopePackage},
+			}
+			if previous, exists := selected[artifact.Package]; exists && (previous.Version != artifact.Version || previous.SHA256 != artifact.SHA256 || previous.Tarball != artifact.Tarball) {
+				return nil, nil, contracts.PlanArtifactIdentityFailure(artifact.Package)
+			}
+			selected[artifact.Package] = artifact
+		}
+	}
+	result := make([]contracts.Artifact, 0, len(selected))
+	providers := make(map[string]bool)
+	for _, artifact := range selected {
+		result = append(result, artifact)
+	}
+	for _, pin := range pins {
+		for _, dependency := range pin.RuntimeDependencies {
+			if dependency.Owner == "platform" && dependency.DependencyType == "peer" && selected[dependency.Package].Package != "" {
+				providers[dependency.Package] = true
+			}
+		}
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Package < result[j].Package })
+	providerNames := make([]string, 0, len(providers))
+	for packageName := range providers {
+		providerNames = append(providerNames, packageName)
+	}
+	sort.Strings(providerNames)
+	return result, providerNames, nil
 }
 
 // appendSelectedSDK records the selected SDK once. A platform that bundles the
@@ -878,23 +952,144 @@ func selectComponentAdapter(items []catalog.Adapter, request contracts.Component
 	}
 	return catalog.Adapter{}, false
 }
+func scopeAdaptersToPlatform(source catalog.Catalog, platform catalog.PlatformBundle, requested []contracts.ComponentRequest, preferences map[string]string) ([]catalog.Adapter, error) {
+	adapterByIdentity := make(map[string]catalog.Adapter, len(source.Adapters))
+	adaptersByID := make(map[string][]catalog.Adapter, len(source.Adapters))
+	for _, adapter := range source.Adapters {
+		identity := adapter.ID + "\x00" + adapter.Package + "\x00" + adapter.Version + "\x00" + adapter.SHA256
+		adapterByIdentity[identity] = adapter
+		adaptersByID[adapter.ID] = append(adaptersByID[adapter.ID], adapter)
+	}
+	scoped := make([]catalog.Adapter, 0, len(platform.AdapterRefs))
+	memberIdentities := make(map[string]bool, len(platform.AdapterRefs))
+	memberIDs := make(map[string]bool, len(platform.AdapterRefs))
+	for _, ref := range platform.AdapterRefs {
+		identity := ref.ID + "\x00" + ref.Package + "\x00" + ref.Version + "\x00" + ref.SHA256
+		adapter, exists := adapterByIdentity[identity]
+		if !exists {
+			return nil, contracts.NewDiag(contracts.CodeReleaseIndexInvalid,
+				"the selected platform release declares an adapter without exact catalog metadata",
+				"Use a release index that contains the exact adapter metadata referenced by the selected platform.",
+				fmt.Errorf("platform %s adapter membership %s@%s is missing from global adapter metadata", platform.Version, ref.ID, ref.Version))
+		}
+		if memberIdentities[identity] {
+			return nil, contracts.NewDiag(contracts.CodeReleaseIndexInvalid,
+				"the selected platform release repeats an adapter membership row",
+				"Use a release index with unique exact adapter membership rows.",
+				fmt.Errorf("platform %s repeats adapter membership %s@%s", platform.Version, ref.ID, ref.Version))
+		}
+		memberIdentities[identity] = true
+		memberIDs[ref.ID] = true
+		scoped = append(scoped, adapter)
+	}
+	for _, selection := range requested {
+		if memberIDs[selection.ID] {
+			if selection.Version.Version == "" {
+				continue
+			}
+			found := false
+			for _, adapter := range scoped {
+				if adapter.ID == selection.ID && adapter.Version == selection.Version.Version {
+					found = true
+					break
+				}
+			}
+			if found {
+				continue
+			}
+		}
+		for _, adapter := range adaptersByID[selection.ID] {
+			if selection.Version.Version == "" || adapter.Version == selection.Version.Version {
+				return nil, incompatible("adapter", selection.ID, selection.Version.Version, "adapter "+selection.ID,
+					"explicit selection is not a member of platform "+platform.Version)
+			}
+		}
+	}
+	for _, preferred := range preferences {
+		if memberIDs[preferred] {
+			continue
+		}
+		if len(adaptersByID[preferred]) > 0 {
+			return nil, incompatible("adapter", preferred, "", "adapter "+preferred,
+				"explicit provider preference is not a member of platform "+platform.Version)
+		}
+	}
+	return scoped, nil
+}
+
+func selectPlatformAdapter(items []catalog.Adapter, pins []contracts.MarketplacePackagePin, requested []contracts.ComponentRequest, preferred, capability string) (catalog.Adapter, bool, bool) {
+	var pinned []catalog.Adapter
+	for _, pin := range pins {
+		for _, adapter := range items {
+			if adapter.ID == pin.ID && adapter.Package == pin.Package && adapter.Version == pin.Version &&
+				adapter.SHA256 == pin.SHA256 && provides(adapter, capability) {
+				pinned = append(pinned, adapter)
+			}
+		}
+	}
+
+	explicitForCapability := false
+	for _, selection := range requested {
+		for _, item := range items {
+			if item.ID == selection.ID && provides(item, capability) {
+				explicitForCapability = true
+			}
+		}
+	}
+	if preferred != "" || explicitForCapability {
+		return selectAdapter(items, requested, preferred, capability)
+	}
+	if len(pinned) > 0 {
+		if len(pinned) == 1 {
+			return pinned[0], true, false
+		}
+		if len(pinned) > 1 {
+			defaults := make([]catalog.Adapter, 0, len(pinned))
+			for _, adapter := range pinned {
+				if contains(adapter.DefaultFor, capability) {
+					defaults = append(defaults, adapter)
+				}
+			}
+			if len(defaults) == 1 {
+				return defaults[0], true, false
+			}
+			return catalog.Adapter{}, false, true
+		}
+	}
+	return selectAdapter(items, requested, preferred, capability)
+}
+
 func selectAdapter(items []catalog.Adapter, requested []contracts.ComponentRequest, preferred, capability string) (catalog.Adapter, bool, bool) {
 	allowed := map[string]bool{}
-	for _, v := range requested {
+	allowedVersions := map[string]map[string]bool{}
+	allowAnyVersion := map[string]bool{}
+	for _, selection := range requested {
 		// An explicitly selected adapter constrains only the capability it
 		// provides. For example, choosing a cache adapter in a scenario must
 		// not prevent the platform from selecting its service transport.
 		for _, candidate := range items {
-			if candidate.ID == v.ID && provides(candidate, capability) {
-				allowed[v.ID] = true
+			if candidate.ID == selection.ID && provides(candidate, capability) {
+				allowed[selection.ID] = true
+				if selection.Version.Version == "" {
+					allowAnyVersion[selection.ID] = true
+				} else {
+					if allowedVersions[selection.ID] == nil {
+						allowedVersions[selection.ID] = map[string]bool{}
+					}
+					allowedVersions[selection.ID][selection.Version.Version] = true
+				}
 			}
 		}
 	}
 	candidates := make([]catalog.Adapter, 0)
 	for _, v := range items {
-		if provides(v, capability) && (len(allowed) == 0 || allowed[v.ID]) {
-			candidates = append(candidates, v)
+		if !provides(v, capability) || (len(allowed) > 0 && !allowed[v.ID]) {
+			continue
 		}
+		if allowed[v.ID] && !allowAnyVersion[v.ID] && len(allowedVersions[v.ID]) > 0 && !allowedVersions[v.ID][v.Version] {
+			continue
+		}
+		candidates = append(candidates, v)
 	}
 	if preferred != "" {
 		for _, v := range candidates {

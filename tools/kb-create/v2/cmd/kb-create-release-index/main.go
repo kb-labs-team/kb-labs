@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 
 	"github.com/kb-labs/clikit/command"
 	"github.com/kb-labs/clikit/diag"
@@ -233,6 +234,9 @@ func run(input, output, manifestRoot string, historyIndexes ...string) error {
 			return err
 		}
 	}
+	if err := scenario.ValidateCatalog(source); err != nil {
+		return fmt.Errorf("built-in scenario validation after release history: %w", err)
+	}
 	if err := catalog.ValidateReleaseSelection(source); err != nil {
 		return fmt.Errorf("release component-selection metadata: %w", err)
 	}
@@ -261,29 +265,159 @@ func run(input, output, manifestRoot string, historyIndexes ...string) error {
 }
 
 func mergeReleaseHistory(target, history catalog.Catalog) (catalog.Catalog, error) {
-	platforms := make(map[string]struct{}, len(target.Platforms))
+	platforms := make(map[string]catalog.PlatformBundle, len(target.Platforms))
+	platformVersions := make(map[string]catalog.PlatformBundle, len(target.Platforms))
 	for _, platform := range target.Platforms {
-		platforms[platform.ID+"@"+platform.Version] = struct{}{}
+		key := platform.ID + "@" + platform.Version
+		if _, exists := platforms[key]; exists {
+			return target, fmt.Errorf("target release has duplicate platform identity %s", key)
+		}
+		if previous, exists := platformVersions[platform.Version]; exists {
+			return target, fmt.Errorf("target release has conflicting platform version %s (%s and %s)", platform.Version, previous.ID, platform.ID)
+		}
+		platforms[key] = platform
+		platformVersions[platform.Version] = platform
 	}
 	for _, platform := range history.Platforms {
 		key := platform.ID + "@" + platform.Version
-		if _, exists := platforms[key]; !exists {
-			target.Platforms = append(target.Platforms, platform)
-			platforms[key] = struct{}{}
+		if previous, exists := platforms[key]; exists {
+			if !reflect.DeepEqual(previous, platform) {
+				return target, fmt.Errorf("release history has conflicting platform identity %s", key)
+			}
+			continue
 		}
+		if previous, exists := platformVersions[platform.Version]; exists {
+			return target, fmt.Errorf("release history has conflicting platform version %s (%s and %s)", platform.Version, previous.ID, platform.ID)
+		}
+		target.Platforms = append(target.Platforms, platform)
+		platforms[key] = platform
+		platformVersions[platform.Version] = platform
 	}
 
-	sdks := make(map[string]struct{}, len(target.SDKs))
+	sdks := make(map[string]catalog.Component, len(target.SDKs))
+	sdkVersions := make(map[string]catalog.Component, len(target.SDKs))
 	for _, sdk := range target.SDKs {
-		sdks[sdk.ID+"@"+sdk.Version] = struct{}{}
+		key := sdk.ID + "@" + sdk.Version
+		if _, exists := sdks[key]; exists {
+			return target, fmt.Errorf("target release has duplicate SDK identity %s", key)
+		}
+		if previous, exists := sdkVersions[sdk.Version]; exists {
+			return target, fmt.Errorf("target release has conflicting SDK version %s (%s and %s)", sdk.Version, previous.ID, sdk.ID)
+		}
+		sdks[key] = sdk
+		sdkVersions[sdk.Version] = sdk
 	}
 	for _, sdk := range history.SDKs {
 		key := sdk.ID + "@" + sdk.Version
-		if _, exists := sdks[key]; !exists {
-			target.SDKs = append(target.SDKs, sdk)
-			sdks[key] = struct{}{}
+		if previous, exists := sdks[key]; exists {
+			if !reflect.DeepEqual(previous, sdk) {
+				return target, fmt.Errorf("release history has conflicting SDK identity %s", key)
+			}
+			continue
+		}
+		if previous, exists := sdkVersions[sdk.Version]; exists {
+			return target, fmt.Errorf("release history has conflicting SDK version %s (%s and %s)", sdk.Version, previous.ID, sdk.ID)
+		}
+		target.SDKs = append(target.SDKs, sdk)
+		sdks[key] = sdk
+		sdkVersions[sdk.Version] = sdk
+	}
+
+	adapters := make(map[string]catalog.Adapter, len(target.Adapters))
+	adapterPackages := make(map[string]catalog.Adapter, len(target.Adapters))
+	for _, adapter := range target.Adapters {
+		key, packageKey := adapter.ID+"@"+adapter.Version, adapter.Package+"@"+adapter.Version
+		if _, exists := adapters[key]; exists {
+			return target, fmt.Errorf("target release has duplicate adapter identity %s", key)
+		}
+		if _, exists := adapterPackages[packageKey]; exists {
+			return target, fmt.Errorf("target release has duplicate adapter package identity %s", packageKey)
+		}
+		adapters[key] = adapter
+		adapterPackages[packageKey] = adapter
+	}
+	historicalAdapterRefs := make(map[string]bool)
+	for _, platform := range history.Platforms {
+		for _, ref := range platform.AdapterRefs {
+			historicalAdapterRefs[ref.ID+"\x00"+ref.Package+"\x00"+ref.Version+"\x00"+ref.SHA256] = true
 		}
 	}
+	for _, adapter := range history.Adapters {
+		if !historicalAdapterRefs[adapter.ID+"\x00"+adapter.Package+"\x00"+adapter.Version+"\x00"+adapter.SHA256] {
+			continue
+		}
+		key := adapter.ID + "@" + adapter.Version
+		packageKey := adapter.Package + "@" + adapter.Version
+		previous, exists := adapters[key]
+		previousPackage, packageExists := adapterPackages[packageKey]
+		if exists || packageExists {
+			if !exists || !packageExists || !reflect.DeepEqual(previous, adapter) || !reflect.DeepEqual(previousPackage, adapter) {
+				return target, fmt.Errorf("release history has conflicting Marketplace adapter identity %s / %s", key, packageKey)
+			}
+			continue
+		}
+		target.Adapters = append(target.Adapters, adapter)
+		adapters[key] = adapter
+		adapterPackages[packageKey] = adapter
+	}
+
+	marketplacePins := make(map[string]contracts.MarketplacePackagePin, len(target.MarketplaceDefaults))
+	marketplacePackages := make(map[string]contracts.MarketplacePackagePin, len(target.MarketplaceDefaults))
+	for _, pin := range target.MarketplaceDefaults {
+		key, packageKey := pin.PlatformVersion+"\x00"+pin.ID, pin.PlatformVersion+"\x00"+pin.Package
+		if _, exists := marketplacePins[key]; exists {
+			return target, fmt.Errorf("target release has duplicate Marketplace default %s for platform %s", pin.ID, pin.PlatformVersion)
+		}
+		if _, exists := marketplacePackages[packageKey]; exists {
+			return target, fmt.Errorf("target release has duplicate Marketplace package %s for platform %s", pin.Package, pin.PlatformVersion)
+		}
+		marketplacePins[key] = pin
+		marketplacePackages[packageKey] = pin
+	}
+	for _, pin := range history.MarketplaceDefaults {
+		key := pin.PlatformVersion + "\x00" + pin.ID
+		packageKey := pin.PlatformVersion + "\x00" + pin.Package
+		previous, exists := marketplacePins[key]
+		previousPackage, packageExists := marketplacePackages[packageKey]
+		if exists || packageExists {
+			if !exists || !packageExists || !reflect.DeepEqual(previous, pin) || !reflect.DeepEqual(previousPackage, pin) {
+				return target, fmt.Errorf("release history has conflicting Marketplace default %s for platform %s", pin.ID, pin.PlatformVersion)
+			}
+			continue
+		}
+		target.MarketplaceDefaults = append(target.MarketplaceDefaults, pin)
+		marketplacePins[key] = pin
+		marketplacePackages[packageKey] = pin
+	}
+
+	provenance := make(map[string]catalog.ArtifactProvenance, len(target.Provenance))
+	for _, item := range target.Provenance {
+		key := item.Package + "@" + item.Version
+		if _, exists := provenance[key]; exists {
+			return target, fmt.Errorf("target release has duplicate artifact provenance for %s", key)
+		}
+		provenance[key] = item
+	}
+	for _, item := range history.Provenance {
+		key := item.Package + "@" + item.Version
+		if previous, exists := provenance[key]; exists {
+			if !reflect.DeepEqual(previous, item) {
+				return target, fmt.Errorf("release history has conflicting artifact provenance for %s", key)
+			}
+			continue
+		}
+		target.Provenance = append(target.Provenance, item)
+		provenance[key] = item
+	}
+	for _, platform := range target.Platforms {
+		for _, ref := range platform.AdapterRefs {
+			adapter, exists := adapters[ref.ID+"@"+ref.Version]
+			if !exists || adapter.Package != ref.Package || adapter.SHA256 != ref.SHA256 {
+				return target, fmt.Errorf("release history platform %s adapter %s@%s has no exact adapter metadata", platform.Version, ref.ID, ref.Version)
+			}
+		}
+	}
+
 	if history.Compatibility != nil {
 		if target.Compatibility == nil {
 			target.Compatibility = &catalog.CompatibilityMatrix{Schema: history.Compatibility.Schema}

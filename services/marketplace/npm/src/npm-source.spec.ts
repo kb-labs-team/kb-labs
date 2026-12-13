@@ -9,6 +9,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isMap, parseDocument } from 'yaml';
 import { assertSealedPlatformOverrides, mergeMinimumReleaseAgeExclude, NpmPackageSource } from './npm-source.js';
+import { RegistryPackageSource } from './registry-source.js';
 import type { PackageMetadataError, PlatformArtifactPinsError } from './npm-source.js';
 
 interface RegistryPackage {
@@ -178,10 +179,13 @@ describe('NpmPackageSource', () => {
       const packageId = '@kb-labs/shared-contracts';
       const adapterId = '@kb-labs/adapters-fs';
       const platformPackage = '@kb-labs/platform-core';
+      const platformRuntimePackage = '@kb-labs/platform-helper';
+      const platformRuntimeCacheRoot = path.join(root, 'state', 'cache');
       await registry.publish(packageId);
       await registry.publish(packageId, { version: '1.1.0' });
+      await registry.publish(platformRuntimePackage, { version: '2.0.1' });
       await registry.publish(platformPackage, {
-        version: '2.120.1', dependencies: { [packageId]: '^1.0.0' },
+        version: '2.120.1', dependencies: { [packageId]: '^1.0.0', [platformRuntimePackage]: '2.0.1' },
         exports: { '.': { import: './index.mjs' } }, esmOnly: true,
       });
       await registry.publish(adapterId, {
@@ -212,17 +216,27 @@ describe('NpmPackageSource', () => {
       const platformTarball = path.join(root, 'publish', `${platformPackage.replaceAll('/', '__')}-2.120.1.tgz`);
       const platformBytes = await fs.readFile(platformTarball);
       const platformSHA = crypto.createHash('sha256').update(platformBytes).digest('hex');
-      const platformArchiveDir = path.join(root, '.kb', 'v2', 'cache', 'packages');
+      const platformArchiveDir = path.join(platformRuntimeCacheRoot, 'packages');
       await fs.mkdir(platformArchiveDir, { recursive: true });
       const platformArchive = path.join(platformArchiveDir, `${platformSHA}.tgz`);
       await fs.writeFile(platformArchive, platformBytes);
-      (initialPackageJson.dependencies as Record<string, string>)[platformPackage] = `file:.kb/v2/cache/packages/${platformSHA}.tgz`;
+      const platformRuntimeTarball = path.join(root, 'publish', `${platformRuntimePackage.replaceAll('/', '__')}-2.0.1.tgz`);
+      const platformRuntimeBytes = await fs.readFile(platformRuntimeTarball);
+      const platformRuntimeSHA = crypto.createHash('sha256').update(platformRuntimeBytes).digest('hex');
+      const platformRuntimeIntegrity = `sha512-${crypto.createHash('sha512').update(platformRuntimeBytes).digest('base64')}`;
+      await fs.writeFile(path.join(platformArchiveDir, `${platformRuntimeSHA}.tgz`), platformRuntimeBytes);
+      (initialPackageJson.dependencies as Record<string, string>)[platformPackage] = `file:${platformArchive}`;
       await fs.writeFile(packageJsonPath, `${JSON.stringify(initialPackageJson, null, 2)}\n`);
       const runtimeDependencies = [
         marketplacePeer,
         {
           from: adapterId, package: platformPackage, range: '2.120.1', version: '2.120.1',
           sha256: platformSHA, integrity: `sha512-${crypto.createHash('sha512').update(platformBytes).digest('base64')}`,
+          dependencyType: 'dependency' as const, owner: 'platform' as const,
+        },
+        {
+          from: platformPackage, package: platformRuntimePackage, range: '2.0.1', version: '2.0.1',
+          sha256: platformRuntimeSHA, integrity: platformRuntimeIntegrity,
           dependencyType: 'dependency' as const, owner: 'platform' as const,
         },
         {
@@ -235,18 +249,20 @@ describe('NpmPackageSource', () => {
       await source.prepareRuntimeDependency(marketplacePeer, root, {
         offline: false,
         pnpm: { node: process.execPath, script: path.join(root, 'pnpm.cjs'), corepackHome: path.join(root, 'corepack'), offline: false, cacheDir, storeDir: path.join(root, 'store') },
+        platformRuntimeCacheRoot,
       });
-      const archive = path.join(root, '.kb', 'v2', 'cache', 'marketplace', 'packages', `${pin.sha256}.tgz`);
+      const archive = path.join(platformRuntimeCacheRoot, 'marketplace', 'packages', `${pin.sha256}.tgz`);
       expect(crypto.createHash('sha256').update(await fs.readFile(archive)).digest('hex')).toBe(pin.sha256);
       const workspace = await fs.readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8');
-      expect(workspace).toContain(`file:${await fs.realpath(path.join(root, '.kb', 'v2', 'cache'))}/marketplace/packages/${pin.sha256}.tgz`);
+      expect(workspace).toContain(`file:${await fs.realpath(platformRuntimeCacheRoot)}/marketplace/packages/${pin.sha256}.tgz`);
       expect(workspace).toContain(`${packageId}@1.0.0`);
 
-      const canonicalCache = await fs.realpath(path.join(root, '.kb', 'v2', 'cache'));
+      const canonicalCache = await fs.realpath(platformRuntimeCacheRoot);
       const workspaceDocument = parseDocument(await fs.readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8'));
       const workspaceOverrides = workspaceDocument.get('overrides', true);
       if (!isMap(workspaceOverrides)) { throw new Error('test workspace overrides are malformed'); }
       workspaceOverrides.set(platformPackage, `file:${canonicalCache}/packages/${platformSHA}.tgz`);
+      workspaceOverrides.set(platformRuntimePackage, `file:${canonicalCache}/packages/${platformRuntimeSHA}.tgz`);
       await fs.writeFile(path.join(root, 'pnpm-workspace.yaml'), workspaceDocument.toString());
       const corepackHome = hostCorepackHome;
       await isolatePnpmEnvironment(home, registry.url, path.join(home, 'pnpm-store'));
@@ -257,18 +273,26 @@ describe('NpmPackageSource', () => {
       const pnpmScript = path.join(corepackHome, 'v1', 'pnpm', '11.4.0', 'bin', 'pnpm.cjs');
       try { await source.install(adapter, root, { bootstrap: {
         sha256: adapterSHA,
+        platformRuntimeCacheRoot,
         pnpm: { node: process.execPath, script: pnpmScript, corepackHome, offline: false, cacheDir: home, storeDir: path.join(home, 'pnpm-store') },
         sealedArtifacts: [{ package: platformPackage, version: '2.120.1', sha256: platformSHA }],
+        platformRuntimeArtifacts: [{ package: platformRuntimePackage, version: '2.0.1', sha256: platformRuntimeSHA, integrity: platformRuntimeIntegrity }],
         runtimeDependencies,
       } }); } catch (error) {
         const diagnostics = (error as { packageManagerDiagnostics?: unknown }).packageManagerDiagnostics;
         throw new Error(`pnpm bootstrap fixture failed: ${JSON.stringify(diagnostics)}`);
       }
       const sealedArtifacts = [{ package: platformPackage, version: '2.120.1', sha256: platformSHA }];
-      await source.verifyBootstrapStage(root, sealedArtifacts, runtimeDependencies);
+      await source.verifyBootstrapStage(root, sealedArtifacts, runtimeDependencies, [{ package: platformRuntimePackage, version: '2.0.1', sha256: platformRuntimeSHA, integrity: platformRuntimeIntegrity }], platformRuntimeCacheRoot);
+      // The core selects the first configured source as the stage verifier.
+      // With Registry first and this exact pin resolved through npm fallback,
+      // the shared verifier must accept the npm-materialized pnpm graph.
+      await new RegistryPackageSource({ registryUrl: 'https://registry.test', signingPublicKey: 'fixture-key' })
+        .verifyBootstrapStage(root, sealedArtifacts, runtimeDependencies,
+          [{ package: platformRuntimePackage, version: '2.0.1', sha256: platformRuntimeSHA, integrity: platformRuntimeIntegrity }], platformRuntimeCacheRoot);
       const installedPackageJson = JSON.parse(await fs.readFile(packageJsonPath, 'utf8')) as { dependencies?: Record<string, string> };
       expect(installedPackageJson.dependencies?.[userPackage]).toBe('file:plugins/user-addon');
-      expect(installedPackageJson.dependencies?.[packageId]).toBe(`file:.kb/v2/cache/marketplace/packages/${pin.sha256}.tgz`);
+      expect(installedPackageJson.dependencies?.[packageId]).toBe(`file:${path.join(platformRuntimeCacheRoot, 'marketplace', 'packages', `${pin.sha256}.tgz`)}`);
       const virtualStore = path.join(root, 'node_modules', '.pnpm');
       const entries = await fs.readdir(virtualStore);
       const packageRoots = entries.filter(entry => entry.includes('shared-contracts'))
@@ -281,10 +305,30 @@ describe('NpmPackageSource', () => {
       const lock = await fs.readFile(path.join(root, 'pnpm-lock.yaml'), 'utf8');
       expect(lock).toContain(packageId);
       expect(lock).toContain('file:');
+      expect(lock).toContain(platformRuntimePackage);
 
-      const competingRoot = path.join(virtualStore, '@kb-labs+shared-contracts@1.1.0', 'node_modules', ...packageId.split('/'));
+      const foreignArchive = path.join(root, 'foreign-install', '.kb', 'v2', 'cache', 'marketplace', 'packages', `${pin.sha256}.tgz`);
+      await fs.mkdir(path.dirname(foreignArchive), { recursive: true });
+      await fs.copyFile(archive, foreignArchive);
+      const foreignLock = parseDocument(lock);
+      const foreignRecords = foreignLock.get('packages', true);
+      if (!isMap(foreignRecords)) { throw new Error('test pnpm lock packages are malformed'); }
+      foreignRecords.set(`${packageId}@1.0.0(foreign-cache-root)`, {
+        version: '1.0.0', resolution: { tarball: `file:${foreignArchive}` },
+      });
+      await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), foreignLock.toString());
+      await expect(source.verifyBootstrapStage(root, sealedArtifacts, runtimeDependencies,
+        [{ package: platformRuntimePackage, version: '2.0.1', sha256: platformRuntimeSHA, integrity: platformRuntimeIntegrity }], platformRuntimeCacheRoot))
+        .rejects.toThrow('missing or conflicting archive identity');
+      await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), lock);
+
+      // Reproduce the resulting pnpm graph shape: a real resolved parent edge
+      // targets a second same-name/same-version instance, while the lock also
+      // retains the expected sealed archive row. The verifier must reject the
+      // conflicting lock identity rather than accept either row independently.
+      const competingRoot = path.join(virtualStore, '@kb-labs+shared-contracts@1.0.0_scoped', 'node_modules', ...packageId.split('/'));
       await fs.mkdir(competingRoot, { recursive: true });
-      await fs.writeFile(path.join(competingRoot, 'package.json'), JSON.stringify({ name: packageId, version: '1.1.0', main: 'index.js' }));
+      await fs.writeFile(path.join(competingRoot, 'package.json'), JSON.stringify({ name: packageId, version: '1.0.0', main: 'index.js' }));
       await fs.writeFile(path.join(competingRoot, 'index.js'), 'module.exports = {};');
       const adapterEntry = entries.find(entry => entry.startsWith('@kb-labs+adapters-fs@1.0.0'));
       if (!adapterEntry) { throw new Error('test adapter virtual store entry is missing'); }
@@ -301,10 +345,88 @@ describe('NpmPackageSource', () => {
       if (!actualProviderLink) { throw new Error('test could not locate the actual Node peer provider link'); }
       await fs.rm(actualProviderLink, { force: true });
       await fs.symlink(competingRoot, actualProviderLink, 'dir');
-      await expect(source.verifyBootstrapStage(root, sealedArtifacts, runtimeDependencies))
-        .rejects.toThrow('resolves to an unpinned package instance');
+      const conflictingLock = parseDocument(await fs.readFile(path.join(root, 'pnpm-lock.yaml'), 'utf8'));
+      const packageRecords = conflictingLock.get('packages', true);
+      if (!isMap(packageRecords)) { throw new Error('test pnpm lock packages are malformed'); }
+      packageRecords.set(`${packageId}@1.0.0(scoped-conflict)`, {
+        resolution: { tarball: `file:.kb/v2/cache/marketplace/packages/${'f'.repeat(64)}.tgz` },
+      });
+      await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), conflictingLock.toString());
+      await expect(source.verifyBootstrapStage(root, sealedArtifacts, runtimeDependencies, [{ package: platformRuntimePackage, version: '2.0.1', sha256: platformRuntimeSHA, integrity: platformRuntimeIntegrity }], platformRuntimeCacheRoot))
+        .rejects.toThrow('missing or conflicting archive identity');
     } finally {
       await registry.close();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('verifies runtime edges for a flat RegistryPackageSource package layout', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-registry-flat-runtime-'));
+    try {
+      const owner = '@kb-labs/registry-adapter';
+      const platformPackage = '@kb-labs/platform-core';
+      const marketplaceHelper = '@kb-labs/marketplace-helper';
+      const platformVersion = '2.120.1';
+      const helperVersion = '2.0.1';
+      const platformArchive = Buffer.from('exact sealed platform archive');
+      const platformSHA = crypto.createHash('sha256').update(platformArchive).digest('hex');
+      const helperArchive = Buffer.from('exact Marketplace helper archive');
+      const helperSHA = crypto.createHash('sha256').update(helperArchive).digest('hex');
+      const helperIntegrity = `sha512-${crypto.createHash('sha512').update(helperArchive).digest('base64')}`;
+      const ownerRoot = path.join(root, 'node_modules', ...owner.split('/'));
+      const platformRoot = path.join(root, 'node_modules', ...platformPackage.split('/'));
+      await fs.mkdir(ownerRoot, { recursive: true });
+      await fs.mkdir(platformRoot, { recursive: true });
+      await fs.writeFile(path.join(ownerRoot, 'package.json'), JSON.stringify({
+        name: owner, version: '1.0.0', dependencies: { [platformPackage]: platformVersion },
+      }));
+      await fs.writeFile(path.join(platformRoot, 'package.json'), JSON.stringify({
+        name: platformPackage, version: platformVersion, dependencies: { [marketplaceHelper]: helperVersion },
+      }));
+      // RegistryPackageSource extracts roots directly under node_modules and
+      // does not materialize transitive dependency packages. Keep the helper's
+      // exact cache/lock pins, but omit its package root to prove fail-closed.
+      const platformCache = path.join(root, '.kb', 'v2', 'cache', 'packages');
+      const marketplaceCache = path.join(root, '.kb', 'v2', 'cache', 'marketplace', 'packages');
+      await fs.mkdir(platformCache, { recursive: true });
+      await fs.mkdir(marketplaceCache, { recursive: true });
+      await fs.writeFile(path.join(platformCache, `${platformSHA}.tgz`), platformArchive);
+      await fs.writeFile(path.join(marketplaceCache, `${helperSHA}.tgz`), helperArchive);
+      await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({
+        name: 'platform-stage', dependencies: { [marketplaceHelper]: `file:.kb/v2/cache/marketplace/packages/${helperSHA}.tgz` },
+      }));
+      const platformCacheReal = await fs.realpath(path.join(root, '.kb', 'v2', 'cache'));
+      await fs.writeFile(path.join(root, 'pnpm-workspace.yaml'), [
+        'overrides:',
+        `  '${platformPackage}': file:${path.join(platformCacheReal, 'packages', `${platformSHA}.tgz`)}`,
+        '',
+      ].join('\n'));
+      await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), [
+        "lockfileVersion: '9.0'",
+        'packages:',
+        `  '${platformPackage}@file:.kb/v2/cache/packages/${platformSHA}.tgz':`,
+        '    resolution:',
+        `      tarball: file:.kb/v2/cache/packages/${platformSHA}.tgz`,
+        `  '${marketplaceHelper}@https://registry.test/marketplace-helper.tgz':`,
+        `    version: '${helperVersion}'`,
+        '    resolution:',
+        '      tarball: https://registry.test/marketplace-helper.tgz',
+        `      integrity: ${helperIntegrity}`,
+        '',
+      ].join('\n'));
+      const runtimeDependencies = [
+        { from: owner, package: platformPackage, range: platformVersion, version: platformVersion,
+          sha256: platformSHA, integrity: `sha512-${crypto.createHash('sha512').update(platformArchive).digest('base64')}`,
+          dependencyType: 'dependency' as const, owner: 'platform' as const },
+        { from: platformPackage, package: marketplaceHelper, range: helperVersion, version: helperVersion,
+          sha256: helperSHA, integrity: helperIntegrity, dependencyType: 'dependency' as const,
+          owner: 'marketplace' as const, source: { kind: 'npm' as const, url: 'https://registry.test' } },
+      ];
+      const registrySource = new RegistryPackageSource({ registryUrl: 'https://registry.test', signingPublicKey: 'fixture-key' });
+      await expect(registrySource.verifyBootstrapStage(root,
+        [{ package: platformPackage, version: platformVersion, sha256: platformSHA }], runtimeDependencies,
+      )).rejects.toThrow(`Staged pnpm graph is missing ${marketplaceHelper}@${helperVersion}`);
+    } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
@@ -345,7 +467,9 @@ describe('NpmPackageSource', () => {
 
       const installed = await source.install(offlinePackage, root, { bootstrap: {
         sha256,
+        platformRuntimeCacheRoot: path.join(root, '.kb', 'v2', 'cache'),
         sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.120.1', sha256: sealedSHA256 }],
+        platformRuntimeArtifacts: [],
         pnpm: {
           node: process.execPath,
           script: pnpmScript,

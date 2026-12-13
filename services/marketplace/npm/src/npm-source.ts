@@ -17,6 +17,7 @@ import type {
   MarketplaceSource,
   MarketplaceInstallOptions,
   MarketplaceBootstrapRuntimeDependency,
+  MarketplaceBootstrapRequest,
   ResolvedPackage,
   InstalledPackage,
 } from '@kb-labs/marketplace-contracts';
@@ -165,14 +166,14 @@ export class NpmPackageSource implements MarketplaceSource {
     await verifyCatalogTarball(pkg, expectedSha256, this.artifactCacheRoot, options?.offline);
   }
 
-  async verifyBootstrapStage(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies: MarketplaceBootstrapRuntimeDependency[] = []): Promise<void> {
+  async verifyBootstrapStage(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies: MarketplaceBootstrapRuntimeDependency[] = [], platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts'] = [], platformRuntimeCacheRoot = path.join(root, '.kb', 'v2', 'cache')): Promise<void> {
     const first = sealedArtifacts[0];
     if (!first) { throw new PlatformArtifactPinsError(root, 'bootstrap', '0.0.0'); }
-    await assertSealedPlatformOverrides(root, first.package, first.version, bootstrapExpectedArtifacts(sealedArtifacts, runtimeDependencies));
-    await verifyInstalledRuntimeDependencyEdges(root, runtimeDependencies);
+    await assertSealedPlatformOverrides(root, first.package, first.version, bootstrapExpectedArtifacts(sealedArtifacts, runtimeDependencies, platformRuntimeArtifacts), platformRuntimeCacheRoot);
+    await verifyInstalledRuntimeDependencyEdges(root, runtimeDependencies, platformRuntimeCacheRoot);
   }
 
-  async prepareRuntimeDependency(dependency: MarketplaceBootstrapRuntimeDependency, root: string, options: { offline: boolean; pnpm: BootstrapPnpmRuntime }): Promise<void> {
+  async prepareRuntimeDependency(dependency: MarketplaceBootstrapRuntimeDependency, root: string, options: { offline: boolean; pnpm: BootstrapPnpmRuntime; platformRuntimeCacheRoot: string }): Promise<void> {
     if (dependency.owner !== 'marketplace' || dependency.source?.kind !== 'npm' ||
       sanitizeSourceUrl(dependency.source.url) !== this.sourceUrl) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${dependency.package}@${dependency.version}`, 'This package source cannot materialize the pinned runtime dependency.');
@@ -188,7 +189,7 @@ export class NpmPackageSource implements MarketplaceSource {
       }
     } finally { await fs.rm(tempRoot, { recursive: true, force: true }); }
     await mergeMinimumReleaseAgeExclude(root, dependency.package, dependency.version);
-    await installRuntimeDependencyOverride(root, dependency, resolved);
+    await installRuntimeDependencyOverride(root, dependency, resolved, options.platformRuntimeCacheRoot);
   }
 
   async resolveIdentity(identity: string) {
@@ -264,9 +265,9 @@ export class NpmPackageSource implements MarketplaceSource {
     opts?: MarketplaceInstallOptions,
   ): Promise<InstalledPackage> {
     const expectedArtifacts = opts?.bootstrap
-      ? bootstrapExpectedArtifacts(opts.bootstrap.sealedArtifacts, opts.bootstrap.runtimeDependencies)
+      ? bootstrapExpectedArtifacts(opts.bootstrap.sealedArtifacts, opts.bootstrap.runtimeDependencies, opts.bootstrap.platformRuntimeArtifacts)
       : undefined;
-    await assertSealedPlatformOverrides(root, pkg.id, pkg.version, expectedArtifacts);
+    await assertSealedPlatformOverrides(root, pkg.id, pkg.version, expectedArtifacts, opts?.bootstrap?.platformRuntimeCacheRoot);
     const artifactSha256 = opts?.bootstrap
       ? (await this.verifyArtifact(pkg, opts.bootstrap.sha256, { offline: opts.bootstrap.pnpm.offline }), opts.bootstrap.sha256)
       : pkg.integrity ? await verifyCatalogTarball(pkg, undefined, this.artifactCacheRoot) : undefined;
@@ -528,7 +529,8 @@ export async function assertSealedPlatformOverrides(
   root: string,
   packageId: string,
   version: string,
-  expectedArtifacts?: readonly { package: string; version: string; sha256: string; cacheScope?: 'packages' | 'marketplace/packages' }[],
+  expectedArtifacts?: readonly { package: string; version: string; sha256: string; integrity?: string; cacheScope?: 'packages' | 'marketplace/packages' }[],
+  platformRuntimeCacheRoot = path.join(root, '.kb', 'v2', 'cache'),
 ): Promise<void> {
   const receiptPath = path.join(root, '.kb', 'v2', 'receipt.json');
   const workspacePath = path.join(root, 'pnpm-workspace.yaml');
@@ -577,7 +579,7 @@ export async function assertSealedPlatformOverrides(
   }
   let cacheRoot: string;
   try {
-    cacheRoot = await fs.realpath(path.join(root, '.kb', 'v2', 'cache'));
+    cacheRoot = await fs.realpath(platformRuntimeCacheRoot);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new PlatformArtifactPinsError(root, packageId, version);
@@ -596,7 +598,10 @@ export async function assertSealedPlatformOverrides(
     if (expectedArtifacts) {
       const archivePath = path.join(cacheRoot, scope, `${sha256}.tgz`);
       const archiveBytes = await fs.readFile(archivePath).catch(() => undefined);
-      if (!archiveBytes || crypto.createHash('sha256').update(archiveBytes).digest('hex') !== sha256) {
+      const expectedIntegrity = expected?.integrity;
+      const actualIntegrity = archiveBytes ? `sha512-${crypto.createHash('sha512').update(archiveBytes).digest('base64')}` : '';
+      if (!archiveBytes || crypto.createHash('sha256').update(archiveBytes).digest('hex') !== sha256 ||
+        (expectedIntegrity !== undefined && actualIntegrity !== expectedIntegrity)) {
         throw new PlatformArtifactPinsError(root, packageId, version);
       }
     }
@@ -606,18 +611,31 @@ export async function assertSealedPlatformOverrides(
 function bootstrapExpectedArtifacts(
   sealed: readonly { package: string; version: string; sha256: string }[],
   runtimeDependencies: readonly MarketplaceBootstrapRuntimeDependency[] = [],
-): Array<{ package: string; version: string; sha256: string; cacheScope?: 'packages' | 'marketplace/packages' }> {
-  const expected = new Map<string, { package: string; version: string; sha256: string; cacheScope: 'packages' | 'marketplace/packages' }>(
+  platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts'] = [],
+): Array<{ package: string; version: string; sha256: string; integrity?: string; cacheScope?: 'packages' | 'marketplace/packages' }> {
+  const expected = new Map<string, { package: string; version: string; sha256: string; integrity?: string; cacheScope: 'packages' | 'marketplace/packages' }>(
     sealed.map(item => [item.package, { ...item, cacheScope: 'packages' as const }]),
   );
+  for (const artifact of platformRuntimeArtifacts) {
+    const prior = expected.get(artifact.package);
+    if (prior && (prior.version !== artifact.version || prior.sha256 !== artifact.sha256 ||
+      (prior.integrity !== undefined && prior.integrity !== artifact.integrity))) {
+      throw new Error(`Conflicting sealed identity for ${artifact.package}.`);
+    }
+    expected.set(artifact.package, { ...artifact, cacheScope: 'packages' });
+  }
   for (const dependency of runtimeDependencies) {
-    if (dependency.owner !== 'marketplace') { continue; }
+    if (dependency.owner !== 'marketplace' && dependency.owner !== 'platform') { continue; }
     const prior = expected.get(dependency.package);
-    if (prior && (prior.version !== dependency.version || prior.sha256 !== dependency.sha256)) {
+    if (prior && (prior.version !== dependency.version || prior.sha256 !== dependency.sha256 ||
+      (prior.integrity !== undefined && prior.integrity !== dependency.integrity))) {
       throw new Error(`Conflicting sealed identity for ${dependency.package}.`);
     }
     if (!prior) {
-      expected.set(dependency.package, { package: dependency.package, version: dependency.version, sha256: dependency.sha256, cacheScope: 'marketplace/packages' });
+      expected.set(dependency.package, { package: dependency.package, version: dependency.version, sha256: dependency.sha256, integrity: dependency.integrity,
+        cacheScope: dependency.owner === 'platform' ? 'packages' : 'marketplace/packages' });
+    } else if (prior.integrity === undefined) {
+      expected.set(dependency.package, { ...prior, integrity: dependency.integrity });
     }
   }
   return [...expected.values()];
@@ -631,15 +649,14 @@ function verifyRuntimeBytes(bytes: Buffer, dependency: MarketplaceBootstrapRunti
   }
 }
 
-async function verifyInstalledRuntimeDependencyEdges(
+export async function verifyInstalledRuntimeDependencyEdges(
   root: string,
   dependencies: readonly MarketplaceBootstrapRuntimeDependency[],
+  platformRuntimeCacheRoot = path.join(root, '.kb', 'v2', 'cache'),
 ): Promise<void> {
   if (dependencies.length === 0) { return; }
   const virtualStore = path.join(root, 'node_modules', '.pnpm');
-  let entries: string[];
-  try { entries = await fs.readdir(virtualStore); }
-  catch { throw new Error('Staged pnpm graph is missing its virtual store.'); }
+  const entries = await fs.readdir(virtualStore).catch(() => []);
   const packagePaths = async (name: string, version?: string): Promise<Array<{ root: string; manifest: Record<string, unknown> }>> => {
     const encoded = name.startsWith('@') ? name.replace('/', '+') : name;
     const result: Array<{ root: string; manifest: Record<string, unknown> }> = [];
@@ -652,7 +669,25 @@ async function verifyInstalledRuntimeDependencyEdges(
         }
       } catch { /* A matching lock entry may have no package payload. */ }
     }
-    return result;
+    // RegistryPackageSource materializes package roots directly under
+    // node_modules, while NpmPackageSource uses pnpm's virtual store. Accept
+    // both layouts and deduplicate pnpm's top-level symlink by real path.
+    const directManifestPath = path.join(root, 'node_modules', ...name.split('/'), 'package.json');
+    try {
+      const manifest = JSON.parse(await fs.readFile(directManifestPath, 'utf8')) as Record<string, unknown>;
+      if (manifest.name === name && (!version || manifest.version === version)) {
+        result.push({ root: path.dirname(directManifestPath), manifest });
+      }
+    } catch { /* Package may only exist in the pnpm virtual store. */ }
+    const unique = new Map<string, { root: string; manifest: Record<string, unknown> }>();
+    for (const candidate of result) {
+      try {
+        const realRoot = await fs.realpath(candidate.root);
+        if (!unique.has(realRoot)) { unique.set(realRoot, candidate); }
+      }
+      catch { /* Ignore broken/stale package links. */ }
+    }
+    return [...unique.values()];
   };
   const lockPath = path.join(root, 'pnpm-lock.yaml');
   const lockText = await fs.readFile(lockPath, 'utf8').catch(() => undefined);
@@ -697,25 +732,61 @@ async function verifyInstalledRuntimeDependencyEdges(
     if (!resolvesToPinnedPayload.some(Boolean)) {
       throw new Error(`Staged runtime edge ${dependency.from} → ${dependency.package} resolves to an unpinned package instance.`);
     }
-    const lockEntries = Object.entries(lockData.packages).filter(([key, value]) => {
-      const record = value && typeof value === 'object' ? value as Record<string, unknown> : {};
-      return key.includes(`${dependency.package}@`) && record.version === dependency.version;
+    const packagePrefix = `${dependency.package}@`;
+    const lockEntries = Object.entries(lockData.packages).filter(([key]) => {
+      const normalizedKey = key.startsWith('/') ? key.slice(1) : key;
+      if (!normalizedKey.startsWith(packagePrefix)) { return false; }
+      const suffix = normalizedKey.slice(packagePrefix.length);
+      if (suffix.startsWith('file:')) { return true; }
+      const record = lockData.packages?.[key];
+      const recordVersion = record && typeof record === 'object' ? (record as Record<string, unknown>).version : undefined;
+      return recordVersion === dependency.version || suffix === dependency.version ||
+        suffix.startsWith(`${dependency.version}(`) || suffix.startsWith(`${dependency.version}_`);
     });
     const cacheScope = dependency.owner === 'marketplace' ? 'marketplace/packages' : 'packages';
     const exactArchivePath = `${cacheScope}/${dependency.sha256}.tgz`;
-    const exactLockPin = lockEntries.some(([, value]) => {
+    const expectedArchive = path.resolve(platformRuntimeCacheRoot, ...exactArchivePath.split('/'));
+    const expectedArchiveRealPath = await fs.realpath(expectedArchive).catch(() => undefined);
+    const expectedArchiveBytes = await fs.readFile(expectedArchive).catch(() => undefined);
+    if (!expectedArchiveBytes) { throw new Error(`Staged runtime archive cache is missing ${dependency.package}@${dependency.version}.`); }
+    verifyRuntimeBytes(expectedArchiveBytes, dependency);
+    const lockFilePathMatches = async (value: string): Promise<boolean> => {
+      if (!value.startsWith('file:')) { return false; }
+      let rawPath = value.slice('file:'.length);
+      try { rawPath = decodeURIComponent(rawPath); } catch { return false; }
+      const actualPath = await fs.realpath(resolveBootstrapFileReference(root, platformRuntimeCacheRoot, rawPath)).catch(() => undefined);
+      return actualPath === expectedArchiveRealPath;
+    };
+    const exactLockPin = lockEntries.length > 0 && expectedArchiveRealPath !== undefined && await Promise.all(lockEntries.map(async ([key, value]) => {
+      const normalizedKey = key.startsWith('/') ? key.slice(1) : key;
+      const keyReference = normalizedKey.slice(packagePrefix.length);
       const record = value && typeof value === 'object' ? value as Record<string, unknown> : {};
       const resolution = record.resolution && typeof record.resolution === 'object'
         ? record.resolution as Record<string, unknown> : {};
-      return typeof resolution.tarball === 'string' && resolution.tarball.includes(exactArchivePath);
-    });
+      const fileReferences = [keyReference.startsWith('file:') ? keyReference : undefined,
+        typeof resolution.tarball === 'string' ? resolution.tarball : undefined,
+        typeof resolution.directory === 'string' ? `file:${resolution.directory}` : undefined]
+        .filter((reference): reference is string => typeof reference === 'string' && reference.startsWith('file:'));
+      if (fileReferences.length > 0) {
+        if (!(await Promise.all(fileReferences.map(lockFilePathMatches))).every(Boolean)) { return false; }
+        return resolution.integrity === undefined || resolution.integrity === dependency.integrity;
+      }
+      // Some registries key lock records by the exact tarball URL and carry
+      // the package version as a value. Bind that URL record to the verified
+      // archive cache through SRI; the cache bytes above also match SHA-256.
+      return record.version === dependency.version && typeof resolution.tarball === 'string' &&
+        /^https?:\/\//.test(resolution.tarball) && resolution.integrity === dependency.integrity;
+    })).then(results => results.every(Boolean));
     if (!exactLockPin) {
-      throw new Error(`Staged pnpm lockfile does not bind ${dependency.package}@${dependency.version} to its exact archive path.`);
+      throw new Error(`Staged pnpm lockfile has a missing or conflicting archive identity for ${dependency.package}@${dependency.version}.`);
     }
     if (dependency.owner === 'marketplace') {
       const packageJson = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')) as { dependencies?: Record<string, unknown> };
-      const expectedProvider = `file:.kb/v2/cache/marketplace/packages/${dependency.sha256}.tgz`;
-      if (packageJson.dependencies?.[dependency.package] !== expectedProvider) {
+      const expectedProvider = await fs.realpath(path.join(platformRuntimeCacheRoot, 'marketplace', 'packages', `${dependency.sha256}.tgz`));
+      const actualProvider = typeof packageJson.dependencies?.[dependency.package] === 'string'
+        ? await fs.realpath(resolveBootstrapFileReference(root, platformRuntimeCacheRoot, String(packageJson.dependencies[dependency.package]).replace(/^file:/, ''))).catch(() => undefined)
+        : undefined;
+      if (!actualProvider || actualProvider !== expectedProvider) {
         throw new Error(`Staged package manifest is missing the exact runtime provider for ${dependency.package}.`);
       }
     }
@@ -731,8 +802,9 @@ async function installRuntimeDependencyOverride(
   root: string,
   dependency: MarketplaceBootstrapRuntimeDependency,
   sourceArchive: string,
+  platformRuntimeCacheRoot: string,
 ): Promise<void> {
-  const cacheRoot = path.join(root, '.kb', 'v2', 'cache');
+  const cacheRoot = platformRuntimeCacheRoot;
   const targetDir = path.join(cacheRoot, 'marketplace', 'packages');
   await fs.mkdir(targetDir, { recursive: true });
   const target = path.join(targetDir, `${dependency.sha256}.tgz`);
@@ -769,7 +841,7 @@ async function installRuntimeDependencyOverride(
   if (!dependencies || typeof dependencies !== 'object' || Array.isArray(dependencies)) {
     throw new Error('Package manifest dependencies must be a mapping for Marketplace runtime providers.');
   }
-  const providerSpec = `file:.kb/v2/cache/marketplace/packages/${dependency.sha256}.tgz`;
+  const providerSpec = `file:${target}`;
   const currentProvider = (dependencies as Record<string, unknown>)[dependency.package];
   if (currentProvider !== undefined && currentProvider !== providerSpec &&
     !(typeof currentProvider === 'string' && isMarketplaceRuntimePath(currentProvider))) {
@@ -777,6 +849,15 @@ async function installRuntimeDependencyOverride(
   }
   (dependencies as Record<string, unknown>)[dependency.package] = providerSpec;
   await fs.writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`, 'utf8');
+}
+
+function resolveBootstrapFileReference(root: string, cacheRoot: string, value: string): string {
+  const resolvedPath = path.resolve(root, value);
+  const stageProjection = path.resolve(root, '.kb', 'v2', 'cache');
+  const relativeToProjection = path.relative(stageProjection, resolvedPath);
+  const isWithinStageProjection = relativeToProjection === '' ||
+    (relativeToProjection !== '..' && !relativeToProjection.startsWith(`..${path.sep}`) && !path.isAbsolute(relativeToProjection));
+  return isWithinStageProjection ? path.resolve(cacheRoot, relativeToProjection) : resolvedPath;
 }
 
 // ---------------------------------------------------------------------------

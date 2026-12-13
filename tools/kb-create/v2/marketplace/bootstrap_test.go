@@ -13,6 +13,7 @@ import (
 
 	"github.com/kb-labs/clikit/toolchain"
 	"github.com/kb-labs/create/v2/contracts"
+	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/versionroot"
 )
 
@@ -27,8 +28,11 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 	}
 	pin := contracts.MarketplacePackagePin{
 		ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: testSHA512Integrity(),
-		Source:              contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
-		RuntimeDependencies: []contracts.RuntimeDependency{{From: "@kb-labs/adapters-fs", Package: "@kb-labs/shared-contracts", Range: "^2.0.0", Version: "2.0.1", SHA256: strings.Repeat("e", 64), Integrity: testSHA512Integrity(), DependencyType: "dependency", Owner: "marketplace", Source: &contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}}},
+		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
+		RuntimeDependencies: []contracts.RuntimeDependency{
+			{From: "@kb-labs/adapters-fs", Package: "@kb-labs/shared-contracts", Range: "^2.0.0", Version: "2.0.1", SHA256: strings.Repeat("e", 64), Integrity: testSHA512Integrity(), DependencyType: "dependency", Owner: "marketplace", Source: &contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}},
+			{From: "@kb-labs/adapters-fs", Package: "@kb-labs/platform-helper", Range: "^2.0.0", Version: "2.0.1", SHA256: strings.Repeat("f", 64), Integrity: testSHA512Integrity(), DependencyType: "dependency", Owner: "platform"},
+		},
 	}
 	var gotInvocation toolchain.Invocation
 	bootstrapper := MachineBootstrapper{
@@ -46,8 +50,22 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 			if request.Pnpm.Node != "/usr/bin/node" || request.Pnpm.Script != "/opt/corepack/pnpm.cjs" {
 				t.Fatalf("bootstrap pnpm runtime = %#v", request.Pnpm)
 			}
+			expectedCache, err := versionroot.ForPlatformPath(stage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expectedCacheRoot, err := expectedCache.SharedRuntimePath(".kb/v2/cache")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if request.PlatformRuntimeCacheRoot != expectedCacheRoot {
+				t.Fatalf("platform runtime cache root = %q, want trusted layout root %q", request.PlatformRuntimeCacheRoot, expectedCacheRoot)
+			}
 			if !reflect.DeepEqual(request.SealedArtifacts, []BootstrapSealedArtifact{{Package: "@kb/platform", Version: "2.0.0", SHA256: strings.Repeat("c", 64)}, {Package: "@kb/sdk", Version: "2.0.0", SHA256: strings.Repeat("b", 64)}}) {
 				t.Fatalf("sealed artifact expectations = %#v", request.SealedArtifacts)
+			}
+			if !reflect.DeepEqual(request.PlatformRuntimeArtifacts, []BootstrapPlatformRuntimeArtifact{{Package: "@kb-labs/platform-helper", Version: "2.0.1", SHA256: strings.Repeat("f", 64), Integrity: testSHA512Integrity()}}) {
+				t.Fatalf("platform runtime artifact expectations = %#v", request.PlatformRuntimeArtifacts)
 			}
 			writePackageJSON(t, stage, pin.Package, `{"name":"@kb-labs/adapters-fs","version":"2.0.0"}`)
 			writePackageJSON(t, stage, "@kb/platform", `{"name":"@kb/platform","version":"2.0.0"}`)
@@ -75,7 +93,7 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 	}
 	installed, err := bootstrapper.Bootstrap(context.Background(), stage, []contracts.MarketplacePackagePin{pin}, nil, []contracts.Artifact{
 		{Package: "@kb/sdk", Version: "2.0.0", SHA256: strings.Repeat("b", 64)}, {Package: "@kb/platform", Version: "2.0.0", SHA256: strings.Repeat("c", 64)},
-	})
+	}, []contracts.Artifact{{Kind: "platform-runtime-dependency", Package: "@kb-labs/platform-helper", Version: "2.0.1", SHA256: strings.Repeat("f", 64), Provenance: contracts.ArtifactProvenance{Integrity: testSHA512Integrity()}}})
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
@@ -108,7 +126,7 @@ func TestDecodeBootstrapRequestRejectsUnknownSchemaAndMissingRuntime(t *testing.
 
 func TestMachineBootstrapperRejectsMissingStagedEntrypoint(t *testing.T) {
 	_, err := (MachineBootstrapper{NodePath: "/usr/bin/node", PnpmScript: "/opt/corepack/pnpm.cjs", MutationLock: MutationLockToken{Path: "/tmp/guard", Token: strings.Repeat("d", 48)}}).Bootstrap(
-		context.Background(), t.TempDir(), []contracts.MarketplacePackagePin{{ID: "fs"}}, nil, nil)
+		context.Background(), t.TempDir(), []contracts.MarketplacePackagePin{{ID: "fs"}}, nil, nil, nil)
 	if err == nil {
 		t.Fatal("Bootstrap accepted a stage without the Marketplace app")
 	}
@@ -140,7 +158,11 @@ func TestMachineBootstrapperUsesInstallOwnedCorepackAndCachePaths(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if request.Pnpm.CorepackHome != corepack || request.Pnpm.Script != pnpm || !request.Pnpm.Offline || request.Pnpm.CacheDir == "" || request.Pnpm.StoreDir == "" {
+		cacheRoot, err := layout.SharedRuntimePath(".kb/v2/cache")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if request.Pnpm.CorepackHome != corepack || request.Pnpm.Script != pnpm || !request.Pnpm.Offline || request.Pnpm.CacheDir == "" || request.Pnpm.StoreDir == "" || request.PlatformRuntimeCacheRoot != cacheRoot {
 			t.Fatalf("managed pnpm state = %#v", request.Pnpm)
 		}
 		if !filepath.IsAbs(request.Pnpm.Node) {
@@ -160,8 +182,64 @@ func TestMachineBootstrapperUsesInstallOwnedCorepackAndCachePaths(t *testing.T) 
 		}
 		return toolchain.Result{}, errors.New("stop after checking managed runtime")
 	}}
-	_, err = bootstrapper.Bootstrap(context.Background(), stage, []contracts.MarketplacePackagePin{{ID: "fs"}}, nil, nil)
+	_, err = bootstrapper.Bootstrap(context.Background(), stage, []contracts.MarketplacePackagePin{{ID: "fs"}}, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "stop after checking managed runtime") {
 		t.Fatalf("Bootstrap result = %v", err)
+	}
+}
+
+func TestMachineBootstrapperUsesSharedCacheForUnprojectedLayoutStage(t *testing.T) {
+	installRoot := filepath.Join(t.TempDir(), "install")
+	layout, err := versionroot.New(installRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, err := layout.StageInitial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	installationID, err := versionroot.InstallationIDForPath(installRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := receipt.Write(initial, contracts.InstallReceipt{ID: "initial", InstallationID: installationID,
+		Plan: contracts.ResolvedInstallPlan{Request: contracts.InstallRequest{PlatformRoot: initial}, ServiceGraph: contracts.ServiceGraph{PlatformVersion: "1.0.0"}, PlanHash: "initial-plan"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := layout.ActivateInitial(initial, "1.0.0", "initial-plan"); err != nil {
+		t.Fatal(err)
+	}
+	stage, err := layout.Stage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection := filepath.Join(stage, ".kb", "v2", "cache")
+	if _, err := os.Lstat(projection); !os.IsNotExist(err) {
+		t.Fatalf("Layout.Stage unexpectedly creates a shared cache projection: %v", err)
+	}
+	entrypoint := filepath.Join(stage, "node_modules", "@kb-labs", "marketplace-app", "dist", "bin.js")
+	if err := os.MkdirAll(filepath.Dir(entrypoint), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entrypoint, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cacheRoot, err := layout.SharedRuntimePath(".kb/v2/cache")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(installRoot, "state", "marketplace.lock.guard")
+	var observed BootstrapRequest
+	bootstrapper := MachineBootstrapper{NodePath: "/usr/bin/node", PnpmScript: "/opt/pnpm.cjs", MutationLock: MutationLockToken{Path: lockPath, Token: strings.Repeat("d", 48)}, Runner: func(_ context.Context, invocation toolchain.Invocation) (toolchain.Result, error) {
+		var decodeErr error
+		observed, decodeErr = DecodeBootstrapRequest(invocation.Stdin)
+		return toolchain.Result{Stdout: `{"ok":false,"error":{"code":"KB_RUNTIME_INPUT_INVALID","message":"stop after contract assertion"}}`}, decodeErr
+	}}
+	_, err = bootstrapper.Bootstrap(context.Background(), stage, []contracts.MarketplacePackagePin{{ID: "fs"}}, nil, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "stop after contract assertion") {
+		t.Fatalf("Bootstrap result = %v, want the fixture runner's typed stop", err)
+	}
+	if observed.PlatformRuntimeCacheRoot != cacheRoot || filepath.Clean(observed.PlatformRuntimeCacheRoot) == filepath.Clean(projection) {
+		t.Fatalf("bootstrap cache root = %q, want install-owned shared root %q (stage projection %q)", observed.PlatformRuntimeCacheRoot, cacheRoot, projection)
 	}
 }

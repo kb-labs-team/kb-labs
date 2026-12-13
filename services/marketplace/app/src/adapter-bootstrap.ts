@@ -1,4 +1,5 @@
 import type { Readable, Writable } from 'node:stream';
+import * as path from 'node:path';
 import { createErrorEnvelope, ErrorEnvelopeError, toErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import type { MarketplaceBootstrapRequest, MarketplaceBootstrapResult } from '@kb-labs/marketplace-contracts';
 
@@ -60,6 +61,8 @@ function validateRequestShape(value: MarketplaceBootstrapRequest): void {
   if (!value || value.schema !== 'kb.marketplace.bootstrap/v1' || !Array.isArray(value.adapters) ||
     (value.adapters.length === 0 && (!Array.isArray(value.preservedEntries) || value.preservedEntries.length === 0)) ||
     !Array.isArray(value.sealedArtifacts) || value.sealedArtifacts.length === 0 ||
+    !Array.isArray(value.platformRuntimeArtifacts) ||
+    typeof value.platformRuntimeCacheRoot !== 'string' || !path.isAbsolute(value.platformRuntimeCacheRoot) ||
     !value.pnpm || typeof value.pnpm.node !== 'string' || typeof value.pnpm.script !== 'string') {
     throw new ErrorEnvelopeError(createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
       details: { field: 'marketplaceBootstrap' }, message: 'Marketplace bootstrap request is malformed.',
