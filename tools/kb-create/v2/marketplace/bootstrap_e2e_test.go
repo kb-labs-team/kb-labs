@@ -44,6 +44,8 @@ type journeyArchive struct {
 type journeyRegistry struct {
 	server   *httptest.Server
 	packages map[string]map[string]*journeyArchive
+	fallback string
+	client   *http.Client
 }
 
 // TestMarketplaceBootstrapUsesPreparedCandidateLifecycle runs only in the
@@ -78,7 +80,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 		t.Fatal("prepared update index has no Marketplace defaults")
 	}
 
-	registry := newJourneyRegistry(t, packagesDir, updatePackages)
+	registry := newJourneyRegistry(t, sharedRegistryURL, packagesDir, updatePackages)
 	defer registry.server.Close()
 	verifyJourneyDefaults(t, initialCatalog, registry)
 	verifyJourneyDefaults(t, updateCatalog, registry)
@@ -296,25 +298,64 @@ const stderr = typeof result.stderr === 'string' ? result.stderr : '';
 process.stdout.write(stdout);
 process.stderr.write(stderr);
 const output = stdout + '\n' + stderr;
-const codes = [...new Set(output.match(/\b(?:ERR_PNPM_[A-Z0-9_]+|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ENETUNREACH|ENOTFOUND|ETIMEDOUT|ENOENT)\b/g) || [])];
+const normalizedOutput = output.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '').replace(/\r/g, '\n');
+const codes = [...new Set(normalizedOutput.match(/\b(?:ERR_PNPM_[A-Z0-9_]+|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ENETUNREACH|ENOTFOUND|ETIMEDOUT|ENOENT)\b/g) || [])];
 const classifications = [];
-if (/certificate|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE/i.test(output)) classifications.push('tls-certificate');
-if (/\bHTTP\s+401\b|\b401\s+Unauthorized\b/i.test(output)) classifications.push('http-auth');
-if (/\bHTTP\s+403\b|\b403\s+Forbidden\b/i.test(output)) classifications.push('http-forbidden');
-if (/\bHTTP\s+404\b|\b404\s+Not Found\b/i.test(output)) classifications.push('http-not-found');
-const releaseAgePins = [];
-const releaseAgePattern = /(?:^|\s)(@?[a-z0-9._-]+(?:\/[a-z0-9._-]+)?@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?) was published at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z), within the minimumReleaseAge cutoff \((\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\)/g;
-for (const match of output.matchAll(releaseAgePattern)) {
+if (/certificate|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE/i.test(normalizedOutput)) classifications.push('tls-certificate');
+if (/\bHTTP\s+401\b|\b401\s+Unauthorized\b/i.test(normalizedOutput)) classifications.push('http-auth');
+if (/\bHTTP\s+403\b|\b403\s+Forbidden\b/i.test(normalizedOutput)) classifications.push('http-forbidden');
+if (/\bHTTP\s+404\b|\b404\s+Not Found\b/i.test(normalizedOutput)) classifications.push('http-not-found');
+const releaseAgeFailures = [];
+const packageVersionPattern = '(@?[a-z0-9._-]+(?:\\/[a-z0-9._-]+)?@\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?)';
+const releaseAgePattern = new RegExp('(?:^|\\s)' + packageVersionPattern + ' was published at (\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z), within the minimumReleaseAge cutoff \\((\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z)\\)', 'g');
+for (const match of normalizedOutput.matchAll(releaseAgePattern)) {
   const spec = match[1];
   const versionAt = spec.lastIndexOf('@');
   const packageName = spec.slice(0, versionAt);
   const version = spec.slice(versionAt + 1);
   if (!/^(?:@[a-z0-9._-]+\/[a-z0-9._-]+|[a-z0-9._-]+)$/.test(packageName)) continue;
   if (Number.isNaN(Date.parse(match[2])) || Number.isNaN(Date.parse(match[3]))) continue;
-  releaseAgePins.push({ package: packageName, version, publishedAt: match[2], cutoff: match[3] });
-  if (releaseAgePins.length >= 10) break;
+  releaseAgeFailures.push({ package: packageName, version, kind: 'too-new', publishedAt: match[2], cutoff: match[3] });
+  if (releaseAgeFailures.length >= 10) break;
 }
-const diagnostic = { operation: args[0] || 'unknown', exitCode: result.status, signal: result.signal || undefined, errorCode: result.error && result.error.code || undefined, codes, classifications, ...(releaseAgePins.length ? { releaseAgePins } : {}) };
+const uncheckableReleaseAgePattern = new RegExp('(?:^|\\s)' + packageVersionPattern + ' could not be checked against minimumReleaseAge \\(([^)\\r\\n]{1,160})\\)', 'g');
+for (const match of normalizedOutput.matchAll(uncheckableReleaseAgePattern)) {
+  const spec = match[1];
+  const versionAt = spec.lastIndexOf('@');
+  const packageName = spec.slice(0, versionAt);
+  const version = spec.slice(versionAt + 1);
+  if (!/^(?:@[a-z0-9._-]+\/[a-z0-9._-]+|[a-z0-9._-]+)$/.test(packageName)) continue;
+  const detail = match[2];
+  const reason = /not found|\b404\b/i.test(detail) ? 'registry-not-found' : /version not present in registry manifest/i.test(detail) ? 'missing-registry-time' : 'uncheckable';
+  releaseAgeFailures.push({ package: packageName, version, kind: 'uncheckable', reason });
+  if (releaseAgeFailures.length >= 10) break;
+}
+const knownReleaseAgePins = new Set(releaseAgeFailures.map(failure => failure.package + '@' + failure.version));
+const outputLines = normalizedOutput.split('\n');
+for (let index = 0; index < outputLines.length && releaseAgeFailures.length < 10; index++) {
+  if (!/minimumReleaseAge|release.age|NO_MATURE_MATCHING_VERSION/i.test(outputLines[index])) continue;
+  const context = outputLines.slice(Math.max(0, index - 2), Math.min(outputLines.length, index + 3)).join('\n');
+  for (const match of context.matchAll(new RegExp(packageVersionPattern, 'g'))) {
+    const spec = match[1];
+    const versionAt = spec.lastIndexOf('@');
+    const packageName = spec.slice(0, versionAt);
+    const version = spec.slice(versionAt + 1);
+    const key = packageName + '@' + version;
+    if (!/^(?:@[a-z0-9._-]+\/[a-z0-9._-]+|[a-z0-9._-]+)$/.test(packageName) || knownReleaseAgePins.has(key)) continue;
+    const packageLineIndex = outputLines.findIndex(line => line.includes(spec));
+    const packageContext = packageLineIndex < 0 ? context : outputLines.slice(Math.max(0, packageLineIndex - 1), Math.min(outputLines.length, packageLineIndex + 2)).join('\n');
+    const publishedAt = /was published at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z)/.exec(packageContext)?.[1];
+    const cutoff = /minimumReleaseAge cutoff \((\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z)\)/.exec(packageContext)?.[1];
+    const kind = /could not be checked|missing the ["']time["'] field/i.test(packageContext) ? 'uncheckable' : publishedAt && cutoff ? 'too-new' : 'policy-violation';
+    const reason = /not found|\b404\b/i.test(packageContext) ? 'registry-not-found' : /missing the ["']time["'] field|version not present in registry manifest/i.test(packageContext) ? 'registry-time-unavailable' : 'uncheckable';
+    releaseAgeFailures.push({ package: packageName, version, kind, ...(kind === 'uncheckable' ? { reason } : {}), ...(publishedAt ? { publishedAt } : {}), ...(cutoff ? { cutoff } : {}) });
+    knownReleaseAgePins.add(key);
+    if (releaseAgeFailures.length >= 10) break;
+  }
+}
+const hasReleaseAgeCode = codes.some(code => /MINIMUM_RELEASE_AGE|NO_MATURE_MATCHING_VERSION/.test(code));
+const releaseAgeDetailsUnavailable = hasReleaseAgeCode && releaseAgeFailures.length === 0;
+const diagnostic = { operation: args[0] || 'unknown', exitCode: result.status, signal: result.signal || undefined, errorCode: result.error && result.error.code || undefined, codes, classifications, ...(releaseAgeFailures.length ? { releaseAgeFailures } : {}), ...(releaseAgeDetailsUnavailable ? { releaseAgeDetailsUnavailable: true } : {}) };
 if (process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE) fs.appendFileSync(process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE, JSON.stringify(diagnostic) + '\n', { mode: 0o600 });
 process.exit(result.status === null ? 1 : result.status);
 `
@@ -332,7 +373,7 @@ func TestJourneyDiagnosticPnpmWrapperStoresOnlySafeFailureDetails(t *testing.T) 
 	if err := os.WriteFile(wrapperPath, []byte(journeyDiagnosticPnpmWrapperSource()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(childPath, []byte(`process.stderr.write('ERR_PNPM_NO_MATURE_MATCHING_VERSION: @fixture/fresh@1.0.0 was published at 2026-12-13T10:15:01.549Z, within the minimumReleaseAge cutoff (2026-12-06T10:15:01.503Z) credential=sentinel-secret\n'); process.exit(7);`), 0o600); err != nil {
+	if err := os.WriteFile(childPath, []byte(`process.stderr.write('\u001b[31mERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION\u001b[0m\n  @fixture/fresh@1.0.0 was published at 2026-12-13T10:15:01.549Z, within the minimumReleaseAge cutoff (2026-12-06T10:15:01.503Z)\n@fixture/missing-time@1.0.0 could not be checked against minimumReleaseAge (version not present in registry manifest) credential=sentinel-secret\n@fixture/not-found@2.0.0 could not be checked against minimumReleaseAge (Not Found - 404)\nERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION while checking a multi-line failure\n  @fixture/multiline@3.2.1\n'); process.exit(7);`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	command := exec.Command(nodePath, wrapperPath, "add", "@fixture/adapter@1.0.0")
@@ -340,34 +381,44 @@ func TestJourneyDiagnosticPnpmWrapperStoresOnlySafeFailureDetails(t *testing.T) 
 		"KB_MARKETPLACE_DIAGNOSTICS_REAL_PNPM="+childPath,
 		"KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE="+diagnosticsPath,
 	)
-	if err := command.Run(); err == nil {
+	commandOutput, runErr := command.CombinedOutput()
+	if runErr == nil {
 		t.Fatal("diagnostic wrapper converted a failing pnpm process into success")
-	} else if exitError, ok := err.(*exec.ExitError); !ok || exitError.ExitCode() != 7 {
-		t.Fatalf("diagnostic wrapper changed pnpm exit status: %v", err)
+	} else if exitError, ok := runErr.(*exec.ExitError); !ok || exitError.ExitCode() != 7 {
+		diagnosticBytes, _ := os.ReadFile(diagnosticsPath)
+		var syntaxLines []string
+		for _, line := range strings.Split(string(commandOutput), "\n") {
+			if strings.Contains(line, "SyntaxError") || strings.Contains(line, "Invalid regular expression") || strings.Contains(line, "Invalid or unexpected token") {
+				syntaxLines = append(syntaxLines, line)
+			}
+		}
+		t.Fatalf("diagnostic wrapper changed pnpm exit status: %v (safe record: %s; parser diagnostics: %q)", runErr, bytes.TrimSpace(diagnosticBytes), syntaxLines)
 	}
 	data, err := os.ReadFile(diagnosticsPath)
 	if err != nil {
 		t.Fatalf("read test-only pnpm diagnostic record: %v", err)
 	}
 	var diagnostic struct {
-		Operation      string   `json:"operation"`
-		ExitCode       int      `json:"exitCode"`
-		Codes          []string `json:"codes"`
-		ReleaseAgePins []struct {
+		Operation          string   `json:"operation"`
+		ExitCode           int      `json:"exitCode"`
+		Codes              []string `json:"codes"`
+		ReleaseAgeFailures []struct {
 			Package     string `json:"package"`
 			Version     string `json:"version"`
+			Kind        string `json:"kind"`
+			Reason      string `json:"reason"`
 			PublishedAt string `json:"publishedAt"`
 			Cutoff      string `json:"cutoff"`
-		} `json:"releaseAgePins"`
+		} `json:"releaseAgeFailures"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(data), &diagnostic); err != nil {
 		t.Fatalf("decode safe diagnostic record: %v", err)
 	}
-	if diagnostic.Operation != "add" || diagnostic.ExitCode != 7 || !reflect.DeepEqual(diagnostic.Codes, []string{"ERR_PNPM_NO_MATURE_MATCHING_VERSION"}) {
+	if diagnostic.Operation != "add" || diagnostic.ExitCode != 7 || !reflect.DeepEqual(diagnostic.Codes, []string{"ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION"}) {
 		t.Fatalf("safe pnpm diagnostic = %#v", diagnostic)
 	}
-	if len(diagnostic.ReleaseAgePins) != 1 || diagnostic.ReleaseAgePins[0].Package != "@fixture/fresh" || diagnostic.ReleaseAgePins[0].Version != "1.0.0" || diagnostic.ReleaseAgePins[0].PublishedAt != "2026-12-13T10:15:01.549Z" || diagnostic.ReleaseAgePins[0].Cutoff != "2026-12-06T10:15:01.503Z" {
-		t.Fatalf("safe release-age details = %#v", diagnostic.ReleaseAgePins)
+	if len(diagnostic.ReleaseAgeFailures) != 4 || diagnostic.ReleaseAgeFailures[0].Package != "@fixture/fresh" || diagnostic.ReleaseAgeFailures[0].Version != "1.0.0" || diagnostic.ReleaseAgeFailures[0].Kind != "too-new" || diagnostic.ReleaseAgeFailures[0].PublishedAt != "2026-12-13T10:15:01.549Z" || diagnostic.ReleaseAgeFailures[0].Cutoff != "2026-12-06T10:15:01.503Z" || diagnostic.ReleaseAgeFailures[1].Package != "@fixture/missing-time" || diagnostic.ReleaseAgeFailures[1].Version != "1.0.0" || diagnostic.ReleaseAgeFailures[1].Kind != "uncheckable" || diagnostic.ReleaseAgeFailures[1].Reason != "missing-registry-time" || diagnostic.ReleaseAgeFailures[2].Package != "@fixture/not-found" || diagnostic.ReleaseAgeFailures[2].Version != "2.0.0" || diagnostic.ReleaseAgeFailures[2].Kind != "uncheckable" || diagnostic.ReleaseAgeFailures[2].Reason != "registry-not-found" || diagnostic.ReleaseAgeFailures[3].Package != "@fixture/multiline" || diagnostic.ReleaseAgeFailures[3].Version != "3.2.1" || diagnostic.ReleaseAgeFailures[3].Kind != "policy-violation" {
+		t.Fatalf("safe release-age details = %#v", diagnostic.ReleaseAgeFailures)
 	}
 	if bytes.Contains(data, []byte("sentinel-secret")) || bytes.Contains(data, []byte("credential=")) {
 		t.Fatal("test-only diagnostic artifact retained raw pnpm output or a sentinel secret")
@@ -809,9 +860,59 @@ func writeJourneyMarketplaceConfig(t *testing.T, stage, sourceURL string) {
 	}
 }
 
-func newJourneyRegistry(t *testing.T, directories ...string) *journeyRegistry {
+func TestJourneyRegistryProxiesUnknownPackagesToSharedRegistry(t *testing.T) {
+	var requests []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "" {
+			t.Error("candidate registry forwarded local authorization to the shared registry")
+		}
+		requests = append(requests, request.URL.EscapedPath())
+		writer.Header().Set("content-type", "application/json")
+		writer.WriteHeader(http.StatusOK)
+		_, _ = writer.Write([]byte(`{"proxied":true}`))
+	}))
+	defer upstream.Close()
+	registry := newJourneyRegistry(t, upstream.URL, t.TempDir())
+	defer registry.server.Close()
+
+	request, err := http.NewRequest(http.MethodGet, registry.server.URL+"/"+url.PathEscape("@fixture/external"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer local-test-secret")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatalf("request external package metadata through candidate registry: %v", err)
+	}
+	body, readErr := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if response.StatusCode != http.StatusOK || string(body) != `{"proxied":true}` {
+		t.Fatalf("proxied package metadata status=%d body=%s", response.StatusCode, body)
+	}
+
+	response, err = http.Get(registry.server.URL + "/external/-/external-1.0.0.tgz")
+	if err != nil {
+		t.Fatalf("request external package tarball through candidate registry: %v", err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("proxied package tarball status=%d, want 200", response.StatusCode)
+	}
+	if !reflect.DeepEqual(requests, []string{"/@fixture%2Fexternal", "/external/-/external-1.0.0.tgz"}) {
+		t.Fatalf("shared registry request paths = %#v", requests)
+	}
+}
+
+func newJourneyRegistry(t *testing.T, sharedRegistryURL string, directories ...string) *journeyRegistry {
 	t.Helper()
-	registry := &journeyRegistry{packages: make(map[string]map[string]*journeyArchive)}
+	fallback, err := url.Parse(sharedRegistryURL)
+	if err != nil || (fallback.Scheme != "http" && fallback.Scheme != "https") || fallback.Host == "" || fallback.User != nil {
+		t.Fatalf("shared package registry URL is invalid for candidate fixture proxy")
+	}
+	registry := &journeyRegistry{packages: make(map[string]map[string]*journeyArchive), fallback: sharedRegistryURL, client: &http.Client{Timeout: 2 * time.Minute}}
 	for _, directory := range directories {
 		entries, err := os.ReadDir(directory)
 		if err != nil {
@@ -842,7 +943,12 @@ func newJourneyRegistry(t *testing.T, directories ...string) *journeyRegistry {
 		}
 		if pair := strings.Split(decoded, "/-/"); len(pair) == 2 {
 			name := strings.TrimPrefix(pair[0], "/")
-			for version, archive := range registry.packages[name] {
+			versions := registry.packages[name]
+			if len(versions) == 0 {
+				registry.proxy(writer, request)
+				return
+			}
+			for version, archive := range versions {
 				if strings.HasSuffix(pair[1], "-"+version+".tgz") {
 					writer.Header().Set("content-type", "application/octet-stream")
 					_, _ = writer.Write(archive.bytes)
@@ -855,7 +961,7 @@ func newJourneyRegistry(t *testing.T, directories ...string) *journeyRegistry {
 		name := strings.TrimPrefix(decoded, "/")
 		versions := registry.packages[name]
 		if len(versions) == 0 {
-			http.NotFound(writer, request)
+			registry.proxy(writer, request)
 			return
 		}
 		versionEntries := make(map[string]any, len(versions))
@@ -880,6 +986,41 @@ func newJourneyRegistry(t *testing.T, directories ...string) *journeyRegistry {
 		_ = json.NewEncoder(writer).Encode(map[string]any{"name": name, "dist-tags": map[string]string{"latest": latest}, "versions": versionEntries})
 	}))
 	return registry
+}
+
+func (registry *journeyRegistry) proxy(writer http.ResponseWriter, request *http.Request) {
+	base, err := url.Parse(registry.fallback)
+	if err != nil {
+		http.Error(writer, "shared registry URL is invalid", http.StatusBadGateway)
+		return
+	}
+	baseRawPath := strings.TrimRight(base.EscapedPath(), "/") + request.URL.EscapedPath()
+	decodedPath, err := url.PathUnescape(baseRawPath)
+	if err != nil {
+		http.Error(writer, "registry request path is invalid", http.StatusBadRequest)
+		return
+	}
+	base.Path = decodedPath
+	base.RawPath = baseRawPath
+	base.RawQuery = request.URL.RawQuery
+	upstreamRequest, err := http.NewRequestWithContext(request.Context(), request.Method, base.String(), nil)
+	if err != nil {
+		http.Error(writer, "could not create shared registry request", http.StatusBadGateway)
+		return
+	}
+	response, err := registry.client.Do(upstreamRequest)
+	if err != nil {
+		http.Error(writer, "shared registry request failed", http.StatusBadGateway)
+		return
+	}
+	defer response.Body.Close()
+	for _, key := range []string{"Cache-Control", "Content-Length", "Content-Type", "ETag", "Last-Modified", "Vary"} {
+		for _, value := range response.Header.Values(key) {
+			writer.Header().Add(key, value)
+		}
+	}
+	writer.WriteHeader(response.StatusCode)
+	_, _ = io.Copy(writer, response.Body)
 }
 
 func (registry *journeyRegistry) archiveURL(archive *journeyArchive) string {
