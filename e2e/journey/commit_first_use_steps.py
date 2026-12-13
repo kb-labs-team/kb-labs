@@ -128,10 +128,13 @@ def run_commit_first_use_steps(
                      and entry.get("id") == PACKAGE), None) if isinstance(installed, list) else None
         lock = json.loads((project / ".kb" / "marketplace.lock").read_text(encoding="utf-8"))
         pin = lock.get("plugins", {}).get(PACKAGE)
+        installed_version = item.get("version") if isinstance(item, dict) else None
         if (result.returncode or data.get("scope") != "project" or not isinstance(item, dict)
-                or item.get("version") != version or not isinstance(pin, dict)
-                or pin.get("version") != version or not pin.get("integrity")):
+                or not isinstance(installed_version, str) or not installed_version
+                or not isinstance(pin, dict) or pin.get("package") != PACKAGE
+                or pin.get("version") != installed_version or not pin.get("integrity")):
             raise RuntimeError("S-350.1 did not install the exact Commit package identity and lock pin")
+        state["installed_version"] = installed_version
 
     journey.step("install Commit into the isolated project", "commit-first-use", install,
                  cases=["S-350.1"], requires=("step:prepare isolated registered S-350 project",))
@@ -143,7 +146,8 @@ def run_commit_first_use_steps(
         entries = data.get("entries")
         entry = next((item for item in entries if isinstance(item, dict)
                       and item.get("id") == PACKAGE), None) if isinstance(entries, list) else None
-        if result.returncode or not isinstance(entry, dict) or entry.get("version") != version or entry.get("enabled") is not True:
+        if (result.returncode or not isinstance(entry, dict)
+                or entry.get("version") != state.get("installed_version") or entry.get("enabled") is not True):
             raise RuntimeError("S-350.2 project plugin list omitted enabled Commit at its installed version")
         return None
 

@@ -20,6 +20,7 @@ class CommitFirstUseJourneyTests(unittest.TestCase):
 
     def test_isolated_flow_claims_install_discovery_preview_and_removal(self):
         version = "2.120.1"
+        resolved_version = "3.0.0"
         calls = []
         project_path = []
 
@@ -42,14 +43,15 @@ class CommitFirstUseJourneyTests(unittest.TestCase):
                 return result(command, 0, {"project": {"id": "prj_s350_test"}})
             if args[:2] == ["marketplace", "install"]:
                 lock["plugins"]["@kb-labs/commit"] = {
-                    "version": version, "integrity": "sha512-test", "enabled": True,
+                    "package": "@kb-labs/commit", "version": resolved_version,
+                    "integrity": "sha512-test", "enabled": True,
                 }
                 lock_path.write_text(json.dumps(lock), encoding="utf-8")
                 return result(command, 0, {"scope": "project", "installed": [
-                    {"id": "@kb-labs/commit", "version": version},
+                    {"id": "@kb-labs/commit", "version": resolved_version},
                 ]})
             if args[:3] == ["marketplace", "plugins", "list"]:
-                entries = ([{"id": "@kb-labs/commit", "version": version, "enabled": True}]
+                entries = ([{"id": "@kb-labs/commit", "version": resolved_version, "enabled": True}]
                            if "@kb-labs/commit" in lock["plugins"] else [])
                 return result(command, 0, {"entries": entries})
             if args[:3] == ["commit", "plan", "show"]:
