@@ -173,6 +173,32 @@ describe('NpmPackageSource', () => {
     }
   });
 
+  // case: S-353.7
+  it('rejects a runtime pin from a different platform generation before staging', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-foreign-runtime-generation-'));
+    try {
+      const source = new NpmPackageSource({ registryUrl: 'https://registry.test' });
+      const platformPackage = '@kb-labs/platform-core';
+      const helperPackage = '@kb-labs/platform-helper';
+      const foreignGenerationEdge = {
+        from: platformPackage, package: helperPackage, range: '^2.0.0', version: '2.0.0',
+        sha256: 'a'.repeat(64), integrity: 'sha512-foreign-generation',
+        dependencyType: 'dependency' as const, owner: 'platform' as const,
+      };
+
+      await expect(source.verifyBootstrapStage(
+        root,
+        [{ package: platformPackage, version: '2.120.1', sha256: 'b'.repeat(64) }],
+        [foreignGenerationEdge],
+        [{ package: helperPackage, version: '2.0.1', sha256: 'c'.repeat(64), integrity: 'sha512-selected-generation' }],
+        path.join(root, '.kb', 'v2', 'cache'),
+      )).rejects.toThrow(`Conflicting sealed identity for ${helperPackage}`);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-353.7
   it('materializes a verified runtime closure archive in the Marketplace-owned override namespace', async () => {
     const { root, home } = await createInstallRoot();
     const registry = await createLocalRegistry(root);
@@ -299,6 +325,7 @@ describe('NpmPackageSource', () => {
       await new RegistryPackageSource({ registryUrl: 'https://registry.test', signingPublicKey: 'fixture-key' })
         .verifyBootstrapStage(root, sealedArtifacts, runtimeDependencies,
           [{ package: platformRuntimePackage, version: '2.0.1', sha256: platformRuntimeSHA, integrity: platformRuntimeIntegrity }], platformRuntimeCacheRoot);
+
       const installedPackageJson = JSON.parse(await fs.readFile(packageJsonPath, 'utf8')) as { dependencies?: Record<string, string> };
       expect(installedPackageJson.dependencies?.[userPackage]).toBe('file:plugins/user-addon');
       expect(installedPackageJson.dependencies?.[packageId]).toBe(`file:${path.join(platformRuntimeCacheRoot, 'marketplace', 'packages', `${pin.sha256}.tgz`)}`);
@@ -456,6 +483,7 @@ describe('NpmPackageSource', () => {
     }
   });
 
+  // case: S-353.7
   it('uses the live direct pnpm owner and rejects an unpinned live edge when stale owners remain', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-live-pnpm-owner-'));
     try {
@@ -544,13 +572,30 @@ describe('NpmPackageSource', () => {
         `  '${target}@${competingPeerReference}':`, '', `  '${ordinaryTarget}@${ordinarySnapshotReference}':`, '',
         `  '${resolvedOptionalPeer}@1.0.0':`, '',
       ].join('\n');
-      await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), renderLock(owner, ownerReference));
+      const sealedGraphLock = renderLock(owner, ownerReference);
+      await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), sealedGraphLock);
       const dependency = { from: owner, package: target, range: version, version, sha256, integrity,
         dependencyType: 'dependency' as const, owner: 'platform' as const };
       const ordinaryDependency = { from: owner, package: ordinaryTarget, range: ordinaryVersion,
         version: ordinaryVersion, sha256: ordinarySHA, integrity: ordinaryIntegrity,
         dependencyType: 'dependency' as const, owner: 'platform' as const };
       await verifyInstalledRuntimeDependencyEdges(root, [dependency, ordinaryDependency]);
+
+      // A reachable registry tarball without SRI is not bound to the exact
+      // archive identity, even when the package version and runtime graph match.
+      const unpinnedLock = parseDocument(sealedGraphLock);
+      const packageRecords = unpinnedLock.get('packages', true);
+      if (!isMap(packageRecords)) { throw new Error('test pnpm package records are malformed'); }
+      const ordinaryRecord = packageRecords.get(`${ordinaryTarget}@${ordinaryVersion}`);
+      const ordinaryResolution = isMap(ordinaryRecord) ? ordinaryRecord.get('resolution', true) : undefined;
+      if (!isMap(ordinaryRecord) || !isMap(ordinaryResolution)) {
+        throw new Error('test ordinary registry package record is malformed');
+      }
+      ordinaryResolution.delete('integrity');
+      await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), unpinnedLock.toString());
+      await expect(verifyInstalledRuntimeDependencyEdges(root, [dependency, ordinaryDependency]))
+        .rejects.toThrow(`missing or conflicting archive identity for ${ordinaryTarget}@${ordinaryVersion}`);
+      await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), sealedGraphLock);
 
       // An importer-selected pnpm package must resolve through its exact
       // virtual-store locator; a matching copied flat directory is not enough.

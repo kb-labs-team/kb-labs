@@ -213,6 +213,7 @@ func TestMarketplaceRuntimeDependencyProjectionIsValidatedAndSealed(t *testing.T
 	}
 }
 
+// case: S-353.7
 func TestMarketplaceRuntimeClosureAcceptsTransitiveSDKAndCorePackagesOutsideMemberRoots(t *testing.T) {
 	source := marketplaceDefaultsFixture()
 	source.Schema = Schema
@@ -242,6 +243,18 @@ func TestMarketplaceRuntimeClosureAcceptsTransitiveSDKAndCorePackagesOutsideMemb
 	}
 	if err := Validate(source); err != nil {
 		t.Fatalf("Validate rejected adapter → SDK → core platform closure: %v", err)
+	}
+
+	// An artifact from another platform generation can still satisfy the
+	// semver edge. The selected platform bundle must reject it unless its
+	// exact version and digest are in that generation's sealed inventory.
+	foreignGeneration := source
+	foreignGeneration.Adapters = append([]Adapter(nil), source.Adapters...)
+	foreignGeneration.Adapters[0].RuntimeDependencies = append([]contracts.RuntimeDependency(nil), source.Adapters[0].RuntimeDependencies...)
+	foreignGeneration.Adapters[0].RuntimeDependencies[1].Version = "2.0.0"
+	foreignGeneration.Adapters[0].RuntimeDependencies[1].SHA256 = strings.Repeat("a", 64)
+	if err := Validate(foreignGeneration); err == nil || !strings.Contains(err.Error(), "selected platform's exact sealed runtime inventory") {
+		t.Fatalf("foreign-generation runtime artifact validation error = %v; want exact selected-platform inventory rejection", err)
 	}
 
 	source.Adapters[0].RuntimeDependencies[1].Integrity = "sha512-" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 64)))

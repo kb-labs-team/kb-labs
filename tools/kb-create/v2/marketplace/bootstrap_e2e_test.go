@@ -137,6 +137,7 @@ func TestJourneyLifecycleStageRecordsBoundedTimeout(t *testing.T) {
 // test then exercises the compiled Marketplace app from that stage, actual
 // candidate adapter tarballs, version-root activation, update and offline
 // rollback without linking to the checkout or copying node_modules.
+// case: S-353.7
 func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	candidateDir := requiredJourneyEnv(t, "KB_MARKETPLACE_CANDIDATE_DIR")
 	packagesDir := requiredJourneyEnv(t, "KB_MARKETPLACE_PACKAGES_DIR")
