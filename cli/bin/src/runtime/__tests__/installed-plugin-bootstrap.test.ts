@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -135,6 +136,7 @@ describe('installed project plugin routes at CLI bootstrap', () => {
         integrity: string;
         source: 'marketplace';
         package: string;
+        artifactSha256: string;
         primaryKind: 'plugin';
         provides: ['plugin', 'cli-command'];
         marketplaceSource: 'npm';
@@ -143,6 +145,9 @@ describe('installed project plugin routes at CLI bootstrap', () => {
       writeMarketplaceLock(root: string, lock: unknown, scope: 'project'): Promise<void>;
     };
     const integrity = await discovery.computePackageIntegrity(unpackedRoot);
+    const artifactSha256 = createHash('sha256')
+      .update(await readFile(path.join(packedRoot, packed.filename)))
+      .digest('hex');
     const store = extensionStore.createExtensionStore({
       root: kbHome,
       installer: {
@@ -161,6 +166,7 @@ describe('installed project plugin routes at CLI bootstrap', () => {
       integrity,
       source: 'marketplace',
       package: packageName,
+      artifactSha256,
       primaryKind: 'plugin',
       provides: ['plugin', 'cli-command'],
       marketplaceSource: 'npm',

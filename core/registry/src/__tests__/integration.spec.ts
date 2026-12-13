@@ -120,6 +120,11 @@ async function registerPlugin(
       ...entryOptions,
       source: 'marketplace',
       package: JSON.parse(await fs.readFile(path.join(pluginDir, 'package.json'), 'utf8')).name,
+      // This integration fixture uses package.json bytes as a deterministic stand-in
+      // for an installed artifact; production rows store the archive digest.
+      artifactSha256: crypto.createHash('sha256').update(await fs.readFile(path.join(pluginDir, 'package.json'))).digest('hex'),
+      primaryKind: entryOptions.primaryKind,
+      provides: entryOptions.provides,
       marketplaceSource: 'registry',
       signatureStatus: 'verified',
     });
