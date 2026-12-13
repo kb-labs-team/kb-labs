@@ -3904,6 +3904,7 @@
     "refuse a changed project selection before applying an existing installation",
     "accept the recorded or omitted project selection without registering again",
     "preflight installer case fixtures",
+    "verify staged SQLite compatibility before install and rollback activation",
     "isolate the secondary Gateway from the primary root",
     "secured marketplace requires a saved CLI session",
     "produce Commit project fixture",
