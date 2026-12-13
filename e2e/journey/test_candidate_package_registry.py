@@ -22,6 +22,11 @@ CLEAR_CANDIDATES = ROOT / "e2e/verdaccio/clear-candidates.sh"
 
 
 class CandidatePackageRegistryTests(unittest.TestCase):
+    def test_candidate_indexes_use_a_full_git_commit_identity(self):
+        script = (ROOT / "e2e/journey/prepare-candidate.sh").read_text(encoding="utf-8")
+        self.assertIn('COMMIT="$(git -C "$ROOT" rev-parse HEAD)"', script)
+        self.assertNotIn('COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)"', script)
+
     # case: S-353.2
     def test_candidate_preparation_runs_real_marketplace_bootstrap_lifecycle(self):
         script = (ROOT / "e2e/journey/prepare-candidate.sh").read_text(encoding="utf-8")

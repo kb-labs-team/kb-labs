@@ -15,10 +15,13 @@ test('versioned journey binaries are stamped, staged and sealed for the target p
     const bin = join(root, 'bin');
     const output = join(root, 'output');
     const versions = join(root, 'versions.json');
+    const goArgs = join(root, 'go-args.txt');
+    const commit = 'a'.repeat(40);
     const version = '2.120.2-cand.fixture';
     const go = join(bin, 'go');
     mkdirSync(bin, { recursive: true });
     const program = `#!/bin/sh\n` +
+      `printf '%s\\n' "$*" >> "$GO_ARGS"\n` +
       `out=\nversion=\n` +
       `while [ $# -gt 0 ]; do\n` +
       `  case "$1" in\n` +
@@ -34,11 +37,15 @@ test('versioned journey binaries are stamped, staged and sealed for the target p
     writeFileSync(versions, JSON.stringify([version]));
 
     const result = spawnSync(process.execPath, [script, '--versions', versions, '--output', output,
-      '--asset-base-url', 'http://origin:8080/journey-candidate', '--commit', 'fixture',
+      '--asset-base-url', 'http://origin:8080/journey-candidate', '--commit', commit,
       '--base-version', '2.120.1'], {
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GO_ARGS: goArgs }, encoding: 'utf8',
     });
     assert.equal(result.status, 0, result.stderr || result.stdout);
+    const invocations = readFileSync(goArgs, 'utf8').trim().split('\n');
+    assert.equal(invocations.length, 4);
+    assert.ok(invocations.every(args => args.includes(`-X main.commit=${commit}`)),
+      'full candidate SHA is preserved in each versioned binary commit field');
 
     const map = JSON.parse(readFileSync(join(output, 'binary-manifest-map.json'), 'utf8'));
     const manifestPath = map[version];

@@ -14,7 +14,7 @@ OUT="$ROOT/.journey"
 PACKAGES="$ROOT/e2e/packages"
 TAG="journey-candidate"
 TARGET="$OUT/release/$TAG"
-COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)"
+COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
 
 journey_phase_start "check-frozen-lockfile"
 (

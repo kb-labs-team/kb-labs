@@ -296,8 +296,8 @@ exit 2
 ''')
         self._script(self.bin / "git", '''#!/bin/sh
 [ "$1 $2" = "rev-parse HEAD" ] && { echo deadbeef; exit 0; }
-if [ "$1" = "-C" ] && [ "$3 $4 $5" = "rev-parse --short HEAD" ]; then
-  echo deadbee
+if [ "$1" = "-C" ] && [ "$3 $4" = "rev-parse HEAD" ]; then
+  echo deadbeefdeadbeefdeadbeefdeadbeefdeadbeef
   exit 0
 fi
 if [ "$1 $2 $3" = "rev-parse --verify --quiet" ]; then
