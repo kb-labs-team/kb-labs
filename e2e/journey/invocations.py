@@ -38,6 +38,11 @@ class PtyReadinessUnsupported(RuntimeError):
 
 _LINUX_READ_SYSCALLS = {"x86_64": 0, "amd64": 0, "aarch64": 63, "arm64": 63}
 MAX_ERROR_LOG_BYTES = 1024 * 1024
+MAX_FAILED_COMMAND_SNAPSHOT_BYTES = 256 * 1024
+MAX_FAILED_COMMAND_FIELD_BYTES = 64 * 1024
+MAX_FAILED_COMMAND_ARGV_BYTES = 16 * 1024
+MAX_FAILED_COMMAND_ARG_BYTES = 2048
+FAILED_COMMAND_TRUNCATION_MARKER = "\n[truncated middle; tail preserved]\n"
 
 
 def _parse_proc_stat(stat: str) -> tuple[int, int, int, str] | None:
@@ -899,6 +904,104 @@ def _resolve_invoked_executable(executable: str, cwd: str | Path | None,
     return os.path.realpath(candidate) if candidate is not None else None
 
 
+def _truncate_preserving_tail(value: str, max_bytes: int) -> str:
+    encoded = value.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return value
+    marker = FAILED_COMMAND_TRUNCATION_MARKER.encode("utf-8")
+    if max_bytes <= len(marker):
+        return marker[:max_bytes].decode("utf-8", errors="ignore")
+    content_budget = max_bytes - len(marker)
+    head_budget = content_budget // 3
+    tail_budget = content_budget - head_budget
+    head = encoded[:head_budget].decode("utf-8", errors="ignore")
+    tail = encoded[-tail_budget:].decode("utf-8", errors="ignore") if tail_budget else ""
+    return head + FAILED_COMMAND_TRUNCATION_MARKER + tail
+
+
+def _bound_failed_command_argv(argv: list[str], env: Mapping[str, str] | None) -> list[str]:
+    arguments = redaction.redact_argv(argv, env)
+    arguments = [argument if isinstance(argument, str) else str(argument) for argument in arguments]
+    if len(arguments) > 16:
+        omitted = len(arguments) - 15
+        arguments = [*arguments[:8], f"[{omitted} argv elements omitted]", *arguments[-7:]]
+    arguments = [_truncate_preserving_tail(argument, MAX_FAILED_COMMAND_ARG_BYTES)
+                 for argument in arguments]
+    while len(json.dumps(arguments, ensure_ascii=False).encode("utf-8")) > MAX_FAILED_COMMAND_ARGV_BYTES:
+        index = max(range(len(arguments)),
+                    key=lambda position: len(arguments[position].encode("utf-8")))
+        current = arguments[index]
+        current_size = len(current.encode("utf-8"))
+        if current_size == 0:
+            break
+        arguments[index] = _truncate_preserving_tail(current, current_size // 2)
+    return arguments
+
+
+def _record_failed_command_output(argv: list[str], *, cwd: str | Path | None,
+                                 env: Mapping[str, str] | None, exit_code: int | None,
+                                 stdout: str, stderr: str, duration: float,
+                                 redact_output: bool = False) -> None:
+    """Persist redacted failed-process output before any UX/enrichment parsing."""
+    if exit_code in (None, 0):
+        return
+    root = _REPORT_ROOT.get()
+    if root is None:
+        configured = journey_value("KB_JOURNEY_INVOCATIONS")
+        root = Path(configured) if configured else None
+    if root is None:
+        return
+    target = root / "invocations" / "failed-command-output.jsonl"
+    try:
+        record = redaction.redact_report_value({
+            "step_id": _STEP_ID.get(),
+            "kind": "command",
+            "argv": _bound_failed_command_argv(argv, env),
+            "cwd": _truncate_preserving_tail(str(cwd or Path.cwd()), 4096),
+            "exit_code": exit_code,
+            "stdout": "[REDACTED]" if redact_output and stdout else
+                _truncate_preserving_tail(stdout, MAX_FAILED_COMMAND_FIELD_BYTES),
+            "stderr": "[REDACTED]" if redact_output and stderr else
+                _truncate_preserving_tail(stderr, MAX_FAILED_COMMAND_FIELD_BYTES),
+            "duration_seconds": round(duration, 3),
+            "capturePhase": "before-validation",
+        }, env)
+        row = jsonl.encode_jsonl_record(record)
+        while len(row) > MAX_FAILED_COMMAND_SNAPSHOT_BYTES:
+            fields = [
+                (len(record[key].encode("utf-8")), key)
+                for key in ("stdout", "stderr") if isinstance(record.get(key), str)
+            ]
+            if fields:
+                _size, key = max(fields)
+                value = record[key]
+                if value:
+                    record[key] = _truncate_preserving_tail(value, len(value.encode("utf-8")) // 2)
+                    row = jsonl.encode_jsonl_record(record)
+                    continue
+            arguments = record.get("argv")
+            if isinstance(arguments, list) and arguments:
+                index = max(range(len(arguments)),
+                            key=lambda position: len(str(arguments[position]).encode("utf-8")))
+                value = str(arguments[index])
+                if value:
+                    arguments[index] = _truncate_preserving_tail(value, len(value.encode("utf-8")) // 2)
+                    row = jsonl.encode_jsonl_record(record)
+                    continue
+            return
+        # One early record per install attempt bounds the whole file, not just
+        # each row. O_EXCL also prevents concurrent failures from growing it.
+        target.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(row)
+    except FileExistsError:
+        return
+    except (OSError, UnicodeError, TypeError, ValueError):
+        # This snapshot is best-effort and must not replace the process result.
+        return
+
+
 def run_command(argv: list[str], *, cwd: str | Path | None = None,
                 env: Mapping[str, str] | None = None, timeout: float = 300,
                 runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
@@ -932,16 +1035,20 @@ def run_command(argv: list[str], *, cwd: str | Path | None = None,
         record_invocation(kind="command", argv=argv, cwd=cwd, env=env, exit_code=None,
                           duration_seconds=time.monotonic() - started, error=str(error))
         raise
-    _validate_go_cli_invocation(argv, result)
     raw_stdout = result.stdout or ""
     raw_stderr = result.stderr or ""
     stdout = raw_stdout.decode(errors="replace") if isinstance(raw_stdout, bytes) else raw_stdout
     stderr = raw_stderr.decode(errors="replace") if isinstance(raw_stderr, bytes) else raw_stderr
+    _record_failed_command_output(argv, cwd=cwd, env=env, exit_code=result.returncode,
+                                  stdout=stdout, stderr=stderr,
+                                  duration=time.monotonic() - started,
+                                  redact_output=redact_output)
     record_invocation(kind="command", argv=argv, cwd=cwd, env=env,
                       exit_code=result.returncode,
                       stdout="[REDACTED]" if redact_output and stdout else stdout,
                       stderr="[REDACTED]" if redact_output and stderr else stderr,
                       duration_seconds=time.monotonic() - started)
+    _validate_go_cli_invocation(argv, result)
     return result
 
 
@@ -1001,6 +1108,12 @@ def _run_monitored_command(argv: list[str], *, cwd: str | Path | None,
                     stdout_file.seek(0)
                     stderr_file.seek(0)
                     stdout, stderr = stdout_file.read(), stderr_file.read()
+                    _record_failed_command_output(
+                        argv, cwd=cwd, env=env, exit_code=process.returncode,
+                        stdout=stdout.decode(errors="replace"),
+                        stderr="" if merge_stderr else stderr.decode(errors="replace"),
+                        duration=time.monotonic() - started,
+                    )
                     record_invocation(kind="command", argv=argv, cwd=cwd, env=env,
                                       exit_code=process.returncode,
                     stdout=stdout.decode(errors="replace"),
@@ -1020,13 +1133,19 @@ def _run_monitored_command(argv: list[str], *, cwd: str | Path | None,
     rendered_stderr = stderr.decode(errors="replace") if text_mode else stderr
     completed = subprocess.CompletedProcess(argv, process.returncode,
                                               stdout=rendered_stdout, stderr=rendered_stderr)
-    _validate_go_cli_invocation(argv, completed)
+    _record_failed_command_output(
+        argv, cwd=cwd, env=env, exit_code=process.returncode,
+        stdout=rendered_stdout if isinstance(rendered_stdout, str) else rendered_stdout.decode(errors="replace"),
+        stderr=rendered_stderr if isinstance(rendered_stderr, str) else rendered_stderr.decode(errors="replace"),
+        duration=time.monotonic() - started,
+    )
     record_invocation(kind="command", argv=argv, cwd=cwd, env=env,
                       exit_code=process.returncode,
                       stdout=rendered_stdout if isinstance(rendered_stdout, str) else rendered_stdout.decode(errors="replace"),
                       stderr=("" if merge_stderr else
                               rendered_stderr if isinstance(rendered_stderr, str) else rendered_stderr.decode(errors="replace")),
                       duration_seconds=time.monotonic() - started)
+    _validate_go_cli_invocation(argv, completed)
     return completed
 
 

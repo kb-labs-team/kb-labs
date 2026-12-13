@@ -502,6 +502,92 @@ class PtyInvocationTest(unittest.TestCase):
                 "code": "KB_PLUGIN_CONTRACT_VIOLATION", "area": "plugin", "stage": "run",
             })
 
+    def test_failed_go_cli_output_is_recorded_before_status_envelope_validation(self):
+        with tempfile.TemporaryDirectory(prefix="journey-invalid-cli-status-") as temporary:
+            root = Path(temporary)
+            result = subprocess.CompletedProcess(
+                ["kb-create", "install", "--json"], 1,
+                json.dumps({"ok": False, "error": {
+                    "code": "KB_TEST_INVALID_STATUS",
+                    "area": "installer",
+                    "message": "structured installer failure",
+                    "hint": "inspect installer output",
+                }}),
+                "stderr diagnostic before validation\n",
+            )
+            with invocations.invocation_context(step_id="PC-001.2", report_root=root), \
+                    patch.object(invocations, "_go_cli_binary_names", return_value=frozenset({"kb-create"})), \
+                    patch.object(invocations, "_catalog_exit_status",
+                                 return_value=("input-refusal", 2)), \
+                    patch.object(invocations, "_failure_log_query", return_value=None):
+                with self.assertRaisesRegex(ValueError, "expected 2"):
+                    invocations.run_command(
+                        ["kb-create", "install", "--json"], env={},
+                        runner=lambda _argv, **_kwargs: result,
+                    )
+
+            record = jsonl.read_jsonl(root / "invocations" / "calls.jsonl")[0].value
+        self.assertEqual(record["stdout"], result.stdout)
+        self.assertEqual(record["stderr"], result.stderr)
+        self.assertEqual(record["exit_code"], 1)
+
+    def test_failed_output_snapshot_survives_typed_error_decoder_failure(self):
+        with tempfile.TemporaryDirectory(prefix="journey-early-command-output-") as temporary:
+            root = Path(temporary)
+            result = subprocess.CompletedProcess(
+                ["kb-create", "install", "--json"], 1,
+                "non-JSON install stdout\n", "install stderr diagnostic\n")
+            with invocations.invocation_context(step_id="PC-001.2", report_root=root), \
+                    patch.object(invocations, "_failure_log_query", return_value=None), \
+                    patch.object(invocations, "_capture_typed_error_files",
+                                 side_effect=ValueError("injected UX decoder failure")):
+                with self.assertRaisesRegex(ValueError, "injected UX decoder failure"):
+                    invocations.run_command(
+                        ["kb-create", "install", "--json"], env={},
+                        runner=lambda _argv, **_kwargs: result,
+                    )
+
+            snapshot = jsonl.read_jsonl(
+                root / "invocations" / "failed-command-output.jsonl")[0].value
+            self.assertFalse((root / "invocations" / "calls.jsonl").exists())
+
+        self.assertIn("non-JSON install stdout", snapshot["stdout"])
+        self.assertIn("install stderr diagnostic", snapshot["stderr"])
+        self.assertEqual(snapshot["capturePhase"], "before-validation")
+
+    def test_multi_megabyte_failed_command_snapshot_is_bounded_and_keeps_error_tail(self):
+        secret = "journey-child-secret-sentinel-12345"
+        with tempfile.TemporaryDirectory(prefix="journey-bounded-output-snapshot-") as temporary:
+            root = Path(temporary)
+            stdout = "\x01" * (3 * 1024 * 1024) + f"\nINSTALLER-ERROR-TAIL {secret}"
+            stderr = "\x02" * (3 * 1024 * 1024) + "\nSTDERR-ERROR-TAIL"
+            argv = ["kb-create", "install", "--json", "argument-" + ("z" * (3 * 1024 * 1024))]
+            result = subprocess.CompletedProcess(argv, 1, stdout, stderr)
+            env = {"KB_JOURNEY_ADMIN_PASSWORD": secret}
+
+            with invocations.invocation_context(step_id="PC-001.2", report_root=root), \
+                    patch.object(invocations, "_failure_log_query", return_value=None), \
+                    patch.object(invocations, "_capture_typed_error_files", return_value=[]):
+                invocations.run_command(argv, env=env, runner=lambda _argv, **_kwargs: result)
+                snapshot_path = root / "invocations" / "failed-command-output.jsonl"
+                snapshot_size = snapshot_path.stat().st_size
+                invocations.run_command(
+                    ["kb-create", "install", "--json"], env=env,
+                    runner=lambda _argv, **_kwargs: subprocess.CompletedProcess(
+                        ["kb-create", "install", "--json"], 1, "later output", "later error"),
+                )
+                self.assertEqual(snapshot_path.stat().st_size, snapshot_size)
+
+            snapshot = jsonl.read_jsonl(snapshot_path)[0].value
+            argv_size = len(json.dumps(snapshot["argv"], ensure_ascii=False).encode("utf-8"))
+
+        self.assertLessEqual(snapshot_size, invocations.MAX_FAILED_COMMAND_SNAPSHOT_BYTES)
+        self.assertLessEqual(argv_size, invocations.MAX_FAILED_COMMAND_ARGV_BYTES)
+        self.assertIn("INSTALLER-ERROR-TAIL", snapshot["stdout"])
+        self.assertIn("STDERR-ERROR-TAIL", snapshot["stderr"])
+        self.assertIn(invocations.FAILED_COMMAND_TRUNCATION_MARKER.strip(), snapshot["stdout"])
+        self.assertNotIn(secret, json.dumps(snapshot))
+
     def test_template_like_data_passes_through_command_and_http_boundaries(self):
         commands = []
         result = invocations.run_command(

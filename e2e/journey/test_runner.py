@@ -62,6 +62,53 @@ class KbCreateApplyEnvelopeTests(unittest.TestCase):
         self.assertEqual(envelope["data"]["operation"], "install")
 
 
+class InstallFailureDiagnosticOrderingTests(unittest.TestCase):
+    def test_failed_install_output_is_persisted_before_decode_and_survives_cleanup(self):
+        secret = "journey-generated-password-sentinel-12345"
+        with tempfile.TemporaryDirectory(prefix="journey-install-output-order-") as temporary:
+            root = Path(temporary)
+            home = root / "home"
+            home.mkdir()
+            attempt = root / "reports" / "qa-attempts" / "install-run"
+            env = dict(os.environ)
+            env["KB_JOURNEY_ADMIN_PASSWORD"] = secret
+            child_code = (
+                "import sys; "
+                "sys.stdout.write('install stdout without UX envelope\\n'); "
+                f"sys.stderr.write('install stderr; KB_JOURNEY_ADMIN_PASSWORD={secret}\\n'); "
+                "sys.exit(1)"
+            )
+
+            with patch.object(runner, "_sample_pnpm_rss_for_run"):
+                with runner.invocation_context(step_id="PC-001.2", report_root=attempt):
+                    result, _elapsed = runner.run([sys.executable, "-c", child_code], env=env)
+                    calls = attempt / "invocations" / "calls.jsonl"
+                    self.assertTrue(calls.is_file(), "run() must persist output before returning to envelope decoding")
+                    early_output = attempt / "invocations" / "failed-command-output.jsonl"
+                    self.assertTrue(early_output.is_file(), "failed output must be checkpointed before validation")
+                    row = jsonl.read_jsonl(calls)[0].value
+                    self.assertIn("install stdout without UX envelope", row["stdout"])
+                    self.assertIn("install stderr", row["stderr"])
+                    self.assertNotIn(secret, calls.read_text(encoding="utf-8"))
+                    with patch.object(runner, "FIRST_FAILURE", ""):
+                        self.assertTrue(runner.handle_json_install_failure("install", result))
+
+            with patch.object(runner, "HOME", home), \
+                    patch.object(runner, "BASE_ENV", {"HOME": str(home)}), \
+                    patch.object(runner, "ACTIVE_OUTER_GRAPH", None), \
+                    patch.object(runner, "preserved_fixture_roots", return_value=set()):
+                runner.cleanup()
+            self.assertTrue(calls.is_file(), "runner cleanup must not remove diagnostics beside its reports")
+            exported = root / "reports" / "install-failure-diagnostics" / "diagnostics.json"
+            from export_install_diagnostics import export_install_diagnostics
+            export_install_diagnostics(root / "reports", exported)
+            evidence = json.loads(exported.read_text(encoding="utf-8"))
+            exported_rendered = exported.read_text(encoding="utf-8")
+
+        self.assertIn("install stderr", evidence["attempts"][0]["invocations"][0]["stderr"])
+        self.assertNotIn(secret, exported_rendered)
+
+
 class HealthyWorkflowRunLookupTests(unittest.TestCase):
     def test_missing_run_is_treated_as_pending(self):
         result = subprocess.CompletedProcess(
