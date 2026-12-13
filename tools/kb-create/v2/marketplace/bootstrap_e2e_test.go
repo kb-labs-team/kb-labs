@@ -302,13 +302,25 @@ if (/certificate|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE/i.test(output)
 if (/\bHTTP\s+401\b|\b401\s+Unauthorized\b/i.test(output)) classifications.push('http-auth');
 if (/\bHTTP\s+403\b|\b403\s+Forbidden\b/i.test(output)) classifications.push('http-forbidden');
 if (/\bHTTP\s+404\b|\b404\s+Not Found\b/i.test(output)) classifications.push('http-not-found');
-const diagnostic = { operation: args[0] || 'unknown', exitCode: result.status, signal: result.signal || undefined, errorCode: result.error && result.error.code || undefined, codes, classifications };
+const releaseAgePins = [];
+const releaseAgePattern = /(?:^|\s)(@?[a-z0-9._-]+(?:\/[a-z0-9._-]+)?@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?) was published at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z), within the minimumReleaseAge cutoff \((\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\)/g;
+for (const match of output.matchAll(releaseAgePattern)) {
+  const spec = match[1];
+  const versionAt = spec.lastIndexOf('@');
+  const packageName = spec.slice(0, versionAt);
+  const version = spec.slice(versionAt + 1);
+  if (!/^(?:@[a-z0-9._-]+\/[a-z0-9._-]+|[a-z0-9._-]+)$/.test(packageName)) continue;
+  if (Number.isNaN(Date.parse(match[2])) || Number.isNaN(Date.parse(match[3]))) continue;
+  releaseAgePins.push({ package: packageName, version, publishedAt: match[2], cutoff: match[3] });
+  if (releaseAgePins.length >= 10) break;
+}
+const diagnostic = { operation: args[0] || 'unknown', exitCode: result.status, signal: result.signal || undefined, errorCode: result.error && result.error.code || undefined, codes, classifications, ...(releaseAgePins.length ? { releaseAgePins } : {}) };
 if (process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE) fs.appendFileSync(process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE, JSON.stringify(diagnostic) + '\n', { mode: 0o600 });
 process.exit(result.status === null ? 1 : result.status);
 `
 }
 
-func TestJourneyDiagnosticPnpmWrapperStoresOnlyFailureCodes(t *testing.T) {
+func TestJourneyDiagnosticPnpmWrapperStoresOnlySafeFailureDetails(t *testing.T) {
 	nodePath, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("Node.js is unavailable")
@@ -320,7 +332,7 @@ func TestJourneyDiagnosticPnpmWrapperStoresOnlyFailureCodes(t *testing.T) {
 	if err := os.WriteFile(wrapperPath, []byte(journeyDiagnosticPnpmWrapperSource()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(childPath, []byte(`process.stderr.write('ERR_PNPM_TEST_TRANSIENT_FAILURE credential=sentinel-secret\n'); process.exit(7);`), 0o600); err != nil {
+	if err := os.WriteFile(childPath, []byte(`process.stderr.write('ERR_PNPM_NO_MATURE_MATCHING_VERSION: @fixture/fresh@1.0.0 was published at 2026-12-13T10:15:01.549Z, within the minimumReleaseAge cutoff (2026-12-06T10:15:01.503Z) credential=sentinel-secret\n'); process.exit(7);`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	command := exec.Command(nodePath, wrapperPath, "add", "@fixture/adapter@1.0.0")
@@ -338,15 +350,24 @@ func TestJourneyDiagnosticPnpmWrapperStoresOnlyFailureCodes(t *testing.T) {
 		t.Fatalf("read test-only pnpm diagnostic record: %v", err)
 	}
 	var diagnostic struct {
-		Operation string   `json:"operation"`
-		ExitCode  int      `json:"exitCode"`
-		Codes     []string `json:"codes"`
+		Operation      string   `json:"operation"`
+		ExitCode       int      `json:"exitCode"`
+		Codes          []string `json:"codes"`
+		ReleaseAgePins []struct {
+			Package     string `json:"package"`
+			Version     string `json:"version"`
+			PublishedAt string `json:"publishedAt"`
+			Cutoff      string `json:"cutoff"`
+		} `json:"releaseAgePins"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(data), &diagnostic); err != nil {
 		t.Fatalf("decode safe diagnostic record: %v", err)
 	}
-	if diagnostic.Operation != "add" || diagnostic.ExitCode != 7 || !reflect.DeepEqual(diagnostic.Codes, []string{"ERR_PNPM_TEST_TRANSIENT_FAILURE"}) {
+	if diagnostic.Operation != "add" || diagnostic.ExitCode != 7 || !reflect.DeepEqual(diagnostic.Codes, []string{"ERR_PNPM_NO_MATURE_MATCHING_VERSION"}) {
 		t.Fatalf("safe pnpm diagnostic = %#v", diagnostic)
+	}
+	if len(diagnostic.ReleaseAgePins) != 1 || diagnostic.ReleaseAgePins[0].Package != "@fixture/fresh" || diagnostic.ReleaseAgePins[0].Version != "1.0.0" || diagnostic.ReleaseAgePins[0].PublishedAt != "2026-12-13T10:15:01.549Z" || diagnostic.ReleaseAgePins[0].Cutoff != "2026-12-06T10:15:01.503Z" {
+		t.Fatalf("safe release-age details = %#v", diagnostic.ReleaseAgePins)
 	}
 	if bytes.Contains(data, []byte("sentinel-secret")) || bytes.Contains(data, []byte("credential=")) {
 		t.Fatal("test-only diagnostic artifact retained raw pnpm output or a sentinel secret")

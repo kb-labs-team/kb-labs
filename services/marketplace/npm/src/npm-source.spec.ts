@@ -282,6 +282,14 @@ describe('NpmPackageSource', () => {
         const diagnostics = (error as { packageManagerDiagnostics?: unknown }).packageManagerDiagnostics;
         throw new Error(`pnpm bootstrap fixture failed: ${JSON.stringify(diagnostics)}`);
       }
+      const agePolicy = parseDocument(await fs.readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8'));
+      expect(agePolicy.get('minimumReleaseAge', true)?.toString()).toBe('10080');
+      const exactExclusions = (agePolicy.get('minimumReleaseAgeExclude', true) as { items?: Array<{ value?: unknown }> } | undefined)?.items
+        ?.map(item => item.value).filter((value): value is string => typeof value === 'string') ?? [];
+      expect(exactExclusions).toContain(`${adapterId}@1.0.0`);
+      expect(exactExclusions).toContain(`${packageId}@1.0.0`);
+      expect(exactExclusions).not.toContain(adapterId);
+      expect(exactExclusions).not.toContain(packageId);
       const sealedArtifacts = [{ package: platformPackage, version: '2.120.1', sha256: platformSHA }];
       await source.verifyBootstrapStage(root, sealedArtifacts, runtimeDependencies, [{ package: platformRuntimePackage, version: '2.0.1', sha256: platformRuntimeSHA, integrity: platformRuntimeIntegrity }], platformRuntimeCacheRoot);
       // The core selects the first configured source as the stage verifier.
