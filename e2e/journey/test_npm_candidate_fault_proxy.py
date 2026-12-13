@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 from pathlib import Path
 from threading import Thread
 import tempfile
+import tarfile
 import unittest
 from urllib.request import urlopen
 from unittest.mock import patch
@@ -12,10 +14,48 @@ from unittest.mock import patch
 from npm_candidate_fault_proxy import NpmCandidateFaultProxy
 from invocations import CompletedProcess
 from installer_case_steps import (_s353_artifact_directory, _s353_attempt_root,
-                                  _s353_test_index, gateway_registry_path)
+                                  _s353_assert_lock_for_index, _s353_test_index,
+                                  _s353_json_command, gateway_registry_path)
 
 
 class NpmCandidateFaultProxyTests(unittest.TestCase):
+    def test_s353_lifecycle_json_command_binds_env_before_calling_json_helper(self):
+        expected_env = {"PATH": "/fixture/bin", "KB_JOURNEY_MARKER": "fixture"}
+        observed = {}
+
+        def fake_run(args, *, env, timeout):
+            observed.update(args=args, env=env, timeout=timeout)
+            return CompletedProcess(args, 0, '{"ok":true,"data":{"operation":"rollback"}}', "")
+
+        result = _s353_json_command(fake_run, ["kb-create", "rollback", "--json"],
+                                    "S-353.5 rollback contract", expected_env)
+        self.assertEqual(result, {"operation": "rollback"})
+        self.assertEqual(observed["env"], expected_env)
+        self.assertEqual(observed["timeout"], 1200)
+        self.assertEqual(observed["args"], ["kb-create", "rollback", "--json"])
+
+    def test_s353_lock_assertion_requires_exact_sealed_pin_and_source(self):
+        index = {"channels": {"stable": "1.2.3"}, "marketplaceDefaults": [{
+            "id": "storage", "package": "@kb-labs/adapters-fs", "version": "1.2.3",
+            "platformVersion": "1.2.3", "sha256": "sha256", "integrity": "sha512-integrity",
+            "source": {"url": "http://127.0.0.1:1234"},
+        }]}
+        record = {"id": "storage", "package": "@kb-labs/adapters-fs", "version": "1.2.3",
+                  "sha256": "sha256", "integrity": "sha512-integrity",
+                  "source": "marketplace", "sourceUrl": "http://127.0.0.1:1234"}
+        lock = {"schema": "kb.marketplace/3", "adapters": {"storage": {
+            "package": "@kb-labs/adapters-fs", "version": "1.2.3", "integrity": "sha512-integrity",
+            "artifactSha256": "sha256", "marketplaceSource": "marketplace",
+            "marketplaceSourceUrl": "http://127.0.0.1:1234", "source": "marketplace", "enabled": True,
+        }}}
+        receipt = {"marketplaceInstalls": [record]}
+        encoded = json.dumps(lock).encode()
+        self.assertEqual(_s353_assert_lock_for_index(encoded, receipt, index), lock["adapters"])
+
+        lock["adapters"]["storage"]["version"] = "1.2.2"
+        with self.assertRaisesRegex(RuntimeError, "Marketplace lock"):
+            _s353_assert_lock_for_index(json.dumps(lock).encode(), receipt, index)
+
     def test_gateway_registry_path_uses_fixture_environment(self):
         path = gateway_registry_path("/fixture/home/.local/bin/kb-create",
                                      {"XDG_DATA_HOME": "/fixture/data"})
@@ -140,6 +180,38 @@ class NpmCandidateFaultProxyTests(unittest.TestCase):
             urlopen(self.proxy.base_url + "/@kb-labs%2fadapter-fixture")
         self.assertEqual(getattr(caught.exception, "code", None), 404)
         self.assertEqual(self.proxy.hits, [("missing", "metadata")])
+
+    def test_proxy_serves_local_derived_candidate_versions_without_publishing(self):
+        package = "@kb-labs/update-fixture"
+        version = "9.0.0-journey.1"
+        manifest = json.dumps({"name": package, "version": version,
+                               "dependencies": {"left-pad": "1.3.0"}}).encode()
+        with tempfile.TemporaryDirectory() as temporary:
+            archive_path = Path(temporary) / "update-fixture.tgz"
+            with tarfile.open(archive_path, "w:gz") as archive:
+                entry = tarfile.TarInfo("package/package.json")
+                entry.size = len(manifest)
+                archive.addfile(entry, io.BytesIO(manifest))
+            proxy = NpmCandidateFaultProxy(
+                f"http://127.0.0.1:{self.upstream.server_port}", packages_dir=Path(temporary)).start()
+            try:
+                proxy.set_fault("pass", package, version)
+                with urlopen(proxy.base_url + "/@kb-labs%2fupdate-fixture") as response:
+                    metadata = json.load(response)
+                self.assertIn(version, metadata["versions"])
+                tarball_url = metadata["versions"][version]["dist"]["tarball"]
+                with urlopen(tarball_url) as response:
+                    original = response.read()
+                self.assertEqual(original, archive_path.read_bytes())
+
+                proxy.set_fault("altered", package, version)
+                with urlopen(proxy.base_url + "/@kb-labs%2fupdate-fixture") as response:
+                    altered_metadata = json.load(response)
+                with urlopen(altered_metadata["versions"][version]["dist"]["tarball"]) as response:
+                    self.assertNotEqual(response.read(), original)
+                self.assertEqual(proxy.hits, [("altered", "tarball")])
+            finally:
+                proxy.close()
 
     def test_test_index_reseals_same_pin_identity_with_only_the_run_owned_source_changed(self):
         with tempfile.TemporaryDirectory() as temporary:

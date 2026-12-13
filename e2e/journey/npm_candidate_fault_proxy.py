@@ -2,18 +2,23 @@
 from __future__ import annotations
 
 import json
+import base64
+import hashlib
+from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import tarfile
+import io
 import threading
-from typing import Iterator
 from urllib.error import HTTPError, URLError
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from urllib.request import Request, urlopen
 
 
 class NpmCandidateFaultProxy:
     """Forward npm requests transparently, faulting only one exact package on demand."""
 
-    def __init__(self, upstream: str):
+    def __init__(self, upstream: str, *, packages_dir: Path | None = None):
         parsed = urlsplit(upstream)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.path not in {"", "/"}:
             raise ValueError("npm proxy upstream must be an HTTP(S) registry origin")
@@ -23,6 +28,10 @@ class NpmCandidateFaultProxy:
         self.version = ""
         self.hits: list[tuple[str, str]] = []
         self.tarball_paths: set[str] = set()
+        self.local_packages: dict[str, dict[str, tuple[dict, bytes, str]]] = {}
+        self.local_tarballs: dict[str, tuple[str, str, bytes]] = {}
+        if packages_dir is not None:
+            self._load_local_packages(Path(packages_dir))
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -38,6 +47,15 @@ class NpmCandidateFaultProxy:
                     owner.hits.append((owner.mode, "metadata"))
                     self._respond(404, b'{"error":"Not Found"}\n', "application/json")
                     return
+                local_tarball = owner.local_tarballs.get(decoded_path)
+                if local_tarball is not None:
+                    package_name, version, body = local_tarball
+                    if owner.mode == "altered" and package_name == owner.package and version == owner.version:
+                        body = owner._alter(body)
+                        owner.hits.append((owner.mode, "tarball"))
+                    self._respond(200, body, "application/octet-stream")
+                    return
+                local_package = owner._package_for_metadata(decoded_path)
                 try:
                     request = Request(owner.upstream + self.path,
                                       headers={"Accept": self.headers.get("Accept", "*/*")})
@@ -50,9 +68,13 @@ class NpmCandidateFaultProxy:
                     body, status = error.read(), error.code
                     content_type = error.headers.get("Content-Type", "application/json")
                     headers = dict(error.headers.items())
+                    if status == 404 and local_package is not None:
+                        body, status, content_type, headers = b'{"versions":{}}', 200, "application/json", {}
                 except (OSError, URLError):
-                    self._respond(502, b'{"error":"upstream unavailable"}\n', "application/json")
-                    return
+                    if local_package is None:
+                        self._respond(502, b'{"error":"upstream unavailable"}\n', "application/json")
+                        return
+                    body, status, content_type, headers = b'{"versions":{}}', 200, "application/json", {}
 
                 if "json" in content_type.lower() and status == 200:
                     try:
@@ -61,6 +83,22 @@ class NpmCandidateFaultProxy:
                         payload = None
                     if isinstance(payload, dict):
                         versions = payload.get("versions")
+                        if not isinstance(versions, dict):
+                            versions = {}
+                            payload["versions"] = versions
+                        if local_package is not None:
+                            package_name, package_versions = local_package
+                            payload["name"] = package_name
+                            for version, (manifest, _archive, tarball_path) in package_versions.items():
+                                local_manifest = deepcopy(manifest)
+                                digest = hashlib.sha512(_archive).digest()
+                                local_manifest["dist"] = {
+                                    "tarball": owner.base_url + tarball_path,
+                                    "integrity": "sha512-" + base64.b64encode(digest).decode("ascii"),
+                                    "shasum": hashlib.sha1(_archive).hexdigest(),
+                                }
+                                versions[version] = local_manifest
+                                owner.tarball_paths.add(unquote(tarball_path))
                         if isinstance(versions, dict):
                             for version, manifest in versions.items():
                                 if not isinstance(manifest, dict) or not isinstance(manifest.get("dist"), dict):
@@ -77,10 +115,7 @@ class NpmCandidateFaultProxy:
                         body = (json.dumps(payload, separators=(",", ":")) + "\n").encode()
 
                 if owner.mode == "altered" and unquote(path) in owner.tarball_paths:
-                    if not body:
-                        body = b"x"
-                    else:
-                        body = bytes([body[0] ^ 1]) + body[1:]
+                    body = owner._alter(body)
                     owner.hits.append((owner.mode, "tarball"))
                     headers.pop("ETag", None)
                     headers.pop("Content-MD5", None)
@@ -111,6 +146,32 @@ class NpmCandidateFaultProxy:
     def _metadata_for(path: str, package: str) -> bool:
         normalized = path.strip("/").replace("%2f", "/").replace("%2F", "/")
         return normalized == package or normalized == package.replace("/", "%2f")
+
+    def _load_local_packages(self, packages_dir: Path) -> None:
+        if not packages_dir.is_dir():
+            raise ValueError("npm proxy local package source must be a directory")
+        for archive_path in sorted(packages_dir.glob("*.tgz")):
+            with tarfile.open(archive_path, "r:gz") as archive:
+                package_entry = archive.extractfile("package/package.json")
+                if package_entry is None:
+                    continue
+                manifest = json.load(package_entry)
+            package_name, version = manifest.get("name"), manifest.get("version")
+            if not isinstance(package_name, str) or not isinstance(version, str):
+                continue
+            data = archive_path.read_bytes()
+            route = "/__journey_candidate__/" + quote(package_name, safe="") + "/" + quote(archive_path.name)
+            self.local_packages.setdefault(package_name, {})[version] = (manifest, data, route)
+            self.local_tarballs[unquote(route)] = (package_name, version, data)
+
+    def _package_for_metadata(self, path: str) -> tuple[str, dict[str, tuple[dict, bytes, str]]] | None:
+        normalized = path.strip("/")
+        return next(((name, versions) for name, versions in self.local_packages.items()
+                     if normalized == name or normalized == name.replace("/", "%2f")), None)
+
+    @staticmethod
+    def _alter(body: bytes) -> bytes:
+        return (bytes([body[0] ^ 1]) + body[1:]) if body else b"x"
 
     def set_fault(self, mode: str, package: str, version: str) -> None:
         if mode not in {"pass", "missing", "altered"}:

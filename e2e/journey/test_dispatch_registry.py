@@ -966,6 +966,8 @@ class DispatchRegistryTests(unittest.TestCase):
         local_declarations = fixture_group_declarations(groups, "service-local:explore", root)
         self.assertIn("S-353.2", local_declarations[run_installer_case_steps.__name__]["cases"])
         self.assertIn("S-353.3", local_declarations[run_installer_case_steps.__name__]["cases"])
+        self.assertIn("S-353.4", local_declarations[run_installer_case_steps.__name__]["cases"])
+        self.assertIn("S-353.5", local_declarations[run_installer_case_steps.__name__]["cases"])
         self.assertTrue(
             {f"S-348.{step}" for step in range(1, 9)}.issubset(
                 set(local_declarations[run_installer_case_steps.__name__]["cases"])),
@@ -990,6 +992,22 @@ class DispatchRegistryTests(unittest.TestCase):
             groups=local_groups,
         )
         self.assertTrue(s353_graph.group_selected(f"isolated-fixture:{run_installer_case_steps.__name__}"))
+
+        for case_id in ("S-353.4", "S-353.5"):
+            scoped_selection = JourneySelection(
+                requested=(case_id,), claims=frozenset({case_id}), owning_steps={},
+                prerequisite_steps=frozenset(), prerequisite_flows=frozenset(), capabilities=frozenset(),
+                runner_selector="service-local:explore", requested_runners="",
+            )
+            scoped_graph = FlowGraph(
+                Journey("local", f"{case_id}-marketplace-update", selection=scoped_selection),
+                {name: spec.get("depends_on", ()) for name, spec in local_groups.items()},
+                groups=local_groups,
+            )
+            self.assertTrue(
+                scoped_graph.group_selected(f"isolated-fixture:{run_installer_case_steps.__name__}"),
+                f"{case_id} must select its installed local fixture owner",
+            )
 
     def test_s2704_studio_browser_claim_resolves_for_local_and_keeps_secured_owner(self):
         root = Path(__file__).resolve().parents[2]

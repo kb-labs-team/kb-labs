@@ -3588,7 +3588,7 @@ def _temporary_installed_fixture_directory(parent_dir: Path, *, prefix: str, roo
 
 @contextmanager
 def _s353_artifact_directory(parent_dir: Path):
-    """Keep derived index/package fixtures when a nested install root needs preservation."""
+    """Keep derived index/package fixtures when a nested installed root needs preservation."""
     parent = Path(tempfile.mkdtemp(prefix="s353-marketplace-failure-", dir=parent_dir))
     operation_error: BaseException | None = None
     try:
@@ -3624,7 +3624,7 @@ def _s353_artifact_directory(parent_dir: Path):
 @contextmanager
 def _s353_attempt_root(parent_dir: Path, *, launcher: str, run_command: CommandRunner,
                        env: Mapping[str, str]):
-    """Own one S-353.3 install root, stopping any host even if activation failed."""
+    """Own one S-353 isolated install root, stopping any host even if activation failed."""
     parent = Path(tempfile.mkdtemp(prefix="s353-marketplace-install-", dir=parent_dir))
     root = parent / "root"
     operation_error: BaseException | None = None
@@ -3678,6 +3678,214 @@ def _s353_install_log_files(root: Path, env: Mapping[str, str]) -> set[Path]:
             if path.suffix.lower() in {".log", ".jsonl"} or "diagnostic" in name:
                 found.add(path)
     return found
+
+
+def _s353_update_index(*, stable_index: Path, packages: Path, registry_url: str) -> Path:
+    """Verify the generated N+1 index and its Marketplace archives came from candidate tarballs."""
+    update_index = stable_index.parent / "release-index-update.json"
+    if not update_index.is_file():
+        raise RuntimeError("S-353 Marketplace fixture omitted its separately sealed update index")
+    stable = json.loads(stable_index.read_text(encoding="utf-8"))
+    update = json.loads(update_index.read_text(encoding="utf-8"))
+    stable_version, update_version = stable_platform_version(stable), stable_platform_version(update)
+    def numeric_version(value: str) -> tuple[int, int, int] | None:
+        match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", value)
+        return tuple(int(part) for part in match.groups()) if match else None
+    old, new = numeric_version(stable_version), numeric_version(update_version)
+    if old is None or new is None or new <= old:
+        raise RuntimeError("S-353 update index is not a newer stable platform candidate")
+
+    package_identity: dict[tuple[str, str], tuple[Path, bytes]] = {}
+    for archive_path in packages.glob("*.tgz"):
+        try:
+            with tarfile.open(archive_path, "r:gz") as archive:
+                entry = archive.extractfile("package/package.json")
+                if entry is None:
+                    continue
+                manifest = json.load(entry)
+        except (OSError, tarfile.TarError, json.JSONDecodeError):
+            continue
+        name, version = manifest.get("name"), manifest.get("version")
+        if isinstance(name, str) and isinstance(version, str):
+            package_identity[(name, version)] = (archive_path, archive_path.read_bytes())
+    pins = [pin for pin in update.get("marketplaceDefaults", [])
+            if isinstance(pin, dict) and pin.get("platformVersion") == update_version]
+    stable_pins = [pin for pin in stable.get("marketplaceDefaults", [])
+                   if isinstance(pin, dict) and pin.get("platformVersion") == stable_version]
+    if (not pins or {pin.get("id") for pin in pins} != {pin.get("id") for pin in stable_pins}
+            or any(pin.get("source", {}).get("url") != registry_url for pin in pins)):
+        raise RuntimeError("S-353 update index changed the default adapter set or its sealed source")
+    for pin in pins:
+        artifact = package_identity.get((pin.get("package"), pin.get("version")))
+        if artifact is None:
+            raise RuntimeError(f"S-353 update pin has no exact local candidate archive: {pin.get('package')}@{pin.get('version')}")
+        _, data = artifact
+        sha256 = hashlib.sha256(data).hexdigest()
+        integrity = "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode("ascii")
+        if pin.get("sha256") != sha256 or pin.get("integrity") != integrity:
+            raise RuntimeError(f"S-353 update pin digest differs from its candidate archive: {pin.get('package')}")
+    return update_index
+
+
+def _s353_runtime_inventory(index: Mapping[str, object], platform_version: str) -> list[tuple[str, ...]]:
+    platforms = index.get("platforms", [])
+    bundle = next((item for item in platforms if isinstance(item, Mapping)
+                   and item.get("version") == platform_version), None) if isinstance(platforms, list) else None
+    if not isinstance(bundle, Mapping):
+        raise RuntimeError(f"S-353 release index has no platform bundle {platform_version}")
+    return sorted(tuple(str(artifact.get(key, "")) for key in ("package", "version", "sha256", "integrity"))
+                  for artifact in bundle.get("runtimeArtifacts", []) if isinstance(artifact, Mapping))
+
+
+def _s353_receipt_runtime_inventory(receipt: Mapping[str, object]) -> list[tuple[str, ...]]:
+    plan = receipt.get("plan")
+    rows = plan.get("platformRuntimeArtifacts", []) if isinstance(plan, Mapping) else []
+    return sorted(tuple(str(artifact.get(key, "")) for key in ("package", "version", "sha256", "integrity"))
+                  for artifact in rows if isinstance(artifact, Mapping))
+
+
+def _s353_marketplace_lock_entries(lock_bytes: bytes) -> dict:
+    try:
+        lock = json.loads(lock_bytes)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError("S-353 installed Marketplace lock is not valid JSON") from error
+    adapters = lock.get("adapters") if isinstance(lock, dict) else None
+    if lock.get("schema") != "kb.marketplace/3" or not isinstance(adapters, dict):
+        raise RuntimeError("S-353 installed Marketplace lock omitted its adapter entries")
+    return adapters
+
+
+def _s353_assert_no_secret_leak(*, completed: CompletedProcess[str], error: Mapping[str, object],
+                                root: Path, calls_path: Path, calls_before: int,
+                                secrets: set[str], label: str) -> None:
+    visible = "\n".join((completed.stdout or "", completed.stderr or "", json.dumps(error)))
+    if any(secret and secret in visible for secret in secrets):
+        raise RuntimeError(f"{label} diagnostic exposed a credential value")
+    if not calls_path.is_file():
+        raise RuntimeError(f"{label} Journey invocation log is unavailable")
+    new_calls = jsonl.read_jsonl(calls_path)[calls_before:]
+    matching = [row.value for row in new_calls if row.error is None and isinstance(row.value, dict)
+                and isinstance(row.value.get("argv"), list) and str(root) in row.value["argv"]]
+    if len(matching) != 1 or any(secret and secret in json.dumps(matching[0]) for secret in secrets):
+        raise RuntimeError(f"{label} invocation log is missing or exposed a credential value")
+    failed_output = calls_path.parent / "failed-command-output.jsonl"
+    if failed_output.is_file():
+        matching_failures = [row.value for row in jsonl.read_jsonl(failed_output)
+                             if row.error is None and isinstance(row.value, dict)
+                             and isinstance(row.value.get("argv"), list)
+                             and str(root) in row.value["argv"]]
+        if any(secret and secret in json.dumps(row) for row in matching_failures for secret in secrets):
+            raise RuntimeError(f"{label} failed-command log exposed a credential value")
+
+
+def _s353_lock_matches_receipt(lock_bytes: bytes, receipt: Mapping[str, object]) -> dict:
+    adapters = _s353_marketplace_lock_entries(lock_bytes)
+    records = receipt.get("marketplaceInstalls")
+    if not isinstance(records, list):
+        raise RuntimeError("S-353 receipt omitted Marketplace install provenance")
+    by_id = {row.get("id"): row for row in records if isinstance(row, Mapping)}
+    if not by_id or set(by_id) != set(adapters):
+        raise RuntimeError("S-353 Marketplace lock does not contain exactly the receipt's default adapter entries")
+    for adapter_id, record in by_id.items():
+        row = adapters[adapter_id]
+        if (row.get("package") != record.get("package")
+                or row.get("version") != record.get("version")
+                or row.get("integrity") != record.get("integrity")
+                or row.get("artifactSha256") != record.get("sha256")
+                or row.get("marketplaceSource") != record.get("source")
+                or row.get("marketplaceSourceUrl") != record.get("sourceUrl")
+                or row.get("source") != "marketplace"
+                or row.get("enabled") is not True):
+            raise RuntimeError(f"S-353 Marketplace lock does not match exact enabled default {adapter_id}")
+    return adapters
+
+
+def _s353_assert_lock_for_index(lock_bytes: bytes, receipt: Mapping[str, object],
+                                index: Mapping[str, object]) -> dict:
+    """Require lock and receipt provenance to equal every sealed default pin."""
+    adapters = _s353_lock_matches_receipt(lock_bytes, receipt)
+    pins = update_pins_by_id(index)
+    if not pins or set(pins) != set(adapters):
+        raise RuntimeError("S-353 installed Marketplace entries differ from the sealed default set")
+    for adapter_id, pin in pins.items():
+        row = adapters[adapter_id]
+        source_url = pin.get("source", {}).get("url") if isinstance(pin.get("source"), Mapping) else None
+        if (row.get("package") != pin.get("package") or row.get("version") != pin.get("version")
+                or row.get("artifactSha256") != pin.get("sha256")
+                or row.get("integrity") != pin.get("integrity")
+                or row.get("marketplaceSourceUrl") != source_url):
+            raise RuntimeError(f"S-353 installed Marketplace entry differs from sealed pin {adapter_id}")
+    return adapters
+
+
+def _s353_fixture_health(*, launcher: str, root: Path, env: Mapping[str, str], label: str) -> dict:
+    status_result = evidence_run_command([launcher, "status", "--platform-root", str(root), "--json"],
+                                         env=env, timeout=60)
+    status = decode_ux_success_result(read_kb_create_cli_result("status", status_result))
+    doctor_result = evidence_run_command([launcher, "doctor", "--platform-root", str(root), "--json"],
+                                         env=env, timeout=180)
+    doctor = decode_ux_success_result(read_kb_create_cli_result("doctor", doctor_result))
+    if (status_result.returncode != 0 or status.get("running") is not True
+            or status.get("reachable") is not True or doctor_result.returncode != 0
+            or doctor.get("running") is not True or doctor.get("reachable") is not True):
+        raise RuntimeError(f"{label} did not leave the previous or restored host healthy")
+    return status
+
+
+def _s353_json_command(run_command: CommandRunner, args: list[str], label: str,
+                       env: Mapping[str, str]) -> dict:
+    """Run an S-353 lifecycle command with its isolated environment bound to the runner."""
+    return _json_command(lambda command_args: run_command(command_args, env=env, timeout=1200),
+                         args, label)
+
+
+def _run_s353_default_workflow(*, launcher: str, root: Path, project: Path,
+                               env: Mapping[str, str]) -> None:
+    from adapter_defaults_steps import _project_state_dir
+    from workflow_steps import _run_id, _terminal_run, _wait_for_workflow_fixtures, prepare_workflow_fixtures
+
+    workflows = project / ".kb" / "workflows"
+    workflows.mkdir(parents=True, exist_ok=True)
+    hello = workflows / "e2e-hello.yml"
+    if hello.exists():
+        raise RuntimeError("S-353.5 clean project unexpectedly already contains e2e-hello.yml")
+    hello.write_text(
+        "name: e2e-hello\nversion: 1.0.0\ndescription: S-353 rollback default-storage workflow\n"
+        "on:\n  manual: true\njobs:\n  smoke:\n    runsOn: local\n    steps:\n"
+        "      - name: Say hello\n        id: hello\n        uses: builtin:shell\n"
+        "        with:\n          command: echo rollback-workflow\n",
+        encoding="utf-8",
+    )
+    prepare_workflow_fixtures(project, include_command_fixture=True)
+    _wait_for_workflow_fixtures(env=env, cwd=project, clock=time.monotonic,
+                                sleep=time.sleep, additional_ids=("e2e-hello",))
+    started = evidence_run_command(
+        component_profile_cli_command(root, ["workflow", "run", "--workflow-id=e2e-hello", "--json"]),
+        cwd=str(project), env=env, timeout=180)
+    if started.returncode != 0:
+        raise RuntimeError("S-353.5 restored Workflow component could not start e2e-hello")
+    run_id = _run_id(decode_ux_success_result(read_ux_cli_result(started)))
+    detail = _terminal_run(run_id, env=env, cwd=project)
+    if detail.get("status") != "success":
+        raise RuntimeError("S-353.5 restored Workflow component did not complete e2e-hello")
+    project_state = _project_state_dir(project, dict(env))
+    storage_root = project_state / "storage"
+    adapters = evidence_run_command(
+        component_profile_cli_command(root, ["adapter", "list", "--json"]),
+        cwd=str(project), env=env, timeout=120)
+    adapter_data = decode_ux_success_result(read_ux_cli_result(adapters))
+    storage = next((row for row in adapter_data.get("adapters", [])
+                    if isinstance(row, dict) and row.get("slot") == "storage"), None)
+    record_path = storage_root / "workflows" / f"{run_id}.json"
+    if (not isinstance(storage, dict) or storage.get("baseDir") != str(storage_root)
+            or not record_path.is_file()):
+        raise RuntimeError("S-353.5 restored default-backed Workflow did not write its default-storage record")
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError("S-353.5 restored default-storage record is not readable JSON") from error
+    if record.get("runId") != run_id or str(record.get("status", "")).lower() != "success":
+        raise RuntimeError("S-353.5 default-storage record does not match the successful restored Workflow run")
 
 
 def run_s348_sqlite_runtime_policy_step(*, launcher: str, stable_index: Path,
@@ -4146,6 +4354,249 @@ def run_s353_marketplace_install_failures_step(*, launcher: str, stable_index: P
                             raise RuntimeError(f"S-353.3 {mode} failed-command log exposed a credential value")
 
 
+def run_s353_marketplace_update_rollback_step(*, launcher: str, stable_index: Path,
+                                              platform_root: Path, registry: str,
+                                              run_command: CommandRunner,
+                                              env: Mapping[str, str] | None) -> None:
+    """Prove Marketplace update failure is atomic and exact snapshot rollback restores defaults."""
+    if env is None or "HOME" not in env:
+        raise RuntimeError("S-353.4/.5 require the isolated installed Journey environment")
+    base_env = dict(env)
+    original_index = Path(stable_index)
+    workspace = Path(base_env.get("KB_JOURNEY_WORKSPACE_ROOT", "")).resolve()
+    candidate_root = workspace / ".journey/release/journey-candidate"
+    source_packages = workspace / "e2e/packages"
+    candidate_index = candidate_root / "release-index.json"
+    sealer = workspace / ".journey/kb-create-release-index"
+    if not workspace.is_dir() or not source_packages.is_dir() or not candidate_index.is_file():
+        raise RuntimeError("S-353.4/.5 runner is missing the verified builder candidate assets")
+
+    with _s353_artifact_directory(Path(base_env["HOME"])) as artifacts:
+        stable_packages = artifacts / "candidate-packages"
+        shutil.copytree(source_packages, stable_packages)
+        stable_index = artifacts / "release-index-test.json"
+        # A temporary proxy supplies the sealed source URL while the test
+        # index is derived. Its package overlay is loaded after the N+1 archives
+        # are generated below, before either index is consumed.
+        with NpmCandidateFaultProxy(registry) as proxy:
+            _s353_test_index(workspace=workspace, candidate_root=candidate_root,
+                             original_index=original_index, packages=stable_packages,
+                             output=stable_index, sealer=sealer,
+                             registry_url=proxy.base_url, env=base_env)
+            update_packages = stable_index.parent / "update-packages"
+            if not update_packages.is_dir():
+                raise RuntimeError("S-353.4/.5 derived candidate omitted its N+1 Marketplace archives")
+            for archive in update_packages.glob("*.tgz"):
+                shutil.copy2(archive, stable_packages / archive.name)
+            proxy._load_local_packages(stable_packages)
+            update_index = _s353_update_index(stable_index=stable_index,
+                                              packages=update_packages,
+                                              registry_url=proxy.base_url)
+            stable_data = json.loads(stable_index.read_text(encoding="utf-8"))
+            update_data = json.loads(update_index.read_text(encoding="utf-8"))
+            stable_version = stable_platform_version(stable_data)
+            update_version = stable_platform_version(update_data)
+            update_pins = [pin for pin in update_data.get("marketplaceDefaults", [])
+                           if isinstance(pin, dict) and pin.get("platformVersion") == update_version]
+            if not update_pins:
+                raise RuntimeError("S-353.4/.5 update candidate has no exact Marketplace defaults")
+            stable_by_id = {pin.get("id"): pin for pin in stable_data.get("marketplaceDefaults", [])
+                            if isinstance(pin, dict) and pin.get("platformVersion") == stable_version}
+            update_by_id = {pin.get("id"): pin for pin in update_pins if isinstance(pin.get("id"), str)}
+            changed_defaults = [adapter_id for adapter_id, pin in update_by_id.items()
+                                if adapter_id in stable_by_id
+                                and (pin.get("package"), pin.get("version")) !=
+                                (stable_by_id[adapter_id].get("package"), stable_by_id[adapter_id].get("version"))]
+            if not changed_defaults:
+                raise RuntimeError("S-353.4/.5 update candidate did not advance any sealed Marketplace default pin")
+            target = next(pin for pin in update_pins if pin.get("id") in changed_defaults)
+            target_package, target_version = target.get("package"), target.get("version")
+            if not isinstance(target_package, str) or not isinstance(target_version, str):
+                raise RuntimeError("S-353.4/.5 update default has no exact package identity")
+
+            # S-353.4: install the stable candidate, then inject one exact
+            # missing N+1 package while update applies. Verify every protected
+            # active-state byte and the still-running host afterward.
+            proxy.set_fault("pass", "", "")
+            with _s353_attempt_root(artifacts, launcher=launcher,
+                                    run_command=run_command, env=base_env) as failure_root:
+                failure_env = dict(base_env)
+                failure_env["NPM_CONFIG_REGISTRY"] = registry
+                failure_env["npm_config_registry"] = registry
+                gateway_path = gateway_registry_path(launcher, failure_env)
+                install = run_command(
+                    [launcher, "install", "--json", "--index", str(stable_index),
+                     "--platform-root", str(failure_root), "--service-profile", "default",
+                     "--scenario", "explore", "--components", "workflow", "--secret-env",
+                     "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD",
+                     "--registry", registry, "--marketplace-npm-url", proxy.base_url],
+                    env=failure_env, timeout=1200)
+                if install.returncode != 0:
+                    raise RuntimeError("S-353.4 failed to install its healthy baseline candidate")
+                active_link = installed_path(failure_root, "currentLink")
+                gateway_before = gateway_path.read_bytes() if gateway_path.is_file() else None
+                receipt_path = installed_path(failure_root, "currentLink", ".kb/v2/receipt.json")
+                provenance_path = installed_path(failure_root, "currentLink", ".kb/v2/installed-provenance.json")
+                lock_path = active_platform_root(failure_root) / ".kb/marketplace.lock"
+                if not all(path.is_file() for path in (receipt_path, provenance_path, lock_path)):
+                    raise RuntimeError("S-353.4 baseline omitted its receipt, provenance, or Marketplace lock")
+                receipt_before = receipt_path.read_bytes()
+                provenance_before = provenance_path.read_bytes()
+                lock_before = lock_path.read_bytes()
+                link_before = active_link.readlink()
+                active_root_before = active_platform_root(failure_root)
+                receipt_data = json.loads(receipt_before)
+                assert_s353_marketplace_install_provenance(receipt_data)
+                _s353_assert_lock_for_index(lock_before, receipt_data, stable_data)
+                _s353_fixture_health(launcher=launcher, root=failure_root,
+                                     env=failure_env, label="S-353.4 baseline")
+
+                proxy.set_fault("missing", target_package, target_version)
+                logs_before = {path: (path.stat().st_mtime_ns, path.stat().st_size)
+                               for path in _s353_install_log_files(failure_root, failure_env)}
+                calls_path = Path(failure_env.get("KB_JOURNEY_INVOCATIONS", "")) / "invocations/calls.jsonl"
+                calls_before = len(jsonl.read_jsonl(calls_path)) if calls_path.is_file() else 0
+                failed_update = run_command(
+                    [launcher, "update", "--json", "--index", str(update_index),
+                     "--platform-root", str(failure_root), "--registry", registry,
+                     "--marketplace-npm-url", proxy.base_url],
+                    env=failure_env, timeout=1200)
+                try:
+                    error = decode_ux_error_result(read_kb_create_cli_result("update", failed_update))
+                except (ValueError, json.JSONDecodeError) as failure:
+                    raise RuntimeError("S-353.4 missing default did not return a structured update error") from failure
+                error_text = json.dumps(error, sort_keys=True)
+                if (failed_update.returncode == 0 or error.get("code") != "KB_UPDATE_APPLY_FAILED"
+                        or "KB_MARKETPLACE_INSTALL_FAILED" not in error_text
+                        or f"{target_package}@{target_version}" not in error_text
+                        or not re.search(r"404|not found|not-found|unresolved", error_text, re.I)):
+                    raise RuntimeError(f"S-353.4 update failure did not identify its exact missing default: {error!r}")
+                if ("missing", "metadata") not in proxy.hits:
+                    raise RuntimeError("S-353.4 update did not reach the exact run-owned missing-package fault")
+                if (receipt_path.read_bytes() != receipt_before
+                        or provenance_path.read_bytes() != provenance_before
+                        or lock_path.read_bytes() != lock_before or not active_link.is_symlink()
+                        or active_link.readlink() != link_before
+                        or active_platform_root(failure_root) != active_root_before):
+                    raise RuntimeError("S-353.4 failed update changed active receipt, provenance, lock, or pointer")
+                gateway_after = gateway_path.read_bytes() if gateway_path.is_file() else None
+                if gateway_after != gateway_before:
+                    raise RuntimeError("S-353.4 failed update changed Gateway registration")
+                secret_values = {value for key, value in failure_env.items()
+                                 if value and any(token in key.upper() for token in
+                                                  ("PASSWORD", "TOKEN", "SECRET", "API_KEY"))}
+                _s353_assert_no_secret_leak(completed=failed_update, error=error,
+                                            root=failure_root, calls_path=calls_path,
+                                            calls_before=calls_before, secrets=secret_values,
+                                            label="S-353.4")
+                for log_path in _s353_install_log_files(failure_root, failure_env):
+                    current_stat = log_path.stat()
+                    if not log_path.is_relative_to(failure_root) and logs_before.get(log_path) == (
+                            current_stat.st_mtime_ns, current_stat.st_size):
+                        continue
+                    try:
+                        log_text = log_path.read_text(encoding="utf-8", errors="replace")
+                    except OSError as failure:
+                        raise RuntimeError(f"S-353.4 could not inspect changed log {log_path.name}") from failure
+                    if any(secret and secret in log_text for secret in secret_values):
+                        raise RuntimeError("S-353.4 failed update log exposed a credential value")
+                _s353_fixture_health(launcher=launcher, root=failure_root,
+                                     env=failure_env, label="S-353.4 failed update")
+
+            # S-353.5: on an independent clean root, apply the sealed N+1
+            # candidate, record its snapshot ID, then restore exact baseline
+            # default pins and runtime inventory before running Workflow again.
+            proxy.set_fault("pass", "", "")
+            with _s353_attempt_root(artifacts, launcher=launcher,
+                                    run_command=run_command, env=base_env) as rollback_root:
+                project = rollback_root.parent / "project"
+                project.mkdir()
+                rollback_env = dict(base_env)
+                rollback_env["NPM_CONFIG_REGISTRY"] = registry
+                rollback_env["npm_config_registry"] = registry
+                rollback_env["KB_JOURNEY_PLATFORM_ROOT"] = str(rollback_root)
+                install = run_command(
+                    [launcher, "install", "--json", "--index", str(stable_index),
+                     "--platform-root", str(rollback_root), "--project-root", str(project),
+                     "--service-profile", "default", "--scenario", "explore",
+                     "--components", "workflow", "--secret-env",
+                     "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD",
+                     "--registry", registry, "--marketplace-npm-url", proxy.base_url],
+                    env=rollback_env, timeout=1200)
+                if install.returncode != 0:
+                    raise RuntimeError("S-353.5 failed to install its exact Workflow baseline")
+                receipt_path = installed_path(rollback_root, "currentLink", ".kb/v2/receipt.json")
+                active_link = installed_path(rollback_root, "currentLink")
+                baseline_root = active_platform_root(rollback_root)
+                baseline_receipt_bytes = receipt_path.read_bytes()
+                baseline_receipt = json.loads(baseline_receipt_bytes)
+                baseline_lock_path = baseline_root / ".kb/marketplace.lock"
+                baseline_lock = baseline_lock_path.read_bytes()
+                baseline_entries = _s353_assert_lock_for_index(baseline_lock, baseline_receipt, stable_data)
+                assert_s353_marketplace_install_provenance(baseline_receipt)
+                baseline_inventory = _s353_runtime_inventory(stable_data, stable_version)
+                if _s353_receipt_runtime_inventory(baseline_receipt) != baseline_inventory:
+                    raise RuntimeError("S-353.5 baseline receipt differs from the sealed runtime inventory")
+                if baseline_receipt.get("plan", {}).get("request", {}).get("components") != ["workflow"]:
+                    raise RuntimeError("S-353.5 baseline did not select Workflow exactly")
+                _s353_fixture_health(launcher=launcher, root=rollback_root,
+                                     env=rollback_env, label="S-353.5 baseline")
+                updated = _s353_json_command(
+                    run_command,
+                    [launcher, "update", "--json", "--index", str(update_index),
+                     "--platform-root", str(rollback_root), "--registry", registry,
+                     "--marketplace-npm-url", proxy.base_url],
+                    "S-353.5 update to the sealed N+1 candidate", rollback_env)
+                if updated.get("operation") != "update":
+                    raise RuntimeError("S-353.5 candidate update returned the wrong operation result")
+                snapshot_id = updated.get("snapshot", {}).get("id")
+                if not isinstance(snapshot_id, str) or not snapshot_id:
+                    raise RuntimeError("S-353.5 update omitted its exact rollback snapshot ID")
+                outgoing_root = active_platform_root(rollback_root)
+                outgoing_receipt_path = installed_path(rollback_root, "currentLink", ".kb/v2/receipt.json")
+                outgoing_receipt = json.loads(outgoing_receipt_path.read_text(encoding="utf-8"))
+                outgoing_version = outgoing_receipt.get("plan", {}).get("serviceGraph", {}).get("platformVersion")
+                if outgoing_version != update_version:
+                    raise RuntimeError("S-353.5 update did not activate its exact N+1 platform")
+                outgoing_lock_path = outgoing_root / ".kb/marketplace.lock"
+                outgoing_lock = outgoing_lock_path.read_bytes()
+                outgoing_entries = _s353_assert_lock_for_index(outgoing_lock, outgoing_receipt, update_data)
+                if (set(outgoing_entries) != set(baseline_entries)
+                        or {key: value.get("version") for key, value in outgoing_entries.items()}
+                           != {key: value.get("version") for key, value in update_pins_by_id(update_data).items()}):
+                    raise RuntimeError("S-353.5 outgoing Marketplace lock does not match the sealed N+1 defaults")
+                if _s353_receipt_runtime_inventory(outgoing_receipt) != _s353_runtime_inventory(update_data, update_version):
+                    raise RuntimeError("S-353.5 outgoing runtime inventory differs from the sealed N+1 bundle")
+                rollback = _s353_json_command(
+                    run_command,
+                    [launcher, "rollback", "--json", "--yes", "--snapshot", snapshot_id,
+                     "--platform-root", str(rollback_root), "--registry", registry],
+                    "S-353.5 rollback the recorded snapshot", rollback_env)
+                restored_root = active_platform_root(rollback_root)
+                restored_receipt = json.loads(installed_path(
+                    rollback_root, "currentLink", ".kb/v2/receipt.json").read_text(encoding="utf-8"))
+                restored_lock_path = restored_root / ".kb/marketplace.lock"
+                restored_lock = restored_lock_path.read_bytes()
+                restored_version = restored_receipt.get("plan", {}).get("serviceGraph", {}).get("platformVersion")
+                if (rollback.get("operation") != "rollback"
+                        or restored_version != stable_version
+                        or restored_lock != baseline_lock
+                        or _s353_assert_lock_for_index(restored_lock, restored_receipt, stable_data) != baseline_entries
+                        or _s353_receipt_runtime_inventory(restored_receipt) != baseline_inventory):
+                    raise RuntimeError("S-353.5 rollback did not restore the exact sealed defaults/runtime inventory")
+                _s353_fixture_health(launcher=launcher, root=rollback_root,
+                                     env=rollback_env, label="S-353.5 rollback")
+                _run_s353_default_workflow(launcher=launcher, root=rollback_root,
+                                           project=project, env=rollback_env)
+
+
+def update_pins_by_id(index: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
+    version = stable_platform_version(index)
+    pins = index.get("marketplaceDefaults", [])
+    return {str(pin.get("id")): pin for pin in pins if isinstance(pin, Mapping)
+            and pin.get("platformVersion") == version and isinstance(pin.get("id"), str)}
+
+
 def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                              update_index: Path, jump_index: Path,
                              canary_index: Path, platform_root: Path,
@@ -4203,6 +4654,12 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                          launcher=launcher, stable_index=stable_index, platform_root=platform_root,
                          registry=registry, run_command=run_command, secret_value=secret_value, env=env),
                      cases=["S-353.3"], runners=("service-local:explore",))
+        journey.step("preserve the active install when an exact Marketplace update default is missing, then rollback a successful default-backed update",
+                     "platform.install",
+                     lambda: run_s353_marketplace_update_rollback_step(
+                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                         registry=registry, run_command=run_command, env=env),
+                     cases=["S-353.4", "S-353.5"], runners=("service-local:explore",))
         journey.step("verify staged SQLite compatibility before install and rollback activation",
                      "platform.install",
                      lambda: run_s348_sqlite_runtime_policy_step(
