@@ -93,6 +93,7 @@ jobs:
           name: installer-journey-candidate
           path: |
             e2e/packages/*.tgz
+            .journey/kb-create-release-index
             .journey/release/**
             .journey/runner-inputs/**
             .journey/workspace-dist.tar
@@ -148,6 +149,12 @@ jobs:
           KB_JOURNEY_SERVICE_PROFILE: ${{ startsWith(matrix.case.selector, 'service-') && 'nightly' || '' }}
           KB_JOURNEY_ONLY: ${{ matrix.case.selector }}
         run: e2e/journey/run.sh --no-build
+      - name: Export bounded redacted install diagnostics
+        if: failure()
+        run: >-
+          python3 e2e/journey/export_install_diagnostics.py
+          --reports .journey/reports
+          --output .journey/reports/install-failure-diagnostics/diagnostics.json
       - name: Stop journey containers
         if: always()
         run: e2e/journey/run.sh --down
@@ -218,6 +225,7 @@ jobs:
             .journey/reports/service-runner-stacks.log
             .journey/reports/installer-case-*.json
             .journey/reports/qa-evidence/**
+            .journey/reports/install-failure-diagnostics/**
             .journey/reports/invocations/**
             .journey/reports/journey-summary.md
             .journey/reports/installer-journey-job.json
@@ -293,6 +301,12 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
           KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED: 'true'
         run: e2e/journey/native-run.sh
+      - name: Export bounded redacted native install diagnostics
+        if: failure()
+        run: >-
+          python3 e2e/journey/export_install_diagnostics.py
+          --reports .journey/reports/native/macos
+          --output .journey/reports/native/macos/install-failure-diagnostics.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
