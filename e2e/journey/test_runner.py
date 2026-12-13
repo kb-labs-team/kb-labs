@@ -2158,7 +2158,7 @@ thread.join()
     def test_main_selected_update_blocks_rollback_scan_when_declared_prerequisite_fails(self):
         selected_name = "verify disclosed bootstrap credential absent after update and rollback"
         first_prerequisite = "roll back to version N with explicit non-TTY confirmation"
-        owning = {selected_name: ["S-100.1"], first_prerequisite: ["S-100.1"]}
+        owning = {selected_name: ["S-100.1"]}
 
         def failed_update(**kwargs):
             journey = Journey("secured", "selected-update-failure", parent=kwargs["parent_journey"])
@@ -2174,6 +2174,7 @@ thread.join()
             code, output, _service, outer, _observed = self._run_selected_main(
                 Path(temporary), "secured", selection="S-100.1",
                 selector="service-secured:explore", selected_owners=owning,
+                prerequisite_steps=[first_prerequisite],
                 update_runner=failed_update,
             )
         self.assertEqual(code, 1)

@@ -3636,9 +3636,9 @@ def run_s348_sqlite_runtime_policy_step(*, launcher: str, stable_index: Path,
         def verify_rollback_lifecycle() -> None:
             rollback_root = parent / "rollback-platform"
             normal_command = invoke_with(base_env)
-            install_fixture_root(rollback_root, launcher=launcher, index=stable_index,
-                                 run_command=normal_command, label="S-348.8 rollback baseline",
-                                 marketplace_npm_url=registry)
+            _seed_installed_fixture(rollback_root, launcher=launcher, index=stable_index,
+                                    run_command=normal_command, label="S-348.8 rollback baseline",
+                                    marketplace_npm_url=registry)
             receipt_path = installed_path(rollback_root, "currentLink", ".kb/v2/receipt.json")
             receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
             baseline = receipt.get("plan", {}).get("serviceGraph", {}).get("platformVersion")
