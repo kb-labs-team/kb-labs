@@ -59,6 +59,21 @@ function releaseArtifacts(value, entries = []) {
   return entries;
 }
 
+function releasePackageVersions(value, versions = new Map()) {
+  if (Array.isArray(value)) {
+    for (const item of value) releasePackageVersions(item, versions);
+  } else if (value && typeof value === 'object') {
+    const packageName = typeof value.package === 'string' ? value.package : value.name;
+    if (typeof packageName === 'string' && typeof value.version === 'string') {
+      const previous = versions.get(packageName);
+      if (previous === undefined) versions.set(packageName, value.version);
+      else if (previous !== null && previous !== value.version) versions.set(packageName, null);
+    }
+    for (const child of Object.values(value)) releasePackageVersions(child, versions);
+  }
+  return versions;
+}
+
 const server = createServer(async (request, response) => {
   const requestUrl = new URL(request.url, 'http://127.0.0.1');
   const requestedPath = requestUrl.pathname;
@@ -72,13 +87,17 @@ const server = createServer(async (request, response) => {
     response.writeHead(404).end();
     return;
   }
-  const entries = releaseArtifacts(JSON.parse(readFileSync(releaseIndex, 'utf8')));
+  const release = JSON.parse(readFileSync(releaseIndex, 'utf8'));
+  const entries = releaseArtifacts(release);
+  const indexedVersions = releasePackageVersions(release);
   packageArtifacts();
   const packageName = decodedPath.replace(/^\//, '');
   const versions = packagesByName.get(packageName);
   if (versions) {
     const sortedVersions = [...versions.keys()].sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
-    const latest = sortedVersions.at(-1);
+    const stableVersions = sortedVersions.filter(version => /^\d+\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?$/.test(version));
+    const indexedVersion = indexedVersions.get(packageName);
+    const latest = stableVersions.includes(indexedVersion) ? indexedVersion : (stableVersions.at(-1) ?? sortedVersions.at(-1));
     const metadata = {
       name: packageName,
       'dist-tags': { latest },

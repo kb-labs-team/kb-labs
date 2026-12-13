@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -94,8 +95,9 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if initialCatalog.Channels[contracts.ChannelStable] != initialVersion {
 		t.Fatalf("candidate stage platform=%s, release index stable=%s", initialVersion, initialCatalog.Channels[contracts.ChannelStable])
 	}
-	assertPlanDefaultsMatchCatalog(t, initialCatalog.MarketplaceDefaults, initialReceipt.Plan.MarketplaceDefaults)
-	initialPins := localizeJourneyPins(initialCatalog.MarketplaceDefaults, registry.server.URL)
+	assertPlanDefaultsMatchCatalog(t, initialCatalog, initialReceipt.Plan.MarketplaceDefaults)
+	assertMarketplaceRuntimeClosure(t, initialReceipt.Plan.MarketplaceDefaults)
+	initialPins := localizeJourneyPins(initialReceipt.Plan.MarketplaceDefaults, registry.server.URL)
 	sealedInitial := bootstrapArtifacts(initialReceipt.Plan.Artifacts)
 	if len(sealedInitial) == 0 {
 		t.Fatal("candidate stage receipt contains no sealed package artifacts")
@@ -156,9 +158,8 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if len(updatePlan.MarketplaceDefaults) == 0 {
 		t.Fatal("healthy-host update plan lost Marketplace defaults")
 	}
-	assertPlanDefaultsMatchCatalog(t, updateCatalog.MarketplaceDefaults, updatePlan.MarketplaceDefaults)
-	// This Journey update rebinds the same Marketplace candidate bytes to a
-	// newer platform version; it does not exercise adapter package upgrades.
+	assertPlanDefaultsMatchCatalog(t, updateCatalog, updatePlan.MarketplaceDefaults)
+	assertMarketplaceDefaultsAdvanced(t, initialCatalog.MarketplaceDefaults, updatePlan.MarketplaceDefaults)
 	updatePins := localizeJourneyPins(updatePlan.MarketplaceDefaults, registry.server.URL)
 	if err := installJourneyPlan(t, layout, updateStage, updatePlan, updateCatalog, initialCatalog, registry, sharedRegistryURL, updatePackages); err != nil {
 		t.Fatalf("install exact healthy-host candidate artifacts: %v", err)
@@ -193,6 +194,10 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	}
 	rollbackPlan := initialReceipt.Plan
 	rollbackPlan.Request.PlatformRoot = rollbackStage
+	assertPlanDefaultsMatchCatalog(t, initialCatalog, rollbackPlan.MarketplaceDefaults)
+	assertMarketplaceRuntimeClosure(t, rollbackPlan.MarketplaceDefaults)
+	rollbackPins := localizeJourneyPins(initialReceipt.Plan.MarketplaceDefaults, registry.server.URL)
+	assertMarketplaceDefaultsMatch(t, initialPins, rollbackPins)
 	if err := installJourneyPlan(t, layout, rollbackStage, rollbackPlan, initialCatalog, catalog.Catalog{}, registry, sharedRegistryURL, packagesDir); err != nil {
 		t.Fatalf("restore exact initial candidate artifacts for rollback: %v", err)
 	}
@@ -203,7 +208,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	rollbackReceipt.Plan.Request.PlatformRoot = rollbackStage
 	registry.server.Close()
 	bootstrap.Offline = true
-	rollbackInstalls, err := bootstrap.Bootstrap(context.Background(), rollbackStage, initialPins, preservedV1, sealedInitial)
+	rollbackInstalls, err := bootstrap.Bootstrap(context.Background(), rollbackStage, rollbackPins, preservedV1, sealedInitial)
 	if err != nil {
 		t.Fatalf("Go→Node offline rollback bootstrap with registry stopped: %v", err)
 	}
@@ -211,7 +216,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if err := receipt.Write(rollbackStage, rollbackReceipt); err != nil {
 		t.Fatalf("write rollback target receipt: %v", err)
 	}
-	assertMarketplaceProvisioning(t, rollbackStage, initialPins)
+	assertMarketplaceProvisioning(t, rollbackStage, rollbackPins)
 	activation, err := layout.ActivateRollback(rollbackStage, activeV2, versionroot.UpdateMetadata{SnapshotID: "marketplace-lifecycle-rollback"})
 	if err != nil {
 		t.Fatalf("activate offline rollback: %v", err)
@@ -223,7 +228,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertMarketplaceProvisioning(t, finalRoot, initialPins)
+	assertMarketplaceProvisioning(t, finalRoot, rollbackPins)
 }
 
 func installJourneyPlan(t *testing.T, layout versionroot.Layout, root string, plan contracts.ResolvedInstallPlan, releaseIndex catalog.Catalog, previous catalog.Catalog, registry *journeyRegistry, sharedRegistryURL, archiveDirectory string) error {
@@ -306,9 +311,14 @@ func assertJourneyPinBytes(t *testing.T, pin contracts.MarketplacePackagePin, ar
 
 func localizeJourneyPin(pin contracts.MarketplacePackagePin, sourceURL string) contracts.MarketplacePackagePin {
 	pin.Source.URL = sourceURL
+	pin.RuntimeDependencies = append([]contracts.RuntimeDependency(nil), pin.RuntimeDependencies...)
 	for index := range pin.RuntimeDependencies {
-		if pin.RuntimeDependencies[index].Owner == "marketplace" && pin.RuntimeDependencies[index].Source != nil {
-			pin.RuntimeDependencies[index].Source.URL = sourceURL
+		if pin.RuntimeDependencies[index].Source != nil {
+			source := *pin.RuntimeDependencies[index].Source
+			pin.RuntimeDependencies[index].Source = &source
+			if pin.RuntimeDependencies[index].Owner == "marketplace" {
+				pin.RuntimeDependencies[index].Source.URL = sourceURL
+			}
 		}
 	}
 	return pin
@@ -379,8 +389,9 @@ func bootstrapArtifacts(artifacts []contracts.Artifact) []contracts.Artifact {
 	return result
 }
 
-func assertPlanDefaultsMatchCatalog(t *testing.T, catalogPins, planPins []contracts.MarketplacePackagePin) {
+func assertPlanDefaultsMatchCatalog(t *testing.T, releaseIndex catalog.Catalog, planPins []contracts.MarketplacePackagePin) {
 	t.Helper()
+	catalogPins := releaseIndex.MarketplaceDefaults
 	if len(planPins) != len(catalogPins) {
 		t.Fatalf("resolved plan contains %d Marketplace defaults, release index contains %d", len(planPins), len(catalogPins))
 	}
@@ -397,6 +408,74 @@ func assertPlanDefaultsMatchCatalog(t *testing.T, catalogPins, planPins []contra
 			got.PlatformVersion != expected.PlatformVersion || got.SHA256 != expected.SHA256 ||
 			got.Integrity != expected.Integrity || got.Source != expected.Source {
 			t.Fatalf("resolved Marketplace default %q does not match release-index identity: got=%#v want=%#v", expected.ID, got, expected)
+		}
+		var adapter *catalog.Adapter
+		for index := range releaseIndex.Adapters {
+			candidate := &releaseIndex.Adapters[index]
+			if candidate.ID == expected.ID && candidate.Package == expected.Package && candidate.Version == expected.Version && candidate.SHA256 == expected.SHA256 {
+				adapter = candidate
+				break
+			}
+		}
+		if adapter == nil {
+			t.Fatalf("release index has no matching adapter metadata for Marketplace default %q", expected.ID)
+		}
+		if !reflect.DeepEqual(got.RuntimeDependencies, adapter.RuntimeDependencies) {
+			t.Fatalf("resolved Marketplace default %q runtime edges differ from adapter metadata: got=%#v want=%#v", expected.ID, got.RuntimeDependencies, adapter.RuntimeDependencies)
+		}
+	}
+}
+
+func assertMarketplaceRuntimeClosure(t *testing.T, pins []contracts.MarketplacePackagePin) {
+	t.Helper()
+	if len(pins) == 0 {
+		t.Fatal("Marketplace pins are empty; expected sealed runtime dependency closure")
+	}
+	edgeCount := 0
+	for _, pin := range pins {
+		edgeCount += len(pin.RuntimeDependencies)
+	}
+	if edgeCount == 0 {
+		t.Fatal("Marketplace defaults contain no runtime dependency edges")
+	}
+}
+
+func assertMarketplaceDefaultsAdvanced(t *testing.T, basePins, updatePins []contracts.MarketplacePackagePin) {
+	t.Helper()
+	if len(basePins) != len(updatePins) {
+		t.Fatalf("update has %d Marketplace defaults, base has %d", len(updatePins), len(basePins))
+	}
+	baseByID := make(map[string]contracts.MarketplacePackagePin, len(basePins))
+	for _, pin := range basePins {
+		baseByID[pin.ID] = pin
+	}
+	for _, pin := range updatePins {
+		base, ok := baseByID[pin.ID]
+		if !ok || pin.Package != base.Package {
+			t.Fatalf("updated Marketplace default %q does not match its base package: update=%#v base=%#v", pin.ID, pin, base)
+		}
+		if pin.Version == base.Version || pin.SHA256 == base.SHA256 {
+			t.Fatalf("updated Marketplace default %q did not resolve to a newly built candidate artifact: update=%#v base=%#v", pin.ID, pin, base)
+		}
+	}
+}
+
+func assertMarketplaceDefaultsMatch(t *testing.T, want, got []contracts.MarketplacePackagePin) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("Marketplace defaults have %d entries, want %d", len(got), len(want))
+	}
+	byID := make(map[string]contracts.MarketplacePackagePin, len(got))
+	for _, pin := range got {
+		byID[pin.ID] = pin
+	}
+	for _, expected := range want {
+		actual, ok := byID[expected.ID]
+		if !ok || actual.Package != expected.Package || actual.Version != expected.Version ||
+			actual.PlatformVersion != expected.PlatformVersion || actual.SHA256 != expected.SHA256 ||
+			actual.Integrity != expected.Integrity || actual.Source != expected.Source ||
+			!reflect.DeepEqual(actual.RuntimeDependencies, expected.RuntimeDependencies) {
+			t.Fatalf("Marketplace rollback target %q differs from base pin: got=%#v want=%#v", expected.ID, actual, expected)
 		}
 	}
 }

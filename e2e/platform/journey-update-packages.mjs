@@ -22,7 +22,12 @@ export function deriveCandidateVersion(baseVersion, packagesDir, releaseConfigIn
   if (wanted.size > 0) throw new Error(`candidate packages are missing from the packed set: ${[...wanted].join(', ')}`);
   const digest = invokePackageProvenanceOwner(digestTool,
     ['digest', 'package-set', resolve(packagesDir)], JSON.stringify(packages)).digest.slice(0, 12);
-  return `${baseVersion}-cand.${digest}`;
+  return formatCandidateVersion(baseVersion, digest);
+}
+
+export function formatCandidateVersion(baseVersion, digest) {
+  if (!/^[0-9a-f]{12}$/.test(digest)) throw new Error(`candidate package digest is invalid: ${digest}`);
+  return `${baseVersion}-cand.h${digest}`;
 }
 
 // Build a release artifact set for a journey-only platform version from an existing
@@ -63,6 +68,7 @@ export function prepareJourneyUpdatePackages(packagesDir, updatePackagesDir, upd
         const packageJSONPath = join(packageRoot, 'package.json');
         const packageManifest = JSON.parse(readFileSync(packageJSONPath, 'utf8'));
         packageManifest.version = updateVersion;
+        rewriteInternalPackageRanges(packageManifest, versionedPackages, updateVersion);
         writeFileSync(packageJSONPath, `${JSON.stringify(packageManifest, null, 2)}\n`);
         writeFileSync(join(packageRoot, 'dist/bin.js'),
           '#!/usr/bin/env node\nprocess.stderr.write("journey health-failure fixture\\n");\nprocess.exit(1);\n');
@@ -84,6 +90,7 @@ export function prepareJourneyUpdatePackages(packagesDir, updatePackagesDir, upd
         const packageJSONPath = join(packageRoot, 'package.json');
         const changedPackageJSON = JSON.parse(readFileSync(packageJSONPath, 'utf8'));
         changedPackageJSON.version = updateVersion;
+        rewriteInternalPackageRanges(changedPackageJSON, versionedPackages, updateVersion);
         writeFileSync(packageJSONPath, `${JSON.stringify(changedPackageJSON, null, 2)}\n`);
         const requirementPath = join(packageRoot, 'kb-create.requirements.json');
         const requirements = existsSync(requirementPath)
@@ -118,6 +125,7 @@ export function prepareJourneyUpdatePackages(packagesDir, updatePackagesDir, upd
       const packageJSONPath = join(unpacked, 'package', 'package.json');
       const packageManifest = JSON.parse(readFileSync(packageJSONPath, 'utf8'));
       packageManifest.version = updateVersion;
+      rewriteInternalPackageRanges(packageManifest, versionedPackages, updateVersion);
       writeFileSync(packageJSONPath, `${JSON.stringify(packageManifest, null, 2)}\n`);
       const filename = basename(original.filename).replace(`-${original.packageJSON.version}.tgz`, `-${updateVersion}.tgz`);
       const updateTarball = join(targetDir, filename);
@@ -137,6 +145,14 @@ export function prepareJourneyUpdatePackages(packagesDir, updatePackagesDir, upd
 
 function filenameFor(name, version) {
   return `${name.replace(/^@/, '').replaceAll('/', '-')}-${version}.tgz`;
+}
+
+function rewriteInternalPackageRanges(packageJSON, versionedPackages, version) {
+  for (const section of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    for (const name of Object.keys(packageJSON[section] ?? {})) {
+      if (versionedPackages.has(name)) packageJSON[section][name] = version;
+    }
+  }
 }
 
 

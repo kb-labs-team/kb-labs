@@ -5,13 +5,19 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { after } from 'node:test';
-import { deriveCandidateVersion, prepareJourneyUpdatePackages } from './journey-update-packages.mjs';
+import semver from 'semver';
+import { deriveCandidateVersion, formatCandidateVersion, prepareJourneyUpdatePackages } from './journey-update-packages.mjs';
 import { prepareReleaseProvenance } from './release-provenance.mjs';
 import { platformReleasePackageNames, readPlatformReleaseConfig, releaseFlowRootPackages } from 'kb-create/scripts/platform-release-config.mjs';
+import { DEFAULT_SDK_PACKAGE } from 'kb-create/scripts/platform-release-config.mjs';
 
 const releaseConfig = readPlatformReleaseConfig(fileURLToPath(new URL('../../tools/kb-create/config/platform-release.jsonc', import.meta.url)));
 function fixturePlatformPackageNames() {
   const manifests = new Map(releaseFlowRootPackages(releaseConfig).map(name => [name, { name }]));
+  manifests.set('@kb-labs/core-config', { name: '@kb-labs/core-config' });
+  manifests.set(DEFAULT_SDK_PACKAGE, {
+    name: DEFAULT_SDK_PACKAGE, dependencies: { '@kb-labs/core-config': '^3.0.0' },
+  });
   manifests.set('@kb-labs/core-discovery', { name: '@kb-labs/core-discovery' });
   manifests.set('@kb-labs/core-runtime', {
     name: '@kb-labs/core-runtime', dependencies: { '@kb-labs/core-discovery': 'workspace:*' },
@@ -35,6 +41,8 @@ function seedReleasePackages(root, packages, extraNames = []) {
   mkdirSync(packages, { recursive: true });
   const packageNames = [...new Set([
     ...platformPackageNames,
+    ...releaseConfig.marketplacePackages,
+    ...releaseConfig.marketplacePlugins,
     ...extraNames,
   ])];
   for (const name of packageNames) {
@@ -45,6 +53,12 @@ function seedReleasePackages(root, packages, extraNames = []) {
       version: '3.0.0',
       ...(name === '@kb-labs/core-runtime'
         ? { dependencies: { '@kb-labs/core-discovery': 'workspace:*' } }
+        : {}),
+      ...(name === DEFAULT_SDK_PACKAGE
+        ? { dependencies: { '@kb-labs/core-config': '3.0.0' } }
+        : {}),
+      ...(name === '@kb-labs/adapters-analytics-duckdb'
+        ? { peerDependencies: { [DEFAULT_SDK_PACKAGE]: '3.0.0' } }
         : {}),
     }));
     writeFileSync(join(packageRoot, 'index.js'), `${name} bytes`);
@@ -78,11 +92,17 @@ test('candidate version changes when packed package content changes', () => {
 
     const firstVersion = deriveCandidateVersion('3.0.1', first, releaseConfig, digestTool);
     const changedVersion = deriveCandidateVersion('3.0.1', changed, releaseConfig, digestTool);
-    assert.match(firstVersion, /^3\.0\.1-cand\.[0-9a-f]{12}$/);
+    assert.match(firstVersion, /^3\.0\.1-cand\.h[0-9a-f]{12}$/);
     assert.notEqual(firstVersion, changedVersion);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('candidate version digest with leading zero remains valid SemVer', () => {
+  const version = formatCandidateVersion('3.0.1', '0'.repeat(12));
+  assert.equal(version, '3.0.1-cand.h000000000000');
+  assert.equal(semver.valid(version), version);
 });
 
 test('candidate version CLI reads the platform release config when omitted', () => {
@@ -128,7 +148,7 @@ test('candidate version is idempotent when unchanged dist bytes are repacked wit
   }
 });
 
-test('versions every release-manifest artifact and preserves package code', () => {
+test('versions eligible release artifacts and preserves package code', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-update-packages-'));
   try {
     const packages = join(root, 'packages');
@@ -150,6 +170,11 @@ test('versions every release-manifest artifact and preserves package code', () =
       const originalCode = execFileSync('tar', ['-xOzf', original, 'package/index.js'], { encoding: 'utf8' });
       const upgradedCode = execFileSync('tar', ['-xOzf', upgraded, 'package/index.js'], { encoding: 'utf8' });
       assert.equal(packageJSON.version, '3.0.1');
+      for (const section of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+        for (const dependencyName of Object.keys(packageJSON[section] ?? {})) {
+          if (versionedNames.includes(dependencyName)) assert.equal(packageJSON[section][dependencyName], '3.0.1');
+        }
+      }
       assert.equal(upgradedCode, originalCode);
       const publishedTarball = join(packages, packageFilename(packageName, '3.0.1'));
       assert.equal(readFileSync(publishedTarball).length > 0, true);
@@ -259,7 +284,8 @@ test('release-index driver supplies Marketplace candidate evidence and Docker co
   assert.ok(exporterInvocations.every(invocation => invocation.includes('...marketplaceArgsFor(')),
     'every base and update candidate must carry an exact Marketplace candidate stage');
   assert.match(prepareScript, /const releaseConfigArgs = \['--release-config', releaseConfigPath\]/);
-  assert.match(prepareScript, /'--marketplace-artifacts-dir', marketplaceStage/);
+  assert.match(prepareScript, /'--marketplace-artifacts-dir', candidateMarketplaceStage/);
+  assert.match(prepareScript, /prepareJourneyMarketplaceReleaseStage\(/);
   assert.match(prepareScript, /'--marketplace-source-url', packageRegistry/);
   assert.match(dockerfile, /COPY e2e\/platform\/prepare-release-index-config\.mjs \/src\/prepare-release-index-config\.mjs/);
   assert.match(dockerfile, /COPY e2e\/platform\/release-provenance\.mjs \/src\/release-provenance\.mjs/);

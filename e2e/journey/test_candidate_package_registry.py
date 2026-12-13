@@ -450,9 +450,13 @@ class CandidatePackageRegistryTests(unittest.TestCase):
                         "url": f"http://origin:8080/journey-candidate/checksum-corrupt/{corrupt_route_version}/{nested_binary.name}",
                     },
                 ],
+                "marketplaceDefaults": [{"package": "@kb-labs/sample", "version": "1.0.0"}],
             }), encoding="utf-8")
             tarball = packages / "candidate.tgz"
             self._write_tarball(tarball, "first candidate")
+            self._write_tarball(packages / "commit-1.0.0.tgz", "base Commit plugin", name="@kb-labs/commit")
+            self._write_tarball(packages / "newer-stable.tgz", "synthetic stable update", "2.0.0")
+            self._write_tarball(packages / "prerelease.tgz", "synthetic prerelease update", "2.1.0-cand.1")
             upstream_requests: list[str] = []
 
             class UpstreamHandler(BaseHTTPRequestHandler):
@@ -492,9 +496,18 @@ class CandidatePackageRegistryTests(unittest.TestCase):
                 self.assertEqual(upstream_requests, ["/third-party"])
 
                 metadata = self._get_json(registry_url, "/@kb-labs%2fsample")
+                self.assertEqual(metadata["dist-tags"]["latest"], "1.0.0",
+                                 "Journey synthetic package versions must not change the base index latest tag")
                 tarball_path = metadata["versions"]["1.0.0"]["dist"]["tarball"]
                 package_body = self._get(registry_url, tarball_path)
                 self.assertEqual(self._tar_content(package_body), b"first candidate")
+
+                # Plugins are not pinned in the base release index. Journey
+                # must therefore keep update plugin roots out of the shared
+                # package directory; only the base Commit artifact is visible.
+                commit_metadata = self._get_json(registry_url, "/@kb-labs%2fcommit")
+                self.assertEqual(commit_metadata["dist-tags"]["latest"], "1.0.0")
+                self.assertEqual(list(commit_metadata["versions"]), ["1.0.0"])
 
                 process.terminate()
                 process.wait(timeout=5)
@@ -536,12 +549,12 @@ class CandidatePackageRegistryTests(unittest.TestCase):
             self.assertTrue((third_party / "package.json").is_file())
 
     @staticmethod
-    def _write_tarball(path: Path, content: str) -> None:
+    def _write_tarball(path: Path, content: str, version: str = "1.0.0", name: str = "@kb-labs/sample") -> None:
         with tempfile.TemporaryDirectory(prefix="journey-tarball-") as temporary:
             package = Path(temporary) / "package"
             package.mkdir()
             (package / "package.json").write_text(
-                json.dumps({"name": "@kb-labs/sample", "version": "1.0.0"}),
+                json.dumps({"name": name, "version": version}),
                 encoding="utf-8",
             )
             (package / "content.txt").write_text(content, encoding="utf-8")
