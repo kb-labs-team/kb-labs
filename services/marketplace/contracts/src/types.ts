@@ -109,6 +109,7 @@ export interface MarketplaceInstallOptions {
   bootstrap?: {
     pnpm: { node: string; script: string; corepackHome: string; offline: boolean; cacheDir: string; storeDir: string };
     sealedArtifacts: Array<{ package: string; version: string; sha256: string }>;
+    runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[];
     sha256: string;
   };
 }
@@ -129,8 +130,10 @@ export interface MarketplaceSource extends PackageSource {
   resolveIdentity(identity: string): Promise<MarketplaceSourceResolution>;
   /** Verify exact archive bytes without mutating the installation. */
   verifyArtifact?(pkg: ResolvedPackage, expectedSha256: string, options?: { offline?: boolean }): Promise<void>;
-  /** Revalidate sealed overrides and cached archive bytes after stage installs. */
-  verifyBootstrapStage?(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>): Promise<void>;
+  /** Fetch/cache an exact runtime dependency archive and bind it as a pnpm override. */
+  prepareRuntimeDependency?(dependency: MarketplaceBootstrapRuntimeDependency, root: string, options: { offline: boolean; pnpm: MarketplaceBootstrapRequest['pnpm'] }): Promise<void>;
+  /** Revalidate sealed and Marketplace runtime overrides after stage installs. */
+  verifyBootstrapStage?(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[]): Promise<void>;
   withShareToken?(token: string): MarketplaceSource;
 }
 
@@ -142,6 +145,19 @@ export interface MarketplaceBootstrapAdapterPin {
   sha256: string;
   integrity: string;
   source: { kind: MarketplaceSourceKind; url: string };
+  runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[];
+}
+
+export interface MarketplaceBootstrapRuntimeDependency {
+  from: string;
+  package: string;
+  range: string;
+  version: string;
+  sha256: string;
+  integrity: string;
+  dependencyType: 'dependency' | 'optional' | 'peer';
+  owner: 'platform' | 'marketplace';
+  source?: { kind: MarketplaceSourceKind; url: string };
 }
 
 export type MarketplaceBootstrapPreservedEntry =

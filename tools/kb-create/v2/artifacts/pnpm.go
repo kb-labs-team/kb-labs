@@ -1203,11 +1203,11 @@ func (p Pnpm) mergeSealedArtifactOverrides(items []contracts.Artifact) error {
 		}
 		sealed[item.Package] = "file:" + filepath.ToSlash(filepath.Join(p.config.CacheRoot, "packages", item.SHA256+".tgz"))
 	}
-	if len(sealed) == 0 {
-		return nil
-	}
-	if p.config.CacheRoot == "" {
+	if len(sealed) > 0 && p.config.CacheRoot == "" {
 		return fmt.Errorf("sealed package overrides require the install root shared cache")
+	}
+	if len(sealed) == 0 && p.config.CacheRoot == "" {
+		return nil
 	}
 	root := document.Content[0]
 	var overrides *yaml.Node
@@ -1224,12 +1224,24 @@ func (p Pnpm) mergeSealedArtifactOverrides(items []contracts.Artifact) error {
 		return fmt.Errorf("pnpm workspace overrides must be a mapping")
 	}
 
-	packageCachePrefix := "file:" + filepath.ToSlash(filepath.Join(p.config.CacheRoot, "packages")) + "/"
+	packageCachePrefix := ""
+	marketplacePackageCachePrefix := ""
+	if p.config.CacheRoot != "" {
+		packageCachePrefix = "file:" + filepath.ToSlash(filepath.Join(p.config.CacheRoot, "packages")) + "/"
+		marketplacePackageCachePrefix = "file:" + filepath.ToSlash(filepath.Join(p.config.CacheRoot, "marketplace", "packages")) + "/"
+	}
 	for i := 0; i+1 < len(overrides.Content); {
 		name := overrides.Content[i].Value
 		value := overrides.Content[i+1]
 		_, replace := sealed[name]
-		managed := value.Kind == yaml.ScalarNode && (strings.HasPrefix(value.Value, "file:.kb/v2/cache/packages/") || strings.HasPrefix(value.Value, packageCachePrefix))
+		managed := false
+		if value.Kind == yaml.ScalarNode {
+			managed = strings.HasPrefix(value.Value, "file:.kb/v2/cache/packages/") ||
+				strings.HasPrefix(value.Value, packageCachePrefix) ||
+				strings.HasPrefix(value.Value, "file:.kb/v2/cache/marketplace/packages/") ||
+				strings.HasPrefix(value.Value, marketplacePackageCachePrefix) ||
+				strings.Contains(value.Value, "/.kb/v2/cache/marketplace/packages/")
+		}
 		if replace || managed {
 			overrides.Content = append(overrides.Content[:i], overrides.Content[i+2:]...)
 			continue
@@ -1249,7 +1261,59 @@ func (p Pnpm) mergeSealedArtifactOverrides(items []contracts.Artifact) error {
 	if err := os.WriteFile(path, merged, 0o600); err != nil {
 		return fmt.Errorf("write pnpm workspace configuration: %w", err)
 	}
-	return nil
+	return p.pruneMarketplaceRuntimeProviders()
+}
+
+// pruneMarketplaceRuntimeProviders removes only generated dependency entries
+// that point into the reserved Marketplace runtime archive namespace. Ordinary
+// user dependencies survive update/rollback untouched.
+func (p Pnpm) pruneMarketplaceRuntimeProviders() error {
+	manifestPath := filepath.Join(p.config.Root, "package.json")
+	data, err := os.ReadFile(manifestPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var manifest map[string]json.RawMessage
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return fmt.Errorf("parse package manifest: %w", err)
+	}
+	changed := false
+	for _, section := range []string{"dependencies"} {
+		var dependencies map[string]json.RawMessage
+		if raw := manifest[section]; len(raw) > 0 {
+			if err := json.Unmarshal(raw, &dependencies); err != nil {
+				return fmt.Errorf("parse package manifest %s: %w", section, err)
+			}
+		}
+		for name, raw := range dependencies {
+			var spec string
+			if json.Unmarshal(raw, &spec) != nil {
+				continue
+			}
+			if strings.HasPrefix(spec, "file:.kb/v2/cache/marketplace/packages/") || strings.Contains(spec, "/.kb/v2/cache/marketplace/packages/") {
+				delete(dependencies, name)
+				changed = true
+			}
+		}
+		if changed {
+			encoded, err := json.Marshal(dependencies)
+			if err != nil {
+				return err
+			}
+			manifest[section] = encoded
+		}
+	}
+	if !changed {
+		return nil
+	}
+	encoded, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(manifestPath, append(encoded, '\n'), 0o600)
 }
 
 func sortedKeys(values map[string]string) []string {

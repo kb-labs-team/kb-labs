@@ -139,7 +139,7 @@ func TestMarketplaceRuntimeDependencyProjectionIsValidatedAndSealed(t *testing.T
 	dependencySHA := strings.Repeat("d", 64)
 	dependencyIntegrity := "sha512-" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("y", 64)))
 	source.Adapters[0].RuntimeDependencies = []contracts.RuntimeDependency{{
-		Package: "@kb-labs/shared-contracts", Range: "^2.0.0", Version: "2.0.3", SHA256: dependencySHA,
+		From: source.Adapters[0].Package, Package: "@kb-labs/shared-contracts", Range: "^2.0.0", Version: "2.0.3", SHA256: dependencySHA,
 		Integrity: dependencyIntegrity, DependencyType: "dependency", Owner: "marketplace",
 		Source: &contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
 	}}
@@ -161,6 +161,29 @@ func TestMarketplaceRuntimeDependencyProjectionIsValidatedAndSealed(t *testing.T
 	}
 }
 
+func TestMarketplaceRuntimeClosureAcceptsTransitiveSDKAndCorePackagesOutsideMemberRoots(t *testing.T) {
+	source := marketplaceDefaultsFixture()
+	source.Schema = Schema
+	dependencyIntegrity := "sha512-" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("z", 64)))
+	source.SDKs = []Component{{ID: "sdk", Version: "2.0.0", Package: "@kb-labs/sdk", Tarball: "https://example.test/sdk.tgz", SHA256: strings.Repeat("c", 64)}}
+	source.Provenance = []ArtifactProvenance{
+		{Package: "@kb-labs/sdk", Version: "2.0.0", ArtifactProvenance: contracts.ArtifactProvenance{SourceRevision: "release", Integrity: dependencyIntegrity, ContentScope: contracts.ProvenanceScopePackage, PackageSHA256: strings.Repeat("1", 64)}},
+		{Package: "@kb-labs/core-platform", Version: "2.0.1", ArtifactProvenance: contracts.ArtifactProvenance{SourceRevision: "release", Integrity: dependencyIntegrity, ContentScope: contracts.ProvenanceScopePackage, PackageSHA256: strings.Repeat("2", 64)}},
+	}
+	source.Adapters[0].RuntimeDependencies = []contracts.RuntimeDependency{
+		{From: source.Adapters[0].Package, Package: "@kb-labs/sdk", Range: "^2.0.0", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: dependencyIntegrity, DependencyType: "dependency", Owner: "platform"},
+		{From: "@kb-labs/sdk", Package: "@kb-labs/core-platform", Range: "^2.0.0", Version: "2.0.1", SHA256: strings.Repeat("b", 64), Integrity: dependencyIntegrity, DependencyType: "dependency", Owner: "platform"},
+	}
+	if err := Validate(source); err != nil {
+		t.Fatalf("Validate rejected adapter → SDK → core platform closure: %v", err)
+	}
+
+	source.Adapters[0].RuntimeDependencies[1].Integrity = "sha512-" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 64)))
+	if err := Validate(source); err == nil || !strings.Contains(err.Error(), "exact sealed") {
+		t.Fatalf("Validate error = %v; want mismatch with sealed provenance", err)
+	}
+}
+
 func TestMarketplaceRuntimeDependenciesFailClosedOnInvalidIdentityOrOwnership(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -176,7 +199,7 @@ func TestMarketplaceRuntimeDependenciesFailClosedOnInvalidIdentityOrOwnership(t 
 		t.Run(test.name, func(t *testing.T) {
 			source := marketplaceDefaultsFixture()
 			dependency := contracts.RuntimeDependency{
-				Package: "@kb-labs/shared-contracts", Range: "^2.0.0", Version: "2.0.3", SHA256: strings.Repeat("d", 64),
+				From: source.Adapters[0].Package, Package: "@kb-labs/shared-contracts", Range: "^2.0.0", Version: "2.0.3", SHA256: strings.Repeat("d", 64),
 				Integrity: "sha512-" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("y", 64))), DependencyType: "dependency", Owner: "marketplace",
 				Source: &contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
 			}
@@ -187,6 +210,25 @@ func TestMarketplaceRuntimeDependenciesFailClosedOnInvalidIdentityOrOwnership(t 
 				t.Fatalf("Seal error = %v; want mention of %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestResolvedRuntimeDependencyPinsMustMatchVerifiedAdapterMetadata(t *testing.T) {
+	source := marketplaceDefaultsFixture()
+	dependency := contracts.RuntimeDependency{
+		From: source.Adapters[0].Package, Package: "@kb-labs/shared-contracts", Range: "^2.0.0", Version: "2.0.1", SHA256: strings.Repeat("d", 64),
+		Integrity: "sha512-" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("y", 64))), DependencyType: "dependency", Owner: "marketplace",
+		Source: &contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
+	}
+	source.Adapters[0].RuntimeDependencies = []contracts.RuntimeDependency{dependency}
+	selected := []contracts.MarketplacePackagePin{source.MarketplaceDefaults[0]}
+	selected[0].RuntimeDependencies = []contracts.RuntimeDependency{dependency}
+	if err := ValidateMarketplaceRuntimeDependencyPins(selected, source.Adapters); err != nil {
+		t.Fatalf("valid plan pin rejected: %v", err)
+	}
+	selected[0].RuntimeDependencies[0].SHA256 = strings.Repeat("e", 64)
+	if err := ValidateMarketplaceRuntimeDependencyPins(selected, source.Adapters); err == nil {
+		t.Fatal("tampered runtime dependency pin was accepted")
 	}
 }
 

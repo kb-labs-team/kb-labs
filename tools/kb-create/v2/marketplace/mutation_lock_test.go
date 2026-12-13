@@ -29,7 +29,7 @@ func TestMutationLeaseSerializesAndOnlyOwnerReleases(t *testing.T) {
 		t.Fatalf("contender error = %#v, want typed busy owner", err)
 	}
 	diagnostic := MutationBusyDiagnostic(err)
-	if diagnostic == nil || diagnostic.Code != "KB_MARKETPLACE_MUTATION_BUSY" || !strings.Contains(diagnostic.Hint, ".kb/v2/marketplace.lock.guard") {
+	if diagnostic == nil || diagnostic.Code != "KB_MARKETPLACE_MUTATION_BUSY" || !strings.Contains(diagnostic.Hint, "state/marketplace.lock.guard") {
 		t.Fatalf("busy diagnostic = %#v", diagnostic)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -73,7 +73,7 @@ func TestMutationLeaseCanonicalizesSymlinkedInstallRoot(t *testing.T) {
 	}
 	defer lease.Release()
 
-	canonicalDir, err := filepath.EvalSymlinks(filepath.Join(aliasRoot, ".kb", "v2"))
+	canonicalDir, err := filepath.EvalSymlinks(filepath.Join(aliasRoot, "state"))
 	if err != nil {
 		t.Fatal(err)
 	}

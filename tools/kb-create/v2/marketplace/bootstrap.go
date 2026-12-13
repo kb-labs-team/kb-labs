@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -38,12 +39,13 @@ type BootstrapSealedArtifact struct {
 }
 
 type BootstrapAdapterPin struct {
-	ID        string                         `json:"id"`
-	Package   string                         `json:"package"`
-	Version   string                         `json:"version"`
-	SHA256    string                         `json:"sha256"`
-	Integrity string                         `json:"integrity"`
-	Source    contracts.MarketplaceSourcePin `json:"source"`
+	ID                  string                         `json:"id"`
+	Package             string                         `json:"package"`
+	Version             string                         `json:"version"`
+	SHA256              string                         `json:"sha256"`
+	Integrity           string                         `json:"integrity"`
+	Source              contracts.MarketplaceSourcePin `json:"source"`
+	RuntimeDependencies []contracts.RuntimeDependency  `json:"runtimeDependencies,omitempty"`
 }
 
 type BootstrapRequest struct {
@@ -159,7 +161,7 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	lockToken := bootstrapper.MutationLock
 	request.MutationLock = &lockToken
 	for _, pin := range pins {
-		request.Adapters = append(request.Adapters, BootstrapAdapterPin{ID: pin.ID, Package: pin.Package, Version: pin.Version, SHA256: pin.SHA256, Integrity: pin.Integrity, Source: pin.Source})
+		request.Adapters = append(request.Adapters, BootstrapAdapterPin{ID: pin.ID, Package: pin.Package, Version: pin.Version, SHA256: pin.SHA256, Integrity: pin.Integrity, Source: pin.Source, RuntimeDependencies: pin.RuntimeDependencies})
 	}
 	for _, artifact := range sealed {
 		if artifact.Package == "" || artifact.SHA256 == "" {
@@ -207,7 +209,14 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 			message := envelope.Error.Message
 			return nil, &MutationBusyError{Stale: strings.Contains(strings.ToLower(message), "stale"), Message: message}
 		}
-		return nil, fmt.Errorf("Marketplace bootstrap failed: %s: %s", envelope.Error.Code, envelope.Error.Message)
+		message := fmt.Sprintf("Marketplace bootstrap failed: %s: %s", envelope.Error.Code, envelope.Error.Message)
+		if envelope.Error.Hint != "" {
+			message += " Hint: " + envelope.Error.Hint
+		}
+		if diagnostic, ok := envelope.Error.Details["packageManagerDiagnostic"].(string); ok && diagnostic != "" {
+			message += " Package manager: " + diagnostic
+		}
+		return nil, errors.New(message)
 	}
 	if runErr != nil {
 		return nil, fmt.Errorf("run Marketplace bootstrap command: %w", runErr)

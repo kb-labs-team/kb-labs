@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/kb-labs/create/v2/catalog"
@@ -29,6 +30,11 @@ func TestPlanKeepsMarketplaceDefaultsOutsidePlatformArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seal fixture package provenance: %v", err)
 	}
+	withProvenance.Adapters[0].RuntimeDependencies = []contracts.RuntimeDependency{{
+		From: withProvenance.Adapters[0].Package, Package: "@kb-labs/shared-contracts", Range: "^2.0.0", Version: "2.0.1", SHA256: strings.Repeat("d", 64),
+		Integrity: "sha512-" + base64.StdEncoding.EncodeToString(make([]byte, 64)), DependencyType: "dependency", Owner: "marketplace",
+		Source: &contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
+	}}
 	adapter := withProvenance.Adapters[0]
 	withProvenance.MarketplaceDefaults = []contracts.MarketplacePackagePin{{
 		ID: adapter.ID, Package: adapter.Package, Version: adapter.Version,
@@ -53,6 +59,9 @@ func TestPlanKeepsMarketplaceDefaultsOutsidePlatformArtifacts(t *testing.T) {
 	if len(plan.MarketplaceDefaults) != 1 || plan.MarketplaceDefaults[0].Package != adapter.Package ||
 		plan.MarketplaceDefaults[0].Version != adapter.Version || plan.MarketplaceDefaults[0].PlatformVersion != withProvenance.Platforms[0].Version || plan.MarketplaceDefaults[0].SHA256 != adapter.SHA256 {
 		t.Fatalf("resolved Marketplace defaults = %#v", plan.MarketplaceDefaults)
+	}
+	if got := plan.MarketplaceDefaults[0].RuntimeDependencies; len(got) != 1 || got[0].Package != "@kb-labs/shared-contracts" || got[0].Owner != "marketplace" || got[0].Source == nil || got[0].Source.URL != "https://registry.npmjs.org" {
+		t.Fatalf("resolved runtime dependency pins = %#v", got)
 	}
 	if len(plan.ProviderBindings) != 1 || plan.ProviderBindings[0].AdapterID != adapter.ID {
 		t.Fatalf("provider binding = %#v", plan.ProviderBindings)

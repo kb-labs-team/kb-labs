@@ -95,13 +95,16 @@ export class RegistryPackageSource implements MarketplaceSource {
   }
 
   async verifyArtifact(pkg: ResolvedPackage, expectedSha256: string, options?: { offline?: boolean }): Promise<void> {
-    if (!/^[a-f0-9]{64}$/.test(expectedSha256) || !pkg.downloadUrl || !pkg.integrity) {
+    if (!/^[a-f0-9]{64}$/.test(expectedSha256) || !pkg.integrity) {
       throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Candidate artifact pins are incomplete', pkg.id);
     }
     const cached = await readCachedArtifact(this.artifactCacheRoot, expectedSha256);
     let tarball = cached;
     if (!tarball) {
       if (options?.offline) { throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Verified Marketplace archive is missing from the offline cache.', pkg.id); }
+      if (!pkg.downloadUrl) {
+        throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Candidate artifact pins are incomplete', pkg.id);
+      }
       const url = this.resolveDownloadUrl(pkg.downloadUrl, pkg.id);
       const response = await this.fetch(url, pkg.id);
       if (!response.ok) {

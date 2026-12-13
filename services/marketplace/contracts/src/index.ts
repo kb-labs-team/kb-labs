@@ -11,6 +11,7 @@ export type {
   MarketplaceSourceResolution,
   MarketplaceInstallOptions,
   MarketplaceBootstrapAdapterPin,
+  MarketplaceBootstrapRuntimeDependency,
   MarketplaceBootstrapRequest,
   MarketplaceBootstrapResult,
   MarketplaceBootstrapPreservedEntry,

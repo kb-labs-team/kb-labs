@@ -3,7 +3,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { MarketplaceBootstrapRequest, MarketplaceSource } from '@kb-labs/marketplace-contracts';
+import type { MarketplaceBootstrapRequest, MarketplaceBootstrapRuntimeDependency, MarketplaceSource } from '@kb-labs/marketplace-contracts';
 import type { InstalledPackage, ResolvedPackage } from '@kb-labs/marketplace-contracts';
 import type { MarketplaceAdapterEntry, MarketplaceEntry } from '@kb-labs/plugin-contracts';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
@@ -23,6 +23,7 @@ interface FixturePin {
   sha256: string;
   integrity: string;
   kind?: 'adapter' | 'plugin';
+  runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[];
 }
 
 class FixtureMarketplaceSource implements MarketplaceSource {
@@ -32,6 +33,8 @@ class FixtureMarketplaceSource implements MarketplaceSource {
   readonly verified: Array<{ package: string; sha256: string }> = [];
   readonly rolledBack: string[] = [];
   readonly committed: string[] = [];
+  readonly stagedRuntimeDependencies: MarketplaceBootstrapRuntimeDependency[] = [];
+  failStageVerification = false;
   failInstallPackage?: string;
   failVerifyPackage?: string;
   installHook?: () => Promise<void>;
@@ -62,7 +65,17 @@ class FixtureMarketplaceSource implements MarketplaceSource {
     }
   }
 
-  async verifyBootstrapStage(): Promise<void> {}
+  async verifyBootstrapStage(_root: string, _sealed: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies: MarketplaceBootstrapRuntimeDependency[] = []): Promise<void> {
+    this.stagedRuntimeDependencies.push(...runtimeDependencies);
+    if (this.failStageVerification) { throw new Error('fixture staged graph verification failed'); }
+  }
+
+  async prepareRuntimeDependency(dependency: MarketplaceBootstrapRuntimeDependency, root: string): Promise<void> {
+    const archivePath = path.join(root, '.kb', 'v2', 'cache', 'marketplace', 'packages', `${dependency.sha256}.tgz`);
+    await fs.mkdir(path.dirname(archivePath), { recursive: true });
+    await fs.writeFile(archivePath, 'fixture-runtime-archive');
+    await fs.appendFile(path.join(root, 'pnpm-workspace.yaml'), `\n# fixture override ${dependency.package}\n`);
+  }
 
   async resolve(spec: string): Promise<ResolvedPackage> {
     const result = await this.resolveIdentity(spec);
@@ -139,13 +152,14 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     if (!temporaryRoot) { throw new Error('test root has not been created'); }
     return {
       schema: 'kb.marketplace.bootstrap/v1',
-      adapters: adapters.map(({ id, package: packageName, version, sha256: digest, integrity: pinIntegrity }) => ({
+      adapters: adapters.map(({ id, package: packageName, version, sha256: digest, integrity: pinIntegrity, runtimeDependencies }) => ({
         id,
         package: packageName,
         version,
         sha256: digest,
         integrity: pinIntegrity,
         source: { kind: 'npm', url: sourceUrl },
+        ...(runtimeDependencies ? { runtimeDependencies } : {}),
       })),
       sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.120.1', sha256: '1'.repeat(64) }],
       pnpm: { node: '/runtime/node', script: '/runtime/pnpm.cjs', corepackHome: '/runtime/corepack', offline: false, cacheDir: '/runtime/cache', storeDir: '/runtime/store' },
@@ -251,7 +265,46 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
   });
 
+  it('passes exact platform runtime dependency closure through staged verification', async () => {
+    const pin: FixturePin = {
+      id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity,
+      runtimeDependencies: [{
+        from: '@kb-labs/adapters-fs', package: '@kb-labs/platform-core', range: '^2.120.0', version: '2.120.1', sha256: '1'.repeat(64),
+        integrity: `sha512-${Buffer.alloc(64, 1).toString('base64')}`, dependencyType: 'dependency', owner: 'platform',
+      }],
+    };
+    const { service, source, root } = await createService([pin]);
+    await expect(service.bootstrapAdapters(request([pin]))).resolves.toMatchObject({ installed: [{ id: pin.id }] });
+    expect(source.verified).toEqual([{ package: pin.package, sha256: pin.sha256 }]);
+    expect(source.installed).toEqual([pin.package]);
+    expect(source.stagedRuntimeDependencies).toEqual(pin.runtimeDependencies);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).not.toBeNull();
+  });
+
   // case: S-353.2
+  it('restores runtime override files and archive cache when staged verification fails', async () => {
+    const bytes = Buffer.from('fixture-runtime-archive');
+    const dependency: MarketplaceBootstrapRuntimeDependency = {
+      from: '@kb-labs/adapters-fs', package: '@kb-labs/shared-contracts', range: '^2.0.0', version: '2.0.1',
+      sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+      integrity: `sha512-${crypto.createHash('sha512').update(bytes).digest('base64')}`,
+      dependencyType: 'dependency', owner: 'marketplace', source: { kind: 'npm', url: sourceUrl },
+    };
+    const pin: FixturePin = {
+      id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity,
+      runtimeDependencies: [dependency],
+    };
+    const { service, source, root } = await createService([pin]);
+    source.failStageVerification = true;
+    const workspacePath = path.join(root, 'pnpm-workspace.yaml');
+    await fs.writeFile(workspacePath, 'overrides:\n  existing: 1.0.0\n');
+    await expect(service.bootstrapAdapters(request([pin]))).rejects.toThrow('fixture staged graph verification failed');
+    expect(await fs.readFile(workspacePath, 'utf8')).toBe('overrides:\n  existing: 1.0.0\n');
+    await expect(fs.stat(path.join(root, '.kb', 'v2', 'cache', 'marketplace', 'packages', `${dependency.sha256}.tgz`)))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
+  });
+
   it('preserves a disabled active adapter over a candidate default with the same identity', async () => {
     const active = { id: 'filesystem-storage', package: '@vendor/fs-previous', version: '2.119.0', sha256, integrity };
     const { service, source, root } = await createService([active]);

@@ -577,7 +577,7 @@ func ValidateMarketplacePinSubset(selected, verified []contracts.MarketplacePack
 	for _, candidate := range selected {
 		found := false
 		for _, pin := range verified {
-			if candidate == pin {
+			if candidate.ID == pin.ID && candidate.Package == pin.Package && candidate.Version == pin.Version && candidate.PlatformVersion == pin.PlatformVersion && candidate.SHA256 == pin.SHA256 && candidate.Integrity == pin.Integrity && candidate.Source == pin.Source {
 				found = true
 				break
 			}

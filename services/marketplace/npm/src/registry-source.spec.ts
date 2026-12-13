@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { RegistryPackageSource } from './registry-source.js';
+import { writeCachedArtifact } from './artifact-cache.js';
 
 describe('RegistryPackageSource', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -36,6 +37,25 @@ describe('RegistryPackageSource', () => {
     await expect(source.verifyArtifact(pkg, sha256)).resolves.toBeUndefined();
     await expect(source.verifyArtifact(pkg, 'f'.repeat(64))).rejects.toMatchObject({ code: 'INTEGRITY_MISMATCH' });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('verifies an offline preserved Registry archive from cache without a download URL', async () => {
+    const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-registry-archive-cache-'));
+    try {
+      const tarball = Buffer.from('cached signed Registry adapter archive');
+      const sha256 = createHash('sha256').update(tarball).digest('hex');
+      const integrity = `sha512-${createHash('sha512').update(tarball).digest('base64')}`;
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      await writeCachedArtifact(cacheRoot, sha256, tarball);
+      const source = new RegistryPackageSource({ registryUrl: 'https://registry.test', signingPublicKey: 'key', artifactCacheRoot: cacheRoot });
+      await expect(source.verifyArtifact({
+        id: '@vendor/adapter', version: '1.0.0', integrity, primaryKind: 'adapter', source: 'marketplace',
+      }, sha256, { offline: true })).resolves.toBeUndefined();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      await fs.rm(cacheRoot, { recursive: true, force: true });
+    }
   });
 
   it('passes an exact requested version and preserves canonical Registry identity', async () => {

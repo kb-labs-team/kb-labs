@@ -67,7 +67,7 @@ func MutationBusyDiagnostic(cause error) *diag.Diag {
 	if busy.Stale {
 		message = "A stale Marketplace package mutation lease is blocking this operation."
 	}
-	hint := "Wait for any active kb-create update or kb marketplace install, uninstall, link, or update process to finish. If none are running and the lease is stale, remove <install-root>/.kb/v2/marketplace.lock.guard, then retry."
+	hint := "Wait for any active kb-create update or kb marketplace install, uninstall, link, or update process to finish. If none are running and the lease is stale, remove <install-root>/state/marketplace.lock.guard, then retry."
 	return contracts.NewDiag("KB_MARKETPLACE_MUTATION_BUSY", message, hint, cause)
 }
 
@@ -86,7 +86,7 @@ func AcquireMutationLease(ctx context.Context, installRoot string) (*MutationLea
 	if err != nil {
 		return nil, err
 	}
-	guard := filepath.Join(root, ".kb", "v2", "marketplace.lock.guard")
+	guard := filepath.Join(root, "state", "marketplace.lock.guard")
 	if err := os.MkdirAll(filepath.Dir(guard), 0o700); err != nil {
 		return nil, err
 	}
@@ -175,5 +175,5 @@ func GuardPath(platformRoot string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(layout.Root, ".kb", "v2", "marketplace.lock.guard"), nil
+	return filepath.Join(layout.Root, "state", "marketplace.lock.guard"), nil
 }

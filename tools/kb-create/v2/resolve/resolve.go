@@ -445,6 +445,7 @@ func resolveMarketplaceDefaults(source catalog.Catalog, platformVersion, sdkVers
 		if adapter == nil {
 			return nil, incompatible("adapter", pin.ID, pin.Version, "Marketplace adapter "+pin.ID, "is not compatible with this release index")
 		}
+		pin.RuntimeDependencies = append([]contracts.RuntimeDependency(nil), adapter.RuntimeDependencies...)
 		defaults = append(defaults, pin)
 		if err := compatible(adapter.PlatformRange, platformVersion, "adapter", adapter.ID, "Marketplace adapter "+adapter.ID+" platform", operation); err != nil {
 			return nil, err

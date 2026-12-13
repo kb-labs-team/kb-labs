@@ -674,11 +674,11 @@ func TestPnpmSealedArtifactOverridesFollowInstallUpdateAndRollback(t *testing.T)
 	root := t.TempDir()
 	cacheRoot := t.TempDir()
 	workspace := filepath.Join(root, "pnpm-workspace.yaml")
-	if err := os.WriteFile(workspace, []byte("autoInstallPeers: false\noverrides:\n  lodash: 4.17.21\n"), 0o600); err != nil {
+	if err := os.WriteFile(workspace, []byte("autoInstallPeers: false\noverrides:\n  lodash: 4.17.21\n  stale-marketplace-relative: file:.kb/v2/cache/marketplace/packages/old.tgz\n  stale-marketplace-canonical: file:/private/tmp/install/.kb/v2/cache/marketplace/packages/old.tgz\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	packageJSON := filepath.Join(root, "package.json")
-	packageData := []byte("{\"name\":\"kb-platform\",\"dependencies\":{\"@kb-labs/extra-plugin\":\"file:plugins/extra-plugin\"}}\n")
+	packageData := []byte("{\"name\":\"kb-platform\",\"dependencies\":{\"@kb-labs/extra-plugin\":\"file:plugins/extra-plugin\",\"@kb-labs/old-runtime\":\"file:.kb/v2/cache/marketplace/packages/old.tgz\"}}\n")
 	if err := os.WriteFile(packageJSON, packageData, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -703,6 +703,19 @@ func TestPnpmSealedArtifactOverridesFollowInstallUpdateAndRollback(t *testing.T)
 	if err := pm.Install([]contracts.Artifact{old, oldRuntime}); err != nil {
 		t.Fatalf("initial install: %v", err)
 	}
+	cleanedPackageData, err := os.ReadFile(packageJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cleanedPackage struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	if err := json.Unmarshal(cleanedPackageData, &cleanedPackage); err != nil {
+		t.Fatal(err)
+	}
+	if cleanedPackage.Dependencies["@kb-labs/extra-plugin"] != "file:plugins/extra-plugin" || cleanedPackage.Dependencies["@kb-labs/old-runtime"] != "" {
+		t.Fatalf("initial install did not remove only the outgoing Marketplace provider: %#v", cleanedPackage.Dependencies)
+	}
 	assertSealedArtifactOverrides(t, workspace, cacheRoot, []contracts.Artifact{old, oldRuntime})
 	runner.packages = []contracts.Artifact{updated}
 	if err := pm.Install([]contracts.Artifact{updated}); err != nil {
@@ -716,7 +729,7 @@ func TestPnpmSealedArtifactOverridesFollowInstallUpdateAndRollback(t *testing.T)
 	if err := pm.Restore([]contracts.Artifact{old, oldRuntime}); err != nil {
 		t.Fatalf("rollback package restore: %v", err)
 	}
-	if got, err := os.ReadFile(packageJSON); err != nil || string(got) != string(packageData) {
+	if got, err := os.ReadFile(packageJSON); err != nil || string(got) != string(cleanedPackageData) {
 		t.Fatalf("rollback changed extra registered plugin specs: data=%q err=%v", got, err)
 	}
 	workspaceData, err := os.ReadFile(workspace)
@@ -996,6 +1009,9 @@ func assertSealedArtifactOverrides(t *testing.T, workspace, cacheRoot string, ar
 			if _, exists := wantNames[name]; !exists {
 				t.Fatalf("stale sealed override remains for %s: %q", name, value)
 			}
+		}
+		if strings.HasPrefix(value, "file:.kb/v2/cache/marketplace/packages/") || strings.Contains(value, "/.kb/v2/cache/marketplace/packages/") {
+			t.Fatalf("stale Marketplace runtime override remains for %s: %q", name, value)
 		}
 	}
 }

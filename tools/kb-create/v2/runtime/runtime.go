@@ -14,6 +14,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/doctor"
 	"github.com/kb-labs/create/v2/lifecycle"
@@ -294,14 +295,32 @@ func bootstrapMarketplaceDefaults(ctx context.Context, plan contracts.ResolvedIn
 	if len(installed) != len(plan.MarketplaceDefaults) {
 		return nil, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "Marketplace bootstrap result", fmt.Errorf("Marketplace returned %d installed records for %d exact pins", len(installed), len(plan.MarketplaceDefaults)))
 	}
-	for index, pin := range plan.MarketplaceDefaults {
-		result := installed[index]
+	installedByID := make(map[string]contracts.MarketplaceInstallRecord, len(installed))
+	for _, result := range installed {
+		if result.ID == "" {
+			return nil, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "Marketplace bootstrap result", fmt.Errorf("Marketplace returned an installed record without an identity"))
+		}
+		if _, duplicate := installedByID[result.ID]; duplicate {
+			return nil, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "Marketplace bootstrap result", fmt.Errorf("Marketplace returned duplicate installed record %q", result.ID))
+		}
+		installedByID[result.ID] = result
+	}
+	for _, pin := range plan.MarketplaceDefaults {
+		result, exists := installedByID[pin.ID]
+		if !exists {
+			return nil, contracts.MarketplaceInstallDiagnostic(pin.Package+"@"+pin.Version, pin.Source.Kind, fmt.Errorf("Marketplace result omitted sealed package identity %q", pin.ID))
+		}
 		if result.ID != pin.ID || result.Package != pin.Package || result.Version != pin.Version || result.SHA256 != pin.SHA256 || result.Integrity != pin.Integrity || result.Source != pin.Source.Kind || result.SourceURL != pin.Source.URL || result.PrimaryKind != "adapter" || result.SignatureStatus == "" {
 			return nil, contracts.MarketplaceInstallDiagnostic(pin.Package+"@"+pin.Version, pin.Source.Kind, fmt.Errorf("Marketplace result did not match the sealed package identity, version, digest, integrity or source"))
 		}
 		if result.Spec == "" {
-			installed[index].Spec = pin.Package + "@" + pin.Version
+			result.Spec = pin.Package + "@" + pin.Version
 		}
+		installedByID[pin.ID] = result
+	}
+	installed = installed[:0]
+	for _, pin := range plan.MarketplaceDefaults {
+		installed = append(installed, installedByID[pin.ID])
 	}
 	byID := make(map[string]contracts.MarketplaceInstallRecord, len(preserved)+len(installed))
 	for _, entry := range preserved {
@@ -545,6 +564,26 @@ func Rollback(platformRoot, snapshotID string, deps Dependencies) (contracts.Sna
 	ownershipPins := deps.MarketplaceOwnershipPins
 	if ownershipPins == nil {
 		ownershipPins = active.Plan.MarketplaceDefaults
+	}
+	hasRuntimeDependencyPins := false
+	for _, pin := range active.Plan.MarketplaceDefaults {
+		if len(pin.RuntimeDependencies) > 0 {
+			hasRuntimeDependencyPins = true
+			break
+		}
+	}
+	if hasRuntimeDependencyPins {
+		verifiedRelease, verifyErr := catalog.DecodeVerified(active.Plan.ReleaseCatalog)
+		if verifyErr != nil {
+			return snapshot, fmt.Errorf("rollback: target release catalog is invalid: %w", verifyErr)
+		}
+		targetCatalog, catalogErr := verifiedRelease.Catalog()
+		if catalogErr != nil {
+			return snapshot, fmt.Errorf("rollback: read target release catalog: %w", catalogErr)
+		}
+		if err := catalog.ValidateMarketplaceRuntimeDependencyPins(active.Plan.MarketplaceDefaults, targetCatalog.Adapters); err != nil {
+			return snapshot, fmt.Errorf("rollback: target Marketplace runtime dependencies do not match the verified target release: %w", err)
+		}
 	}
 	if deps.MarketplaceOwnershipPins != nil {
 		if err := marketplace.ValidateMarketplacePinSubset(active.Plan.MarketplaceDefaults, deps.MarketplaceOwnershipPins); err != nil {

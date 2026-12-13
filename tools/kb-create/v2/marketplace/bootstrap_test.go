@@ -27,7 +27,8 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 	}
 	pin := contracts.MarketplacePackagePin{
 		ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: testSHA512Integrity(),
-		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
+		Source:              contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
+		RuntimeDependencies: []contracts.RuntimeDependency{{From: "@kb-labs/adapters-fs", Package: "@kb-labs/shared-contracts", Range: "^2.0.0", Version: "2.0.1", SHA256: strings.Repeat("e", 64), Integrity: testSHA512Integrity(), DependencyType: "dependency", Owner: "marketplace", Source: &contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}}},
 	}
 	var gotInvocation toolchain.Invocation
 	bootstrapper := MachineBootstrapper{
@@ -39,7 +40,7 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 			if err != nil {
 				t.Fatalf("decode bootstrap request: %v", err)
 			}
-			if request.Schema != BootstrapSchema || len(request.Adapters) != 1 || request.Adapters[0] != (BootstrapAdapterPin{ID: pin.ID, Package: pin.Package, Version: pin.Version, SHA256: pin.SHA256, Integrity: pin.Integrity, Source: pin.Source}) {
+			if request.Schema != BootstrapSchema || len(request.Adapters) != 1 || !reflect.DeepEqual(request.Adapters[0], BootstrapAdapterPin{ID: pin.ID, Package: pin.Package, Version: pin.Version, SHA256: pin.SHA256, Integrity: pin.Integrity, Source: pin.Source, RuntimeDependencies: pin.RuntimeDependencies}) {
 				t.Fatalf("bootstrap request pins = %#v", request)
 			}
 			if request.Pnpm.Node != "/usr/bin/node" || request.Pnpm.Script != "/opt/corepack/pnpm.cjs" {

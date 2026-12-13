@@ -95,6 +95,25 @@ func TestApplyBootstrapsPinnedMarketplaceDefaultsBeforeHostStart(t *testing.T) {
 	}
 }
 
+func TestMarketplaceBootstrapResultsAreMatchedByIdentityAcrossMixedOwnership(t *testing.T) {
+	root := t.TempDir()
+	first := contracts.MarketplacePackagePin{ID: "default-fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: "sha512-first", Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}}
+	second := contracts.MarketplacePackagePin{ID: "default-http", Package: "@kb-labs/adapters-http", Version: "2.0.0", SHA256: strings.Repeat("b", 64), Integrity: "sha512-second", Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}}
+	plan := planIn(root, "mixed-marketplace-ownership")
+	plan.MarketplaceDefaults = []contracts.MarketplacePackagePin{first, second}
+	bootstrap := marketplaceBootstrapFunc(func(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+		// TS returns newly installed/replaced rows followed by preserved rows;
+		// the result order is not the plan's ordering contract.
+		return []contracts.MarketplaceInstallRecord{
+			{ID: second.ID, Package: second.Package, Version: second.Version, SHA256: second.SHA256, Integrity: second.Integrity, Source: second.Source.Kind, SourceURL: second.Source.URL, PrimaryKind: "adapter", SignatureStatus: "unsigned"},
+			{ID: first.ID, Package: first.Package, Version: first.Version, SHA256: first.SHA256, Integrity: first.Integrity, Source: first.Source.Kind, SourceURL: first.Source.URL, PrimaryKind: "adapter", SignatureStatus: "unsigned"},
+		}, nil
+	})
+	if _, err := bootstrapMarketplaceDefaults(context.Background(), plan, bootstrap, nil); err != nil {
+		t.Fatalf("bootstrapMarketplaceDefaults rejected valid mixed-ownership results: %v", err)
+	}
+}
+
 // case: S-353.3
 func TestApplyMarketplaceBootstrapFailurePreventsHostAndReceiptActivation(t *testing.T) {
 	root := t.TempDir()
@@ -258,7 +277,7 @@ func TestRollbackRestoresTargetMarketplaceLockAndDefaultEntries(t *testing.T) {
 	newPin := contracts.MarketplacePackagePin{ID: "fs", Package: oldPin.Package, Version: "2.1.0", SHA256: strings.Repeat("b", 64), Integrity: "sha512-new", Source: oldPin.Source}
 	bootstrap := func(want contracts.MarketplacePackagePin, expectPreserved bool) MarketplaceBootstrapper {
 		return marketplaceBootstrapFunc(func(_ context.Context, stage string, pins []contracts.MarketplacePackagePin, preserved []marketplace.PreservedEntry, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
-			if len(pins) != 1 || pins[0] != want {
+			if len(pins) != 1 || !reflect.DeepEqual(pins[0], want) {
 				t.Fatalf("bootstrap pins = %#v, want %#v", pins, want)
 			}
 			if expectPreserved && (len(preserved) != 1 || preserved[0].ID != oldPin.ID || preserved[0].Entry.Version != oldPin.Version || preserved[0].ArchiveSHA256() != oldPin.SHA256) {

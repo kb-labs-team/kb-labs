@@ -4,8 +4,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { createServer as createHttpServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isMap, parseDocument } from 'yaml';
 import { assertSealedPlatformOverrides, mergeMinimumReleaseAgeExclude, NpmPackageSource } from './npm-source.js';
 import type { PackageMetadataError, PlatformArtifactPinsError } from './npm-source.js';
 
@@ -14,6 +16,7 @@ interface RegistryPackage {
   tarball: Buffer;
   integrity: string;
   dependencies: Record<string, string>;
+  peerDependencies?: Record<string, string>;
   includeIntegrity: boolean;
 }
 
@@ -24,41 +27,46 @@ function getCorepackHome(): string {
   const cacheRoot = process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache');
   return path.join(cacheRoot, 'node', 'corepack');
 }
+const hostCorepackHome = getCorepackHome();
 
 async function createLocalRegistry(root: string): Promise<{
   url: string;
-  publish: (name: string, options?: { dependencies?: Record<string, string>; includeIntegrity?: boolean; integrity?: string }) => Promise<void>;
+  publish: (name: string, options?: { dependencies?: Record<string, string>; peerDependencies?: Record<string, string>; includeIntegrity?: boolean; integrity?: string; version?: string; exports?: Record<string, unknown>; esmOnly?: boolean }) => Promise<void>;
   close: () => Promise<void>;
 }> {
-  const packages = new Map<string, RegistryPackage>();
+  const packages = new Map<string, Map<string, RegistryPackage>>();
   const server = createHttpServer((request, response) => {
     const requestPath = decodeURIComponent(new URL(request.url ?? '/', `http://${request.headers.host}`).pathname.slice(1));
     const tarballRequest = /^(.*)\/-\/[^/]+$/.exec(requestPath);
     const packageName = tarballRequest?.[1] ?? requestPath;
-    const fixture = packages.get(packageName);
-    if (!fixture) {
+    const fixtures = packages.get(packageName);
+    if (!fixtures || fixtures.size === 0) {
       response.writeHead(404).end('not found');
       return;
     }
     if (tarballRequest) {
+      const version = /-(\d+\.\d+\.\d+)\.tgz$/.exec(requestPath)?.[1];
+      const fixture = version ? fixtures.get(version) : undefined;
+      if (!fixture) { response.writeHead(404).end('not found'); return; }
       response.writeHead(200, { 'content-type': 'application/octet-stream' }).end(fixture.tarball);
       return;
     }
-    const versionData: Record<string, unknown> = {
-      name: packageName,
-      version: fixture.version,
-      kb: { adapter: {} },
-      dependencies: fixture.dependencies,
-      dist: {
-        tarball: `${registryUrl}/${encodeURIComponent(packageName)}/-/${packageName.split('/').at(-1)}-${fixture.version}.tgz`,
-        ...(fixture.includeIntegrity ? { integrity: fixture.integrity } : {}),
-      },
-    };
+    const versions: Record<string, unknown> = {};
+    const time: Record<string, string> = {};
+    for (const fixture of fixtures.values()) {
+      versions[fixture.version] = {
+        name: packageName, version: fixture.version, kb: { adapter: {} }, dependencies: fixture.dependencies, ...(fixture.peerDependencies ? { peerDependencies: fixture.peerDependencies } : {}),
+        dist: {
+          tarball: `${registryUrl}/${encodeURIComponent(packageName)}/-/${packageName.split('/').at(-1)}-${fixture.version}.tgz`,
+          ...(fixture.includeIntegrity ? { integrity: fixture.integrity } : {}),
+        },
+      };
+      time[fixture.version] = new Date().toISOString();
+    }
+    const latest = [...fixtures.keys()].at(-1)!;
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
       name: packageName,
-      'dist-tags': { latest: fixture.version },
-      time: { [fixture.version]: new Date().toISOString() },
-      versions: { [fixture.version]: versionData },
+      'dist-tags': { latest }, time, versions,
     }));
   });
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
@@ -69,30 +77,42 @@ async function createLocalRegistry(root: string): Promise<{
   return {
     url: registryUrl,
     async publish(name, options = {}) {
-      const packageRoot = path.join(root, 'publish', name.replaceAll('/', '__'), 'package');
+      const version = options.version ?? '1.0.0';
+      const packageRoot = path.join(root, 'publish', `${name.replaceAll('/', '__')}-${version}`, 'package');
       await fs.mkdir(packageRoot, { recursive: true });
       await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({
         name,
-        version: '1.0.0',
+        version,
         type: 'module',
         dependencies: options.dependencies ?? {},
+        peerDependencies: options.peerDependencies ?? {},
+        ...(options.exports ? { exports: options.exports } : {}),
         kb: { adapter: { manifest: './manifest.mjs' } },
       }));
+      if (options.esmOnly) {
+        await fs.writeFile(path.join(packageRoot, 'index.mjs'), 'export const fixture = true;');
+      } else {
+        await fs.writeFile(path.join(packageRoot, 'index.js'), 'module.exports = {};');
+      }
       await fs.writeFile(path.join(packageRoot, 'manifest.mjs'), `export const manifest = ${JSON.stringify({
-        schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: name, name, version: '1.0.0',
+        schema: 'kb.adapter/1', manifestVersion: version, id: name, name, version,
         type: 'extension', implements: 'IAdapterFixture', networkRequired: false,
       })};`);
-      const archivePath = path.join(root, 'publish', `${name.replaceAll('/', '__')}.tgz`);
+      const archivePath = path.join(root, 'publish', `${name.replaceAll('/', '__')}-${version}.tgz`);
       execFileSync('tar', ['-czf', archivePath, '-C', path.dirname(packageRoot), 'package']);
       const tarball = await fs.readFile(archivePath);
       const integrity = `sha512-${crypto.createHash('sha512').update(tarball).digest('base64')}`;
-      packages.set(name, {
-        version: '1.0.0',
+      const fixture: RegistryPackage = {
+        version,
         tarball,
         integrity: options.integrity ?? integrity,
         dependencies: options.dependencies ?? {},
+        peerDependencies: options.peerDependencies ?? {},
         includeIntegrity: options.includeIntegrity ?? true,
-      });
+      };
+      const packageVersions = packages.get(name) ?? new Map<string, RegistryPackage>();
+      packageVersions.set(version, fixture);
+      packages.set(name, packageVersions);
     },
     close: () => new Promise<void>((resolve, reject) => {
       server.close((error) => {
@@ -151,6 +171,144 @@ describe('NpmPackageSource', () => {
     }
   });
 
+  it('materializes a verified runtime closure archive in the Marketplace-owned override namespace', async () => {
+    const { root, home } = await createInstallRoot();
+    const registry = await createLocalRegistry(root);
+    try {
+      const packageId = '@kb-labs/shared-contracts';
+      const adapterId = '@kb-labs/adapters-fs';
+      const platformPackage = '@kb-labs/platform-core';
+      await registry.publish(packageId);
+      await registry.publish(packageId, { version: '1.1.0' });
+      await registry.publish(platformPackage, {
+        version: '2.120.1', dependencies: { [packageId]: '^1.0.0' },
+        exports: { '.': { import: './index.mjs' } }, esmOnly: true,
+      });
+      await registry.publish(adapterId, {
+        dependencies: { [platformPackage]: '2.120.1' }, peerDependencies: { [packageId]: '^1.0.0' },
+      });
+      const userPackage = '@kb-labs/user-addon';
+      const localUserPackage = path.join(root, 'plugins', 'user-addon');
+      await fs.mkdir(localUserPackage, { recursive: true });
+      await fs.writeFile(path.join(localUserPackage, 'package.json'), JSON.stringify({ name: userPackage, version: '1.0.0' }));
+      const packageJsonPath = path.join(root, 'package.json');
+      const initialPackageJson = JSON.parse(await fs.readFile(packageJsonPath, 'utf8')) as Record<string, unknown>;
+      initialPackageJson.dependencies = { [userPackage]: 'file:plugins/user-addon' };
+      await fs.writeFile(packageJsonPath, `${JSON.stringify(initialPackageJson, null, 2)}\n`);
+      const source = new NpmPackageSource({ registryUrl: registry.url, artifactCacheRoot: path.join(home, 'artifact-cache') });
+      const pin = await (async () => {
+        const response = await fetch(`${registry.url}/${encodeURIComponent(packageId)}`);
+        const metadata = await response.json() as { versions: Record<string, { dist: { integrity: string } }> };
+        const integrityPin = metadata.versions['1.0.0']!.dist.integrity;
+        const tarballPath = path.join(root, 'publish', `${packageId.replaceAll('/', '__')}-1.0.0.tgz`);
+        const tarball = await fs.readFile(tarballPath);
+        return { sha256: crypto.createHash('sha256').update(tarball).digest('hex'), integrity: integrityPin };
+      })();
+      const marketplacePeer = {
+        from: '@kb-labs/adapters-fs', package: packageId, range: '^1.0.0', version: '1.0.0',
+        sha256: pin.sha256, integrity: pin.integrity, dependencyType: 'peer' as const,
+        owner: 'marketplace' as const, source: { kind: 'npm' as const, url: registry.url },
+      };
+      const platformTarball = path.join(root, 'publish', `${platformPackage.replaceAll('/', '__')}-2.120.1.tgz`);
+      const platformBytes = await fs.readFile(platformTarball);
+      const platformSHA = crypto.createHash('sha256').update(platformBytes).digest('hex');
+      const platformArchiveDir = path.join(root, '.kb', 'v2', 'cache', 'packages');
+      await fs.mkdir(platformArchiveDir, { recursive: true });
+      const platformArchive = path.join(platformArchiveDir, `${platformSHA}.tgz`);
+      await fs.writeFile(platformArchive, platformBytes);
+      (initialPackageJson.dependencies as Record<string, string>)[platformPackage] = `file:.kb/v2/cache/packages/${platformSHA}.tgz`;
+      await fs.writeFile(packageJsonPath, `${JSON.stringify(initialPackageJson, null, 2)}\n`);
+      const runtimeDependencies = [
+        marketplacePeer,
+        {
+          from: adapterId, package: platformPackage, range: '2.120.1', version: '2.120.1',
+          sha256: platformSHA, integrity: `sha512-${crypto.createHash('sha512').update(platformBytes).digest('base64')}`,
+          dependencyType: 'dependency' as const, owner: 'platform' as const,
+        },
+        {
+          from: platformPackage, package: packageId, range: '^1.0.0', version: '1.0.0',
+          sha256: pin.sha256, integrity: pin.integrity, dependencyType: 'dependency' as const,
+          owner: 'marketplace' as const, source: { kind: 'npm' as const, url: registry.url },
+        },
+      ];
+      const cacheDir = path.join(root, 'runtime-cache');
+      await source.prepareRuntimeDependency(marketplacePeer, root, {
+        offline: false,
+        pnpm: { node: process.execPath, script: path.join(root, 'pnpm.cjs'), corepackHome: path.join(root, 'corepack'), offline: false, cacheDir, storeDir: path.join(root, 'store') },
+      });
+      const archive = path.join(root, '.kb', 'v2', 'cache', 'marketplace', 'packages', `${pin.sha256}.tgz`);
+      expect(crypto.createHash('sha256').update(await fs.readFile(archive)).digest('hex')).toBe(pin.sha256);
+      const workspace = await fs.readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8');
+      expect(workspace).toContain(`file:${await fs.realpath(path.join(root, '.kb', 'v2', 'cache'))}/marketplace/packages/${pin.sha256}.tgz`);
+      expect(workspace).toContain(`${packageId}@1.0.0`);
+
+      const canonicalCache = await fs.realpath(path.join(root, '.kb', 'v2', 'cache'));
+      const workspaceDocument = parseDocument(await fs.readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8'));
+      const workspaceOverrides = workspaceDocument.get('overrides', true);
+      if (!isMap(workspaceOverrides)) { throw new Error('test workspace overrides are malformed'); }
+      workspaceOverrides.set(platformPackage, `file:${canonicalCache}/packages/${platformSHA}.tgz`);
+      await fs.writeFile(path.join(root, 'pnpm-workspace.yaml'), workspaceDocument.toString());
+      const corepackHome = hostCorepackHome;
+      await isolatePnpmEnvironment(home, registry.url, path.join(home, 'pnpm-store'));
+      const adapter = await source.resolve(`${adapterId}@1.0.0`);
+      const adapterArchive = await fs.readFile(path.join(root, 'publish', `${adapterId.replaceAll('/', '__')}-1.0.0.tgz`));
+      const adapterSHA = crypto.createHash('sha256').update(adapterArchive).digest('hex');
+      await source.verifyArtifact(adapter, adapterSHA);
+      const pnpmScript = path.join(corepackHome, 'v1', 'pnpm', '11.4.0', 'bin', 'pnpm.cjs');
+      try { await source.install(adapter, root, { bootstrap: {
+        sha256: adapterSHA,
+        pnpm: { node: process.execPath, script: pnpmScript, corepackHome, offline: false, cacheDir: home, storeDir: path.join(home, 'pnpm-store') },
+        sealedArtifacts: [{ package: platformPackage, version: '2.120.1', sha256: platformSHA }],
+        runtimeDependencies,
+      } }); } catch (error) {
+        const diagnostics = (error as { packageManagerDiagnostics?: unknown }).packageManagerDiagnostics;
+        throw new Error(`pnpm bootstrap fixture failed: ${JSON.stringify(diagnostics)}`);
+      }
+      const sealedArtifacts = [{ package: platformPackage, version: '2.120.1', sha256: platformSHA }];
+      await source.verifyBootstrapStage(root, sealedArtifacts, runtimeDependencies);
+      const installedPackageJson = JSON.parse(await fs.readFile(packageJsonPath, 'utf8')) as { dependencies?: Record<string, string> };
+      expect(installedPackageJson.dependencies?.[userPackage]).toBe('file:plugins/user-addon');
+      expect(installedPackageJson.dependencies?.[packageId]).toBe(`file:.kb/v2/cache/marketplace/packages/${pin.sha256}.tgz`);
+      const virtualStore = path.join(root, 'node_modules', '.pnpm');
+      const entries = await fs.readdir(virtualStore);
+      const packageRoots = entries.filter(entry => entry.includes('shared-contracts'))
+        .map(entry => path.join(virtualStore, entry, 'node_modules', ...packageId.split('/'), 'package.json'));
+      const installedVersions = await Promise.all(packageRoots.map(async packagePath => {
+        const installed = JSON.parse(await fs.readFile(packagePath, 'utf8')) as { name?: string; version?: string };
+        return installed.name === packageId ? installed.version : undefined;
+      }));
+      expect(installedVersions, `pnpm virtual store entries: ${entries.join(', ')}`).toContain('1.0.0');
+      const lock = await fs.readFile(path.join(root, 'pnpm-lock.yaml'), 'utf8');
+      expect(lock).toContain(packageId);
+      expect(lock).toContain('file:');
+
+      const competingRoot = path.join(virtualStore, '@kb-labs+shared-contracts@1.1.0', 'node_modules', ...packageId.split('/'));
+      await fs.mkdir(competingRoot, { recursive: true });
+      await fs.writeFile(path.join(competingRoot, 'package.json'), JSON.stringify({ name: packageId, version: '1.1.0', main: 'index.js' }));
+      await fs.writeFile(path.join(competingRoot, 'index.js'), 'module.exports = {};');
+      const adapterEntry = entries.find(entry => entry.startsWith('@kb-labs+adapters-fs@1.0.0'));
+      if (!adapterEntry) { throw new Error('test adapter virtual store entry is missing'); }
+      const adapterRoot = path.join(virtualStore, adapterEntry, 'node_modules', ...adapterId.split('/'));
+      const resolveFromAdapter = createRequire(path.join(adapterRoot, 'package.json'));
+      let actualProviderLink: string | undefined;
+      for (const searchPath of resolveFromAdapter.resolve.paths(packageId) ?? []) {
+        const candidate = path.join(searchPath, ...packageId.split('/'));
+        if ((await fs.lstat(candidate).catch(() => undefined))?.isSymbolicLink()) {
+          actualProviderLink = candidate;
+          break;
+        }
+      }
+      if (!actualProviderLink) { throw new Error('test could not locate the actual Node peer provider link'); }
+      await fs.rm(actualProviderLink, { force: true });
+      await fs.symlink(competingRoot, actualProviderLink, 'dir');
+      await expect(source.verifyBootstrapStage(root, sealedArtifacts, runtimeDependencies))
+        .rejects.toThrow('resolves to an unpinned package instance');
+    } finally {
+      await registry.close();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('keeps the verified SRI when pnpm lock records an offline file archive without registry integrity', async () => {
     const fixtureRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-offline-file-install-'));
     const registry = await createLocalRegistry(fixtureRoot);
@@ -163,7 +321,7 @@ describe('NpmPackageSource', () => {
       await registry.publish(packageId);
       const source = new NpmPackageSource({ registryUrl: registry.url, artifactCacheRoot });
       const resolved = await source.resolve(`${packageId}@1.0.0`);
-      const archive = await fs.readFile(path.join(fixtureRoot, 'publish', `${packageId.replaceAll('/', '__')}.tgz`));
+      const archive = await fs.readFile(path.join(fixtureRoot, 'publish', `${packageId.replaceAll('/', '__')}-1.0.0.tgz`));
       const sha256 = crypto.createHash('sha256').update(archive).digest('hex');
       await source.verifyArtifact(resolved, sha256);
 

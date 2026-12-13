@@ -368,6 +368,9 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	if err := marketplace.ValidateMarketplacePinSubset(plan.MarketplaceDefaults, verifiedCatalog.MarketplaceDefaults); err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid, "the update plan contains an unverified Marketplace pin", updateActivationRetryHint(input), err)
 	}
+	if err := catalog.ValidateMarketplaceRuntimeDependencyPins(plan.MarketplaceDefaults, verifiedCatalog.Adapters); err != nil {
+		return updateCommandResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid, "the update plan contains unverified Marketplace runtime dependency pins", updateActivationRetryHint(input), err)
+	}
 	previousRelease, err := catalog.DecodeVerified(previousReceipt.Plan.ReleaseCatalog)
 	if err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid, "the previous release index could not be verified", updateActivationRetryHint(input), err)

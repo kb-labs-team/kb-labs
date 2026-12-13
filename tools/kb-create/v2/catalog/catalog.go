@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -252,9 +253,10 @@ func validateMarketplaceDefaults(source Catalog) error {
 
 func validateRuntimeDependencies(dependencies []contracts.RuntimeDependency) error {
 	seen := make(map[string]contracts.RuntimeDependency, len(dependencies))
+	identityByPackage := make(map[string]contracts.RuntimeDependency, len(dependencies))
 	for _, dependency := range dependencies {
-		if dependency.Package == "" || dependency.Range == "" || dependency.Version == "" || dependency.SHA256 == "" || dependency.Integrity == "" {
-			return fmt.Errorf("runtime dependency must declare package, range, exact version, SHA-256 and integrity")
+		if dependency.From == "" || dependency.Package == "" || dependency.Range == "" || dependency.Version == "" || dependency.SHA256 == "" || dependency.Integrity == "" {
+			return fmt.Errorf("runtime dependency must declare parent, package, range, exact version, SHA-256 and integrity")
 		}
 		requiredRange, err := semrange.ParseRange(dependency.Range)
 		if err != nil {
@@ -290,41 +292,72 @@ func validateRuntimeDependencies(dependencies []contracts.RuntimeDependency) err
 		default:
 			return fmt.Errorf("runtime dependency %q has unsupported owner %q", dependency.Package, dependency.Owner)
 		}
-		key := dependency.Package + "\x00" + dependency.Range + "\x00" + dependency.DependencyType
+		key := dependency.From + "\x00" + dependency.Package + "\x00" + dependency.Range + "\x00" + dependency.DependencyType
 		if previous, exists := seen[key]; exists && (previous.Version != dependency.Version || previous.SHA256 != dependency.SHA256 || previous.Integrity != dependency.Integrity || previous.Owner != dependency.Owner || !sameMarketplaceSource(previous.Source, dependency.Source)) {
 			return fmt.Errorf("runtime dependency %q has conflicting exact identities", dependency.Package)
 		}
 		seen[key] = dependency
+		if previous, exists := identityByPackage[dependency.Package]; exists && (previous.Version != dependency.Version || previous.SHA256 != dependency.SHA256 || previous.Integrity != dependency.Integrity || previous.Owner != dependency.Owner || !sameMarketplaceSource(previous.Source, dependency.Source)) {
+			return fmt.Errorf("runtime dependency package %q has conflicting closure identities", dependency.Package)
+		}
+		identityByPackage[dependency.Package] = dependency
 	}
 	return nil
 }
 
 func validateDefaultRuntimeDependencies(source Catalog, pin contracts.MarketplacePackagePin, adapter Adapter) error {
+	closurePackages := make(map[string]string, len(adapter.RuntimeDependencies)+1)
+	closurePackages[adapter.Package] = adapter.Version
 	for _, dependency := range adapter.RuntimeDependencies {
+		closurePackages[dependency.Package] = dependency.Version
+	}
+	for _, dependency := range adapter.RuntimeDependencies {
+		if _, parentExists := closurePackages[dependency.From]; !parentExists {
+			return fmt.Errorf("runtime dependency %q references a parent outside the verified adapter closure", dependency.Package)
+		}
 		if dependency.Owner == "marketplace" && (dependency.Source == nil || *dependency.Source != pin.Source) {
 			return fmt.Errorf("Marketplace runtime dependency %q source differs from adapter pin source", dependency.Package)
 		}
 		if dependency.Owner != "platform" {
 			continue
 		}
-		platform, ok := findPlatform(source.Platforms, pin.PlatformVersion)
-		if !ok {
+		if _, ok := findPlatform(source.Platforms, pin.PlatformVersion); !ok {
 			return fmt.Errorf("target platform %s is absent", pin.PlatformVersion)
 		}
 		found := false
-		for _, member := range platform.Members {
-			if member.Package == dependency.Package && member.Version == dependency.Version && strings.EqualFold(member.SHA256, dependency.SHA256) {
-				for _, provenance := range source.Provenance {
-					if provenance.Package == dependency.Package && provenance.Version == dependency.Version && provenance.Integrity == dependency.Integrity {
-						found = true
-						break
-					}
-				}
+		// Runtime closure packages can be platform bundle internals, SDK roots,
+		// or transitive packages. Only explicit platform roots appear in Members;
+		// the sealed provenance map is the complete package inventory.
+		for _, provenance := range source.Provenance {
+			if provenance.Package == dependency.Package && provenance.Version == dependency.Version && provenance.Integrity == dependency.Integrity {
+				found = true
 				break
 			}
 		}
 		if !found {
-			return fmt.Errorf("platform runtime dependency %q does not match an exact sealed member", dependency.Package)
+			return fmt.Errorf("platform runtime dependency %q does not match exact sealed package provenance", dependency.Package)
+		}
+	}
+	return nil
+}
+
+// ValidateMarketplaceRuntimeDependencyPins ensures the resolved plan carries
+// the exact dependency projection sealed on each adapter metadata row.
+func ValidateMarketplaceRuntimeDependencyPins(selected []contracts.MarketplacePackagePin, adapters []Adapter) error {
+	for _, pin := range selected {
+		matched := false
+		for _, adapter := range adapters {
+			if adapter.ID != pin.ID || adapter.Package != pin.Package || adapter.Version != pin.Version || adapter.SHA256 != pin.SHA256 {
+				continue
+			}
+			matched = true
+			if !reflect.DeepEqual(pin.RuntimeDependencies, adapter.RuntimeDependencies) {
+				return fmt.Errorf("Marketplace adapter %q runtime dependency pins differ from verified catalog metadata", pin.ID)
+			}
+			break
+		}
+		if !matched {
+			return fmt.Errorf("Marketplace adapter %q has no matching verified metadata", pin.ID)
 		}
 	}
 	return nil
