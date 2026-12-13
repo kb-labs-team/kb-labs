@@ -60,6 +60,7 @@ from invocations import (
     run_pty_command,
     store_report_secret,
 )
+import jsonl
 from journey_resources import (installer_case_fixture_root, installer_scenario_resources,
                                active_platform_root,
                                preserved_fixture_roots,
@@ -70,6 +71,7 @@ from commit_fixture import (candidate_commit_fixture_version,
 from service_port_assertions import (assert_managed_root_offset, assert_root_offset, service_ports,
                                      service_transport_ports, service_transport_urls)
 from journey_selection import JourneySelection
+from npm_candidate_fault_proxy import NpmCandidateFaultProxy
 from project_service_path import project_service_path
 from service_steps import Journey
 
@@ -1606,9 +1608,10 @@ def shim_owner_matches(data: dict, install_root: Path, expected_owner: Path) -> 
         "linked": owns_shim, "owner": str(canonical_owner)}
 
 
-def gateway_registry_path(launcher: str) -> Path:
+def gateway_registry_path(launcher: str, env: Mapping[str, str] | None = None) -> Path:
     home = Path(launcher).absolute().parents[2]
-    return Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share") / "kb-create" / "gateway-roots.json"
+    effective_env = os.environ if env is None else env
+    return Path(effective_env.get("XDG_DATA_HOME") or home / ".local" / "share") / "kb-create" / "gateway-roots.json"
 
 
 def gateway_registry_rows_for_installation(registry_path: Path, installation_id: str) -> list[dict]:
@@ -3583,6 +3586,100 @@ def _temporary_installed_fixture_directory(parent_dir: Path, *, prefix: str, roo
         raise operation_error.with_traceback(operation_error.__traceback__)
 
 
+@contextmanager
+def _s353_artifact_directory(parent_dir: Path):
+    """Keep derived index/package fixtures when a nested install root needs preservation."""
+    parent = Path(tempfile.mkdtemp(prefix="s353-marketplace-failure-", dir=parent_dir))
+    operation_error: BaseException | None = None
+    try:
+        yield parent
+    except BaseException as error:
+        operation_error = error
+
+    preserved_children = [path for path in preserved_fixture_roots()
+                          if Path(path) == parent or Path(path).is_relative_to(parent)]
+    cleanup_error: BaseException | None = None
+    if preserved_children:
+        register_preserved_fixture_root(parent)
+    else:
+        try:
+            shutil.rmtree(parent)
+        except BaseException as error:
+            cleanup_error = error
+            register_preserved_fixture_root(parent)
+
+    if cleanup_error is not None:
+        if operation_error is not None:
+            raise RuntimeError(
+                f"{operation_error}; S-353.3 artifact fixture cleanup also failed: {cleanup_error}; "
+                f"fixture root preserved at {parent}"
+            ) from operation_error
+        raise RuntimeError(
+            f"S-353.3 artifact fixture cleanup failed: {cleanup_error}; fixture root preserved at {parent}"
+        ) from cleanup_error
+    if operation_error is not None:
+        raise operation_error.with_traceback(operation_error.__traceback__)
+
+
+@contextmanager
+def _s353_attempt_root(parent_dir: Path, *, launcher: str, run_command: CommandRunner,
+                       env: Mapping[str, str]):
+    """Own one S-353.3 install root, stopping any host even if activation failed."""
+    parent = Path(tempfile.mkdtemp(prefix="s353-marketplace-install-", dir=parent_dir))
+    root = parent / "root"
+    operation_error: BaseException | None = None
+    try:
+        yield root
+    except BaseException as error:
+        operation_error = error
+
+    cleanup_error: BaseException | None = None
+    try:
+        receipt = installed_path(root, "currentLink", ".kb/v2/receipt.json")
+        if receipt.is_file():
+            stop_installer_fixture_host(root, launcher, run_command)
+        else:
+            pid_files = list(root.rglob("host.pid")) if root.exists() else []
+            if pid_files:
+                stopped = run_command([launcher, "stop", "--platform-root", str(root), "--json"],
+                                      env=env, timeout=120)
+                if stopped.returncode != 0 or any(path.exists() for path in pid_files):
+                    raise RuntimeError("could not confirm stop for S-353.3 host without an active receipt")
+        shutil.rmtree(parent)
+    except BaseException as error:
+        cleanup_error = error
+    if cleanup_error is not None:
+        register_preserved_fixture_root(parent)
+        if operation_error is not None:
+            raise RuntimeError(
+                f"{operation_error}; S-353.3 root cleanup also failed: {cleanup_error}; "
+                f"fixture root preserved at {parent}"
+            ) from operation_error
+        raise RuntimeError(
+            f"S-353.3 root cleanup failed: {cleanup_error}; fixture root preserved at {parent}"
+        ) from cleanup_error
+    if operation_error is not None:
+        raise operation_error.with_traceback(operation_error.__traceback__)
+
+
+def _s353_install_log_files(root: Path, env: Mapping[str, str]) -> set[Path]:
+    """Find text logs/diagnostic files rooted in the attempt or its npm cache."""
+    cache = Path(env.get("npm_config_cache") or env.get("NPM_CONFIG_CACHE")
+                 or (Path(env["HOME"]) / ".npm"))
+    roots = (root, cache / "_logs")
+    found: set[Path] = set()
+    for directory in roots:
+        if not directory.is_dir():
+            continue
+        for path in directory.rglob("*"):
+            if not path.is_file():
+                continue
+            name = path.name.lower()
+            if path.suffix.lower() in {".log", ".jsonl"} or "diagnostic" in name:
+                found.add(path)
+    return found
+
+
 def run_s348_sqlite_runtime_policy_step(*, launcher: str, stable_index: Path,
                                         update_index: Path, platform_root: Path,
                                         registry: str, run_command: CommandRunner,
@@ -3839,6 +3936,216 @@ def run_s353_workflow_default_storage_step(*, launcher: str, stable_index: Path,
             raise RuntimeError("S-353.2 default-storage record does not match the successful e2e-hello run")
 
 
+def _s353_test_index(*, workspace: Path, candidate_root: Path, original_index: Path,
+                     packages: Path, output: Path, sealer: Path, registry_url: str,
+                     env: Mapping[str, str]) -> Path:
+    """Reseal an isolated test index from the already packed candidate bytes."""
+    candidate_manifest = candidate_root / "candidate-provenance.json"
+    original = json.loads(original_index.read_text(encoding="utf-8"))
+    builder_index = json.loads((candidate_root / "release-index.json").read_text(encoding="utf-8"))
+    if original.get("digest") != builder_index.get("digest"):
+        raise RuntimeError("S-353.3 installer index does not match the verified builder candidate")
+    provenance = json.loads(candidate_manifest.read_text(encoding="utf-8"))
+    expected_commit = env.get("KB_JOURNEY_EXPECTED_SOURCE_COMMIT") or provenance.get("sourceCommit")
+    expected_tree = env.get("KB_JOURNEY_EXPECTED_SOURCE_TREE") or provenance.get("sourceTree")
+    if not expected_commit or not expected_tree:
+        raise RuntimeError("S-353.3 cannot verify the builder candidate source identity")
+    verification = evidence_run_command(
+        [sys.executable, str(workspace / "e2e/journey/candidate_provenance.py"), "verify",
+         "--root", str(workspace), "--expected-commit", expected_commit, "--expected-tree", expected_tree],
+        cwd=str(workspace), env=env, timeout=30)
+    if verification.returncode != 0:
+        raise RuntimeError("S-353.3 original builder candidate failed identity verification")
+    if not sealer.is_file():
+        raise RuntimeError("S-353.3 candidate artifact omitted the release-index sealer")
+    executable_sealer = output.parent / "kb-create-release-index-test-tool"
+    shutil.copyfile(sealer, executable_sealer)
+    executable_sealer.chmod(0o700)
+
+    runtime = next((item for item in original.get("platforms", [])
+                    if isinstance(item, dict) and item.get("package") == "@kb-labs/core-runtime"), None)
+    source_revision = provenance.get("sourceCommit")
+    if not isinstance(runtime, dict) or not isinstance(source_revision, str):
+        raise RuntimeError("S-353.3 original candidate omitted its platform runtime identity")
+    binary = next((item for item in runtime.get("binaries", [])
+                   if isinstance(item, dict) and isinstance(item.get("url"), str)), None)
+    if not binary:
+        raise RuntimeError("S-353.3 original candidate omitted its binary source URL")
+    binary_url = urlsplit(binary["url"])
+    path_parts = binary_url.path.rstrip("/").split("/")
+    if len(path_parts) >= 3 and path_parts[-3] == "binaries":
+        binary_base_path = "/".join(path_parts[:-3])
+    else:
+        binary_base_path = "/".join(path_parts[:-2])
+    binary_base = f"{binary_url.scheme}://{binary_url.netloc}{binary_base_path}"
+
+    args = ["node", str(workspace / "e2e/platform/prepare-release-index.mjs"),
+            "--packages-dir", str(packages),
+            "--registry-manifest", str(workspace / "e2e/platform/registry-manifest.json"),
+            "--sealer", str(executable_sealer),
+            "--binary-dir", str(candidate_root),
+            "--binary-manifest", str(candidate_root / "binary-manifest.json"),
+            "--binary-manifest-map", str(candidate_root / "binary-manifest-map.json"),
+            "--release-config", str(workspace / "tools/kb-create/config/platform-release.jsonc"),
+            "--binary-version", runtime["version"],
+            "--source-revision", source_revision,
+            "--prepare-script", str(workspace / "tools/kb-create/scripts/prepare-release-index.mjs"),
+            "--package-registry", registry_url,
+            "--binary-base-url", binary_base,
+            "--output", str(output)]
+    prepared = evidence_run_command(args, cwd=str(workspace), env=env, timeout=900)
+    if prepared.returncode != 0 or not output.is_file():
+        details = (prepared.stderr or prepared.stdout or "").strip()[-1500:]
+        raise RuntimeError(f"S-353.3 could not seal the isolated index from candidate tarballs: {details}")
+
+    derived = json.loads(output.read_text(encoding="utf-8"))
+    if stable_platform_version(derived) != stable_platform_version(original):
+        raise RuntimeError("S-353.3 derived index changed the exact candidate platform version")
+    def pins(index: dict) -> dict[tuple[str, str], dict]:
+        return {(row.get("package"), row.get("version")): row
+                for row in index.get("marketplaceDefaults", []) if isinstance(row, dict)}
+    original_pins, derived_pins = pins(original), pins(derived)
+    if not original_pins or set(original_pins) != set(derived_pins):
+        raise RuntimeError("S-353.3 derived index changed the candidate default package identities")
+    for identity, original_pin in original_pins.items():
+        derived_pin = derived_pins[identity]
+        for field in ("id", "package", "version", "platformVersion", "sha256", "integrity", "runtimeDependencies"):
+            if derived_pin.get(field) != original_pin.get(field):
+                raise RuntimeError(f"S-353.3 derived index changed candidate pin {identity[0]} {field}")
+        if derived_pin.get("source", {}).get("url") != registry_url:
+            raise RuntimeError(f"S-353.3 derived index did not seal the run-owned source for {identity[0]}")
+    return output
+
+
+def run_s353_marketplace_install_failures_step(*, launcher: str, stable_index: Path,
+                                               platform_root: Path, registry: str,
+                                               run_command: CommandRunner,
+                                               secret_value: str,
+                                               env: Mapping[str, str] | None) -> None:
+    """Prove missing and altered Marketplace artifacts fail before install activation."""
+    if env is None or "HOME" not in env:
+        raise RuntimeError("S-353.3 requires the isolated installed Journey environment")
+    from release_index import stable_platform_version as _stable_version
+
+    base_env = dict(env)
+    workspace = Path(base_env.get("KB_JOURNEY_WORKSPACE_ROOT", "")).resolve()
+    candidate_root = workspace / ".journey/release/journey-candidate"
+    source_packages = workspace / "e2e/packages"
+    if not workspace.is_dir() or not source_packages.is_dir():
+        raise RuntimeError("S-353.3 runner does not have the builder candidate workspace assets")
+    original_index = Path(stable_index)
+    candidate_index = candidate_root / "release-index.json"
+    if not candidate_index.is_file():
+        raise RuntimeError("S-353.3 builder candidate release index is missing")
+    sealer = workspace / ".journey/kb-create-release-index"
+    index = json.loads(candidate_index.read_text(encoding="utf-8"))
+    pins = [pin for pin in index.get("marketplaceDefaults", [])
+            if isinstance(pin, dict) and pin.get("platformVersion") == _stable_version(index)]
+    if not pins:
+        raise RuntimeError("S-353.3 candidate has no Marketplace defaults to fault")
+    target = pins[0]
+    target_package, target_version = target.get("package"), target.get("version")
+    if not isinstance(target_package, str) or not isinstance(target_version, str):
+        raise RuntimeError("S-353.3 candidate default pin has no exact package identity")
+
+    with _s353_artifact_directory(Path(base_env["HOME"])) as parent:
+        # Two attempts have independent, owner-cleaned install roots while one
+        # run-owned proxy and its source URL are sealed into the derived index.
+        packages = parent / "candidate-packages"
+        shutil.copytree(source_packages, packages)
+        derived_index = parent / "release-index-test.json"
+        with NpmCandidateFaultProxy(registry) as proxy:
+            _s353_test_index(workspace=workspace, candidate_root=candidate_root,
+                             original_index=original_index, packages=packages, output=derived_index,
+                             sealer=sealer, registry_url=proxy.base_url, env=base_env)
+
+            secret_values = {secret_value} | {value for key, value in base_env.items()
+                                               if value and any(token in key.upper() for token in
+                                                                ("PASSWORD", "TOKEN", "SECRET", "API_KEY"))}
+            for mode in ("missing", "altered"):
+                proxy.set_fault(mode, target_package, target_version)
+                with _s353_attempt_root(parent, launcher=launcher,
+                                        run_command=run_command, env=base_env) as root:
+                    install_env = dict(base_env)
+                    install_env["NPM_CONFIG_REGISTRY"] = registry
+                    install_env["npm_config_registry"] = registry
+                    gateway_registry = gateway_registry_path(launcher, install_env)
+                    gateway_before = gateway_registry.read_bytes() if gateway_registry.is_file() else None
+                    calls_path = Path(install_env.get("KB_JOURNEY_INVOCATIONS", "")) / "invocations/calls.jsonl"
+                    calls_before = len(jsonl.read_jsonl(calls_path)) if calls_path.is_file() else 0
+                    log_files_before = {path: (path.stat().st_mtime_ns, path.stat().st_size)
+                                        for path in _s353_install_log_files(root, install_env)}
+                    args = [launcher, "install", "--json", "--index", str(derived_index),
+                            "--platform-root", str(root), "--service-profile", "default",
+                            "--scenario", "explore", "--secret-env",
+                            "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD",
+                            "--marketplace-npm-url", proxy.base_url]
+                    completed = run_command(args, env=install_env, timeout=1200)
+                    try:
+                        error = decode_ux_error_result(read_kb_create_cli_result("install", completed))
+                    except (ValueError, json.JSONDecodeError) as failure:
+                        raise RuntimeError(f"S-353.3 {mode} fault did not return a structured install error") from failure
+                    error_text = " ".join(str(error.get(key, ""))
+                                           for key in ("message", "cause", "reason", "hint"))
+                    if (completed.returncode == 0 or error.get("code") != "KB_MARKETPLACE_INSTALL_FAILED"
+                            or f"{target_package}@{target_version}" not in error_text):
+                        raise RuntimeError(f"S-353.3 {mode} artifact fault did not identify the exact Marketplace pin: {error!r}")
+                    if mode == "missing" and not re.search(r"404|not found|not-found|unresolved", error_text, re.I):
+                        raise RuntimeError("S-353.3 missing package failure omitted its not-found diagnostic")
+                    if mode == "altered" and not re.search(r"integrity|digest|sha-?256|checksum", error_text, re.I):
+                        raise RuntimeError("S-353.3 altered artifact failure omitted its integrity diagnostic")
+                    expected_hit = "metadata" if mode == "missing" else "tarball"
+                    if (mode, expected_hit) not in proxy.hits:
+                        raise RuntimeError(f"S-353.3 {mode} failure did not reach its selected proxy fault")
+                    if (root / layout_value("currentLink")).is_symlink():
+                        raise RuntimeError(f"S-353.3 {mode} failure left an active platform pointer")
+                    if list(root.rglob("receipt.json")):
+                        raise RuntimeError(f"S-353.3 {mode} failure wrote a successful receipt")
+                    if list(root.rglob("host.pid")):
+                        raise RuntimeError(f"S-353.3 {mode} failure started or registered a host process")
+                    visible = "\n".join((completed.stdout or "", completed.stderr or "", json.dumps(error)))
+                    if any(secret in visible for secret in secret_values):
+                        raise RuntimeError(f"S-353.3 {mode} diagnostic exposed a credential value")
+                    for log_path in _s353_install_log_files(root, install_env):
+                        current_stat = log_path.stat()
+                        before_stat = log_files_before.get(log_path)
+                        is_attempt_output = log_path.is_relative_to(root)
+                        if not is_attempt_output and before_stat == (current_stat.st_mtime_ns, current_stat.st_size):
+                            continue
+                        try:
+                            log_text = log_path.read_text(encoding="utf-8", errors="replace")
+                        except OSError as failure:
+                            raise RuntimeError(f"S-353.3 could not inspect install log {log_path.name}") from failure
+                        if any(secret in log_text for secret in secret_values):
+                            raise RuntimeError(f"S-353.3 {mode} install log exposed a credential value")
+                    if (gateway_registry.read_bytes() if gateway_registry.is_file() else None) != gateway_before:
+                        raise RuntimeError(f"S-353.3 {mode} failure changed Gateway registration")
+
+                    # The CLI diagnostic and the Journey invocation log are both
+                    # user-visible evidence. Product host logs do not exist because
+                    # this operation must fail before activation/host startup.
+                    if not calls_path.is_file():
+                        raise RuntimeError("S-353.3 invocation log is unavailable for credential-leak verification")
+                    new_calls = jsonl.read_jsonl(calls_path)[calls_before:]
+                    matching_calls = [row.value for row in new_calls if row.error is None
+                                      and isinstance(row.value, dict)
+                                      and isinstance(row.value.get("argv"), list)
+                                      and str(root) in row.value["argv"]]
+                    if len(matching_calls) != 1:
+                        raise RuntimeError(f"S-353.3 {mode} invocation log did not record exactly one install call")
+                    if any(secret in json.dumps(matching_calls[0]) for secret in secret_values):
+                        raise RuntimeError(f"S-353.3 {mode} invocation log exposed a credential value")
+                    failed_output_path = calls_path.parent / "failed-command-output.jsonl"
+                    if failed_output_path.is_file():
+                        failed_rows = jsonl.read_jsonl(failed_output_path)
+                        matching_failures = [row.value for row in failed_rows if row.error is None
+                                             and isinstance(row.value, dict)
+                                             and isinstance(row.value.get("argv"), list)
+                                             and str(root) in row.value["argv"]]
+                        if any(secret in json.dumps(row) for row in matching_failures for secret in secret_values):
+                            raise RuntimeError(f"S-353.3 {mode} failed-command log exposed a credential value")
+
+
 def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                              update_index: Path, jump_index: Path,
                              canary_index: Path, platform_root: Path,
@@ -3890,6 +4197,12 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                          launcher=launcher, stable_index=stable_index, platform_root=platform_root,
                          registry=registry, run_command=run_command, env=env),
                      cases=["S-353.2"], runners=("service-local:explore",))
+        journey.step("refuse missing and altered Marketplace defaults before activation",
+                     "platform.install",
+                     lambda: run_s353_marketplace_install_failures_step(
+                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                         registry=registry, run_command=run_command, secret_value=secret_value, env=env),
+                     cases=["S-353.3"], runners=("service-local:explore",))
         journey.step("verify staged SQLite compatibility before install and rollback activation",
                      "platform.install",
                      lambda: run_s348_sqlite_runtime_policy_step(

@@ -3905,6 +3905,7 @@
     "accept the recorded or omitted project selection without registering again",
     "preflight installer case fixtures",
     "install the selected Workflow profile and verify Marketplace defaults in default storage",
+    "refuse missing and altered Marketplace defaults before activation",
     "verify staged SQLite compatibility before install and rollback activation",
     "isolate the secondary Gateway from the primary root",
     "secured marketplace requires a saved CLI session",

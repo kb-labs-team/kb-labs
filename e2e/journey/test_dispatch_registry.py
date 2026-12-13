@@ -965,6 +965,7 @@ class DispatchRegistryTests(unittest.TestCase):
         )
         local_declarations = fixture_group_declarations(groups, "service-local:explore", root)
         self.assertIn("S-353.2", local_declarations[run_installer_case_steps.__name__]["cases"])
+        self.assertIn("S-353.3", local_declarations[run_installer_case_steps.__name__]["cases"])
         self.assertTrue(
             {f"S-348.{step}" for step in range(1, 9)}.issubset(
                 set(local_declarations[run_installer_case_steps.__name__]["cases"])),
@@ -979,12 +980,12 @@ class DispatchRegistryTests(unittest.TestCase):
         self.assertTrue(local_graph.group_selected(f"isolated-fixture:{run_installer_case_steps.__name__}"))
 
         s353_selection = JourneySelection(
-            requested=("S-353.2",), claims=frozenset({"S-353.2"}), owning_steps={},
+            requested=("S-353.3",), claims=frozenset({"S-353.3"}), owning_steps={},
             prerequisite_steps=frozenset(), prerequisite_flows=frozenset(), capabilities=frozenset(),
             runner_selector="service-local:explore", requested_runners="",
         )
         s353_graph = FlowGraph(
-            Journey("local", "s353-installed-workflow-selection", selection=s353_selection),
+            Journey("local", "s353-marketplace-failure-selection", selection=s353_selection),
             {name: spec.get("depends_on", ()) for name, spec in local_groups.items()},
             groups=local_groups,
         )

@@ -17,3 +17,4 @@ python3 -m unittest \
   test_case_selection.CaseJourneySelectionTests.test_resolves_cases_and_steps_from_the_qa_claim_registry \
   test_case_selection.CaseJourneySelectionTests.test_case_selection_refuses_unclaimed_steps_before_runner_start \
   test_case_selection.CaseJourneySelectionTests.test_only_filters_resolved_runners_and_reports_omitted_owners
+python3 -m unittest test_npm_candidate_fault_proxy
