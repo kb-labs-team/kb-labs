@@ -150,13 +150,17 @@ else
 fi
 (
   cd "$ROOT/tools/kb-create"
+  # Each bootstrap or package-manager command gets a 12-minute fail-fast
+  # budget; Go's default 10-minute test timeout is below that limit. The
+  # 30-minute aggregate cap can still end a stage mid-operation; best-effort
+  # start records can identify the last stage or command without a completion.
   KB_MARKETPLACE_CANDIDATE_DIR="$TARGET" \
   KB_MARKETPLACE_PACKAGES_DIR="$PACKAGES" \
   KB_MARKETPLACE_LIFECYCLE_ROOT="$LIFECYCLE_ROOT" \
   KB_MARKETPLACE_LIFECYCLE_CONTENT_ROOT="$LIFECYCLE_CONTENT_ROOT" \
   KB_MARKETPLACE_LIFECYCLE_DIAGNOSTICS_DIR="$LIFECYCLE_DIAGNOSTICS_DIR" \
   KB_MARKETPLACE_SHARED_REGISTRY_URL="$JOURNEY_REGISTRY_HOST_URL" \
-    go test ./v2/marketplace -run '^TestMarketplaceBootstrapUsesPreparedCandidateLifecycle$' -count=1 -v
+    go test ./v2/marketplace -run '^TestMarketplaceBootstrapUsesPreparedCandidateLifecycle$' -count=1 -v -timeout 30m
 )
 journey_phase_end
 journey_phase_start "verify-sdk-runtime-imports"

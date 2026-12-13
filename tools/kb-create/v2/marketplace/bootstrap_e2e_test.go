@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,6 +48,87 @@ type journeyRegistry struct {
 	packages map[string]map[string]*journeyArchive
 	fallback string
 	client   *http.Client
+}
+
+const journeyLifecycleStageTimeout = 12 * time.Minute
+
+func runJourneyLifecycleStage(t *testing.T, diagnosticsDir, name string, budget time.Duration, run func(context.Context) error) error {
+	t.Helper()
+	started := time.Now()
+	writeJourneyLifecycleDiagnostic(diagnosticsDir, map[string]any{
+		"stage": name, "status": "start", "budgetSeconds": int(budget.Seconds()),
+		"startedAt": started.UTC().Format(time.RFC3339),
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	err := run(ctx)
+	result := map[string]any{
+		"stage": name, "status": "complete", "elapsedSeconds": int(time.Since(started).Seconds()),
+	}
+	if err != nil {
+		result["status"] = "failed"
+		result["errorType"] = fmt.Sprintf("%T", err)
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			result["timeout"] = true
+		}
+	}
+	writeJourneyLifecycleDiagnostic(diagnosticsDir, result)
+	return err
+}
+
+func writeJourneyLifecycleDiagnostic(diagnosticsDir string, record map[string]any) {
+	// CI diagnostics are best-effort and must not change the lifecycle result.
+	if diagnosticsDir == "" {
+		return
+	}
+	if err := os.MkdirAll(diagnosticsDir, 0o700); err != nil {
+		return
+	}
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		return
+	}
+	file, err := os.OpenFile(filepath.Join(diagnosticsDir, "lifecycle-stages.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	if err := file.Chmod(0o600); err != nil {
+		_ = file.Close()
+		return
+	}
+	_, _ = file.Write(append(encoded, '\n'))
+	_ = file.Close()
+}
+
+func TestJourneyLifecycleStageRecordsBoundedTimeout(t *testing.T) {
+	diagnosticsDir := t.TempDir()
+	err := runJourneyLifecycleStage(t, diagnosticsDir, "fixture-timeout", 20*time.Millisecond, func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("stage error = %v, want deadline exceeded", err)
+	}
+	data, err := os.ReadFile(filepath.Join(diagnosticsDir, "lifecycle-stages.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(data), []byte{'\n'})
+	if len(lines) != 2 {
+		t.Fatalf("diagnostic records = %d, want start and finish", len(lines))
+	}
+	var finished struct {
+		Status    string `json:"status"`
+		Timeout   bool   `json:"timeout"`
+		Elapsed   int    `json:"elapsedSeconds"`
+		ErrorType string `json:"errorType"`
+	}
+	if err := json.Unmarshal(lines[1], &finished); err != nil {
+		t.Fatal(err)
+	}
+	if finished.Status != "failed" || !finished.Timeout || finished.ErrorType == "" {
+		t.Fatalf("stage failure diagnostic = %#v", finished)
+	}
 }
 
 // TestMarketplaceBootstrapUsesPreparedCandidateLifecycle runs only in the
@@ -140,13 +222,17 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	}()
 	bootstrap, diagnosticWorkDir := journeyDiagnosticBootstrapper(t, layout, registry.server.URL, sharedRegistryURL)
 	bootstrap.MutationLock = lease.Token()
-	initialInstalls, err := bootstrap.Bootstrap(context.Background(), stage, initialPins, nil, sealedInitial, initialReceipt.Plan.PlatformRuntimeArtifacts)
+	var initialInstalls []contracts.MarketplaceInstallRecord
+	err = runJourneyLifecycleStage(t, diagnosticWorkDir, "initial-install-bootstrap", journeyLifecycleStageTimeout, func(ctx context.Context) error {
+		var runErr error
+		initialInstalls, runErr = bootstrap.Bootstrap(ctx, stage, initialPins, nil, sealedInitial, initialReceipt.Plan.PlatformRuntimeArtifacts)
+		return runErr
+	})
 	if err != nil {
 		if diagnosticsDir != "" {
 			preserveMarketplaceBootstrapInputs(t, diagnosticsDir, diagnosticWorkDir, initialIndex, updateIndex, packagesDir)
 		}
-		pnpmDiagnostics, _ := os.ReadFile(filepath.Join(diagnosticWorkDir, "pnpm-diagnostics.jsonl"))
-		t.Fatalf("Go→Node bootstrap against prepared candidate: %v; test-only pnpm diagnostic codes: %s", err, pnpmDiagnostics)
+		t.Fatalf("Go→Node bootstrap against prepared candidate: %v; safe lifecycle diagnostics: %s", err, journeyBootstrapFailureDetails(diagnosticWorkDir))
 	}
 	initialReceipt.MarketplaceInstalls = initialInstalls
 	if err := receipt.Write(stage, initialReceipt); err != nil {
@@ -194,16 +280,23 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	assertPlanDefaultsMatchCatalog(t, updateCatalog, updatePlan.MarketplaceDefaults)
 	assertMarketplaceDefaultsAdvanced(t, initialCatalog.MarketplaceDefaults, updatePlan.MarketplaceDefaults)
 	updatePins := localizeJourneyPins(updatePlan.MarketplaceDefaults, registry.server.URL)
-	if err := installJourneyPlan(t, layout, updateStage, updatePlan, updateCatalog, initialCatalog, registry, sharedRegistryURL, updatePackages); err != nil {
-		t.Fatalf("install exact healthy-host candidate artifacts: %v", err)
+	if err := runJourneyLifecycleStage(t, diagnosticWorkDir, "healthy-update-package-install", journeyLifecycleStageTimeout, func(ctx context.Context) error {
+		return installJourneyPlan(ctx, t, layout, updateStage, updatePlan, updateCatalog, initialCatalog, registry, sharedRegistryURL, updatePackages)
+	}); err != nil {
+		t.Fatalf("install exact healthy-host candidate artifacts: %v; safe lifecycle diagnostics: %s", err, journeyBootstrapFailureDetails(diagnosticWorkDir))
 	}
 	if _, err := render.Write(updatePlan); err != nil {
 		t.Fatalf("render healthy-host candidate config before Marketplace bootstrap: %v", err)
 	}
 	sealedUpdate := bootstrapArtifacts(updatePlan.Artifacts)
-	updateInstalls, err := bootstrap.Bootstrap(context.Background(), updateStage, updatePins, preservedV1, sealedUpdate, updatePlan.PlatformRuntimeArtifacts)
+	var updateInstalls []contracts.MarketplaceInstallRecord
+	err = runJourneyLifecycleStage(t, diagnosticWorkDir, "healthy-update-bootstrap", journeyLifecycleStageTimeout, func(ctx context.Context) error {
+		var runErr error
+		updateInstalls, runErr = bootstrap.Bootstrap(ctx, updateStage, updatePins, preservedV1, sealedUpdate, updatePlan.PlatformRuntimeArtifacts)
+		return runErr
+	})
 	if err != nil {
-		t.Fatalf("Go→Node bootstrap during candidate update: %v", err)
+		t.Fatalf("Go→Node bootstrap during candidate update: %v; safe lifecycle diagnostics: %s", err, journeyBootstrapFailureDetails(diagnosticWorkDir))
 	}
 	updateReceipt := initialReceipt
 	updateReceipt.ID = "marketplace-lifecycle-healthy-host"
@@ -243,14 +336,21 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	}
 	registry.server.Close()
 	bootstrap.Offline = true
-	if err := restoreJourneyPlan(t, layout, rollbackStage, rollbackPlan, initialCatalog, sharedRegistryURL); err != nil {
-		t.Fatalf("restore historical frozen platform package graph offline: %v", err)
+	if err := runJourneyLifecycleStage(t, diagnosticWorkDir, "offline-rollback-package-restore", journeyLifecycleStageTimeout, func(ctx context.Context) error {
+		return restoreJourneyPlan(ctx, t, layout, rollbackStage, rollbackPlan, initialCatalog, sharedRegistryURL)
+	}); err != nil {
+		t.Fatalf("restore historical frozen platform package graph offline: %v; safe lifecycle diagnostics: %s", err, journeyBootstrapFailureDetails(diagnosticWorkDir))
 	}
 	rollbackReceipt := initialReceipt
 	rollbackReceipt.Plan.Request.PlatformRoot = rollbackStage
-	rollbackInstalls, err := bootstrap.Bootstrap(context.Background(), rollbackStage, rollbackPins, preservedV1, sealedInitial, initialReceipt.Plan.PlatformRuntimeArtifacts)
+	var rollbackInstalls []contracts.MarketplaceInstallRecord
+	err = runJourneyLifecycleStage(t, diagnosticWorkDir, "offline-rollback-bootstrap", journeyLifecycleStageTimeout, func(ctx context.Context) error {
+		var runErr error
+		rollbackInstalls, runErr = bootstrap.Bootstrap(ctx, rollbackStage, rollbackPins, preservedV1, sealedInitial, initialReceipt.Plan.PlatformRuntimeArtifacts)
+		return runErr
+	})
 	if err != nil {
-		t.Fatalf("Go→Node offline rollback bootstrap with registry stopped: %v", err)
+		t.Fatalf("Go→Node offline rollback bootstrap with registry stopped: %v; safe lifecycle diagnostics: %s", err, journeyBootstrapFailureDetails(diagnosticWorkDir))
 	}
 	rollbackReceipt.MarketplaceInstalls = rollbackInstalls
 	if err := receipt.Write(rollbackStage, rollbackReceipt); err != nil {
@@ -279,9 +379,13 @@ func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout, cand
 	if err != nil {
 		t.Fatalf("resolve pinned pnpm for lifecycle diagnostics: %v", err)
 	}
-	diagnosticsDir := t.TempDir()
+	diagnosticsDir := strings.TrimSpace(os.Getenv("KB_MARKETPLACE_LIFECYCLE_DIAGNOSTICS_DIR"))
+	if diagnosticsDir == "" {
+		diagnosticsDir = t.TempDir()
+	}
+	_ = os.MkdirAll(diagnosticsDir, 0o700)
 	noBuildToolsPath := journeyPathWithoutNativeBuildTools(t, nodePath)
-	wrapperPath := filepath.Join(diagnosticsDir, "pnpm-diagnostic-wrapper.cjs")
+	wrapperPath := filepath.Join(t.TempDir(), "pnpm-diagnostic-wrapper.cjs")
 	if err := os.WriteFile(wrapperPath, []byte(journeyDiagnosticPnpmWrapperSource()), 0o600); err != nil {
 		t.Fatalf("write test-only pnpm diagnostic wrapper: %v", err)
 	}
@@ -316,6 +420,21 @@ func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout, cand
 			return toolchain.Run(ctx, invocation)
 		},
 	}, diagnosticsDir
+}
+
+func journeyBootstrapFailureDetails(diagnosticsDir string) string {
+	var details []string
+	for _, name := range []string{"lifecycle-stages.jsonl", "pnpm-diagnostics.jsonl"} {
+		data, err := os.ReadFile(filepath.Join(diagnosticsDir, name))
+		if err != nil || len(bytes.TrimSpace(data)) == 0 {
+			continue
+		}
+		details = append(details, name+": "+strings.TrimSpace(string(data)))
+	}
+	if len(details) == 0 {
+		return "no diagnostic records were written"
+	}
+	return strings.Join(details, " | ")
 }
 
 func readJourneyInvocationInput(reader io.Reader) ([]byte, error) {
@@ -360,6 +479,19 @@ const { spawnSync } = require('node:child_process');
 const script = process.env.KB_MARKETPLACE_DIAGNOSTICS_REAL_PNPM;
 if (!script) { process.stderr.write('test pnpm wrapper is missing its pinned script path\n'); process.exit(125); }
 const args = process.argv.slice(2);
+const operation = args[0] || 'unknown';
+const startedAt = Date.now();
+const diagnosticsPath = process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE;
+const appendDiagnostic = (record) => {
+  if (!diagnosticsPath) return;
+  try {
+    fs.appendFileSync(diagnosticsPath, JSON.stringify(record) + '\n', { mode: 0o600 });
+    fs.chmodSync(diagnosticsPath, 0o600);
+  } catch {
+    // Keep diagnostic I/O from replacing the pnpm operation's exit status.
+  }
+};
+appendDiagnostic({ operation, state: 'start', startedAt: new Date(startedAt).toISOString() });
 const result = spawnSync(process.execPath, [script, ...args], { cwd: process.cwd(), env: process.env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
 const stdout = typeof result.stdout === 'string' ? result.stdout : '';
 const stderr = typeof result.stderr === 'string' ? result.stderr : '';
@@ -499,10 +631,25 @@ for (let index = 0; index < outputLines.length && releaseAgeFailures.length < 10
 }
 const hasReleaseAgeCode = codes.some(code => /MINIMUM_RELEASE_AGE|NO_MATURE_MATCHING_VERSION/.test(code));
 const releaseAgeDetailsUnavailable = hasReleaseAgeCode && releaseAgeFailures.length === 0;
-const diagnostic = { operation: args[0] || 'unknown', exitCode: result.status, signal: result.signal || undefined, errorCode: result.error && result.error.code || undefined, codes, classifications, ...(failureContexts.length ? { failureContexts } : {}), ...(networkTargets.length ? { networkTargets } : {}), ...(releaseAgeFailures.length ? { releaseAgeFailures } : {}), ...(releaseAgeDetailsUnavailable ? { releaseAgeDetailsUnavailable: true } : {}) };
-if (process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE) fs.appendFileSync(process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE, JSON.stringify(diagnostic) + '\n', { mode: 0o600 });
+const diagnostic = { operation, state: 'complete', elapsedMs: Date.now() - startedAt, exitCode: result.status, signal: result.signal || undefined, errorCode: result.error && result.error.code || undefined, lastStep, codes, classifications, ...(failureContexts.length ? { failureContexts } : {}), ...(networkTargets.length ? { networkTargets } : {}), ...(releaseAgeFailures.length ? { releaseAgeFailures } : {}), ...(releaseAgeDetailsUnavailable ? { releaseAgeDetailsUnavailable: true } : {}) };
+appendDiagnostic(diagnostic);
 process.exit(result.status === null ? 1 : result.status);
 `
+}
+
+func lastJourneyDiagnosticRecord(t *testing.T, data []byte) []byte {
+	t.Helper()
+	lines := bytes.Split(bytes.TrimSpace(data), []byte{'\n'})
+	if len(lines) < 2 {
+		t.Fatalf("expected start and completion diagnostic records, got %d", len(lines))
+	}
+	var start struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(lines[0], &start); err != nil || start.State != "start" {
+		t.Fatalf("first diagnostic record should mark operation start: %s (%v)", lines[0], err)
+	}
+	return lines[len(lines)-1]
 }
 
 func TestJourneyDiagnosticPnpmWrapperStoresOnlySafeFailureDetails(t *testing.T) {
@@ -555,7 +702,7 @@ func TestJourneyDiagnosticPnpmWrapperStoresOnlySafeFailureDetails(t *testing.T) 
 			Cutoff      string `json:"cutoff"`
 		} `json:"releaseAgeFailures"`
 	}
-	if err := json.Unmarshal(bytes.TrimSpace(data), &diagnostic); err != nil {
+	if err := json.Unmarshal(lastJourneyDiagnosticRecord(t, data), &diagnostic); err != nil {
 		t.Fatalf("decode safe diagnostic record: %v", err)
 	}
 	if diagnostic.Operation != "add" || diagnostic.ExitCode != 7 || !reflect.DeepEqual(diagnostic.Codes, []string{"ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION"}) {
@@ -566,6 +713,32 @@ func TestJourneyDiagnosticPnpmWrapperStoresOnlySafeFailureDetails(t *testing.T) 
 	}
 	if bytes.Contains(data, []byte("sentinel-secret")) || bytes.Contains(data, []byte("credential=")) {
 		t.Fatal("test-only diagnostic artifact retained raw pnpm output or a sentinel secret")
+	}
+}
+
+func TestJourneyDiagnosticPnpmWrapperKeepsChildExitWhenDiagnosticsFail(t *testing.T) {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is unavailable")
+	}
+	root := t.TempDir()
+	wrapperPath := filepath.Join(root, "wrapper.cjs")
+	childPath := filepath.Join(root, "pnpm.cjs")
+	if err := os.WriteFile(wrapperPath, []byte(journeyDiagnosticPnpmWrapperSource()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte("process.exit(7);\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(nodePath, wrapperPath, "add", "@fixture/adapter@1.0.0")
+	command.Env = append(os.Environ(),
+		"KB_MARKETPLACE_DIAGNOSTICS_REAL_PNPM="+childPath,
+		"KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE="+filepath.Join(root, "missing", "diagnostics.jsonl"),
+	)
+	if err := command.Run(); err == nil {
+		t.Fatal("diagnostic write failure changed child exit 7 to success")
+	} else if exitError, ok := err.(*exec.ExitError); !ok || exitError.ExitCode() != 7 {
+		t.Fatalf("diagnostic write failure masked child exit 7: %v", err)
 	}
 }
 
@@ -605,7 +778,7 @@ func TestJourneyDiagnosticPnpmWrapperClassifiesRefusedRegistryWithoutSavingAddre
 			Endpoint string `json:"endpoint"`
 		} `json:"networkTargets"`
 	}
-	if err := json.Unmarshal(bytes.TrimSpace(data), &diagnostic); err != nil {
+	if err := json.Unmarshal(lastJourneyDiagnosticRecord(t, data), &diagnostic); err != nil {
 		t.Fatalf("decode safe network diagnostic: %v", err)
 	}
 	if !reflect.DeepEqual(diagnostic.Codes, []string{"ERR_PNPM_META_FETCH_FAIL", "ECONNREFUSED"}) {
@@ -661,7 +834,7 @@ func TestJourneyDiagnosticPnpmWrapperClassifiesFilesystemExitAndDoesNotPromotePo
 			} `json:"missingPath"`
 		} `json:"failureContexts"`
 	}
-	if err := json.Unmarshal(bytes.TrimSpace(data), &diagnostic); err != nil {
+	if err := json.Unmarshal(lastJourneyDiagnosticRecord(t, data), &diagnostic); err != nil {
 		t.Fatalf("decode safe filesystem diagnostic: %v", err)
 	}
 	if diagnostic.ExitCode != 254 || !reflect.DeepEqual(diagnostic.Codes, []string{"ENOENT"}) {
@@ -748,7 +921,12 @@ func preserveMarketplaceBootstrapInputs(t *testing.T, diagnosticsDir, diagnostic
 		}
 	}
 	for _, name := range []string{"bootstrap-request.redacted.json", "pnpm-diagnostics.jsonl"} {
-		if err := copyJourneyFile(filepath.Join(diagnosticWorkDir, name), filepath.Join(diagnosticsDir, name)); err != nil && !os.IsNotExist(err) {
+		source := filepath.Join(diagnosticWorkDir, name)
+		target := filepath.Join(diagnosticsDir, name)
+		if filepath.Clean(source) == filepath.Clean(target) {
+			continue
+		}
+		if err := copyJourneyFile(source, target); err != nil && !os.IsNotExist(err) {
 			t.Errorf("preserve safe Marketplace bootstrap diagnostic %s: %v", name, err)
 		}
 	}
@@ -799,7 +977,7 @@ func assertStageHasNoSharedCacheProjection(t *testing.T, stage string) {
 	}
 }
 
-func installJourneyPlan(t *testing.T, layout versionroot.Layout, root string, plan contracts.ResolvedInstallPlan, releaseIndex catalog.Catalog, previous catalog.Catalog, registry *journeyRegistry, sharedRegistryURL, archiveDirectory string) error {
+func installJourneyPlan(ctx context.Context, t *testing.T, layout versionroot.Layout, root string, plan contracts.ResolvedInstallPlan, releaseIndex catalog.Catalog, previous catalog.Catalog, registry *journeyRegistry, sharedRegistryURL, archiveDirectory string) error {
 	t.Helper()
 	verified, err := catalog.VerifyCatalog(releaseIndex)
 	if err != nil {
@@ -843,7 +1021,7 @@ func installJourneyPlan(t *testing.T, layout versionroot.Layout, root string, pl
 	installer, err := artifacts.NewPnpm(artifacts.PnpmConfig{
 		Root: root, CacheRoot: cacheRoot, PackageManagerRoot: layout.PackageManagerStateDir(),
 		Registry: registry.server.URL, DefaultRegistry: sharedRegistryURL, ReleaseCatalog: verified,
-		PreviousReleaseCatalog: previousVerified, Runner: newJourneyPnpmRunner(t, layout, root), Log: io.Discard,
+		PreviousReleaseCatalog: previousVerified, Runner: newJourneyPnpmRunner(ctx, t, layout, root), Log: io.Discard,
 	})
 	if err != nil {
 		return err
@@ -851,7 +1029,7 @@ func installJourneyPlan(t *testing.T, layout versionroot.Layout, root string, pl
 	return installer.InstallWithRuntime(plan.Artifacts, plan.PlatformRuntimeArtifacts, plan.PlatformRuntimeProviders)
 }
 
-func restoreJourneyPlan(t *testing.T, layout versionroot.Layout, root string, plan contracts.ResolvedInstallPlan, releaseIndex catalog.Catalog, sharedRegistryURL string) error {
+func restoreJourneyPlan(ctx context.Context, t *testing.T, layout versionroot.Layout, root string, plan contracts.ResolvedInstallPlan, releaseIndex catalog.Catalog, sharedRegistryURL string) error {
 	t.Helper()
 	verified, err := catalog.VerifyCatalog(releaseIndex)
 	if err != nil {
@@ -864,7 +1042,7 @@ func restoreJourneyPlan(t *testing.T, layout versionroot.Layout, root string, pl
 	installer, err := artifacts.NewPnpm(artifacts.PnpmConfig{
 		Root: root, CacheRoot: cacheRoot, PackageManagerRoot: layout.PackageManagerStateDir(),
 		DefaultRegistry: sharedRegistryURL, ReleaseCatalog: verified, Offline: true,
-		Runner: newJourneyPnpmRunner(t, layout, root), Log: io.Discard,
+		Runner: newJourneyPnpmRunner(ctx, t, layout, root), Log: io.Discard,
 	})
 	if err != nil {
 		return err
@@ -873,10 +1051,12 @@ func restoreJourneyPlan(t *testing.T, layout versionroot.Layout, root string, pl
 }
 
 type journeyPnpmRunner struct {
-	nodePath string
-	script   string
-	root     string
-	env      []string
+	nodePath         string
+	script           string
+	root             string
+	env              []string
+	stageContext     context.Context
+	operationTimeout time.Duration
 }
 
 func (runner journeyPnpmRunner) Run(ctx context.Context, output io.Writer, name string, args ...string) error {
@@ -884,7 +1064,17 @@ func (runner journeyPnpmRunner) Run(ctx context.Context, output io.Writer, name 
 		return fmt.Errorf("Journey package-manager runner only supports pinned pnpm, got %q", name)
 	}
 	commandArgs := append([]string{runner.script}, args...)
-	result, err := toolchain.Run(ctx, toolchain.Invocation{
+	stageContext := runner.stageContext
+	if stageContext == nil {
+		stageContext = ctx
+	}
+	operationTimeout := runner.operationTimeout
+	if operationTimeout <= 0 {
+		operationTimeout = journeyLifecycleStageTimeout
+	}
+	operationCtx, cancel := context.WithTimeout(stageContext, operationTimeout)
+	defer cancel()
+	result, err := toolchain.Run(operationCtx, toolchain.Invocation{
 		Tool: "Journey pnpm", Executable: runner.nodePath, Args: commandArgs,
 		Dir: runner.root, Env: runner.env, Operation: toolchain.OperationPackageManager,
 		SafeCaptureOutput: true, MaxCapturedOutputBytes: 64 * 1024,
@@ -896,7 +1086,7 @@ func (runner journeyPnpmRunner) Run(ctx context.Context, output io.Writer, name 
 	return err
 }
 
-func newJourneyPnpmRunner(t *testing.T, layout versionroot.Layout, root string) artifacts.Runner {
+func newJourneyPnpmRunner(stageContext context.Context, t *testing.T, layout versionroot.Layout, root string) artifacts.Runner {
 	t.Helper()
 	corepackHome := filepath.Join(layout.PackageManagerStateDir(), "corepack")
 	nodePath, script, err := toolchain.PnpmExecutableAt(corepackHome)
@@ -926,7 +1116,51 @@ func newJourneyPnpmRunner(t *testing.T, layout versionroot.Layout, root string) 
 		}
 	}
 	env = append(env, overrides...)
-	return journeyPnpmRunner{nodePath: nodePath, script: script, root: root, env: env}
+	return journeyPnpmRunner{nodePath: nodePath, script: script, root: root, env: env,
+		stageContext: stageContext, operationTimeout: journeyLifecycleStageTimeout}
+}
+
+func TestJourneyPnpmRunnerHonorsStageDeadlineAndStopsChildren(t *testing.T) {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is unavailable")
+	}
+	root := t.TempDir()
+	marker := filepath.Join(root, "child-survived-timeout")
+	markerJSON, err := json.Marshal(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childScript, err := json.Marshal("setTimeout(() => require('node:fs').writeFileSync(" + string(markerJSON) + ", 'late'), 400)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentScript := "const { spawn } = require('node:child_process');\n" +
+		"spawn(process.execPath, ['-e', " + string(childScript) + "], { stdio: 'ignore' });\n" +
+		"setInterval(() => {}, 1000);\n"
+	scriptPath := filepath.Join(root, "pnpm.cjs")
+	if err := os.WriteFile(scriptPath, []byte(parentScript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stageContext, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	runner := journeyPnpmRunner{
+		nodePath: nodePath, script: scriptPath, root: root,
+		stageContext: stageContext, operationTimeout: 2 * time.Second,
+	}
+	started := time.Now()
+	err = runner.Run(context.Background(), io.Discard, "pnpm", "install")
+	var timeoutError *toolchain.TimeoutError
+	if !errors.As(err, &timeoutError) || timeoutError.Bound != toolchain.BoundCaller {
+		t.Fatalf("runner error = %v, want caller stage timeout", err)
+	}
+	if elapsed := time.Since(started); elapsed >= time.Second {
+		t.Fatalf("runner ignored 100ms stage deadline: elapsed %s", elapsed)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("descendant process survived cancelled pnpm operation: stat error %v", err)
+	}
 }
 
 func verifyJourneyDefaults(t *testing.T, releaseIndex catalog.Catalog, registry *journeyRegistry) {
