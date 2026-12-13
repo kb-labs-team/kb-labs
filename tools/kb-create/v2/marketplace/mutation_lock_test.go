@@ -60,3 +60,25 @@ func TestMutationLeaseDoesNotReleaseReplacedGuard(t *testing.T) {
 		t.Fatalf("replacement guard was removed: %v", err)
 	}
 }
+
+func TestMutationLeaseCanonicalizesSymlinkedInstallRoot(t *testing.T) {
+	realRoot := t.TempDir()
+	aliasRoot := filepath.Join(t.TempDir(), "install-alias")
+	if err := os.Symlink(realRoot, aliasRoot); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := AcquireMutationLease(context.Background(), aliasRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+
+	canonicalDir, err := filepath.EvalSymlinks(filepath.Join(aliasRoot, ".kb", "v2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(canonicalDir, "marketplace.lock.guard")
+	if lease.Token().Path != want {
+		t.Fatalf("guard path = %q, want canonical path %q", lease.Token().Path, want)
+	}
+}

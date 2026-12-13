@@ -273,10 +273,37 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         const source = this.sources.find(candidate => candidate.kind === pin.sourceKind &&
           candidate.sourceUrl && normalizeBootstrapSourceUrl(candidate.sourceUrl) === normalizeBootstrapSourceUrl(pin.sourceUrl));
         if (!source || !source.verifyArtifact) { throw bootstrapInputError('Configured source does not match the candidate pin.'); }
-        const resolutionIdentity = source.kind === 'registry' ? pin.id : pin.package;
-        const resolution = await source.resolveIdentity(`${resolutionIdentity}@${pin.version}`);
-        if (resolution.status !== 'found') { throw bootstrapInputError(`Pinned package ${pin.package}@${pin.version} was not resolved by its configured source.`); }
-        const resolved = { ...resolution.package, source: 'marketplace' as const };
+        let resolved: Awaited<ReturnType<PackageSource['resolve']>>;
+        if (request.pnpm.offline) {
+          const entry = pin.expectedEntry;
+          const archiveSha256 = entry && 'artifactSha256' in entry ? entry.artifactSha256 : undefined;
+          if (!entry || entry.source !== 'marketplace' || !('package' in entry) || entry.package !== pin.package ||
+            entry.version !== pin.version || entry.integrity !== pin.integrity || archiveSha256 !== pin.sha256 ||
+            entry.marketplaceSource !== pin.sourceKind || normalizeBootstrapSourceUrl(entry.marketplaceSourceUrl ?? '') !== normalizeBootstrapSourceUrl(pin.sourceUrl)) {
+            throw bootstrapInputError(`Offline Marketplace archive for ${pin.id} is not backed by an exact preserved lock entry.`);
+          }
+          if (pin.kind === 'plugin') {
+            const stored = await this.extensionStore?.lookup({ name: pin.package, version: pin.version, expectedIntegrity: pin.integrity });
+            if (!stored || stored.entry.artifactSha256 !== pin.sha256) {
+              throw bootstrapInputError(`Offline Marketplace plugin ${pin.package}@${pin.version} is missing from the exact extension-store cache.`);
+            }
+          }
+          resolved = {
+            id: pin.package,
+            ...(source.kind === 'registry' ? { canonicalIdentity: pin.id } : {}),
+            version: pin.version,
+            integrity: pin.integrity,
+            source: 'marketplace',
+            primaryKind: pin.kind,
+            ...('signature' in entry && entry.signature ? { signature: entry.signature } : {}),
+            ...('marketplaceSignatureSubject' in entry && entry.marketplaceSignatureSubject ? { signatureSubject: entry.marketplaceSignatureSubject } : {}),
+          };
+        } else {
+          const resolutionIdentity = source.kind === 'registry' ? pin.id : pin.package;
+          const resolution = await source.resolveIdentity(`${resolutionIdentity}@${pin.version}`);
+          if (resolution.status !== 'found') { throw bootstrapInputError(`Pinned package ${pin.package}@${pin.version} was not resolved by its configured source.`); }
+          resolved = { ...resolution.package, source: 'marketplace' as const };
+        }
         const resolvedManifestId = resolved.canonicalIdentity ?? resolved.id;
         if (resolved.id !== pin.package || (source.kind === 'registry' && resolvedManifestId !== pin.id) ||
           resolved.version !== pin.version || resolved.integrity !== pin.integrity || resolved.primaryKind !== pin.kind) {
@@ -290,7 +317,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         if (pin.signatureStatus && pin.signatureStatus !== verification.signatureStatus) {
           throw bootstrapInputError(`Marketplace signature status changed for preserved entry ${pin.id}.`);
         }
-        await source.verifyArtifact(resolved, pin.sha256);
+        await source.verifyArtifact(resolved, pin.sha256, { offline: request.pnpm.offline });
         prepared.push({ pin, source, resolved, signatureStatus: verification.signatureStatus });
       }
 
@@ -750,6 +777,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         provides,
         trust,
         signature: resolved.signature,
+        marketplaceSignatureSubject: resolved.signatureSubject,
         marketplaceSource: source.kind,
         marketplaceSourceUrl: source.sourceUrl || source.registrySourceUrl
           ? normalizeBootstrapSourceUrl(source.sourceUrl ?? source.registrySourceUrl!) : undefined,
@@ -1538,7 +1566,7 @@ function validateBootstrapRequest(value: MarketplaceBootstrapRequest): void {
   for (const pin of value.adapters) {
     if (!pin || typeof pin.id !== 'string' || !pin.id || typeof pin.package !== 'string' || !pin.package ||
       !semver.valid(pin.version) || !/^[a-f0-9]{64}$/.test(pin.sha256) ||
-      !isValidSha256Integrity(pin.integrity) || !pin.source ||
+      !isValidMarketplaceIntegrity(pin.integrity) || !pin.source ||
       !['npm', 'registry'].includes(pin.source.kind) || !normalizeBootstrapSourceUrl(pin.source.url)) {
       throw bootstrapInputError('Marketplace adapter pin is malformed.');
     }
@@ -1660,15 +1688,6 @@ function isValidMarketplaceIntegrity(value: unknown): value is string {
   return decoded.toString('base64') === encoded && decoded.length === (algorithm === '256' ? 32 : 64);
 }
 
-function isValidSha256Integrity(integrity: string): boolean {
-  if (typeof integrity !== 'string') { return false; }
-  const match = /^sha256-([A-Za-z0-9+/]+={0,2})$/.exec(integrity);
-  const encoded = match?.[1];
-  if (!encoded) { return false; }
-  const decoded = Buffer.from(encoded, 'base64');
-  return decoded.length === 32 && decoded.toString('base64') === encoded;
-}
-
 function keyFingerprint(value?: string): string | undefined {
   return value ? `sha256-${crypto.createHash('sha256').update(value).digest('hex')}` : undefined;
 }
@@ -1680,7 +1699,10 @@ async function resolveMarketplaceMutationLockPath(scopeRoot: string, scope: Mark
   let candidate = path.resolve(scopeRoot);
   while (true) {
     try {
-      await Promise.all(['current', 'versions'].map(name => fs.access(path.join(candidate, name))));
+      await fs.access(path.join(candidate, 'versions'));
+      const currentExists = await fs.access(path.join(candidate, 'current')).then(() => true, () => false);
+      const ownedInitialInstall = await fs.access(path.join(candidate, 'ownership.json')).then(() => true, () => false);
+      if (!currentExists && !ownedInitialInstall) { throw Object.assign(new Error('not an install root'), { code: 'ENOENT' }); }
       return path.resolve(candidate, '.kb', 'v2', 'marketplace.lock.guard');
     } catch (error) {
       if (!isMissingPath(error)) { throw error; }

@@ -8,6 +8,8 @@ import { execa } from 'execa';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import * as crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { cachedArtifactPath, readCachedArtifact, writeCachedArtifact } from './artifact-cache.js';
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import type {
   MarketplaceSource,
@@ -46,6 +48,7 @@ export class PlatformArtifactPinsError extends Error {
 export interface NpmPackageSourceOptions {
   registryUrl: string;
   redactSensitiveValues?: (value: string) => string;
+  artifactCacheRoot?: string;
 }
 
 export interface PackageManagerDiagnostic {
@@ -123,12 +126,14 @@ export class NpmPackageSource implements MarketplaceSource {
   private readonly registryUrl: string;
   private readonly registrySecrets: readonly string[];
   private readonly redactSensitiveValues?: (value: string) => string;
+  private readonly artifactCacheRoot?: string;
   private readonly pendingInstalls = new Map<string, { snapshot: PackageManagerFileSnapshot[]; pnpm?: BootstrapPnpmRuntime }>();
 
   constructor(options: NpmPackageSourceOptions) {
     this.registryUrl = options.registryUrl.replace(/\/$/, '');
     this.registrySecrets = extractRegistrySecrets(this.registryUrl);
     this.redactSensitiveValues = options.redactSensitiveValues;
+    this.artifactCacheRoot = options.artifactCacheRoot;
     const dependencyRegistry = new URL(this.registryUrl);
     dependencyRegistry.username = '';
     dependencyRegistry.password = '';
@@ -138,11 +143,11 @@ export class NpmPackageSource implements MarketplaceSource {
     this.sourceUrl = sanitizeSourceUrl(this.registryUrl);
   }
 
-  async verifyArtifact(pkg: ResolvedPackage, expectedSha256: string): Promise<void> {
+  async verifyArtifact(pkg: ResolvedPackage, expectedSha256: string, options?: { offline?: boolean }): Promise<void> {
     if (!/^[a-f0-9]{64}$/.test(expectedSha256)) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Marketplace candidate has an invalid SHA-256 pin.');
     }
-    await verifyCatalogTarball(pkg, expectedSha256);
+    await verifyCatalogTarball(pkg, expectedSha256, this.artifactCacheRoot, options?.offline);
   }
 
   async verifyBootstrapStage(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>): Promise<void> {
@@ -225,9 +230,12 @@ export class NpmPackageSource implements MarketplaceSource {
   ): Promise<InstalledPackage> {
     await assertSealedPlatformOverrides(root, pkg.id, pkg.version, opts?.bootstrap?.sealedArtifacts);
     const artifactSha256 = opts?.bootstrap
-      ? (await this.verifyArtifact(pkg, opts.bootstrap.sha256), opts.bootstrap.sha256)
-      : pkg.integrity ? await verifyCatalogTarball(pkg) : undefined;
-    const spec = pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
+      ? (await this.verifyArtifact(pkg, opts.bootstrap.sha256, { offline: opts.bootstrap.pnpm.offline }), opts.bootstrap.sha256)
+      : pkg.integrity ? await verifyCatalogTarball(pkg, undefined, this.artifactCacheRoot) : undefined;
+    const cached = opts?.bootstrap ? await readCachedArtifact(this.artifactCacheRoot, opts.bootstrap.sha256) : undefined;
+    const spec = cached && opts?.bootstrap?.pnpm.offline
+      ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot!, opts.bootstrap.sha256)).href
+      : pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
     const args = ['add', spec, `--registry=${this.registryUrl}`];
     if (opts?.bootstrap?.pnpm.offline) {args.push('--offline');}
     if (opts?.dev) {args.push('--save-dev');}
@@ -275,11 +283,12 @@ export class NpmPackageSource implements MarketplaceSource {
       const lockIntegrity = pkg.integrity
         ? await readInstalledTarballIntegrity(root, pkg.id, pkg.version)
         : undefined;
-      if (pkg.integrity && lockIntegrity !== pkg.integrity) {
+      const verifiedOfflinePin = opts?.bootstrap?.pnpm.offline ? pkg.integrity : undefined;
+      if (pkg.integrity && lockIntegrity !== pkg.integrity && !(verifiedOfflinePin && !lockIntegrity)) {
         throw new PackageInstallError('INTEGRITY_MISMATCH', spec,
           `Installed tarball integrity did not match the Marketplace catalog pin for ${spec}.`);
       }
-      const integrity = lockIntegrity ?? await computeIntegrity(packageRoot);
+      const integrity = lockIntegrity ?? verifiedOfflinePin ?? await computeIntegrity(packageRoot);
 
       this.pendingInstalls.set(installKey(root, pkg.id), { snapshot: state, ...(opts?.bootstrap ? { pnpm: opts.bootstrap.pnpm } : {}) });
       return {
@@ -684,17 +693,21 @@ function isSRIIntegrity(value: unknown): value is string {
   });
 }
 
-async function verifyCatalogTarball(pkg: ResolvedPackage, expectedSha256?: string): Promise<string> {
-  if (!pkg.downloadUrl) {
-    throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`,
-      `Marketplace catalog provided an integrity pin without a tarball URL for ${pkg.id}@${pkg.version}.`);
+async function verifyCatalogTarball(pkg: ResolvedPackage, expectedSha256?: string, artifactCacheRoot?: string, offline = false): Promise<string> {
+  let content = expectedSha256 ? await readCachedArtifact(artifactCacheRoot, expectedSha256) : undefined;
+  if (!content) {
+    if (offline) { throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Verified Marketplace archive is missing from the offline cache.'); }
+    if (!pkg.downloadUrl) {
+      throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`,
+        `Marketplace catalog provided an integrity pin without a tarball URL for ${pkg.id}@${pkg.version}.`);
+    }
+    const response = await globalThis.fetch(pkg.downloadUrl);
+    if (!response.ok) {
+      throw new PackageInstallError('INSTALL_FAILED', `${pkg.id}@${pkg.version}`,
+        `Could not verify the catalog tarball for ${pkg.id}@${pkg.version}: HTTP ${response.status}.`);
+    }
+    content = Buffer.from(await response.arrayBuffer());
   }
-  const response = await globalThis.fetch(pkg.downloadUrl);
-  if (!response.ok) {
-    throw new PackageInstallError('INSTALL_FAILED', `${pkg.id}@${pkg.version}`,
-      `Could not verify the catalog tarball for ${pkg.id}@${pkg.version}: HTTP ${response.status}.`);
-  }
-  const content = Buffer.from(await response.arrayBuffer());
   if (expectedSha256 && crypto.createHash('sha256').update(content).digest('hex') !== expectedSha256) {
     throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`,
       `Marketplace tarball SHA-256 does not match the candidate pin for ${pkg.id}@${pkg.version}.`);
@@ -712,7 +725,9 @@ async function verifyCatalogTarball(pkg: ResolvedPackage, expectedSha256?: strin
     throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`,
       `Registry tarball integrity does not match the Marketplace catalog pin for ${pkg.id}@${pkg.version}.`);
   }
-  return crypto.createHash('sha256').update(content).digest('hex');
+  const actualSha256 = crypto.createHash('sha256').update(content).digest('hex');
+  if (expectedSha256) { await writeCachedArtifact(artifactCacheRoot, actualSha256, content); }
+  return actualSha256;
 }
 
 function sanitizeSourceUrl(value: string): string {

@@ -75,7 +75,7 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 	for _, mapping := range splitSecretMappings(input.SecretEnv) {
 		secretIDs = append(secretIDs, mapping[0])
 	}
-	if failure := resolve.ValidateSecretInputIDs(plan.Artifacts, secretIDs); failure != nil {
+	if failure := resolve.ValidatePlanSecretInputIDs(plan, secretIDs); failure != nil {
 		return updateCommandResult{}, asDiag(failure)
 	}
 	layout, layoutErr := versionroot.ForPlatformPath(plan.Request.PlatformRoot)

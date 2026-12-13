@@ -382,9 +382,23 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 			return contracts.ResolvedInstallPlan{}, err
 		}
 	}
-	plan := contracts.ResolvedInstallPlan{Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, MarketplaceNpmURL: resolvedMarketplaceNpmURL(request, patches, options), Request: request, Artifacts: artifacts, MarketplaceDefaults: marketplaceDefaults, ServiceGraph: graph, PlatformChannel: resolvedChannel(source, request.Platform, platform.Version), ProviderBindings: bindings, Host: selectedHost, ConfigPatches: patches, ReleaseDigest: source.Digest, ScenarioStateDigest: request.ScenarioStateDigest}
+	marketplaceDefaultConfig := marketplaceDefaultRequirements(marketplaceDefaults, source.Adapters)
+	plan := contracts.ResolvedInstallPlan{Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, MarketplaceNpmURL: resolvedMarketplaceNpmURL(request, patches, options), Request: request, Artifacts: artifacts, MarketplaceDefaults: marketplaceDefaults, MarketplaceDefaultConfig: marketplaceDefaultConfig, ServiceGraph: graph, PlatformChannel: resolvedChannel(source, request.Platform, platform.Version), ProviderBindings: bindings, Host: selectedHost, ConfigPatches: patches, ReleaseDigest: source.Digest, ScenarioStateDigest: request.ScenarioStateDigest}
 	plan.PlanHash = hash(plan)
 	return plan, nil
+}
+
+func marketplaceDefaultRequirements(pins []contracts.MarketplacePackagePin, adapters []catalog.Adapter) []contracts.ConfigRequirement {
+	var requirements []contracts.ConfigRequirement
+	for _, pin := range pins {
+		for _, adapter := range adapters {
+			if adapter.ID == pin.ID && adapter.Package == pin.Package && adapter.Version == pin.Version && adapter.SHA256 == pin.SHA256 {
+				requirements = append(requirements, adapter.Config...)
+				break
+			}
+		}
+	}
+	return requirements
 }
 
 func findAdapterIdentity(adapters []catalog.Adapter, id, packageName, version string) (catalog.Adapter, bool) {
@@ -396,11 +410,7 @@ func findAdapterIdentity(adapters []catalog.Adapter, id, packageName, version st
 	return catalog.Adapter{}, false
 }
 
-func defaultsForBindings(pins []contracts.MarketplacePackagePin, adapters []catalog.Adapter, bindings []contracts.ProviderBinding) []contracts.MarketplacePackagePin {
-	selected := make(map[string]contracts.ProviderBinding, len(bindings))
-	for _, binding := range bindings {
-		selected[binding.Capability] = binding
-	}
+func defaultsForBindings(pins []contracts.MarketplacePackagePin, adapters []catalog.Adapter, _ []contracts.ProviderBinding) []contracts.MarketplacePackagePin {
 	result := make([]contracts.MarketplacePackagePin, 0, len(pins))
 	for _, pin := range pins {
 		var candidate *catalog.Adapter
@@ -413,17 +423,7 @@ func defaultsForBindings(pins []contracts.MarketplacePackagePin, adapters []cata
 		if candidate == nil {
 			continue
 		}
-		replaced := false
-		for _, capability := range candidate.Provides {
-			binding, exists := selected[capability]
-			if exists && (binding.AdapterID != pin.ID || binding.Package != pin.Package || binding.Version != pin.Version) {
-				replaced = true
-				break
-			}
-		}
-		if !replaced {
-			result = append(result, pin)
-		}
+		result = append(result, pin)
 	}
 	return result
 }
@@ -1099,6 +1099,14 @@ func ValidateSecretInputIDs(artifacts []contracts.Artifact, ids []string) error 
 		}
 	}
 	return validateSecretInputIDs(ids, func(id string) bool { return declared[id] })
+}
+
+func ValidatePlanSecretInputIDs(plan contracts.ResolvedInstallPlan, ids []string) error {
+	artifacts := append([]contracts.Artifact(nil), plan.Artifacts...)
+	if len(plan.MarketplaceDefaultConfig) > 0 {
+		artifacts = append(artifacts, contracts.Artifact{Config: plan.MarketplaceDefaultConfig})
+	}
+	return ValidateSecretInputIDs(artifacts, ids)
 }
 
 func validateSecretInputIDs(ids []string, declared func(string) bool) error {

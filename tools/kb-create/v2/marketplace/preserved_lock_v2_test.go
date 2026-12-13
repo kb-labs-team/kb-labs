@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kb-labs/create/v2/contracts"
 )
@@ -20,7 +21,7 @@ func TestSnapshotPreservedEntriesUsesLockAsSourceAndRetainsFullRows(t *testing.T
 	writePackageJSON(t, root, "@example/commit", `{"name":"@example/commit","version":"1.2.3"}`)
 	pluginDigest := strings.Repeat("a", 64)
 	adapterDigest := strings.Repeat("b", 64)
-	lock := `{"schema":"kb.marketplace/3","plugins":{"commit":{"version":"1.2.3","integrity":"sha512-plugin","package":"@example/commit","resolvedPath":"node_modules/@example/commit","source":"marketplace","marketplaceSource":"npm","marketplaceSourceUrl":"https://registry.npmjs.org","marketplaceSourceChannel":"ordered","signatureStatus":"unsigned","artifactSha256":"` + pluginDigest + `","primaryKind":"plugin","provides":["cli-command"],"trust":"trusted","enabled":true}},"adapters":{"fs":{"version":"2.0.0","integrity":"sha512-adapter","resolvedPath":"node_modules/@example/fs","source":"marketplace","marketplaceSource":"npm","marketplaceSourceUrl":"https://registry.npmjs.org","marketplaceSourceChannel":"ordered","signatureStatus":"unsigned","artifactSha256":"` + adapterDigest + `","managedBy":"release-default","enabled":false},"local":{"source":"local","link":"../../workspace/adapters/local","enabled":true}}}`
+	lock := `{"schema":"kb.marketplace/3","plugins":{"commit":{"version":"1.2.3","integrity":"sha512-plugin","package":"@example/commit","resolvedPath":"node_modules/@example/commit","source":"marketplace","marketplaceSource":"npm","marketplaceSourceUrl":"https://registry.npmjs.org","signatureStatus":"unsigned","artifactSha256":"` + pluginDigest + `","primaryKind":"plugin","provides":["cli-command"],"trust":"trusted","enabled":true}},"adapters":{"fs":{"version":"2.0.0","integrity":"sha512-adapter","package":"@example/fs","resolvedPath":"node_modules/@example/fs","source":"marketplace","marketplaceSource":"npm","marketplaceSourceUrl":"https://registry.npmjs.org","signatureStatus":"unsigned","artifactSha256":"` + adapterDigest + `","managedBy":"release-default","enabled":false},"local":{"source":"local","link":"../../workspace/adapters/local","enabled":true}}}`
 	if err := os.WriteFile(filepath.Join(lockDir, "marketplace.lock"), []byte(lock), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -48,9 +49,72 @@ func TestSnapshotPreservedEntriesRejectsMissingMarketplaceArchiveDigest(t *testi
 	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	writeRaw(t, root, Lock{Schema: Schema, Plugins: map[string]Item{"commit": {Version: "1.2.3", Integrity: "sha512-plugin", Package: "@example/commit", Source: "marketplace", MarketplaceSource: "npm", MarketplaceSourceURL: "https://registry.npmjs.org", MarketplaceSourceChannel: "ordered", SignatureStatus: "unsigned", Enabled: true}}})
+	writeRaw(t, root, Lock{Schema: Schema, Plugins: map[string]Item{"commit": {Version: "1.2.3", Integrity: "sha512-plugin", Package: "@example/commit", Source: "marketplace", MarketplaceSource: "npm", MarketplaceSourceURL: "https://registry.npmjs.org", SignatureStatus: "unsigned", Enabled: true}}})
 	if _, err := SnapshotPreservedEntries(root); err == nil {
 		t.Fatal("preserved Marketplace lock row without artifactSha256 was accepted")
+	}
+}
+
+func TestEmptyRollbackMarketplaceSnapshotDoesNotInheritOutgoingEntries(t *testing.T) {
+	outgoing := t.TempDir()
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(outgoing, ".kb"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(target, ".kb"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeRaw(t, outgoing, Lock{Schema: Schema, Plugins: map[string]Item{"commit": {
+		Version: "1.2.3", Integrity: "sha512-sri", Package: "@example/commit", Source: "marketplace",
+		MarketplaceSource: "npm", MarketplaceSourceURL: "https://registry.npmjs.org", SignatureStatus: "unsigned",
+		ArtifactSHA256: strings.Repeat("a", 64), Enabled: true,
+	}}})
+	if err := EnsureMarketplaceLock(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteLock(target, outgoing, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := readLock(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lock.Plugins) != 0 || len(lock.Adapters) != 0 {
+		t.Fatalf("empty target snapshot inherited outgoing Marketplace entries: %#v", lock)
+	}
+}
+
+func TestSnapshotMarketplacePluginFromExactExtensionStoreEntry(t *testing.T) {
+	root := t.TempDir()
+	kbHome := t.TempDir()
+	t.Setenv(contracts.KBHomeEnv, kbHome)
+	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	plugin := "@kb-labs/commit"
+	version := "1.2.3"
+	digest := strings.Repeat("a", 64)
+	entryDir := filepath.Join(kbHome, "store", "entries", "@kb-labs+commit@1.2.3")
+	if err := os.MkdirAll(filepath.Join(entryDir, "node_modules", "@kb-labs", "commit"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	entry := `{"schema":"kb.store-entry/1","name":"` + plugin + `","version":"` + version + `","integrity":"sha512-sri","artifactSha256":"` + digest + `"}`
+	if err := os.WriteFile(filepath.Join(entryDir, "entry.json"), []byte(entry), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(entryDir, "node_modules", "@kb-labs", "commit", "package.json"), []byte(`{"name":"`+plugin+`","version":"`+version+`"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeRaw(t, root, Lock{Schema: Schema, Plugins: map[string]Item{"commit": {
+		Version: version, Integrity: "sha512-sri", Package: plugin, Source: "marketplace", MarketplaceSource: "npm",
+		MarketplaceSourceURL: "https://registry.npmjs.org", SignatureStatus: "unsigned", ArtifactSHA256: digest, Enabled: true,
+	}}})
+	entries, err := SnapshotPreservedEntries(root)
+	if err != nil {
+		t.Fatalf("SnapshotPreservedEntries from extension store: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Package != plugin || entries[0].ArchiveSHA256() != digest {
+		t.Fatalf("extension-store Marketplace snapshot = %#v", entries)
 	}
 }
 

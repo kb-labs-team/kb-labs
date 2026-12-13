@@ -134,6 +134,62 @@ func TestMarketplaceDefaultAllowsRequiredServiceTransportWithoutDefaultFor(t *te
 	}
 }
 
+func TestMarketplaceRuntimeDependencyProjectionIsValidatedAndSealed(t *testing.T) {
+	source := marketplaceDefaultsFixture()
+	dependencySHA := strings.Repeat("d", 64)
+	dependencyIntegrity := "sha512-" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("y", 64)))
+	source.Adapters[0].RuntimeDependencies = []contracts.RuntimeDependency{{
+		Package: "@kb-labs/shared-contracts", Range: "^2.0.0", Version: "2.0.3", SHA256: dependencySHA,
+		Integrity: dependencyIntegrity, DependencyType: "dependency", Owner: "marketplace",
+		Source: &contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
+	}}
+	sealed, err := Seal(source)
+	if err != nil {
+		t.Fatalf("Seal rejected valid Marketplace runtime closure: %v", err)
+	}
+	verified, err := VerifyCatalog(sealed)
+	if err != nil {
+		t.Fatalf("VerifyCatalog: %v", err)
+	}
+	loaded, err := verified.Catalog()
+	if err != nil {
+		t.Fatalf("Catalog: %v", err)
+	}
+	got := loaded.Adapters[0].RuntimeDependencies
+	if len(got) != 1 || got[0].Package != "@kb-labs/shared-contracts" || got[0].Version != "2.0.3" || got[0].Owner != "marketplace" || got[0].Source == nil || *got[0].Source != source.MarketplaceDefaults[0].Source {
+		t.Fatalf("runtime dependency projection was lost or changed: %#v", got)
+	}
+}
+
+func TestMarketplaceRuntimeDependenciesFailClosedOnInvalidIdentityOrOwnership(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*contracts.RuntimeDependency)
+		want   string
+	}{
+		{name: "range mismatch", mutate: func(dep *contracts.RuntimeDependency) { dep.Range = "^3.0.0" }, want: "satisfy"},
+		{name: "unsupported owner", mutate: func(dep *contracts.RuntimeDependency) { dep.Owner = "unknown" }, want: "owner"},
+		{name: "platform source", mutate: func(dep *contracts.RuntimeDependency) { dep.Owner = "platform" }, want: "must not declare"},
+		{name: "missing marketplace source", mutate: func(dep *contracts.RuntimeDependency) { dep.Source = nil }, want: "valid source"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			source := marketplaceDefaultsFixture()
+			dependency := contracts.RuntimeDependency{
+				Package: "@kb-labs/shared-contracts", Range: "^2.0.0", Version: "2.0.3", SHA256: strings.Repeat("d", 64),
+				Integrity: "sha512-" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("y", 64))), DependencyType: "dependency", Owner: "marketplace",
+				Source: &contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
+			}
+			test.mutate(&dependency)
+			source.Adapters[0].RuntimeDependencies = []contracts.RuntimeDependency{dependency}
+			_, err := Seal(source)
+			if err == nil || !strings.Contains(strings.ToLower(err.Error()), test.want) {
+				t.Fatalf("Seal error = %v; want mention of %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestReleaseSelectionRejectsDefaultWithoutAuthoritativeMarketplacePin(t *testing.T) {
 	source := validSelectionCatalog()
 	source.Adapters = []Adapter{{

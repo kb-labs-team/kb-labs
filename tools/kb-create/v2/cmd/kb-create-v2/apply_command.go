@@ -125,7 +125,7 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 	for id := range input.PendingSecrets {
 		secretIDs = append(secretIDs, id)
 	}
-	if failure := resolve.ValidateSecretInputIDs(planned.Artifacts, secretIDs); failure != nil {
+	if failure := resolve.ValidatePlanSecretInputIDs(planned, secretIDs); failure != nil {
 		return applyCommandResult{}, asDiag(failure)
 	}
 	root := planned.Request.PlatformRoot
@@ -344,6 +344,23 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 	}
 	if securedAdmin && !bootstrapCompleted && runtimeDeps.Host != nil {
 		runtimeDeps.Host = bootstrapOutcomeHost{starter: runtimeDeps.Host, store: store}
+	}
+	if len(planned.MarketplaceDefaults) > 0 {
+		leaseCtx, cancelLease := context.WithTimeout(applyCtx, 30*time.Second)
+		lease, leaseErr := marketplace.AcquireMutationLease(leaseCtx, installRoot)
+		cancelLease()
+		if leaseErr != nil {
+			var busy *marketplace.MutationBusyError
+			if errors.As(leaseErr, &busy) {
+				return applyCommandResult{}, marketplace.MutationBusyDiagnostic(leaseErr)
+			}
+			return applyCommandResult{}, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "exclusive Marketplace mutation guard", leaseErr)
+		}
+		defer lease.Release()
+		if machine, ok := runtimeDeps.MarketplaceBootstrap.(marketplace.MachineBootstrapper); ok {
+			machine.MutationLock = lease.Token()
+			runtimeDeps.MarketplaceBootstrap = machine
+		}
 	}
 	applied, applyErr := runtime.Apply(applyCtx, planned, runtimeDeps)
 	if applyErr != nil {

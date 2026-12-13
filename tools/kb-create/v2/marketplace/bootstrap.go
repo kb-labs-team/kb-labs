@@ -107,6 +107,9 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	if stageRoot == "" || len(pins) == 0 && len(preserved) == 0 {
 		return nil, fmt.Errorf("Marketplace bootstrap requires a staged root and default pins or preserved entries")
 	}
+	if bootstrapper.MutationLock.Path == "" || bootstrapper.MutationLock.Token == "" {
+		return nil, fmt.Errorf("Marketplace bootstrap requires an active mutation lease")
+	}
 	nodePath, pnpmScript := bootstrapper.NodePath, bootstrapper.PnpmScript
 	layout, err := versionroot.ForPlatformPath(stageRoot)
 	if err != nil {
@@ -114,6 +117,10 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	}
 	packageManagerRoot := layout.PackageManagerStateDir()
 	corepackHome := filepath.Join(packageManagerRoot, "corepack")
+	kbHome := contracts.KBHomeDirectory(layout.Root)
+	if override := strings.TrimSpace(os.Getenv(contracts.KBHomeEnv)); override != "" {
+		kbHome = override
+	}
 	if nodePath == "" || pnpmScript == "" {
 		resolvedNode, resolvedScript, err := toolchain.PnpmExecutableAt(corepackHome)
 		if err != nil {
@@ -144,13 +151,13 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	}
 	request := BootstrapRequest{
 		Schema:           BootstrapSchema,
+		Adapters:         make([]BootstrapAdapterPin, 0, len(pins)),
 		PreservedEntries: append([]PreservedEntry(nil), preserved...),
+		SealedArtifacts:  make([]BootstrapSealedArtifact, 0, len(sealed)),
 		Pnpm:             BootstrapPnpm{Node: nodePath, Script: pnpmScript, CorepackHome: corepackHome, Offline: bootstrapper.Offline, CacheDir: filepath.Join(packageManagerRoot, "pnpm-cache"), StoreDir: filepath.Join(packageManagerRoot, "pnpm-store")},
 	}
-	if bootstrapper.MutationLock.Path != "" {
-		lockToken := bootstrapper.MutationLock
-		request.MutationLock = &lockToken
-	}
+	lockToken := bootstrapper.MutationLock
+	request.MutationLock = &lockToken
 	for _, pin := range pins {
 		request.Adapters = append(request.Adapters, BootstrapAdapterPin{ID: pin.ID, Package: pin.Package, Version: pin.Version, SHA256: pin.SHA256, Integrity: pin.Integrity, Source: pin.Source})
 	}
@@ -179,17 +186,17 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	if runner == nil {
 		runner = toolchain.Run
 	}
-	command, err := runner(ctx, toolchain.Invocation{
+	command, runErr := runner(ctx, toolchain.Invocation{
 		Tool: "Marketplace bootstrap", Executable: nodePath,
 		Args: []string{entrypoint, "bootstrap-adapters", "--json"}, Dir: stageRoot,
-		Operation: toolchain.OperationPackageManager, Env: bootstrapEnvironment(request.Pnpm), SafeCaptureOutput: true,
+		Operation: toolchain.OperationPackageManager, Env: bootstrapEnvironment(request.Pnpm, kbHome), SafeCaptureOutput: true,
 		MaxCapturedOutputBytes: 64 * 1024, Stdin: bytes.NewReader(input),
 	})
-	if err != nil {
-		return nil, fmt.Errorf("run Marketplace bootstrap command: %w", err)
-	}
 	var envelope BootstrapEnvelope
 	if err := json.Unmarshal([]byte(command.Stdout), &envelope); err != nil {
+		if runErr != nil {
+			return nil, fmt.Errorf("run Marketplace bootstrap command: %w", runErr)
+		}
 		return nil, fmt.Errorf("decode Marketplace bootstrap response: %w", err)
 	}
 	if !envelope.OK {
@@ -201,6 +208,9 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 			return nil, &MutationBusyError{Stale: strings.Contains(strings.ToLower(message), "stale"), Message: message}
 		}
 		return nil, fmt.Errorf("Marketplace bootstrap failed: %s: %s", envelope.Error.Code, envelope.Error.Message)
+	}
+	if runErr != nil {
+		return nil, fmt.Errorf("run Marketplace bootstrap command: %w", runErr)
 	}
 	if envelope.Data == nil || envelope.Data.Schema != BootstrapResultSchema {
 		return nil, fmt.Errorf("Marketplace bootstrap response has an unsupported result schema")
@@ -216,6 +226,10 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	for _, pin := range request.Adapters {
 		pinByID[pin.ID] = pin
 	}
+	preservedByID := make(map[string]PreservedEntry, len(preserved))
+	for _, entry := range preserved {
+		preservedByID[entry.Kind+":"+entry.ID] = entry
+	}
 	installed := make([]contracts.MarketplaceInstallRecord, 0, len(request.Adapters))
 	seenPins := make(map[string]bool, len(request.Adapters))
 	for _, record := range envelope.Data.Installed {
@@ -224,7 +238,11 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 			continue
 		}
 		locked := stagedLock.Adapters[record.ID]
-		if seenPins[record.ID] || record.Kind != "adapter" || record.Package != pin.Package || record.Version != pin.Version || record.SHA256 != pin.SHA256 || record.Integrity != pin.Integrity || record.Source != (BootstrapSource{Kind: pin.Source.Kind, URL: pin.Source.URL}) || record.ManagedBy != "release-default" || record.ResolvedPath == "" || locked.ResolvedPath != record.ResolvedPath || locked.SignatureStatus != record.SignatureStatus || locked.Enabled != record.Enabled {
+		expectedManagedBy := "release-default"
+		if old, exists := preservedByID["adapter:"+record.ID]; exists {
+			expectedManagedBy = old.Entry.ManagedBy
+		}
+		if seenPins[record.ID] || record.Kind != "adapter" || record.Package != pin.Package || record.Version != pin.Version || record.SHA256 != pin.SHA256 || record.Integrity != pin.Integrity || record.Source != (BootstrapSource{Kind: pin.Source.Kind, URL: pin.Source.URL}) || record.ManagedBy != expectedManagedBy || record.ResolvedPath == "" || locked.ResolvedPath != record.ResolvedPath || locked.SignatureStatus != record.SignatureStatus || locked.Enabled != record.Enabled {
 			return nil, fmt.Errorf("Marketplace result for default adapter %q did not match its exact sealed identity", record.ID)
 		}
 		seenPins[record.ID] = true
@@ -252,13 +270,20 @@ func verifyStagedBootstrapState(stageRoot string, request BootstrapRequest) erro
 	}
 	for _, pin := range request.Adapters {
 		item, ok := lock.Adapters[pin.ID]
-		if !ok || item.Source != "marketplace" || item.ManagedBy != "release-default" || item.Package != pin.Package || item.Version != pin.Version || item.ArtifactSHA256 != pin.SHA256 || item.Integrity != pin.Integrity || item.MarketplaceSource != pin.Source.Kind || item.MarketplaceSourceURL != pin.Source.URL || item.ResolvedPath == "" {
+		if !ok || item.Source != "marketplace" || item.Package != pin.Package || item.Version != pin.Version || item.ArtifactSHA256 != pin.SHA256 || item.Integrity != pin.Integrity || item.MarketplaceSource != pin.Source.Kind || item.MarketplaceSourceURL != pin.Source.URL {
 			return fmt.Errorf("staged Marketplace adapter %q does not match the release pin", pin.ID)
 		}
-		if old, exists := preservedByID["adapter:"+pin.ID]; exists && old.Entry.ManagedBy == "release-default" && item.Enabled != old.Entry.Enabled {
-			return fmt.Errorf("update changed enabled state for release-managed adapter %q", pin.ID)
+		old, preserved := preservedByID["adapter:"+pin.ID]
+		if preserved && old.Entry.ManagedBy == "release-default" {
+			if item.ManagedBy != "release-default" || item.Enabled != old.Entry.Enabled {
+				return fmt.Errorf("update changed release-managed adapter state for %q", pin.ID)
+			}
+		} else if !preserved && item.ManagedBy != "release-default" {
+			return fmt.Errorf("new Marketplace default adapter %q has no release ownership marker", pin.ID)
+		} else if preserved && item.ManagedBy != old.Entry.ManagedBy {
+			return fmt.Errorf("candidate default changed Marketplace ownership for preserved adapter %q", pin.ID)
 		}
-		if err := verifyStagedPackage(stageRoot, item.ResolvedPath, pin.Package, pin.Version); err != nil {
+		if err := verifyMarketplacePackage(stageRoot, item, pin.Package, pin.Version); err != nil {
 			return fmt.Errorf("verify staged Marketplace adapter %q: %w", pin.ID, err)
 		}
 	}
@@ -291,7 +316,7 @@ func verifyStagedBootstrapState(stageRoot string, request BootstrapRequest) erro
 			if item.Source != "marketplace" || item.Package != preserved.Package || !reflect.DeepEqual(item, expected) {
 				return fmt.Errorf("staged lock changed preserved Marketplace row %q", preserved.ID)
 			}
-			if err := verifyStagedPackage(stageRoot, item.ResolvedPath, preserved.Package, item.Version); err != nil {
+			if err := verifyMarketplacePackage(stageRoot, item, preserved.Package, item.Version); err != nil {
 				return fmt.Errorf("verify preserved Marketplace row %q: %w", preserved.ID, err)
 			}
 		} else if item.Source != "local" || !reflect.DeepEqual(item, preserved.Entry) {
@@ -320,6 +345,17 @@ func requestPin(pins []BootstrapAdapterPin, id string) (BootstrapAdapterPin, boo
 
 func verifyStagedPackage(stageRoot, relativePath, expectedPackage, expectedVersion string) error {
 	manifest, err := readStagedPackageManifest(stageRoot, relativePath)
+	if err != nil {
+		return err
+	}
+	if manifest.Name != expectedPackage || manifest.Version != expectedVersion {
+		return fmt.Errorf("package manifest is %s@%s, expected %s@%s", manifest.Name, manifest.Version, expectedPackage, expectedVersion)
+	}
+	return nil
+}
+
+func verifyMarketplacePackage(stageRoot string, item Item, expectedPackage, expectedVersion string) error {
+	manifest, err := marketplacePackageManifest(stageRoot, item)
 	if err != nil {
 		return err
 	}
@@ -367,9 +403,9 @@ func readStagedPackageManifest(stageRoot, relativePath string) (stagedPackageMan
 	return manifest, nil
 }
 
-func bootstrapEnvironment(pnpm BootstrapPnpm) []string {
+func bootstrapEnvironment(pnpm BootstrapPnpm, kbHome string) []string {
 	root := filepath.Dir(pnpm.CorepackHome)
-	entries := []string{"COREPACK_HOME=" + pnpm.CorepackHome, "XDG_CACHE_HOME=" + filepath.Join(root, "xdg-cache"), "XDG_DATA_HOME=" + filepath.Join(root, "xdg-data"), "XDG_STATE_HOME=" + filepath.Join(root, "xdg-state"), "npm_config_cache=" + pnpm.CacheDir, "npm_config_devdir=" + filepath.Join(root, "node-gyp"), "npm_config_store_dir=" + pnpm.StoreDir, "npm_config_offline=" + fmt.Sprintf("%t", pnpm.Offline)}
+	entries := []string{"KB_HOME=" + kbHome, "COREPACK_HOME=" + pnpm.CorepackHome, "XDG_CACHE_HOME=" + filepath.Join(root, "xdg-cache"), "XDG_DATA_HOME=" + filepath.Join(root, "xdg-data"), "XDG_STATE_HOME=" + filepath.Join(root, "xdg-state"), "npm_config_cache=" + pnpm.CacheDir, "npm_config_devdir=" + filepath.Join(root, "node-gyp"), "npm_config_store_dir=" + pnpm.StoreDir, "npm_config_offline=" + fmt.Sprintf("%t", pnpm.Offline)}
 	return entries
 }
 

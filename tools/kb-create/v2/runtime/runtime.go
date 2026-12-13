@@ -71,6 +71,7 @@ type systemClock struct{}
 func (systemClock) Now() time.Time { return time.Now().UTC() }
 
 type Dependencies struct {
+	Context                     context.Context
 	Artifacts                   ArtifactInstaller
 	Host                        HostStarter
 	Probe                       HostProbe
@@ -512,6 +513,10 @@ func Uninstall(platformRoot string, deps Dependencies) (contracts.Snapshot, erro
 // state. It never infers a target from package tags or legacy state, and it
 // leaves the host to the caller (which restarts it from the restored receipt).
 func Rollback(platformRoot, snapshotID string, deps Dependencies) (contracts.Snapshot, error) {
+	ctx := deps.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if snapshotID == "" {
 		return contracts.Snapshot{}, fmt.Errorf("rollback: snapshot ID is required")
 	}
@@ -529,6 +534,9 @@ func Rollback(platformRoot, snapshotID string, deps Dependencies) (contracts.Sna
 	active, err := receipt.Read(platformRoot)
 	if err != nil {
 		return snapshot, fmt.Errorf("rollback: read restored receipt: %w", err)
+	}
+	if err := marketplace.EnsureMarketplaceLock(platformRoot); err != nil {
+		return snapshot, fmt.Errorf("rollback: initialize target Marketplace lock snapshot: %w", err)
 	}
 	preserved, err := marketplace.SnapshotPreservedEntriesForRestore(platformRoot)
 	if err != nil {
@@ -550,7 +558,7 @@ func Rollback(platformRoot, snapshotID string, deps Dependencies) (contracts.Sna
 		if deps.MarketplaceBootstrap == nil {
 			return snapshot, fmt.Errorf("rollback: Marketplace bootstrap executor is unavailable for target lock restoration")
 		}
-		marketplaceRecords, bootstrapErr := bootstrapMarketplaceDefaults(context.Background(), active.Plan, deps.MarketplaceBootstrap, preserved)
+		marketplaceRecords, bootstrapErr := bootstrapMarketplaceDefaults(ctx, active.Plan, deps.MarketplaceBootstrap, preserved)
 		if bootstrapErr != nil {
 			return snapshot, fmt.Errorf("rollback: rematerialize target Marketplace entries: %w", bootstrapErr)
 		}

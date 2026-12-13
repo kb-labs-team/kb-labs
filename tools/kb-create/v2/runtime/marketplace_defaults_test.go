@@ -198,7 +198,7 @@ func TestUpdateMarketplaceBootstrapFailureRestoresPriorInstall(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(stage, ".kb"), 0o700); err != nil {
 			return nil, err
 		}
-		lock := []byte("{\"schema\":\"kb.marketplace/3\",\"plugins\":{},\"adapters\":{\"fs\":{\"version\":\"" + pins[0].Version + "\",\"integrity\":\"" + pins[0].Integrity + "\",\"source\":\"marketplace\",\"marketplaceSource\":\"npm\",\"marketplaceSourceUrl\":\"https://registry.npmjs.org\",\"marketplaceSourceChannel\":\"ordered\",\"signatureStatus\":\"unsigned\",\"enabled\":true}}}\n")
+		lock := []byte("{\"schema\":\"kb.marketplace/3\",\"plugins\":{},\"adapters\":{\"fs\":{\"version\":\"" + pins[0].Version + "\",\"integrity\":\"" + pins[0].Integrity + "\",\"source\":\"marketplace\",\"marketplaceSource\":\"npm\",\"marketplaceSourceUrl\":\"https://registry.npmjs.org\",\"signatureStatus\":\"unsigned\",\"enabled\":true}}}\n")
 		return []contracts.MarketplaceInstallRecord{{
 			ID: "fs", Package: pins[0].Package, Spec: pins[0].Package + "@" + pins[0].Version,
 			Version: pins[0].Version, PrimaryKind: "adapter", Source: pins[0].Source.Kind, SourceURL: pins[0].Source.URL,
@@ -264,7 +264,7 @@ func TestRollbackRestoresTargetMarketplaceLockAndDefaultEntries(t *testing.T) {
 			if expectPreserved && (len(preserved) != 1 || preserved[0].ID != oldPin.ID || preserved[0].Entry.Version != oldPin.Version || preserved[0].ArchiveSHA256() != oldPin.SHA256) {
 				t.Fatalf("rollback preserved target entries = %#v", preserved)
 			}
-			item := marketplace.Item{Version: want.Version, Package: want.Package, Integrity: want.Integrity, ResolvedPath: "node_modules/" + want.Package, Source: "marketplace", MarketplaceSource: want.Source.Kind, MarketplaceSourceURL: want.Source.URL, MarketplaceSourceChannel: "ordered", SignatureStatus: "unsigned", ArtifactSHA256: want.SHA256, ManagedBy: "release-default", Enabled: true}
+			item := marketplace.Item{Version: want.Version, Package: want.Package, Integrity: want.Integrity, ResolvedPath: "node_modules/" + want.Package, Source: "marketplace", MarketplaceSource: want.Source.Kind, MarketplaceSourceURL: want.Source.URL, SignatureStatus: "unsigned", ArtifactSHA256: want.SHA256, ManagedBy: "release-default", Enabled: true}
 			lockData, err := json.Marshal(marketplace.Lock{Schema: marketplace.Schema, Adapters: map[string]marketplace.Item{want.ID: item}})
 			if err != nil {
 				return nil, err

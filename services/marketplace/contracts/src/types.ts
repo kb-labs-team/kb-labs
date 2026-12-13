@@ -128,7 +128,7 @@ export interface MarketplaceSource extends PackageSource {
   verificationKey?: string;
   resolveIdentity(identity: string): Promise<MarketplaceSourceResolution>;
   /** Verify exact archive bytes without mutating the installation. */
-  verifyArtifact?(pkg: ResolvedPackage, expectedSha256: string): Promise<void>;
+  verifyArtifact?(pkg: ResolvedPackage, expectedSha256: string, options?: { offline?: boolean }): Promise<void>;
   /** Revalidate sealed overrides and cached archive bytes after stage installs. */
   verifyBootstrapStage?(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>): Promise<void>;
   withShareToken?(token: string): MarketplaceSource;

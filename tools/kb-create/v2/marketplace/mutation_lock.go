@@ -90,6 +90,11 @@ func AcquireMutationLease(ctx context.Context, installRoot string) (*MutationLea
 	if err := os.MkdirAll(filepath.Dir(guard), 0o700); err != nil {
 		return nil, err
 	}
+	canonicalGuardDir, err := filepath.EvalSymlinks(filepath.Dir(guard))
+	if err != nil {
+		return nil, fmt.Errorf("resolve canonical Marketplace mutation guard directory: %w", err)
+	}
+	guard = filepath.Join(canonicalGuardDir, filepath.Base(guard))
 	random := make([]byte, 24)
 	if _, err := rand.Read(random); err != nil {
 		return nil, err

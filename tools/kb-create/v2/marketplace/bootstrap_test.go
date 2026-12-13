@@ -2,6 +2,7 @@ package marketplace
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -25,12 +26,13 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 		t.Fatal(err)
 	}
 	pin := contracts.MarketplacePackagePin{
-		ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: "sha512-marketplace",
+		ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: testSHA512Integrity(),
 		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
 	}
 	var gotInvocation toolchain.Invocation
 	bootstrapper := MachineBootstrapper{
 		NodePath: "/usr/bin/node", PnpmScript: "/opt/corepack/pnpm.cjs",
+		MutationLock: MutationLockToken{Path: filepath.Join(stage, ".kb", "v2", "marketplace.lock.guard"), Token: strings.Repeat("d", 48)},
 		Runner: func(_ context.Context, invocation toolchain.Invocation) (toolchain.Result, error) {
 			gotInvocation = invocation
 			request, err := DecodeBootstrapRequest(invocation.Stdin)
@@ -49,7 +51,7 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 			writePackageJSON(t, stage, pin.Package, `{"name":"@kb-labs/adapters-fs","version":"2.0.0"}`)
 			writePackageJSON(t, stage, "@kb/platform", `{"name":"@kb/platform","version":"2.0.0"}`)
 			writePackageJSON(t, stage, "@kb/sdk", `{"name":"@kb/sdk","version":"2.0.0"}`)
-			lock := Lock{Schema: Schema, Adapters: map[string]Item{"fs": {Version: pin.Version, Package: pin.Package, ResolvedPath: "node_modules/" + pin.Package, Integrity: pin.Integrity, Source: "marketplace", MarketplaceSource: "npm", MarketplaceSourceURL: pin.Source.URL, MarketplaceSourceChannel: "ordered", SignatureStatus: "unsigned", ArtifactSHA256: pin.SHA256, ManagedBy: "release-default", Enabled: true}}}
+			lock := Lock{Schema: Schema, Adapters: map[string]Item{"fs": {Version: pin.Version, Package: pin.Package, ResolvedPath: "node_modules/" + pin.Package, Integrity: pin.Integrity, Source: "marketplace", MarketplaceSource: "npm", MarketplaceSourceURL: pin.Source.URL, SignatureStatus: "unsigned", ArtifactSHA256: pin.SHA256, ManagedBy: "release-default", Enabled: true}}}
 			lockBytes, err := json.Marshal(lock)
 			if err != nil {
 				t.Fatal(err)
@@ -63,7 +65,7 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 			response, err := json.Marshal(BootstrapEnvelope{OK: true, Data: &BootstrapResult{
 				Schema: BootstrapResultSchema,
 				Installed: []BootstrapInstalled{{
-					ID: "fs", Kind: "adapter", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: "sha512-marketplace", Enabled: true, ManagedBy: "release-default", ResolvedPath: "node_modules/@kb-labs/adapters-fs",
+					ID: "fs", Kind: "adapter", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: testSHA512Integrity(), Enabled: true, ManagedBy: "release-default", ResolvedPath: "node_modules/@kb-labs/adapters-fs",
 					Source: BootstrapSource{Kind: "npm", URL: "https://registry.npmjs.org"}, SignatureStatus: "unsigned",
 				}},
 			}})
@@ -86,6 +88,10 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 	}
 }
 
+func testSHA512Integrity() string {
+	return "sha512-" + base64.StdEncoding.EncodeToString(make([]byte, 64))
+}
+
 func TestDecodeBootstrapRequestRejectsUnknownSchemaAndMissingRuntime(t *testing.T) {
 	for name, raw := range map[string]string{
 		"schema":  `{"schema":"kb.marketplace.bootstrap/v2","adapters":[{}],"pnpm":{"node":"node","script":"pnpm.cjs"}}`,
@@ -100,7 +106,7 @@ func TestDecodeBootstrapRequestRejectsUnknownSchemaAndMissingRuntime(t *testing.
 }
 
 func TestMachineBootstrapperRejectsMissingStagedEntrypoint(t *testing.T) {
-	_, err := (MachineBootstrapper{NodePath: "/usr/bin/node", PnpmScript: "/opt/corepack/pnpm.cjs"}).Bootstrap(
+	_, err := (MachineBootstrapper{NodePath: "/usr/bin/node", PnpmScript: "/opt/corepack/pnpm.cjs", MutationLock: MutationLockToken{Path: "/tmp/guard", Token: strings.Repeat("d", 48)}}).Bootstrap(
 		context.Background(), t.TempDir(), []contracts.MarketplacePackagePin{{ID: "fs"}}, nil, nil)
 	if err == nil {
 		t.Fatal("Bootstrap accepted a stage without the Marketplace app")
@@ -128,7 +134,7 @@ func TestMachineBootstrapperUsesInstallOwnedCorepackAndCachePaths(t *testing.T) 
 	if err := os.WriteFile(pnpm, []byte("fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	bootstrapper := MachineBootstrapper{Offline: true, Runner: func(_ context.Context, invocation toolchain.Invocation) (toolchain.Result, error) {
+	bootstrapper := MachineBootstrapper{Offline: true, MutationLock: MutationLockToken{Path: filepath.Join(stage, ".kb", "v2", "marketplace.lock.guard"), Token: strings.Repeat("d", 48)}, Runner: func(_ context.Context, invocation toolchain.Invocation) (toolchain.Result, error) {
 		request, err := DecodeBootstrapRequest(invocation.Stdin)
 		if err != nil {
 			t.Fatal(err)
@@ -139,7 +145,7 @@ func TestMachineBootstrapperUsesInstallOwnedCorepackAndCachePaths(t *testing.T) 
 		if !filepath.IsAbs(request.Pnpm.Node) {
 			t.Fatalf("Node path is not absolute: %q", request.Pnpm.Node)
 		}
-		for _, key := range []string{"COREPACK_HOME=" + corepack, "npm_config_offline=true", "npm_config_cache=" + request.Pnpm.CacheDir, "npm_config_store_dir=" + request.Pnpm.StoreDir} {
+		for _, key := range []string{"KB_HOME=" + contracts.KBHomeDirectory(layout.Root), "COREPACK_HOME=" + corepack, "npm_config_offline=true", "npm_config_cache=" + request.Pnpm.CacheDir, "npm_config_store_dir=" + request.Pnpm.StoreDir} {
 			found := false
 			for _, value := range invocation.Env {
 				if value == key {

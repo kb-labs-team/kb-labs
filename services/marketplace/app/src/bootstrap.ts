@@ -8,9 +8,11 @@ import { getListenOptions, publishTcpListenAddress } from "@kb-labs/shared-http"
 import { runService, type ServiceContext } from "@kb-labs/shared-daemon";
 import { interpolateConfig, loadEffectiveConfig, type MarketplaceSourcesConfig } from "@kb-labs/core-config";
 import { createErrorEnvelope, ErrorEnvelopeError } from "@kb-labs/core-platform/error-envelope";
+import { resolveKbHome } from "@kb-labs/core-platform";
 import { createServer } from "@kb-labs/marketplace-api";
 import { MarketplaceService } from "@kb-labs/marketplace-core";
 import { createExtensionStore } from "@kb-labs/core-extension-store";
+import * as path from "node:path";
 import type { ILogger } from "@kb-labs/core-platform";
 import type { MarketplaceBootstrapRequest } from "@kb-labs/marketplace-contracts";
 import {
@@ -65,11 +67,13 @@ export async function createMarketplaceService(
         registryUrl: sourcesConfig[0].url,
         signingPublicKey: sourcesConfig[0].signingPublicKey,
         authToken: sourcesConfig[0].authToken,
+        artifactCacheRoot: path.join(resolveKbHome(), 'store', 'artifacts'),
       })]
       : []),
     ...sourcesConfig.flatMap(source => source?.kind === 'npm'
       ? [new NpmPackageSource({
         registryUrl: source.url,
+        artifactCacheRoot: path.join(resolveKbHome(), 'store', 'artifacts'),
         redactSensitiveValues: value => 'redactSensitiveValues' in logger && typeof logger.redactSensitiveValues === 'function'
           ? logger.redactSensitiveValues(value) : value,
       })]

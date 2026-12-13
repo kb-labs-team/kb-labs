@@ -357,7 +357,7 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 					return "", err
 				}
 			}
-			deps := runtime.Dependencies{Artifacts: installer, CorrelationID: correlationID, MarketplaceLockSourceRoot: outgoingRoot, MarketplaceBootstrap: marketplace.MachineBootstrapper{Offline: true, MutationLock: marketplaceLease.Token()}, MarketplaceOwnershipPins: targetCatalog.MarketplaceDefaults}
+			deps := runtime.Dependencies{Context: ctx, Artifacts: installer, CorrelationID: correlationID, MarketplaceLockSourceRoot: outgoingRoot, MarketplaceBootstrap: marketplace.MachineBootstrapper{Offline: true, MutationLock: marketplaceLease.Token()}, MarketplaceOwnershipPins: targetCatalog.MarketplaceDefaults}
 			if _, err := runtime.Rollback(stage, target, deps); err != nil {
 				return "", err
 			}

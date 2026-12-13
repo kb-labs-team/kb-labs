@@ -23,7 +23,7 @@ describe('RegistryPackageSource', () => {
   it('verifies exact Registry archive SHA and integrity pins without installing files', async () => {
     const tarball = Buffer.from('registry adapter archive');
     const sha256 = createHash('sha256').update(tarball).digest('hex');
-    const integrity = `sha256-${createHash('sha256').update(tarball).digest('base64')}`;
+    const integrity = `sha512-${createHash('sha512').update(tarball).digest('base64')}`;
     const fetchMock = vi.fn(async () => new Response(tarball, { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const source = new RegistryPackageSource({ registryUrl: 'https://user:token@registry.test/path/?token=hidden#fragment', signingPublicKey: 'key' });

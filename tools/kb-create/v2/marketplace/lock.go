@@ -129,6 +129,23 @@ func SnapshotPreservedEntriesForRestore(platformRoot string) ([]PreservedEntry, 
 	return snapshotPreservedEntries(platformRoot, false)
 }
 
+func EnsureMarketplaceLock(platformRoot string) error {
+	if _, err := readLock(platformRoot); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	kbDir := filepath.Join(platformRoot, ".kb")
+	if err := os.MkdirAll(kbDir, 0o750); err != nil {
+		return err
+	}
+	data, err := json.Marshal(Lock{Schema: Schema, Plugins: map[string]Item{}})
+	if err != nil {
+		return err
+	}
+	return versionroot.AtomicWriteFile(filepath.Join(kbDir, "marketplace.lock"), append(data, '\n'), 0o600)
+}
+
 func snapshotPreservedEntries(platformRoot string, requireInstalled bool) ([]PreservedEntry, error) {
 	lock, err := readLock(platformRoot)
 	if os.IsNotExist(err) {
@@ -157,11 +174,8 @@ func snapshotPreservedEntries(platformRoot string, requireInstalled bool) ([]Pre
 		}
 		packageName := item.Package
 		if item.Source == "marketplace" {
-			if item.ResolvedPath == "" {
-				return fmt.Errorf("active Marketplace %s %q lock entry has no resolved package path", kind, id)
-			}
 			if requireInstalled {
-				manifest, manifestErr := readStagedPackageManifest(platformRoot, item.ResolvedPath)
+				manifest, manifestErr := marketplacePackageManifest(platformRoot, item)
 				if manifestErr != nil {
 					return fmt.Errorf("active Marketplace %s %q package path is invalid: %w", kind, id, manifestErr)
 				}
@@ -171,7 +185,7 @@ func snapshotPreservedEntries(platformRoot string, requireInstalled bool) ([]Pre
 				if packageName != manifest.Name || item.Version != manifest.Version {
 					return fmt.Errorf("active Marketplace %s %q lock identity does not match its installed package", kind, id)
 				}
-			} else if packageName == "" || !safeRelativePackagePath(item.ResolvedPath) {
+			} else if packageName == "" || item.ResolvedPath != "" && !safeRelativePackagePath(item.ResolvedPath) {
 				return fmt.Errorf("rollback Marketplace %s %q lock row lacks an exact package identity or safe path", kind, id)
 			}
 			if packageName == "" || item.Integrity == "" || item.SignatureStatus == "" || !validMarketplaceSourceURL(item.MarketplaceSourceURL) || !validSHA256(item.ArtifactSHA256) {
@@ -218,6 +232,64 @@ func validSHA256(value string) bool {
 	}
 	_, err := hex.DecodeString(value)
 	return err == nil
+}
+
+func marketplacePackageManifest(platformRoot string, item Item) (stagedPackageManifest, error) {
+	if item.Version == "" || !validSHA256(item.ArtifactSHA256) {
+		return stagedPackageManifest{}, fmt.Errorf("Marketplace lock row has no exact package archive identity")
+	}
+	if item.ResolvedPath != "" {
+		manifest, err := readStagedPackageManifest(platformRoot, item.ResolvedPath)
+		if err != nil {
+			return stagedPackageManifest{}, err
+		}
+		if item.Package != "" && item.Package != manifest.Name || manifest.Version != item.Version {
+			return stagedPackageManifest{}, fmt.Errorf("installed package identity does not match the Marketplace lock row")
+		}
+		return manifest, nil
+	}
+	if item.Package == "" {
+		return stagedPackageManifest{}, fmt.Errorf("Marketplace lock row has no exact package name")
+	}
+	layout, err := versionroot.ForPlatformPath(platformRoot)
+	if err != nil {
+		return stagedPackageManifest{}, err
+	}
+	kbHome := contracts.KBHomeDirectory(layout.Root)
+	if override := strings.TrimSpace(os.Getenv(contracts.KBHomeEnv)); override != "" {
+		kbHome = override
+	}
+	entryKey := strings.ReplaceAll(item.Package, "/", "+") + "@" + item.Version
+	entryDir := filepath.Join(kbHome, "store", "entries", entryKey)
+	entryBytes, err := os.ReadFile(filepath.Join(entryDir, "entry.json"))
+	if err != nil {
+		return stagedPackageManifest{}, fmt.Errorf("read exact Marketplace extension-store entry: %w", err)
+	}
+	var entry struct {
+		Schema         string `json:"schema"`
+		Name           string `json:"name"`
+		Version        string `json:"version"`
+		Integrity      string `json:"integrity"`
+		ArtifactSHA256 string `json:"artifactSha256"`
+	}
+	if err := json.Unmarshal(entryBytes, &entry); err != nil {
+		return stagedPackageManifest{}, fmt.Errorf("decode Marketplace extension-store entry: %w", err)
+	}
+	if entry.Schema != "kb.store-entry/1" || entry.Name != item.Package || entry.Version != item.Version || entry.Integrity != item.Integrity || entry.ArtifactSHA256 != item.ArtifactSHA256 {
+		return stagedPackageManifest{}, fmt.Errorf("Marketplace extension-store entry does not match the lock's exact archive identity")
+	}
+	return verifyMarketplacePackageAt(entryDir, filepath.Join("node_modules", filepath.FromSlash(item.Package)), item.Package, item.Version)
+}
+
+func verifyMarketplacePackageAt(root, relativePath, name, version string) (stagedPackageManifest, error) {
+	manifest, err := readStagedPackageManifest(root, relativePath)
+	if err != nil {
+		return stagedPackageManifest{}, err
+	}
+	if manifest.Name != name || manifest.Version != version {
+		return stagedPackageManifest{}, fmt.Errorf("installed package is %s@%s, expected %s@%s", manifest.Name, manifest.Version, name, version)
+	}
+	return manifest, nil
 }
 
 // WriteLock regenerates .kb/marketplace.lock at platformRoot from the exact
@@ -435,7 +507,7 @@ func validateLockItem(kind, id string, item Item) error {
 			if !validMarketplaceSourceURL(item.MarketplaceSourceURL) {
 				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace source URL", kind, id)
 			}
-			if item.MarketplaceSourceChannel != "ordered" && item.MarketplaceSourceChannel != "catalog" {
+			if item.MarketplaceSource == "registry" && item.MarketplaceSourceChannel != "ordered" && item.MarketplaceSourceChannel != "catalog" {
 				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace source channel", kind, id)
 			}
 			if item.MarketplaceSource == "registry" && !validMarketplaceKeyFingerprint(item.MarketplaceSourceKeyFingerprint) {
@@ -444,6 +516,9 @@ func validateLockItem(kind, id string, item Item) error {
 			if item.MarketplaceSourceKeyFingerprint != "" && !validMarketplaceKeyFingerprint(item.MarketplaceSourceKeyFingerprint) {
 				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace signing-key fingerprint", kind, id)
 			}
+		}
+		if item.MarketplaceSource == "npm" && item.MarketplaceSourceChannel != "" {
+			return fmt.Errorf("invalid marketplace lock %s %q: npm entries cannot contain a Registry channel", kind, id)
 		}
 	case "local":
 		if hasProvenance {

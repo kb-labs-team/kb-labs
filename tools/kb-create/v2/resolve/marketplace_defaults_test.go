@@ -66,12 +66,12 @@ func TestPlanKeepsMarketplaceDefaultsOutsidePlatformArtifacts(t *testing.T) {
 	}
 }
 
-func TestExplicitProviderReplacementSuppressesMarketplaceDefaultPin(t *testing.T) {
+func TestPartialProviderReplacementKeepsMultiCapabilityMarketplaceDefaultOutsidePlatformGraph(t *testing.T) {
 	source := catalog.Catalog{
 		Channels:  map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"},
-		Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", SHA256: "platform-sha256", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: map[string]contracts.ServiceGraph{"default": {}}, Requires: []catalog.Requirement{{Capability: "storage", RequiredBy: "platform"}}}},
+		Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", SHA256: "platform-sha256", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: map[string]contracts.ServiceGraph{"default": {}}, Requires: []catalog.Requirement{{Capability: "storage", RequiredBy: "platform"}, {Capability: "analytics", RequiredBy: "platform"}}}},
 		Adapters: []catalog.Adapter{
-			{Component: catalog.Component{ID: "fs", Version: "2.0.0", Package: "@kb/adapters-fs", Tarball: "https://example.test/fs.tgz", SHA256: "fs-sha256"}, Provides: []string{"storage"}, DefaultFor: []string{"storage"}},
+			{Component: catalog.Component{ID: "sqlite", Version: "2.0.0", Package: "@kb/adapters-sqlite", Tarball: "https://example.test/sqlite.tgz", SHA256: "sqlite-sha256"}, Provides: []string{"storage", "analytics"}, DefaultFor: []string{"analytics"}},
 			{Component: catalog.Component{ID: "custom", Version: "2.0.0", Package: "@kb/adapters-custom", Tarball: "https://example.test/custom.tgz", SHA256: "custom-sha256"}, Provides: []string{"storage"}},
 		},
 	}
@@ -90,16 +90,23 @@ func TestExplicitProviderReplacementSuppressesMarketplaceDefaultPin(t *testing.T
 	if err != nil {
 		t.Fatalf("PlanWith explicit provider: %v", err)
 	}
-	if len(plan.MarketplaceDefaults) != 0 {
-		t.Fatalf("explicit provider left Marketplace default pin: %#v", plan.MarketplaceDefaults)
+	if len(plan.MarketplaceDefaults) != 1 || plan.MarketplaceDefaults[0].ID != "sqlite" {
+		t.Fatalf("partial provider replacement dropped useful Marketplace default: %#v", plan.MarketplaceDefaults)
 	}
 	found := false
+	defaultInPlatform := false
 	for _, artifact := range plan.Artifacts {
 		if artifact.Package == "@kb/adapters-custom" {
 			found = true
 		}
+		if artifact.Package == "@kb/adapters-sqlite" {
+			defaultInPlatform = true
+		}
 	}
 	if !found {
 		t.Fatalf("explicit provider artifact missing: %#v", plan.Artifacts)
+	}
+	if defaultInPlatform {
+		t.Fatalf("Marketplace default leaked into sealed platform artifacts: %#v", plan.Artifacts)
 	}
 }

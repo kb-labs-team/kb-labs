@@ -131,6 +131,84 @@ describe('NpmPackageSource', () => {
     await expect(source.verifyArtifact(pkg, 'f'.repeat(64))).rejects.toMatchObject({ code: 'INTEGRITY_MISMATCH' });
   });
 
+  it('verifies an offline preserved pin from the exact archive cache without a registry URL', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-offline-artifact-'));
+    try {
+      const archive = Buffer.from('cached Marketplace archive bytes');
+      const sha256 = crypto.createHash('sha256').update(archive).digest('hex');
+      const integrity = `sha512-${crypto.createHash('sha512').update(archive).digest('base64')}`;
+      await fs.mkdir(path.join(root, 'sha256'), { recursive: true });
+      await fs.writeFile(path.join(root, 'sha256', `${sha256}.tgz`), archive);
+      const fetch = vi.fn();
+      vi.stubGlobal('fetch', fetch);
+      const source = new NpmPackageSource({ registryUrl: 'https://registry.test/', artifactCacheRoot: root });
+      const pkg = { id: '@kb-labs/adapters-fs', version: '2.120.1', integrity, source: 'marketplace' as const };
+
+      await expect(source.verifyArtifact(pkg, sha256, { offline: true })).resolves.toBeUndefined();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the verified SRI when pnpm lock records an offline file archive without registry integrity', async () => {
+    const fixtureRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-offline-file-install-'));
+    const registry = await createLocalRegistry(fixtureRoot);
+    const { root, home } = await createInstallRoot();
+    const artifactCacheRoot = path.join(home, 'store', 'artifacts');
+    const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-sealed-cache-'));
+    const packageId = '@kb-labs/offline-file-adapter';
+    let registryClosed = false;
+    try {
+      await registry.publish(packageId);
+      const source = new NpmPackageSource({ registryUrl: registry.url, artifactCacheRoot });
+      const resolved = await source.resolve(`${packageId}@1.0.0`);
+      const archive = await fs.readFile(path.join(fixtureRoot, 'publish', `${packageId.replaceAll('/', '__')}.tgz`));
+      const sha256 = crypto.createHash('sha256').update(archive).digest('hex');
+      await source.verifyArtifact(resolved, sha256);
+
+      const offlinePackage = { ...resolved, downloadUrl: undefined };
+      const sealedArchive = Buffer.from('local sealed platform artifact');
+      const sealedSHA256 = crypto.createHash('sha256').update(sealedArchive).digest('hex');
+      const sealedDir = path.join(cacheRoot, 'packages');
+      await fs.mkdir(sealedDir, { recursive: true });
+      await fs.writeFile(path.join(sealedDir, `${sealedSHA256}.tgz`), sealedArchive);
+      await fs.mkdir(path.join(root, '.kb', 'v2'), { recursive: true });
+      await fs.symlink(cacheRoot, path.join(root, '.kb', 'v2', 'cache'), 'dir');
+      const canonicalArchive = path.join(await fs.realpath(cacheRoot), 'packages', `${sealedSHA256}.tgz`);
+      await fs.appendFile(path.join(root, 'pnpm-workspace.yaml'), `  "@kb-labs/platform-core": file:${canonicalArchive}\n`);
+
+      const corepackHome = getCorepackHome();
+      const pnpmScript = path.join(corepackHome, 'v1', 'pnpm', '11.4.0', 'bin', 'pnpm.cjs');
+      const storeDir = path.join(home, 'pnpm-store');
+      await isolatePnpmEnvironment(home, registry.url, storeDir);
+      await registry.close();
+      registryClosed = true;
+
+      const installed = await source.install(offlinePackage, root, { bootstrap: {
+        sha256,
+        sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.120.1', sha256: sealedSHA256 }],
+        pnpm: {
+          node: process.execPath,
+          script: pnpmScript,
+          corepackHome,
+          offline: true,
+          cacheDir: path.join(home, 'pnpm-cache'),
+          storeDir,
+        },
+      } });
+
+      expect(installed.artifactSha256).toBe(sha256);
+      expect(installed.integrity).toBe(resolved.integrity);
+      expect(await fs.readFile(path.join(installed.packageRoot, 'package.json'), 'utf8')).toContain(packageId);
+    } finally {
+      if (!registryClosed) await registry.close();
+      await fs.rm(fixtureRoot, { recursive: true, force: true });
+      await fs.rm(root, { recursive: true, force: true });
+      await fs.rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+
   it('validates explicit sealed pins from the staged plan without consulting a missing receipt', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-staged-pins-'));
     const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-staged-cache-'));

@@ -12,7 +12,7 @@ import { MarketplaceService } from '../marketplace-service.js';
 
 const sourceUrl = 'https://packages.example.test/npm';
 const archive = Buffer.from('adapter archive fixture');
-const integrity = `sha256-${crypto.createHash('sha256').update(archive).digest('base64')}`;
+const integrity = `sha512-${crypto.createHash('sha512').update(archive).digest('base64')}`;
 const sha256 = crypto.createHash('sha256').update(archive).digest('hex');
 const mutationToken = 'fixture-marketplace-mutation-token';
 
