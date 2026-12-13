@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/kb-labs/clikit/diag"
 	"reflect"
 	"strings"
@@ -172,6 +173,29 @@ func TestRunRestartsThePreviousHostWhenTheChangeFails(t *testing.T) {
 	}
 	if !reflect.DeepEqual(recorded.calls, []string{"change"}) {
 		t.Fatalf("Change restores itself; Run must not restore again: %v", recorded.calls)
+	}
+}
+
+func TestRunPreservesMarketplaceFailureReasonAndHintInRollbackEnvelope(t *testing.T) {
+	cause := errors.New("the native compatibility probe failed (ERR_DLOPEN_FAILED)")
+	marketplaceFailure := contracts.MarketplaceInstallDiagnostic("@kb-labs/adapters-sqlite using better-sqlite3@13.0.3", "staged SQLite runtime", cause)
+	marketplaceFailure.Message = "The staged SQLite adapter @kb-labs/adapters-sqlite could not load better-sqlite3@13.0.3."
+	marketplaceFailure.Hint = "Use a Node.js, OS, and libc runtime supported by better-sqlite3@13.0.3, or select a compatible adapter, then retry the install or rollback."
+	host := &fakeHost{running: true}
+	_, err := Run(context.Background(), host, (&steps{changeErr: fmt.Errorf("rollback: rematerialize target Marketplace entries: %w", marketplaceFailure)}).operation("rollback"))
+	var failure *diag.Diag
+	if !errors.As(err, &failure) || failure.Code != contracts.CodeUpdateApplyFailed {
+		t.Fatalf("rollback error = %v, want operation-level update failure", err)
+	}
+	envelope, encodeErr := diag.ToEnvelope(failure)
+	if encodeErr != nil {
+		t.Fatalf("encode rollback error envelope: %v", encodeErr)
+	}
+	if envelope.Hint != marketplaceFailure.Hint || !strings.Contains(envelope.Cause, contracts.CodeMarketplaceInstallFailed) || !strings.Contains(envelope.Cause, "@kb-labs/adapters-sqlite") || !strings.Contains(envelope.Cause, "better-sqlite3@13.0.3") || !strings.Contains(envelope.Cause, "ERR_DLOPEN_FAILED") {
+		t.Fatalf("rollback envelope lost the Marketplace diagnosis: %#v", envelope)
+	}
+	if failure.Meta["version"] != "1.0.0" || !strings.Contains(failure.Message, "previous version 1.0.0 was restored") {
+		t.Fatalf("rollback envelope lost operation recovery context: %#v", failure)
 	}
 }
 

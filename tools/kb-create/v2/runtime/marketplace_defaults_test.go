@@ -145,6 +145,30 @@ func TestApplyMarketplaceBootstrapFailurePreventsHostAndReceiptActivation(t *tes
 	}
 }
 
+// case: S-348.8
+func TestApplyPreservesStagedSQLiteMarketplaceDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	plan := planIn(root, "staged-sqlite-runtime")
+	plan.Artifacts = []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: "2.0.0"}}
+	plan.MarketplaceDefaults = []contracts.MarketplacePackagePin{{ID: "sqlite", Package: "@kb-labs/adapters-sqlite", Version: "2.0.0", SHA256: "expected", Integrity: "sha512-expected", Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}}}
+	want := contracts.MarketplaceInstallDiagnostic("@kb-labs/adapters-sqlite using better-sqlite3@13.0.3", "staged SQLite runtime", errors.New("the native compatibility probe failed (ERR_DLOPEN_FAILED)"))
+	want.Message = "The staged SQLite adapter @kb-labs/adapters-sqlite could not load better-sqlite3@13.0.3."
+	want.Hint = "Use a Node.js, OS, and libc runtime supported by better-sqlite3@13.0.3, or select a compatible adapter, then retry the install or rollback."
+	_, err := Apply(context.Background(), plan, Dependencies{
+		Artifacts: &fakeInstaller{},
+		MarketplaceBootstrap: marketplaceBootstrapFunc(func(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+			return nil, want
+		}),
+	})
+	var got *diag.Diag
+	if !errors.As(err, &got) || got.Code != contracts.CodeMarketplaceInstallFailed || got.Message != want.Message || got.Hint != want.Hint || got.Reason != want.Reason {
+		t.Fatalf("Apply diagnostic = %#v, want preserved Marketplace failure %#v", got, want)
+	}
+	if _, err := receiptpkg.Read(root); err == nil {
+		t.Fatal("receipt committed after staged SQLite compatibility failure")
+	}
+}
+
 func TestMarketplaceDefaultPinConflictsWithChangedPreservedIdentityBeforeExecutor(t *testing.T) {
 	plan := contracts.ResolvedInstallPlan{MarketplaceDefaults: []contracts.MarketplacePackagePin{{
 		ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.1.0", SHA256: "new", Integrity: "sha512-new",

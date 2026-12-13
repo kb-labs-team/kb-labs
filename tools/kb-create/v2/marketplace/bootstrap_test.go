@@ -26,6 +26,8 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 	if err := os.WriteFile(entrypoint, []byte("// fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	storedPin, kbHome := writeSQLiteAdapterFixture(t, stage, "@kb-labs/adapters-fs", "2.0.0", "", "")
+	t.Setenv(contracts.KBHomeEnv, kbHome)
 	pin := contracts.MarketplacePackagePin{
 		ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: testSHA512Integrity(),
 		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
@@ -34,6 +36,7 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 			{From: "@kb-labs/adapters-fs", Package: "@kb-labs/platform-helper", Range: "^2.0.0", Version: "2.0.1", SHA256: strings.Repeat("f", 64), Integrity: testSHA512Integrity(), DependencyType: "dependency", Owner: "platform"},
 		},
 	}
+	pin.SHA256, pin.Integrity = storedPin.SHA256, storedPin.Integrity
 	var gotInvocation toolchain.Invocation
 	bootstrapper := MachineBootstrapper{
 		NodePath: "/usr/bin/node", PnpmScript: "/opt/corepack/pnpm.cjs",
@@ -84,7 +87,7 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 			response, err := json.Marshal(BootstrapEnvelope{OK: true, Data: &BootstrapResult{
 				Schema: BootstrapResultSchema,
 				Installed: []BootstrapInstalled{{
-					ID: "fs", Kind: "adapter", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: testSHA512Integrity(), Enabled: true, ManagedBy: "release-default", ResolvedPath: "node_modules/@kb-labs/adapters-fs",
+					ID: "fs", Kind: "adapter", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: pin.SHA256, Integrity: pin.Integrity, Enabled: true, ManagedBy: "release-default", ResolvedPath: "node_modules/@kb-labs/adapters-fs",
 					Source: BootstrapSource{Kind: "npm", URL: "https://registry.npmjs.org"}, SignatureStatus: "unsigned",
 				}},
 			}})
@@ -134,6 +137,7 @@ func TestMachineBootstrapperRejectsMissingStagedEntrypoint(t *testing.T) {
 
 func TestMachineBootstrapperUsesInstallOwnedCorepackAndCachePaths(t *testing.T) {
 	stage := t.TempDir()
+	t.Setenv(contracts.KBHomeEnv, "relative-kbhome")
 	entrypoint := filepath.Join(stage, "node_modules", "@kb-labs", "marketplace-app", "dist", "bin.js")
 	if err := os.MkdirAll(filepath.Dir(entrypoint), 0700); err != nil {
 		t.Fatal(err)
@@ -170,7 +174,8 @@ func TestMachineBootstrapperUsesInstallOwnedCorepackAndCachePaths(t *testing.T) 
 		if !filepath.IsAbs(request.Pnpm.Node) {
 			t.Fatalf("Node path is not absolute: %q", request.Pnpm.Node)
 		}
-		for _, key := range []string{"KB_HOME=" + contracts.KBHomeDirectory(layout.Root), "COREPACK_HOME=" + corepack,
+		expectedKBHome := filepath.Join(stage, "relative-kbhome")
+		for _, key := range []string{"KB_HOME=" + expectedKBHome, "COREPACK_HOME=" + corepack,
 			"npm_config_offline=true", "npm_config_cache=" + request.Pnpm.CacheDir, "npm_config_store_dir=" + request.Pnpm.StoreDir,
 			"PNPM_HOME=" + request.Pnpm.CacheDir, "PNPM_STORE_DIR=" + request.Pnpm.StoreDir} {
 			found := false

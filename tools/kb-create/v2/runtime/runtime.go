@@ -14,6 +14,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/doctor"
@@ -298,6 +299,10 @@ func bootstrapMarketplaceDefaults(ctx context.Context, plan contracts.ResolvedIn
 		var busy *marketplace.MutationBusyError
 		if errors.As(err, &busy) {
 			return nil, marketplace.MutationBusyDiagnostic(err)
+		}
+		var diagnostic *diag.Diag
+		if errors.As(err, &diagnostic) && diagnostic.Code == contracts.CodeMarketplaceInstallFailed {
+			return nil, diagnostic
 		}
 		return nil, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "configured Marketplace sources", err)
 	}

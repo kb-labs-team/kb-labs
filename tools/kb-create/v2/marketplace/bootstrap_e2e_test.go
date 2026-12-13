@@ -270,18 +270,20 @@ func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout, cand
 	return marketplace.MachineBootstrapper{
 		NodePath: nodePath, PnpmScript: wrapperPath,
 		Runner: func(ctx context.Context, invocation toolchain.Invocation) (toolchain.Result, error) {
-			input, readErr := io.ReadAll(invocation.Stdin)
+			input, readErr := readJourneyInvocationInput(invocation.Stdin)
 			if readErr != nil {
 				return toolchain.Result{}, readErr
 			}
-			invocation.Stdin = bytes.NewReader(input)
-			var request marketplace.BootstrapRequest
-			if err := json.Unmarshal(input, &request); err == nil {
-				if request.MutationLock != nil {
-					request.MutationLock.Token = "[REDACTED]"
-				}
-				if safeRequest, err := json.MarshalIndent(request, "", "  "); err == nil {
-					_ = os.WriteFile(filepath.Join(diagnosticsDir, "bootstrap-request.redacted.json"), safeRequest, 0o600)
+			if invocation.Stdin != nil {
+				invocation.Stdin = bytes.NewReader(input)
+				var request marketplace.BootstrapRequest
+				if err := json.Unmarshal(input, &request); err == nil {
+					if request.MutationLock != nil {
+						request.MutationLock.Token = "[REDACTED]"
+					}
+					if safeRequest, err := json.MarshalIndent(request, "", "  "); err == nil {
+						_ = os.WriteFile(filepath.Join(diagnosticsDir, "bootstrap-request.redacted.json"), safeRequest, 0o600)
+					}
 				}
 			}
 			invocation.Env = append(invocation.Env,
@@ -296,6 +298,23 @@ func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout, cand
 			return toolchain.Run(ctx, invocation)
 		},
 	}, diagnosticsDir
+}
+
+func readJourneyInvocationInput(reader io.Reader) ([]byte, error) {
+	if reader == nil {
+		return nil, nil
+	}
+	return io.ReadAll(reader)
+}
+
+func TestJourneyDiagnosticInvocationInputAcceptsNilStdin(t *testing.T) {
+	input, err := readJourneyInvocationInput(nil)
+	if err != nil {
+		t.Fatalf("nil stdin should be accepted: %v", err)
+	}
+	if input != nil {
+		t.Fatalf("nil stdin produced input bytes: %q", input)
+	}
 }
 
 func journeyPathWithoutNativeBuildTools(t *testing.T, nodePath string) string {
@@ -806,7 +825,7 @@ func installJourneyPlan(t *testing.T, layout versionroot.Layout, root string, pl
 	installer, err := artifacts.NewPnpm(artifacts.PnpmConfig{
 		Root: root, CacheRoot: cacheRoot, PackageManagerRoot: layout.PackageManagerStateDir(),
 		Registry: registry.server.URL, DefaultRegistry: sharedRegistryURL, ReleaseCatalog: verified,
-		PreviousReleaseCatalog: previousVerified, Log: io.Discard,
+		PreviousReleaseCatalog: previousVerified, Runner: newJourneyPnpmRunner(t, layout, root), Log: io.Discard,
 	})
 	if err != nil {
 		return err
@@ -826,12 +845,70 @@ func restoreJourneyPlan(t *testing.T, layout versionroot.Layout, root string, pl
 	}
 	installer, err := artifacts.NewPnpm(artifacts.PnpmConfig{
 		Root: root, CacheRoot: cacheRoot, PackageManagerRoot: layout.PackageManagerStateDir(),
-		DefaultRegistry: sharedRegistryURL, ReleaseCatalog: verified, Offline: true, Log: io.Discard,
+		DefaultRegistry: sharedRegistryURL, ReleaseCatalog: verified, Offline: true,
+		Runner: newJourneyPnpmRunner(t, layout, root), Log: io.Discard,
 	})
 	if err != nil {
 		return err
 	}
 	return installer.RestoreWithRuntime(plan.Artifacts, plan.PlatformRuntimeArtifacts, plan.PlatformRuntimeProviders)
+}
+
+type journeyPnpmRunner struct {
+	nodePath string
+	script   string
+	root     string
+	env      []string
+}
+
+func (runner journeyPnpmRunner) Run(ctx context.Context, output io.Writer, name string, args ...string) error {
+	if name != "pnpm" {
+		return fmt.Errorf("Journey package-manager runner only supports pinned pnpm, got %q", name)
+	}
+	commandArgs := append([]string{runner.script}, args...)
+	result, err := toolchain.Run(ctx, toolchain.Invocation{
+		Tool: "Journey pnpm", Executable: runner.nodePath, Args: commandArgs,
+		Dir: runner.root, Env: runner.env, Operation: toolchain.OperationPackageManager,
+		SafeCaptureOutput: true, MaxCapturedOutputBytes: 64 * 1024,
+	})
+	if output != nil {
+		_, _ = io.WriteString(output, result.Stdout)
+		_, _ = io.WriteString(output, result.Stderr)
+	}
+	return err
+}
+
+func newJourneyPnpmRunner(t *testing.T, layout versionroot.Layout, root string) artifacts.Runner {
+	t.Helper()
+	corepackHome := filepath.Join(layout.PackageManagerStateDir(), "corepack")
+	nodePath, script, err := toolchain.PnpmExecutableAt(corepackHome)
+	if err != nil {
+		t.Fatalf("resolve pinned pnpm for clean-host install: %v", err)
+	}
+	packageManagerRoot := layout.PackageManagerStateDir()
+	cacheDir := contracts.PackageManagerPnpmCacheDirectory(packageManagerRoot)
+	storeDir := contracts.PackageManagerPnpmStoreDirectory(packageManagerRoot)
+	overrides := []string{
+		"COREPACK_HOME=" + corepackHome,
+		"XDG_CACHE_HOME=" + filepath.Join(packageManagerRoot, "xdg-cache"),
+		"XDG_DATA_HOME=" + filepath.Join(packageManagerRoot, "xdg-data"),
+		"XDG_STATE_HOME=" + filepath.Join(packageManagerRoot, "xdg-state"),
+		"npm_config_cache=" + cacheDir,
+		"npm_config_devdir=" + filepath.Join(packageManagerRoot, "node-gyp"),
+		"npm_config_store_dir=" + storeDir,
+		"PNPM_HOME=" + cacheDir,
+		"PNPM_STORE_DIR=" + storeDir,
+		"PATH=" + journeyPathWithoutNativeBuildTools(t, nodePath),
+	}
+	env := make([]string, 0, len(os.Environ())+len(overrides))
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if !strings.EqualFold(name, "PATH") {
+			env = append(env, entry)
+		}
+	}
+	env = append(env, overrides...)
+	return journeyPnpmRunner{nodePath: nodePath, script: script, root: root, env: env}
 }
 
 func verifyJourneyDefaults(t *testing.T, releaseIndex catalog.Catalog, registry *journeyRegistry) {
@@ -909,11 +986,10 @@ func assertSQLitePrebuiltRuntimeLoads(t *testing.T, root string) {
 	if err := yaml.Unmarshal(workspaceBytes, &workspace); err != nil {
 		t.Fatalf("parse installed pnpm build policy: %v", err)
 	}
-	const loadSQLite = `(async () => {
-const { createRequire } = require('node:module');
-const fs = require('node:fs');
+	const loadSQLite = `import { createRequire } from 'node:module';
+import fs from 'node:fs';
 const adapterVersion = (name) => {
-  const adapterRequire = createRequire(require.resolve(name));
+	const adapterRequire = createRequire(import.meta.resolve(name));
   const manifestPath = adapterRequire.resolve('better-sqlite3/package.json');
   return JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version;
 };
@@ -937,8 +1013,8 @@ process.stdout.write(JSON.stringify({
     analytics: adapterVersion('@kb-labs/adapters-analytics-sqlite'),
   },
 }));
-})().catch(error => { process.stderr.write(String(error?.stack || error)); process.exitCode = 1; });`
-	command := exec.Command(nodePath, "-e", loadSQLite)
+`
+	command := exec.Command(nodePath, "--input-type=module", "-e", loadSQLite)
 	command.Dir = root
 	// Give Node only its own executable directory. This keeps node-gyp, make,
 	// Python, and other host build tools out of the exercised installation.
@@ -1063,8 +1139,12 @@ func assertMarketplaceProvisioning(t *testing.T, root string, pins []contracts.M
 		}
 		for _, packageName := range runtimeProviders {
 			artifact, ok := runtimeByPackage[packageName]
-			if !ok || packageJSON.Dependencies[packageName] != "file:.kb/v2/cache/packages/"+artifact.SHA256+".tgz" {
-				t.Fatalf("platform required peer %s is not explicitly provided from its exact sealed archive", packageName)
+			if !ok {
+				t.Fatalf("platform required peer %s is not present in the exact sealed runtime closure", packageName)
+			}
+			expectedProvider := "file:" + filepath.ToSlash(filepath.Join(cacheRoot, "packages", artifact.SHA256+".tgz"))
+			if packageJSON.Dependencies[packageName] != expectedProvider {
+				t.Fatalf("platform required peer %s provider = %q, want exact sealed archive %q", packageName, packageJSON.Dependencies[packageName], expectedProvider)
 			}
 		}
 	}

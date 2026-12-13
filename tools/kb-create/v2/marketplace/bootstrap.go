@@ -160,6 +160,13 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	if err != nil {
 		return nil, fmt.Errorf("resolve Marketplace bootstrap stage: %w", err)
 	}
+	if !filepath.IsAbs(kbHome) {
+		kbHome = filepath.Join(stageRoot, kbHome)
+	}
+	kbHome, err = filepath.Abs(kbHome)
+	if err != nil {
+		return nil, fmt.Errorf("resolve Marketplace KB home: %w", err)
+	}
 	platformRuntimeCacheRoot, err = filepath.Abs(platformRuntimeCacheRoot)
 	if err != nil {
 		return nil, fmt.Errorf("resolve platform runtime cache: %w", err)
@@ -260,7 +267,7 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	if err := verifyStagedBootstrapState(stageRoot, request); err != nil {
 		return nil, fmt.Errorf("verify staged Marketplace bootstrap state: %w", err)
 	}
-	if err := verifyStagedSQLiteRuntime(ctx, runner, nodePath, stageRoot, request); err != nil {
+	if err := verifyStagedSQLiteRuntime(ctx, runner, nodePath, stageRoot, kbHome, request); err != nil {
 		return nil, err
 	}
 	stagedLock, err := readLock(stageRoot)
