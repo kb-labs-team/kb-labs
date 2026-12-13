@@ -123,7 +123,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 			t.Errorf("release Marketplace mutation lease: %v", err)
 		}
 	}()
-	bootstrap, diagnosticWorkDir := journeyDiagnosticBootstrapper(t, layout)
+	bootstrap, diagnosticWorkDir := journeyDiagnosticBootstrapper(t, layout, registry.server.URL, sharedRegistryURL)
 	bootstrap.MutationLock = lease.Token()
 	initialInstalls, err := bootstrap.Bootstrap(context.Background(), stage, initialPins, nil, sealedInitial, initialReceipt.Plan.PlatformRuntimeArtifacts)
 	if err != nil {
@@ -248,7 +248,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	assertMarketplaceProvisioning(t, finalRoot, rollbackPins, initialReceipt.Plan.PlatformRuntimeArtifacts, initialReceipt.Plan.PlatformRuntimeProviders, sharedCache)
 }
 
-func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout) (marketplace.MachineBootstrapper, string) {
+func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout, candidateRegistryURL, sharedRegistryURL string) (marketplace.MachineBootstrapper, string) {
 	t.Helper()
 	corepackHome := filepath.Join(layout.PackageManagerStateDir(), "corepack")
 	nodePath, pnpmScript, err := toolchain.PnpmExecutableAt(corepackHome)
@@ -280,6 +280,8 @@ func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout) (mar
 			invocation.Env = append(invocation.Env,
 				"KB_MARKETPLACE_DIAGNOSTICS_REAL_PNPM="+pnpmScript,
 				"KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE="+filepath.Join(diagnosticsDir, "pnpm-diagnostics.jsonl"),
+				"KB_MARKETPLACE_DIAGNOSTICS_CANDIDATE_REGISTRY="+candidateRegistryURL,
+				"KB_MARKETPLACE_DIAGNOSTICS_SHARED_REGISTRY="+sharedRegistryURL,
 			)
 			return toolchain.Run(ctx, invocation)
 		},
@@ -305,6 +307,32 @@ if (/certificate|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE/i.test(normali
 if (/\bHTTP\s+401\b|\b401\s+Unauthorized\b/i.test(normalizedOutput)) classifications.push('http-auth');
 if (/\bHTTP\s+403\b|\b403\s+Forbidden\b/i.test(normalizedOutput)) classifications.push('http-forbidden');
 if (/\bHTTP\s+404\b|\b404\s+Not Found\b/i.test(normalizedOutput)) classifications.push('http-not-found');
+const endpointRole = (host, port) => {
+  const normalizedHost = String(host || '').replace(/^\[|\]$/g, '').toLowerCase();
+  const normalizedPort = String(port || '');
+  const authority = (value) => {
+    try { const parsed = new URL(value); return [parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase(), parsed.port || (parsed.protocol === 'https:' ? '443' : '80')].join(':'); }
+    catch { return ''; }
+  };
+  const observed = [normalizedHost, normalizedPort].join(':');
+  if (observed && observed === authority(process.env.KB_MARKETPLACE_DIAGNOSTICS_CANDIDATE_REGISTRY)) return 'candidate-registry';
+  if (observed && observed === authority(process.env.KB_MARKETPLACE_DIAGNOSTICS_SHARED_REGISTRY)) return 'shared-registry';
+  if (['127.0.0.1', '::1', 'localhost'].includes(normalizedHost)) return 'other-loopback';
+  return normalizedHost ? 'other-host' : 'unresolved';
+};
+const networkTargets = [];
+if (codes.some(code => /^ECONN|^EAI_|^ENET|^ENOTFOUND|^ETIMEDOUT$/.test(code))) {
+  const targetLines = normalizedOutput.split('\n').filter(line => /ECONNREFUSED|ECONNRESET|EAI_AGAIN|ENETUNREACH|ENOTFOUND|ETIMEDOUT/i.test(line));
+  for (const line of targetLines) {
+    const observed = new Set();
+    for (const match of line.matchAll(/https?:\/\/([^\s/'"<>?#]+)(?:[^\s'"<>]*)/gi)) {
+      try { const parsed = new URL(match[0].replace(/[),;]+$/, '')); observed.add(endpointRole(parsed.hostname, parsed.port || (parsed.protocol === 'https:' ? '443' : '80'))); } catch {}
+    }
+    for (const match of line.matchAll(/(?:ECONNREFUSED|ECONNRESET|EHOSTUNREACH)\s+(?:connect\s+)?(?:\[([^\]]+)\]|([^:\s]+)):(\d+)/gi)) observed.add(endpointRole(match[1] || match[2], match[3]));
+    for (const endpoint of observed) networkTargets.push({ stage: codes.includes('ERR_PNPM_META_FETCH_FAIL') ? 'metadata' : 'network', endpoint });
+  }
+  if (networkTargets.length === 0) networkTargets.push({ stage: codes.includes('ERR_PNPM_META_FETCH_FAIL') ? 'metadata' : 'network', endpoint: 'unresolved' });
+}
 const releaseAgeFailures = [];
 const packageVersionPattern = '(@?[a-z0-9._-]+(?:\\/[a-z0-9._-]+)?@\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?)';
 const releaseAgePattern = new RegExp('(?:^|\\s)' + packageVersionPattern + ' was published at (\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z), within the minimumReleaseAge cutoff \\((\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z)\\)', 'g');
@@ -355,7 +383,7 @@ for (let index = 0; index < outputLines.length && releaseAgeFailures.length < 10
 }
 const hasReleaseAgeCode = codes.some(code => /MINIMUM_RELEASE_AGE|NO_MATURE_MATCHING_VERSION/.test(code));
 const releaseAgeDetailsUnavailable = hasReleaseAgeCode && releaseAgeFailures.length === 0;
-const diagnostic = { operation: args[0] || 'unknown', exitCode: result.status, signal: result.signal || undefined, errorCode: result.error && result.error.code || undefined, codes, classifications, ...(releaseAgeFailures.length ? { releaseAgeFailures } : {}), ...(releaseAgeDetailsUnavailable ? { releaseAgeDetailsUnavailable: true } : {}) };
+const diagnostic = { operation: args[0] || 'unknown', exitCode: result.status, signal: result.signal || undefined, errorCode: result.error && result.error.code || undefined, codes, classifications, ...(networkTargets.length ? { networkTargets } : {}), ...(releaseAgeFailures.length ? { releaseAgeFailures } : {}), ...(releaseAgeDetailsUnavailable ? { releaseAgeDetailsUnavailable: true } : {}) };
 if (process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE) fs.appendFileSync(process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE, JSON.stringify(diagnostic) + '\n', { mode: 0o600 });
 process.exit(result.status === null ? 1 : result.status);
 `
@@ -422,6 +450,56 @@ func TestJourneyDiagnosticPnpmWrapperStoresOnlySafeFailureDetails(t *testing.T) 
 	}
 	if bytes.Contains(data, []byte("sentinel-secret")) || bytes.Contains(data, []byte("credential=")) {
 		t.Fatal("test-only diagnostic artifact retained raw pnpm output or a sentinel secret")
+	}
+}
+
+func TestJourneyDiagnosticPnpmWrapperClassifiesRefusedRegistryWithoutSavingAddress(t *testing.T) {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is unavailable")
+	}
+	root := t.TempDir()
+	wrapperPath := filepath.Join(root, "wrapper.cjs")
+	childPath := filepath.Join(root, "pnpm.cjs")
+	diagnosticsPath := filepath.Join(root, "diagnostics.jsonl")
+	if err := os.WriteFile(wrapperPath, []byte(journeyDiagnosticPnpmWrapperSource()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte(`process.stderr.write('ERR_PNPM_META_FETCH_FAIL GET http://127.0.0.1:49123/@fixture%2Fprivate?token=sentinel-secret: connect ECONNREFUSED 127.0.0.1:49123\nGET http://127.0.0.1:40111/@fixture%2Fstale: connect ECONNREFUSED 127.0.0.1:40111\n'); process.exit(1);`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(nodePath, wrapperPath, "add", "@fixture/adapter@1.0.0")
+	command.Env = append(os.Environ(),
+		"KB_MARKETPLACE_DIAGNOSTICS_REAL_PNPM="+childPath,
+		"KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE="+diagnosticsPath,
+		"KB_MARKETPLACE_DIAGNOSTICS_CANDIDATE_REGISTRY=http://127.0.0.1:48123",
+		"KB_MARKETPLACE_DIAGNOSTICS_SHARED_REGISTRY=http://127.0.0.1:49123",
+	)
+	if err := command.Run(); err == nil {
+		t.Fatal("diagnostic wrapper converted a failing pnpm process into success")
+	}
+	data, err := os.ReadFile(diagnosticsPath)
+	if err != nil {
+		t.Fatalf("read test-only pnpm diagnostic record: %v", err)
+	}
+	var diagnostic struct {
+		Codes          []string `json:"codes"`
+		NetworkTargets []struct {
+			Stage    string `json:"stage"`
+			Endpoint string `json:"endpoint"`
+		} `json:"networkTargets"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(data), &diagnostic); err != nil {
+		t.Fatalf("decode safe network diagnostic: %v", err)
+	}
+	if !reflect.DeepEqual(diagnostic.Codes, []string{"ERR_PNPM_META_FETCH_FAIL", "ECONNREFUSED"}) {
+		t.Fatalf("network error codes = %#v", diagnostic.Codes)
+	}
+	if len(diagnostic.NetworkTargets) != 2 || diagnostic.NetworkTargets[0].Stage != "metadata" || diagnostic.NetworkTargets[0].Endpoint != "shared-registry" || diagnostic.NetworkTargets[1].Endpoint != "other-loopback" {
+		t.Fatalf("network targets = %#v", diagnostic.NetworkTargets)
+	}
+	if bytes.Contains(data, []byte("127.0.0.1")) || bytes.Contains(data, []byte("49123")) || bytes.Contains(data, []byte("40111")) || bytes.Contains(data, []byte("sentinel-secret")) || bytes.Contains(data, []byte("fixture/private")) || bytes.Contains(data, []byte("fixture/stale")) {
+		t.Fatal("safe network diagnostic retained an address, request path, or credential sentinel")
 	}
 }
 

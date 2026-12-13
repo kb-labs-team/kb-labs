@@ -154,6 +154,9 @@ func run(indexPath, packageDirectory, installRoot, sharedRegistryURL string) (ru
 			err,
 		)
 	}
+	if err := removeTemporaryCandidateRegistry(stage, registryURL); err != nil {
+		return fmt.Errorf("remove temporary candidate registry from staged package-manager config: %w", err)
+	}
 	if err := receipt.Write(stage, contracts.InstallReceipt{ID: "candidate-runtime-import-check", Plan: plan}); err != nil {
 		return fmt.Errorf("write candidate install receipt: %w", err)
 	}
@@ -196,6 +199,35 @@ func candidatePackageInstaller(layout versionroot.Layout, stage, sharedRegistryU
 		ReleaseCatalog:     releaseCatalog,
 		Log:                os.Stderr,
 	})
+}
+
+func removeTemporaryCandidateRegistry(stage, candidateRegistryURL string) error {
+	path := filepath.Join(stage, ".npmrc")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read staged npm config: %w", err)
+	}
+	const key = "@kb-labs:registry"
+	filtered := make([]string, 0, len(strings.Split(string(data), "\n")))
+	removed := false
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		name, value, found := strings.Cut(line, "=")
+		if found && strings.TrimSpace(name) == key {
+			if strings.TrimSpace(value) != candidateRegistryURL {
+				return fmt.Errorf("staged npm config contains an unexpected scoped registry")
+			}
+			removed = true
+			continue
+		}
+		filtered = append(filtered, line)
+	}
+	if !removed {
+		return nil
+	}
+	return os.WriteFile(path, []byte(strings.Join(filtered, "\n")+"\n"), 0o600)
 }
 
 func invocationCommand() string {

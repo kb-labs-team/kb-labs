@@ -14,7 +14,9 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -126,14 +128,17 @@ func TestRunRoutesCandidateTransitivePackagesToTheirOwningRegistries(t *testing.
 		t.Fatalf("seed the real pnpm package-manager cache: %v", err)
 	}
 	thirdTarball := candidateTestPackage(t, "third-party-fixture", "1.0.0", nil)
+	thirdTarballDigest := sha512.Sum512(thirdTarball)
+	thirdTarballIntegrity := "sha512-" + base64.StdEncoding.EncodeToString(thirdTarballDigest[:])
 	thirdRegistry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/third-party-fixture":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"name": "third-party-fixture", "dist-tags": map[string]string{"latest": "1.0.0"},
+				"time": map[string]string{"1.0.0": "2020-01-01T00:00:00.000Z"},
 				"versions": map[string]any{"1.0.0": map[string]any{
 					"name": "third-party-fixture", "version": "1.0.0",
-					"dist": map[string]string{"tarball": "http://" + r.Host + "/fixture.tgz"},
+					"dist": map[string]string{"tarball": "http://" + r.Host + "/fixture.tgz", "integrity": thirdTarballIntegrity},
 				}},
 			})
 		case "/fixture.tgz":
@@ -285,6 +290,82 @@ func TestRunRoutesCandidateTransitivePackagesToTheirOwningRegistries(t *testing.
 	lockfile, err := os.ReadFile(filepath.Join(stages[0], "pnpm-lock.yaml"))
 	if err != nil || !strings.Contains(string(lockfile), "@kb-labs/platform-helper@file:") || !strings.Contains(string(lockfile), "version: 2.0.1") {
 		t.Fatalf("candidate stage lock does not include the exact runtime archive for @kb-labs/platform-helper@2.0.1: err=%v", err)
+	}
+	npmrc, err := os.ReadFile(filepath.Join(stages[0], ".npmrc"))
+	if err != nil {
+		t.Fatalf("read candidate stage registry configuration: %v", err)
+	}
+	if strings.Contains(string(npmrc), "@kb-labs:registry=") {
+		t.Fatalf("candidate stage persisted a scoped registry endpoint that can expire with its temporary artifact server: %s", npmrc)
+	}
+	if !strings.Contains(string(npmrc), "registry="+thirdRegistry.URL) {
+		t.Fatalf("candidate stage does not retain the durable shared registry for later Marketplace installs: %s", npmrc)
+	}
+	postInstallTarball := candidateTestPackage(t, "@kb-labs/after-bootstrap", "1.0.0", nil)
+	postInstallDigest := sha512.Sum512(postInstallTarball)
+	postInstallIntegrity := "sha512-" + base64.StdEncoding.EncodeToString(postInstallDigest[:])
+	postInstallPackages, err := readCandidatePackages(candidatePackages)
+	if err != nil {
+		t.Fatalf("read candidate packages for post-bootstrap install: %v", err)
+	}
+	postInstallRegistry := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/@kb-labs/after-bootstrap":
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"name":      "@kb-labs/after-bootstrap",
+				"dist-tags": map[string]string{"latest": "1.0.0"},
+				"time":      map[string]string{"1.0.0": "2020-01-01T00:00:00.000Z"},
+				"versions": map[string]any{"1.0.0": map[string]any{
+					"name": "@kb-labs/after-bootstrap", "version": "1.0.0",
+					"dist": map[string]string{"tarball": "http://" + request.Host + "/@kb-labs/after-bootstrap/-/after-bootstrap-1.0.0.tgz", "integrity": postInstallIntegrity},
+				}},
+			})
+		case "/@kb-labs/after-bootstrap/-/after-bootstrap-1.0.0.tgz":
+			_, _ = writer.Write(postInstallTarball)
+		default:
+			packageName, decodeErr := url.PathUnescape(strings.TrimPrefix(request.URL.EscapedPath(), "/"))
+			if decodeErr == nil && len(postInstallPackages.packages[packageName]) > 0 {
+				postInstallPackages.ServeHTTP(writer, request)
+				return
+			}
+			upstreamRequest, requestErr := http.NewRequestWithContext(request.Context(), request.Method, thirdRegistry.URL+request.URL.RequestURI(), nil)
+			if requestErr != nil {
+				http.Error(writer, "could not proxy fixture package request", http.StatusBadGateway)
+				return
+			}
+			upstreamResponse, doErr := http.DefaultClient.Do(upstreamRequest)
+			if doErr != nil {
+				http.Error(writer, "fixture package proxy failed", http.StatusBadGateway)
+				return
+			}
+			defer upstreamResponse.Body.Close()
+			for key, values := range upstreamResponse.Header {
+				for _, value := range values {
+					writer.Header().Add(key, value)
+				}
+			}
+			writer.WriteHeader(upstreamResponse.StatusCode)
+			_, _ = io.Copy(writer, upstreamResponse.Body)
+		}
+	}))
+	defer postInstallRegistry.Close()
+	corepackHome := filepath.Join(layout.PackageManagerStateDir(), "corepack")
+	nodePath, pnpmScript, err := toolchain.PnpmExecutableAt(corepackHome)
+	if err != nil {
+		t.Fatalf("resolve pinned pnpm for post-bootstrap install: %v", err)
+	}
+	storeDir := contracts.PackageManagerPnpmStoreDirectory(layout.PackageManagerStateDir())
+	postInstall := exec.Command(nodePath, pnpmScript,
+		"add", "--dir", stages[0], "@kb-labs/after-bootstrap@1.0.0", "--registry="+postInstallRegistry.URL,
+		"--store-dir="+storeDir, "--ignore-workspace-root-check")
+	postInstall.Env = append(os.Environ(),
+		"COREPACK_HOME="+corepackHome,
+		"npm_config_store_dir="+storeDir,
+		"PNPM_STORE_DIR="+storeDir,
+		"npm_config_cache="+contracts.PackageManagerPnpmCacheDirectory(layout.PackageManagerStateDir()),
+	)
+	if output, err := postInstall.CombinedOutput(); err != nil {
+		t.Fatalf("pnpm add after the temporary candidate registry has closed: %v\n%s", err, output)
 	}
 }
 
