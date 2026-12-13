@@ -118,6 +118,20 @@ func PackageManagerStateDirectory(installRoot string) string {
 	return packageManagerStateDirectory(installRoot, layout.PackageManagerStateDirectories["installer"])
 }
 
+// PackageManagerPnpmStoreDirectory returns the install-owned pnpm content store
+// beneath the package-manager state root. Every installer and Marketplace
+// mutation uses this same store so an existing node_modules graph never points
+// at a caller-global or process-inherited store.
+func PackageManagerPnpmStoreDirectory(packageManagerRoot string) string {
+	return filepath.Join(packageManagerRoot, "pnpm-store")
+}
+
+// PackageManagerPnpmCacheDirectory returns the install-owned pnpm/Corepack
+// cache directory beneath the package-manager state root.
+func PackageManagerPnpmCacheDirectory(packageManagerRoot string) string {
+	return filepath.Join(packageManagerRoot, "pnpm-cache")
+}
+
 func packageManagerStateDirectory(installRoot string, directory packageManagerDirectory) string {
 	if directory.Path == "" {
 		panic("empty package-manager state path")

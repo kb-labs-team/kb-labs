@@ -53,7 +53,8 @@ func TestPnpmUsesVerifiedTarballInsteadOfRegistrySpec(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "file:" + filepath.Join(cacheRoot, "packages", sum+".tgz")
-	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, []string{"add", "--dir", root, "--reporter=append-only", want}) {
+	storeFlag := "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager"))
+	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, []string{"add", "--dir", root, "--reporter=append-only", storeFlag, want}) {
 		t.Fatalf("calls = %#v", runner.calls)
 	}
 }
@@ -151,6 +152,7 @@ func TestPnpmCommandKeepsPackageManagerStateInsideInstallRoot(t *testing.T) {
 	}
 	before := snapshotTestTree(t, home, root)
 	manager := mustPnpm(t, PnpmConfig{Root: root, CacheRoot: cacheRoot, PackageManagerRoot: filepath.Join(root, "state", "package-manager")})
+	t.Setenv("PNPM_STORE_DIR", filepath.Join(home, "foreign-pnpm-store"))
 	if err := manager.prepare(); err != nil {
 		t.Fatal(err)
 	}
@@ -168,6 +170,17 @@ func TestPnpmCommandKeepsPackageManagerStateInsideInstallRoot(t *testing.T) {
 	if err := manager.run("add", "file:"+fixture); err != nil {
 		t.Fatalf("pnpm add local artifact: %#v", err)
 	}
+	// Marketplace invokes pnpm with an explicit --store-dir. Exercise that
+	// same second-writer path after the installer has created node_modules.
+	marketplaceFixture := filepath.Join(t.TempDir(), "marketplace-fixture.tgz")
+	if err := os.WriteFile(marketplaceFixture, packageTarball(t, "@kb-labs/marketplace-fixture", "1.0.0", nil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storeDir := contracts.PackageManagerPnpmStoreDirectory(manager.config.PackageManagerRoot)
+	marketplaceRunner := CommandRunner{environment: manager.packageManagerEnvironment(), corepackHome: manager.corepackHome()}
+	if err := marketplaceRunner.Run(context.Background(), io.Discard, "pnpm", "add", "--dir", root, "--reporter=append-only", "--store-dir="+storeDir, "file:"+marketplaceFixture); err != nil {
+		t.Fatalf("Marketplace-style pnpm add with the shared explicit store: %v", err)
+	}
 	for _, command := range []string{"install", "remove"} {
 		args := []string(nil)
 		if command == "remove" {
@@ -181,14 +194,21 @@ func TestPnpmCommandKeepsPackageManagerStateInsideInstallRoot(t *testing.T) {
 		t.Fatalf("pnpm install without a separate artifact cache root: %v", err)
 	}
 	assertOutsideTestRootUnchanged(t, before, snapshotTestTree(t, home, root))
-	managerRoot := filepath.Join(root, "state", "package-manager")
-	for _, path := range []string{
-		filepath.Join(managerRoot, "xdg-cache", "pnpm", "lockfile-verified.jsonl"),
-		filepath.Join(managerRoot, "xdg-data", "pnpm", "store", "v11", "index.db"),
-	} {
+	for _, path := range []string{filepath.Join(root, "node_modules", ".modules.yaml")} {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("package-manager state %q was not created inside the install root: %v", path, err)
 		}
+	}
+	modulesYAML, err := os.ReadFile(filepath.Join(root, "node_modules", ".modules.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modules map[string]any
+	if err := yaml.Unmarshal(modulesYAML, &modules); err != nil {
+		t.Fatalf("parse pnpm modules metadata: %v", err)
+	}
+	if got, _ := modules["storeDir"].(string); got != filepath.Join(storeDir, "v11") {
+		t.Fatalf("pnpm node_modules storeDir = %q, want shared install-owned pnpm v11 store %q", got, filepath.Join(storeDir, "v11"))
 	}
 }
 
@@ -1764,7 +1784,7 @@ func TestPnpmUninstallRemovesInstalledArtifactsByPackageName(t *testing.T) {
 	if err := (mustPnpm(t, PnpmConfig{Root: root, Runner: runner})).Uninstall(items); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"remove", "--dir", root, "--reporter=append-only", "--config.minimumReleaseAge=0", "@kb/platform"}
+	want := []string{"remove", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--config.minimumReleaseAge=0", "@kb/platform"}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, want) {
 		t.Fatalf("calls = %#v", runner.calls)
 	}
@@ -1776,7 +1796,7 @@ func TestPnpmUninstallUsesRegistryConfigWithoutUnsupportedFlag(t *testing.T) {
 	if err := (mustPnpm(t, PnpmConfig{Root: root, Registry: "https://registry.test", Runner: runner})).Uninstall([]contracts.Artifact{{ID: "platform", Package: "@kb/platform", Version: "2.0.0"}}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"remove", "--dir", root, "--reporter=append-only", "--config.minimumReleaseAge=0", "@kb/platform"}
+	want := []string{"remove", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--config.minimumReleaseAge=0", "@kb/platform"}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, want) {
 		t.Fatalf("calls = %#v, want %q", runner.calls, want)
 	}
@@ -2051,7 +2071,7 @@ func TestPnpmInstallsSortedExactArtifactBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"add", "--dir", root, "--reporter=append-only", "@kb/a@1.0.0", "@kb/b@2.0.0"}
+	want := []string{"add", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "@kb/a@1.0.0", "@kb/b@2.0.0"}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, want) {
 		t.Fatalf("calls = %#v, want %q", runner.calls, want)
 	}
@@ -2266,7 +2286,7 @@ func TestPnpmUsesOfflineModeWhenRequested(t *testing.T) {
 	if err := (mustPnpm(t, PnpmConfig{Root: root, Offline: true, Runner: runner, ReleaseCatalog: testReleaseCatalog(t, items...)})).Install(items); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"add", "--dir", root, "--reporter=append-only", "--offline", "@kb/platform@2.0.0"}
+	want := []string{"add", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--offline", "@kb/platform@2.0.0"}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, want) {
 		t.Fatalf("calls = %#v", runner.calls)
 	}

@@ -956,6 +956,12 @@ func (p Pnpm) run(command string, specs ...string) error {
 		return fmt.Errorf("V2 platform root is required")
 	}
 	args := []string{command, "--dir", p.config.Root, "--reporter=append-only"}
+	// Pass the install-owned store explicitly as well as through the managed
+	// environment. Marketplace invokes pnpm with --store-dir; matching that
+	// precedence here keeps later mutations from switching node_modules stores.
+	if p.config.PackageManagerRoot != "" {
+		args = append(args, "--store-dir="+contracts.PackageManagerPnpmStoreDirectory(p.config.PackageManagerRoot))
+	}
 	if p.config.Offline {
 		args = append(args, "--offline")
 	}
@@ -1018,9 +1024,11 @@ func (p Pnpm) packageManagerEnvironment() []string {
 		"XDG_CACHE_HOME=" + filepath.Join(root, "xdg-cache"),
 		"XDG_DATA_HOME=" + filepath.Join(root, "xdg-data"),
 		"XDG_STATE_HOME=" + filepath.Join(root, "xdg-state"),
-		"npm_config_cache=" + filepath.Join(root, "pnpm-cache"),
+		"npm_config_cache=" + contracts.PackageManagerPnpmCacheDirectory(root),
 		"npm_config_devdir=" + filepath.Join(root, "node-gyp"),
-		"npm_config_store_dir=" + filepath.Join(root, "pnpm-store"),
+		"npm_config_store_dir=" + contracts.PackageManagerPnpmStoreDirectory(root),
+		"PNPM_HOME=" + contracts.PackageManagerPnpmCacheDirectory(root),
+		"PNPM_STORE_DIR=" + contracts.PackageManagerPnpmStoreDirectory(root),
 	}
 	return env
 }

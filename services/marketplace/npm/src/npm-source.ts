@@ -53,6 +53,8 @@ export interface NpmPackageSourceOptions {
   registryUrl: string;
   redactSensitiveValues?: (value: string) => string;
   artifactCacheRoot?: string;
+  /** Trusted platform root used only for platform-scoped adapter mutations. */
+  platformRoot?: string;
 }
 
 export interface PackageManagerDiagnostic {
@@ -143,13 +145,15 @@ export class NpmPackageSource implements MarketplaceSource {
   private readonly registrySecrets: readonly string[];
   private readonly redactSensitiveValues?: (value: string) => string;
   private readonly artifactCacheRoot?: string;
-  private readonly pendingInstalls = new Map<string, { snapshot: PackageManagerFileSnapshot[]; pnpm?: BootstrapPnpmRuntime }>();
+  private readonly platformRoot?: string;
+  private readonly pendingInstalls = new Map<string, { snapshot: PackageManagerFileSnapshot[]; pnpm?: BootstrapPnpmRuntime; storeDir?: string }>();
 
   constructor(options: NpmPackageSourceOptions) {
     this.registryUrl = options.registryUrl.replace(/\/$/, '');
     this.registrySecrets = extractRegistrySecrets(this.registryUrl);
     this.redactSensitiveValues = options.redactSensitiveValues;
     this.artifactCacheRoot = options.artifactCacheRoot;
+    this.platformRoot = options.platformRoot ? path.resolve(options.platformRoot) : undefined;
     const dependencyRegistry = new URL(this.registryUrl);
     dependencyRegistry.username = '';
     dependencyRegistry.password = '';
@@ -157,6 +161,13 @@ export class NpmPackageSource implements MarketplaceSource {
     dependencyRegistry.hash = '';
     this.dependencyRegistryUrl = dependencyRegistry.toString().replace(/\/$/, '');
     this.sourceUrl = sanitizeSourceUrl(this.registryUrl);
+  }
+
+  private async platformPnpmStoreDir(root: string): Promise<string | undefined> {
+    if (!this.platformRoot || path.resolve(root) !== this.platformRoot) { return undefined; }
+    const installRoot = await findVersionedPlatformRoot(this.platformRoot);
+    if (!installRoot) { return undefined; }
+    return resolvePlatformPnpmStoreDir(installRoot);
   }
 
   async verifyArtifact(pkg: ResolvedPackage, expectedSha256: string, options?: { offline?: boolean }): Promise<void> {
@@ -267,6 +278,10 @@ export class NpmPackageSource implements MarketplaceSource {
     const expectedArtifacts = opts?.bootstrap
       ? bootstrapExpectedArtifacts(opts.bootstrap.sealedArtifacts, opts.bootstrap.runtimeDependencies, opts.bootstrap.platformRuntimeArtifacts)
       : undefined;
+    const managedPlatformStoreDir = !opts?.bootstrap && pkg.primaryKind === 'adapter'
+      ? await this.platformPnpmStoreDir(root)
+      : undefined;
+    const storeDir = opts?.bootstrap?.pnpm.storeDir ?? managedPlatformStoreDir;
     await assertSealedPlatformOverrides(root, pkg.id, pkg.version, expectedArtifacts, opts?.bootstrap?.platformRuntimeCacheRoot);
     const artifactSha256 = opts?.bootstrap
       ? (await this.verifyArtifact(pkg, opts.bootstrap.sha256, { offline: opts.bootstrap.pnpm.offline }), opts.bootstrap.sha256)
@@ -276,7 +291,7 @@ export class NpmPackageSource implements MarketplaceSource {
       ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot!, opts.bootstrap.sha256)).href
       : pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
     const args = ['add', spec, `--registry=${this.registryUrl}`];
-    if (opts?.bootstrap) { args.push(`--store-dir=${opts.bootstrap.pnpm.storeDir}`); }
+    if (storeDir) { args.push(`--store-dir=${storeDir}`); }
     if (opts?.bootstrap?.pnpm.offline) {args.push('--offline');}
     if (opts?.dev) {args.push('--save-dev');}
     // Bypass the pnpm workspace-root guard: kb-create projects are flat (single-package),
@@ -295,7 +310,7 @@ export class NpmPackageSource implements MarketplaceSource {
             cwd: root, timeout: 5 * 60 * 1000, env: bootstrapPnpmEnv(opts.bootstrap.pnpm, !!opts.bootstrap.runtimeDependencies?.some(item => item.dependencyType === 'peer')),
           });
         } else {
-          await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000 });
+          await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000, ...(storeDir ? { env: pnpmStoreEnvironment(storeDir) } : {}) });
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -330,7 +345,7 @@ export class NpmPackageSource implements MarketplaceSource {
       }
       const integrity = lockIntegrity ?? verifiedOfflinePin ?? await computeIntegrity(packageRoot);
 
-      this.pendingInstalls.set(installKey(root, pkg.id), { snapshot: state, ...(opts?.bootstrap ? { pnpm: opts.bootstrap.pnpm } : {}) });
+      this.pendingInstalls.set(installKey(root, pkg.id), { snapshot: state, ...(opts?.bootstrap ? { pnpm: opts.bootstrap.pnpm } : {}), ...(storeDir ? { storeDir } : {}) });
       return {
         id: pkg.id,
         version,
@@ -340,7 +355,7 @@ export class NpmPackageSource implements MarketplaceSource {
       };
     } catch (error) {
       try {
-        if (pnpmStarted) {await reconcileRestoredPackageGraph(root, state, opts?.bootstrap?.pnpm);}
+        if (pnpmStarted) {await reconcileRestoredPackageGraph(root, state, opts?.bootstrap?.pnpm, storeDir);}
         else {await restorePackageManagerState(root, state);}
       } catch (rollbackError) {
         const packageManagerDiagnostics = [
@@ -411,7 +426,7 @@ export class NpmPackageSource implements MarketplaceSource {
     const pending = this.pendingInstalls.get(key);
     if (!pending) {return;}
     try {
-      await reconcileRestoredPackageGraph(root, pending.snapshot, pending.pnpm);
+      await reconcileRestoredPackageGraph(root, pending.snapshot, pending.pnpm, pending.storeDir);
       this.pendingInstalls.delete(key);
     } catch (error) {
       throw new PackageInstallError(
@@ -426,7 +441,10 @@ export class NpmPackageSource implements MarketplaceSource {
 
   async remove(packageId: string, root: string): Promise<void> {
     try {
-      await execa('pnpm', ['remove', packageId], { cwd: root, timeout: 2 * 60 * 1000 });
+      const storeDir = await this.platformPnpmStoreDir(root);
+      await execa('pnpm', ['remove', packageId, ...(storeDir ? [`--store-dir=${storeDir}`] : [])], {
+        cwd: root, timeout: 2 * 60 * 1000, ...(storeDir ? { env: pnpmStoreEnvironment(storeDir) } : {}),
+      });
     } catch (error) {
       throw new PackageInstallError(
         'INSTALL_FAILED', packageId, `pnpm remove failed for ${packageId}.`,
@@ -509,7 +527,7 @@ type BootstrapPnpmRuntime = { node: string; script: string; corepackHome: string
 function bootstrapPnpmEnv(pnpm: BootstrapPnpmRuntime, autoInstallPeers = false): NodeJS.ProcessEnv {
   const packageManagerRoot = path.dirname(pnpm.corepackHome);
   return {
-    ...process.env,
+    ...pnpmStoreEnvironment(pnpm.storeDir),
     COREPACK_HOME: pnpm.corepackHome,
     XDG_CACHE_HOME: path.join(packageManagerRoot, 'xdg-cache'),
     XDG_DATA_HOME: path.join(packageManagerRoot, 'xdg-data'),
@@ -900,6 +918,13 @@ interface PackageManagerFileSnapshot {
   mode?: number;
 }
 
+interface PlatformLayoutContract {
+  schema?: string;
+  packageManagerStateDirectories?: {
+    installer?: { base?: string; path?: string };
+  };
+}
+
 const PACKAGE_MANAGER_STATE_FILES = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'];
 
 async function snapshotPackageManagerState(root: string): Promise<PackageManagerFileSnapshot[]> {
@@ -931,13 +956,14 @@ async function reconcileRestoredPackageGraph(
   root: string,
   snapshot: PackageManagerFileSnapshot[],
   pnpm?: BootstrapPnpmRuntime,
+  storeDir?: string,
 ): Promise<void> {
   const workspace = snapshot.find(entry => entry.name === 'pnpm-workspace.yaml');
   await restorePackageManagerState(root, snapshot.filter(entry => entry.name !== 'pnpm-workspace.yaml'));
   try {
     // Keep the install's exact-version age exclusion active until pnpm removes
     // the candidate from its virtual store, then restore the prior policy file.
-    await reconcilePackageManagerState(root, snapshot, pnpm);
+    await reconcilePackageManagerState(root, snapshot, pnpm, storeDir);
   } finally {
     if (workspace) {await restorePackageManagerState(root, [workspace]);}
   }
@@ -947,14 +973,65 @@ async function reconcilePackageManagerState(
   root: string,
   snapshot: PackageManagerFileSnapshot[],
   pnpm?: BootstrapPnpmRuntime,
+  storeDir?: string,
 ): Promise<void> {
   const hasLock = snapshot.some(entry => entry.name === 'pnpm-lock.yaml' && entry.contents !== undefined);
   const args = ['install', '--offline', hasLock ? '--frozen-lockfile' : '--lockfile=false'];
+  const resolvedStoreDir = pnpm?.storeDir ?? storeDir;
+  if (resolvedStoreDir) { args.push(`--store-dir=${resolvedStoreDir}`); }
   if (pnpm) {
-    args.push(`--store-dir=${pnpm.storeDir}`);
     await execa(pnpm.node, [pnpm.script, ...args], { cwd: root, timeout: 5 * 60 * 1000, env: bootstrapPnpmEnv(pnpm) });
   } else {
-    await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000 });
+    await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000, ...(resolvedStoreDir ? { env: pnpmStoreEnvironment(resolvedStoreDir) } : {}) });
+  }
+}
+
+function pnpmStoreEnvironment(storeDir: string): NodeJS.ProcessEnv {
+  const environment = { ...process.env };
+  delete environment.npm_config_store_dir;
+  delete environment.NPM_CONFIG_STORE_DIR;
+  delete environment.PNPM_STORE_DIR;
+  return {
+    ...environment,
+    npm_config_store_dir: storeDir,
+    NPM_CONFIG_STORE_DIR: storeDir,
+    PNPM_STORE_DIR: storeDir,
+  };
+}
+
+async function resolvePlatformPnpmStoreDir(installRoot: string): Promise<string> {
+  const contractRoot = path.join(installRoot, 'current');
+  const contractPath = path.join(contractRoot, '.kb', 'v2', 'platform-layout.json');
+  await fs.access(contractPath);
+
+  const layout = JSON.parse(await fs.readFile(contractPath, 'utf8')) as PlatformLayoutContract;
+  const installer = layout.packageManagerStateDirectories?.installer;
+  if (layout.schema !== 'kb.create.platform-layout/v2' || installer?.base !== 'root' || !installer.path || path.isAbsolute(installer.path)) {
+    throw new Error('The trusted platform layout has an invalid installer package-manager state path.');
+  }
+  const packageManagerRoot = path.resolve(installRoot, installer.path);
+  const relative = path.relative(installRoot, packageManagerRoot);
+  if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new Error('The trusted platform package-manager state path escapes its platform root.');
+  }
+  return path.join(packageManagerRoot, 'pnpm-store');
+}
+
+async function findVersionedPlatformRoot(platformRoot: string): Promise<string | undefined> {
+  let candidate = path.resolve(platformRoot);
+  while (true) {
+    const hasVersions = await fs.access(path.join(candidate, 'versions')).then(() => true, error => {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') { return false; }
+      throw error;
+    });
+    const hasCurrent = await fs.access(path.join(candidate, 'current')).then(() => true, error => {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') { return false; }
+      throw error;
+    });
+    if (hasVersions && hasCurrent) { return candidate; }
+    const parent = path.dirname(candidate);
+    if (parent === candidate) { return undefined; }
+    candidate = parent;
   }
 }
 

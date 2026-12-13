@@ -175,7 +175,7 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 		SealedArtifacts:          make([]BootstrapSealedArtifact, 0, len(sealed)),
 		PlatformRuntimeArtifacts: make([]BootstrapPlatformRuntimeArtifact, 0, len(platformRuntime)),
 		PlatformRuntimeCacheRoot: platformRuntimeCacheRoot,
-		Pnpm:                     BootstrapPnpm{Node: nodePath, Script: pnpmScript, CorepackHome: corepackHome, Offline: bootstrapper.Offline, CacheDir: filepath.Join(packageManagerRoot, "pnpm-cache"), StoreDir: filepath.Join(packageManagerRoot, "pnpm-store")},
+		Pnpm:                     BootstrapPnpm{Node: nodePath, Script: pnpmScript, CorepackHome: corepackHome, Offline: bootstrapper.Offline, CacheDir: contracts.PackageManagerPnpmCacheDirectory(packageManagerRoot), StoreDir: contracts.PackageManagerPnpmStoreDirectory(packageManagerRoot)},
 	}
 	lockToken := bootstrapper.MutationLock
 	request.MutationLock = &lockToken
@@ -447,7 +447,7 @@ func readStagedPackageManifest(stageRoot, relativePath string) (stagedPackageMan
 
 func bootstrapEnvironment(pnpm BootstrapPnpm, kbHome string) []string {
 	root := filepath.Dir(pnpm.CorepackHome)
-	entries := []string{"KB_HOME=" + kbHome, "COREPACK_HOME=" + pnpm.CorepackHome, "XDG_CACHE_HOME=" + filepath.Join(root, "xdg-cache"), "XDG_DATA_HOME=" + filepath.Join(root, "xdg-data"), "XDG_STATE_HOME=" + filepath.Join(root, "xdg-state"), "npm_config_cache=" + pnpm.CacheDir, "npm_config_devdir=" + filepath.Join(root, "node-gyp"), "npm_config_store_dir=" + pnpm.StoreDir, "npm_config_offline=" + fmt.Sprintf("%t", pnpm.Offline)}
+	entries := []string{"KB_HOME=" + kbHome, "COREPACK_HOME=" + pnpm.CorepackHome, "XDG_CACHE_HOME=" + filepath.Join(root, "xdg-cache"), "XDG_DATA_HOME=" + filepath.Join(root, "xdg-data"), "XDG_STATE_HOME=" + filepath.Join(root, "xdg-state"), "npm_config_cache=" + pnpm.CacheDir, "npm_config_devdir=" + filepath.Join(root, "node-gyp"), "npm_config_store_dir=" + pnpm.StoreDir, "PNPM_HOME=" + pnpm.CacheDir, "PNPM_STORE_DIR=" + pnpm.StoreDir, "npm_config_offline=" + fmt.Sprintf("%t", pnpm.Offline)}
 	return entries
 }
 

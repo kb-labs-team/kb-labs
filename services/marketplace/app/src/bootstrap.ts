@@ -72,6 +72,7 @@ export async function createMarketplaceService(
     ...sourcesConfig.flatMap(source => source?.kind === 'npm'
       ? [new NpmPackageSource({
         registryUrl: source.url,
+        platformRoot,
         artifactCacheRoot: path.join(resolveKbHome(), 'store', 'artifacts'),
         redactSensitiveValues: value => 'redactSensitiveValues' in logger && typeof logger.redactSensitiveValues === 'function'
           ? logger.redactSensitiveValues(value) : value,

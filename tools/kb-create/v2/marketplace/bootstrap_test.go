@@ -162,13 +162,17 @@ func TestMachineBootstrapperUsesInstallOwnedCorepackAndCachePaths(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if request.Pnpm.CorepackHome != corepack || request.Pnpm.Script != pnpm || !request.Pnpm.Offline || request.Pnpm.CacheDir == "" || request.Pnpm.StoreDir == "" || request.PlatformRuntimeCacheRoot != cacheRoot {
+		if request.Pnpm.CorepackHome != corepack || request.Pnpm.Script != pnpm || !request.Pnpm.Offline ||
+			request.Pnpm.CacheDir != contracts.PackageManagerPnpmCacheDirectory(layout.PackageManagerStateDir()) ||
+			request.Pnpm.StoreDir != contracts.PackageManagerPnpmStoreDirectory(layout.PackageManagerStateDir()) || request.PlatformRuntimeCacheRoot != cacheRoot {
 			t.Fatalf("managed pnpm state = %#v", request.Pnpm)
 		}
 		if !filepath.IsAbs(request.Pnpm.Node) {
 			t.Fatalf("Node path is not absolute: %q", request.Pnpm.Node)
 		}
-		for _, key := range []string{"KB_HOME=" + contracts.KBHomeDirectory(layout.Root), "COREPACK_HOME=" + corepack, "npm_config_offline=true", "npm_config_cache=" + request.Pnpm.CacheDir, "npm_config_store_dir=" + request.Pnpm.StoreDir} {
+		for _, key := range []string{"KB_HOME=" + contracts.KBHomeDirectory(layout.Root), "COREPACK_HOME=" + corepack,
+			"npm_config_offline=true", "npm_config_cache=" + request.Pnpm.CacheDir, "npm_config_store_dir=" + request.Pnpm.StoreDir,
+			"PNPM_HOME=" + request.Pnpm.CacheDir, "PNPM_STORE_DIR=" + request.Pnpm.StoreDir} {
 			found := false
 			for _, value := range invocation.Env {
 				if value == key {

@@ -827,6 +827,88 @@ describe('NpmPackageSource', () => {
     }
   });
 
+  // case: S-054.11
+  it('keeps ordinary platform adapter install, update, and repair on the trusted install-owned pnpm store', async () => {
+    const { root: fixtureRoot, home } = await createInstallRoot();
+    const registry = await createLocalRegistry(fixtureRoot);
+    const installRoot = path.join(fixtureRoot, 'platform');
+    const versionRoot = path.join(installRoot, 'versions', 'v1');
+    const platformRoot = path.join(installRoot, 'current');
+    const packageId = '@kb-labs/store-contract-adapter';
+    try {
+      await fs.mkdir(path.join(versionRoot, '.kb', 'v2'), { recursive: true });
+      await fs.copyFile(path.join(fixtureRoot, 'package.json'), path.join(versionRoot, 'package.json'));
+      await fs.copyFile(path.join(fixtureRoot, 'pnpm-workspace.yaml'), path.join(versionRoot, 'pnpm-workspace.yaml'));
+      await fs.copyFile(
+        new URL('../../../../tools/kb-create/v2/contracts/platform-layout.json', import.meta.url),
+        path.join(versionRoot, '.kb', 'v2', 'platform-layout.json'),
+      );
+      await fs.mkdir(path.join(installRoot, 'state'), { recursive: true });
+      await fs.symlink(path.relative(installRoot, versionRoot), platformRoot, 'dir');
+      await registry.publish(packageId, { version: '1.0.0' });
+      await registry.publish(packageId, { version: '1.1.0' });
+      const foreignStore = path.join(fixtureRoot, 'foreign-pnpm-store');
+      await isolatePnpmEnvironment(home, registry.url, foreignStore);
+      vi.stubEnv('PNPM_STORE_DIR', path.join(fixtureRoot, 'another-foreign-store'));
+
+      const source = new NpmPackageSource({ registryUrl: registry.url, platformRoot });
+      const initial = await source.install(await source.resolve(`${packageId}@1.0.0`), platformRoot);
+      await source.commitInstall(packageId, platformRoot);
+      expect(JSON.parse(await fs.readFile(path.join(initial.packageRoot, 'package.json'), 'utf8')).version).toBe('1.0.0');
+
+      const updated = await source.install(await source.resolve(`${packageId}@1.1.0`), platformRoot);
+      expect(JSON.parse(await fs.readFile(path.join(updated.packageRoot, 'package.json'), 'utf8')).version).toBe('1.1.0');
+      await source.rollbackInstall(packageId, platformRoot);
+      expect(JSON.parse(await fs.readFile(path.join(platformRoot, 'node_modules', ...packageId.split('/'), 'package.json'), 'utf8')).version).toBe('1.0.0');
+
+      const modules = await fs.readFile(path.join(platformRoot, 'node_modules', '.modules.yaml'), 'utf8');
+      const managedStore = path.join(installRoot, 'state', 'package-manager', 'pnpm-store', 'v11');
+      const modulesMetadata = JSON.parse(modules) as { storeDir?: string };
+      expect(modulesMetadata.storeDir).toBe(managedStore);
+      expect(modulesMetadata.storeDir).not.toContain(foreignStore);
+      await source.remove(packageId, platformRoot);
+      await expect(fs.access(path.join(platformRoot, 'node_modules', ...packageId.split('/')))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await registry.close();
+      await fs.rm(fixtureRoot, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { name: 'development workspace with its checked-in layout', checkedInLayout: true },
+    { name: 'container platform root without an installer layout', checkedInLayout: false },
+  ])('preserves the existing pnpm store for an unversioned $name', async ({ checkedInLayout }) => {
+    const { root, home } = await createInstallRoot();
+    const registry = await createLocalRegistry(root);
+    const packageId = '@kb-labs/unversioned-store-adapter';
+    try {
+      if (checkedInLayout) {
+        const layoutPath = path.join(root, 'tools', 'kb-create', 'v2', 'contracts', 'platform-layout.json');
+        await fs.mkdir(path.dirname(layoutPath), { recursive: true });
+        await fs.copyFile(new URL('../../../../tools/kb-create/v2/contracts/platform-layout.json', import.meta.url), layoutPath);
+      }
+      await registry.publish(packageId);
+      const currentStore = path.join(home, 'pnpm-store');
+      await isolatePnpmEnvironment(home, registry.url, currentStore);
+      vi.stubEnv('PNPM_STORE_DIR', currentStore);
+
+      const source = new NpmPackageSource({ registryUrl: registry.url, platformRoot: root });
+      const resolved = await source.resolve(packageId);
+      const installed = await source.install(resolved, root);
+      const modules = JSON.parse(await fs.readFile(path.join(root, 'node_modules', '.modules.yaml'), 'utf8')) as { storeDir?: string };
+      const pnpmScript = path.join(hostCorepackHome, 'v1', 'pnpm', '11.4.0', 'bin', 'pnpm.cjs');
+      const currentPnpmStore = execFileSync(process.execPath, [pnpmScript, 'store', 'path'], { cwd: root, encoding: 'utf8' }).trim();
+
+      expect(installed.version).toBe('1.0.0');
+      expect(modules.storeDir).toBe(currentPnpmStore);
+      expect(modules.storeDir).not.toContain(path.join(root, 'state', 'package-manager'));
+      await source.commitInstall(packageId, root);
+    } finally {
+      await registry.close();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   // case: S-220.11
   it('restores the exact package-manager files and installed graph after marketplace validation fails', async () => {
     const { root, home } = await createInstallRoot();
