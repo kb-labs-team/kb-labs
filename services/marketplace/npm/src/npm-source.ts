@@ -687,24 +687,42 @@ function storeLocatorMatchesReference(packageName: string, reference: string, re
 }
 
 function exactPnpmSnapshot(
-  snapshots: Record<string, unknown> | undefined,
+  snapshots: ReadonlyMap<string, Array<{ packageName: string; reference: string; snapshot: Record<string, unknown> }>>,
   packageName: string,
   realRoot: string,
   virtualStore: string,
   maxLength: number,
 ): { reference: string; snapshot: Record<string, unknown> } | undefined {
   const locator = path.relative(virtualStore, realRoot).split(path.sep)[0];
-  if (!locator || !snapshots) { return undefined; }
-  const prefix = `${packageName}@`;
-  const matches = Object.entries(snapshots).flatMap(([rawKey, value]) => {
-    const key = rawKey.startsWith('/') ? rawKey.slice(1) : rawKey;
-    if (!key.startsWith(prefix) || !value || typeof value !== 'object' || Array.isArray(value)) { return []; }
-    const reference = key.slice(prefix.length);
-    const relative = refToRelative(reference, packageName);
-    if (!relative || depPathToFilename(relative, maxLength) !== locator) { return []; }
-    return [{ reference, snapshot: value as Record<string, unknown> }];
-  });
+  if (!locator) { return undefined; }
+  const matches = (snapshots.get(locator) ?? []).filter(match => match.packageName === packageName &&
+    depPathToFilename(refToRelative(match.reference, packageName) ?? '', maxLength) === locator);
   return matches.length === 1 ? matches[0] : undefined;
+}
+
+function indexPnpmSnapshots(snapshots: Record<string, unknown> | undefined, maxLength: number) {
+  const index = new Map<string, Array<{ packageName: string; reference: string; snapshot: Record<string, unknown> }>>();
+  for (const [rawKey, value] of Object.entries(snapshots ?? {})) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) { continue; }
+    const key = rawKey.startsWith('/') ? rawKey.slice(1) : rawKey;
+    const separator = key.startsWith('@') ? key.indexOf('@', key.indexOf('/') + 1) : key.indexOf('@');
+    if (separator <= 0 || separator === key.length - 1) { continue; }
+    const packageName = key.slice(0, separator);
+    const reference = key.slice(separator + 1);
+    const relative = refToRelative(reference, packageName);
+    if (!relative) { continue; }
+    const locator = depPathToFilename(relative, maxLength);
+    const matches = index.get(locator) ?? [];
+    matches.push({ packageName, reference, snapshot: value as Record<string, unknown> });
+    index.set(locator, matches);
+  }
+  return index;
+}
+
+function packageNameFromLockKey(rawKey: string): string | undefined {
+  const key = rawKey.startsWith('/') ? rawKey.slice(1) : rawKey;
+  const separator = key.startsWith('@') ? key.indexOf('@', key.indexOf('/') + 1) : key.indexOf('@');
+  return separator > 0 ? key.slice(0, separator) : undefined;
 }
 
 export interface VerifiedPhysicalPackageRoot {
@@ -716,10 +734,10 @@ export interface VerifiedPhysicalPackageRoot {
 
 async function findReachablePackagePaths(
   root: string,
-  name: string,
+  selectedOwnerNames: ReadonlySet<string>,
   rootImporter: Record<string, unknown> | undefined,
   lockPackages: Record<string, unknown>,
-  lockSnapshots: Record<string, unknown> | undefined,
+  snapshotIndex: ReadonlyMap<string, Array<{ packageName: string; reference: string; snapshot: Record<string, unknown> }>>,
   canonicalStore: string,
   virtualStoreDirMaxLength: number,
   verifiedPhysicalRoots: readonly VerifiedPhysicalPackageRoot[],
@@ -766,17 +784,21 @@ async function findReachablePackagePaths(
     // The lock importer is the anchor for pnpm's active graph. Never promote
     // unrelated top-level symlinks or stale virtual-store owners to roots.
     for (const [packageName, reference] of rootReferences) { queue.push({ name: packageName, reference }); }
-    const selectedOwnerPath = path.join(modulesRoot, ...name.split('/'));
-    if ((await fs.lstat(selectedOwnerPath).catch(() => undefined))?.isDirectory() && !rootReferences.has(name)) {
-      queue.push({ name });
+    for (const name of selectedOwnerNames) {
+      const selectedOwnerPath = path.join(modulesRoot, ...name.split('/'));
+      if ((await fs.lstat(selectedOwnerPath).catch(() => undefined))?.isDirectory() && !rootReferences.has(name)) {
+        queue.push({ name });
+      }
     }
   } else {
     // RegistryPackageSource can materialize a flat tree without a pnpm
     // importer. Anchor only the selected physical owner, never arbitrary
     // top-level packages or symlinks.
-    const selectedOwnerPath = path.join(modulesRoot, ...name.split('/'));
-    if ((await fs.lstat(selectedOwnerPath).catch(() => undefined))?.isDirectory()) {
-      queue.push({ name });
+    for (const name of selectedOwnerNames) {
+      const selectedOwnerPath = path.join(modulesRoot, ...name.split('/'));
+      if ((await fs.lstat(selectedOwnerPath).catch(() => undefined))?.isDirectory()) {
+        queue.push({ name });
+      }
     }
   }
   const pending: Array<{ parentRoot: string; name: string; reference?: string }> = queue.map(item => ({ parentRoot: root, ...item }));
@@ -786,7 +808,7 @@ async function findReachablePackagePaths(
     if (!installed || visited.has(installed.realRoot)) { continue; }
     const installedVersion = typeof installed.manifest.version === 'string' ? installed.manifest.version : undefined;
     const directStat = item.parentRoot === root ? await fs.lstat(installed.root).catch(() => undefined) : undefined;
-    const selectedPhysicalOwner = item.parentRoot === root && item.name === name &&
+    const selectedPhysicalOwner = item.parentRoot === root && selectedOwnerNames.has(item.name) &&
       directStat?.isDirectory() === true && !directStat.isSymbolicLink();
     if (item.parentRoot === root) {
       const physicalPin = physicalPins.get(item.name);
@@ -836,7 +858,7 @@ async function findReachablePackagePaths(
     }
     visited.set(installed.realRoot, installed);
     const installedSnapshot = isWithinDirectory(canonicalStore, installed.realRoot)
-      ? exactPnpmSnapshot(lockSnapshots, item.name, installed.realRoot, canonicalStore, virtualStoreDirMaxLength)?.snapshot
+      ? exactPnpmSnapshot(snapshotIndex, item.name, installed.realRoot, canonicalStore, virtualStoreDirMaxLength)?.snapshot
       : undefined;
     // The lock snapshot is the resolved graph. package.json can contain
     // unresolved optional peers, while a resolved optional peer may only be
@@ -852,7 +874,7 @@ async function findReachablePackagePaths(
       }
     }
   }
-  return [...visited.values()].filter(candidate => candidate.manifest.name === name);
+  return [...visited.values()];
 }
 
 export async function verifyInstalledRuntimeDependencyEdges(
@@ -866,19 +888,41 @@ export async function verifyInstalledRuntimeDependencyEdges(
   const entries = await fs.readdir(virtualStore).catch(() => []);
   const canonicalVirtualStore = await fs.realpath(virtualStore).catch(() => virtualStore);
   const canonicalModulesRoot = await fs.realpath(path.join(root, 'node_modules')).catch(() => path.join(root, 'node_modules'));
-  const packagePaths = async (name: string, version?: string): Promise<Array<{ root: string; manifest: Record<string, unknown> }>> => {
-    const result: Array<{ root: string; manifest: Record<string, unknown> }> = [];
-    // Enumerate the staged virtual store and validate manifests. Prefix
-    // matching fails for pnpm's hashed long locators and scoped package paths.
-    for (const entry of entries) {
-      const candidate = path.join(virtualStore, entry, 'node_modules', ...name.split('/'), 'package.json');
-      try {
-        const manifest = JSON.parse(await fs.readFile(candidate, 'utf8')) as Record<string, unknown>;
-        if (manifest.name === name && (!version || manifest.version === version)) {
-          result.push({ root: path.dirname(candidate), manifest });
+  const installedByName = new Map<string, Array<{ root: string; manifest: Record<string, unknown> }>>();
+  const addInstalledRoot = async (candidateRoot: string, fromVirtualStore: boolean): Promise<void> => {
+    try {
+      const manifest = JSON.parse(await fs.readFile(path.join(candidateRoot, 'package.json'), 'utf8')) as Record<string, unknown>;
+      if (typeof manifest.name !== 'string') { return; }
+      const realRoot = await fs.realpath(candidateRoot);
+      if (!isWithinDirectory(canonicalModulesRoot, realRoot)) { return; }
+      if (fromVirtualStore && !isWithinDirectory(canonicalVirtualStore, realRoot)) { return; }
+      const stat = await fs.lstat(candidateRoot);
+      if (stat.isSymbolicLink() && !isWithinDirectory(canonicalVirtualStore, realRoot)) { return; }
+      const packages = installedByName.get(manifest.name) ?? [];
+      if (!packages.some(item => item.root === candidateRoot)) { packages.push({ root: candidateRoot, manifest }); }
+      installedByName.set(manifest.name, packages);
+    } catch { /* Ignore broken, stale, or malformed package entries. */ }
+  };
+  // Read each staged virtual-store package manifest once. Subsequent edge
+  // checks use this validated index instead of rescanning every locator.
+  for (const entry of entries) {
+    const nodeModules = path.join(virtualStore, entry, 'node_modules');
+    for (const packageEntry of await fs.readdir(nodeModules, { withFileTypes: true }).catch(() => [])) {
+      if (packageEntry.name.startsWith('.')) { continue; }
+      if (packageEntry.name.startsWith('@') && packageEntry.isDirectory()) {
+        const scopePath = path.join(nodeModules, packageEntry.name);
+        for (const scopedEntry of await fs.readdir(scopePath, { withFileTypes: true }).catch(() => [])) {
+          if (scopedEntry.isDirectory() || scopedEntry.isSymbolicLink()) {
+            await addInstalledRoot(path.join(scopePath, scopedEntry.name), true);
+          }
         }
-      } catch { /* A matching lock entry may have no package payload. */ }
+      } else if (packageEntry.isDirectory() || packageEntry.isSymbolicLink()) {
+        await addInstalledRoot(path.join(nodeModules, packageEntry.name), true);
+      }
     }
+  }
+  const packagePaths = async (name: string, version?: string): Promise<Array<{ root: string; manifest: Record<string, unknown> }>> => {
+    const result = (installedByName.get(name) ?? []).filter(candidate => !version || candidate.manifest.version === version);
     // RegistryPackageSource materializes package roots directly under
     // node_modules, while NpmPackageSource uses pnpm's virtual store. Accept
     // both layouts and deduplicate pnpm's top-level symlink by real path.
@@ -886,7 +930,8 @@ export async function verifyInstalledRuntimeDependencyEdges(
     try {
       const manifest = JSON.parse(await fs.readFile(directManifestPath, 'utf8')) as Record<string, unknown>;
       if (manifest.name === name && (!version || manifest.version === version)) {
-        result.push({ root: path.dirname(directManifestPath), manifest });
+        const directRoot = path.dirname(directManifestPath);
+        if (!result.some(candidate => candidate.root === directRoot)) { result.push({ root: directRoot, manifest }); }
       }
     } catch { /* Package may only exist in the pnpm virtual store. */ }
     const unique = new Map<string, { root: string; manifest: Record<string, unknown> }>();
@@ -919,12 +964,42 @@ export async function verifyInstalledRuntimeDependencyEdges(
   const modulesData = (modulesDocument.toJS() ?? {}) as { virtualStoreDirMaxLength?: unknown };
   const virtualStoreDirMaxLength = Number.isInteger(modulesData.virtualStoreDirMaxLength) && Number(modulesData.virtualStoreDirMaxLength) > 0
     ? Number(modulesData.virtualStoreDirMaxLength) : 120;
+  const snapshotIndex = indexPnpmSnapshots(lockData.snapshots, virtualStoreDirMaxLength);
+  const snapshotsByPackage = new Map<string, Array<{ reference: string; snapshot: Record<string, unknown> }>>();
+  for (const [snapshotKey, rawSnapshot] of Object.entries(lockData.snapshots ?? {})) {
+    const packageName = packageNameFromLockKey(snapshotKey);
+    if (!packageName) { continue; }
+    const normalizedKey = snapshotKey.startsWith('/') ? snapshotKey.slice(1) : snapshotKey;
+    const reference = normalizedKey.slice(packageName.length + 1);
+    const list = snapshotsByPackage.get(packageName) ?? [];
+    const snapshot = rawSnapshot && typeof rawSnapshot === 'object' && !Array.isArray(rawSnapshot)
+      ? rawSnapshot as Record<string, unknown> : {};
+    list.push({ reference, snapshot });
+    snapshotsByPackage.set(packageName, list);
+  }
+  const lockPackagesByPackage = new Map<string, Array<[string, unknown]>>();
+  for (const entry of Object.entries(lockData.packages)) {
+    const packageName = packageNameFromLockKey(entry[0]);
+    if (!packageName) { continue; }
+    const list = lockPackagesByPackage.get(packageName) ?? [];
+    list.push(entry);
+    lockPackagesByPackage.set(packageName, list);
+  }
+  const selectedOwnerNames = new Set(dependencies.map(dependency => dependency.from));
+  const activePackages = await findReachablePackagePaths(root, selectedOwnerNames,
+    lockData.importers?.['.'], lockData.packages, snapshotIndex, canonicalVirtualStore,
+    virtualStoreDirMaxLength, verifiedPhysicalRoots);
+  const reachableByName = new Map<string, InstalledRuntimePackage[]>();
+  for (const installed of activePackages) {
+    const name = String(installed.manifest.name ?? '');
+    const packages = reachableByName.get(name) ?? [];
+    packages.push(installed);
+    reachableByName.set(name, packages);
+  }
   for (const dependency of dependencies) {
     const targetPackages = await packagePaths(dependency.package, dependency.version);
     if (targetPackages.length === 0) { throw new Error(`Staged pnpm graph is missing ${dependency.package}@${dependency.version}.`); }
-    const parents = await findReachablePackagePaths(root, dependency.from,
-      lockData.importers?.['.'], lockData.packages, lockData.snapshots, canonicalVirtualStore, virtualStoreDirMaxLength,
-      verifiedPhysicalRoots);
+    const parents = reachableByName.get(dependency.from) ?? [];
     if (parents.length === 0) { throw new Error(`Staged pnpm graph does not have a reachable runtime owner ${dependency.from}.`); }
     const selectedRuntimeRoots = new Set<string>();
     const mapName = dependency.dependencyType === 'dependency' ? 'dependencies'
@@ -959,7 +1034,7 @@ export async function verifyInstalledRuntimeDependencyEdges(
         throw new Error(`Staged runtime edge ${dependency.from} → ${dependency.package} resolves to an unpinned package instance.`);
       }
       if (isWithinDirectory(canonicalVirtualStore, parent.realRoot)) {
-        const ownerSnapshot = exactPnpmSnapshot(lockData.snapshots, dependency.from,
+        const ownerSnapshot = exactPnpmSnapshot(snapshotIndex, dependency.from,
           parent.realRoot, canonicalVirtualStore, virtualStoreDirMaxLength);
         if (!ownerSnapshot) { throw new Error(`Staged pnpm owner ${dependency.from} is not bound to an exact lock snapshot.`); }
         const snapshotFields = dependency.dependencyType === 'optional' ? ['optionalDependencies']
@@ -986,7 +1061,7 @@ export async function verifyInstalledRuntimeDependencyEdges(
       if (selectedPackageRoot) { selectedRuntimeRoots.add(selectedPackageRoot); }
     }
     const packagePrefix = `${dependency.package}@`;
-    const lockEntries = Object.entries(lockData.packages).filter(([key]) => {
+    const lockEntries = (lockPackagesByPackage.get(dependency.package) ?? []).filter(([key]) => {
       const normalizedKey = key.startsWith('/') ? key.slice(1) : key;
       if (!normalizedKey.startsWith(packagePrefix)) { return false; }
       const suffix = normalizedKey.slice(packagePrefix.length);
@@ -1037,10 +1112,8 @@ export async function verifyInstalledRuntimeDependencyEdges(
       const record = value && typeof value === 'object' ? value as Record<string, unknown> : {};
       const references = new Set<string>([baseReference]);
       if (typeof record.version === 'string') { references.add(record.version); }
-      for (const snapshotKey of Object.keys(lockData.snapshots ?? {})) {
-        const normalizedSnapshotKey = snapshotKey.startsWith('/') ? snapshotKey.slice(1) : snapshotKey;
-        if (!normalizedSnapshotKey.startsWith(packagePrefix)) { continue; }
-        const snapshotReference = normalizedSnapshotKey.slice(packagePrefix.length);
+      for (const snapshotEntry of snapshotsByPackage.get(dependency.package) ?? []) {
+        const snapshotReference = snapshotEntry.reference;
         const snapshotBase = snapshotReference.split('(')[0]!;
         if (snapshotBase === baseReference || (typeof record.version === 'string' && snapshotBase === record.version)) {
           references.add(snapshotReference);

@@ -362,7 +362,7 @@ describe('NpmPackageSource', () => {
       });
       await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), conflictingLock.toString());
       await expect(source.verifyBootstrapStage(root, sealedArtifacts, runtimeDependencies, [{ package: platformRuntimePackage, version: '2.0.1', sha256: platformRuntimeSHA, integrity: platformRuntimeIntegrity }], platformRuntimeCacheRoot))
-        .rejects.toThrow('missing or conflicting archive identity');
+        .rejects.toThrow('does not match the exact parent lock snapshot');
     } finally {
       await registry.close();
       await fs.rm(root, { recursive: true, force: true });
@@ -618,6 +618,73 @@ describe('NpmPackageSource', () => {
       // the live owner's nearer sibling link.
       await expect(verifyInstalledRuntimeDependencyEdges(root, [dependency]))
         .rejects.toThrow('does not match its parent lock snapshot version');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('indexes the staged graph once when validating many sealed runtime edges', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-runtime-graph-scale-'));
+    const virtualStore = path.join(root, 'node_modules', '.pnpm');
+    const cache = path.join(root, '.kb', 'v2', 'cache', 'packages');
+    const count = 64;
+    const importer: string[] = [];
+    const packages: string[] = [];
+    const snapshots: string[] = [];
+    const dependencies: Array<{
+      from: string; package: string; range: string; version: string; sha256: string; integrity: string;
+      dependencyType: 'dependency'; owner: 'platform';
+    }> = [];
+    try {
+      await fs.mkdir(cache, { recursive: true });
+      await fs.mkdir(path.join(root, 'node_modules'), { recursive: true });
+      for (let index = 0; index < count; index += 1) {
+        const owner = `fixture-owner-${index}`;
+        const target = `fixture-runtime-${index}`;
+        const reference = '1.0.0';
+        const bytes = Buffer.from(`sealed archive ${index}`);
+        const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+        const integrity = `sha512-${crypto.createHash('sha512').update(bytes).digest('base64')}`;
+        const targetReference = `file:.kb/v2/cache/packages/${sha256}.tgz`;
+        const ownerRoot = path.join(virtualStore, depPathToFilename(`${owner}@${reference}`, 120), 'node_modules', owner);
+        const targetRoot = path.join(virtualStore, depPathToFilename(`${target}@${targetReference}`, 120), 'node_modules', target);
+        await fs.mkdir(ownerRoot, { recursive: true });
+        await fs.mkdir(targetRoot, { recursive: true });
+        await fs.writeFile(path.join(ownerRoot, 'package.json'), JSON.stringify({
+          name: owner, version: reference, dependencies: { [target]: reference },
+        }));
+        await fs.writeFile(path.join(targetRoot, 'package.json'), JSON.stringify({ name: target, version: reference }));
+        await fs.mkdir(path.dirname(path.join(root, 'node_modules', owner)), { recursive: true });
+        await fs.symlink(ownerRoot, path.join(root, 'node_modules', owner), 'dir');
+        await fs.mkdir(path.dirname(path.join(path.dirname(ownerRoot), target)), { recursive: true });
+        await fs.symlink(targetRoot, path.join(path.dirname(ownerRoot), target), 'dir');
+        await fs.writeFile(path.join(cache, `${sha256}.tgz`), bytes);
+        importer.push(`      '${owner}':`, `        specifier: '${reference}'`, `        version: '${reference}'`);
+        packages.push(`  '${owner}@${reference}':`, `    version: '${reference}'`,
+          `  '${target}@${targetReference}':`, `    version: '${reference}'`, '    resolution:',
+          `      tarball: ${targetReference}`, `      integrity: ${integrity}`);
+        snapshots.push(`  '${owner}@${reference}':`, '    dependencies:', `      '${target}': '${targetReference}'`,
+          `  '${target}@${targetReference}':`);
+        dependencies.push({ from: owner, package: target, range: reference, version: reference, sha256, integrity,
+          dependencyType: 'dependency', owner: 'platform' });
+      }
+      // Unreachable payloads make per-edge full-store scans quadratic even
+      // though they should not enter the active graph.
+      for (let index = 0; index < count * 2; index += 1) {
+        const name = `fixture-decoy-${index}`;
+        const packageRoot = path.join(virtualStore, `${name}@1.0.0`, 'node_modules', name);
+        await fs.mkdir(packageRoot, { recursive: true });
+        await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ name, version: '1.0.0' }));
+      }
+      await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'stage' }));
+      await fs.writeFile(path.join(path.dirname(virtualStore), '.modules.yaml'), 'virtualStoreDirMaxLength: 120\n');
+      await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), [
+        "lockfileVersion: '9.0'", 'importers:', '  .:', '    dependencies:', ...importer,
+        'packages:', ...packages, 'snapshots:', ...snapshots, '',
+      ].join('\n'));
+      const startedAt = performance.now();
+      await verifyInstalledRuntimeDependencyEdges(root, dependencies);
+      expect(performance.now() - startedAt).toBeLessThan(5_000);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
