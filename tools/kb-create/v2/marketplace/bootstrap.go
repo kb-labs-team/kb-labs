@@ -260,6 +260,9 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	if err := verifyStagedBootstrapState(stageRoot, request); err != nil {
 		return nil, fmt.Errorf("verify staged Marketplace bootstrap state: %w", err)
 	}
+	if err := verifyStagedSQLiteRuntime(ctx, runner, nodePath, stageRoot, request); err != nil {
+		return nil, err
+	}
 	stagedLock, err := readLock(stageRoot)
 	if err != nil {
 		return nil, fmt.Errorf("read verified staged Marketplace lock: %w", err)

@@ -218,16 +218,18 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	assertMarketplaceRuntimeClosure(t, rollbackPlan.MarketplaceDefaults)
 	rollbackPins := localizeJourneyPins(initialReceipt.Plan.MarketplaceDefaults, registry.server.URL)
 	assertMarketplaceDefaultsMatch(t, initialPins, rollbackPins)
-	if err := installJourneyPlan(t, layout, rollbackStage, rollbackPlan, initialCatalog, catalog.Catalog{}, registry, sharedRegistryURL, packagesDir); err != nil {
-		t.Fatalf("restore exact initial candidate artifacts for rollback: %v", err)
+	for _, name := range []string{"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".kb/kb.config.jsonc", ".kb/marketplace.lock"} {
+		if err := copyJourneyFile(filepath.Join(activeV1, name), filepath.Join(rollbackStage, name)); err != nil {
+			t.Fatalf("restore historical package-manager snapshot file %s: %v", name, err)
+		}
 	}
-	if err := copyJourneyFile(filepath.Join(activeV1, ".kb", "marketplace.lock"), filepath.Join(rollbackStage, ".kb", "marketplace.lock")); err != nil {
-		t.Fatalf("restore target Marketplace lock: %v", err)
+	registry.server.Close()
+	bootstrap.Offline = true
+	if err := restoreJourneyPlan(t, layout, rollbackStage, rollbackPlan, initialCatalog, sharedRegistryURL); err != nil {
+		t.Fatalf("restore historical frozen platform package graph offline: %v", err)
 	}
 	rollbackReceipt := initialReceipt
 	rollbackReceipt.Plan.Request.PlatformRoot = rollbackStage
-	registry.server.Close()
-	bootstrap.Offline = true
 	rollbackInstalls, err := bootstrap.Bootstrap(context.Background(), rollbackStage, rollbackPins, preservedV1, sealedInitial, initialReceipt.Plan.PlatformRuntimeArtifacts)
 	if err != nil {
 		t.Fatalf("Go→Node offline rollback bootstrap with registry stopped: %v", err)
@@ -260,6 +262,7 @@ func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout, cand
 		t.Fatalf("resolve pinned pnpm for lifecycle diagnostics: %v", err)
 	}
 	diagnosticsDir := t.TempDir()
+	noBuildToolsPath := journeyPathWithoutNativeBuildTools(t, nodePath)
 	wrapperPath := filepath.Join(diagnosticsDir, "pnpm-diagnostic-wrapper.cjs")
 	if err := os.WriteFile(wrapperPath, []byte(journeyDiagnosticPnpmWrapperSource()), 0o600); err != nil {
 		t.Fatalf("write test-only pnpm diagnostic wrapper: %v", err)
@@ -282,6 +285,9 @@ func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout, cand
 				}
 			}
 			invocation.Env = append(invocation.Env,
+				// Keep shell and system utilities available to pnpm while making
+				// host native-build tools fail immediately if any lifecycle invokes them.
+				"PATH="+noBuildToolsPath,
 				"KB_MARKETPLACE_DIAGNOSTICS_REAL_PNPM="+pnpmScript,
 				"KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE="+filepath.Join(diagnosticsDir, "pnpm-diagnostics.jsonl"),
 				"KB_MARKETPLACE_DIAGNOSTICS_CANDIDATE_REGISTRY="+candidateRegistryURL,
@@ -290,6 +296,24 @@ func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout, cand
 			return toolchain.Run(ctx, invocation)
 		},
 	}, diagnosticsDir
+}
+
+func journeyPathWithoutNativeBuildTools(t *testing.T, nodePath string) string {
+	t.Helper()
+	blockedBin := t.TempDir()
+	blockedTools := []string{"node-gyp", "make", "gmake", "python", "python2", "python3", "cc", "gcc", "clang", "c++", "g++", "cmake", "ninja", "xcodebuild"}
+	for _, name := range blockedTools {
+		path := filepath.Join(blockedBin, name)
+		script := "#!/bin/sh\nprintf '%s\\n' 'Journey blocked native build tool: " + name + "' >&2\nexit 127\n"
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatalf("write disabled native build tool %s: %v", name, err)
+		}
+	}
+	pathEntries := []string{blockedBin, filepath.Dir(nodePath)}
+	if inherited := os.Getenv("PATH"); inherited != "" {
+		pathEntries = append(pathEntries, inherited)
+	}
+	return strings.Join(pathEntries, string(os.PathListSeparator))
 }
 
 func journeyDiagnosticPnpmWrapperSource() string {
@@ -790,6 +814,26 @@ func installJourneyPlan(t *testing.T, layout versionroot.Layout, root string, pl
 	return installer.InstallWithRuntime(plan.Artifacts, plan.PlatformRuntimeArtifacts, plan.PlatformRuntimeProviders)
 }
 
+func restoreJourneyPlan(t *testing.T, layout versionroot.Layout, root string, plan contracts.ResolvedInstallPlan, releaseIndex catalog.Catalog, sharedRegistryURL string) error {
+	t.Helper()
+	verified, err := catalog.VerifyCatalog(releaseIndex)
+	if err != nil {
+		return err
+	}
+	cacheRoot, err := layout.SharedRuntimePath(".kb/v2/cache")
+	if err != nil {
+		return err
+	}
+	installer, err := artifacts.NewPnpm(artifacts.PnpmConfig{
+		Root: root, CacheRoot: cacheRoot, PackageManagerRoot: layout.PackageManagerStateDir(),
+		DefaultRegistry: sharedRegistryURL, ReleaseCatalog: verified, Offline: true, Log: io.Discard,
+	})
+	if err != nil {
+		return err
+	}
+	return installer.RestoreWithRuntime(plan.Artifacts, plan.PlatformRuntimeArtifacts, plan.PlatformRuntimeProviders)
+}
+
 func verifyJourneyDefaults(t *testing.T, releaseIndex catalog.Catalog, registry *journeyRegistry) {
 	t.Helper()
 	if len(releaseIndex.MarketplaceDefaults) == 0 {
@@ -860,25 +904,40 @@ func assertSQLitePrebuiltRuntimeLoads(t *testing.T, root string) {
 		t.Fatalf("read installed pnpm build policy: %v", err)
 	}
 	var workspace struct {
-		AllowBuilds map[string]bool `yaml:"allowBuilds"`
+		AllowBuilds map[string]*bool `yaml:"allowBuilds"`
 	}
 	if err := yaml.Unmarshal(workspaceBytes, &workspace); err != nil {
 		t.Fatalf("parse installed pnpm build policy: %v", err)
 	}
-	if !workspace.AllowBuilds["better-sqlite3"] {
-		t.Fatal("older better-sqlite3 versions no longer retain their existing native-build fallback")
-	}
-	const loadSQLite = `const { createRequire } = require('node:module');
+	const loadSQLite = `(async () => {
+const { createRequire } = require('node:module');
 const fs = require('node:fs');
-const adapter = require.resolve('@kb-labs/adapters-analytics-sqlite');
-const adapterRequire = createRequire(adapter);
-const manifestPath = adapterRequire.resolve('better-sqlite3/package.json');
-const version = JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version;
-const Database = adapterRequire('better-sqlite3');
-const db = new Database(':memory:');
-const value = db.prepare('select 1 as value').get().value;
-db.close();
-process.stdout.write(JSON.stringify({version, value}));`
+const adapterVersion = (name) => {
+  const adapterRequire = createRequire(require.resolve(name));
+  const manifestPath = adapterRequire.resolve('better-sqlite3/package.json');
+  return JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version;
+};
+const documentModule = await import('@kb-labs/adapters-sqlite');
+const documentDatabase = documentModule.createSqliteDocumentDatabase({filename: ':memory:', ttlSweepIntervalMs: 0});
+await documentDatabase.ensureCollection('bootstrap_smoke');
+const inserted = await documentDatabase.insertOne('bootstrap_smoke', {probe: 'document'});
+const document = await documentDatabase.findById('bootstrap_smoke', inserted.id);
+documentDatabase.close();
+const analyticsModule = await import('@kb-labs/adapters-analytics-sqlite');
+const analytics = new analyticsModule.SQLiteAnalytics({dbPath: ':memory:', context: {source: {product: 'journey', version: '1'}, runId: 'bootstrap-smoke'}});
+await analytics.track('bootstrap.smoke', {probe: 'analytics'});
+const {events, total} = await analytics.getEvents();
+analytics.close();
+process.stdout.write(JSON.stringify({
+  document: document?.probe,
+  analyticsTotal: total,
+  analyticsEvent: events[0]?.type,
+  versions: {
+    document: adapterVersion('@kb-labs/adapters-sqlite'),
+    analytics: adapterVersion('@kb-labs/adapters-analytics-sqlite'),
+  },
+}));
+})().catch(error => { process.stderr.write(String(error?.stack || error)); process.exitCode = 1; });`
 	command := exec.Command(nodePath, "-e", loadSQLite)
 	command.Dir = root
 	// Give Node only its own executable directory. This keeps node-gyp, make,
@@ -889,20 +948,28 @@ process.stdout.write(JSON.stringify({version, value}));`
 		t.Fatalf("load installed SQLite prebuilt with no build tools in PATH: %v: %s", err, output)
 	}
 	var result struct {
-		Version string `json:"version"`
-		Value   int    `json:"value"`
+		Document       string            `json:"document"`
+		AnalyticsTotal int               `json:"analyticsTotal"`
+		AnalyticsEvent string            `json:"analyticsEvent"`
+		Versions       map[string]string `json:"versions"`
 	}
 	if err := json.Unmarshal(output, &result); err != nil {
 		t.Fatalf("decode SQLite runtime result %q: %v", output, err)
 	}
-	if result.Value != 1 {
-		t.Fatalf("SQLite prebuilt query returned %d, want 1", result.Value)
+	if result.Document != "document" || result.AnalyticsTotal != 1 || result.AnalyticsEvent != "bootstrap.smoke" {
+		t.Fatalf("SQLite adapters did not complete document and analytics writes: %#v", result)
 	}
-	if !prebuiltNativeBuildVersions["better-sqlite3"][result.Version] {
-		t.Fatalf("unverified better-sqlite3@%s loaded while build suppression was expected to be version-specific", result.Version)
+	if len(result.Versions) != 2 {
+		t.Fatalf("SQLite adapter smoke did not report both package versions: %#v", result.Versions)
 	}
-	if workspace.AllowBuilds["better-sqlite3@"+result.Version] {
-		t.Fatalf("pnpm must skip its injected node-gyp build for prebuilt better-sqlite3@%s", result.Version)
+	for adapter, version := range result.Versions {
+		if !prebuiltNativeBuildVersions["better-sqlite3"][version] {
+			t.Fatalf("%s loaded better-sqlite3@%s without a matching build policy", adapter, version)
+		}
+		policy, exists := workspace.AllowBuilds["better-sqlite3@"+version]
+		if !exists || policy == nil || *policy {
+			t.Fatalf("pnpm exact allowBuilds policy for better-sqlite3@%s must be explicitly present and false; got present=%t value=%v", version, exists, policy)
+		}
 	}
 }
 
