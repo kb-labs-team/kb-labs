@@ -212,7 +212,7 @@ test('prepares a sealed platform index from service artifacts and separate Marke
   assert.deepEqual(index.platforms[0].config, [
     { id: 'platform.adapters', path: '/platform/adapters', default: '{"serviceTransport":"@kb-labs/adapters-service-transport-http"}' },
     { id: 'platform.adapterOptions', path: '/platform/adapterOptions', default: '{"serviceTransport":{"services":{"workflow":{"url":"http://127.0.0.1:7778"},"marketplace-registry":{"url":"http://registry:5071/api"}}}}' },
-    { id: 'marketplace.sources', path: '/marketplace/sources', default: '[{"kind":"npm","url":"https://registry.npmjs.org"}]' },
+    { id: 'marketplace.sources', path: '/marketplace/sources', default: '[{"kind":"npm","url":"https://npm.kblabs.ru"}]' },
   ]);
   assert.deepEqual(index.platforms[0].members.map(({ package: packageName }) => packageName).sort(), [
     '@kb-labs/workflow-daemon', '@kb-labs/gateway-app', '@kb-labs/rest-api-app', '@kb-labs/marketplace-app',

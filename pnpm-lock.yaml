@@ -227,7 +227,7 @@ importers:
   adapters/analytics-sqlite:
     dependencies:
       better-sqlite3:
-        specifier: ^13.0.3
+        specifier: 13.0.3
         version: 13.0.3
     devDependencies:
       '@kb-labs/devkit':
@@ -742,7 +742,7 @@ importers:
   adapters/sqlite:
     dependencies:
       better-sqlite3:
-        specifier: ^13.0.3
+        specifier: 13.0.3
         version: 13.0.3
     devDependencies:
       '@kb-labs/devkit':

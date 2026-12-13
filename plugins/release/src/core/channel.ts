@@ -2,13 +2,13 @@
  * Resolve the npm dist-tag and target registry for a release channel.
  *
  * Shared by CLI (run.ts), REST (run-handler.ts) and the pipeline itself so
- * "canary always goes to real npm under a canary tag, stable uses whatever
- * config.registry says" is defined once, config-driven, not hardcoded at
+ * "canary uses publish.npmRegistry, stable uses config.registry" is defined
+ * once, config-driven, not hardcoded at
  * each call site.
  */
 import type { ReleaseChannel, ReleaseConfig } from './types';
 
-const DEFAULT_NPM_REGISTRY = 'https://registry.npmjs.org';
+const DEFAULT_NPM_REGISTRY = 'https://npm.kblabs.ru';
 
 export function resolvePublishTag(config: ReleaseConfig, channel: ReleaseChannel): string {
   if (channel === 'canary') {
@@ -19,8 +19,8 @@ export function resolvePublishTag(config: ReleaseConfig, channel: ReleaseChannel
 
 export function resolvePublishRegistry(config: ReleaseConfig, channel: ReleaseChannel): string {
   if (channel === 'canary') {
-    // Canary never reads config.registry (that's the stable/Verdaccio target) —
-    // a stale Verdaccio registry override must not swallow a canary publish.
+    // Canary never reads config.registry — a stable staging override must not
+    // swallow a canary publish.
     return config.publish?.npmRegistry ?? DEFAULT_NPM_REGISTRY;
   }
   return config.registry ?? DEFAULT_NPM_REGISTRY;

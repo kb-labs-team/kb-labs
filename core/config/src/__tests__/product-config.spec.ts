@@ -75,6 +75,19 @@ describe("Product Configuration", () => {
       expect(result.trace[0]?.layer).toBe("runtime");
     });
 
+    // case: S-353.6
+    it("defaults release registry operations to the KB Labs npm registry", async () => {
+      const result = await getProductConfig(
+        {
+          cwd: testDir,
+          product: "release",
+        },
+        null,
+      );
+
+      expect(result.config).toMatchObject({ registry: "https://npm.kblabs.ru" });
+    });
+
     it("should merge workspace config", async () => {
       // Create workspace config
       const workspaceConfig = {

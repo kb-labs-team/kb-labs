@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { configuredMarketplaceSources, readPlatformReleaseConfig, validatePlatformArtifactScope } from './platform-release-config.mjs';
 import { releaseFlowRoots } from './release-flow-roots.mjs';
@@ -7,7 +8,7 @@ import { releaseFlowRoots } from './release-flow-roots.mjs';
 test('the platform release config binds every persistent built-in used by a fresh install', () => {
   const releaseConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
   const config = readPlatformReleaseConfig(releaseConfigPath);
-  assert.deepEqual(config.marketplaceSources, [{ kind: 'npm', url: 'https://registry.npmjs.org' }]);
+  assert.deepEqual(config.marketplaceSources, [{ kind: 'npm', url: 'https://npm.kblabs.ru' }]);
   assert.deepEqual(config.marketplacePlugins, [
     '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/review', '@kb-labs/commit',
     '@kb-labs/release', '@kb-labs/quality', '@kb-labs/steward',
@@ -88,4 +89,22 @@ test('Marketplace source override is validated and becomes the sealed registry s
   for (const invalid of ['relative/path', 'file:///tmp/registry', 'https://user:pass@example.test', 'https://example.test/?token=x']) {
     assert.throws(() => configuredMarketplaceSources([], invalid), /marketplace source override/);
   }
+});
+
+test('the workspace install defaults to the KB Labs Marketplace registry', () => {
+  const developerConfigPath = fileURLToPath(new URL('../../../.kb/kb.config.jsonc', import.meta.url));
+  const developerConfig = readPlatformReleaseConfig(developerConfigPath);
+  assert.deepEqual(developerConfig.marketplaceSources, [{ kind: 'npm', url: 'https://npm.kblabs.ru' }]);
+});
+
+// case: S-353.6
+test('Verdaccio keeps npmjs as the external uplink and serves KB Labs packages locally', () => {
+  const verdaccioPath = fileURLToPath(new URL('../../../e2e/verdaccio/config.yaml', import.meta.url));
+  const config = readFileSync(verdaccioPath, 'utf8');
+  assert.match(config, /uplinks:\s*\n\s+npmjs:\s*\n\s+url: https:\/\/registry\.npmjs\.org/);
+  const kbLabsRule = config.match(/^  '@kb-labs\/\*':\n((?:    .*\n)+)/m)?.[1];
+  assert.ok(kbLabsRule, 'the KB Labs scope has a dedicated local registry rule');
+  assert.doesNotMatch(kbLabsRule, /^    proxy:/m, 'KB Labs packages must not fall through to npmjs');
+  assert.match(config, /^  '\*\*':\n(?:    .*\n)*?    proxy: npmjs/m,
+    'external package requests continue through the npmjs uplink');
 });

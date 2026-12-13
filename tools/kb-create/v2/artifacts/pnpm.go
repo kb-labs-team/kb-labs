@@ -267,6 +267,15 @@ func NewPnpm(config PnpmConfig) (Pnpm, error) {
 // this config file's `allowBuilds` map handles it cleanly.
 var approvedNativeBuilds = []string{"better-sqlite3", "esbuild", "unrs-resolver"}
 
+// pnpm 11.4 injects `node-gyp rebuild` for packages containing binding.gyp,
+// even when their manifest sets gypfile:false. The first-party SQLite
+// adapters pin this verified N-API release, which ships binaries for the
+// supported host matrix. Keep the package-wide approval so other versions
+// retain their native build fallback; deny only this exact verified release.
+var prebuiltNativeBuildVersions = map[string][]string{
+	"better-sqlite3": {"13.0.3"},
+}
+
 func (p Pnpm) Install(items []contracts.Artifact) error {
 	verified, err := p.verifyTarballs(items)
 	if err != nil {
@@ -1102,14 +1111,17 @@ func (p Pnpm) preparePackageJSON() error {
 func (p Pnpm) prepareWorkspaceYAML() error {
 	path := filepath.Join(p.config.Root, "pnpm-workspace.yaml")
 	if _, err := os.Stat(path); err == nil {
-		return nil
+		return p.mergeNativeBuildPolicy(path)
 	} else if !os.IsNotExist(err) {
 		return err
 	}
 	if p.config.MarketplaceRoot != "" && p.config.MarketplaceRoot != p.config.Root {
 		data, err := os.ReadFile(filepath.Join(p.config.MarketplaceRoot, "pnpm-workspace.yaml"))
 		if err == nil {
-			return os.WriteFile(path, data, 0o600)
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				return err
+			}
+			return p.mergeNativeBuildPolicy(path)
 		}
 		if !os.IsNotExist(err) {
 			return fmt.Errorf("read previous pnpm workspace configuration: %w", err)
@@ -1124,7 +1136,71 @@ func (p Pnpm) prepareWorkspaceYAML() error {
 	for _, name := range approvedNativeBuilds {
 		fmt.Fprintf(&buf, "  %q: true\n", name)
 	}
-	return os.WriteFile(path, buf.Bytes(), 0o600)
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		return err
+	}
+	return p.mergeNativeBuildPolicy(path)
+}
+
+func (p Pnpm) mergeNativeBuildPolicy(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read pnpm workspace build policy: %w", err)
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return fmt.Errorf("parse pnpm workspace build policy: %w", err)
+	}
+	if len(document.Content) == 0 || document.Content[0].Kind != yaml.MappingNode {
+		return fmt.Errorf("pnpm workspace build policy must be a mapping")
+	}
+	root := document.Content[0]
+	var allowBuilds *yaml.Node
+	for index := 0; index+1 < len(root.Content); index += 2 {
+		if root.Content[index].Value == "allowBuilds" {
+			allowBuilds = root.Content[index+1]
+			break
+		}
+	}
+	if allowBuilds == nil {
+		allowBuilds = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "allowBuilds"}, allowBuilds)
+	} else if allowBuilds.Kind != yaml.MappingNode {
+		return fmt.Errorf("pnpm workspace allowBuilds must be a mapping")
+	}
+	changed := false
+	set := func(name string, value bool) {
+		for index := 0; index+1 < len(allowBuilds.Content); index += 2 {
+			if allowBuilds.Content[index].Value != name {
+				continue
+			}
+			valueNode := allowBuilds.Content[index+1]
+			want := fmt.Sprint(value)
+			if valueNode.Value != want || valueNode.Tag != "!!bool" {
+				valueNode.Kind, valueNode.Tag, valueNode.Value = yaml.ScalarNode, "!!bool", want
+				changed = true
+			}
+			return
+		}
+		allowBuilds.Content = append(allowBuilds.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: fmt.Sprint(value)},
+		)
+		changed = true
+	}
+	for name, versions := range prebuiltNativeBuildVersions {
+		for _, version := range versions {
+			set(name+"@"+version, false)
+		}
+	}
+	if !changed {
+		return nil
+	}
+	updated, err := yaml.Marshal(&document)
+	if err != nil {
+		return fmt.Errorf("encode pnpm workspace build policy: %w", err)
+	}
+	return os.WriteFile(path, updated, 0o600)
 }
 
 // mergeMinimumReleaseAgeExclude trusts only exact versions in the verified

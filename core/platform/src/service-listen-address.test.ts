@@ -165,6 +165,56 @@ describe('resolveServiceListenAddress', () => {
     }
   });
 
+  // case: S-211.6
+  it('treats a non-success identity response as an unavailable Gateway', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'kb-gateway-target-'));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 503 })));
+    try {
+      await mkdir(path.join(root, '.kb', 'v2'), { recursive: true });
+      await writeFile(path.join(root, '.kb', 'v2', 'receipt.json'), JSON.stringify({
+        installationId: 'root-b', verification: { hostHealthUrl: 'http://127.0.0.1:4250/health' },
+      }));
+      let failure: unknown;
+      try {
+        await resolveCliGatewayTarget(root, { netOffset: 0 });
+      } catch (error) {
+        failure = error;
+      }
+      expect(toErrorEnvelope(failure)).toMatchObject({
+        code: 'KB_HOST_UNREACHABLE',
+        hint: `Run "kb-create start --platform-root ${root}" and retry the command.`,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-203.22
+  it('rejects a successful identity response without an installation ID', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'kb-gateway-target-'));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, data: {} }), { status: 200 })));
+    try {
+      await mkdir(path.join(root, '.kb', 'v2'), { recursive: true });
+      await writeFile(path.join(root, '.kb', 'v2', 'receipt.json'), JSON.stringify({
+        installationId: 'root-b', verification: { hostHealthUrl: 'http://127.0.0.1:4250/health' },
+      }));
+      let failure: unknown;
+      try {
+        await resolveCliGatewayTarget(root, { netOffset: 0 });
+      } catch (error) {
+        failure = error;
+      }
+      expect(toErrorEnvelope(failure)).toMatchObject({
+        code: 'KB_HOST_IDENTITY_MISMATCH',
+        details: { expectedPlatformRoot: root, expectedInstallationId: 'root-b', actualInstallationId: 'unknown' },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('reports the active root start command when its receipt address is unreachable', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'kb-gateway-target-'));
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('connection refused'); }));

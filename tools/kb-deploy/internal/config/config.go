@@ -35,7 +35,7 @@ type Config struct {
 // all apply-style installs on targets.
 type PlatformConfig struct {
 	Version  string `yaml:"version,omitempty"`
-	Registry string `yaml:"registry,omitempty"` // default: https://registry.npmjs.org
+	Registry string `yaml:"registry,omitempty"` // default: https://npm.kblabs.ru
 	// Config is a path (relative to deploy.yaml) to the pre-rendered runtime
 	// config file delivered verbatim to each host's <platformPath>/.kb/. All
 	// daemons on a host share this one file (config-loader is per-install).

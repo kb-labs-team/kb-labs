@@ -305,13 +305,13 @@ export const manifest = {
         flags: defineCommandFlags({
           tarball: { type: 'string', description: 'Path to the packed tarball to install' },
           name: { type: 'string', description: 'Package name to import after install' },
-          registry: { type: 'string', description: 'Registry override for ALL dependency resolution (default: real npm) — e.g. a local staging Verdaccio' },
+          registry: { type: 'string', description: 'Registry override for ALL dependency resolution (default: https://npm.kblabs.ru) — e.g. a local staging Verdaccio' },
           json: { type: 'boolean', description: 'Output in JSON format' },
           'additional-tarballs': {
             type: 'string',
             description:
               'Comma-separated tarball paths for workspace siblings. Forces pnpm to install these exact local ' +
-              'artifacts via pnpm.overrides instead of resolving the same package names from the real npm registry ' +
+              'artifacts via pnpm.overrides instead of resolving the same package names from the configured registry ' +
               '— required with --package-manager pnpm to avoid silently testing an already-published, possibly ' +
               'stale, version of an in-repo sibling.',
           },
@@ -405,7 +405,7 @@ export const manifest = {
         }),
 
         examples: [
-          'kb release artifact publish --flow platform --bundle-dir .kb/release/bundle --expected-digest "$EXPECTED_DIGEST" --candidate-id "$CANDIDATE_ID" --commit "$COMMIT" --version "$VERSION" --target npm',
+          'kb release artifact publish --flow platform --bundle-dir .kb/release/bundle --expected-digest "$EXPECTED_DIGEST" --candidate-id "$CANDIDATE_ID" --commit "$COMMIT" --version "$VERSION" --target kblabs',
         ],
       },
 

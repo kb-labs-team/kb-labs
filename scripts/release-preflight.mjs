@@ -29,7 +29,7 @@ if (existsSync(envPath)) {
 }
 
 const token = process.env.NPM_TOKEN ?? process.env.NODE_AUTH_TOKEN;
-const registry = process.env.NPM_REGISTRY ?? 'https://registry.npmjs.org';
+const registry = process.env.NPM_REGISTRY ?? 'https://npm.kblabs.ru';
 
 const errors = [];
 

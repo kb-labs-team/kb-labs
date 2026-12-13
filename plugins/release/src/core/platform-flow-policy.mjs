@@ -10,8 +10,8 @@ export const platformFlowPolicies = {
         registry: 'https://npm.kblabs.ru',
         kind: 'test',
       },
-      npm: {
-        registry: 'https://registry.npmjs.org',
+      kblabs: {
+        registry: 'https://npm.kblabs.ru',
         kind: 'public',
       },
     },
@@ -21,7 +21,7 @@ export const platformFlowPolicies = {
     },
     channelDeliveryTargets: {
       canary: 'local',
-      stable: 'npm',
+      stable: 'kblabs',
     },
   },
 };

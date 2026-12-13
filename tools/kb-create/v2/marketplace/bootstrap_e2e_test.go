@@ -138,6 +138,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 		t.Fatalf("write initial Marketplace provenance receipt: %v", err)
 	}
 	assertMarketplaceProvisioning(t, stage, initialPins, initialReceipt.Plan.PlatformRuntimeArtifacts, initialReceipt.Plan.PlatformRuntimeProviders, sharedCache)
+	assertSQLitePrebuiltRuntimeLoads(t, stage)
 	if _, err := layout.ActivateInitial(stage, initialVersion, initialReceipt.Plan.PlanHash); err != nil {
 		t.Fatalf("commit prepared StageInitial: %v", err)
 	}
@@ -195,6 +196,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 		t.Fatalf("write healthy-host update receipt: %v", err)
 	}
 	assertMarketplaceProvisioning(t, updateStage, updatePins, updatePlan.PlatformRuntimeArtifacts, updatePlan.PlatformRuntimeProviders, sharedCache)
+	assertSQLitePrebuiltRuntimeLoads(t, updateStage)
 	if _, err := layout.ActivateUpdate(updateStage, updatePlan.ServiceGraph.PlatformVersion, updatePlan.PlanHash, activeV1, versionroot.UpdateMetadata{SnapshotID: "marketplace-lifecycle-update"}); err != nil {
 		t.Fatalf("activate prepared healthy-host update: %v", err)
 	}
@@ -203,6 +205,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertMarketplaceProvisioning(t, activeV2, updatePins, updatePlan.PlatformRuntimeArtifacts, updatePlan.PlatformRuntimeProviders, sharedCache)
+	assertSQLitePrebuiltRuntimeLoads(t, activeV2)
 
 	rollbackStage, err := layout.Stage()
 	if err != nil {
@@ -246,6 +249,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertMarketplaceProvisioning(t, finalRoot, rollbackPins, initialReceipt.Plan.PlatformRuntimeArtifacts, initialReceipt.Plan.PlatformRuntimeProviders, sharedCache)
+	assertSQLitePrebuiltRuntimeLoads(t, finalRoot)
 }
 
 func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout, candidateRegistryURL, sharedRegistryURL string) (marketplace.MachineBootstrapper, string) {
@@ -843,6 +847,67 @@ func localizeJourneyPins(pins []contracts.MarketplacePackagePin, sourceURL strin
 		localized[index] = localizeJourneyPin(pin, sourceURL)
 	}
 	return localized
+}
+
+func assertSQLitePrebuiltRuntimeLoads(t *testing.T, root string) {
+	t.Helper()
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatalf("Node.js is required to exercise the installed SQLite default: %v", err)
+	}
+	workspaceBytes, err := os.ReadFile(filepath.Join(root, "pnpm-workspace.yaml"))
+	if err != nil {
+		t.Fatalf("read installed pnpm build policy: %v", err)
+	}
+	var workspace struct {
+		AllowBuilds map[string]bool `yaml:"allowBuilds"`
+	}
+	if err := yaml.Unmarshal(workspaceBytes, &workspace); err != nil {
+		t.Fatalf("parse installed pnpm build policy: %v", err)
+	}
+	if !workspace.AllowBuilds["better-sqlite3"] {
+		t.Fatal("older better-sqlite3 versions no longer retain their existing native-build fallback")
+	}
+	const loadSQLite = `const { createRequire } = require('node:module');
+const fs = require('node:fs');
+const adapter = require.resolve('@kb-labs/adapters-analytics-sqlite');
+const adapterRequire = createRequire(adapter);
+const manifestPath = adapterRequire.resolve('better-sqlite3/package.json');
+const version = JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version;
+const Database = adapterRequire('better-sqlite3');
+const db = new Database(':memory:');
+const value = db.prepare('select 1 as value').get().value;
+db.close();
+process.stdout.write(JSON.stringify({version, value}));`
+	command := exec.Command(nodePath, "-e", loadSQLite)
+	command.Dir = root
+	// Give Node only its own executable directory. This keeps node-gyp, make,
+	// Python, and other host build tools out of the exercised installation.
+	command.Env = append(os.Environ(), "PATH="+filepath.Dir(nodePath))
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("load installed SQLite prebuilt with no build tools in PATH: %v: %s", err, output)
+	}
+	var result struct {
+		Version string `json:"version"`
+		Value   int    `json:"value"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		t.Fatalf("decode SQLite runtime result %q: %v", output, err)
+	}
+	if result.Value != 1 {
+		t.Fatalf("SQLite prebuilt query returned %d, want 1", result.Value)
+	}
+	if !prebuiltNativeBuildVersions["better-sqlite3"][result.Version] {
+		t.Fatalf("unverified better-sqlite3@%s loaded while build suppression was expected to be version-specific", result.Version)
+	}
+	if workspace.AllowBuilds["better-sqlite3@"+result.Version] {
+		t.Fatalf("pnpm must skip its injected node-gyp build for prebuilt better-sqlite3@%s", result.Version)
+	}
+}
+
+var prebuiltNativeBuildVersions = map[string]map[string]bool{
+	"better-sqlite3": {"13.0.3": true},
 }
 
 func assertMarketplaceProvisioning(t *testing.T, root string, pins []contracts.MarketplacePackagePin, runtimeArtifacts []contracts.Artifact, runtimeProviders []string, cacheRoot string) {

@@ -85,7 +85,7 @@ references. For secret options nested inside a config value, use exactly the
     "registryUrl": "https://registry.example.test/api/v1/marketplace-registry",
     "signingPublicKeyEnv": "KB_REGISTRY_PUBLIC_KEY",
     "registryTokenEnv": "KB_REGISTRY_TOKEN",
-    "npmUrl": "https://registry.npmjs.org"
+    "npmUrl": "https://npm.kblabs.ru"
   },
   "values": {
     "gateway.access.mode": "local"

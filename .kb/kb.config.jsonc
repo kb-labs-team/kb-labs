@@ -631,7 +631,7 @@
     "sources": [
       {
         "kind": "npm",
-        "url": "https://registry.npmjs.org"
+        "url": "https://npm.kblabs.ru"
       }
     ],
     "sync": {

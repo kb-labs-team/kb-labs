@@ -502,7 +502,13 @@ diagnosed by the index owner. Cases: PC-001.10, PC-001.12, PC-001.16, S-025.8.
 
 ### Marketplace npm endpoints come from platform source configuration
 
-The npm source URL is explicit in the installed platform configuration: Release 1 declares npmjs, and `kb-create --marketplace-npm-url` replaces it for a mirror. When no Marketplace-specific npm URL is supplied, an explicit `--registry` also selects the Marketplace npm source, as described by S-285.14. Ambient npmrc, `npm_config_registry`, and `NPM_CONFIG_REGISTRY` settings affect package-manager operations only; they must not silently change the source used to resolve Marketplace identities. This keeps the URL visible in status/doctor and stable across updates. Cases: S-268.6, S-268.12, S-285.14.
+The npm source URL is explicit in the installed platform configuration: fresh Release 1 installs declare `https://npm.kblabs.ru`, and `kb-create --marketplace-npm-url` replaces it for a mirror. When no Marketplace-specific npm URL is supplied, an explicit `--registry` also selects the Marketplace npm source, as described by S-285.14. Ambient npmrc, `npm_config_registry`, and `NPM_CONFIG_REGISTRY` settings affect package-manager operations only; they must not silently change the source used to resolve Marketplace identities. This keeps the URL visible in status/doctor and stable across updates. Existing installed releases and sealed indexes keep their explicit source URLs. Cases: S-268.6, S-268.12, S-285.14.
+
+## 2026-12-13
+
+### KB Labs packages use the KB Labs npm registry
+
+Platform releases and Marketplace-owned `@kb-labs/*` packages publish to and resolve from `https://npm.kblabs.ru`. New installed platform defaults point Marketplace npm resolution there. The KB Labs registry proxies npmjs for external packages; npmjs remains the external dependency uplink and must not be used as a fallback source for `@kb-labs/*`. Candidate delivery and stable promotion target the same KB Labs registry. Historical release indexes and sealed fixtures retain the exact registry URLs they were created with. Cases: S-300.1, S-353.1, S-353.6, S-285.14.
 
 ## 2026-10-22
 

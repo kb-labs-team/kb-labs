@@ -98,6 +98,8 @@ const RETRYABLE_PATTERNS = [
   'read ECONNRESET',
 ];
 
+const DEFAULT_PUBLISH_REGISTRY = 'https://npm.kblabs.ru';
+
 /** "Already published" — treat as success so re-runs are idempotent. */
 const ALREADY_PUBLISHED_PATTERNS = [
   'You cannot publish over the previously published versions',
@@ -105,7 +107,7 @@ const ALREADY_PUBLISHED_PATTERNS = [
   'EPUBLISHCONFLICT',
   // Some registries return 403 for conflicts
   // Verdaccio (the local staging registry `release:stage-plan` publishes
-  // to — see stage-plan.ts) returns this instead of npmjs.org's wording for
+  // to — see stage-plan.ts) returns this instead of npm's wording for
   // the identical condition: a version this exact commit already staged in
   // an earlier, since-failed release-prepare run (e.g. an unrelated later
   // step failed, or the workflow daemon ran out of workers). Without this,
@@ -132,7 +134,7 @@ function isAlreadyPublished(message: string): boolean {
  * completely different fixes.
  */
 const NPM_ERROR_HINTS: Record<string, string> = {
-  E403: 'npm rejected the publish (403). If other packages in the same run succeeded with the same token, this is almost certainly an npm-side restriction on this specific package/account entry (e.g. a security hold), not a token or code problem — check npmjs.com directly or contact npm support. Retrying will not help until that is resolved.',
+  E403: 'Registry rejected the publish (403). Check whether the package or account is restricted for this registry before retrying.',
   E401: 'Registry authentication failed (401) — configure npm credentials for this registry with `npm adduser --registry <url> --auth-type=legacy`, or provide NPM_TOKEN/NODE_AUTH_TOKEN.',
   E404: 'Registry returned 404 — check the registry URL and that the package name/scope is correct and accessible with this token.',
   EOTP: 'npm requires a one-time password for this publish — programmatic (token-based) delivery cannot supply one; this package needs an interactive `npm publish` from a human, or a token exempt from OTP.',
@@ -186,7 +188,8 @@ function spawnPublish(options: {
   access?: string;
   registry?: string;
 }): Promise<void> {
-  const { packagePath, tarballPath, packageManager, token, otp, dryRun, tag, access, registry } = options;
+  const { packagePath, tarballPath, packageManager, token, otp, dryRun, tag, access } = options;
+  const registry = options.registry ?? DEFAULT_PUBLISH_REGISTRY;
 
   return new Promise((resolve, reject) => {
     const args = ['publish', '--no-update-notifier'];
@@ -221,7 +224,7 @@ function spawnPublish(options: {
     } else if (token) {
       // npm_config_//host/:_authToken is a scoped npm configuration key.
       // Environment configuration overrides both project and user npmrc files.
-      const registryHost = registry ? new URL(registry).host : 'registry.npmjs.org';
+      const registryHost = new URL(registry).host;
       delete env[`NPM_CONFIG_//${registryHost}/:_authToken`];
       env[`npm_config_//${registryHost}/:_authToken`] = token;
     }

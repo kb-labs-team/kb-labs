@@ -182,7 +182,7 @@ function getRuntimeDefaults(product: string): Record<string, unknown> {
       build: true,
     },
     release: {
-      registry: 'https://registry.npmjs.org',
+      registry: 'https://npm.kblabs.ru',
       strategy: 'semver',
       bump: 'auto',
       strict: true,

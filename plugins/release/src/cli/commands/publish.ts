@@ -6,7 +6,7 @@
  */
 
 import { defineCommand, type CLIInput, type PluginCommandContextV3, useLoader, useConfig, useEnv, type CommandResult } from '@kb-labs/sdk';
-import { planRelease, type ReleaseConfig } from '../../core/index.js';
+import { planRelease, resolvePublishRegistry, type ReleaseConfig } from '../../core/index.js';
 import { findRepoRoot } from '../../shared/utils';
 import { publishPackagesProgrammatic, type ProgrammaticPublishResult } from '../../shared/publish-programmatic';
 import { publishPackagesWithOTP, type PublishWithOTPResult } from '../../shared/publish-with-otp';
@@ -44,7 +44,6 @@ function buildPublishSections(
     const items: string[] = [];
     for (const r of successful) {
       items.push(`${symbols.success} ${r.name}@${r.version}`);
-      items.push(`  └─ https://www.npmjs.com/package/${r.name}`);
     }
     sections.push({ header: 'Published', items });
   }
@@ -96,6 +95,7 @@ export default defineCommand({
 
       const fileConfig = await useConfig<ReleaseConfig>();
       const config: ReleaseConfig = fileConfig ?? {};
+      const registry = resolvePublishRegistry(config, 'stable');
       const plan = await planRelease({ cwd: repoRoot, config, scope });
 
       const packages = plan.packages.map(pkg => ({
@@ -124,6 +124,7 @@ export default defineCommand({
           tag,
           access: access as 'public' | 'restricted' | undefined,
           token,
+          registry,
         });
       } else {
         rawResult = await publishPackagesWithOTP({
@@ -132,6 +133,7 @@ export default defineCommand({
           otp: initialOtp,
           tag,
           access: access ?? 'public',
+          registry,
           ui: ctx.ui,
           logger: ctx.platform?.logger,
         });

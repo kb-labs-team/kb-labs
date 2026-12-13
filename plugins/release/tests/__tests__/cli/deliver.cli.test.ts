@@ -186,7 +186,7 @@ describe('release:deliver candidate bundle', () => {
       'candidate-id': trusted.candidateId,
       commit: trusted.commit,
       version: trusted.version,
-      target: 'npm',
+      target: 'kblabs',
       json: true,
     } }));
 
@@ -211,7 +211,7 @@ describe('release:deliver candidate bundle', () => {
       'candidate-id': trusted.candidateId,
       commit: trusted.commit,
       version: trusted.version,
-      target: 'npm',
+      target: 'kblabs',
       json: true,
     } }));
 

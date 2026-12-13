@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { createCandidateBundle } from '../../../plugins/release/dist/shared/candidate-bundle.js';
+import { platformFlowPolicies } from '../../../plugins/release/src/core/platform-flow-policy.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 let moduleBuild = 0;
@@ -56,13 +57,19 @@ async function makeScratchBundle(verifierPath, temp, gate, channel = 'stable', c
 }
 
 test('delivery and promotion follow the scratch declaration for stable gate and target policy', async () => {
+  const stableTargetName = platformFlowPolicies.platform.channelDeliveryTargets.stable;
+  const stableTarget = platformFlowPolicies.platform.deliveryTargets[stableTargetName];
+  assert.equal(stableTargetName, 'kblabs');
+  assert.deepEqual(stableTarget, { registry: 'https://npm.kblabs.ru', kind: 'public' });
+
   const temp = mkdtempSync(join(tmpdir(), 'x245-policy-mutation-'));
   try {
     const originalPolicy = readFileSync(resolve(root, 'plugins/release/src/core/platform-flow-policy.mjs'), 'utf8');
     const ungatedPolicy = originalPolicy
       .replace("stable: { policy: 'release-cases' }", "stable: { policy: 'none' }")
-      .replace("stable: 'npm'", "stable: 'local'");
+      .replace("stable: 'kblabs'", "stable: 'local'");
     assert.notEqual(ungatedPolicy, originalPolicy, 'scratch mutation must change stable gate and target declarations');
+    assert.match(ungatedPolicy, /stable: 'local'/, 'scratch mutation must change the declared stable delivery target');
     const scratch = copyScratchRelease(temp, ungatedPolicy);
     const skipped = await makeScratchBundle(scratch.verifierPath, temp, { policy: 'none', result: 'skipped' });
     const verifierUrl = `${pathToFileURL(scratch.verifierPath).href}?build=${moduleBuild++}`;

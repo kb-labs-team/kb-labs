@@ -1442,6 +1442,7 @@ func (run runnerFunc) Run(ctx context.Context, output io.Writer, name string, ar
 // approval list into pnpm-workspace.yaml's `allowBuilds` map instead, which
 // handles scoped names correctly since it's YAML, not a CLI string.
 func TestPnpmWritesWorkspaceAllowBuildsList(t *testing.T) {
+	// case: S-348.5
 	root := t.TempDir()
 	items, runner := sealedTestRunner(t, contracts.Artifact{ID: "a", Package: "@kb/a", Version: "1.0.0"})
 	if err := (mustPnpm(t, PnpmConfig{Root: root, Runner: runner, ReleaseCatalog: testReleaseCatalog(t, items...)})).Install(items); err != nil {
@@ -1463,8 +1464,99 @@ func TestPnpmWritesWorkspaceAllowBuildsList(t *testing.T) {
 			t.Fatalf("pnpm-workspace.yaml = %q, missing %q", got, want)
 		}
 	}
+	var workspace struct {
+		AllowBuilds map[string]bool `yaml:"allowBuilds"`
+	}
+	if err := yaml.Unmarshal(data, &workspace); err != nil {
+		t.Fatalf("parse generated allowBuilds policy: %v", err)
+	}
+	for _, version := range prebuiltNativeBuildVersions["better-sqlite3"] {
+		if got := workspace.AllowBuilds["better-sqlite3@"+version]; got {
+			t.Fatalf("prebuilt better-sqlite3@%s must skip pnpm's injected node-gyp build: %s", version, data)
+		}
+	}
+	if !workspace.AllowBuilds["better-sqlite3"] {
+		t.Fatalf("package-wide better-sqlite3 approval must remain for older versions that require a build: %s", data)
+	}
 	if strings.Contains(got, "@kb-labs/devkit") {
 		t.Fatalf("pnpm-workspace.yaml must not approve @kb-labs/devkit build scripts: %q", got)
+	}
+}
+
+func TestSQLiteAdaptersPinTheVerifiedBetterSqliteBuildPolicyVersion(t *testing.T) {
+	// case: S-348.5
+	want := prebuiltNativeBuildVersions["better-sqlite3"]
+	if len(want) != 1 {
+		t.Fatalf("expected one verified prebuilt version, got %#v", want)
+	}
+	var policyVersion string
+	for _, version := range want {
+		policyVersion = version
+	}
+	for _, adapter := range []string{"sqlite", "analytics-sqlite"} {
+		path := filepath.Join("..", "..", "..", "..", "adapters", adapter, "package.json")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s manifest: %v", adapter, err)
+		}
+		var manifest struct {
+			Dependencies map[string]string `json:"dependencies"`
+		}
+		if err := json.Unmarshal(data, &manifest); err != nil {
+			t.Fatalf("parse %s manifest: %v", adapter, err)
+		}
+		if got := manifest.Dependencies["better-sqlite3"]; got != policyVersion {
+			t.Fatalf("%s better-sqlite3 dependency = %q, want exact prebuilt policy pin %q", adapter, got, policyVersion)
+		}
+	}
+}
+
+func TestPnpmMergesSQLitePrebuiltBuildPolicyIntoExistingMarketplaceWorkspace(t *testing.T) {
+	root := t.TempDir()
+	workspacePath := filepath.Join(root, "pnpm-workspace.yaml")
+	previous := []byte("autoInstallPeers: false\nallowBuilds:\n  better-sqlite3: true\n  esbuild: false\n  custom-native-package: true\nminimumReleaseAgeExclude:\n  - '@kb-labs/custom@1.2.3'\n")
+	if err := os.WriteFile(workspacePath, previous, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager := Pnpm{config: PnpmConfig{Root: root}}
+	if err := manager.prepareWorkspaceYAML(); err != nil {
+		t.Fatalf("merge native build policy into Marketplace workspace: %v", err)
+	}
+	data, err := os.ReadFile(workspacePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workspace struct {
+		AllowBuilds             map[string]bool `yaml:"allowBuilds"`
+		MinimumReleaseAgeExclude []string       `yaml:"minimumReleaseAgeExclude"`
+	}
+	if err := yaml.Unmarshal(data, &workspace); err != nil {
+		t.Fatalf("parse merged Marketplace workspace: %v", err)
+	}
+	if !workspace.AllowBuilds["better-sqlite3"] || workspace.AllowBuilds["esbuild"] || !workspace.AllowBuilds["custom-native-package"] {
+		t.Fatalf("merged allowBuilds policy = %#v", workspace.AllowBuilds)
+	}
+	if _, exists := workspace.AllowBuilds["unrs-resolver"]; exists {
+		t.Fatalf("existing workspace gained a package-wide build approval: %#v", workspace.AllowBuilds)
+	}
+	for _, version := range prebuiltNativeBuildVersions["better-sqlite3"] {
+		if workspace.AllowBuilds["better-sqlite3@"+version] {
+			t.Fatalf("merged policy must skip node-gyp for better-sqlite3@%s: %#v", version, workspace.AllowBuilds)
+		}
+	}
+	if !reflect.DeepEqual(workspace.MinimumReleaseAgeExclude, []string{"@kb-labs/custom@1.2.3"}) {
+		t.Fatalf("Marketplace release-age policy changed: %#v", workspace.MinimumReleaseAgeExclude)
+	}
+	first := append([]byte(nil), data...)
+	if err := manager.prepareWorkspaceYAML(); err != nil {
+		t.Fatalf("repeat native build policy merge: %v", err)
+	}
+	second, err := os.ReadFile(workspacePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatal("an already synchronized Marketplace workspace was rewritten")
 	}
 }
 

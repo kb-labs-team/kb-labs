@@ -11,8 +11,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const scriptPath = resolve(root, '.kb/workflows/scripts/resolve-candidate-gate.mjs');
 const workflowPath = resolve(root, '.github/workflows/release-build-candidate.yml');
 
-test('candidate gate resolver follows the declared platform channel policy', () => {
-  for (const [channel, expected, targetName] of [['stable', 'true', 'npm'], ['canary', 'false', 'local']]) {
+// case: S-353.6
+test('candidate gate resolver keeps canary local and targets KB Labs for stable', () => {
+  for (const [channel, expected, targetName] of [['stable', 'true', 'kblabs'], ['canary', 'false', 'local']]) {
     const actual = execFileSync(process.execPath, [scriptPath, '--flow', 'platform', '--channel', channel], {
       cwd: root,
       encoding: 'utf8',
@@ -41,7 +42,9 @@ test('candidate workflow gates stable builds and lets canary builds proceed when
   assert.equal(targetResolution.id, 'delivery-target');
   assert.match(deliver.env.TARGET, /steps\.delivery-target\.outputs\.target/);
   assert.match(deliver.run, /--target "\$TARGET"/);
-  assert.equal(deliveryWorkflow.jobs.deliver.steps.find(step => step.name === 'Publish Marketplace adapters after platform dependencies').env.TARGET_REGISTRY,
+  const setupNode = deliveryWorkflow.jobs.deliver.steps.find(step => step.uses?.includes('actions/setup-node@'));
+  assert.equal(setupNode.with['registry-url'], 'https://npm.kblabs.ru');
+  assert.equal(deliveryWorkflow.jobs.deliver.steps.find(step => step.name?.startsWith('Deliver Marketplace adapters')).env.TARGET_REGISTRY,
     '${{ steps.delivery-target.outputs.registry }}');
   assert.equal(deliveryWorkflow.jobs.deliver.services.verdaccio.ports[0], '4873:4873');
   assert.match(deliveryWorkflow.jobs.deliver.services.verdaccio.volumes[0], /\.kb\/verdaccio\/config\.yaml/);
