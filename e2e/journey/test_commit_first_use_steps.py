@@ -21,6 +21,7 @@ class CommitFirstUseJourneyTests(unittest.TestCase):
     def test_isolated_flow_claims_install_discovery_preview_and_removal(self):
         version = "2.120.1"
         resolved_version = "3.0.0"
+        candidate_integrity = "sha512-candidate-test-integrity"
         calls = []
         project_path = []
 
@@ -42,13 +43,16 @@ class CommitFirstUseJourneyTests(unittest.TestCase):
                 project_path.append(cwd)
                 return result(command, 0, {"project": {"id": "prj_s350_test"}})
             if args[:2] == ["marketplace", "install"]:
+                requested_version = args[2].rsplit("@", 1)[1] if "@" in args[2][1:] else None
+                installed_version = requested_version or resolved_version
                 lock["plugins"]["@kb-labs/commit"] = {
-                    "package": "@kb-labs/commit", "version": resolved_version,
-                    "integrity": "sha512-test", "enabled": True,
+                    "package": "@kb-labs/commit", "version": installed_version,
+                    "integrity": candidate_integrity if requested_version == version else "sha512-latest-test",
+                    "enabled": True,
                 }
                 lock_path.write_text(json.dumps(lock), encoding="utf-8")
                 return result(command, 0, {"scope": "project", "installed": [
-                    {"id": "@kb-labs/commit", "version": resolved_version},
+                    {"id": "@kb-labs/commit", "version": installed_version},
                 ]})
             if args[:3] == ["marketplace", "plugins", "list"]:
                 entries = ([{"id": "@kb-labs/commit", "version": resolved_version, "enabled": True}]
@@ -83,16 +87,20 @@ class CommitFirstUseJourneyTests(unittest.TestCase):
             runner, {"HOME": "/tmp", "KB_PROJECT_ROOT": "/shared/project",
                     "KB_PROJECT_ID": "prj_shared"},
             {"package": "@kb-labs/commit", "version": version},
+            {"package": "@kb-labs/commit", "version": version, "integrity": candidate_integrity},
         )
         self.assertTrue(project_path)
         self.assertFalse(project_path[0].parent.exists(), "isolated project fixture must be cleaned up")
 
         claims = {case_id: step for step in journey.steps for case_id in step.cases}
-        for case_id in ("S-350.1", "S-350.2", "S-350.3", "S-350.4", "S-350.5"):
+        for case_id in ("S-350.1", "S-350.2", "S-350.3", "S-350.4", "S-350.5", "S-350.6"):
             self.assertIn(case_id, claims)
             self.assertEqual(claims[case_id].status, "PASS", claims[case_id].message)
         self.assertTrue(any("marketplace", "install", "@kb-labs/commit", "--scope", "project", "--json") == call[1:]
                         for call in calls)
+        self.assertIn(("/fake/kb", "marketplace", "install", "@kb-labs/commit@2.120.1",
+                       "--scope", "project", "--json"), calls)
+        self.assertIn(("/fake/kb", "commit", "commit", "--dry-run", "--json"), calls)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import io
 import json
 import tarfile
@@ -7,9 +9,8 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from commit_fixture import (candidate_commit_fixture_version,
+from commit_fixture import (candidate_commit_fixture_metadata, candidate_commit_fixture_version,
                              commit_fixture_source_version)
-
 
 class CommitFixtureTests(unittest.TestCase):
     def test_baseline_version_comes_from_the_commit_fixture_package(self):
@@ -42,6 +43,21 @@ class CommitFixtureTests(unittest.TestCase):
 
             with self.assertRaisesRegex(RuntimeError, "candidate Commit package"):
                 candidate_commit_fixture_version(packages)
+
+    def test_candidate_metadata_reports_packed_identity_and_sri(self):
+        with tempfile.TemporaryDirectory(prefix="kb-commit-candidate-") as temporary:
+            packages = Path(temporary)
+            manifest = packages / "package.json"
+            manifest.write_text(json.dumps({"name": "@kb-labs/commit", "version": "2.120.1"}),
+                                encoding="utf-8")
+            tarball = packages / "kb-labs-commit-2.120.1.tgz"
+            with tarfile.open(tarball, "w:gz") as archive:
+                archive.add(manifest, arcname="package/package.json")
+            integrity = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode()
+
+            self.assertEqual(candidate_commit_fixture_metadata(packages), {
+                "package": "@kb-labs/commit", "version": "2.120.1", "integrity": integrity,
+            })
 
     def test_missing_commit_identity_is_rejected(self):
         with tempfile.TemporaryDirectory(prefix="kb-commit-source-version-") as temporary:

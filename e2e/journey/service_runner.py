@@ -56,6 +56,7 @@ from plugin_author_steps import run_plugin_author_flow
 from marketplace_steps import (prepare_commit_project_fixture, prepare_registry_commit_project_fixture,
                                run_marketplace_steps, run_ordered_source_journey_steps)
 from marketplace_steps import _registry_version, _output
+from commit_fixture import candidate_commit_fixture_metadata
 from dispatch_registry import MARKETPLACE_REGISTRY_LANE, lane_for_runner
 from adapter_defaults_steps import _config_difference_keys, run_adapter_default_steps
 from analytics_steps import run_analytics_steps
@@ -2034,8 +2035,10 @@ def main() -> int:
 
         def commit_first_use() -> None:
             from commit_first_use_steps import run_commit_first_use_steps
+            workspace_root = Path(env.get("KB_JOURNEY_WORKSPACE_ROOT", str(Path(__file__).resolve().parents[2])))
+            candidate_metadata = candidate_commit_fixture_metadata(workspace_root / "e2e" / "packages")
             run_commit_first_use_steps(journey, project_root, Path.home() / ".local/bin/kb",
-                                       registry, run_command, env.copy(), fixture_entry)
+                                       registry, run_command, env.copy(), fixture_entry, candidate_metadata)
 
         graph.flow("Commit plugin first use", "commit-first-use", "commit-plugin",
                    commit_first_use, record_empty_success=False)

@@ -72,6 +72,7 @@ def run_commit_first_use_steps(
     command_runner: Callable[..., CompletedProcess[str]],
     env: dict[str, str],
     fixture_entry: dict | None,
+    candidate_metadata: dict[str, str] | None = None,
 ) -> None:
     """Prove S-350 in a disposable registered project without mutating shared fixtures."""
     base_env = dict(env)
@@ -79,6 +80,13 @@ def run_commit_first_use_steps(
     version = fixture_entry.get("version") if isinstance(fixture_entry, dict) else None
     if not isinstance(version, str) or not version:
         raise RuntimeError("S-350 requires the published Commit fixture's exact version")
+    if (not isinstance(candidate_metadata, dict)
+            or candidate_metadata.get("package") != PACKAGE
+            or not isinstance(candidate_metadata.get("version"), str)
+            or not candidate_metadata.get("version")
+            or not isinstance(candidate_metadata.get("integrity"), str)
+            or not candidate_metadata.get("integrity", "").startswith("sha512-")):
+        raise RuntimeError("S-350 requires candidate Commit package version and integrity metadata")
 
     temporary = tempfile.TemporaryDirectory(prefix="kb-journey-s350-")
     project = Path(temporary.name) / "project"
@@ -231,6 +239,47 @@ def run_commit_first_use_steps(
 
     journey.step("uninstall Commit and verify project command removal", "commit-first-use", remove,
                  cases=["S-350.5"], requires=("step:preview deterministic Commit plan without applying it",))
+
+    def install_candidate() -> None:
+        candidate_version = candidate_metadata["version"]
+        args = ["marketplace", "install", f"{PACKAGE}@{candidate_version}",
+                "--scope", "project", "--json"]
+        result = command(args, "S-350.6")
+        data = _payload(result, kb_command(args, executable=kb))
+        installed = data.get("installed")
+        item = next((entry for entry in installed if isinstance(entry, dict)
+                     and entry.get("id") == PACKAGE), None) if isinstance(installed, list) else None
+        lock = json.loads((project / ".kb" / "marketplace.lock").read_text(encoding="utf-8"))
+        pin = lock.get("plugins", {}).get(PACKAGE)
+        if (result.returncode or data.get("scope") != "project" or not isinstance(item, dict)
+                or item.get("version") != candidate_version or not isinstance(pin, dict)
+                or pin.get("package") != PACKAGE or pin.get("version") != candidate_version
+                or pin.get("integrity") != candidate_metadata["integrity"]):
+            raise RuntimeError("S-350.6 installed Commit does not match candidate package identity, version, or integrity")
+        before = _git_state(project, base_env, command_runner)
+        invoke_args = ["commit", "commit", "--dry-run", "--json"]
+        invoked = command(invoke_args, "S-350.6")
+        payload = _payload(invoked, kb_command(invoke_args, executable=kb))
+        plan = _find_plan(payload)
+        commits = plan.get("commits") if isinstance(plan, dict) else None
+        expected_commit = next((item for item in commits if isinstance(item, dict)
+                                and item.get("type") == "chore" and item.get("scope") == "e2e"
+                                and item.get("message") == PLAN_MESSAGE), None) if isinstance(commits, list) else None
+        if (invoked.returncode or payload.get("applied") is not False or not isinstance(plan, dict)
+                or plan.get("metadata", {}).get("llmUsed") is not True
+                or not isinstance(expected_commit, dict)):
+            raise RuntimeError("S-350.6 installed candidate Commit handler did not return the deterministic dry-run plan")
+        if _git_state(project, base_env, command_runner) != before:
+            raise RuntimeError("S-350.6 candidate Commit dry-run changed the commit, index, or working tree")
+        expected_files = state.get("source_files", {})
+        actual_files = {path.relative_to(project).as_posix(): path.read_bytes()
+                        for path in project.rglob("*") if path.is_file() and ".git" not in path.parts
+                        and ".kb" not in path.parts}
+        if actual_files != expected_files:
+            raise RuntimeError("S-350.6 candidate Commit install or dry-run changed project source files")
+
+    journey.step("install exact candidate Commit and invoke its handler", "commit-first-use", install_candidate,
+                 cases=["S-350.6"], requires=("step:uninstall Commit and verify project command removal",))
 
     try:
         # All S-350 checks use this disposable registration; shared fixtures are untouched.

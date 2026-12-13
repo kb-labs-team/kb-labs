@@ -1,10 +1,15 @@
-"""Version identity for the default npm Commit project fixture."""
+"""Identity and integrity metadata for the candidate Commit package."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import re
 import tarfile
 from pathlib import Path
+
+
+_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 
 
 def commit_fixture_source_version(workspace: Path) -> str:
@@ -17,8 +22,8 @@ def commit_fixture_source_version(workspace: Path) -> str:
     return version
 
 
-def candidate_commit_fixture_version(packages_directory: Path) -> str:
-    """Return the version from the Commit tarball packaged into the verified candidate."""
+def candidate_commit_fixture_metadata(packages_directory: Path) -> dict[str, str]:
+    """Return package identity and SRI from the tarball packed into the candidate."""
     packages_directory = Path(packages_directory)
     tarballs = sorted(packages_directory.glob("kb-labs-commit-*.tgz"))
     if len(tarballs) != 1:
@@ -40,9 +45,14 @@ def candidate_commit_fixture_version(packages_directory: Path) -> str:
         raise RuntimeError(f"candidate Commit package metadata is unreadable: {tarball}") from error
     name = manifest.get("name") if isinstance(manifest, dict) else None
     version = manifest.get("version") if isinstance(manifest, dict) else None
-    if name != "@kb-labs/commit" or not isinstance(version, str) or not re.fullmatch(
-            r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", version):
+    if name != "@kb-labs/commit" or not isinstance(version, str) or not _VERSION.fullmatch(version):
         raise RuntimeError(f"candidate Commit package identity or version is invalid: {tarball}")
     if tarball.name != f"kb-labs-commit-{version}.tgz":
         raise RuntimeError("candidate Commit package filename disagrees with its packed manifest version")
-    return version
+    integrity = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode("ascii")
+    return {"package": name, "version": version, "integrity": integrity}
+
+
+def candidate_commit_fixture_version(packages_directory: Path) -> str:
+    """Return the version from the Commit tarball packaged into the candidate."""
+    return candidate_commit_fixture_metadata(packages_directory)["version"]
