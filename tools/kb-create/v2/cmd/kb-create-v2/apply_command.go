@@ -454,7 +454,7 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 			installer = marketplace.GatewayInstallClient{}
 		}
 		if marketplaceFailure := installMarketplaceScenarioPlugins(applyCtx, platformRoot, &applied, installer); marketplaceFailure != nil {
-			return applyCommandResult{}, marketplaceFailure
+			return applyCommandResult{}, applyDossier(root, correlationID, transcript.Path(), planned, redactions, marketplaceFailure)
 		}
 	}
 	if failure := validateAppliedContainer(root, layout); failure != nil {
@@ -670,15 +670,23 @@ func applyDossier(root, correlationID, logPath string, plan contracts.ResolvedIn
 		PlanHash: plan.PlanHash, ReleaseDigest: plan.ReleaseDigest, ScenarioStateDigest: plan.ScenarioStateDigest}
 	layout, layoutErr := versionroot.ForPlatformPath(root)
 	if layoutErr != nil {
-		return contracts.NewDiag("KB_INSTALL_DIAGNOSTIC_UNAVAILABLE", "The operation failed and the diagnostic dossier could not be written.", "inspect the local operation log", layoutErr)
+		return diagnosticUnavailable(redactions, layoutErr)
 	}
 	path, err := diagnostics.Write(layout.FailureDossiersDir(), dossier, redactions)
 	if err != nil {
-		return contracts.NewDiag("KB_INSTALL_DIAGNOSTIC_UNAVAILABLE", "The operation failed and the diagnostic dossier could not be written.", "inspect the local operation log", err)
+		return diagnosticUnavailable(redactions, err)
 	}
 	failure.Meta = ensureMeta(failure.Meta)
 	failure.Meta["logPath"], failure.Meta["diagnosticPath"] = logPath, path
 	return failure
+}
+
+func diagnosticUnavailable(redactions []string, cause error) *diag.Diag {
+	if cause == nil {
+		return contracts.NewDiag("KB_INSTALL_DIAGNOSTIC_UNAVAILABLE", "The operation failed and the diagnostic dossier could not be written.", "inspect the local operation log", nil)
+	}
+	safeCause := diag.RedactText(diagnostics.Redact(cause.Error(), redactions))
+	return contracts.NewDiag("KB_INSTALL_DIAGNOSTIC_UNAVAILABLE", "The operation failed and the diagnostic dossier could not be written.", "inspect the local operation log", errors.New(safeCause))
 }
 
 func ensureMeta(meta map[string]any) map[string]any {

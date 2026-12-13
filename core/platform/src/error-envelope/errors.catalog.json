@@ -1811,7 +1811,7 @@
       "message": "Marketplace could not install {package} through {sourceName}.",
       "hint": "Inspect the correlated Marketplace log, correct the package-manager cause, then run `kb marketplace install {package} --scope {scope}`.",
       "runtimeTemplateParameters": { "sourceName": "optional" },
-      "structuredDetailFields": ["source"]
+      "structuredDetailFields": ["source", "logPath", "diagnosticPath"]
     },
     {
       "code": "KB_MARKETPLACE_MUTATION_BUSY",
