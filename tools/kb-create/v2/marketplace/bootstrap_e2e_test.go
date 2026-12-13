@@ -290,6 +290,7 @@ func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout, cand
 
 func journeyDiagnosticPnpmWrapperSource() string {
 	return `const fs = require('node:fs');
+const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const script = process.env.KB_MARKETPLACE_DIAGNOSTICS_REAL_PNPM;
 if (!script) { process.stderr.write('test pnpm wrapper is missing its pinned script path\n'); process.exit(125); }
@@ -301,12 +302,61 @@ process.stdout.write(stdout);
 process.stderr.write(stderr);
 const output = stdout + '\n' + stderr;
 const normalizedOutput = output.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '').replace(/\r/g, '\n');
-const codes = [...new Set(normalizedOutput.match(/\b(?:ERR_PNPM_[A-Z0-9_]+|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ENETUNREACH|ENOTFOUND|ETIMEDOUT|ENOENT)\b/g) || [])];
+const inferredCode = (line) => /\berrno\s*[:=]\s*-2\b/i.test(line) ? 'ENOENT' : '';
+const codes = [...new Set(normalizedOutput.split('\n').flatMap(line => [
+  ...(line.match(/\b(?:ERR_[A-Z0-9_]+|E[A-Z]{2,}|SIG[A-Z0-9_]+)\b/g) || []),
+  ...(inferredCode(line) ? [inferredCode(line)] : []),
+]))];
 const classifications = [];
 if (/certificate|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE/i.test(normalizedOutput)) classifications.push('tls-certificate');
 if (/\bHTTP\s+401\b|\b401\s+Unauthorized\b/i.test(normalizedOutput)) classifications.push('http-auth');
 if (/\bHTTP\s+403\b|\b403\s+Forbidden\b/i.test(normalizedOutput)) classifications.push('http-forbidden');
 if (/\bHTTP\s+404\b|\b404\s+Not Found\b/i.test(normalizedOutput)) classifications.push('http-not-found');
+const stepForLine = (line, previous) => {
+  if (/minimumReleaseAge|supply.chain polic|lockfile.*polic/i.test(line)) return 'policy-check';
+  if (/metadata|packument|meta.fetch/i.test(line)) return 'metadata-fetch';
+  if (/tarball|integrity/i.test(line)) return 'tarball-fetch';
+  if (/postinstall|preinstall|lifecycle script|running .*script/i.test(line)) return 'package-script';
+  if (/symlink|linking|node_modules|modules directory/i.test(line)) return 'link';
+  if (/download|fetch/i.test(line)) return 'download';
+  if (/progress:.*resolved/i.test(line)) return /downloaded\s+[1-9]/i.test(line) ? 'download' : 'resolution';
+  if (/^\s*packages:/i.test(line)) return 'link';
+  return previous;
+};
+const failureContexts = [];
+let lastStep = 'pnpm-operation';
+for (const line of normalizedOutput.split('\n')) {
+  if (/\[WARN\].*missing the ["']time["'] field.*skipping the minimumReleaseAge check/i.test(line)) continue;
+  lastStep = stepForLine(line, lastStep);
+  const lineCodes = [...new Set([...(line.match(/\b(?:ERR_[A-Z0-9_]+|E[A-Z]{2,}|SIG[A-Z0-9_]+)\b/g) || []), ...(inferredCode(line) ? [inferredCode(line)] : [])])];
+  const isFailureLine = lineCodes.length > 0 || /\b(?:fatal|failed|failure|cannot|could not|unable to)\b/i.test(line);
+  if (!isFailureLine || /\[WARN\]/i.test(line)) continue;
+  for (const code of lineCodes.length ? lineCodes : ['']) {
+    let kind = 'package-manager';
+    if (/^(?:ENOENT|ENOTDIR|EISDIR|ENAMETOOLONG)$/.test(code)) kind = 'filesystem-path';
+    else if (/^(?:EACCES|EPERM|EROFS)$/.test(code)) kind = 'filesystem-permission';
+    else if (/^(?:ENOSPC|EMFILE|ENFILE)$/.test(code)) kind = 'filesystem-capacity';
+    else if (/^(?:ECONN|EAI_|ENET|ENOTFOUND|ETIMEDOUT)/.test(code)) kind = 'network';
+    else if (/^(?:MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND)$/.test(code)) kind = 'module-resolution';
+    else if (/MINIMUM_RELEASE_AGE|NO_MATURE_MATCHING_VERSION/.test(code)) kind = 'release-policy';
+    else if (/META_FETCH/.test(code)) kind = 'metadata-fetch';
+    else if (/TARBALL|INTEGRITY/.test(code)) kind = 'tarball-verification';
+    const syscallMatch = /\bsyscall\s*[:=]\s*["']?([a-z]+)|,\s*(open|lstat|stat|mkdir|readdir|scandir|opendir|chdir|unlink|rmdir|rename|access|readlink|symlink|copyfile|writefile|spawn|execve)\s+["']/i.exec(line);
+    const syscall = syscallMatch ? (syscallMatch[1] || syscallMatch[2]).toLowerCase() : '';
+    const missingPathMatch = /\b(?:path|filename)\s*[:=]\s*["']([^"']+)["']|\b(?:open|lstat|stat|mkdir|readdir|scandir|opendir|chdir|unlink|rmdir|rename|access|readlink|symlink|copyfile|writefile|spawn|execve)\s+["']([^"']+)["']/i.exec(line);
+    const rawMissingPath = missingPathMatch ? (missingPathMatch[1] || missingPathMatch[2]) : '';
+    let basename = rawMissingPath && !rawMissingPath.includes('://') ? path.basename(rawMissingPath.split(/[?#]/, 1)[0]) : '';
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(basename) || /token|secret|credential|auth|password|key/i.test(basename)) basename = '';
+    const missingPathType = /^(?:readdir|scandir|opendir|chdir|mkdir|rmdir)$/.test(syscall) ? 'directory'
+      : /^(?:open|read|write|copyfile)$/.test(syscall) ? 'file'
+        : /^(?:symlink|readlink)$/.test(syscall) ? 'link'
+          : /^(?:spawn|execve)$/.test(syscall) ? 'executable' : 'unknown';
+    failureContexts.push({ step: lastStep, kind, ...(code ? { code } : {}), ...(syscall ? { syscall } : {}), ...(basename ? { missingPath: { basename, type: missingPathType } } : {}) });
+    if (failureContexts.length >= 8) break;
+  }
+  if (failureContexts.length >= 8) break;
+}
+if (result.status !== 0 && failureContexts.length === 0) failureContexts.push({ step: lastStep, kind: 'unclassified-exit' });
 const endpointRole = (host, port) => {
   const normalizedHost = String(host || '').replace(/^\[|\]$/g, '').toLowerCase();
   const normalizedPort = String(port || '');
@@ -362,6 +412,7 @@ const knownReleaseAgePins = new Set(releaseAgeFailures.map(failure => failure.pa
 const outputLines = normalizedOutput.split('\n');
 for (let index = 0; index < outputLines.length && releaseAgeFailures.length < 10; index++) {
   if (!/minimumReleaseAge|release.age|NO_MATURE_MATCHING_VERSION/i.test(outputLines[index])) continue;
+  if (/\[WARN\].*missing the ["']time["'] field.*skipping the minimumReleaseAge check/i.test(outputLines[index])) continue;
   const context = outputLines.slice(Math.max(0, index - 2), Math.min(outputLines.length, index + 3)).join('\n');
   for (const match of context.matchAll(new RegExp(packageVersionPattern, 'g'))) {
     const spec = match[1];
@@ -383,7 +434,7 @@ for (let index = 0; index < outputLines.length && releaseAgeFailures.length < 10
 }
 const hasReleaseAgeCode = codes.some(code => /MINIMUM_RELEASE_AGE|NO_MATURE_MATCHING_VERSION/.test(code));
 const releaseAgeDetailsUnavailable = hasReleaseAgeCode && releaseAgeFailures.length === 0;
-const diagnostic = { operation: args[0] || 'unknown', exitCode: result.status, signal: result.signal || undefined, errorCode: result.error && result.error.code || undefined, codes, classifications, ...(networkTargets.length ? { networkTargets } : {}), ...(releaseAgeFailures.length ? { releaseAgeFailures } : {}), ...(releaseAgeDetailsUnavailable ? { releaseAgeDetailsUnavailable: true } : {}) };
+const diagnostic = { operation: args[0] || 'unknown', exitCode: result.status, signal: result.signal || undefined, errorCode: result.error && result.error.code || undefined, codes, classifications, ...(failureContexts.length ? { failureContexts } : {}), ...(networkTargets.length ? { networkTargets } : {}), ...(releaseAgeFailures.length ? { releaseAgeFailures } : {}), ...(releaseAgeDetailsUnavailable ? { releaseAgeDetailsUnavailable: true } : {}) };
 if (process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE) fs.appendFileSync(process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE, JSON.stringify(diagnostic) + '\n', { mode: 0o600 });
 process.exit(result.status === null ? 1 : result.status);
 `
@@ -500,6 +551,70 @@ func TestJourneyDiagnosticPnpmWrapperClassifiesRefusedRegistryWithoutSavingAddre
 	}
 	if bytes.Contains(data, []byte("127.0.0.1")) || bytes.Contains(data, []byte("49123")) || bytes.Contains(data, []byte("40111")) || bytes.Contains(data, []byte("sentinel-secret")) || bytes.Contains(data, []byte("fixture/private")) || bytes.Contains(data, []byte("fixture/stale")) {
 		t.Fatal("safe network diagnostic retained an address, request path, or credential sentinel")
+	}
+}
+
+func TestJourneyDiagnosticPnpmWrapperClassifiesFilesystemExitAndDoesNotPromotePolicyWarnings(t *testing.T) {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is unavailable")
+	}
+	root := t.TempDir()
+	wrapperPath := filepath.Join(root, "wrapper.cjs")
+	childPath := filepath.Join(root, "pnpm.cjs")
+	diagnosticsPath := filepath.Join(root, "diagnostics.jsonl")
+	if err := os.WriteFile(wrapperPath, []byte(journeyDiagnosticPnpmWrapperSource()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte(`process.stderr.write('Progress: resolved 2, reused 2, downloaded 0, added 0\nLinking dependencies\n[WARN] The metadata of glob@13.0.7 is missing the "time" field; skipping the minimumReleaseAge check for this package.\n[WARN] The metadata of prom-client@15.1.3 is missing the "time" field; skipping the minimumReleaseAge check for this package.\nError: filesystem operation failed (errno=-2, syscall="open", path="/tmp/sentinel/clean-payload.dat?token=secret")\n'); process.exit(254);`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(nodePath, wrapperPath, "add", "@fixture/adapter@1.0.0")
+	command.Env = append(os.Environ(),
+		"KB_MARKETPLACE_DIAGNOSTICS_REAL_PNPM="+childPath,
+		"KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE="+diagnosticsPath,
+	)
+	if err := command.Run(); err == nil {
+		t.Fatal("diagnostic wrapper converted a failing pnpm process into success")
+	}
+	data, err := os.ReadFile(diagnosticsPath)
+	if err != nil {
+		t.Fatalf("read test-only pnpm diagnostic record: %v", err)
+	}
+	var diagnostic struct {
+		ExitCode           int      `json:"exitCode"`
+		Codes              []string `json:"codes"`
+		ReleaseAgeFailures []any    `json:"releaseAgeFailures"`
+		FailureContexts    []struct {
+			Step        string `json:"step"`
+			Kind        string `json:"kind"`
+			Code        string `json:"code"`
+			Syscall     string `json:"syscall"`
+			MissingPath struct {
+				Basename string `json:"basename"`
+				Type     string `json:"type"`
+			} `json:"missingPath"`
+		} `json:"failureContexts"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(data), &diagnostic); err != nil {
+		t.Fatalf("decode safe filesystem diagnostic: %v", err)
+	}
+	if diagnostic.ExitCode != 254 || !reflect.DeepEqual(diagnostic.Codes, []string{"ENOENT"}) {
+		t.Fatalf("filesystem diagnostic exit/codes = %d/%#v", diagnostic.ExitCode, diagnostic.Codes)
+	}
+	if len(diagnostic.ReleaseAgeFailures) != 0 {
+		t.Fatalf("non-failing release-age metadata warnings were recorded as failures: %#v", diagnostic.ReleaseAgeFailures)
+	}
+	if len(diagnostic.FailureContexts) != 1 || diagnostic.FailureContexts[0].Step != "link" || diagnostic.FailureContexts[0].Kind != "filesystem-path" || diagnostic.FailureContexts[0].Code != "ENOENT" || diagnostic.FailureContexts[0].Syscall != "open" || diagnostic.FailureContexts[0].MissingPath.Basename != "clean-payload.dat" || diagnostic.FailureContexts[0].MissingPath.Type != "file" {
+		t.Fatalf("filesystem failure context = %#v", diagnostic.FailureContexts)
+	}
+	for _, forbidden := range []string{"/tmp/", "sentinel", "secret", "glob", "prom-client"} {
+		if bytes.Contains(data, []byte(forbidden)) {
+			t.Fatalf("safe diagnostic retained raw path/secret or warning text %q", forbidden)
+		}
+	}
+	if !bytes.Contains(data, []byte("clean-payload.dat")) {
+		t.Fatal("safe diagnostic omitted the non-sensitive missing-path basename")
 	}
 }
 
