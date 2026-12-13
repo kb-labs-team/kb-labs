@@ -133,10 +133,12 @@ export function readMarketplaceReleaseManifest({ path, artifactsDir, platformArt
 }
 
 function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsDir, roots, marketplaceSource }) {
+  const platformTargets = new Map();
+  const marketplaceTargets = new Map();
   const targets = new Map();
   const platformNames = new Set();
   const packageJSONByName = new Map();
-  const readTargets = (directory, label) => {
+  const readTargets = (directory, label, destination) => {
     const manifestPath = join(directory, 'manifest.json');
     let rows;
     try { rows = JSON.parse(readFileSync(manifestPath, 'utf8')); }
@@ -160,17 +162,35 @@ function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsD
         integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
         packageJSON,
       };
-      const previous = targets.get(row.name);
+      const previous = destination.get(row.name);
       if (previous && (previous.version !== target.version || previous.sha256 !== target.sha256 || previous.integrity !== target.integrity)) {
-        throw new Error(`candidate package sets contain conflicting exact artifacts for ${row.name}`);
+        throw new Error(`${label} contains conflicting exact artifacts for ${row.name}`);
       }
-      targets.set(row.name, target);
-      if (label === 'platform candidate') platformNames.add(row.name);
-      packageJSONByName.set(row.name, packageJSON);
+      destination.set(row.name, target);
     }
   };
-  readTargets(resolve(platformArtifactsDir), 'platform candidate');
-  readTargets(resolve(marketplaceArtifactsDir), 'Marketplace candidate');
+  readTargets(resolve(platformArtifactsDir), 'platform candidate', platformTargets);
+  readTargets(resolve(marketplaceArtifactsDir), 'Marketplace candidate', marketplaceTargets);
+  for (const [name, platformTarget] of platformTargets) {
+    const marketplaceTarget = marketplaceTargets.get(name);
+    if (marketplaceTarget && platformTarget.version === marketplaceTarget.version &&
+        (platformTarget.sha256 !== marketplaceTarget.sha256 || platformTarget.integrity !== marketplaceTarget.integrity)) {
+      throw new Error(`candidate package sets contain conflicting exact artifacts for ${name}`);
+    }
+    // Platform candidates intentionally version their shared runtime closure
+    // for Journey update indexes. When the same package name occurs in both
+    // sets at different versions, the active platform artifact is the sole
+    // install identity; Marketplace packages must resolve against that exact
+    // candidate rather than treating the two candidate sets as a collision.
+    targets.set(name, platformTarget);
+    platformNames.add(name);
+    packageJSONByName.set(name, platformTarget.packageJSON);
+  }
+  for (const [name, marketplaceTarget] of marketplaceTargets) {
+    if (targets.has(name)) continue;
+    targets.set(name, marketplaceTarget);
+    packageJSONByName.set(name, marketplaceTarget.packageJSON);
+  }
 
   const result = new Map();
   for (const adapter of roots) {

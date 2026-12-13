@@ -56,7 +56,7 @@ function fixture({ dependencies, optionalDependencies, peerDependencies, peerDep
   for (const [index, item] of additionalPackages.entries()) {
     const dependencyRoot = join(root, `dependency-${index}`);
     mkdirSync(join(dependencyRoot, 'package'), { recursive: true });
-    writeFileSync(join(dependencyRoot, 'package', 'package.json'), JSON.stringify({ name: item.name, version: item.version }));
+    writeFileSync(join(dependencyRoot, 'package', 'package.json'), JSON.stringify({ name: item.name, version: item.version, ...(item.packageJSON ?? {}) }));
     const dependencyTarball = `${item.name.split('/').at(-1)}-${item.version}.tgz`;
     execFileSync('tar', ['-czf', join(artifactsDir, dependencyTarball), '-C', dependencyRoot, 'package']);
     const dependencyBytes = readFileSync(join(artifactsDir, dependencyTarball));
@@ -65,7 +65,7 @@ function fixture({ dependencies, optionalDependencies, peerDependencies, peerDep
   const platformManifest = [];
   for (const [index, item] of platformPackages.entries()) {
     const stagedMatch = stageManifest.find(entry => entry.name === item.name && entry.version === item.version);
-    if (stagedMatch) {
+    if (stagedMatch && !item.packageJSON) {
       writeFileSync(join(platformArtifactsDir, stagedMatch.tarball), readFileSync(join(artifactsDir, stagedMatch.tarball)));
       const dependencyBytes = readFileSync(join(platformArtifactsDir, stagedMatch.tarball));
       platformManifest.push({ ...stagedMatch, sha256: createHash('sha256').update(dependencyBytes).digest('hex') });
@@ -73,7 +73,7 @@ function fixture({ dependencies, optionalDependencies, peerDependencies, peerDep
     }
     const dependencyRoot = join(root, `platform-dependency-${index}`);
     mkdirSync(join(dependencyRoot, 'package'), { recursive: true });
-    writeFileSync(join(dependencyRoot, 'package', 'package.json'), JSON.stringify({ name: item.name, version: item.version }));
+    writeFileSync(join(dependencyRoot, 'package', 'package.json'), JSON.stringify({ name: item.name, version: item.version, ...(item.packageJSON ?? {}) }));
     const dependencyTarball = `${item.name.split('/').at(-1)}-${item.version}.tgz`;
     execFileSync('tar', ['-czf', join(platformArtifactsDir, dependencyTarball), '-C', dependencyRoot, 'package']);
     const dependencyBytes = readFileSync(join(platformArtifactsDir, dependencyTarball));
@@ -318,10 +318,61 @@ test('projects exact platform artifacts for dependencies and required peers, ski
   }
 });
 
+test('prefers the active platform candidate when a shared package is versioned across both candidates', () => {
+  const packageName = '@kb-labs/core-config';
+  const f = fixture({
+    dependencies: { [packageName]: '^2.0.0' },
+    additionalPackages: [{ name: packageName, version: '2.0.0' }],
+    platformPackages: [{ name: packageName, version: '2.1.0-cand.abc123' }],
+  });
+  try {
+    const result = readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    });
+    assert.deepEqual(result.adapters[0].runtimeDependencies.map(({ package: name, version, owner }) => ({ name, version, owner })), [
+      { name: packageName, version: '2.1.0-cand.abc123', owner: 'platform' },
+    ]);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('rejects different bytes for the same package version across candidate sets', () => {
+  const packageName = '@kb-labs/core-config';
+  const f = fixture({
+    dependencies: { [packageName]: '^2.0.0' },
+    additionalPackages: [{ name: packageName, version: '2.0.0', packageJSON: { marker: 'marketplace' } }],
+    platformPackages: [{ name: packageName, version: '2.0.0', packageJSON: { marker: 'platform' } }],
+  });
+  try {
+    const marketplaceEntry = JSON.parse(readFileSync(join(f.artifactsDir, 'manifest.json'), 'utf8')).find(row => row.name === packageName);
+    const platformEntry = JSON.parse(readFileSync(join(f.platformArtifactsDir, 'manifest.json'), 'utf8')).find(row => row.name === packageName);
+    assert.notEqual(marketplaceEntry.sha256, platformEntry.sha256, 'fixture must contain different bytes at the same exact version');
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    }), /conflicting exact artifacts for @kb-labs\/core-config/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test('rejects candidate target versions that do not satisfy Marketplace dependency ranges', () => {
   const f = fixture({
     dependencies: { '@kb-labs/core-platform': '^5.1.0' },
-    additionalPackages: [{ name: '@kb-labs/core-platform', version: '6.0.0' }],
+    additionalPackages: [{ name: '@kb-labs/core-platform', version: '5.2.0' }],
+    platformPackages: [{ name: '@kb-labs/core-platform', version: '6.0.0' }],
   });
   try {
     assert.throws(() => readMarketplaceReleaseManifest({
