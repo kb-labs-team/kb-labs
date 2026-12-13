@@ -75,6 +75,9 @@ fi
 
 packages="@kb-labs/cli-bin,@kb-labs/release"
 run_step ./tools/kb-devkit/kb-devkit run build --packages "$packages" --no-cache
+run_step node --test \
+  .kb/workflows/scripts/registry-tag-transition.test.mjs \
+  .kb/workflows/scripts/promote-release-channel.test.mjs
 
 run_step node ./cli/bin/dist/bin.js release plan \
   --flow "$flow" --channel "$channel" --bump auto --json

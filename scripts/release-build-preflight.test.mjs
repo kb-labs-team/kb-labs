@@ -100,6 +100,16 @@ test('candidate preflight stages Marketplace bytes after release version rewrite
   assert.match(source.slice(candidateStageBlock, releaseBuild), /--platform-version/);
 });
 
+test('release preflight runs registry transition regressions after building release tooling', () => {
+  const source = readFileSync(scriptPath, 'utf8');
+  const releaseBuild = source.indexOf('run_step ./tools/kb-devkit/kb-devkit run build --packages');
+  const transitionTests = source.indexOf('run_step node --test \\\n  .kb/workflows/scripts/registry-tag-transition.test.mjs');
+  const plan = source.indexOf('run_step node ./cli/bin/dist/bin.js release plan');
+  assert.ok(releaseBuild >= 0 && transitionTests > releaseBuild && plan > transitionTests,
+    'promotion policy regressions run after release tooling is built and before candidate planning');
+  assert.match(source.slice(transitionTests, plan), /promote-release-channel\.test\.mjs/);
+});
+
 test('platform image CI runs the release-index seam test after GoReleaser produces its input', () => {
   const workflowPath = fileURLToPath(new URL('../.github/workflows/reusable-e2e-platform-build.yml', import.meta.url));
   const workflow = loadYaml(readFileSync(workflowPath, 'utf8'));

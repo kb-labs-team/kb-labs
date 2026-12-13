@@ -387,6 +387,46 @@ test('delivers configured Marketplace plugin roots with their exact shared runti
   }
 });
 
+test('candidate registry readback selects verified roots for the promotion plan', async t => {
+  const f = await fixture(t, { includeMarketplacePlugin: true, includeMarketplaceDependency: true });
+  setPlatformRegistry(f);
+  const delivered = await deliverMarketplaceCandidate({
+    artifactsDir: f.artifactsDir,
+    platformArtifactsDir: f.platformArtifactsDir,
+    candidate,
+    tag: 'candidate-candidate-abc',
+    expectedRegistry: f.registry,
+    releaseConfig: f.releaseConfig,
+    publishPackage: f.publishPackage,
+    retryDelayMs: 0,
+    maxAttempts: 1,
+  });
+  assert.ok(delivered.results.every(row => row.status === 'published'));
+  assert.ok(f.publishCalls.every(call => call.tag === 'candidate-candidate-abc'));
+
+  const verified = await verifyMarketplaceCandidateRegistry({
+    artifactsDir: f.artifactsDir,
+    platformArtifactsDir: f.platformArtifactsDir,
+    candidate,
+    releaseConfig: f.releaseConfig,
+    retryDelayMs: 0,
+    maxAttempts: 1,
+  });
+  assert.deepEqual(verified.results.map(row => `${row.package}@${row.version}`).sort(),
+    delivered.results.map(row => `${row.package}@${row.version}`).sort());
+
+  const platformPackages = JSON.parse(readFileSync(join(f.platformArtifactsDir, 'manifest.json'), 'utf8'));
+  const promoted = marketplacePromotionArtifacts(verified, platformPackages);
+  assert.deepEqual(promoted.map(row => `${row.name}@${row.version}`), [
+    '@kb-labs/sdk@2.0.0',
+    '@kb-labs/core-types@3.0.0',
+    '@kb-labs/adapters-fs@1.2.3',
+    '@kb-labs/commit@2.120.1',
+  ]);
+  assert.ok(!promoted.some(row => row.name.startsWith('@kb-labs/shared-')),
+    'verified transitive helpers are delivered but do not become root dist-tags');
+});
+
 test('rejects an extra Marketplace stage package outside the verified dependency projection', async t => {
   const f = await fixture(t, { includeMarketplaceDependency: true });
   const extraRoot = join(f.root, 'unrelated-package');
