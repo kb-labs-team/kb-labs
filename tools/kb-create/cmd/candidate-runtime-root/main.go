@@ -128,19 +128,14 @@ func run(indexPath, packageDirectory, installRoot, sharedRegistryURL string) (ru
 	if err != nil {
 		return fmt.Errorf("resolve candidate runtime artifacts: %w", err)
 	}
+	installArtifacts := append([]contracts.Artifact(nil), plan.Artifacts...)
+	installRuntimeArtifacts := append([]contracts.Artifact(nil), plan.PlatformRuntimeArtifacts...)
 	baseURL := registryURL
-	for index := range plan.Artifacts {
-		item := &plan.Artifacts[index]
-		if item.Package == "" || item.Kind == "binary" {
-			continue
-		}
-		if _, ok := registry.packageFor(item.Package, item.Version); !ok {
-			return fmt.Errorf("candidate artifact %s@%s has no matching package tarball", item.Package, item.Version)
-		}
-		artifactURL := candidateArtifactURL(baseURL, *item)
-		item.Tarball = artifactURL
-		item.ResolvedURL = artifactURL
-		item.ResolvedFrom = "candidate-registry"
+	if err := bindCandidateArtifacts(registry, baseURL, installArtifacts); err != nil {
+		return err
+	}
+	if err := bindCandidateArtifacts(registry, baseURL, installRuntimeArtifacts); err != nil {
+		return err
 	}
 	installer, err := candidatePackageInstaller(layout, stage, sharedRegistryURL, registryURL, verifiedCatalog)
 	if err != nil {
@@ -151,7 +146,7 @@ func run(indexPath, packageDirectory, installRoot, sharedRegistryURL string) (ru
 			err,
 		)
 	}
-	if err := installer.Install(plan.Artifacts); err != nil {
+	if err := installer.InstallWithRuntime(installArtifacts, installRuntimeArtifacts, plan.PlatformRuntimeProviders); err != nil {
 		return contracts.NewDiag(
 			contracts.CodeApplyFailed,
 			"Could not install candidate artifacts.",
@@ -166,6 +161,23 @@ func run(indexPath, packageDirectory, installRoot, sharedRegistryURL string) (ru
 	return nil
 }
 
+func bindCandidateArtifacts(registry *packageRegistry, baseURL string, items []contracts.Artifact) error {
+	for index := range items {
+		item := &items[index]
+		if item.Package == "" || item.Kind == "binary" {
+			continue
+		}
+		if _, ok := registry.packageFor(item.Package, item.Version); !ok {
+			return fmt.Errorf("candidate artifact %s@%s has no matching package tarball", item.Package, item.Version)
+		}
+		artifactURL := candidateArtifactURL(baseURL, *item)
+		item.Tarball = artifactURL
+		item.ResolvedURL = artifactURL
+		item.ResolvedFrom = "candidate-registry"
+	}
+	return nil
+}
+
 func candidateArtifactURL(registryURL string, item contracts.Artifact) string {
 	return registryURL + "/artifact?package=" + url.QueryEscape(item.Package) + "&version=" + url.QueryEscape(item.Version)
 }
@@ -176,13 +188,13 @@ func candidatePackageInstaller(layout versionroot.Layout, stage, sharedRegistryU
 		return artifacts.Pnpm{}, err
 	}
 	return artifacts.NewPnpm(artifacts.PnpmConfig{
-		Root:                  stage,
-		CacheRoot:             cacheRoot,
-		PackageManagerRoot:    layout.PackageManagerStateDir(),
-		Registry:              candidateRegistryURL,
-		DefaultRegistry:       sharedRegistryURL,
-		ReleaseCatalog:        releaseCatalog,
-		Log:                   os.Stderr,
+		Root:               stage,
+		CacheRoot:          cacheRoot,
+		PackageManagerRoot: layout.PackageManagerStateDir(),
+		Registry:           candidateRegistryURL,
+		DefaultRegistry:    sharedRegistryURL,
+		ReleaseCatalog:     releaseCatalog,
+		Log:                os.Stderr,
 	})
 }
 

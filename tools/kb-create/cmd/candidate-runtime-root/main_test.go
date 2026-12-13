@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +23,7 @@ import (
 	"github.com/kb-labs/create/v2/artifacts"
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
+	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/versionroot"
 )
 
@@ -143,21 +146,31 @@ func TestRunRoutesCandidateTransitivePackagesToTheirOwningRegistries(t *testing.
 
 	candidatePackages := t.TempDir()
 	platformTarball := candidateTestPackage(t, "@kb/platform", "2.0.0", map[string]string{
-		"@kb-labs/cli-commands": "2.0.0",
+		"@kb-labs/cli-commands":    "2.0.0",
+		"@kb-labs/platform-helper": "2.0.1",
 	})
 	sdkTarball := candidateTestPackage(t, "@kb/sdk", "2.0.0", nil)
 	commandsTarball := candidateTestPackage(t, "@kb-labs/cli-commands", "2.0.0", map[string]string{"third-party-fixture": "1.0.0"})
+	helperTarball := candidateTestPackage(t, "@kb-labs/platform-helper", "2.0.1", nil)
 	for name, data := range map[string][]byte{
-		"platform.tgz": platformTarball, "sdk.tgz": sdkTarball, "cli-commands.tgz": commandsTarball,
+		"platform.tgz": platformTarball, "sdk.tgz": sdkTarball, "cli-commands.tgz": commandsTarball, "platform-helper.tgz": helperTarball,
 	} {
 		if err := os.WriteFile(filepath.Join(candidatePackages, name), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	platformHash, sdkHash := fmt.Sprintf("%x", sha256.Sum256(platformTarball)), fmt.Sprintf("%x", sha256.Sum256(sdkTarball))
+	helperHash := fmt.Sprintf("%x", sha256.Sum256(helperTarball))
+	helperDigest := sha512.Sum512(helperTarball)
+	helperSRI := "sha512-" + base64.StdEncoding.EncodeToString(helperDigest[:])
+	adapterTarball := candidateTestPackage(t, "@kb-labs/adapters-fixture", "2.0.0", map[string]string{"@kb-labs/platform-helper": "2.0.1"})
+	adapterHash := fmt.Sprintf("%x", sha256.Sum256(adapterTarball))
+	adapterDigest := sha512.Sum512(adapterTarball)
+	adapterSRI := "sha512-" + base64.StdEncoding.EncodeToString(adapterDigest[:])
 	packageProvenance, err := artifacts.SealPackageProvenance(candidatePackages, []artifacts.PackageManifestInput{
 		{Package: "@kb/platform", Version: "2.0.0", Tarball: "platform.tgz"},
 		{Package: "@kb/sdk", Version: "2.0.0", Tarball: "sdk.tgz"},
+		{Package: "@kb-labs/platform-helper", Version: "2.0.1", Tarball: "platform-helper.tgz"},
 	}, "candidate-runtime-root-test")
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +186,7 @@ func TestRunRoutesCandidateTransitivePackagesToTheirOwningRegistries(t *testing.
 		Provenance: []catalog.ArtifactProvenance{
 			{Package: "@kb/platform", Version: "2.0.0", ArtifactProvenance: provenanceByPackage["@kb/platform"]},
 			{Package: "@kb/sdk", Version: "2.0.0", ArtifactProvenance: provenanceByPackage["@kb/sdk"]},
+			{Package: "@kb-labs/platform-helper", Version: "2.0.1", ArtifactProvenance: provenanceByPackage["@kb-labs/platform-helper"]},
 		},
 		Channels: map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"},
 		Compatibility: &catalog.CompatibilityMatrix{Schema: catalog.CompatibilitySchema, Labels: []catalog.CompatibilityLabel{
@@ -181,7 +195,13 @@ func TestRunRoutesCandidateTransitivePackagesToTheirOwningRegistries(t *testing.
 		}},
 		Platforms: []catalog.PlatformBundle{{
 			ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://publisher.invalid/platform.tgz", SHA256: platformHash,
-			Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"},
+			RuntimeArtifacts: []contracts.PlatformRuntimeArtifact{
+				{Package: "@kb/platform", Version: "2.0.0", Tarball: "https://publisher.invalid/platform.tgz", SHA256: platformHash, Integrity: provenanceByPackage["@kb/platform"].Integrity},
+				{Package: "@kb/sdk", Version: "2.0.0", Tarball: "https://publisher.invalid/sdk.tgz", SHA256: sdkHash, Integrity: provenanceByPackage["@kb/sdk"].Integrity},
+				{Package: "@kb-labs/platform-helper", Version: "2.0.1", Tarball: "https://publisher.invalid/platform-helper.tgz", SHA256: helperHash, Integrity: provenanceByPackage["@kb-labs/platform-helper"].Integrity},
+			},
+			AdapterRefs: []catalog.AdapterRef{{ID: "fixture", Package: "@kb-labs/adapters-fixture", Version: "2.0.0", SHA256: adapterHash}},
+			Host:        &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"},
 			Profiles: map[string]contracts.ServiceGraph{"default": {Services: []contracts.Service{
 				{ID: "gateway", Command: "gateway"},
 				{ID: "workflow", Command: "workflow"},
@@ -196,6 +216,13 @@ func TestRunRoutesCandidateTransitivePackagesToTheirOwningRegistries(t *testing.
 			},
 		}},
 		SDKs: []catalog.Component{{ID: "sdk", Version: "2.0.0", Package: "@kb/sdk", Tarball: "https://publisher.invalid/sdk.tgz", SHA256: sdkHash}},
+		Adapters: []catalog.Adapter{{
+			Component:           catalog.Component{ID: "fixture", Version: "2.0.0", Package: "@kb-labs/adapters-fixture", Tarball: "https://publisher.invalid/adapters-fixture.tgz", SHA256: adapterHash},
+			Provides:            []string{"fixture"},
+			DefaultFor:          []string{"fixture"},
+			RuntimeDependencies: []contracts.RuntimeDependency{{From: "@kb-labs/adapters-fixture", Package: "@kb-labs/platform-helper", Range: "2.0.1", Version: "2.0.1", SHA256: helperHash, Integrity: helperSRI, DependencyType: "dependency", Owner: "platform"}},
+		}},
+		MarketplaceDefaults: []contracts.MarketplacePackagePin{{ID: "fixture", Package: "@kb-labs/adapters-fixture", Version: "2.0.0", PlatformVersion: "2.0.0", SHA256: adapterHash, Integrity: adapterSRI, Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -214,6 +241,50 @@ func TestRunRoutesCandidateTransitivePackagesToTheirOwningRegistries(t *testing.
 			causes = append(causes, cause.Error())
 		}
 		t.Fatalf("candidate runtime-root install failed: %v; cause chain: %s", err, strings.Join(causes, " <- "))
+	}
+	stages, err := filepath.Glob(filepath.Join(root, "versions", ".stage-*"))
+	if err != nil || len(stages) != 1 {
+		t.Fatalf("candidate stage roots = %v, err=%v; want one isolated stage", stages, err)
+	}
+	stageReceipt, err := receipt.Read(stages[0])
+	if err != nil {
+		t.Fatalf("read candidate stage receipt: %v", err)
+	}
+	sealedPlan := stageReceipt.Plan
+	sealedPlan.PlanHash = ""
+	sealedBytes, err := json.Marshal(sealedPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(sealedBytes)); stageReceipt.Plan.PlanHash != got {
+		t.Fatalf("receipt plan hash %q does not match the sealed plan contents %q", stageReceipt.Plan.PlanHash, got)
+	}
+	for _, artifact := range append(append([]contracts.Artifact(nil), stageReceipt.Plan.Artifacts...), stageReceipt.Plan.PlatformRuntimeArtifacts...) {
+		if strings.Contains(artifact.Tarball, "127.0.0.1") || strings.Contains(artifact.ResolvedURL, "127.0.0.1") || artifact.ResolvedFrom == "candidate-registry" {
+			t.Fatalf("receipt contains temporary candidate registry metadata for %s: %#v", artifact.Package, artifact)
+		}
+	}
+	if len(stageReceipt.Plan.PlatformRuntimeArtifacts) != 1 || stageReceipt.Plan.PlatformRuntimeArtifacts[0].Package != "@kb-labs/platform-helper" {
+		t.Fatalf("stage receipt runtime closure = %#v", stageReceipt.Plan.PlatformRuntimeArtifacts)
+	}
+	if got := stageReceipt.Plan.PlatformRuntimeArtifacts[0].Tarball; got != "https://publisher.invalid/platform-helper.tgz" {
+		t.Fatalf("receipt runtime tarball = %q, want original sealed URL", got)
+	}
+	cacheRoot, err := layout.SharedRuntimePath(".kb/v2/cache")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(cacheRoot, "packages", helperHash+".tgz")
+	if _, err := os.Stat(archivePath); err != nil {
+		t.Fatalf("candidate runtime archive was not materialized in sealed cache: %v", err)
+	}
+	workspace, err := os.ReadFile(filepath.Join(stages[0], "pnpm-workspace.yaml"))
+	if err != nil || !strings.Contains(string(workspace), helperHash+".tgz") {
+		t.Fatalf("candidate stage workspace does not pin the runtime archive %s: err=%v", helperHash, err)
+	}
+	lockfile, err := os.ReadFile(filepath.Join(stages[0], "pnpm-lock.yaml"))
+	if err != nil || !strings.Contains(string(lockfile), "@kb-labs/platform-helper@file:") || !strings.Contains(string(lockfile), "version: 2.0.1") {
+		t.Fatalf("candidate stage lock does not include the exact runtime archive for @kb-labs/platform-helper@2.0.1: err=%v", err)
 	}
 }
 

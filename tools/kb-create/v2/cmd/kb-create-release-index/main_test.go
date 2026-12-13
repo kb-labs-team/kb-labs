@@ -437,7 +437,7 @@ func TestRunSealsThreeReleaseHistoryIndexesWithoutRebindingHistoricalSDKs(t *tes
 		}
 		plan, err := resolve.PlanWith(contracts.InstallRequest{
 			PlatformRoot: t.TempDir(), Platform: contracts.VersionSelector{Version: version}, ServiceProfile: "default",
-		}, sealed, resolve.Options{})
+		}, sealed, resolve.Options{OS: "darwin", Arch: "arm64"})
 		if err != nil {
 			t.Fatalf("resolve historical/current platform %s from jump index: %v", version, err)
 		}
