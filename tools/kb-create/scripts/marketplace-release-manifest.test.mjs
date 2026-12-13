@@ -26,9 +26,10 @@ const adapter = {
   configSchema: { baseDir: { type: 'string' } },
 };
 
-function fixture({ dependencies, additionalPackages = [] } = {}) {
+function fixture({ dependencies, optionalDependencies, peerDependencies, peerDependenciesMeta, additionalPackages = [], platformPackages = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kb-marketplace-verified-release-'));
   const artifactsDir = join(root, 'artifacts');
+  const platformArtifactsDir = join(root, 'platform-artifacts');
   const packageRoot = join(root, 'package');
   const manifestPath = join(artifactsDir, 'marketplace-release-manifest.json');
   const packageName = '@kb-labs/adapters-fs';
@@ -36,7 +37,16 @@ function fixture({ dependencies, additionalPackages = [] } = {}) {
   const tarball = 'adapters-fs-2.7.0.tgz';
   mkdirSync(join(packageRoot, 'dist'), { recursive: true });
   mkdirSync(artifactsDir, { recursive: true });
-  writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({ name: packageName, version, ...(dependencies ? { dependencies } : {}) }));
+  mkdirSync(platformArtifactsDir, { recursive: true });
+  writeFileSync(join(platformArtifactsDir, 'manifest.json'), '[]');
+  writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({
+    name: packageName,
+    version,
+    ...(dependencies ? { dependencies } : {}),
+    ...(optionalDependencies ? { optionalDependencies } : {}),
+    ...(peerDependencies ? { peerDependencies } : {}),
+    ...(peerDependenciesMeta ? { peerDependenciesMeta } : {}),
+  }));
   writeFileSync(join(packageRoot, 'dist', 'manifest.json'), JSON.stringify(adapter));
   writeFileSync(join(packageRoot, 'dist', 'kb-create.requirements.json'), JSON.stringify({ schema: 'kb.create.requirements/v1', requirements: [] }));
   execFileSync('tar', ['-czf', join(artifactsDir, tarball), '-C', root, 'package']);
@@ -52,20 +62,39 @@ function fixture({ dependencies, additionalPackages = [] } = {}) {
     const dependencyBytes = readFileSync(join(artifactsDir, dependencyTarball));
     stageManifest.push({ name: item.name, version: item.version, tarball: dependencyTarball, sha256: createHash('sha256').update(dependencyBytes).digest('hex') });
   }
+  const platformManifest = [];
+  for (const [index, item] of platformPackages.entries()) {
+    const stagedMatch = stageManifest.find(entry => entry.name === item.name && entry.version === item.version);
+    if (stagedMatch) {
+      writeFileSync(join(platformArtifactsDir, stagedMatch.tarball), readFileSync(join(artifactsDir, stagedMatch.tarball)));
+      const dependencyBytes = readFileSync(join(platformArtifactsDir, stagedMatch.tarball));
+      platformManifest.push({ ...stagedMatch, sha256: createHash('sha256').update(dependencyBytes).digest('hex') });
+      continue;
+    }
+    const dependencyRoot = join(root, `platform-dependency-${index}`);
+    mkdirSync(join(dependencyRoot, 'package'), { recursive: true });
+    writeFileSync(join(dependencyRoot, 'package', 'package.json'), JSON.stringify({ name: item.name, version: item.version }));
+    const dependencyTarball = `${item.name.split('/').at(-1)}-${item.version}.tgz`;
+    execFileSync('tar', ['-czf', join(platformArtifactsDir, dependencyTarball), '-C', dependencyRoot, 'package']);
+    const dependencyBytes = readFileSync(join(platformArtifactsDir, dependencyTarball));
+    platformManifest.push({ name: item.name, version: item.version, tarball: dependencyTarball, sha256: createHash('sha256').update(dependencyBytes).digest('hex') });
+  }
+  writeFileSync(join(platformArtifactsDir, 'manifest.json'), JSON.stringify(platformManifest));
   writeFileSync(join(artifactsDir, 'manifest.json'), JSON.stringify(stageManifest));
   createMarketplaceReleaseManifest({ artifactsDir, config, candidate, outputPath: manifestPath });
-  return { root, artifactsDir, manifestPath };
+  return { root, artifactsDir, platformArtifactsDir, manifestPath };
 }
 
 test('reader accepts internal runtime dependencies and checks exact closure after reading every archive', () => {
   const f = fixture({
-    dependencies: { '@kb-labs/shared-contracts': 'workspace:*' },
+    dependencies: { '@kb-labs/shared-contracts': '^4.2.0' },
     additionalPackages: [{ name: '@kb-labs/shared-contracts', version: '4.2.0' }],
   });
   try {
     const result = readMarketplaceReleaseManifest({
       path: f.manifestPath,
       artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
       expectedCandidate: candidate,
       expectedMarketplacePackages: config.marketplacePackages,
       configuredAdapters: ['@kb-labs/adapters-fs'],
@@ -73,6 +102,10 @@ test('reader accepts internal runtime dependencies and checks exact closure afte
     });
     assert.deepEqual(result.adapters.map(row => row.package), ['@kb-labs/adapters-fs']);
     assert.deepEqual(result.marketplaceDefaults.map(row => row.package), ['@kb-labs/adapters-fs']);
+    assert.deepEqual(result.adapters[0].runtimeDependencies.map(({ package: name, range, version, dependencyType, owner }) => ({ name, range, version, dependencyType, owner })), [
+      { name: '@kb-labs/shared-contracts', range: '^4.2.0', version: '4.2.0', dependencyType: 'dependency', owner: 'marketplace' },
+    ]);
+    assert.deepEqual(result.adapters[0].runtimeDependencies[0].source, source);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
@@ -98,6 +131,7 @@ test('reader rejects staged Marketplace packages outside the complete runtime cl
     assert.throws(() => readMarketplaceReleaseManifest({
       path: f.manifestPath,
       artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
       expectedCandidate: candidate,
       expectedMarketplacePackages: config.marketplacePackages,
       configuredAdapters: ['@kb-labs/adapters-fs'],
@@ -114,6 +148,7 @@ test('projects only metadata and pins tied to the verified Marketplace candidate
     const result = readMarketplaceReleaseManifest({
       path: f.manifestPath,
       artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
       expectedCandidate: candidate,
       expectedMarketplacePackages: config.marketplacePackages,
       configuredAdapters: ['@kb-labs/adapters-fs'],
@@ -131,6 +166,7 @@ test('fails closed when the verified Marketplace candidate manifest is absent', 
   assert.throws(() => readMarketplaceReleaseManifest({
     path: undefined,
     artifactsDir: '/does/not/exist',
+    platformArtifactsDir: '/does/not/exist',
     expectedCandidate: candidate,
     expectedMarketplacePackages: config.marketplacePackages,
     configuredAdapters: ['@kb-labs/adapters-fs'],
@@ -144,6 +180,7 @@ test('rejects candidate identity and stage manifest substitution', () => {
     assert.throws(() => readMarketplaceReleaseManifest({
       path: f.manifestPath,
       artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
       expectedCandidate: { ...candidate, commitSha: 'c'.repeat(40) },
       expectedMarketplacePackages: config.marketplacePackages,
       configuredAdapters: ['@kb-labs/adapters-fs'],
@@ -153,6 +190,7 @@ test('rejects candidate identity and stage manifest substitution', () => {
     assert.throws(() => readMarketplaceReleaseManifest({
       path: f.manifestPath,
       artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
       expectedCandidate: candidate,
       expectedMarketplacePackages: config.marketplacePackages,
       configuredAdapters: ['@kb-labs/adapters-fs'],
@@ -172,6 +210,7 @@ test('rejects substituted tarball bytes and metadata/pin digests detached from s
     assert.throws(() => readMarketplaceReleaseManifest({
       path: f.manifestPath,
       artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
       expectedCandidate: candidate,
       expectedMarketplacePackages: config.marketplacePackages,
       configuredAdapters: ['@kb-labs/adapters-fs'],
@@ -191,6 +230,7 @@ test('rejects Marketplace pins bound to a different platform candidate version',
     assert.throws(() => readMarketplaceReleaseManifest({
       path: f.manifestPath,
       artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
       expectedCandidate: candidate,
       expectedMarketplacePackages: config.marketplacePackages,
       configuredAdapters: ['@kb-labs/adapters-fs'],
@@ -210,6 +250,7 @@ test('reader recalculates Marketplace SRI from the verified tarball bytes', () =
     assert.throws(() => readMarketplaceReleaseManifest({
       path: f.manifestPath,
       artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
       expectedCandidate: candidate,
       expectedMarketplacePackages: config.marketplacePackages,
       configuredAdapters: ['@kb-labs/adapters-fs'],
@@ -229,11 +270,69 @@ test('reader recalculates adapter metadata from the verified tarball manifest', 
     assert.throws(() => readMarketplaceReleaseManifest({
       path: f.manifestPath,
       artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
       expectedCandidate: candidate,
       expectedMarketplacePackages: config.marketplacePackages,
       configuredAdapters: ['@kb-labs/adapters-fs'],
       marketplaceSources: [source],
     }), /derived from verified Marketplace tarball/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('projects exact platform artifacts for dependencies and required peers, skipping optional peers', () => {
+  const f = fixture({
+    dependencies: { '@kb-labs/core-platform': '^5.1.0' },
+    peerDependencies: { '@kb-labs/sdk': '^3.0.0', '@kb-labs/optional-hook': '^1.0.0' },
+    peerDependenciesMeta: { '@kb-labs/optional-hook': { optional: true } },
+    additionalPackages: [
+      { name: '@kb-labs/core-platform', version: '5.1.2' },
+      { name: '@kb-labs/sdk', version: '3.2.0' },
+    ],
+    platformPackages: [
+      { name: '@kb-labs/core-platform', version: '5.1.2' },
+      { name: '@kb-labs/sdk', version: '3.2.0' },
+    ],
+  });
+  try {
+    const result = readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    });
+    assert.deepEqual(result.adapters[0].runtimeDependencies.map(({ package: name, range, version, dependencyType, owner }) => ({ name, range, version, dependencyType, owner })), [
+      { name: '@kb-labs/core-platform', range: '^5.1.0', version: '5.1.2', dependencyType: 'dependency', owner: 'platform' },
+      { name: '@kb-labs/sdk', range: '^3.0.0', version: '3.2.0', dependencyType: 'peer', owner: 'platform' },
+    ]);
+    for (const dep of result.adapters[0].runtimeDependencies) {
+      assert.match(dep.sha256, /^[a-f0-9]{64}$/);
+      assert.match(dep.integrity, /^sha512-/);
+    }
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('rejects candidate target versions that do not satisfy Marketplace dependency ranges', () => {
+  const f = fixture({
+    dependencies: { '@kb-labs/core-platform': '^5.1.0' },
+    additionalPackages: [{ name: '@kb-labs/core-platform', version: '6.0.0' }],
+  });
+  try {
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    }), /requires @kb-labs\/core-platform@\^5\.1\.0, but candidate provides 6\.0\.0/);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

@@ -91,6 +91,7 @@ const marketplaceRelease = flow === 'platform'
   ? readMarketplaceReleaseManifest({
       path: marketplaceReleaseManifestPath,
       artifactsDir: marketplaceArtifactsDir,
+      platformArtifactsDir: artifactsDir,
       expectedCandidate: {
         id: required('--marketplace-candidate-id'),
         commitSha: required('--marketplace-commit-sha'),

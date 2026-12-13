@@ -3,13 +3,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, relative, resolve, sep, join } from 'node:path';
 import { createMarketplaceReleaseManifest, computeMarketplaceArtifactClosure, readMarketplacePackageJSON } from './marketplace-release-artifact.mjs';
 import { isDeepStrictEqual } from 'node:util';
+import semver from 'semver';
 
 const SCHEMA = 'kb.create.marketplace-release-manifest/v2';
 const EXACT_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const SHA256 = /^[a-f0-9]{64}$/i;
 const SRI_TOKEN = /^(?:sha1|sha256|sha384|sha512)-[A-Za-z0-9+/]+={0,2}$/;
 
-export function readMarketplaceReleaseManifest({ path, artifactsDir, expectedCandidate, configuredAdapters, expectedMarketplacePackages, marketplaceSources }) {
+export function readMarketplaceReleaseManifest({ path, artifactsDir, platformArtifactsDir, expectedCandidate, configuredAdapters, expectedMarketplacePackages, marketplaceSources }) {
   if (!path) throw new Error('verified Marketplace release manifest is required');
 
   let input;
@@ -102,7 +103,97 @@ export function readMarketplaceReleaseManifest({ path, artifactsDir, expectedCan
   if (!isDeepStrictEqual(adapters, derived.adapters) || !isDeepStrictEqual(marketplaceDefaults, derived.marketplaceDefaults)) {
     throw new Error('verified Marketplace metadata and pins are not derived from verified Marketplace tarball bytes');
   }
+  const runtimeDependencies = platformArtifactsDir
+    ? deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsDir: artifactsDir, adapters, marketplaceSource: marketplaceSources[0] })
+    : undefined;
+  if (!runtimeDependencies) throw new Error('verified platform candidate artifacts are required to resolve Marketplace runtime dependencies');
+  for (const adapter of adapters) adapter.runtimeDependencies = runtimeDependencies.get(adapter.package);
   return { adapters, marketplaceDefaults };
+}
+
+function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsDir, adapters, marketplaceSource }) {
+  const targets = new Map();
+  const platformNames = new Set();
+  const packageJSONByName = new Map();
+  const readTargets = (directory, label) => {
+    const manifestPath = join(directory, 'manifest.json');
+    let rows;
+    try { rows = JSON.parse(readFileSync(manifestPath, 'utf8')); }
+    catch (error) { throw new Error(`cannot read ${label} artifact manifest: ${error.message}`); }
+    if (!Array.isArray(rows)) throw new Error(`${label} artifact manifest must contain an array`);
+    for (const row of rows) {
+      if (!row || typeof row.name !== 'string' || typeof row.version !== 'string' || typeof row.tarball !== 'string' || !SHA256.test(row.sha256 ?? '')) {
+        throw new Error(`${label} artifact manifest contains an incomplete package identity`);
+      }
+      const tarballPath = stageTarballPath(directory, row.tarball, row.name);
+      const bytes = readFileSync(tarballPath);
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      if (sha256 !== row.sha256.toLowerCase()) throw new Error(`${label} package ${row.name} sha256 does not match artifact bytes`);
+      const packageJSON = readMarketplacePackageJSON(tarballPath, row.name);
+      if (packageJSON.name !== row.name || packageJSON.version !== row.version) {
+        throw new Error(`${label} package ${row.name} identity/version does not match artifact bytes`);
+      }
+      const target = {
+        version: row.version,
+        sha256,
+        integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+        packageJSON,
+      };
+      const previous = targets.get(row.name);
+      if (previous && (previous.version !== target.version || previous.sha256 !== target.sha256 || previous.integrity !== target.integrity)) {
+        throw new Error(`candidate package sets contain conflicting exact artifacts for ${row.name}`);
+      }
+      targets.set(row.name, target);
+      if (label === 'platform candidate') platformNames.add(row.name);
+      packageJSONByName.set(row.name, packageJSON);
+    }
+  };
+  readTargets(resolve(platformArtifactsDir), 'platform candidate');
+  readTargets(resolve(marketplaceArtifactsDir), 'Marketplace candidate');
+
+  const result = new Map();
+  for (const adapter of adapters) {
+    const rows = new Map();
+    const visited = new Set();
+    const visit = owner => {
+      if (visited.has(owner)) return;
+      visited.add(owner);
+      const ownerPackageJSON = packageJSONByName.get(owner);
+      if (!ownerPackageJSON) throw new Error(`verified Marketplace package bytes are missing for runtime dependency owner ${owner}`);
+      const optionalPeers = new Set(Object.entries(ownerPackageJSON.peerDependenciesMeta ?? {})
+        .filter(([, metadata]) => metadata?.optional === true).map(([name]) => name));
+      for (const [section, dependencyType] of [['dependencies', 'dependency'], ['optionalDependencies', 'optional'], ['peerDependencies', 'peer']]) {
+        for (const [name, range] of Object.entries(ownerPackageJSON[section] ?? {})) {
+          if (section === 'peerDependencies' && optionalPeers.has(name)) continue;
+          if (!name.startsWith('@kb-labs/')) continue;
+          if (typeof range !== 'string' || range.startsWith('workspace:') || range.startsWith('link:') || !semver.validRange(range)) {
+            throw new Error(`${owner} has an unresolved internal ${section} range for ${name}: ${String(range)}`);
+          }
+          const target = targets.get(name);
+          if (!target) throw new Error(`${owner} requires internal package ${name}, which is absent from both verified candidate package sets`);
+          if (!semver.satisfies(target.version, range, { includePrerelease: true })) {
+            throw new Error(`${owner} requires ${name}@${range}, but candidate provides ${target.version}`);
+          }
+          const key = `${name}\0${range}\0${dependencyType}`;
+          const ownerType = platformNames.has(name) ? 'platform' : 'marketplace';
+          rows.set(key, {
+            package: name,
+            range,
+            version: target.version,
+            sha256: target.sha256,
+            integrity: target.integrity,
+            dependencyType,
+            owner: ownerType,
+            ...(ownerType === 'marketplace' ? { source: marketplaceSource } : {}),
+          });
+          visit(name);
+        }
+      }
+    };
+    visit(adapter.package);
+    result.set(adapter.package, [...rows.values()].sort((a, b) => a.package.localeCompare(b.package) || a.range.localeCompare(b.range) || a.dependencyType.localeCompare(b.dependencyType)));
+  }
+  return result;
 }
 
 function verifyCandidateIdentity(actual, expected) {

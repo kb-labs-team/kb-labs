@@ -28,6 +28,7 @@ export async function deliverMarketplaceCandidate({
   const verified = readMarketplaceReleaseManifest({
     path: manifestPath,
     artifactsDir: stageDirectory,
+    platformArtifactsDir,
     expectedCandidate: candidate,
     expectedMarketplacePackages: releaseConfig.marketplacePackages,
     configuredAdapters: configuredAdapterPackageNames(releaseConfig.adapters),
@@ -103,6 +104,7 @@ export async function verifyMarketplaceCandidateRegistry({
   const verified = readMarketplaceReleaseManifest({
     path: join(stageDirectory, 'marketplace-release-manifest.json'),
     artifactsDir: stageDirectory,
+    platformArtifactsDir,
     expectedCandidate: candidate,
     expectedMarketplacePackages: releaseConfig.marketplacePackages,
     configuredAdapters: configuredAdapterPackageNames(releaseConfig.adapters),
@@ -150,6 +152,7 @@ export async function verifyMarketplacePlatformRuntimeDependencies({
   const verified = readMarketplaceReleaseManifest({
     path: join(marketplaceDir, 'marketplace-release-manifest.json'),
     artifactsDir: marketplaceDir,
+    platformArtifactsDir: platformDir,
     expectedCandidate: candidate,
     expectedMarketplacePackages: releaseConfig.marketplacePackages,
     configuredAdapters: configuredAdapterPackageNames(releaseConfig.adapters),

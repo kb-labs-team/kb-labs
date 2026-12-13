@@ -207,7 +207,7 @@ test('rejects a Marketplace runtime range that does not select the platform cand
     artifactsDir: f.artifactsDir, candidate, tag: 'candidate-x', releaseConfig: f.releaseConfig,
     platformArtifactsDir: f.platformArtifactsDir, publishPackage: f.publishPackage,
     retryDelayMs: 0, maxAttempts: 1,
-  }), /requires @kb-labs\/sdk@\^3\.0\.0, but candidate platform provides 2\.0\.0/);
+  }), /requires @kb-labs\/sdk@\^3\.0\.0, but candidate provides 2\.0\.0/);
   assert.equal(f.publishCalls.length, 0);
 });
 
