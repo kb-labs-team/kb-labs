@@ -23,6 +23,8 @@ import { discoverManifests } from '../discover';
 import { registerManifests } from '../register';
 import { createRegistry as createCommandRegistry } from '../service';
 
+const FIXTURE_ARTIFACT_SHA256 = 'a'.repeat(64);
+
 async function makePlugin(dir: string, id: string, commandPath: string, version = '1.0.0'): Promise<string> {
   await fs.mkdir(path.join(dir, 'dist'), { recursive: true });
   await fs.writeFile(path.join(dir, 'dist', 'run.js'), 'export default async () => 0;');
@@ -61,7 +63,7 @@ async function writeLock(
       lock.plugins[id] = source === 'platform'
         ? createMarketplaceEntry({ ...entryOptions, source, package: packageName, resolvedPath: path.relative(root, dir) })
         : createMarketplaceEntry({ ...entryOptions, source, package: packageName,
-            marketplaceSource: 'registry', signatureStatus: 'verified' });
+            artifactSha256: FIXTURE_ARTIFACT_SHA256, marketplaceSource: 'registry', signatureStatus: 'verified' });
     }
   }
   await writeMarketplaceLock(root, lock);
@@ -79,6 +81,7 @@ async function writeStorePin(kbHome: string, id: string, dir: string): Promise<v
     version: '1.0.0',
     kind: 'plugin',
     integrity,
+    artifactSha256: FIXTURE_ARTIFACT_SHA256,
     installedAt: new Date().toISOString(),
   }, null, 2));
 }

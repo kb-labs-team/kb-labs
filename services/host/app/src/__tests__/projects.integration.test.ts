@@ -660,6 +660,7 @@ describe("kb-host project routing", () => {
       };
       const tarball = await readFile(join(packedRoot, packed.filename));
       const tarballIntegrity = `sha512-${createHash("sha512").update(tarball).digest("base64")}`;
+      const tarballSha256 = createHash("sha256").update(tarball).digest("hex");
       tarballServer = createServer((_request, response) => {
         response.writeHead(200, { "content-type": "application/octet-stream" });
         response.end(tarball);
@@ -675,7 +676,7 @@ describe("kb-host project routing", () => {
       const extensionStore = await import(pathToFileURL(extensionStorePath).href) as {
         createExtensionStore(options: { root: string; platformRoot?: string }): {
           resolve(request: { name: string; version: string; kind: "plugin"; spec: string; expectedIntegrity?: string }): Promise<{
-            entry: { integrity: string };
+            entry: { integrity: string; artifactSha256?: string };
             entryDir: string;
             packageRoot: string;
           }>;
@@ -705,6 +706,7 @@ describe("kb-host project routing", () => {
         createMarketplaceEntry(options: {
           version: string;
           integrity: string;
+          artifactSha256: string;
           source: "marketplace";
           package: string;
           primaryKind: "plugin";
@@ -721,6 +723,7 @@ describe("kb-host project routing", () => {
       lock.plugins["@kb-labs/commit"] = discovery.createMarketplaceEntry({
         version: packageJson.version,
         integrity: installed.entry.integrity,
+        artifactSha256: tarballSha256,
         source: "marketplace",
         package: "@kb-labs/commit",
         primaryKind: "plugin",
