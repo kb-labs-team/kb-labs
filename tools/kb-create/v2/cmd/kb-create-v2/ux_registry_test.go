@@ -269,8 +269,10 @@ func TestNewDiagCauseIsVisibleAndRedactedAtDoctorCommandBoundary(t *testing.T) {
 	}
 }
 
-// case: S-203.11, PC-003.2
+// case: S-203.11, PC-003.2, S-349.2
 func TestDoctorMissingReceiptUsesSharedHumanAndJSONBoundary(t *testing.T) {
+	correlationIDs := make(map[string]bool)
+	const expectedHint = "Run `kb-create install` to create the platform, then retry `kb-create doctor`."
 	for _, mode := range []string{"human", "json"} {
 		t.Run(mode, func(t *testing.T) {
 			root := newRootCommand()
@@ -283,12 +285,38 @@ func TestDoctorMissingReceiptUsesSharedHumanAndJSONBoundary(t *testing.T) {
 				t.Fatalf("exit = %d, want 1; stdout=%s stderr=%s", code.Code(), stdout.String(), stderr.String())
 			}
 			visible := stdout.String() + stderr.String()
+			var correlationID string
 			if mode == "json" {
 				if err := result.ValidateMachineResult(stdout.Bytes()); err != nil {
 					t.Fatalf("result: %v; stdout=%s", err, stdout.String())
 				}
+				var envelope struct {
+					Error struct {
+						CorrelationID string `json:"correlationId"`
+						Hint          string `json:"hint"`
+					} `json:"error"`
+				}
+				if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
+					t.Fatalf("decode diagnostic: %v; stdout=%s", err, stdout.String())
+				}
+				correlationID = envelope.Error.CorrelationID
+				if envelope.Error.Hint != expectedHint {
+					t.Fatalf("JSON hint = %q, want %q", envelope.Error.Hint, expectedHint)
+				}
+			} else {
+				match := regexp.MustCompile(`(?m)^\s*↳ correlationId: ([A-Za-z0-9][A-Za-z0-9._-]{7,127})$`).FindStringSubmatch(visible)
+				if len(match) == 2 {
+					correlationID = match[1]
+				}
 			}
-			if !strings.Contains(visible, "KB_INSTALL_RECEIPT_UNAVAILABLE") || !strings.Contains(strings.ToLower(visible), "correlation") || !strings.Contains(visible, "Run `kb-create install`") {
+			if !diag.IsValidCorrelationID(correlationID) {
+				t.Fatalf("%s diagnostic lacks a valid correlation ID: %s", mode, visible)
+			}
+			if correlationIDs[correlationID] {
+				t.Fatalf("%s diagnostic reused correlation ID %q", mode, correlationID)
+			}
+			correlationIDs[correlationID] = true
+			if !strings.Contains(visible, "KB_INSTALL_RECEIPT_UNAVAILABLE") || !strings.Contains(visible, expectedHint) {
 				t.Fatalf("missing-receipt failure lacks code, correlation, or next step: %s", visible)
 			}
 		})
