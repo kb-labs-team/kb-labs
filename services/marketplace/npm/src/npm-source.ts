@@ -17,7 +17,6 @@ import type {
   MarketplaceSource,
   MarketplaceInstallOptions,
   MarketplaceBootstrapRuntimeDependency,
-  MarketplaceBootstrapRequest,
   ResolvedPackage,
   InstalledPackage,
 } from '@kb-labs/marketplace-contracts';

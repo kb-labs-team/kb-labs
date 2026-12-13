@@ -1827,7 +1827,7 @@ async function withMarketplaceMutationFileLock<T>(lockPath: string, externalToke
     } catch (error) {
       if (!isAlreadyExists(error)) { throw error; }
       if (Date.now() >= deadline) { throw marketplaceMutationBusyError(await readMarketplaceMutationOwner(lockPath), lockPath); }
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise(resolve => { setTimeout(resolve, 50); });
     }
   }
   try { return await action(); }

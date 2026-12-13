@@ -360,7 +360,7 @@ describe('NpmPackageSource', () => {
       expect(installed.integrity).toBe(resolved.integrity);
       expect(await fs.readFile(path.join(installed.packageRoot, 'package.json'), 'utf8')).toContain(packageId);
     } finally {
-      if (!registryClosed) await registry.close();
+      if (!registryClosed) { await registry.close(); }
       await fs.rm(fixtureRoot, { recursive: true, force: true });
       await fs.rm(root, { recursive: true, force: true });
       await fs.rm(cacheRoot, { recursive: true, force: true });

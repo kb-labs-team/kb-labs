@@ -14,7 +14,6 @@ import { MarketplaceService } from "@kb-labs/marketplace-core";
 import { createExtensionStore } from "@kb-labs/core-extension-store";
 import * as path from "node:path";
 import type { ILogger } from "@kb-labs/core-platform";
-import type { MarketplaceBootstrapRequest } from "@kb-labs/marketplace-contracts";
 import {
   NpmPackageSource,
   RegistryCatalogClient,

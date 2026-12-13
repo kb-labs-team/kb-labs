@@ -417,7 +417,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     const firstInstall = service.install({ scope: 'platform' }, [`${pin.package}@${pin.version}`]);
     await started;
     const secondInstall = secondService.install({ scope: 'platform' }, [`${pin.package}@${pin.version}`]);
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await new Promise(resolve => { setTimeout(resolve, 100); });
     expect(source.installed).toEqual([pin.package]);
     unblockFirstInstall();
     await Promise.all([firstInstall, secondInstall]);
