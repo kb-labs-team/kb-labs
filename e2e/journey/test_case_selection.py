@@ -310,6 +310,8 @@ class CaseJourneySelectionTests(unittest.TestCase):
                 self.assertEqual(Path(child_env["KB_HOME"]), Path(child_env["HOME"]) / ".kb")
                 self.assertEqual(Path(child_env["KB_PLATFORM_ROOT"]), Path(child_env["HOME"]) / "platform")
                 self.assertNotIn("KB_NET_OFFSET", child_env)
+            owner_line = next(iter(_case_declarations(
+                "e2e/journey/service_runner.py", Path(__file__).resolve().parents[2])))
             self.assertEqual(json.loads(output.getvalue()), {
                 "selection": ["S-042"], "steps": ["S-042.1"],
                 "owners": {"service-local:explore": ["S-042.1"],
@@ -324,6 +326,14 @@ class CaseJourneySelectionTests(unittest.TestCase):
                         "platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
                     "service-secured:explore": {
                         "platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
+                },
+                "selectedOwningSourcesByRunner": {
+                    "service-local:explore": {
+                        "platform readiness (gateway + baseline project and selected services)": {
+                            "S-042.1": [f"e2e/journey/service_runner.py:{owner_line}"]}},
+                    "service-secured:explore": {
+                        "platform readiness (gateway + baseline project and selected services)": {
+                            "S-042.1": [f"e2e/journey/service_runner.py:{owner_line}"]}},
                 },
                 "selectedClaimOwners": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
             })

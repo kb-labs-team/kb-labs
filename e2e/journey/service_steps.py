@@ -29,6 +29,14 @@ class JourneyContractError(RuntimeError):
 class StructuredJourneyError(RuntimeError):
     """A journey failure retaining the code and message from its structured owner."""
 
+    def __init__(self, error: Mapping[str, Any]):
+        code = error.get("code")
+        message = error.get("message")
+        if not isinstance(code, str) or not isinstance(message, str):
+            raise ValueError("structured journey error requires string code and message")
+        super().__init__(f"{code}: {message}")
+        self.error = {"code": code, "message": message}
+
 
 @lru_cache(maxsize=128)
 def _journey_calls_by_line(path: str, modified_ns: int, size: int) -> dict[int, tuple[ast.Call, ...]]:
@@ -39,15 +47,6 @@ def _journey_calls_by_line(path: str, modified_ns: int, size: int) -> dict[int, 
         for line in range(call.lineno, call.end_lineno + 1):
             calls_by_line.setdefault(line, []).append(call)
     return {line: tuple(calls) for line, calls in calls_by_line.items()}
-
-    def __init__(self, error: Mapping[str, Any]):
-        code = error.get("code")
-        message = error.get("message")
-        if not isinstance(code, str) or not isinstance(message, str):
-            raise ValueError("structured journey error requires string code and message")
-        super().__init__(f"{code}: {message}")
-        self.error = {"code": code, "message": message}
-
 
 _active_memory_step: ContextVar[tuple[str, frozenset[str], frozenset[str]] | None] = ContextVar(
     "active_journey_memory_step", default=None)

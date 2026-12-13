@@ -263,15 +263,16 @@ run_journey() {
     -e KB_JOURNEY_RUNNER_SELECTOR -e KB_JOURNEY_SERVICE_PROFILE -e KB_JOURNEY_CASES
     -e KB_JOURNEY_SELECTED_STEPS -e KB_JOURNEY_PREREQUISITE_STEPS -e KB_JOURNEY_PREREQUISITE_FLOWS
     -e KB_JOURNEY_SELECTED_OWNING_STEPS -e KB_JOURNEY_SELECTED_CAPABILITIES
-    -e KB_JOURNEY_SELECTED_OWNING_SOURCES
   )
   if [[ -n "$selection_json" ]]; then
-    completion_owners="$(python3 -c 'import json,sys; plan=json.load(sys.stdin); print(json.dumps(plan["selectedOwningStepsByRunner"].get(sys.argv[1], {}), separators=(",",":")))' \
+    completion_owners="$(python3 -c 'import json,sys; plan=json.load(sys.stdin); owners=plan["selectedOwningStepsByRunner"]; print(json.dumps(owners[sys.argv[1]], separators=(",",":")) if sys.argv[1] in owners else "")' \
       "$runner_selector" <<< "$selection_json")"
-    runner_env+=(-e "KB_JOURNEY_SELECTED_COMPLETION_OWNERS=$completion_owners")
-    completion_sources="$(python3 -c 'import json,sys; plan=json.load(sys.stdin); print(json.dumps(plan.get("selectedOwningSourcesByRunner", {}).get(sys.argv[1], {}), separators=(",",":")))' \
-      "$runner_selector" <<< "$selection_json")"
-    runner_env+=(-e "KB_JOURNEY_SELECTED_OWNING_SOURCES=$completion_sources")
+    if [[ -n "$completion_owners" ]]; then
+      runner_env+=(-e "KB_JOURNEY_SELECTED_COMPLETION_OWNERS=$completion_owners")
+      completion_sources="$(python3 -c 'import json,sys; plan=json.load(sys.stdin); print(json.dumps(plan.get("selectedOwningSourcesByRunner", {}).get(sys.argv[1], {}), separators=(",",":")))' \
+        "$runner_selector" <<< "$selection_json")"
+      runner_env+=(-e "KB_JOURNEY_SELECTED_OWNING_SOURCES=$completion_sources")
+    fi
   fi
   RUN_INDEX=$((RUN_INDEX + 1))
   echo "==> $front_door / $scenario / $variant"

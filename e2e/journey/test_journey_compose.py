@@ -76,7 +76,7 @@ http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
             args_out = Path(temp) / "npx-args.txt"
             env = isolated_environment(
                 Path(temp) / "home", bin_dir,
-                required_tools=("bash", "python3", "curl", "sed", "mktemp", "mkdir", "rm", "dirname", "kill", "sleep", "env", "ps", "lsof"),
+                required_tools=("bash", "python3", "curl", "cat", "sed", "mktemp", "mkdir", "rm", "dirname", "kill", "sleep", "env", "ps", "lsof"),
                 overrides={"NPX_ARGS_OUT": str(args_out), "RUNNER_TEMP": temp})
             script = (
                 'set -e\n'
@@ -90,7 +90,7 @@ http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
             )
             result = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True,
                                     text=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, 0, f"{result.stderr}\n{result.stdout}")
             self.assertIn("lane=none compose=0", result.stdout)
             self.assertIn("stopped", result.stdout)
             self.assertNotIn("Docker Compose", result.stderr)
@@ -204,6 +204,9 @@ printf '%s\\n' "$@" > "$COMPOSE_ARGS_OUT"
         with tempfile.TemporaryDirectory(prefix="journey-compose-render-") as temp:
             bin_dir = Path(temp) / "bin"
             bin_dir.mkdir()
+            git = bin_dir / "git"
+            git.write_text("#!/bin/sh\nprintf 'test-revision\\n'\n")
+            git.chmod(0o755)
             compose_command = require_compose_command(self)
             env = isolated_environment(Path(temp) / "home", bin_dir,
                                        required_tools=("bash", "git", "dirname", "id", "node", "python3", "mktemp", "rm",

@@ -64,7 +64,7 @@ run_journey service-local:explore agent explore default
 exit "$status"
 '''], check=True, capture_output=True, text=True)
         self.assertEqual(result.stderr.splitlines(), [
-            "agent:commit {} unset",
+            "agent:commit unset unset",
             'service-local:explore {"workflow owner":["S-002.1"]} {"workflow owner":{"S-002.1":["e2e/journey/workflow_steps.py:42"]}}',
             "service-local:explore unset unset",
         ])
