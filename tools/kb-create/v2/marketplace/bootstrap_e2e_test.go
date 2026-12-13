@@ -123,7 +123,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if len(sealedInitial) == 0 {
 		t.Fatal("candidate stage receipt contains no sealed package artifacts")
 	}
-	writeJourneyMarketplaceConfig(t, stage, registry.server.URL)
+	writeJourneyMarketplaceConfig(t, layout, registry.server.URL)
 
 	lease, err := marketplace.AcquireMutationLease(context.Background(), installRoot)
 	if err != nil {
@@ -192,7 +192,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if err := installJourneyPlan(t, layout, updateStage, updatePlan, updateCatalog, initialCatalog, registry, sharedRegistryURL, updatePackages); err != nil {
 		t.Fatalf("install exact healthy-host candidate artifacts: %v", err)
 	}
-	writeJourneyMarketplaceConfig(t, updateStage, registry.server.URL)
+	writeJourneyMarketplaceConfig(t, layout, registry.server.URL)
 	sealedUpdate := bootstrapArtifacts(updatePlan.Artifacts)
 	updateInstalls, err := bootstrap.Bootstrap(context.Background(), updateStage, updatePins, preservedV1, sealedUpdate, updatePlan.PlatformRuntimeArtifacts)
 	if err != nil {
@@ -1265,14 +1265,63 @@ func assertMarketplaceDefaultsMatch(t *testing.T, want, got []contracts.Marketpl
 	}
 }
 
-func writeJourneyMarketplaceConfig(t *testing.T, stage, sourceURL string) {
+func writeJourneyMarketplaceConfig(t *testing.T, layout versionroot.Layout, sourceURL string) {
 	t.Helper()
 	config, err := json.Marshal(map[string]any{"marketplace": map[string]any{"sources": []any{map[string]string{"kind": "npm", "url": sourceURL}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stage, ".kb", "kb.config.jsonc"), config, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(layout.SharedStateDir(), "kb.config.jsonc"), config, 0o600); err != nil {
 		t.Fatalf("write Marketplace test source config: %v", err)
+	}
+}
+
+func TestJourneyMarketplaceConfigUsesSharedRuntimeStateAcrossUpdate(t *testing.T) {
+	layout, err := versionroot.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialStage, err := layout.StageInitial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	installationID, err := versionroot.InstallationIDForPath(initialStage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := receipt.Write(initialStage, contracts.InstallReceipt{
+		InstallationID: installationID,
+		Plan:           contracts.ResolvedInstallPlan{ServiceGraph: contracts.ServiceGraph{PlatformVersion: "1.0.0"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	activeV1, err := layout.ActivateInitial(initialStage, "1.0.0", "initial-plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const sourceURL = "http://127.0.0.1:41234"
+	writeJourneyMarketplaceConfig(t, layout, sourceURL)
+	updateStage, err := layout.Stage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(updateStage, ".kb", "kb.config.jsonc")
+	if _, err := os.Lstat(configPath); !os.IsNotExist(err) {
+		t.Fatalf("update stage contains shared Marketplace config at %s: %v", configPath, err)
+	}
+	sharedConfig := filepath.Join(layout.SharedStateDir(), "kb.config.jsonc")
+	if content, err := os.ReadFile(sharedConfig); err != nil || !bytes.Contains(content, []byte(sourceURL)) {
+		t.Fatalf("shared Marketplace config = %q, err=%v", content, err)
+	}
+
+	activeV2, err := layout.ActivateUpdate(updateStage, "1.0.1", "update-plan", activeV1, versionroot.UpdateMetadata{SnapshotID: "config-state-test"})
+	if err != nil {
+		t.Fatalf("activate update without copying shared config into version root: %v", err)
+	}
+	activeConfig := filepath.Join(activeV2, ".kb", "kb.config.jsonc")
+	if content, err := os.ReadFile(activeConfig); err != nil || !bytes.Contains(content, []byte(sourceURL)) {
+		t.Fatalf("activated shared Marketplace config = %q, err=%v", content, err)
 	}
 }
 
