@@ -97,6 +97,18 @@ journey_phase_start "stage-versioned-origin-assets"
 node "$ROOT/e2e/journey/stage-versioned-origin-assets.mjs" "$TARGET" "$OUT/release"
 journey_phase_end
 
+# Keep only the exact package fixture needed to replay a prepared-candidate
+# failure. The workflow uploads this directory on failure with short retention.
+if [[ -n "${BATCH_PRODUCER_OUTPUT:-}" ]]; then
+  journey_phase_start "stage-failure-candidate-fixture"
+  if ! node "$ROOT/e2e/journey/stage-candidate-fixture.mjs" \
+    "$TARGET/release-index.json" "$PACKAGES" \
+    "$BATCH_PRODUCER_OUTPUT/candidate-fixture"; then
+    echo "Could not stage optional candidate failure fixture; continuing candidate validation." >&2
+  fi
+  journey_phase_end
+fi
+
 # Install the real candidate graph through kb-create's staging and package
 # installer, then run the same built-entrypoint checker used by S-054.16.
 RUNTIME_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/kb-candidate-runtime-root.XXXXXX")"

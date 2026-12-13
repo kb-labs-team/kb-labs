@@ -87,9 +87,19 @@ jobs:
         if: always()
         with:
           name: journey-build-candidate
-          path: ${{ env.BATCH_PRODUCER_OUTPUT }}
+          path: |
+            ${{ env.BATCH_PRODUCER_OUTPUT }}
+            !${{ env.BATCH_PRODUCER_OUTPUT }}/candidate-fixture/**
           if-no-files-found: warn
           retention-days: 90
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: failure()
+        with:
+          name: journey-candidate-fixture
+          path: ${{ env.BATCH_PRODUCER_OUTPUT }}/candidate-fixture
+          if-no-files-found: ignore
+          retention-days: 3
+          compression-level: 0
 
   local:
     name: Installed local journey

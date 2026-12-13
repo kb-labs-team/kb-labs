@@ -101,6 +101,17 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read candidate stage receipt: %v", err)
 	}
+	installationID, err := versionroot.InstallationIDForPath(stage)
+	if err != nil {
+		t.Fatalf("resolve prepared lifecycle install identity: %v", err)
+	}
+	if initialReceipt.InstallationID != "" && initialReceipt.InstallationID != installationID {
+		t.Fatalf("candidate stage receipt identity %q does not match lifecycle root %q", initialReceipt.InstallationID, installationID)
+	}
+	// candidate-runtime-root creates the real initial ownership record but its
+	// receipt is only used for import checks. Bind that receipt to the install
+	// identity before exercising versionroot activation in this lifecycle test.
+	initialReceipt.InstallationID = installationID
 	initialVersion := initialReceipt.Plan.ServiceGraph.PlatformVersion
 	if initialCatalog.Channels[contracts.ChannelStable] != initialVersion {
 		t.Fatalf("candidate stage platform=%s, release index stable=%s", initialVersion, initialCatalog.Channels[contracts.ChannelStable])

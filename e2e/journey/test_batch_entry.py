@@ -1756,6 +1756,15 @@ exec "$REAL_TAR" "$@"
         build_upload = next(step for step in producer_steps
                             if step.get("uses", "").startswith("actions/upload-artifact@"))
         self.assertEqual(build_upload["with"]["name"], "journey-build-candidate")
+        self.assertIn("!${{ env.BATCH_PRODUCER_OUTPUT }}/candidate-fixture/**",
+                      build_upload["with"]["path"])
+        fixture_upload = next(step for step in producer_steps
+                              if step.get("with", {}).get("name") == "journey-candidate-fixture")
+        self.assertEqual(fixture_upload["if"], "failure()")
+        self.assertEqual(fixture_upload["with"]["path"], "${{ env.BATCH_PRODUCER_OUTPUT }}/candidate-fixture")
+        self.assertEqual(fixture_upload["with"]["retention-days"], 3)
+        self.assertEqual(fixture_upload["with"]["compression-level"], 0)
+        self.assertEqual(fixture_upload["with"]["if-no-files-found"], "ignore")
         summary_downloads = [step["with"]["name"] for step in jobs["summary"]["steps"]
                              if step.get("uses", "").startswith("actions/download-artifact@")]
         self.assertEqual(summary_downloads, [
