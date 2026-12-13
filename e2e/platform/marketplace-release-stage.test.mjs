@@ -80,6 +80,39 @@ test('creates a Marketplace-only stage from exact adapter runtime closure bytes'
   }
 });
 
+test('includes configured Marketplace plugin roots and their runtime closure', () => {
+  const root = mkdtempSync(join(tmpdir(), 'journey-marketplace-plugin-stage-'));
+  try {
+    const adapter = artifact(root, '@kb-labs/adapters-test', '1.2.3', {}, {
+      schema: 'kb.adapter/1', id: 'test-storage', version: '1.0.0', implements: 'IStorage',
+      defaultFor: { storage: [] }, configSchema: {}, compatibility: { platformRange: '^2.0.0', sdkRange: '^2.0.0' },
+    });
+    const plugin = artifact(root, '@kb-labs/mind', '2.0.0', {
+      dependencies: { '@kb-labs/shared-http': '^2.0.0' },
+    }, { schema: 'kb.plugin/3', id: '@kb-labs/mind' });
+    const shared = artifact(root, '@kb-labs/shared-http', '2.0.0', {}, undefined);
+    const output = join(root, 'marketplace-candidate');
+    const platformArtifactsDir = join(root, 'platform-artifacts');
+    mkdirSync(platformArtifactsDir, { recursive: true });
+    writeFileSync(join(platformArtifactsDir, 'manifest.json'), '[]');
+
+    const marketplaceConfig = { ...config, marketplacePlugins: ['@kb-labs/mind'] };
+    const staged = prepareMarketplaceReleaseStage({
+      artifacts: [adapter, plugin, shared],
+      config: marketplaceConfig,
+      candidate,
+      outputDir: output,
+    });
+
+    assert.deepEqual(staged.packages.map(row => row.name), [
+      '@kb-labs/adapters-test', '@kb-labs/mind', '@kb-labs/shared-http',
+    ]);
+    assert.deepEqual(staged.manifest.plugins.map(row => row.package), ['@kb-labs/mind']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('fails closed when the E2E input lacks an adapter runtime dependency', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-marketplace-stage-missing-'));
   try {

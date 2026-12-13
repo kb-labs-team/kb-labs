@@ -13,7 +13,11 @@ export function prepareMarketplaceReleaseStage({ artifacts, config, candidate, o
   }
   const packageJSONByName = new Map(artifacts.map(artifact => [artifact.packageJSON.name, artifact.packageJSON]));
   if (packageJSONByName.size !== artifacts.length) throw new Error('Journey package artifacts contain duplicate package names');
-  const closure = computeMarketplaceArtifactClosure(new Set(config.marketplacePackages), packageJSONByName);
+  const marketplaceRoots = new Set([
+    ...config.marketplacePackages,
+    ...(config.marketplacePlugins ?? []),
+  ]);
+  const closure = computeMarketplaceArtifactClosure(marketplaceRoots, packageJSONByName);
   const sourceByName = new Map(artifacts.map(artifact => [artifact.packageJSON.name, artifact]));
   const root = resolve(outputDir);
   mkdirSync(root, { recursive: true });
