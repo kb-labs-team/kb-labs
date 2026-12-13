@@ -1441,8 +1441,8 @@ func (run runnerFunc) Run(ctx context.Context, output io.Writer, name string, ar
 // — confirmed directly against that pnpm version. The fix moves the
 // approval list into pnpm-workspace.yaml's `allowBuilds` map instead, which
 // handles scoped names correctly since it's YAML, not a CLI string.
+// case: S-348.5
 func TestPnpmWritesWorkspaceAllowBuildsList(t *testing.T) {
-	// case: S-348.5
 	root := t.TempDir()
 	items, runner := sealedTestRunner(t, contracts.Artifact{ID: "a", Package: "@kb/a", Version: "1.0.0"})
 	if err := (mustPnpm(t, PnpmConfig{Root: root, Runner: runner, ReleaseCatalog: testReleaseCatalog(t, items...)})).Install(items); err != nil {
@@ -1483,8 +1483,8 @@ func TestPnpmWritesWorkspaceAllowBuildsList(t *testing.T) {
 	}
 }
 
+// case: S-348.5
 func TestSQLiteAdaptersPinTheVerifiedBetterSqliteBuildPolicyVersion(t *testing.T) {
-	// case: S-348.5
 	want := prebuiltNativeBuildVersions["better-sqlite3"]
 	if len(want) != 1 {
 		t.Fatalf("expected one verified prebuilt version, got %#v", want)
