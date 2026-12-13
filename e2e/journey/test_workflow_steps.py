@@ -199,13 +199,14 @@ class WorkflowJourneyTests(unittest.TestCase):
         try:
             with self.assertRaises(AssertionError) as caught:
                 workflow_steps._wait_for_workflow_fixtures(
-                    env={}, cwd=Path("/tmp/fixture"), clock=lambda: clock[0], sleep=fake_sleep)
+                    env={}, cwd=Path("/tmp/fixture"), clock=lambda: clock[0], sleep=fake_sleep,
+                    additional_ids=("e2e-hello",))
         finally:
             workflow_steps.run_cli = original
 
         message = str(caught.exception)
         self.assertIn(
-            "expected IDs: ['journey-cron-target', 'journey-fails', 'journey-hello', 'journey-signal-fails']",
+            "expected IDs: ['e2e-hello', 'journey-cron-target', 'journey-fails', 'journey-hello', 'journey-signal-fails']",
             message,
         )
         self.assertIn("observed IDs: ['journey-hello']", message)

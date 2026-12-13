@@ -157,6 +157,39 @@ def assert_s348_openai_credential_warnings(findings: Sequence[Mapping[str, objec
         raise RuntimeError(f"doctor did not report both optional OpenAI credential warnings: {findings!r}")
 
 
+def assert_s353_marketplace_install_provenance(receipt: Mapping[str, object]) -> None:
+    """Match every selected sealed Marketplace default to its installed receipt record."""
+    plan = receipt.get("plan")
+    pins = plan.get("marketplaceDefaults") if isinstance(plan, Mapping) else None
+    installs = receipt.get("marketplaceInstalls")
+    if not isinstance(pins, list) or not pins or not isinstance(installs, list):
+        raise RuntimeError("installed receipt omitted Marketplace default pins or provenance records")
+    records_by_id = {record.get("id"): record for record in installs
+                     if isinstance(record, Mapping) and isinstance(record.get("id"), str)}
+    if len(records_by_id) != len(installs) or len(pins) != len({
+            pin.get("id") for pin in pins if isinstance(pin, Mapping)}):
+        raise RuntimeError("installed receipt contains duplicate Marketplace default pins or provenance records")
+    pin_ids = {pin.get("id") for pin in pins if isinstance(pin, Mapping)}
+    if set(records_by_id) != pin_ids:
+        raise RuntimeError("installed Marketplace provenance does not cover exactly the sealed default pins")
+    for pin in pins:
+        if not isinstance(pin, Mapping) or not isinstance(pin.get("id"), str):
+            raise RuntimeError("installed plan contains an invalid Marketplace default pin")
+        record = records_by_id.get(pin["id"])
+        source = pin.get("source")
+        expected_source = source.get("kind") if isinstance(source, Mapping) else None
+        expected_source_url = source.get("url") if isinstance(source, Mapping) else None
+        if (not isinstance(record, Mapping)
+                or record.get("package") != pin.get("package")
+                or record.get("version") != pin.get("version")
+                or record.get("sha256") != pin.get("sha256")
+                or record.get("integrity") != pin.get("integrity")
+                or not isinstance(expected_source, str) or record.get("source") != expected_source
+                or not isinstance(expected_source_url, str) or not expected_source_url
+                or record.get("sourceUrl") != expected_source_url):
+            raise RuntimeError(f"Marketplace provenance does not match the sealed default pin {pin['id']!r}")
+
+
 def assert_s348_sqlite_defaults_operate(gateway_url: str, *, env: Mapping[str, str], project_id: str) -> None:
     """Prove installed SQLite defaults persist data through the local Platform API."""
     def call(adapter: str, method: str, *args: object) -> object:
@@ -3515,11 +3548,11 @@ def candidate_commit_install_args(launcher: str, stable_index: Path,
 
 
 @contextmanager
-def _s348_sqlite_fixture_directory(parent_dir: Path, launcher: str,
-                                   run_command: CommandRunner):
+def _temporary_installed_fixture_directory(parent_dir: Path, *, prefix: str, root_name: str,
+                                           launcher: str, run_command: CommandRunner):
     """Stop the disposable host before removing its root; retain it if cleanup fails."""
-    parent = Path(tempfile.mkdtemp(prefix="s348-sqlite-runtime-", dir=parent_dir))
-    rollback_root = parent / "rollback-platform"
+    parent = Path(tempfile.mkdtemp(prefix=prefix, dir=parent_dir))
+    rollback_root = parent / root_name
     operation_error: BaseException | None = None
     try:
         yield parent
@@ -3540,11 +3573,11 @@ def _s348_sqlite_fixture_directory(parent_dir: Path, launcher: str,
         register_preserved_fixture_root(parent)
         if operation_error is not None:
             raise RuntimeError(
-                f"{operation_error}; S-348.8 fixture cleanup also failed: {cleanup_error}; "
+                f"{operation_error}; installed fixture cleanup also failed: {cleanup_error}; "
                 f"fixture root preserved at {parent}"
             ) from operation_error
         raise RuntimeError(
-            f"S-348.8 fixture cleanup failed: {cleanup_error}; fixture root preserved at {parent}"
+            f"installed fixture cleanup failed: {cleanup_error}; fixture root preserved at {parent}"
         ) from cleanup_error
     if operation_error is not None:
         raise operation_error.with_traceback(operation_error.__traceback__)
@@ -3561,7 +3594,9 @@ def run_s348_sqlite_runtime_policy_step(*, launcher: str, stable_index: Path,
         raise RuntimeError("S-348.8 requires the supported Node.js executable used by this Journey")
     real_node = str(Path(real_node).resolve(strict=True))
 
-    with _s348_sqlite_fixture_directory(platform_root.parent, launcher, run_command) as parent:
+    with _temporary_installed_fixture_directory(
+            platform_root.parent, prefix="s348-sqlite-runtime-", root_name="rollback-platform",
+            launcher=launcher, run_command=run_command) as parent:
         wrapper_dir = parent / "node-no-addons"
         wrapper_dir.mkdir()
         node_wrapper = wrapper_dir / "node"
@@ -3673,6 +3708,137 @@ def run_s348_sqlite_runtime_policy_step(*, launcher: str, stable_index: Path,
         verify_rollback_lifecycle()
 
 
+def run_s353_workflow_default_storage_step(*, launcher: str, stable_index: Path,
+                                          platform_root: Path, registry: str,
+                                          run_command: CommandRunner,
+                                          env: Mapping[str, str] | None) -> None:
+    """Install the exact Workflow selection and prove its real run uses Marketplace defaults."""
+    if env is None or "HOME" not in env:
+        raise RuntimeError("S-353.2 requires the isolated installed Journey environment")
+    from adapter_defaults_steps import (_assert_no_project_adapter_config, _project_state_dir, config)
+    from workflow_steps import (_run_id, _terminal_run, _wait_for_workflow_fixtures,
+                                prepare_workflow_fixtures)
+
+    with _temporary_installed_fixture_directory(
+            Path(env["HOME"]), prefix="s353-workflow-defaults-", root_name="platform",
+            launcher=launcher, run_command=run_command) as parent:
+        home = parent
+        root = home / "platform"
+        project = home / "project"
+        project.mkdir()
+        child_env = component_profile_environment(env, home, project, "s353-workflow-defaults", registry)
+        child_env["KB_JOURNEY_PLATFORM_ROOT"] = str(root)
+        answered: set[str] = set()
+
+        def answer_prompts(transcript: str) -> str | None:
+            answers = (
+                ("Scenario [", "\n"),
+                ("Platform channel [", "\n"),
+                ("Optional components [", "workflow\n"),
+                ("Studio access [", "\n"),
+                ("Plugins (comma-separated IDs; blank for none)", "\n"),
+                ("Adapters (comma-separated IDs; blank for automatic providers)", "\n"),
+            )
+            for prefix, answer in answers:
+                if prefix in transcript and prefix not in answered:
+                    answered.add(prefix)
+                    return answer
+            return None
+
+        completed, _ = run_pty_command(
+            [launcher, "install", "--index", str(stable_index), "--platform-root", str(root),
+             "--project-root", str(project)],
+            env=child_env, timeout=1200, on_output=answer_prompts, raise_on_timeout=False,
+        )
+        transcript = completed.stdout or ""
+        if completed.returncode != 0:
+            raise RuntimeError(f"S-353.2 Workflow profile install failed with exit {completed.returncode}: "
+                               f"{transcript[-1800:]}")
+        receipt_path = installed_path(root, "currentLink", ".kb/v2/receipt.json")
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        plan = receipt.get("plan", {})
+        request = plan.get("request", {})
+        if request.get("components") != ["workflow"]:
+            raise RuntimeError(f"S-353.2 install did not select Workflow exactly: {request.get('components')!r}")
+        if (receipt.get("projectCanonicalPath") != str(project.resolve())
+                or not isinstance(receipt.get("projectId"), str) or not receipt["projectId"]):
+            raise RuntimeError("S-353.2 install did not register its fixture project")
+        index = json.loads(Path(stable_index).read_text(encoding="utf-8"))
+        platform_bundle = next((item for item in index.get("platforms", [])
+                                if isinstance(item, dict) and item.get("serviceSelection")), None)
+        if not isinstance(platform_bundle, dict):
+            raise RuntimeError("S-353.2 sealed index omitted component-selection metadata")
+        service_ids = {row.get("id") for row in plan.get("serviceGraph", {}).get("services", [])
+                       if isinstance(row, dict)}
+        if service_ids != selected_component_service_ids(platform_bundle, ("workflow",)):
+            raise RuntimeError("S-353.2 installed plan did not resolve exactly the Workflow-selected service graph")
+        assert_s353_marketplace_install_provenance(receipt)
+
+        cli = lambda args: evidence_run_command(
+            component_profile_cli_command(root, args), cwd=str(project), env=child_env, timeout=180)
+        adapter_list = cli(["adapter", "list", "--json"])
+        adapter_data = decode_ux_success_result(read_ux_cli_result(adapter_list))
+        rows = {row.get("slot"): row for row in adapter_data.get("adapters", [])
+                if isinstance(row, dict) and isinstance(row.get("slot"), str)}
+        if adapter_list.returncode != 0:
+            raise RuntimeError("S-353.2 installed CLI could not list default adapters")
+        assert_s348_default_adapter_rows(rows)
+
+        doctor = evidence_run_command([launcher, "doctor", "--platform-root", str(root), "--json"],
+                                      env=child_env, timeout=180)
+        doctor_data = decode_ux_success_result(read_kb_create_cli_result("doctor", doctor))
+        if (doctor.returncode != 0 or doctor_data.get("installed") is not True
+                or doctor_data.get("running") is not True or doctor_data.get("reachable") is not True):
+            raise RuntimeError("S-353.2 doctor did not report a healthy running and reachable host")
+        assert_s348_openai_credential_warnings(
+            [row for row in doctor_data.get("findings", []) if isinstance(row, dict)])
+        if "OPENAI_API_KEY" in child_env:
+            raise RuntimeError("S-353.2 local install unexpectedly inherited OPENAI_API_KEY")
+
+        _assert_no_project_adapter_config(project)
+        platform_config = config(active_platform_root(root)).get("platform", {})
+        for key in ("adapters", "adapterOptions"):
+            if platform_config.get(key):
+                raise RuntimeError(f"S-353.2 install wrote user platform {key}")
+
+        workflows = project / ".kb" / "workflows"
+        workflows.mkdir(parents=True, exist_ok=True)
+        hello = workflows / "e2e-hello.yml"
+        if hello.exists():
+            raise RuntimeError("S-353.2 clean fixture project already contains e2e-hello.yml")
+        hello.write_text(
+            "name: e2e-hello\nversion: 1.0.0\ndescription: Installed Journey default-storage smoke workflow\n"
+            "on:\n  manual: true\njobs:\n  smoke:\n    runsOn: local\n    steps:\n"
+            "      - name: Say hello\n        id: hello\n        uses: builtin:shell\n"
+            "        with:\n          command: echo hello-workflow\n",
+            encoding="utf-8",
+        )
+        prepare_workflow_fixtures(project, include_command_fixture=True)
+        _wait_for_workflow_fixtures(env=child_env, cwd=project, clock=time.monotonic,
+                                    sleep=time.sleep, additional_ids=("e2e-hello",))
+        started = cli(["workflow", "run", "--workflow-id=e2e-hello", "--json"])
+        if started.returncode != 0:
+            raise RuntimeError("S-353.2 could not start e2e-hello using the installed Workflow component")
+        run_id = _run_id(decode_ux_success_result(read_ux_cli_result(started)))
+        detail = _terminal_run(run_id, env=child_env, cwd=project)
+        if detail.get("status") != "success":
+            raise RuntimeError(f"S-353.2 e2e-hello did not finish successfully: {detail!r}")
+
+        project_state = _project_state_dir(project, child_env)
+        storage_root = project_state / "storage"
+        if rows.get("storage", {}).get("baseDir") != str(storage_root):
+            raise RuntimeError("S-353.2 did not use the default filesystem storage root for the registered project")
+        run_record = storage_root / "workflows" / f"{run_id}.json"
+        if not run_record.is_file():
+            raise RuntimeError("S-353.2 successful workflow run record is missing from default storage")
+        try:
+            record = json.loads(run_record.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError("S-353.2 default-storage workflow record is not readable JSON") from error
+        if record.get("runId") != run_id or str(record.get("status", "")).lower() != "success":
+            raise RuntimeError("S-353.2 default-storage record does not match the successful e2e-hello run")
+
+
 def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                              update_index: Path, jump_index: Path,
                              canary_index: Path, platform_root: Path,
@@ -3718,6 +3884,12 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
             platform_root=platform_root, selection=journey.selection_boundary, env=env,
             registry=registry)
         journey.steps.extend(machine_journey.steps)
+        journey.step("install the selected Workflow profile and verify Marketplace defaults in default storage",
+                     "platform.install",
+                     lambda: run_s353_workflow_default_storage_step(
+                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                         registry=registry, run_command=run_command, env=env),
+                     cases=["S-353.2"], runners=("service-local:explore",))
         journey.step("verify staged SQLite compatibility before install and rollback activation",
                      "platform.install",
                      lambda: run_s348_sqlite_runtime_policy_step(
