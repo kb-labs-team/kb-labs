@@ -1826,7 +1826,7 @@ async function withMarketplaceMutationFileLock<T>(lockPath: string, externalToke
       acquired = true;
     } catch (error) {
       if (!isAlreadyExists(error)) { throw error; }
-      if (Date.now() >= deadline) { throw marketplaceMutationBusyError(await readMarketplaceMutationOwner(lockPath)); }
+      if (Date.now() >= deadline) { throw marketplaceMutationBusyError(await readMarketplaceMutationOwner(lockPath), lockPath); }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
   }
@@ -1837,13 +1837,16 @@ async function withMarketplaceMutationFileLock<T>(lockPath: string, externalToke
   }
 }
 
-function marketplaceMutationBusyError(owner: { schema?: unknown; token?: unknown; pid?: number } | undefined): ErrorEnvelopeError {
+function marketplaceMutationBusyError(owner: { schema?: unknown; token?: unknown; pid?: number } | undefined, lockPath: string): ErrorEnvelopeError {
   const stale = owner?.schema === MUTATION_LOCK_SCHEMA && Number.isInteger(owner.pid) && !!owner.pid && !isProcessAlive(owner.pid);
+  const recoveryPath = path.basename(path.dirname(lockPath)) === 'state'
+    ? '<install-root>/state/marketplace.lock.guard'
+    : '<install-root>/.kb/v2/marketplace.lock.guard';
   return new ErrorEnvelopeError(createUntrustedErrorEnvelope('KB_MARKETPLACE_MUTATION_BUSY', {
     message: stale
       ? 'A stale Marketplace package mutation lease is blocking this operation.'
       : 'Another Marketplace package mutation is still in progress.',
-    hint: 'Wait for any active kb-create update or kb marketplace install, uninstall, link, or update process to finish. If none are running and the lease is stale, remove <install-root>/state/marketplace.lock.guard, then retry.',
+    hint: `Wait for any active kb-create update or kb marketplace install, uninstall, link, or update process to finish. If none are running and the lease is stale, remove ${recoveryPath}, then retry.`,
   }));
 }
 

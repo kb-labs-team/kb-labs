@@ -83,7 +83,9 @@ describe('no remaining reference to an sdk release flow', () => {
     const excluded = flows.platform?.packages?.exclude ?? [];
     expect(excluded).not.toContain('@kb-labs/sdk');
     expect(excluded).not.toContain('@kb-labs/platform-client');
-    expect(flows.platform?.packages?.include ?? []).toEqual([]);
+    expect(flows.platform?.packages?.include ?? []).toEqual(
+      expect.arrayContaining(['@kb-labs/sdk', '@kb-labs/platform-client']),
+    );
   });
 
   it('release workflows do not offer or accept an sdk flow', () => {
