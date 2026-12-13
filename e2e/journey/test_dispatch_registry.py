@@ -965,7 +965,7 @@ class DispatchRegistryTests(unittest.TestCase):
         )
         local_declarations = fixture_group_declarations(groups, "service-local:explore", root)
         self.assertTrue(
-            {f"S-348.{step}" for step in range(1, 8)}.issubset(
+            {f"S-348.{step}" for step in range(1, 9)}.issubset(
                 set(local_declarations[run_installer_case_steps.__name__]["cases"])),
             "S-348 helper claims must route through the local installer fixture group",
         )

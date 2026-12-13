@@ -354,6 +354,40 @@ class CLIOnlyAdapterDefaultTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "both optional OpenAI credential warnings"):
             installer_case_steps.assert_s348_openai_credential_warnings(findings)
 
+    def test_sqlite_defaults_write_and_read_through_installed_platform_api(self):
+        project_id = "fixture-project"
+        collection = "journey_fixture_project_documents"
+        inserted = {"id": "document-id", "marker": f"s348-{project_id}", "value": "persisted"}
+        payloads = [
+            {"ok": True, "data": None},
+            {"ok": True, "data": inserted},
+            {"ok": True, "data": inserted},
+            {"ok": True, "data": None},
+            {"ok": True, "data": {"events": [{
+                "type": f"journey.s348.default.{project_id}",
+                "payload": {"marker": f"s348-{project_id}"},
+            }] }},
+        ]
+        requests = []
+
+        def fake_open_http(_opener, request, *, timeout, env):
+            self.assertEqual(timeout, 30)
+            self.assertEqual(env["HOME"], "/isolated/home")
+            self.assertNotIn("Authorization", request.headers)
+            requests.append((request.full_url, json.loads(request.data)))
+            return 200, json.dumps(payloads.pop(0)).encode(), {}
+
+        with patch.object(installer_case_steps, "open_http", side_effect=fake_open_http):
+            installer_case_steps.assert_s348_sqlite_defaults_operate(
+                "http://127.0.0.1:1234", env={"HOME": "/isolated/home"}, project_id=project_id)
+
+        self.assertEqual([url.rsplit("/", 2)[-2:] for url, _ in requests], [
+            ["documentDatabase", "ensureCollection"], ["documentDatabase", "insertOne"],
+            ["documentDatabase", "findById"], ["analytics", "track"], ["analytics", "getEvents"],
+        ])
+        self.assertEqual(requests[0][1]["args"], [collection])
+        self.assertEqual(requests[2][1]["args"], [collection, "document-id"])
+
 
 class RequestPlanConfigRoundTripTests(unittest.TestCase):
     # cases: PC-001.20, S-316.4
@@ -477,6 +511,25 @@ from installed_fixture import layout_value
 
 
 class InstalledHostStopJourneyTests(unittest.TestCase):
+    def test_s348_fixture_cleanup_preserves_operation_error_and_root_if_stop_fails(self):
+        with tempfile.TemporaryDirectory(prefix="journey-s348-cleanup-") as directory:
+            parent = Path(directory)
+            with patch("installer_case_steps.stop_installer_fixture_host",
+                       side_effect=RuntimeError("fixture host stop failed")):
+                with self.assertRaisesRegex(RuntimeError, "primary S-348 failure.*fixture cleanup also failed") as caught:
+                    with installer_case_steps._s348_sqlite_fixture_directory(
+                            parent, "kb-create", lambda *_args, **_kwargs: None) as fixture:
+                        (fixture / "evidence.txt").write_text("retain while the host may still be running")
+                        raise ValueError("primary S-348 failure")
+
+            self.assertIsInstance(caught.exception.__cause__, ValueError)
+            self.assertIn("fixture host stop failed", str(caught.exception))
+            retained = next(path for path in journey_resources.PRESERVED_FIXTURE_ROOTS
+                            if path.parent == parent.resolve() and path.name.startswith("s348-sqlite-runtime-"))
+            self.assertTrue((retained / "evidence.txt").is_file())
+            shutil.rmtree(retained)
+            journey_resources.PRESERVED_FIXTURE_ROOTS.discard(retained)
+
     def test_stop_case_invokes_installed_launcher_outside_path(self):
         with tempfile.TemporaryDirectory(prefix="journey-installed-stop-path-") as directory:
             root = Path(directory)
@@ -3337,7 +3390,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                         "S-025.3", "S-025.4", "S-025.5", "S-025.6", "S-191.7",
                         "S-053.2", "S-053.3", "S-053.4", "S-053.5", "S-053.6", "S-053.7", "S-053.8",
                         "S-187.4", "S-187.5", "S-187.6", "S-187.9", "S-187.11", "S-187.12", "S-124.14",
-                        "S-316.4", "S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5", "S-348.6", "S-348.7"}
+                        "S-316.4", "S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5", "S-348.6", "S-348.7", "S-348.8"}
             self.assertEqual(set(claims), expected)
             self.assertEqual(owners["S-023.17"], "install, update twice, restart, and uninstall inside a fresh container")
             blocked = {"PC-001.5", "S-023.16", "S-223.3", "S-181.6"}

@@ -1368,6 +1368,36 @@ thread.join()
             self.assertEqual(importlib.import_module("service_runner").journey_result_exit_code(result), 1)
             self.assertEqual(json.loads((Path(temporary) / "journey.json").read_text())["status"], "BLOCKED")
 
+    @staticmethod
+    def _selected_owner_sources(owners: dict) -> dict:
+        """Build the same exact declaration identities the case resolver supplies."""
+        from select_from_cases import _case_declarations
+
+        root = Path(__file__).resolve().parents[2]
+        sources = {}
+        source_files = sorted((root / "e2e/journey").glob("*.py"))
+        declarations_by_file = {
+            path.relative_to(root).as_posix(): _case_declarations(path.relative_to(root).as_posix(), root)
+            for path in source_files if not path.name.startswith("test_")
+        }
+        for owner, claims in owners.items():
+            for claim in claims:
+                matches = [f"{source}:{line}" for source, declarations in declarations_by_file.items()
+                           for line, declaration in declarations.items()
+                           if declaration.get("name") == owner and claim in declaration.get("cases", ())]
+                if owner == "project MCP cross-project isolation" and claim == "S-140.5":
+                    # The mocked service report represents the registered-project branch.
+                    matches = [source for source in matches if source.endswith("service_runner.py:1171")]
+                if owner == "selected isolated installer claim" and claim == "PC-001.4":
+                    lines = Path(__file__).read_text(encoding="utf-8").splitlines()
+                    line = next(index for index, value in enumerate(lines, 1)
+                                if 'journey.step(step_name, "platform.install"' in value)
+                    matches = [f"e2e/journey/test_runner.py:{line}"]
+                if not matches:
+                    raise AssertionError(f"test fixture owner {owner!r} claim {claim} has no declaration source")
+                sources.setdefault(owner, {})[claim] = [matches[0]]
+        return sources
+
     def _run_selected_main(self, root: Path, mode: str, *, selection: str | None = None,
                            update_variant_runner=None, selector: str | None = None,
                            scenario: str = "explore", selected_owners: dict | None = None,
@@ -1375,7 +1405,8 @@ thread.join()
                            update_runner=None, service_profile: str = "nightly",
                            failed_project_probe: bool = False,
                            failed_stop_probe: bool = False,
-                           selected_sources: dict | None = None) -> tuple[int, str, dict, dict, dict]:
+                           selected_sources: dict | None = None,
+                           prerequisite_steps: list[str] | None = None) -> tuple[int, str, dict, dict, dict]:
         runner = importlib.import_module("runner")
         summary = root / "reports" / "journey-summary.md"
         summary.parent.mkdir(parents=True)
@@ -1414,7 +1445,6 @@ thread.join()
         if selected_owners is None:
             selected_owners = {
                 "PC-001.2,PC-002.3,PC-002.8": {
-                    "candidate provenance": ["PC-001.2", "PC-002.3", "PC-002.8"],
                     "clean install leaves a running host and reports its resolved plan": ["PC-001.2"],
                     "platform readiness (gateway + baseline project and selected services)": ["PC-002.3"],
                     "registered project runtime identity": ["PC-002.8"],
@@ -1422,6 +1452,8 @@ thread.join()
                 "S-140.5": {"project MCP cross-project isolation": ["S-140.5"]},
                 "PC-001.4": {"selected isolated installer claim": ["PC-001.4"]},
             }.get(selection, {})
+        if selected_sources is None:
+            selected_sources = self._selected_owner_sources(selected_owners)
         mode_variant = "default" if mode == "local" else "human-secured"
         front = "agent" if mode == "local" else "human"
         fixture_calls = []
@@ -1577,6 +1609,14 @@ thread.join()
                 if "S-140.5" in selection:
                     service_steps.append({"name": "project MCP cross-project isolation", "status": "PASS",
                                           "cases": ["S-140.5"]})
+                for step in service_steps:
+                    for claim in step.get("cases", []):
+                        owner_source = selected_sources.get(step.get("name"), {}).get(claim, [])
+                        if len(owner_source) == 1:
+                            source, source_line = owner_source[0].rsplit(":", 1)
+                            step.update({"source": source, "sourceLine": int(source_line),
+                                         "runnerSelector": selector or f"service-{mode}:explore",
+                                         "executionSurface": "e2e/journey/service_runner.py"})
                 states = {"service-api-session": {"passed": True, "value": None},
                           "project-registered": ({"passed": False,
                               "evidence": "kb project show exited 7: secondary shim missing",
@@ -1639,7 +1679,8 @@ thread.join()
                     {owner: list(claims) for owner, claims in selected_sources.items()}),
                 "KB_JOURNEY_SELECTED_OWNING_SOURCES": json.dumps(selected_sources),
             } if selected_sources else {}),
-            "KB_JOURNEY_PREREQUISITE_STEPS": json.dumps(list(selected_owners or {})),
+            "KB_JOURNEY_PREREQUISITE_STEPS": json.dumps(
+                prerequisite_steps if prerequisite_steps is not None else list(selected_owners or {})),
             "KB_JOURNEY_PREREQUISITE_FLOWS": "[]",
             "KB_JOURNEY_SELECTED_CAPABILITIES": (
                 "workflow" if "S-002.1" in selection else
@@ -1656,6 +1697,22 @@ thread.join()
                                 ("VARIANT", mode_variant), ("BASE_ENV", base_env)):
                 stack.enter_context(patch.object(runner, name, value))
             stack.enter_context(patch.dict("os.environ", base_env, clear=True))
+            original_append_step = Journey._append_step
+
+            def append_test_owner_source(journey, step):
+                appended = original_append_step(journey, step)
+                for claim in step.cases:
+                    owner_source = selected_sources.get(step.name, {}).get(claim, [])
+                    if len(owner_source) == 1:
+                        source, source_line = owner_source[0].rsplit(":", 1)
+                        step.source = source
+                        step.source_line = int(source_line)
+                        step.runner_selector = journey.runner_selector
+                        step.execution_surface = (journey.execution_surface
+                                                  or "e2e/journey/runner.py")
+                return appended
+
+            stack.enter_context(patch.object(Journey, "_append_step", append_test_owner_source))
             stack.enter_context(patch.object(runner, "run", side_effect=fake_run))
             stack.enter_context(patch.object(
                 runner, "run_command", side_effect=lambda command, **kwargs: fake_run(command, **kwargs)[0]))
@@ -2050,7 +2107,7 @@ thread.join()
             "roll back to version N with explicit non-TTY confirmation",
             "verify restored receipt, config, host, and project command",
         ]
-        owning = {selected_name: ["S-100.1"], **{name: ["S-100.1"] for name in prerequisite_names}}
+        owning = {selected_name: ["S-100.1"]}
         executions = []
         results = []
 
@@ -2085,6 +2142,7 @@ thread.join()
                 code, output, _service, outer, _observed = self._run_selected_main(
                     Path(temporary), "secured", selection="S-100.1",
                     selector="service-secured:explore", selected_owners=owning,
+                    prerequisite_steps=prerequisite_names,
                     update_runner=selected_update, update_variant_runner=lambda **_kwargs: Journey(
                         "secured", "fake-variants"),
                 )
@@ -2339,6 +2397,13 @@ thread.join()
             selection = "S-042.1,S-042.2"
             selected_claims = selection.split(",")
             selected_owners = {f"claim {claim_id}": [claim_id] for claim_id in selected_claims}
+            lines = Path(__file__).read_text(encoding="utf-8").splitlines()
+            source_line = next(index for index, value in enumerate(lines, 1)
+                               if "runner.CASE_JOURNEY.step(" in value and "claim_id" in value)
+            source = f"e2e/journey/test_runner.py:{source_line}"
+            selected_sources = {
+                f"claim {claim_id}": {claim_id: [source]} for claim_id in selected_claims
+            }
             workspace_root = Path(__file__).resolve().parents[2]
             engine_helper = workspace_root / "core/plugin-runtime/src/platform-resolve/node-engine.mjs"
             required_major = subprocess.run(
@@ -2358,12 +2423,19 @@ thread.join()
                     for claim_id in selection.split(","):
                         runner.CASE_JOURNEY.step(
                             f"claim {claim_id}", "test", lambda: None, cases=[claim_id])
+                        step = runner.CASE_JOURNEY.steps[-1]
+                        step.source = "e2e/journey/test_runner.py"
+                        step.source_line = source_line
+                        step.runner_selector = runner.CASE_JOURNEY.runner_selector
+                        step.execution_surface = "e2e/journey/runner.py"
                 return completed, 0.0
 
             with patch.dict("os.environ", {
                     "KB_JOURNEY_CASES": selection,
                     "KB_JOURNEY_SELECTED_STEPS": selection,
                     "KB_JOURNEY_SELECTED_OWNING_STEPS": json.dumps(selected_owners),
+                    "KB_JOURNEY_SELECTED_COMPLETION_OWNERS": json.dumps(selected_owners),
+                    "KB_JOURNEY_SELECTED_OWNING_SOURCES": json.dumps(selected_sources),
                     "KB_JOURNEY_SELECTED_CAPABILITIES": "platform.install",
                     "KB_JOURNEY_PREREQUISITE_STEPS": "[]",
                     "KB_JOURNEY_PREREQUISITE_FLOWS": "[]",
@@ -2394,10 +2466,11 @@ thread.join()
         self.assertEqual(exit_code, 1)
         self.assertTrue(dumped_state)
         self.assertIn("| FAIL |", summary)
-        self.assertIn("selected step never ran: claim S-042.1 (claim S-042.1)", summary)
+        expected = "selected step never ran in its registered owner context: claim S-042.1 (S-042.1)"
+        self.assertIn(expected, summary)
         self.assertEqual(
             first_failure,
-            "selected step never ran: claim S-042.1 (claim S-042.1)",
+            expected,
         )
 
     def test_main_terminal_outcome_passes_when_all_selected_claims_executed(self):
