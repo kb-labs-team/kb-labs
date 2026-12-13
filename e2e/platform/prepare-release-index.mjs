@@ -14,7 +14,8 @@ import { invokePackageProvenanceOwner } from 'kb-create/scripts/package-provenan
 import { stablePlatformVersion } from './release-index-version.mjs';
 import { prepareReleaseProvenance } from './release-provenance.mjs';
 import { platformAdapterOptions } from './prepare-release-index-config.mjs';
-import { readPlatformReleaseConfig, releaseArtifactPackageNames, shippedPlatformPackageSet } from 'kb-create/scripts/platform-release-config.mjs';
+import { prepareMarketplaceReleaseStage, rewriteMarketplaceCandidateManifest } from './marketplace-release-stage.mjs';
+import { readPlatformReleaseConfig, platformReleasePackageNames } from 'kb-create/scripts/platform-release-config.mjs';
 
 const args = process.argv.slice(2);
 const value = name => {
@@ -52,8 +53,7 @@ mkdirSync(stage, { recursive: true });
 
 const artifacts = readPackedPackageManifests(packagesDir);
 const packageManifests = new Map(artifacts.map(({ packageJSON }) => [packageJSON.name, packageJSON]));
-const releaseRoots = releaseArtifactPackageNames(registryManifest, releaseConfig.platformMembers);
-const wantedSet = shippedPlatformPackageSet(releaseRoots, packageManifests);
+const wantedSet = new Set(platformReleasePackageNames(releaseConfig, packageManifests));
 const packages = new Map();
 
 for (const { filename, artifactPath: tarball, packageJSON } of artifacts) {
@@ -73,6 +73,42 @@ for (const name of wantedSet) {
 writeFileSync(join(stage, 'manifest.json'), `${JSON.stringify([...packages.values()], null, 2)}\n`);
 const provenanceManifest = writeProvenanceManifest(stage, sourceRevision);
 
+const marketplaceStage = join(dirname(resolve(output)), 'marketplace-artifacts');
+rmSync(marketplaceStage, { recursive: true, force: true });
+const marketplaceConfig = {
+  ...releaseConfig,
+  marketplaceSources: [{ kind: 'npm', url: packageRegistry }],
+};
+const marketplaceCandidateId = `journey-${sourceRevision.slice(0, 12)}`;
+const marketplaceRunId = '0';
+const basePlatformVersion = packages.get('@kb-labs/core-runtime')?.version;
+if (!basePlatformVersion) throw new Error('platform candidate stage is missing @kb-labs/core-runtime');
+prepareMarketplaceReleaseStage({
+  artifacts,
+  config: marketplaceConfig,
+  candidate: { id: marketplaceCandidateId, commitSha: sourceRevision, runId: marketplaceRunId, platformVersion: basePlatformVersion },
+  outputDir: marketplaceStage,
+});
+const marketplaceArgsFor = platformVersion => {
+  // Journey update/canary candidates change only the platform artifact set.
+  // Keep the separately staged Marketplace package bytes and their digests
+  // fixed, while binding each sealed index to its target platform version.
+  rewriteMarketplaceCandidateManifest(marketplaceStage, marketplaceConfig, {
+    id: marketplaceCandidateId,
+    commitSha: sourceRevision,
+    runId: marketplaceRunId,
+    platformVersion,
+  });
+  return [
+    '--marketplace-artifacts-dir', marketplaceStage,
+    '--marketplace-candidate-id', marketplaceCandidateId,
+    '--marketplace-commit-sha', sourceRevision,
+    '--marketplace-run-id', marketplaceRunId,
+    '--marketplace-platform-version', platformVersion,
+    '--marketplace-source-url', packageRegistry,
+  ];
+};
+
 const adapterConfig = JSON.stringify(releaseConfig.adapters);
 const adapterOptions = JSON.stringify(platformAdapterOptions(releaseConfig, registryManifest));
 const platformRequires = releaseConfig.platformRequires.join(',');
@@ -91,6 +127,7 @@ const adapterOverrides = JSON.stringify({
 const result = spawnSync(process.execPath, [
   prepareScript,
   ...releaseConfigArgs,
+  ...marketplaceArgsFor(basePlatformVersion),
   '--flow', 'platform',
   '--channel', 'stable',
   '--artifacts-dir', stage,
@@ -123,18 +160,19 @@ if (result.status !== 0) process.exit(result.status ?? 1);
 const baseVersion = stablePlatformVersion(JSON.parse(readFileSync(output, 'utf8')));
 const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(baseVersion ?? '');
 if (!match) throw new Error(`platform release version is not a stable semantic version: ${baseVersion}`);
-const updateVersion = deriveCandidateVersion(`${match[1]}.${match[2]}.${Number(match[3]) + 1}`, stage, registryManifest, sealer, releaseConfig.platformMembers);
+const updateVersion = deriveCandidateVersion(`${match[1]}.${match[2]}.${Number(match[3]) + 1}`, stage, releaseConfig, sealer);
 const jumpVersion = `${match[1]}.${match[2]}.${Number(match[3]) + 2}`;
 const minorVersion = `${match[1]}.${Number(match[2]) + 1}.0`;
 const updateOutput = join(resolve(output, '..'), 'release-index-update.json');
 const updatePackagesDir = join(resolve(output, '..'), 'update-packages');
 // Derive from the sealed base stage (exactly the wanted packages, one version
 // each); the registry publisher reads packagesDir.
-prepareJourneyUpdatePackages(stage, updatePackagesDir, updateVersion, { publishDir: packagesDir, digestTool: sealer, platformMembers: releaseConfig.platformMembers });
+prepareJourneyUpdatePackages(stage, updatePackagesDir, updateVersion, { publishDir: packagesDir, digestTool: sealer, releaseConfig });
 const updateProvenance = writeProvenanceManifest(updatePackagesDir, sourceRevision);
 const update = spawnSync(process.execPath, [
   prepareScript,
   ...releaseConfigArgs,
+  ...marketplaceArgsFor(updateVersion),
   '--flow', 'platform',
   '--channel', 'stable',
   '--artifacts-dir', updatePackagesDir,
@@ -156,13 +194,14 @@ if (update.status !== 0) process.exit(update.status ?? 1);
 // A direct N-to-N+2 candidate proves that the resolver accepts a matrix-valid
 // jump without requiring an intermediate update invocation.
 const jumpPackagesDir = join(resolve(output, '..'), 'jump-packages');
-prepareJourneyUpdatePackages(stage, jumpPackagesDir, jumpVersion, { publishDir: packagesDir, digestTool: sealer, platformMembers: releaseConfig.platformMembers });
+prepareJourneyUpdatePackages(stage, jumpPackagesDir, jumpVersion, { publishDir: packagesDir, digestTool: sealer, releaseConfig });
 const jumpProvenance = writeProvenanceManifest(jumpPackagesDir, sourceRevision);
 const jumpOutput = join(resolve(output, '..'), 'release-index-update-jump.json');
 const jumpHistoryArgs = ['--history-index', output, '--history-index', updateOutput];
 const jump = spawnSync(process.execPath, [
   prepareScript,
   ...releaseConfigArgs,
+  ...marketplaceArgsFor(jumpVersion),
   '--flow', 'platform',
   '--channel', 'stable',
   '--artifacts-dir', jumpPackagesDir,
@@ -183,11 +222,11 @@ const jump = spawnSync(process.execPath, [
 if (jump.status !== 0) process.exit(jump.status ?? 1);
 
 const minorPackagesDir = join(resolve(output, '..'), 'minor-packages');
-prepareJourneyUpdatePackages(stage, minorPackagesDir, minorVersion, { publishDir: packagesDir, digestTool: sealer, platformMembers: releaseConfig.platformMembers });
+prepareJourneyUpdatePackages(stage, minorPackagesDir, minorVersion, { publishDir: packagesDir, digestTool: sealer, releaseConfig });
 const minorProvenance = writeProvenanceManifest(minorPackagesDir, sourceRevision);
 const minorOutput = join(resolve(output, '..'), 'release-index-update-minor.json');
 const minor = spawnSync(process.execPath, [
-  prepareScript, ...releaseConfigArgs, '--flow', 'platform', '--channel', 'stable',
+  prepareScript, ...releaseConfigArgs, ...marketplaceArgsFor(minorVersion), '--flow', 'platform', '--channel', 'stable',
   '--artifacts-dir', minorPackagesDir, '--provenance-manifest', minorProvenance, '--binary-manifest', binaryManifestFor(minorVersion),
   '--platform-version', minorVersion, '--platform-requires', platformRequires,
   '--platform-adapter-config', adapterConfig, '--platform-adapter-options', adapterOptions,
@@ -203,7 +242,7 @@ const failedHostPackagesDir = join(resolve(output, '..'), 'failed-host-packages'
 prepareJourneyUpdatePackages(stage, failedHostPackagesDir, failedHostVersion, {
   publishDir: packagesDir,
   digestTool: sealer,
-  platformMembers: releaseConfig.platformMembers,
+  releaseConfig,
   failingServicePackage: '@kb-labs/gateway-app',
 });
 const failedHostProvenance = writeProvenanceManifest(failedHostPackagesDir, sourceRevision);
@@ -211,6 +250,7 @@ const failedHostOutput = join(resolve(output, '..'), 'release-index-update-faile
 const failedHost = spawnSync(process.execPath, [
   prepareScript,
   ...releaseConfigArgs,
+  ...marketplaceArgsFor(failedHostVersion),
   '--flow', 'platform',
   '--channel', 'stable',
   '--artifacts-dir', failedHostPackagesDir,
@@ -233,12 +273,13 @@ if (failedHost.status !== 0) process.exit(failedHost.status ?? 1);
 // release and proves the last-healthy root is pruned only after health passes.
 const healthyHostVersion = `${match[1]}.${Number(match[2]) + 2}.1`;
 const healthyHostPackagesDir = join(resolve(output, '..'), 'healthy-host-packages');
-prepareJourneyUpdatePackages(stage, healthyHostPackagesDir, healthyHostVersion, { publishDir: packagesDir, digestTool: sealer, platformMembers: releaseConfig.platformMembers });
+prepareJourneyUpdatePackages(stage, healthyHostPackagesDir, healthyHostVersion, { publishDir: packagesDir, digestTool: sealer, releaseConfig });
 const healthyHostProvenance = writeProvenanceManifest(healthyHostPackagesDir, sourceRevision);
 const healthyHostOutput = join(resolve(output, '..'), 'release-index-update-healthy-host.json');
 const healthyHost = spawnSync(process.execPath, [
   prepareScript,
   ...releaseConfigArgs,
+  ...marketplaceArgsFor(healthyHostVersion),
   '--flow', 'platform',
   '--channel', 'stable',
   '--artifacts-dir', healthyHostPackagesDir,
@@ -276,6 +317,7 @@ writeFileSync(badChecksumManifestPath, `${JSON.stringify(badChecksumManifest, nu
 const badChecksum = spawnSync(process.execPath, [
   prepareScript,
   ...releaseConfigArgs,
+  ...marketplaceArgsFor(updateVersion),
   '--flow', 'platform',
   '--channel', 'stable',
   '--artifacts-dir', updatePackagesDir,
@@ -323,14 +365,14 @@ for (const candidate of stagedFailureCandidates) {
   prepareJourneyUpdatePackages(stage, candidatePackages, candidate.version, {
     publishDir: packagesDir,
     digestTool: sealer,
-    platformMembers: releaseConfig.platformMembers,
+  releaseConfig,
     requiredConfigPackage: '@kb-labs/gateway-app',
     requiredConfig: candidate.requirement,
   });
   const candidateProvenance = writeProvenanceManifest(candidatePackages, sourceRevision);
   const candidateOutput = join(resolve(output, '..'), `release-index-update-${candidate.key}-failure.json`);
   const sealed = spawnSync(process.execPath, [
-    prepareScript, ...releaseConfigArgs, '--flow', 'platform', '--channel', 'stable', '--artifacts-dir', candidatePackages,
+    prepareScript, ...releaseConfigArgs, ...marketplaceArgsFor(candidate.version), '--flow', 'platform', '--channel', 'stable', '--artifacts-dir', candidatePackages,
     '--provenance-manifest', candidateProvenance, '--binary-manifest', binaryManifestFor(candidate.version), '--platform-version', candidate.version,
     '--platform-requires', platformRequires, '--platform-adapter-config', adapterConfig,
     '--platform-adapter-options', adapterOptions, '--platform-member-packages', platformMembers,
@@ -345,12 +387,13 @@ for (const candidate of stagedFailureCandidates) {
 // rewrite of the installed platform or a resolver shortcut.
 const canaryVersion = `${match[1]}.${match[2]}.${Number(match[3]) + 2}-canary.1`;
 const canaryPackagesDir = join(resolve(output, '..'), 'canary-packages');
-prepareJourneyUpdatePackages(stage, canaryPackagesDir, canaryVersion, { publishDir: packagesDir, digestTool: sealer, platformMembers: releaseConfig.platformMembers });
+prepareJourneyUpdatePackages(stage, canaryPackagesDir, canaryVersion, { publishDir: packagesDir, digestTool: sealer, releaseConfig });
 const canaryProvenance = writeProvenanceManifest(canaryPackagesDir, sourceRevision);
 const canaryOutput = join(resolve(output, '..'), 'release-index-canary.json');
 const canary = spawnSync(process.execPath, [
   prepareScript,
   ...releaseConfigArgs,
+  ...marketplaceArgsFor(canaryVersion),
   '--flow', 'platform',
   '--channel', 'canary',
   '--artifacts-dir', canaryPackagesDir,

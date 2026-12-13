@@ -81,6 +81,69 @@ def _file_fingerprints(root: Path, projects: tuple[Path, ...]) -> dict[str, str]
     return result
 
 
+def _installed_marketplace_adapter_snapshot(active_root: Path, package_name: str) -> dict:
+    """Read an installed Marketplace adapter's identity and runtime compatibility evidence."""
+    lock_path = active_root / layout_value('versionStatePaths.kb_marketplace_lock')
+    try:
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError("active platform Marketplace lock is unavailable or invalid") from error
+    adapters = lock.get("adapters") if isinstance(lock, dict) else None
+    if not isinstance(adapters, dict):
+        raise RuntimeError("active platform Marketplace lock has no adapter entries")
+    matches = []
+    for adapter_id, entry in adapters.items():
+        if not isinstance(adapter_id, str) or not isinstance(entry, dict):
+            raise RuntimeError("active platform Marketplace adapter entry is invalid")
+        if entry.get("package") == package_name:
+            matches.append((adapter_id, entry))
+            continue
+        resolved = entry.get("resolvedPath")
+        if not isinstance(resolved, str) or not resolved:
+            continue
+        relative_path = Path(resolved)
+        if relative_path.is_absolute() or ".." in relative_path.parts:
+            raise RuntimeError(f"Marketplace adapter {adapter_id} has an unsafe installed package path")
+        package_json_path = active_root / relative_path / "package.json"
+        try:
+            package_manifest = json.loads(package_json_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if package_manifest.get("name") == package_name:
+            matches.append((adapter_id, entry))
+    if len(matches) != 1:
+        raise RuntimeError(f"active platform must contain exactly one Marketplace adapter {package_name}; found {len(matches)}")
+    adapter_id, entry = matches[0]
+    resolved = entry.get("resolvedPath")
+    if not isinstance(resolved, str) or not resolved:
+        raise RuntimeError(f"Marketplace adapter {package_name} has no installed package path")
+    relative_path = Path(resolved)
+    if relative_path.is_absolute() or ".." in relative_path.parts:
+        raise RuntimeError(f"Marketplace adapter {package_name} has an unsafe installed package path")
+    package_root = active_root / relative_path
+    try:
+        package_manifest = json.loads((package_root / "package.json").read_text(encoding="utf-8"))
+        adapter_manifest = json.loads((package_root / "dist/manifest.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"Marketplace adapter {package_name} package or manifest is unavailable") from error
+    if (package_manifest.get("name") != package_name
+            or package_manifest.get("version") != entry.get("version")):
+        raise RuntimeError(f"Marketplace adapter {package_name} package identity differs from its active lock")
+    compatibility = adapter_manifest.get("compatibility")
+    if not isinstance(compatibility, dict) or not compatibility.get("platformRange") or not compatibility.get("sdkRange"):
+        raise RuntimeError(f"Marketplace adapter {package_name} omits platform or SDK compatibility ranges")
+    return {
+        "id": adapter_id,
+        "source": entry.get("source"),
+        "package": package_name,
+        "version": entry["version"],
+        "dependencies": package_manifest.get("dependencies", {}),
+        "optionalDependencies": package_manifest.get("optionalDependencies", {}),
+        "peerDependencies": package_manifest.get("peerDependencies", {}),
+        "compatibility": compatibility,
+    }
+
+
 def _database_rows(root: Path) -> dict[str, dict[str, int]]:
     rows: dict[str, dict[str, int]] = {}
     for path in root.rglob("*.sqlite"):
@@ -150,6 +213,7 @@ def run_platform_update_variant_steps(
     before_rows: dict[str, dict[str, int]] = {}
     before_services: dict[str, bool] = {}
     before_project_settings: dict[str, dict] = {}
+    before_marketplace_adapter: dict | None = None
     workflow_id = ""
     workflow_job_id = ""
     workflow_marker = project_a / ".kb/workflows/update-variant.marker"
@@ -158,8 +222,12 @@ def run_platform_update_variant_steps(
         return run(args, cwd)
 
     def save_preservation_fixture() -> None:
-        nonlocal before_services
+        nonlocal before_services, before_marketplace_adapter
         _install_vibeproxy_adapter(kb_binary, run, project_a)
+        before_marketplace_adapter = _installed_marketplace_adapter_snapshot(
+            active_platform_root(platform_root), "@kb-labs/adapters-vibeproxy")
+        if before_marketplace_adapter["source"] != "marketplace":
+            raise RuntimeError("VibeProxy preservation fixture was not installed from Marketplace")
         for project in (project_a, project_b):
             installed = cli(kb_command([ "marketplace", "install", "@kb-labs/commit", "--json"], executable=kb_binary), project)
             _payload(installed, f"install preservation plugin in {project}")
@@ -481,6 +549,10 @@ def run_platform_update_variant_steps(
         if not _retains_rows(before_rows, after_rows):
             raise RuntimeError("update lost one or more persisted SQLite table rows")
         updated_receipt = json.loads(receipt_path.read_text())
+        active_adapter = _installed_marketplace_adapter_snapshot(
+            active_platform_root(platform_root), "@kb-labs/adapters-vibeproxy")
+        if before_marketplace_adapter is None or active_adapter != before_marketplace_adapter:
+            raise RuntimeError("compatible platform update changed the installed Marketplace adapter identity, dependency graph, or compatibility ranges")
         services = updated_receipt.get("plan", {}).get("serviceGraph", {}).get("services")
         after_services = ({service["id"]: service["required"] for service in services}
                           if isinstance(services, list) and all(

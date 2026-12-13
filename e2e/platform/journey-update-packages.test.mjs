@@ -1,16 +1,24 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { after } from 'node:test';
 import { deriveCandidateVersion, prepareJourneyUpdatePackages } from './journey-update-packages.mjs';
 import { prepareReleaseProvenance } from './release-provenance.mjs';
-import registryManifest from './registry-manifest.json' with { type: 'json' };
-import { readPlatformReleaseConfig, releaseArtifactPackageNames } from 'kb-create/scripts/platform-release-config.mjs';
+import { platformReleasePackageNames, readPlatformReleaseConfig, releaseFlowRootPackages } from 'kb-create/scripts/platform-release-config.mjs';
 
-const platformMembers = readPlatformReleaseConfig(fileURLToPath(new URL('../../tools/kb-create/config/platform-release.jsonc', import.meta.url))).platformMembers;
+const releaseConfig = readPlatformReleaseConfig(fileURLToPath(new URL('../../tools/kb-create/config/platform-release.jsonc', import.meta.url)));
+function fixturePlatformPackageNames() {
+  const manifests = new Map(releaseFlowRootPackages(releaseConfig).map(name => [name, { name }]));
+  manifests.set('@kb-labs/core-discovery', { name: '@kb-labs/core-discovery' });
+  manifests.set('@kb-labs/core-runtime', {
+    name: '@kb-labs/core-runtime', dependencies: { '@kb-labs/core-discovery': 'workspace:*' },
+  });
+  return platformReleasePackageNames(releaseConfig, manifests);
+}
+const platformPackageNames = fixturePlatformPackageNames();
 
 const digestToolDirectory = mkdtempSync(join(tmpdir(), 'kb-journey-digest-tool-'));
 const digestTool = join(digestToolDirectory, 'kb-create-release-index');
@@ -23,11 +31,10 @@ function packageFilename(name, version) {
   return `${name.replace(/^@/, '').replaceAll('/', '-')}-${version}.tgz`;
 }
 
-function seedReleasePackages(root, packages, manifest = registryManifest, extraNames = []) {
+function seedReleasePackages(root, packages, extraNames = []) {
   mkdirSync(packages, { recursive: true });
   const packageNames = [...new Set([
-    ...releaseArtifactPackageNames(manifest, platformMembers),
-    '@kb-labs/core-discovery',
+    ...platformPackageNames,
     ...extraNames,
   ])];
   for (const name of packageNames) {
@@ -58,8 +65,8 @@ test('candidate version changes when packed package content changes', () => {
   try {
     const first = join(root, 'first');
     const changed = join(root, 'changed');
-    seedReleasePackages(root, first, registryManifest);
-    seedReleasePackages(root, changed, registryManifest);
+    seedReleasePackages(root, first);
+    seedReleasePackages(root, changed);
     const changedTarball = join(changed, packageFilename('@kb-labs/core-runtime', '3.0.0'));
     const unpack = join(root, 'unpack');
     mkdirSync(unpack);
@@ -69,8 +76,8 @@ test('candidate version changes when packed package content changes', () => {
     writeFileSync(join(unpack, 'package', 'dist/index.js'), distBytes);
     execFileSync('tar', ['-czf', changedTarball, '-C', unpack, 'package']);
 
-    const firstVersion = deriveCandidateVersion('3.0.1', first, registryManifest, digestTool, platformMembers);
-    const changedVersion = deriveCandidateVersion('3.0.1', changed, registryManifest, digestTool, platformMembers);
+    const firstVersion = deriveCandidateVersion('3.0.1', first, releaseConfig, digestTool);
+    const changedVersion = deriveCandidateVersion('3.0.1', changed, releaseConfig, digestTool);
     assert.match(firstVersion, /^3\.0\.1-cand\.[0-9a-f]{12}$/);
     assert.notEqual(firstVersion, changedVersion);
   } finally {
@@ -78,11 +85,11 @@ test('candidate version changes when packed package content changes', () => {
   }
 });
 
-test('candidate version CLI reads platform members from the workspace release config when omitted', () => {
+test('candidate version CLI reads the platform release config when omitted', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-candidate-version-cli-'));
   try {
     const packages = join(root, 'packages');
-    seedReleasePackages(root, packages, registryManifest);
+    seedReleasePackages(root, packages);
     const script = fileURLToPath(new URL('./journey-update-packages.mjs', import.meta.url));
     const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
     const result = spawnSync(process.execPath, [script, '--base-version', '3.0.1', '--packages-dir', packages,
@@ -92,7 +99,7 @@ test('candidate version CLI reads platform members from the workspace release co
       env: { ...process.env, KB_JOURNEY_WORKSPACE_ROOT: workspaceRoot },
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), deriveCandidateVersion('3.0.1', packages, registryManifest, digestTool, platformMembers));
+    assert.equal(result.stdout.trim(), deriveCandidateVersion('3.0.1', packages, releaseConfig, digestTool));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -103,8 +110,8 @@ test('candidate version is idempotent when unchanged dist bytes are repacked wit
   try {
     const first = join(root, 'first');
     const repacked = join(root, 'repacked');
-    seedReleasePackages(root, first, registryManifest);
-    seedReleasePackages(root, repacked, registryManifest);
+    seedReleasePackages(root, first);
+    seedReleasePackages(root, repacked);
     const filename = packageFilename('@kb-labs/core-runtime', '3.0.0');
     const archive = join(repacked, filename);
     const unpack = join(root, 'unpack');
@@ -114,8 +121,8 @@ test('candidate version is idempotent when unchanged dist bytes are repacked wit
     utimesSync(distFile, new Date('2001-01-01T00:00:00Z'), new Date('2001-01-01T00:00:00Z'));
     execFileSync('tar', ['-czf', archive, '-C', unpack, 'package']);
 
-    assert.equal(deriveCandidateVersion('3.0.1', first, registryManifest, digestTool, platformMembers),
-      deriveCandidateVersion('3.0.1', repacked, registryManifest, digestTool, platformMembers));
+    assert.equal(deriveCandidateVersion('3.0.1', first, releaseConfig, digestTool),
+      deriveCandidateVersion('3.0.1', repacked, releaseConfig, digestTool));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -126,14 +133,14 @@ test('versions every release-manifest artifact and preserves package code', () =
   try {
     const packages = join(root, 'packages');
     const update = join(root, 'update');
-    const packageNames = seedReleasePackages(root, packages, registryManifest, ['@kb-labs/not-in-release']);
+    const packageNames = seedReleasePackages(root, packages, ['@kb-labs/not-in-release']);
 
-    prepareJourneyUpdatePackages(packages, update, '3.0.1', { publishDir: packages, digestTool, registryManifest, platformMembers });
+    prepareJourneyUpdatePackages(packages, update, '3.0.1', { publishDir: packages, digestTool, releaseConfig });
 
     const manifest = JSON.parse(readFileSync(join(update, 'manifest.json'), 'utf8'));
-    const versionedNames = packageNames.filter(name => name !== '@kb-labs/not-in-release');
+    const versionedNames = packageNames.filter(name => platformPackageNames.includes(name));
     assert.deepEqual(manifest.map(entry => [entry.name, entry.version]).sort((a, b) => a[0].localeCompare(b[0])),
-      [...versionedNames.map(name => [name, '3.0.1']), ['@kb-labs/not-in-release', '3.0.0']].sort((a, b) => a[0].localeCompare(b[0])));
+      versionedNames.map(name => [name, '3.0.1']).sort((a, b) => a[0].localeCompare(b[0])));
     assert.ok(manifest.every(entry => /^[0-9a-f]{64}$/.test(entry.sha256)));
 
     for (const packageName of versionedNames) {
@@ -151,11 +158,8 @@ test('versions every release-manifest artifact and preserves package code', () =
       ], { encoding: 'utf8' }));
       assert.equal(publishedPackage.version, '3.0.1');
     }
-    const untouched = JSON.parse(execFileSync('tar', [
-      '-xOzf', join(update, packageFilename('@kb-labs/not-in-release', '3.0.0')), 'package/package.json',
-    ], { encoding: 'utf8' }));
-    assert.equal(untouched.version, '3.0.0');
-    assert.equal(readFileSync(join(update, packageFilename('@kb-labs/not-in-release', '3.0.0'))).length > 0, true);
+    assert.equal(manifest.some(entry => entry.name === '@kb-labs/not-in-release'), false);
+    assert.equal(existsSync(join(update, packageFilename('@kb-labs/not-in-release', '3.0.0'))), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -186,10 +190,8 @@ test('a newly manifested package is sealed and required by installed identity ve
   const root = mkdtempSync(join(tmpdir(), 'journey-release-manifest-addition-'));
   try {
     const addedPackage = '@kb-labs/release-fixture-addition';
-    const manifestFixture = structuredClone(registryManifest);
-    manifestFixture.core.push({ name: addedPackage });
     const packages = join(root, 'packages');
-    const packageNames = seedReleasePackages(root, packages, manifestFixture);
+    const packageNames = seedReleasePackages(root, packages, [addedPackage]);
     const releaseManifest = packageNames.map(name => ({
       name,
       version: '3.0.0',
@@ -245,7 +247,7 @@ function rootPath() {
   return resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 }
 
-test('release-index Docker stage copies the package preparation helper', () => {
+test('release-index driver supplies Marketplace candidate evidence and Docker copies its readers', () => {
   const platformDirectory = dirname(fileURLToPath(import.meta.url));
   const dockerfile = readFileSync(join(platformDirectory, 'Dockerfile'), 'utf8');
   const prepareScript = readFileSync(join(platformDirectory, 'prepare-release-index.mjs'), 'utf8');
@@ -254,12 +256,19 @@ test('release-index Docker stage copies the package preparation helper', () => {
   assert.ok(exporterInvocations.length > 0);
   assert.ok(exporterInvocations.every(invocation => invocation.startsWith('...releaseConfigArgs')),
     'every base and update candidate must carry the canonical release config into the sealer');
+  assert.ok(exporterInvocations.every(invocation => invocation.includes('...marketplaceArgsFor(')),
+    'every base and update candidate must carry an exact Marketplace candidate stage');
   assert.match(prepareScript, /const releaseConfigArgs = \['--release-config', releaseConfigPath\]/);
+  assert.match(prepareScript, /'--marketplace-artifacts-dir', marketplaceStage/);
+  assert.match(prepareScript, /'--marketplace-source-url', packageRegistry/);
   assert.match(dockerfile, /COPY e2e\/platform\/prepare-release-index-config\.mjs \/src\/prepare-release-index-config\.mjs/);
   assert.match(dockerfile, /COPY e2e\/platform\/release-provenance\.mjs \/src\/release-provenance\.mjs/);
   assert.match(dockerfile, /COPY e2e\/platform\/journey-update-packages\.mjs \/src\/journey-update-packages\.mjs/);
   assert.match(dockerfile, /COPY tools\/kb-create\/scripts\/package-provenance\.mjs \/src\/node_modules\/kb-create\/scripts\/package-provenance\.mjs/);
   assert.match(dockerfile, /COPY tools\/kb-create\/scripts\/platform-release-config\.mjs \/src\/kb-create\/scripts\/platform-release-config\.mjs/);
+  assert.match(dockerfile, /COPY tools\/kb-create\/scripts\/marketplace-release-manifest\.mjs \/src\/kb-create\/scripts\/marketplace-release-manifest\.mjs/);
+  assert.match(dockerfile, /COPY tools\/kb-create\/scripts\/marketplace-release-artifact\.mjs \/src\/kb-create\/scripts\/marketplace-release-artifact\.mjs/);
+  assert.match(dockerfile, /COPY e2e\/platform\/marketplace-release-stage\.mjs \/src\/marketplace-release-stage\.mjs/);
 });
 
 test('builds a versioned failing service artifact for restart health recovery', () => {
@@ -273,8 +282,7 @@ test('builds a versioned failing service artifact for restart health recovery', 
       publishDir: packages,
       digestTool,
       failingServicePackage: '@kb-labs/gateway-app',
-      registryManifest,
-      platformMembers,
+      releaseConfig,
     });
 
     const manifest = JSON.parse(readFileSync(join(update, 'manifest.json'), 'utf8'));
@@ -303,8 +311,7 @@ test('seals gateway packages with staged config and doctor failure requirements'
       digestTool,
       requiredConfigPackage: '@kb-labs/gateway-app',
       requiredConfig: requirement,
-      registryManifest,
-      platformMembers,
+      releaseConfig,
     });
     const manifest = JSON.parse(readFileSync(join(update, 'manifest.json'), 'utf8'));
     const gateway = manifest.find(entry => entry.name === '@kb-labs/gateway-app');
@@ -329,8 +336,7 @@ test('refuses a staged requirement when its package is absent from the release m
       digestTool,
       requiredConfigPackage: '@kb-labs/not-shipped',
       requiredConfig: { id: 'fixture.required', path: '/fixture/required', required: true },
-      registryManifest,
-      platformMembers,
+      releaseConfig,
     }), /staged requirement package is absent from the release manifest/);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -338,40 +344,22 @@ test('refuses a staged requirement when its package is absent from the release m
 });
 
 
-test('plugin registry changes do not alter the shipped platform package set', () => {
+test('Marketplace adapters and plugins stay out of Journey platform update packages', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-update-manifest-mutation-'));
   try {
-    const withoutCommit = structuredClone(registryManifest);
-    withoutCommit.plugins = withoutCommit.plugins.filter(plugin => plugin.pkg !== '@kb-labs/commit');
-    const droppedPackages = join(root, 'dropped-packages');
-    const droppedUpdate = join(root, 'dropped-update');
-    const withoutNames = seedReleasePackages(root, droppedPackages, withoutCommit);
-    prepareJourneyUpdatePackages(droppedPackages, droppedUpdate, '3.0.1', {
-      publishDir: droppedPackages,
+    const extras = ['@kb-labs/fixture-marketplace-adapter', '@kb-labs/fixture-marketplace-plugin'];
+    const packages = join(root, 'packages');
+    const update = join(root, 'update');
+    seedReleasePackages(root, packages, extras);
+    prepareJourneyUpdatePackages(packages, update, '3.0.2', {
+      publishDir: packages,
       digestTool,
-      registryManifest: withoutCommit,
-      platformMembers,
+      releaseConfig,
     });
-    const droppedNames = JSON.parse(readFileSync(join(droppedUpdate, 'manifest.json'), 'utf8')).map(item => item.name);
-    assert.equal(withoutNames.includes('@kb-labs/commit'), false);
-    assert.deepEqual(droppedNames.sort(), withoutNames.sort());
-    assert.ok(droppedNames.every(name => withoutNames.includes(name)));
-
-    const withNewPlugin = structuredClone(withoutCommit);
-    withNewPlugin.plugins.push({ id: '@kb-labs/new-first-party', pkg: '@kb-labs/new-first-party' });
-    const addedPackages = join(root, 'added-packages');
-    const addedUpdate = join(root, 'added-update');
-    const withNames = seedReleasePackages(root, addedPackages, withNewPlugin);
-    prepareJourneyUpdatePackages(addedPackages, addedUpdate, '3.0.2', {
-      publishDir: addedPackages,
-      digestTool,
-      registryManifest: withNewPlugin,
-      platformMembers,
-    });
-    const addedEntries = JSON.parse(readFileSync(join(addedUpdate, 'manifest.json'), 'utf8'));
-    assert.equal(withNames.includes('@kb-labs/new-first-party'), false);
-    assert.equal(addedEntries.some(item => item.name === '@kb-labs/new-first-party'), false);
-    assert.deepEqual(addedEntries.map(item => item.name).sort(), withoutNames.sort());
+    const entries = JSON.parse(readFileSync(join(update, 'manifest.json'), 'utf8'));
+    const names = entries.map(item => item.name);
+    for (const extra of extras) assert.equal(names.includes(extra), false, `${extra} is Marketplace-owned`);
+    assert.deepEqual(names.sort(), [...platformPackageNames].sort());
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

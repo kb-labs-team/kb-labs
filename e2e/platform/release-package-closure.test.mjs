@@ -48,3 +48,23 @@ test('the shipped platform package set follows production roots and excludes Mar
   assert.equal(shipped.has('@kb-labs/agents/contracts'), false,
     'plugin-only dependencies must not enter the platform release closure');
 });
+
+test('the canonical closure includes mandatory internal peers and fails on unresolved ones', () => {
+  const packages = new Map([
+    ['@kb-labs/core-runtime', {
+      name: '@kb-labs/core-runtime',
+      peerDependencies: { '@kb-labs/required-peer': '*', '@kb-labs/optional-peer': '*' },
+      peerDependenciesMeta: { '@kb-labs/optional-peer': { optional: true } },
+    }],
+    ['@kb-labs/required-peer', { name: '@kb-labs/required-peer' }],
+  ]);
+  const closure = shippedPlatformPackageSet([], packages);
+  assert.ok(closure.has('@kb-labs/required-peer'));
+  assert.ok(!closure.has('@kb-labs/optional-peer'));
+  assert.throws(() => shippedPlatformPackageSet([], new Map([
+    ['@kb-labs/core-runtime', {
+      name: '@kb-labs/core-runtime',
+      peerDependencies: { '@kb-labs/missing-peer': '*' },
+    }],
+  ])), /required internal package @kb-labs\/missing-peer is absent/);
+});

@@ -22,6 +22,8 @@ WORKDIR /src
 COPY e2e/packages /src/packages
 COPY e2e/platform/registry-manifest.json /src/registry-manifest.json
 COPY e2e/platform/prepare-release-index.mjs /src/prepare-release-index.mjs
+COPY e2e/platform/marketplace-release-stage.mjs /src/marketplace-release-stage.mjs
+COPY tools/kb-create/scripts/marketplace-release-artifact.mjs /src/marketplace-release-artifact.mjs
 COPY e2e/platform/prepare-release-index-config.mjs /src/prepare-release-index-config.mjs
 COPY e2e/platform/release-index-package-stage.mjs /src/release-index-package-stage.mjs
 COPY e2e/platform/binary-manifest-map.mjs /src/binary-manifest-map.mjs
@@ -33,6 +35,8 @@ COPY scripts/prepare-candidate-binaries.sh /src/scripts/prepare-candidate-binari
 COPY dist /src/dist
 COPY .journey/e2e-platform-binaries /out/binaries
 COPY tools/kb-create/scripts/prepare-release-index.mjs /src/kb-create/scripts/prepare-release-index.mjs
+COPY tools/kb-create/scripts/marketplace-release-manifest.mjs /src/kb-create/scripts/marketplace-release-manifest.mjs
+COPY tools/kb-create/scripts/marketplace-release-artifact.mjs /src/kb-create/scripts/marketplace-release-artifact.mjs
 COPY tools/kb-create/scripts/platform-release-config.mjs /src/kb-create/scripts/platform-release-config.mjs
 COPY tools/kb-create/package.json /src/node_modules/kb-create/package.json
 COPY tools/kb-create/scripts/package-provenance.mjs /src/node_modules/kb-create/scripts/package-provenance.mjs

@@ -8,7 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from platform_update_variant_steps import _file_fingerprints, _install_vibeproxy_adapter, run_platform_update_variant_steps
+from platform_update_variant_steps import (_file_fingerprints, _install_vibeproxy_adapter,
+                                           _installed_marketplace_adapter_snapshot,
+                                           run_platform_update_variant_steps)
 from service_steps import Journey
 from installed_fixture import layout_relative, layout_value
 from journey_resources import workspace_resource
@@ -35,6 +37,58 @@ def _versioned_platform(root: Path, version: str) -> Path:
 
 
 class PlatformUpdateVariantStepsTests(unittest.TestCase):
+    def test_installed_marketplace_adapter_snapshot_captures_identity_dependencies_and_ranges(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = _versioned_platform(Path(directory), "3.2.0") / "versions" / "v1"
+            package = "@kb-labs/adapters-vibeproxy"
+            package_root = root / "node_modules" / "@kb-labs" / "adapters-vibeproxy"
+            (package_root / "dist").mkdir(parents=True)
+            (package_root / "package.json").write_text(json.dumps({
+                "name": package,
+                "version": "2.120.1",
+                "dependencies": {"@kb-labs/shared-http": "^2.120.0"},
+                "peerDependencies": {"@kb-labs/sdk": ">=2.120.0 <3.0.0"},
+            }))
+            (package_root / "dist/manifest.json").write_text(json.dumps({
+                "compatibility": {"platformRange": ">=2.120.0 <3.0.0", "sdkRange": ">=2.120.0 <3.0.0"},
+            }))
+            lock_path = root / layout_value("versionStatePaths.kb_marketplace_lock")
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path.write_text(json.dumps({"adapters": {"vibeproxy-llm": {
+                "source": "marketplace",
+                "package": package,
+                "version": "2.120.1",
+                "resolvedPath": "node_modules/@kb-labs/adapters-vibeproxy",
+            }}}))
+
+            snapshot = _installed_marketplace_adapter_snapshot(root, package)
+            self.assertEqual(snapshot["id"], "vibeproxy-llm")
+            self.assertEqual(snapshot["source"], "marketplace")
+            self.assertEqual(snapshot["version"], "2.120.1")
+            self.assertEqual(snapshot["dependencies"], {"@kb-labs/shared-http": "^2.120.0"})
+            self.assertEqual(snapshot["peerDependencies"], {"@kb-labs/sdk": ">=2.120.0 <3.0.0"})
+            self.assertEqual(snapshot["compatibility"]["platformRange"], ">=2.120.0 <3.0.0")
+
+            package_manifest_path = package_root / "package.json"
+            changed_manifest = json.loads(package_manifest_path.read_text())
+            changed_manifest["dependencies"]["@kb-labs/shared-http"] = "^2.121.0"
+            package_manifest_path.write_text(json.dumps(changed_manifest))
+            changed_snapshot = _installed_marketplace_adapter_snapshot(root, package)
+            self.assertNotEqual(snapshot["dependencies"], changed_snapshot["dependencies"],
+                                "the installed update assertion must observe real package dependency changes")
+
+    def test_installed_marketplace_adapter_snapshot_rejects_identity_and_path_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = _versioned_platform(Path(directory), "3.2.0") / "versions" / "v1"
+            lock_path = root / layout_value("versionStatePaths.kb_marketplace_lock")
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path.write_text(json.dumps({"adapters": {"vibeproxy-llm": {
+                "source": "marketplace", "package": "@kb-labs/adapters-vibeproxy",
+                "version": "2.120.1", "resolvedPath": "../../outside",
+            }}}))
+            with self.assertRaisesRegex(RuntimeError, "unsafe installed package path"):
+                _installed_marketplace_adapter_snapshot(root, "@kb-labs/adapters-vibeproxy")
+
     def test_preservation_fingerprints_cover_owned_files_but_not_mutable_database_or_caches(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "platform"

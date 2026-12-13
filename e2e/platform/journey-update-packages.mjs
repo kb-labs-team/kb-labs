@@ -2,19 +2,16 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
-import registryManifest from './registry-manifest.json' with { type: 'json' };
 import { invokePackageProvenanceOwner } from 'kb-create/scripts/package-provenance.mjs';
 import { fileURLToPath } from 'node:url';
-import { readPlatformReleaseConfig, releaseArtifactPackageNames, shippedPlatformPackageSet } from 'kb-create/scripts/platform-release-config.mjs';
+import { platformReleasePackageNames, readPlatformReleaseConfig } from 'kb-create/scripts/platform-release-config.mjs';
 import { readPackedPackageManifests } from './release-index-package-stage.mjs';
 
-export function deriveCandidateVersion(baseVersion, packagesDir, releaseManifest, digestTool, platformMembers) {
+export function deriveCandidateVersion(baseVersion, packagesDir, releaseConfigInput, digestTool) {
   const artifacts = readPackedPackageManifests(packagesDir);
   const packageManifests = new Map(artifacts.map(({ packageJSON }) => [packageJSON.name, packageJSON]));
-  const wanted = shippedPlatformPackageSet(
-    releaseArtifactPackageNames(releaseManifest, platformMembers),
-    packageManifests,
-  );
+  const releaseConfig = resolveReleaseConfig(releaseConfigInput);
+  const wanted = new Set(platformReleasePackageNames(releaseConfig, packageManifests));
   const packages = [];
   for (const { filename, packageJSON } of artifacts) {
     if (wanted.has(packageJSON.name)) {
@@ -35,16 +32,13 @@ export function deriveCandidateVersion(baseVersion, packagesDir, releaseManifest
 // release-index preparer reads; generated tarballs are also written to
 // publishDir so the local registry can serve them.
 export function prepareJourneyUpdatePackages(packagesDir, updatePackagesDir, updateVersion,
-  { publishDir, failingServicePackage, requiredConfigPackage, requiredConfig, digestTool,
-    registryManifest: releaseManifest = registryManifest, platformMembers } = {}) {
+  { publishDir, failingServicePackage, requiredConfigPackage, requiredConfig, digestTool, releaseConfig: releaseConfigInput } = {}) {
   if (!digestTool) throw new Error('kb-create-release-index owner is required');
   const sourceDir = resolve(packagesDir);
   const packedArtifacts = readPackedPackageManifests(sourceDir);
   const packageManifests = new Map(packedArtifacts.map(({ packageJSON }) => [packageJSON.name, packageJSON]));
-  const versionedPackages = shippedPlatformPackageSet(
-    releaseArtifactPackageNames(releaseManifest, platformMembers),
-    packageManifests,
-  );
+  const releaseConfig = resolveReleaseConfig(releaseConfigInput);
+  const versionedPackages = new Set(platformReleasePackageNames(releaseConfig, packageManifests));
   if (requiredConfig && !versionedPackages.has(requiredConfigPackage)) {
     throw new Error(`staged requirement package is absent from the release manifest: ${requiredConfigPackage}`);
   }
@@ -56,6 +50,7 @@ export function prepareJourneyUpdatePackages(packagesDir, updatePackagesDir, upd
   const originals = new Map();
   const generatedFiles = [];
   for (const { filename, artifactPath: source, packageJSON } of packedArtifacts) {
+    if (!versionedPackages.has(packageJSON.name)) continue;
     if (versionedPackages.has(packageJSON.name)
         && packageJSON.name !== failingServicePackage
         && !(packageJSON.name === requiredConfigPackage && requiredConfig)) {
@@ -154,15 +149,18 @@ const value = name => {
   return index < 0 ? undefined : process.argv[index + 1];
 };
 
+function resolveReleaseConfig(input) {
+  if (input?.platformServices && Array.isArray(input.platformMembers)) return input;
+  const workspaceRoot = process.env.KB_JOURNEY_WORKSPACE_ROOT ?? fileURLToPath(new URL('../..', import.meta.url));
+  return readPlatformReleaseConfig(resolve(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc'));
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const baseVersion = value('--base-version');
   const packagesDir = value('--packages-dir');
   const digestTool = value('--digest-tool');
-  const membersArgument = value('--platform-members');
-  if (!baseVersion || !packagesDir || !digestTool) throw new Error('usage: journey-update-packages.mjs --base-version <version> --packages-dir <dir> --digest-tool <kb-create-release-index> [--platform-members <comma-separated-package-names>]');
+  if (!baseVersion || !packagesDir || !digestTool) throw new Error('usage: journey-update-packages.mjs --base-version <version> --packages-dir <dir> --digest-tool <kb-create-release-index>');
   const workspaceRoot = process.env.KB_JOURNEY_WORKSPACE_ROOT ?? fileURLToPath(new URL('../..', import.meta.url));
-  const platformMembers = membersArgument
-    ? membersArgument.split(',').filter(Boolean)
-    : readPlatformReleaseConfig(resolve(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc')).platformMembers;
-  process.stdout.write(`${deriveCandidateVersion(baseVersion, packagesDir, registryManifest, digestTool, platformMembers)}\n`);
+  const releaseConfig = readPlatformReleaseConfig(resolve(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc'));
+  process.stdout.write(`${deriveCandidateVersion(baseVersion, packagesDir, releaseConfig, digestTool)}\n`);
 }

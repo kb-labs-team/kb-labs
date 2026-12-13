@@ -6,7 +6,8 @@ import test from 'node:test';
 import { stablePlatformVersion } from './release-index-version.mjs';
 import {
   readPlatformReleaseConfig,
-  releaseArtifactPackageNames,
+  platformReleasePackageNames,
+  releaseFlowRootPackages,
 } from 'kb-create/scripts/platform-release-config.mjs';
 import registryManifest from './registry-manifest.json' with { type: 'json' };
 import { platformAdapterOptions } from './prepare-release-index-config.mjs';
@@ -59,7 +60,8 @@ test('workflow resolves as a platform service and platform member, never as a pl
   assert.equal(Object.hasOwn(workflowService ?? {}, 'plugin'), false);
   assert.equal(registryManifest.plugins.some(plugin => plugin.pkg === '@kb-labs/workflow-entry'), false);
   const config = readPlatformReleaseConfig(join(dirname(fileURLToPath(import.meta.url)), '../../tools/kb-create/config/platform-release.jsonc'));
-  const packageNames = releaseArtifactPackageNames(registryManifest, config.platformMembers);
+  const packageNames = platformReleasePackageNames(config,
+    new Map(releaseFlowRootPackages(config).map(name => [name, { name }])));
   assert.equal(packageNames.includes('@kb-labs/workflow-daemon'), true);
   assert.equal(packageNames.includes('@kb-labs/workflow-entry'), true);
 
@@ -72,7 +74,8 @@ test('workflow resolves as a platform service and platform member, never as a pl
 
 test('scaffold is a platform release member and is absent from plugin discovery', () => {
   const config = readPlatformReleaseConfig(join(dirname(fileURLToPath(import.meta.url)), '../../tools/kb-create/config/platform-release.jsonc'));
-  const packageNames = releaseArtifactPackageNames(registryManifest, config.platformMembers);
+  const packageNames = platformReleasePackageNames(config,
+    new Map(releaseFlowRootPackages(config).map(name => [name, { name }])));
   assert.equal(config.platformMembers.includes('@kb-labs/scaffold'), true);
   assert.equal(registryManifest.plugins.some(plugin => plugin.pkg === '@kb-labs/scaffold'), false);
   assert.equal(packageNames.includes('@kb-labs/scaffold'), true);

@@ -5,11 +5,10 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node
 import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import registryManifest from './registry-manifest.json' with { type: 'json' };
-import { readPlatformReleaseConfig, releaseArtifactPackageNames } from 'kb-create/scripts/platform-release-config.mjs';
+import { platformReleasePackageNames, readPlatformReleaseConfig } from 'kb-create/scripts/platform-release-config.mjs';
 
-function releasePlatformMembers(workspaceRoot) {
-  return readPlatformReleaseConfig(join(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc')).platformMembers;
+function releasePlatformConfig(workspaceRoot) {
+  return readPlatformReleaseConfig(join(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc'));
 }
 
 export function buildCommand(packageName) {
@@ -98,9 +97,11 @@ function workspacePaths(directory, root = directory, paths = []) {
   return paths;
 }
 
-export function validateReleaseBuildOutputs(packages, releaseManifest = registryManifest, platformMembers) {
+export function validateReleaseBuildOutputs(packages, releaseConfig, packageNames) {
   const failures = [];
-  for (const name of releaseArtifactPackageNames(releaseManifest, platformMembers)) {
+  const packageManifests = new Map([...packages].map(([name, source]) => [name, source.manifest]));
+  const selectedPackages = packageNames ?? platformReleasePackageNames(releaseConfig, packageManifests);
+  for (const name of selectedPackages) {
     const source = packages.get(name);
     if (!source) throw new Error(`release package is not registered in the workspace: ${name}`);
     const paths = workspacePaths(source.directory);
@@ -326,11 +327,13 @@ async function main() {
       process.stderr.write('Usage: validate-package-outputs.mjs --build-outputs <workspace-root>\n');
       return 2;
     }
-    const platformMembers = releasePlatformMembers(workspaceRoot);
-    const failures = validateReleaseBuildOutputs(workspacePackages(workspaceRoot), registryManifest, platformMembers);
+    const config = releasePlatformConfig(workspaceRoot);
+    const packages = workspacePackages(workspaceRoot);
+    const failures = validateReleaseBuildOutputs(packages, config);
     for (const failure of failures) process.stderr.write(`${failure.message}\n`);
     if (failures.length > 0) return 1;
-    process.stdout.write(`Validated declared build outputs for ${releaseArtifactPackageNames(registryManifest, platformMembers).length} release packages\n`);
+    process.stdout.write(`Validated declared build outputs for ${platformReleasePackageNames(config,
+      new Map([...packages].map(([name, source]) => [name, source.manifest]))).length} release packages\n`);
     return 0;
   }
   const directory = process.argv[2];

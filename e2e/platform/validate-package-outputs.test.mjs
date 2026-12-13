@@ -6,8 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { buildCommand, failureMessage, inspectPackedFixture, validatePackageContents, validatePackedSource, validateTarball, validateTarballAgainstWorkspace, validateReleaseBuildOutputs, validateWorkspacePackageContents } from './validate-package-outputs.mjs';
-import registryManifest from './registry-manifest.json' with { type: 'json' };
-import { readPlatformReleaseConfig, releaseArtifactPackageNames } from 'kb-create/scripts/platform-release-config.mjs';
+import { platformReleasePackageNames, readPlatformReleaseConfig } from 'kb-create/scripts/platform-release-config.mjs';
 
 test('rejects a packed manifest that diverges from the source package manifest', () => {
   const source = {
@@ -103,7 +102,7 @@ test('release preflight requires dist even when files is only an npm inclusion f
   writeFileSync(join(packageDirectory, 'package.json'), JSON.stringify(manifest));
   const failures = validateReleaseBuildOutputs(new Map([
     [manifest.name, { directory: packageDirectory, manifest }],
-  ]), { core: [{ name: manifest.name }] }, []);
+  ]), { platformServices: {}, platformMembers: [manifest.name] }, [manifest.name]);
   assert.deepEqual(failures, [{
     packageName: manifest.name,
     message: 'ERROR: @kb-labs/example is missing required release output dist before packing. ' +
@@ -238,10 +237,16 @@ test('preflight rejects missing declared workspace outputs before pnpm pack', ()
   );
 });
 
-test('release package set excludes the source-only devkit tooling package', () => {
-  const platformMembers = readPlatformReleaseConfig(fileURLToPath(new URL('../../tools/kb-create/config/platform-release.jsonc', import.meta.url))).platformMembers;
-  assert.equal(releaseArtifactPackageNames(registryManifest, platformMembers).includes('@kb-labs/devkit'), false);
-  assert.equal(releaseArtifactPackageNames(registryManifest, platformMembers).includes('@kb-labs/core-workspace'), true);
+test('release package set uses production roots and excludes Marketplace packages', () => {
+  const config = readPlatformReleaseConfig(fileURLToPath(new URL('../../tools/kb-create/config/platform-release.jsonc', import.meta.url)));
+  const manifests = new Map(config.platformMembers.map(name => [name, { name }]));
+  for (const name of Object.values(config.platformServices)) manifests.set(name, { name });
+  for (const name of ['@kb-labs/core-runtime', '@kb-labs/host-app', '@kb-labs/sdk']) manifests.set(name, { name });
+  const names = new Set(platformReleasePackageNames(config, manifests));
+  assert.equal(names.has('@kb-labs/devkit'), false);
+  assert.equal(names.has('@kb-labs/core-workspace'), true);
+  assert.equal(names.has('@kb-labs/adapters-fs'), false);
+  assert.equal(names.has('@kb-labs/workflow-entry'), true);
 });
 
 
@@ -254,7 +259,7 @@ test('release build run preflight reports a missing dist output and exact packag
   writeFileSync(join(packageDirectory, 'package.json'), JSON.stringify(manifest));
   const failures = validateReleaseBuildOutputs(new Map([
     [manifest.name, { directory: packageDirectory, manifest }],
-  ]), { core: [{ name: manifest.name }] }, []);
+  ]), { platformServices: {}, platformMembers: [manifest.name] }, [manifest.name]);
   assert.deepEqual(failures, [
     {
       packageName: manifest.name,
