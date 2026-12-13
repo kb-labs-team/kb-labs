@@ -127,12 +127,22 @@ journey_phase_start "install-marketplace-lifecycle-runtime"
 LIFECYCLE_CONTENT_ROOT="$(journey_install_candidate_runtime "$TARGET/release-index.json" "$PACKAGES" "$LIFECYCLE_ROOT")"
 journey_phase_end
 journey_phase_start "marketplace-bootstrap-lifecycle"
+if [[ -n "${BATCH_PRODUCER_OUTPUT:-}" ]]; then
+  if [[ "$BATCH_PRODUCER_OUTPUT" = /* ]]; then
+    LIFECYCLE_DIAGNOSTICS_DIR="$BATCH_PRODUCER_OUTPUT/marketplace-bootstrap-replay"
+  else
+    LIFECYCLE_DIAGNOSTICS_DIR="$ROOT/$BATCH_PRODUCER_OUTPUT/marketplace-bootstrap-replay"
+  fi
+else
+  LIFECYCLE_DIAGNOSTICS_DIR="$OUT/marketplace-bootstrap-replay"
+fi
 (
   cd "$ROOT/tools/kb-create"
   KB_MARKETPLACE_CANDIDATE_DIR="$TARGET" \
   KB_MARKETPLACE_PACKAGES_DIR="$PACKAGES" \
   KB_MARKETPLACE_LIFECYCLE_ROOT="$LIFECYCLE_ROOT" \
   KB_MARKETPLACE_LIFECYCLE_CONTENT_ROOT="$LIFECYCLE_CONTENT_ROOT" \
+  KB_MARKETPLACE_LIFECYCLE_DIAGNOSTICS_DIR="$LIFECYCLE_DIAGNOSTICS_DIR" \
   KB_MARKETPLACE_SHARED_REGISTRY_URL="$JOURNEY_REGISTRY_HOST_URL" \
     go test ./v2/marketplace -run '^TestMarketplaceBootstrapUsesPreparedCandidateLifecycle$' -count=1 -v
 )

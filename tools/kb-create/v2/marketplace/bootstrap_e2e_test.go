@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -23,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kb-labs/clikit/toolchain"
 	"github.com/kb-labs/create/v2/artifacts"
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
@@ -56,6 +58,7 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 	installRoot := requiredJourneyEnv(t, "KB_MARKETPLACE_LIFECYCLE_ROOT")
 	contentRoot := requiredJourneyEnv(t, "KB_MARKETPLACE_LIFECYCLE_CONTENT_ROOT")
 	sharedRegistryURL := requiredJourneyEnv(t, "KB_MARKETPLACE_SHARED_REGISTRY_URL")
+	diagnosticsDir := os.Getenv("KB_MARKETPLACE_LIFECYCLE_DIAGNOSTICS_DIR")
 
 	initialIndex := filepath.Join(candidateDir, "release-index.json")
 	updateIndex := filepath.Join(candidateDir, "release-index-update-healthy-host.json")
@@ -118,10 +121,15 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 			t.Errorf("release Marketplace mutation lease: %v", err)
 		}
 	}()
-	bootstrap := marketplace.MachineBootstrapper{MutationLock: lease.Token()}
+	bootstrap, diagnosticWorkDir := journeyDiagnosticBootstrapper(t, layout)
+	bootstrap.MutationLock = lease.Token()
 	initialInstalls, err := bootstrap.Bootstrap(context.Background(), stage, initialPins, nil, sealedInitial, initialReceipt.Plan.PlatformRuntimeArtifacts)
 	if err != nil {
-		t.Fatalf("Go→Node bootstrap against prepared candidate: %v", err)
+		if diagnosticsDir != "" {
+			preserveMarketplaceBootstrapInputs(t, diagnosticsDir, diagnosticWorkDir, initialIndex, updateIndex, packagesDir)
+		}
+		pnpmDiagnostics, _ := os.ReadFile(filepath.Join(diagnosticWorkDir, "pnpm-diagnostics.jsonl"))
+		t.Fatalf("Go→Node bootstrap against prepared candidate: %v; test-only pnpm diagnostic codes: %s", err, pnpmDiagnostics)
 	}
 	initialReceipt.MarketplaceInstalls = initialInstalls
 	if err := receipt.Write(stage, initialReceipt); err != nil {
@@ -236,6 +244,210 @@ func TestMarketplaceBootstrapUsesPreparedCandidateLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertMarketplaceProvisioning(t, finalRoot, rollbackPins, initialReceipt.Plan.PlatformRuntimeArtifacts, initialReceipt.Plan.PlatformRuntimeProviders, sharedCache)
+}
+
+func journeyDiagnosticBootstrapper(t *testing.T, layout versionroot.Layout) (marketplace.MachineBootstrapper, string) {
+	t.Helper()
+	corepackHome := filepath.Join(layout.PackageManagerStateDir(), "corepack")
+	nodePath, pnpmScript, err := toolchain.PnpmExecutableAt(corepackHome)
+	if err != nil {
+		t.Fatalf("resolve pinned pnpm for lifecycle diagnostics: %v", err)
+	}
+	diagnosticsDir := t.TempDir()
+	wrapperPath := filepath.Join(diagnosticsDir, "pnpm-diagnostic-wrapper.cjs")
+	if err := os.WriteFile(wrapperPath, []byte(journeyDiagnosticPnpmWrapperSource()), 0o600); err != nil {
+		t.Fatalf("write test-only pnpm diagnostic wrapper: %v", err)
+	}
+	return marketplace.MachineBootstrapper{
+		NodePath: nodePath, PnpmScript: wrapperPath,
+		Runner: func(ctx context.Context, invocation toolchain.Invocation) (toolchain.Result, error) {
+			input, readErr := io.ReadAll(invocation.Stdin)
+			if readErr != nil {
+				return toolchain.Result{}, readErr
+			}
+			invocation.Stdin = bytes.NewReader(input)
+			var request marketplace.BootstrapRequest
+			if err := json.Unmarshal(input, &request); err == nil {
+				if request.MutationLock != nil {
+					request.MutationLock.Token = "[REDACTED]"
+				}
+				if safeRequest, err := json.MarshalIndent(request, "", "  "); err == nil {
+					_ = os.WriteFile(filepath.Join(diagnosticsDir, "bootstrap-request.redacted.json"), safeRequest, 0o600)
+				}
+			}
+			invocation.Env = append(invocation.Env,
+				"KB_MARKETPLACE_DIAGNOSTICS_REAL_PNPM="+pnpmScript,
+				"KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE="+filepath.Join(diagnosticsDir, "pnpm-diagnostics.jsonl"),
+			)
+			return toolchain.Run(ctx, invocation)
+		},
+	}, diagnosticsDir
+}
+
+func journeyDiagnosticPnpmWrapperSource() string {
+	return `const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const script = process.env.KB_MARKETPLACE_DIAGNOSTICS_REAL_PNPM;
+if (!script) { process.stderr.write('test pnpm wrapper is missing its pinned script path\n'); process.exit(125); }
+const args = process.argv.slice(2);
+const result = spawnSync(process.execPath, [script, ...args], { cwd: process.cwd(), env: process.env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+const stdout = typeof result.stdout === 'string' ? result.stdout : '';
+const stderr = typeof result.stderr === 'string' ? result.stderr : '';
+process.stdout.write(stdout);
+process.stderr.write(stderr);
+const output = stdout + '\n' + stderr;
+const codes = [...new Set(output.match(/\b(?:ERR_PNPM_[A-Z0-9_]+|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ENETUNREACH|ENOTFOUND|ETIMEDOUT|ENOENT)\b/g) || [])];
+const classifications = [];
+if (/certificate|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE/i.test(output)) classifications.push('tls-certificate');
+if (/\bHTTP\s+401\b|\b401\s+Unauthorized\b/i.test(output)) classifications.push('http-auth');
+if (/\bHTTP\s+403\b|\b403\s+Forbidden\b/i.test(output)) classifications.push('http-forbidden');
+if (/\bHTTP\s+404\b|\b404\s+Not Found\b/i.test(output)) classifications.push('http-not-found');
+const diagnostic = { operation: args[0] || 'unknown', exitCode: result.status, signal: result.signal || undefined, errorCode: result.error && result.error.code || undefined, codes, classifications };
+if (process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE) fs.appendFileSync(process.env.KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE, JSON.stringify(diagnostic) + '\n', { mode: 0o600 });
+process.exit(result.status === null ? 1 : result.status);
+`
+}
+
+func TestJourneyDiagnosticPnpmWrapperStoresOnlyFailureCodes(t *testing.T) {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is unavailable")
+	}
+	root := t.TempDir()
+	wrapperPath := filepath.Join(root, "wrapper.cjs")
+	childPath := filepath.Join(root, "pnpm.cjs")
+	diagnosticsPath := filepath.Join(root, "diagnostics.jsonl")
+	if err := os.WriteFile(wrapperPath, []byte(journeyDiagnosticPnpmWrapperSource()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte(`process.stderr.write('ERR_PNPM_TEST_TRANSIENT_FAILURE credential=sentinel-secret\n'); process.exit(7);`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(nodePath, wrapperPath, "add", "@fixture/adapter@1.0.0")
+	command.Env = append(os.Environ(),
+		"KB_MARKETPLACE_DIAGNOSTICS_REAL_PNPM="+childPath,
+		"KB_MARKETPLACE_PNPM_DIAGNOSTICS_FILE="+diagnosticsPath,
+	)
+	if err := command.Run(); err == nil {
+		t.Fatal("diagnostic wrapper converted a failing pnpm process into success")
+	} else if exitError, ok := err.(*exec.ExitError); !ok || exitError.ExitCode() != 7 {
+		t.Fatalf("diagnostic wrapper changed pnpm exit status: %v", err)
+	}
+	data, err := os.ReadFile(diagnosticsPath)
+	if err != nil {
+		t.Fatalf("read test-only pnpm diagnostic record: %v", err)
+	}
+	var diagnostic struct {
+		Operation string   `json:"operation"`
+		ExitCode  int      `json:"exitCode"`
+		Codes     []string `json:"codes"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(data), &diagnostic); err != nil {
+		t.Fatalf("decode safe diagnostic record: %v", err)
+	}
+	if diagnostic.Operation != "add" || diagnostic.ExitCode != 7 || !reflect.DeepEqual(diagnostic.Codes, []string{"ERR_PNPM_TEST_TRANSIENT_FAILURE"}) {
+		t.Fatalf("safe pnpm diagnostic = %#v", diagnostic)
+	}
+	if bytes.Contains(data, []byte("sentinel-secret")) || bytes.Contains(data, []byte("credential=")) {
+		t.Fatal("test-only diagnostic artifact retained raw pnpm output or a sentinel secret")
+	}
+}
+
+func TestMarketplaceBootstrapReplayBundleCopiesOnlyNamedInputsAndSafeDiagnostics(t *testing.T) {
+	root := t.TempDir()
+	initialIndex := filepath.Join(root, "release-index.json")
+	updateIndex := filepath.Join(root, "release-index-update-healthy-host.json")
+	packagesDir := filepath.Join(root, "candidate-packages")
+	workDir := filepath.Join(root, "diagnostic-work")
+	outputDir := filepath.Join(root, "producer-output", "marketplace-bootstrap-replay")
+	for filename, contents := range map[string]string{
+		initialIndex: `{"schema":"kb.create.release-index/v2"}`,
+		updateIndex:  `{"schema":"kb.create.release-index/v2","candidate":"update"}`,
+	} {
+		if err := os.WriteFile(filename, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(packagesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(packagesDir, "candidate-adapter.tgz"), []byte("candidate archive bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, "bootstrap-request.redacted.json"), []byte(`{"mutationLock":{"token":"[REDACTED]"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, "pnpm-diagnostics.jsonl"), []byte(`{"operation":"add","exitCode":1,"codes":["ERR_PNPM_TEST_TRANSIENT_FAILURE"]}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	preserveMarketplaceBootstrapInputs(t, outputDir, workDir, initialIndex, updateIndex, packagesDir)
+	for _, relative := range []string{
+		"inputs/release-index.json", "inputs/release-index-update-healthy-host.json",
+		"inputs/packages/candidate-adapter.tgz", "inputs/replay-inputs.json",
+		"bootstrap-request.redacted.json", "pnpm-diagnostics.jsonl",
+	} {
+		if _, err := os.Stat(filepath.Join(outputDir, relative)); err != nil {
+			t.Fatalf("replay bundle is missing %s: %v", relative, err)
+		}
+	}
+	for _, relative := range []string{"bootstrap-request.redacted.json", "pnpm-diagnostics.jsonl"} {
+		contents, err := os.ReadFile(filepath.Join(outputDir, relative))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(contents, []byte("secret")) || bytes.Contains(contents, []byte("token-value")) {
+			t.Fatalf("replay diagnostics %s contain a secret value", relative)
+		}
+	}
+}
+
+func preserveMarketplaceBootstrapInputs(t *testing.T, diagnosticsDir, diagnosticWorkDir, initialIndex, updateIndex, packagesDir string) {
+	t.Helper()
+	inputsDir := filepath.Join(diagnosticsDir, "inputs")
+	if err := os.MkdirAll(filepath.Join(inputsDir, "packages"), 0o700); err != nil {
+		t.Errorf("create Marketplace bootstrap replay inputs: %v", err)
+		return
+	}
+	for _, source := range []string{initialIndex, updateIndex} {
+		if err := copyJourneyFile(source, filepath.Join(inputsDir, filepath.Base(source))); err != nil {
+			t.Errorf("preserve candidate index %s for Marketplace bootstrap replay: %v", filepath.Base(source), err)
+			return
+		}
+	}
+	for _, name := range []string{"bootstrap-request.redacted.json", "pnpm-diagnostics.jsonl"} {
+		if err := copyJourneyFile(filepath.Join(diagnosticWorkDir, name), filepath.Join(diagnosticsDir, name)); err != nil && !os.IsNotExist(err) {
+			t.Errorf("preserve safe Marketplace bootstrap diagnostic %s: %v", name, err)
+		}
+	}
+	entries, err := os.ReadDir(packagesDir)
+	if err != nil {
+		t.Errorf("read candidate package inputs for Marketplace bootstrap replay: %v", err)
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".tgz" {
+			continue
+		}
+		if err := copyJourneyFile(filepath.Join(packagesDir, entry.Name()), filepath.Join(inputsDir, "packages", entry.Name())); err != nil {
+			t.Errorf("preserve candidate package %s for Marketplace bootstrap replay: %v", entry.Name(), err)
+			return
+		}
+	}
+	manifest, err := json.MarshalIndent(map[string]any{
+		"schema": "kb.marketplace.lifecycle-replay-inputs/v1",
+		"files":  []string{"release-index.json", "release-index-update-healthy-host.json", "packages/*.tgz"},
+		"replay": "Rebuild a candidate runtime root with candidate-runtime-root, then rerun TestMarketplaceBootstrapUsesPreparedCandidateLifecycle using these indexes and package tarballs.",
+	}, "", "  ")
+	if err != nil {
+		t.Errorf("encode Marketplace bootstrap replay input manifest: %v", err)
+		return
+	}
+	if err := os.WriteFile(filepath.Join(inputsDir, "replay-inputs.json"), manifest, 0o600); err != nil {
+		t.Errorf("write Marketplace bootstrap replay input manifest: %v", err)
+	}
 }
 
 func assertStageHasNoSharedCacheProjection(t *testing.T, stage string) {
