@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const SCHEMA = 'kb.create.marketplace-release-manifest/v2';
+const SCHEMA = 'kb.create.marketplace-release-manifest/v3';
 const SHA256 = /^[a-f0-9]{64}$/i;
 const FULL_SHA = /^[a-f0-9]{40}$/i;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -14,6 +14,12 @@ export function createMarketplaceReleaseManifest({ artifactsDir, config, candida
   validateCandidate(candidate);
   if (!Array.isArray(config?.marketplacePackages) || config.marketplacePackages.length === 0) {
     throw new Error('release config must declare a non-empty marketplacePackages list');
+  }
+  if (config.marketplacePlugins !== undefined && (!Array.isArray(config.marketplacePlugins) ||
+      config.marketplacePlugins.some(name => typeof name !== 'string' || name.length === 0) ||
+      new Set(config.marketplacePlugins).size !== config.marketplacePlugins.length ||
+      config.marketplacePlugins.some(name => config.marketplacePackages.includes(name)))) {
+    throw new Error('release config marketplacePlugins must contain unique package roots distinct from adapters');
   }
   if (!Array.isArray(config?.marketplaceSources) || config.marketplaceSources.length !== 1) {
     throw new Error('Marketplace candidate release requires exactly one configured Marketplace source');
@@ -29,10 +35,12 @@ export function createMarketplaceReleaseManifest({ artifactsDir, config, candida
     throw new Error(`Marketplace stage manifest is invalid JSON: ${error.message}`);
   }
   if (!Array.isArray(stageEntries) || stageEntries.length === 0) {
-    throw new Error('Marketplace stage does not contain every configured Marketplace adapter; no package artifacts were found');
+    throw new Error('Marketplace stage does not contain configured adapter/plugin roots; no package artifacts were found');
   }
 
-  const expectedPackages = new Set(config.marketplacePackages);
+  const expectedAdapters = new Set(config.marketplacePackages);
+  const expectedPlugins = new Set(config.marketplacePlugins ?? []);
+  const expectedPackages = new Set([...expectedAdapters, ...expectedPlugins]);
   if ([...expectedPackages].some(name => typeof name !== 'string' || name.length === 0)) {
     throw new Error('release config marketplacePackages must contain package names');
   }
@@ -48,7 +56,7 @@ export function createMarketplaceReleaseManifest({ artifactsDir, config, candida
     entries.set(item.name, item);
   }
   for (const name of expectedPackages) {
-    if (!entries.has(name)) throw new Error(`Marketplace stage does not contain every configured Marketplace adapter; missing ${name}`);
+    if (!entries.has(name)) throw new Error(`Marketplace stage does not contain every configured Marketplace adapter/plugin root; missing ${name}`);
   }
 
   const stagePackages = [];
@@ -77,8 +85,9 @@ export function createMarketplaceReleaseManifest({ artifactsDir, config, candida
   }
 
   const adapters = [];
+  const plugins = [];
   const marketplaceDefaults = [];
-  for (const packageName of [...expectedPackages].sort()) {
+  for (const packageName of [...expectedAdapters].sort()) {
     const { item, files, tarballBytes, sha256 } = bytesByPackage.get(packageName);
     const adapterManifest = parseAdapterManifest(files.get('package/dist/manifest.json'), packageName);
     const provides = implementsToCapabilities(adapterManifest.implements, packageName);
@@ -113,6 +122,17 @@ export function createMarketplaceReleaseManifest({ artifactsDir, config, candida
       });
     }
   }
+  for (const packageName of [...expectedPlugins].sort()) {
+    const { item, files, sha256 } = bytesByPackage.get(packageName);
+    const pluginManifest = parsePluginManifest(files.get('package/dist/manifest.json'), packageName);
+    plugins.push({
+      id: pluginManifest.id,
+      package: packageName,
+      version: item.version,
+      sha256,
+      tarball: npmTarballURL(source.url, packageName, item.version),
+    });
+  }
 
   const manifest = {
     schema: SCHEMA,
@@ -122,6 +142,7 @@ export function createMarketplaceReleaseManifest({ artifactsDir, config, candida
       packages: stagePackages.sort((left, right) => left.package.localeCompare(right.package)),
     },
     adapters,
+    plugins,
     marketplaceDefaults,
   };
   if (outputPath) writeFileSync(outputPath, `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' });
@@ -246,6 +267,16 @@ function parseAdapterManifest(bytes, packageName) {
   catch (error) { throw new Error(`Marketplace stage package ${packageName} dist/manifest.json is invalid: ${error.message}`); }
   if (manifest?.schema !== 'kb.adapter/1' || typeof manifest.id !== 'string' || !manifest.id || !manifest.implements) {
     throw new Error(`Marketplace stage package ${packageName} dist/manifest.json does not contain kb.adapter/1 metadata`);
+  }
+  return manifest;
+}
+
+function parsePluginManifest(bytes, packageName) {
+  let manifest;
+  try { manifest = JSON.parse(bytes.toString('utf8')); }
+  catch (error) { throw new Error(`Marketplace stage package ${packageName} plugin manifest is invalid: ${error.message}`); }
+  if (manifest?.schema !== 'kb.plugin/3' || typeof manifest.id !== 'string' || !manifest.id) {
+    throw new Error(`Marketplace stage package ${packageName} dist/manifest.json does not contain kb.plugin/3 metadata`);
   }
   return manifest;
 }

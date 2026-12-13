@@ -92,6 +92,15 @@
       "@kb-labs/adapters-workspace-agent",
       "@kb-labs/adapters-workspace-localfs",
       "@kb-labs/adapters-workspace-worktree"
+    ],
+    "plugins": [
+      "@kb-labs/mind",
+      "@kb-labs/agents",
+      "@kb-labs/review",
+      "@kb-labs/commit",
+      "@kb-labs/release",
+      "@kb-labs/quality",
+      "@kb-labs/steward"
     ]
   },
   "profiles": [

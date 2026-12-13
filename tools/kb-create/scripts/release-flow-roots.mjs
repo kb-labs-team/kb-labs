@@ -15,7 +15,10 @@ export function releaseFlowRoots({ configPath = DEFAULT_CONFIG, flow, workspaceP
   const config = readPlatformReleaseConfig(configPath);
   const packageManifests = workspacePackages ?? discoverWorkspacePackages(repoRootFor(configPath));
   if (flow === 'platform') return [...shippedPlatformPackageSet(releaseFlowRootPackages(config), packageManifests)].sort();
-  if (flow === 'marketplace') return [...computeMarketplaceArtifactClosure(new Set(config.marketplacePackages), packageManifests)].sort();
+  if (flow === 'marketplace') return [...computeMarketplaceArtifactClosure(new Set([
+    ...config.marketplacePackages,
+    ...config.marketplacePlugins,
+  ]), packageManifests)].sort();
   throw new Error(`release flow "${flow}" is not declared; declared flows: marketplace, platform`);
 }
 

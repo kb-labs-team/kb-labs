@@ -5,12 +5,12 @@ import { createMarketplaceReleaseManifest, computeMarketplaceArtifactClosure, re
 import { isDeepStrictEqual } from 'node:util';
 import semver from 'semver';
 
-const SCHEMA = 'kb.create.marketplace-release-manifest/v2';
+const SCHEMA = 'kb.create.marketplace-release-manifest/v3';
 const EXACT_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const SHA256 = /^[a-f0-9]{64}$/i;
 const SRI_TOKEN = /^(?:sha1|sha256|sha384|sha512)-[A-Za-z0-9+/]+={0,2}$/;
 
-export function readMarketplaceReleaseManifest({ path, artifactsDir, platformArtifactsDir, expectedCandidate, configuredAdapters, expectedMarketplacePackages, marketplaceSources }) {
+export function readMarketplaceReleaseManifest({ path, artifactsDir, platformArtifactsDir, expectedCandidate, configuredAdapters, expectedMarketplacePackages, expectedMarketplacePlugins = [], marketplaceSources }) {
   if (!path) throw new Error('verified Marketplace release manifest is required');
 
   let input;
@@ -22,11 +22,12 @@ export function readMarketplaceReleaseManifest({ path, artifactsDir, platformArt
   if (input?.schema !== SCHEMA) {
     throw new Error(`verified Marketplace release manifest must use schema ${SCHEMA}`);
   }
-  if (!Array.isArray(input.adapters) || !Array.isArray(input.marketplaceDefaults)) {
-    throw new Error('verified Marketplace release manifest must provide adapters and marketplaceDefaults arrays');
+  if (!Array.isArray(input.adapters) || !Array.isArray(input.plugins) || !Array.isArray(input.marketplaceDefaults)) {
+    throw new Error('verified Marketplace release manifest must provide adapters, plugins, and marketplaceDefaults arrays');
   }
   verifyCandidateIdentity(input.candidate, expectedCandidate);
-  const stagePackages = verifyStageEvidence(input.stage, artifactsDir, expectedMarketplacePackages);
+  const expectedRoots = [...expectedMarketplacePackages, ...expectedMarketplacePlugins];
+  const stagePackages = verifyStageEvidence(input.stage, artifactsDir, expectedRoots);
 
   const expectedPackages = new Set(configuredAdapters);
   if (expectedPackages.size === 0) {
@@ -47,6 +48,23 @@ export function readMarketplaceReleaseManifest({ path, artifactsDir, platformArt
   }
   if (adaptersByPackage.size !== expectedMarketplacePackages.length || expectedMarketplacePackages.some(packageName => !adaptersByPackage.has(packageName))) {
     throw new Error('verified Marketplace adapter metadata package set does not match configured Marketplace roots');
+  }
+  const pluginsByPackage = new Map();
+  const pluginIDs = new Set();
+  for (const [index, plugin] of input.plugins.entries()) {
+    validatePluginMetadata(plugin, index);
+    const staged = stagePackages.get(plugin.package);
+    if (!staged || staged.version !== plugin.version || staged.sha256 !== plugin.sha256.toLowerCase()) {
+      throw new Error(`verified Marketplace plugin metadata does not match staged package evidence for ${plugin.package}`);
+    }
+    if (pluginsByPackage.has(plugin.package) || pluginIDs.has(plugin.id)) {
+      throw new Error(`verified Marketplace release manifest repeats plugin ${plugin.id}/${plugin.package}`);
+    }
+    pluginsByPackage.set(plugin.package, plugin);
+    pluginIDs.add(plugin.id);
+  }
+  if (pluginsByPackage.size !== expectedMarketplacePlugins.length || expectedMarketplacePlugins.some(packageName => !pluginsByPackage.has(packageName))) {
+    throw new Error('verified Marketplace plugin metadata package set does not match configured product plugin roots');
   }
 
   const defaultsByPackage = new Map();
@@ -82,6 +100,7 @@ export function readMarketplaceReleaseManifest({ path, artifactsDir, platformArt
   }
 
   const adapters = [...adaptersByPackage.values()].sort((left, right) => left.package.localeCompare(right.package));
+  const plugins = [...pluginsByPackage.values()].sort((left, right) => left.package.localeCompare(right.package));
   const marketplaceDefaults = [];
   for (const packageName of [...expectedPackages].sort()) {
     const adapter = adaptersByPackage.get(packageName);
@@ -95,23 +114,25 @@ export function readMarketplaceReleaseManifest({ path, artifactsDir, platformArt
     artifactsDir,
     config: {
       marketplacePackages: expectedMarketplacePackages,
+      marketplacePlugins: expectedMarketplacePlugins,
       marketplaceSources,
       adapters: Object.fromEntries(configuredAdapters.map((packageName, index) => [`binding-${index}`, packageName])),
     },
     candidate: input.candidate,
   });
-  if (!isDeepStrictEqual(adapters, derived.adapters) || !isDeepStrictEqual(marketplaceDefaults, derived.marketplaceDefaults)) {
+  if (!isDeepStrictEqual(adapters, derived.adapters) || !isDeepStrictEqual(plugins, derived.plugins) || !isDeepStrictEqual(marketplaceDefaults, derived.marketplaceDefaults)) {
     throw new Error('verified Marketplace metadata and pins are not derived from verified Marketplace tarball bytes');
   }
   const runtimeDependencies = platformArtifactsDir
-    ? deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsDir: artifactsDir, adapters, marketplaceSource: marketplaceSources[0] })
+    ? deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsDir: artifactsDir, roots: [...adapters, ...plugins], marketplaceSource: marketplaceSources[0] })
     : undefined;
   if (!runtimeDependencies) throw new Error('verified platform candidate artifacts are required to resolve Marketplace runtime dependencies');
   for (const adapter of adapters) adapter.runtimeDependencies = runtimeDependencies.get(adapter.package);
-  return { adapters, marketplaceDefaults };
+  for (const plugin of plugins) plugin.runtimeDependencies = runtimeDependencies.get(plugin.package);
+  return { adapters, plugins, marketplaceDefaults };
 }
 
-function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsDir, adapters, marketplaceSource }) {
+function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsDir, roots, marketplaceSource }) {
   const targets = new Map();
   const platformNames = new Set();
   const packageJSONByName = new Map();
@@ -152,7 +173,7 @@ function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsD
   readTargets(resolve(marketplaceArtifactsDir), 'Marketplace candidate');
 
   const result = new Map();
-  for (const adapter of adapters) {
+  for (const adapter of roots) {
     const rows = new Map();
     const visited = new Set();
     const visit = owner => {
@@ -174,9 +195,10 @@ function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsD
           if (!semver.satisfies(target.version, range, { includePrerelease: true })) {
             throw new Error(`${owner} requires ${name}@${range}, but candidate provides ${target.version}`);
           }
-          const key = `${name}\0${range}\0${dependencyType}`;
+          const key = `${owner}\0${name}\0${range}\0${dependencyType}`;
           const ownerType = platformNames.has(name) ? 'platform' : 'marketplace';
           rows.set(key, {
+            from: owner,
             package: name,
             range,
             version: target.version,
@@ -305,6 +327,17 @@ function validateAdapterMetadata(adapter, index) {
   }
   if (adapter.config !== undefined && !Array.isArray(adapter.config)) throw new Error(`${label} config must be an array`);
   validateURL(adapter.tarball, `${label} tarball`);
+}
+
+function validatePluginMetadata(plugin, index) {
+  const label = `verified Marketplace plugin metadata at index ${index}`;
+  if (!plugin || typeof plugin !== 'object' || Array.isArray(plugin)) throw new Error(`${label} must be an object`);
+  for (const field of ['id', 'package', 'version', 'tarball', 'sha256']) {
+    if (typeof plugin[field] !== 'string' || plugin[field].length === 0) throw new Error(`${label} is missing ${field}`);
+  }
+  if (!EXACT_VERSION.test(plugin.version)) throw new Error(`${label} version must be exact SemVer`);
+  if (!SHA256.test(plugin.sha256)) throw new Error(`${label} sha256 must be a 64-character hexadecimal digest`);
+  validateURL(plugin.tarball, `${label} tarball`);
 }
 
 function validateMarketplacePin(pin, index, marketplaceSources) {

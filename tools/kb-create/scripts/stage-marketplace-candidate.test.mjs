@@ -26,6 +26,8 @@ function fixture({ missingShared = false } = {}) {
     peerDependenciesMeta: { '@kb-labs/optional-peer': { optional: true } },
   });
   if (!missingShared) add('@kb-labs/shared-runtime', '1.0.0', { dependencies: { '@kb-labs/peer-runtime': '^1.0.0' } });
+  add('@kb-labs/commit', '2.120.1', { dependencies: { '@kb-labs/plugin-runtime': '^1.0.0' } });
+  add('@kb-labs/plugin-runtime', '1.3.0');
   add('@kb-labs/peer-runtime', '1.0.0');
   add('@kb-labs/optional-peer', '1.0.0');
   add('@kb-labs/unrelated', '1.0.0');
@@ -65,6 +67,28 @@ test('stages the exact internal runtime closure for Marketplace roots', () => {
     }
     const stage = JSON.parse(readFileSync(join(f.output, 'manifest.json'), 'utf8'));
     assert.deepEqual(stage.map(item => item.name), entries.map(item => item.name));
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('stages configured product plugin roots and their private runtime closure', () => {
+  const f = fixture();
+  try {
+    const configWithPlugins = { ...config, marketplacePlugins: ['@kb-labs/commit'] };
+    const entries = createMarketplaceCandidateStage({
+      repoRoot: f.root,
+      artifactsDir: f.output,
+      config: configWithPlugins,
+      packPackage: fakePack(f.packages),
+    });
+    assert.deepEqual(entries.map(item => item.name), [
+      '@kb-labs/adapters-test', '@kb-labs/commit', '@kb-labs/peer-runtime',
+      '@kb-labs/plugin-runtime', '@kb-labs/shared-runtime',
+    ]);
+    assert.ok(entries.some(item => item.name === '@kb-labs/commit'));
+    assert.ok(entries.some(item => item.name === '@kb-labs/plugin-runtime'));
+    assert.ok(!entries.some(item => /e2e|fixture/.test(item.name)));
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

@@ -102,8 +102,8 @@ test('reader accepts internal runtime dependencies and checks exact closure afte
     });
     assert.deepEqual(result.adapters.map(row => row.package), ['@kb-labs/adapters-fs']);
     assert.deepEqual(result.marketplaceDefaults.map(row => row.package), ['@kb-labs/adapters-fs']);
-    assert.deepEqual(result.adapters[0].runtimeDependencies.map(({ package: name, range, version, dependencyType, owner }) => ({ name, range, version, dependencyType, owner })), [
-      { name: '@kb-labs/shared-contracts', range: '^4.2.0', version: '4.2.0', dependencyType: 'dependency', owner: 'marketplace' },
+    assert.deepEqual(result.adapters[0].runtimeDependencies.map(({ from, package: name, range, version, dependencyType, owner }) => ({ from, name, range, version, dependencyType, owner })), [
+      { from: '@kb-labs/adapters-fs', name: '@kb-labs/shared-contracts', range: '^4.2.0', version: '4.2.0', dependencyType: 'dependency', owner: 'marketplace' },
     ]);
     assert.deepEqual(result.adapters[0].runtimeDependencies[0].source, source);
   } finally {
@@ -305,9 +305,9 @@ test('projects exact platform artifacts for dependencies and required peers, ski
       configuredAdapters: ['@kb-labs/adapters-fs'],
       marketplaceSources: [source],
     });
-    assert.deepEqual(result.adapters[0].runtimeDependencies.map(({ package: name, range, version, dependencyType, owner }) => ({ name, range, version, dependencyType, owner })), [
-      { name: '@kb-labs/core-platform', range: '^5.1.0', version: '5.1.2', dependencyType: 'dependency', owner: 'platform' },
-      { name: '@kb-labs/sdk', range: '^3.0.0', version: '3.2.0', dependencyType: 'peer', owner: 'platform' },
+    assert.deepEqual(result.adapters[0].runtimeDependencies.map(({ from, package: name, range, version, dependencyType, owner }) => ({ from, name, range, version, dependencyType, owner })), [
+      { from: '@kb-labs/adapters-fs', name: '@kb-labs/core-platform', range: '^5.1.0', version: '5.1.2', dependencyType: 'dependency', owner: 'platform' },
+      { from: '@kb-labs/adapters-fs', name: '@kb-labs/sdk', range: '^3.0.0', version: '3.2.0', dependencyType: 'peer', owner: 'platform' },
     ]);
     for (const dep of result.adapters[0].runtimeDependencies) {
       assert.match(dep.sha256, /^[a-f0-9]{64}$/);

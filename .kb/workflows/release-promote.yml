@@ -48,7 +48,7 @@ phases:
     description: Dispatch the immutable bundle to the CI delivery workflow
   promote:
     label: Promote
-    description: Atomically advance installable npm and binary channels after CI smoke is green
+    description: Advance verified installable npm and binary channels after CI smoke is green
 
 jobs:
   promote:

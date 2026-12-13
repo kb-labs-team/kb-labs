@@ -23,6 +23,7 @@ export function readReleaseFlowConfig(path, flowName) {
   const adapters = config.platform?.adapters;
   const marketplaceSources = config.marketplace?.sources;
   const marketplacePackages = config.marketplace?.packages;
+  const marketplacePlugins = config.marketplace?.plugins;
   if (!Array.isArray(flow.platformMembers) || flow.platformMembers.length === 0) {
     throw new Error(`release.flows.${flowName}.platformMembers must be a non-empty array`);
   }
@@ -36,6 +37,12 @@ export function readReleaseFlowConfig(path, flowName) {
     marketplacePackages.some(name => typeof name !== 'string' || name.length === 0) ||
     new Set(marketplacePackages).size !== marketplacePackages.length)) {
     throw new Error('marketplace.packages must be a non-empty array of unique Marketplace adapter package names');
+  }
+  if (marketplacePlugins !== undefined && (!Array.isArray(marketplacePlugins) || marketplacePlugins.length === 0 ||
+    marketplacePlugins.some(name => typeof name !== 'string' || name.length === 0) ||
+    new Set(marketplacePlugins).size !== marketplacePlugins.length ||
+    marketplacePlugins.some(name => marketplacePackages?.includes(name)))) {
+    throw new Error('marketplace.plugins must be a non-empty array of unique Marketplace plugin package names distinct from adapter roots');
   }
   const additionalRequirements = flow.platformRequires ?? [];
   if (!Array.isArray(additionalRequirements) || additionalRequirements.some(slot => typeof slot !== 'string' || slot.length === 0)) {
@@ -96,6 +103,7 @@ export function readReleaseFlowConfig(path, flowName) {
     ])],
     adapters,
     marketplacePackages: marketplacePackages ?? [],
+    marketplacePlugins: marketplacePlugins ?? [],
     releasePackages: flow.packages ?? {},
     adapterOptions: config.platform.adapterOptions ?? {},
     marketplaceSources,

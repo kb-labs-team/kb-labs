@@ -19,13 +19,15 @@ test('the platform flow roots come from production release configuration', () =>
   assert.ok(!roots.some(name => name.startsWith('@kb-labs/adapters-')), 'Marketplace adapters are not platform roots');
 });
 
-test('Marketplace build roots are the separately configured adapter package roots', () => {
+test('Marketplace build roots are configured adapter and product plugin roots', () => {
   const roots = releaseFlowRoots({ configPath, flow: 'marketplace' });
   for (const name of platformReleaseConfig.marketplacePackages) assert.ok(roots.includes(name), `${name} root is included`);
+  for (const name of platformReleaseConfig.marketplacePlugins) assert.ok(roots.includes(name), `${name} plugin root is included`);
   assert.ok(roots.includes('@kb-labs/adapters-fs'));
+  assert.ok(roots.includes('@kb-labs/commit'));
   assert.ok(roots.includes('@kb-labs/shared-http'), 'the adapter transport closure is included in the Marketplace stage');
   assert.ok(roots.includes('@kb-labs/core-runtime'), 'shared runtime dependencies may appear in both package sets');
-  assert.ok(!roots.includes('@kb-labs/commit'), 'unrelated plugin roots are outside the Marketplace package graph');
+  assert.ok(!roots.includes('@kb-labs/e2e-analytics-emitter'), 'Journey-only plugin fixtures are not Marketplace roots');
   assert.equal(new Set(roots).size, roots.length);
 });
 

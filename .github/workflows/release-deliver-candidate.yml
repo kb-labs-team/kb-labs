@@ -153,7 +153,7 @@ jobs:
             --tag "$CANDIDATE_TAG" \
             --json
 
-      - name: Publish Marketplace adapters after platform dependencies
+      - name: Deliver Marketplace adapters, plugins, and runtime packages after platform dependencies
         if: inputs.flow == 'platform'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -99,6 +99,7 @@ const marketplaceRelease = flow === 'platform'
         platformVersion: required('--marketplace-platform-version'),
       },
       expectedMarketplacePackages: releaseConfig.marketplacePackages,
+      expectedMarketplacePlugins: releaseConfig.marketplacePlugins,
       configuredAdapters: configuredAdapterPackageNames({ ...releaseConfig.adapters, ...(platformAdapterConfig ?? {}) }),
       marketplaceSources,
     })

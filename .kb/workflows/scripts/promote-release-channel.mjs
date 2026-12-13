@@ -67,7 +67,7 @@ try {
     const marketplaceBundle = join(root, 'marketplace-candidate');
     run('gh', ['run', 'download', candidateRunId, '--repo', repository, '--name', `marketplace-candidate-${candidateId}`, '--dir', marketplaceBundle]);
     const { readPlatformReleaseConfig } = await import('../../../tools/kb-create/scripts/platform-release-config.mjs');
-    const { verifyMarketplaceCandidateRegistry } = await import('../../../tools/kb-create/scripts/deliver-marketplace-candidate.mjs');
+    const { verifyMarketplaceCandidateRegistry, marketplacePromotionArtifacts } = await import('../../../tools/kb-create/scripts/deliver-marketplace-candidate.mjs');
     const releaseConfig = readPlatformReleaseConfig('tools/kb-create/config/platform-release.jsonc');
     const candidate = { id: candidateId, commitSha: commit, runId: candidateRunId, platformVersion: version };
     const marketplace = await verifyMarketplaceCandidateRegistry({
@@ -81,14 +81,10 @@ try {
     if (normalizeRegistry(marketplace.registry) !== normalizeRegistry(registry)) {
       throw new Error('Marketplace candidate source does not match the selected release channel registry');
     }
-    const existingNames = new Set(artifacts.map(artifact => artifact.name));
-    for (const adapter of marketplace.adapters) {
-      if (existingNames.has(adapter.package)) {
-        throw new Error(`Marketplace adapter ${adapter.package} is also present in the platform candidate bundle`);
-      }
-      artifacts.push({ name: adapter.package, version: adapter.version });
-      existingNames.add(adapter.package);
-    }
+    // Exact bytes for every adapter, product plugin, and Marketplace-owned
+    // runtime dependency were checked above. Promote only install roots;
+    // shared runtime dependencies are installed through package ranges.
+    artifacts.splice(0, artifacts.length, ...marketplacePromotionArtifacts(marketplace, artifacts));
   }
   writeFileSync(npmrc, `//${new URL(registry).host}/:_authToken=${token}\nregistry=${registry}\n`);
   const npmEnv = { ...process.env, NPM_CONFIG_USERCONFIG: npmrc };

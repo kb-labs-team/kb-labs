@@ -60,7 +60,7 @@ test('emits exact Marketplace pins and adapter metadata from verified staged byt
       outputPath: join(f.stage, 'marketplace-release-manifest.json'),
     });
     const manifest = JSON.parse(readFileSync(output, 'utf8'));
-    assert.equal(manifest.schema, 'kb.create.marketplace-release-manifest/v2');
+    assert.equal(manifest.schema, 'kb.create.marketplace-release-manifest/v3');
     assert.deepEqual(manifest.candidate, candidate);
     assert.equal(manifest.stage.manifestSha256, createHash('sha256').update(readFileSync(join(f.stage, 'manifest.json'))).digest('hex'));
     assert.deepEqual(manifest.stage.packages, [{ package: '@kb-labs/adapters-fs', version: '2.7.0', sha256: f.sha256 }]);
@@ -113,12 +113,49 @@ test('rejects missing and duplicate Marketplace stage packages', () => {
   const f = fixture();
   try {
     writeFileSync(join(f.stage, 'manifest.json'), '[]');
-    assert.throws(() => createMarketplaceReleaseManifest({ artifactsDir: f.stage, config, candidate }), /stage does not contain every configured Marketplace adapter/i);
+    assert.throws(() => createMarketplaceReleaseManifest({ artifactsDir: f.stage, config, candidate }), /stage does not contain configured adapter\/plugin roots/i);
     writeFileSync(join(f.stage, 'manifest.json'), JSON.stringify([
       { name: '@kb-labs/adapters-fs', version: '2.7.0', tarball: f.tarball, sha256: f.sha256 },
       { name: '@kb-labs/adapters-fs', version: '2.7.0', tarball: f.tarball, sha256: f.sha256 },
     ]));
     assert.throws(() => createMarketplaceReleaseManifest({ artifactsDir: f.stage, config, candidate }), /duplicate Marketplace stage package/i);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('emits product plugin identity and exact tarball pins from verified Marketplace bytes', () => {
+  const f = fixture();
+  try {
+    const pluginName = '@kb-labs/commit';
+    const pluginVersion = '2.120.1';
+    const pluginRoot = join(f.root, 'plugin-package');
+    mkdirSync(join(pluginRoot, 'package', 'dist'), { recursive: true });
+    writeFileSync(join(pluginRoot, 'package', 'package.json'), JSON.stringify({ name: pluginName, version: pluginVersion }));
+    writeFileSync(join(pluginRoot, 'package', 'dist', 'manifest.json'), JSON.stringify({
+      schema: 'kb.plugin/3', id: pluginName, version: '0.1.0',
+    }));
+    const tarball = 'commit-2.120.1.tgz';
+    execFileSync('tar', ['-czf', join(f.stage, tarball), '-C', pluginRoot, 'package']);
+    const bytes = readFileSync(join(f.stage, tarball));
+    const stage = JSON.parse(readFileSync(join(f.stage, 'manifest.json'), 'utf8'));
+    stage.push({ name: pluginName, version: pluginVersion, tarball, sha256: createHash('sha256').update(bytes).digest('hex') });
+    writeFileSync(join(f.stage, 'manifest.json'), JSON.stringify(stage));
+
+    const pluginConfig = { ...config, marketplacePlugins: [pluginName] };
+    const output = createMarketplaceReleaseManifest({
+      artifactsDir: f.stage, config: pluginConfig, candidate,
+      outputPath: join(f.stage, 'marketplace-release-manifest.json'),
+    });
+    const manifest = JSON.parse(readFileSync(output, 'utf8'));
+    assert.deepEqual(manifest.plugins, [{
+      id: pluginName,
+      package: pluginName,
+      version: pluginVersion,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      tarball: `https://registry.npmjs.org/${pluginName}/-/${tarball}`,
+    }]);
+    assert.equal(manifest.marketplaceDefaults.length, 1, 'plugin metadata does not become an adapter default pin');
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

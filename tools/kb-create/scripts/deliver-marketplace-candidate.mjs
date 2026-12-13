@@ -22,7 +22,9 @@ export async function deliverMarketplaceCandidate({
   retryDelayMs = 1000,
   maxAttempts = 6,
 }) {
-  if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(tag ?? '')) throw new Error('Marketplace candidate publish tag is invalid');
+  if (!/^candidate-[a-z0-9][a-z0-9._-]{0,127}$/.test(tag ?? '')) {
+    throw new Error('Marketplace delivery requires a candidate-* dist-tag; release channel tags are promoted separately');
+  }
   const stageDirectory = resolve(artifactsDir);
   const manifestPath = join(stageDirectory, 'marketplace-release-manifest.json');
   const verified = readMarketplaceReleaseManifest({
@@ -31,6 +33,7 @@ export async function deliverMarketplaceCandidate({
     platformArtifactsDir,
     expectedCandidate: candidate,
     expectedMarketplacePackages: releaseConfig.marketplacePackages,
+    expectedMarketplacePlugins: releaseConfig.marketplacePlugins,
     configuredAdapters: configuredAdapterPackageNames(releaseConfig.adapters),
     marketplaceSources: releaseConfig.marketplaceSources,
   });
@@ -42,6 +45,7 @@ export async function deliverMarketplaceCandidate({
   const stageEntries = JSON.parse(readFileSync(join(stageDirectory, 'manifest.json'), 'utf8'));
   const stageByName = new Map(stageEntries.map(item => [item.name, item]));
   const pinsByPackage = new Map(verified.marketplaceDefaults.map(pin => [pin.package, pin]));
+  const marketplacePackages = verifiedMarketplacePackageSet(verified, stageEntries);
   const platformDependencies = await verifyMarketplacePlatformRuntimeDependencies({
     artifactsDir: stageDirectory,
     platformArtifactsDir,
@@ -51,44 +55,80 @@ export async function deliverMarketplaceCandidate({
     retryDelayMs,
     maxAttempts,
   });
-  const results = [];
+  const publishPlan = [];
 
-  for (const adapter of verified.adapters) {
-    const staged = stageByName.get(adapter.package);
-    if (!staged) throw new Error(`verified Marketplace stage is missing adapter package ${adapter.package}`);
+  // Validate every local archive and inspect every existing registry version
+  // before the first npm publish can move the candidate dist-tag.
+  for (const packageRecord of marketplacePackages) {
+    const staged = stageByName.get(packageRecord.package);
+    if (!staged) throw new Error(`verified Marketplace stage is missing owned package ${packageRecord.package}`);
     const tarballPath = join(stageDirectory, staged.tarball);
     const bytes = readFileSync(tarballPath);
     const expectedSHA = createHash('sha256').update(bytes).digest('hex');
     const expectedIntegrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
-    if (expectedSHA !== adapter.sha256.toLowerCase()) throw new Error(`Marketplace bytes changed after verification for ${adapter.package}`);
-    const pin = pinsByPackage.get(adapter.package);
+    if (expectedSHA !== packageRecord.sha256.toLowerCase()) throw new Error(`Marketplace bytes changed after verification for ${packageRecord.package}`);
+    if (packageRecord.integrity && packageRecord.integrity !== expectedIntegrity) {
+      throw new Error(`Marketplace runtime dependency integrity does not match verified bytes for ${packageRecord.package}`);
+    }
+    const pin = pinsByPackage.get(packageRecord.package);
     if (pin && (pin.sha256.toLowerCase() !== expectedSHA || pin.integrity !== expectedIntegrity)) {
-      throw new Error(`Marketplace default pin does not match verified bytes for ${adapter.package}`);
+      throw new Error(`Marketplace default pin does not match verified bytes for ${packageRecord.package}`);
     }
 
-    const existing = await registryDigest({ registry, packageName: adapter.package, version: adapter.version, fetchImpl });
-    if (existing) {
-      assertSameRegistryBytes(adapter.package, expectedSHA, expectedIntegrity, existing);
-      results.push({ package: adapter.package, version: adapter.version, status: 'already-published' });
+    const existing = await registryDigest({ registry, packageName: packageRecord.package, version: packageRecord.version, fetchImpl });
+    if (existing) assertSameRegistryBytes(packageRecord.package, expectedSHA, expectedIntegrity, existing);
+    publishPlan.push({ ...packageRecord, tarballPath, expectedSHA, expectedIntegrity, alreadyPublished: Boolean(existing) });
+  }
+
+  const results = [];
+  for (const packageRecord of publishPlan) {
+    if (packageRecord.alreadyPublished) {
+      results.push({ package: packageRecord.package, version: packageRecord.version, status: 'already-published' });
+      continue;
+    }
+
+    // Recheck immediately before publishing to catch a version written after
+    // preflight. npm publishes one package at a time, so concurrent writes
+    // cannot be made transactional; the stable release tag is never set here.
+    const racedBeforePublish = await registryDigest({ registry, packageName: packageRecord.package, version: packageRecord.version, fetchImpl });
+    if (racedBeforePublish) {
+      assertSameRegistryBytes(packageRecord.package, packageRecord.expectedSHA, packageRecord.expectedIntegrity, racedBeforePublish);
+      results.push({ package: packageRecord.package, version: packageRecord.version, status: 'already-published' });
       continue;
     }
 
     try {
-      await publishPackage({ tarballPath, packageName: adapter.package, version: adapter.version, registry: registry.href, tag });
+      await publishPackage({ tarballPath: packageRecord.tarballPath, packageName: packageRecord.package, version: packageRecord.version, registry: registry.href, tag });
     } catch (error) {
-      const raced = await retryRegistryDigest({ registry, packageName: adapter.package, version: adapter.version, fetchImpl, retryDelayMs, maxAttempts });
+      const raced = await retryRegistryDigest({ registry, packageName: packageRecord.package, version: packageRecord.version, fetchImpl, retryDelayMs, maxAttempts });
       if (!raced) throw error;
-      assertSameRegistryBytes(adapter.package, expectedSHA, expectedIntegrity, raced);
-      results.push({ package: adapter.package, version: adapter.version, status: 'already-published' });
+      assertSameRegistryBytes(packageRecord.package, packageRecord.expectedSHA, packageRecord.expectedIntegrity, raced);
+      results.push({ package: packageRecord.package, version: packageRecord.version, status: 'already-published' });
       continue;
     }
 
-    const published = await retryRegistryDigest({ registry, packageName: adapter.package, version: adapter.version, fetchImpl, retryDelayMs, maxAttempts });
-    if (!published) throw new Error(`Marketplace registry did not expose ${adapter.package}@${adapter.version} after publish`);
-    assertSameRegistryBytes(adapter.package, expectedSHA, expectedIntegrity, published);
-    results.push({ package: adapter.package, version: adapter.version, status: 'published' });
+    const published = await retryRegistryDigest({ registry, packageName: packageRecord.package, version: packageRecord.version, fetchImpl, retryDelayMs, maxAttempts });
+    if (!published) throw new Error(`Marketplace registry did not expose ${packageRecord.package}@${packageRecord.version} after publish`);
+    assertSameRegistryBytes(packageRecord.package, packageRecord.expectedSHA, packageRecord.expectedIntegrity, published);
+    results.push({ package: packageRecord.package, version: packageRecord.version, status: 'published' });
   }
-  return { candidate: candidate.id, platformVersion: candidate.platformVersion, registry: registry.href, platformDependencies, results };
+  return { candidate: candidate.id, platformVersion: candidate.platformVersion, registry: registry.href, adapters: verified.adapters, plugins: verified.plugins ?? [], platformDependencies, results };
+}
+
+export function marketplacePromotionArtifacts(verified, platformArtifacts) {
+  const artifacts = [...platformArtifacts];
+  const existingNames = new Set(artifacts.map(artifact => artifact.name));
+  for (const root of [...(verified.adapters ?? []), ...(verified.plugins ?? [])]) {
+    if (!root || typeof root.package !== 'string' || typeof root.version !== 'string') {
+      throw new Error('verified Marketplace promotion root has an incomplete package identity');
+    }
+    if (existingNames.has(root.package)) {
+      throw new Error(`Marketplace root ${root.package} is also present in the platform candidate bundle`);
+    }
+    artifacts.push({ name: root.package, version: root.version });
+    existingNames.add(root.package);
+  }
+  return artifacts;
 }
 
 export async function verifyMarketplaceCandidateRegistry({
@@ -107,6 +147,7 @@ export async function verifyMarketplaceCandidateRegistry({
     platformArtifactsDir,
     expectedCandidate: candidate,
     expectedMarketplacePackages: releaseConfig.marketplacePackages,
+    expectedMarketplacePlugins: releaseConfig.marketplacePlugins,
     configuredAdapters: configuredAdapterPackageNames(releaseConfig.adapters),
     marketplaceSources: releaseConfig.marketplaceSources,
   });
@@ -122,19 +163,89 @@ export async function verifyMarketplaceCandidateRegistry({
   const registry = new URL(releaseConfig.marketplaceSources[0].url);
   const stageEntries = JSON.parse(readFileSync(join(stageDirectory, 'manifest.json'), 'utf8'));
   const stageByName = new Map(stageEntries.map(item => [item.name, item]));
+  const marketplacePackages = verifiedMarketplacePackageSet(verified, stageEntries);
   const results = [];
-  for (const adapter of verified.adapters) {
-    const staged = stageByName.get(adapter.package);
-    if (!staged) throw new Error(`verified Marketplace stage is missing adapter package ${adapter.package}`);
+  for (const packageRecord of marketplacePackages) {
+    const staged = stageByName.get(packageRecord.package);
+    if (!staged) throw new Error(`verified Marketplace stage is missing owned package ${packageRecord.package}`);
     const bytes = readFileSync(join(stageDirectory, staged.tarball));
     const expectedSHA = createHash('sha256').update(bytes).digest('hex');
     const expectedIntegrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
-    const actual = await retryRegistryDigest({ registry, packageName: adapter.package, version: adapter.version, fetchImpl, retryDelayMs, maxAttempts });
-    if (!actual) throw new Error(`Marketplace candidate package is missing from its registry: ${adapter.package}@${adapter.version}`);
-    assertSameRegistryBytes(adapter.package, expectedSHA, expectedIntegrity, actual);
-    results.push({ package: adapter.package, version: adapter.version, status: 'verified' });
+    if (expectedSHA !== packageRecord.sha256.toLowerCase() || (packageRecord.integrity && packageRecord.integrity !== expectedIntegrity)) {
+      throw new Error(`Marketplace candidate package bytes differ from verified runtime dependency evidence for ${packageRecord.package}`);
+    }
+    const actual = await retryRegistryDigest({ registry, packageName: packageRecord.package, version: packageRecord.version, fetchImpl, retryDelayMs, maxAttempts });
+    if (!actual) throw new Error(`Marketplace candidate package is missing from its registry: ${packageRecord.package}@${packageRecord.version}`);
+    assertSameRegistryBytes(packageRecord.package, expectedSHA, expectedIntegrity, actual);
+    results.push({ package: packageRecord.package, version: packageRecord.version, status: 'verified' });
   }
-  return { candidate: candidate.id, platformVersion: candidate.platformVersion, registry: registry.href, adapters: verified.adapters, platformDependencies, results };
+  return { candidate: candidate.id, platformVersion: candidate.platformVersion, registry: registry.href, adapters: verified.adapters, plugins: verified.plugins ?? [], platformDependencies, results };
+}
+
+function verifiedMarketplacePackageSet(verified, stageEntries) {
+  if (!Array.isArray(stageEntries)) throw new Error('verified Marketplace stage manifest must be an array');
+  const expected = new Map();
+  const runtimeEdges = [];
+  const add = row => {
+    if (!row || typeof row.package !== 'string' || typeof row.version !== 'string' || !/^[a-f0-9]{64}$/i.test(row.sha256 ?? '')) {
+      throw new Error('verified Marketplace package projection contains incomplete exact package identity');
+    }
+    const identity = { package: row.package, version: row.version, sha256: row.sha256.toLowerCase(), integrity: row.integrity, owner: row.owner ?? 'marketplace' };
+    const previous = expected.get(row.package);
+    if (previous && (previous.version !== identity.version || previous.sha256 !== identity.sha256 ||
+        (previous.integrity && identity.integrity && previous.integrity !== identity.integrity))) {
+      throw new Error(`verified Marketplace package projection has conflicting exact identities for ${row.package}`);
+    }
+    if (previous) {
+      if (previous.owner === 'platform' || identity.owner === 'platform') identity.owner = 'platform';
+      identity.integrity ??= previous.integrity;
+    }
+    expected.set(row.package, identity);
+  };
+  const roots = [...verified.adapters, ...(verified.plugins ?? [])];
+  for (const root of roots) {
+    add({ package: root.package, version: root.version, sha256: root.sha256, owner: 'marketplace' });
+    if (!Array.isArray(root.runtimeDependencies)) throw new Error(`verified Marketplace root ${root.package} is missing runtime dependency projection`);
+    for (const dependency of root.runtimeDependencies) {
+      if (typeof dependency.from !== 'string' || dependency.from.length === 0) {
+        throw new Error(`verified Marketplace dependency ${dependency.package} is missing its source package`);
+      }
+      if (!['platform', 'marketplace'].includes(dependency.owner)) {
+        throw new Error(`verified Marketplace dependency ${dependency.package} has an invalid owner`);
+      }
+      if (dependency.owner === 'marketplace' && !dependency.source) {
+        throw new Error(`Marketplace-owned runtime dependency ${dependency.package} is missing its verified source`);
+      }
+      if (dependency.owner === 'platform' && dependency.source !== undefined) {
+        throw new Error(`platform-owned runtime dependency ${dependency.package} must not declare a Marketplace source`);
+      }
+      runtimeEdges.push(dependency);
+      add(dependency);
+    }
+  }
+  for (const dependency of runtimeEdges) {
+    if (!expected.has(dependency.from)) {
+      throw new Error(`verified Marketplace dependency edge has an unknown owner package ${dependency.from}`);
+    }
+  }
+
+  const stageByName = new Map();
+  for (const row of stageEntries) {
+    if (!row || typeof row.name !== 'string' || stageByName.has(row.name)) {
+      throw new Error('verified Marketplace stage manifest contains an invalid or duplicate package');
+    }
+    stageByName.set(row.name, row);
+  }
+  if (stageByName.size !== expected.size || [...stageByName.keys()].some(packageName => !expected.has(packageName))) {
+    throw new Error('Marketplace stage package set contains an extra or missing package outside the verified runtime dependency projection');
+  }
+  for (const [packageName, identity] of expected) {
+    const staged = stageByName.get(packageName);
+    if (staged.version !== identity.version || staged.sha256?.toLowerCase() !== identity.sha256) {
+      throw new Error(`Marketplace stage package ${packageName} differs from its verified runtime dependency identity`);
+    }
+  }
+  return [...expected.values()].filter(row => row.owner !== 'platform').sort((a, b) => a.package.localeCompare(b.package));
 }
 
 export async function verifyMarketplacePlatformRuntimeDependencies({
@@ -155,6 +266,7 @@ export async function verifyMarketplacePlatformRuntimeDependencies({
     platformArtifactsDir: platformDir,
     expectedCandidate: candidate,
     expectedMarketplacePackages: releaseConfig.marketplacePackages,
+    expectedMarketplacePlugins: releaseConfig.marketplacePlugins,
     configuredAdapters: configuredAdapterPackageNames(releaseConfig.adapters),
     marketplaceSources: releaseConfig.marketplaceSources,
   });
@@ -175,7 +287,6 @@ export async function verifyMarketplacePlatformRuntimeDependencies({
   }
   const marketplaceJSON = new Map();
   for (const row of marketplaceStage) marketplaceJSON.set(row.name, readMarketplacePackageJSON(join(marketplaceDir, row.tarball), row.name));
-  const marketplaceAdapterNames = new Set(verified.adapters.map(adapter => adapter.package));
   const requiredPlatform = new Set();
   const visitedPlatform = new Set();
   const checkDependencies = (owner, packageJSON) => {
@@ -202,7 +313,7 @@ export async function verifyMarketplacePlatformRuntimeDependencies({
           continue;
         }
         const marketplace = marketplaceRows.get(name);
-        if (marketplace && marketplaceAdapterNames.has(name)) {
+        if (marketplace) {
           if (!semver.satisfies(marketplace.version, range, { includePrerelease: true })) {
             throw new Error(`${owner} requires Marketplace package ${name}@${range}, but candidate provides ${marketplace.version}`);
           }
@@ -212,10 +323,10 @@ export async function verifyMarketplacePlatformRuntimeDependencies({
       }
     }
   };
-  for (const adapter of verified.adapters) {
-    const row = marketplaceRows.get(adapter.package);
-    if (!row) throw new Error(`Marketplace stage is missing adapter package ${adapter.package}`);
-    checkDependencies(adapter.package, marketplaceJSON.get(adapter.package));
+  for (const root of [...verified.adapters, ...(verified.plugins ?? [])]) {
+    const row = marketplaceRows.get(root.package);
+    if (!row) throw new Error(`Marketplace stage is missing Marketplace root package ${root.package}`);
+    checkDependencies(root.package, marketplaceJSON.get(root.package));
   }
   const registry = new URL(releaseConfig.marketplaceSources[0].url);
   const checked = [];

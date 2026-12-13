@@ -12,12 +12,18 @@ export function createMarketplaceCandidateStage({ repoRoot, artifactsDir, config
   if (!Array.isArray(config?.marketplacePackages) || config.marketplacePackages.length === 0) {
     throw new Error('release config must declare Marketplace adapter package roots');
   }
+  if (config.marketplacePlugins !== undefined && (!Array.isArray(config.marketplacePlugins) ||
+      config.marketplacePlugins.some(name => typeof name !== 'string' || name.length === 0) ||
+      new Set(config.marketplacePlugins).size !== config.marketplacePlugins.length ||
+      config.marketplacePlugins.some(name => config.marketplacePackages.includes(name)))) {
+    throw new Error('release config must declare unique Marketplace plugin roots distinct from adapters');
+  }
   mkdirSync(output, { recursive: true });
   const existing = new Set(readdirSync(output, { withFileTypes: true }).map(entry => entry.name));
   if (existing.size > 0) throw new Error(`Marketplace candidate stage directory is not empty: ${output}`);
 
   const workspacePackages = discoverWorkspacePackages(root);
-  const roots = new Set(config.marketplacePackages);
+  const roots = new Set([...config.marketplacePackages, ...(config.marketplacePlugins ?? [])]);
   const packageJSONByName = new Map([...workspacePackages].map(([name, item]) => [name, item.manifest]));
   const closure = computeMarketplaceArtifactClosure(roots, packageJSONByName);
   const entries = [];
