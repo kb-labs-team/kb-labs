@@ -381,7 +381,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           stagedPackages.push({ pin: item.pin, install });
           completed.push({ source: item.source, packageName: item.pin.package });
         }
-        const stageVerifier = this.sources.find(source => source.verifyBootstrapStage);
+        const stageVerifier = completed.find(item => item.source.kind === 'registry' && item.source.verifyBootstrapStage)?.source ??
+          this.sources.find(source => source.verifyBootstrapStage);
         if (!stageVerifier?.verifyBootstrapStage) { throw bootstrapInputError('No configured Marketplace source can verify the staged sealed package graph.'); }
         await stageVerifier.verifyBootstrapStage(scopeRoot, request.sealedArtifacts, runtimeDependencies, request.platformRuntimeArtifacts, request.platformRuntimeCacheRoot);
         verifiedLock = await this.verifyBootstrapStageLock(lockPath, stagedPackages, preservedRecords);

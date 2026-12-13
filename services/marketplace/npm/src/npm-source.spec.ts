@@ -8,7 +8,8 @@ import { createRequire } from 'node:module';
 import { createServer as createHttpServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isMap, parseDocument } from 'yaml';
-import { assertSealedPlatformOverrides, mergeMinimumReleaseAgeExclude, NpmPackageSource } from './npm-source.js';
+import { depPathToFilename } from '@pnpm/deps.path';
+import { assertSealedPlatformOverrides, mergeMinimumReleaseAgeExclude, NpmPackageSource, verifyInstalledRuntimeDependencyEdges } from './npm-source.js';
 import { RegistryPackageSource } from './registry-source.js';
 import type { PackageMetadataError, PlatformArtifactPinsError } from './npm-source.js';
 
@@ -378,19 +379,33 @@ describe('NpmPackageSource', () => {
       const helperVersion = '2.0.1';
       const platformArchive = Buffer.from('exact sealed platform archive');
       const platformSHA = crypto.createHash('sha256').update(platformArchive).digest('hex');
+      const platformReference = `file:.kb/v2/cache/packages/${platformSHA}.tgz`;
       const helperArchive = Buffer.from('exact Marketplace helper archive');
       const helperSHA = crypto.createHash('sha256').update(helperArchive).digest('hex');
       const helperIntegrity = `sha512-${crypto.createHash('sha512').update(helperArchive).digest('base64')}`;
-      const ownerRoot = path.join(root, 'node_modules', ...owner.split('/'));
-      const platformRoot = path.join(root, 'node_modules', ...platformPackage.split('/'));
-      await fs.mkdir(ownerRoot, { recursive: true });
+      const platformRoot = path.join(root, 'node_modules', '.pnpm', depPathToFilename(`${platformPackage}@${platformReference}`, 120), 'node_modules', ...platformPackage.split('/'));
       await fs.mkdir(platformRoot, { recursive: true });
-      await fs.writeFile(path.join(ownerRoot, 'package.json'), JSON.stringify({
-        name: owner, version: '1.0.0', dependencies: { [platformPackage]: platformVersion },
-      }));
       await fs.writeFile(path.join(platformRoot, 'package.json'), JSON.stringify({
         name: platformPackage, version: platformVersion, dependencies: { [marketplaceHelper]: helperVersion },
       }));
+      const ownerArchiveRoot = path.join(root, 'registry-package', 'package');
+      const ownerArchivePath = path.join(root, 'registry-owner.tgz');
+      await fs.mkdir(ownerArchiveRoot, { recursive: true });
+      await fs.writeFile(path.join(ownerArchiveRoot, 'package.json'), JSON.stringify({
+        name: owner, version: '1.0.0', dependencies: { [platformPackage]: platformVersion },
+      }));
+      execFileSync('tar', ['-czf', ownerArchivePath, '-C', path.dirname(ownerArchiveRoot), 'package']);
+      const ownerArchive = await fs.readFile(ownerArchivePath);
+      const ownerIntegrity = `sha512-${crypto.createHash('sha512').update(ownerArchive).digest('base64')}`;
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(ownerArchive, { status: 200 })));
+      const registrySource = new RegistryPackageSource({ registryUrl: 'https://registry.test', signingPublicKey: 'fixture-key' });
+      await registrySource.install({
+        id: owner, version: '1.0.0', integrity: ownerIntegrity, primaryKind: 'adapter', source: 'marketplace',
+        downloadUrl: 'https://registry.test/registry-owner.tgz',
+      }, root);
+      const platformLink = path.join(root, 'node_modules', ...platformPackage.split('/'));
+      await fs.mkdir(path.dirname(platformLink), { recursive: true });
+      await fs.symlink(platformRoot, platformLink, 'dir');
       // RegistryPackageSource extracts roots directly under node_modules and
       // does not materialize transitive dependency packages. Keep the helper's
       // exact cache/lock pins, but omit its package root to prove fail-closed.
@@ -410,16 +425,19 @@ describe('NpmPackageSource', () => {
         '',
       ].join('\n'));
       await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), [
-        "lockfileVersion: '9.0'",
-        'packages:',
-        `  '${platformPackage}@file:.kb/v2/cache/packages/${platformSHA}.tgz':`,
+        "lockfileVersion: '9.0'", 'importers:', '  .:', '    dependencies:', `      '${platformPackage}':`,
+        `        specifier: '${platformVersion}'`, `        version: '${platformReference}'`, 'packages:',
+        `  '${platformPackage}@${platformReference}':`,
+        `    version: '${platformVersion}'`,
         '    resolution:',
-        `      tarball: file:.kb/v2/cache/packages/${platformSHA}.tgz`,
+        `      tarball: ${platformReference}`,
         `  '${marketplaceHelper}@https://registry.test/marketplace-helper.tgz':`,
         `    version: '${helperVersion}'`,
         '    resolution:',
         '      tarball: https://registry.test/marketplace-helper.tgz',
         `      integrity: ${helperIntegrity}`,
+        'snapshots:', `  '${platformPackage}@${platformReference}':`, '    dependencies:',
+        `      '${marketplaceHelper}': 'https://registry.test/marketplace-helper.tgz'`,
         '',
       ].join('\n'));
       const runtimeDependencies = [
@@ -430,10 +448,176 @@ describe('NpmPackageSource', () => {
           sha256: helperSHA, integrity: helperIntegrity, dependencyType: 'dependency' as const,
           owner: 'marketplace' as const, source: { kind: 'npm' as const, url: 'https://registry.test' } },
       ];
-      const registrySource = new RegistryPackageSource({ registryUrl: 'https://registry.test', signingPublicKey: 'fixture-key' });
       await expect(registrySource.verifyBootstrapStage(root,
         [{ package: platformPackage, version: platformVersion, sha256: platformSHA }], runtimeDependencies,
       )).rejects.toThrow(`Staged pnpm graph is missing ${marketplaceHelper}@${helperVersion}`);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('uses the live direct pnpm owner and rejects an unpinned live edge when stale owners remain', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-live-pnpm-owner-'));
+    try {
+      const owner = '@fixture/sealed-owner';
+      const target = '@fixture/sealed-runtime-with-a-deliberately-long-package-name-for-virtual-store-hashing';
+      const ordinaryTarget = '@fixture/ordinary-lock-record';
+      const unresolvedOptionalPeer = '@fixture/unresolved-optional-peer';
+      const resolvedOptionalPeer = '@fixture/resolved-optional-peer';
+      const version = '1.2.3';
+      const ordinaryVersion = '2.4.0';
+      const ownerReference = '1.0.0(peer-helper@1.0.0)';
+      const competingOwnerReference = '1.0.0(peer-helper@2.0.0)';
+      const archive = Buffer.from('exact sealed runtime archive');
+      const sha256 = crypto.createHash('sha256').update(archive).digest('hex');
+      const targetReference = `file:.kb/v2/cache/packages/${sha256}.tgz`;
+      const targetSnapshotReference = `${targetReference}(peer-helper@1.0.0)(second-peer@2.0.0)`;
+      const competingPeerReference = `${targetReference}(peer-helper@2.0.0)(second-peer@2.0.0)`;
+      const integrity = `sha512-${crypto.createHash('sha512').update(archive).digest('base64')}`;
+      const ordinaryArchive = Buffer.from('ordinary v9 lock record archive');
+      const ordinarySHA = crypto.createHash('sha256').update(ordinaryArchive).digest('hex');
+      const ordinaryIntegrity = `sha512-${crypto.createHash('sha512').update(ordinaryArchive).digest('base64')}`;
+      const modules = path.join(root, 'node_modules');
+      const virtualStore = path.join(modules, '.pnpm');
+      const ownerRoot = path.join(virtualStore, depPathToFilename(`${owner}@${ownerReference}`, 120), 'node_modules', ...owner.split('/'));
+      const staleOwnerRoot = path.join(virtualStore, `${owner.replace('/', '+')}@1.0.0_stale`, 'node_modules', ...owner.split('/'));
+      const competingOwnerRoot = path.join(virtualStore, depPathToFilename(`${owner}@${competingOwnerReference}`, 120), 'node_modules', ...owner.split('/'));
+      await fs.mkdir(ownerRoot, { recursive: true });
+      await fs.mkdir(staleOwnerRoot, { recursive: true });
+      await fs.mkdir(competingOwnerRoot, { recursive: true });
+      const ownerManifest = {
+        name: owner, version: '1.0.0', dependencies: { [target]: version, [ordinaryTarget]: ordinaryVersion },
+        peerDependencies: { [unresolvedOptionalPeer]: '*', [resolvedOptionalPeer]: '1.0.0' },
+        peerDependenciesMeta: { [unresolvedOptionalPeer]: { optional: true }, [resolvedOptionalPeer]: { optional: true } },
+      };
+      await fs.writeFile(path.join(ownerRoot, 'package.json'), JSON.stringify(ownerManifest));
+      await fs.writeFile(path.join(staleOwnerRoot, 'package.json'), JSON.stringify(ownerManifest));
+      await fs.writeFile(path.join(competingOwnerRoot, 'package.json'), JSON.stringify(ownerManifest));
+      await fs.mkdir(modules, { recursive: true });
+      await fs.mkdir(path.dirname(path.join(modules, ...owner.split('/'))), { recursive: true });
+      await fs.symlink(ownerRoot, path.join(modules, owner), 'dir');
+      await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'stage', dependencies: { [owner]: '1.0.0' } }));
+      await fs.writeFile(path.join(modules, '.modules.yaml'), 'virtualStoreDirMaxLength: 120\n');
+      const cacheRoot = path.join(root, '.kb', 'v2', 'cache');
+      const archiveRelative = `packages/${sha256}.tgz`;
+      const targetRoot = path.join(virtualStore, depPathToFilename(`${target}@${targetSnapshotReference}`, 120), 'node_modules', ...target.split('/'));
+      await fs.mkdir(targetRoot, { recursive: true });
+      await fs.writeFile(path.join(targetRoot, 'package.json'), JSON.stringify({ name: target, version }));
+      const competingPeerRoot = path.join(virtualStore, depPathToFilename(`${target}@${competingPeerReference}`, 120), 'node_modules', ...target.split('/'));
+      await fs.mkdir(competingPeerRoot, { recursive: true });
+      await fs.writeFile(path.join(competingPeerRoot, 'package.json'), JSON.stringify({ name: target, version }));
+      const ordinarySnapshotReference = `${ordinaryVersion}(peer-helper@1.0.0)`;
+      const ordinaryRoot = path.join(virtualStore, depPathToFilename(`${ordinaryTarget}@${ordinarySnapshotReference}`, 120), 'node_modules', ...ordinaryTarget.split('/'));
+      await fs.mkdir(ordinaryRoot, { recursive: true });
+      await fs.writeFile(path.join(ordinaryRoot, 'package.json'), JSON.stringify({ name: ordinaryTarget, version: ordinaryVersion }));
+      const resolvedOptionalPeerRoot = path.join(virtualStore, depPathToFilename(`${resolvedOptionalPeer}@1.0.0`, 120), 'node_modules', ...resolvedOptionalPeer.split('/'));
+      await fs.mkdir(resolvedOptionalPeerRoot, { recursive: true });
+      await fs.writeFile(path.join(resolvedOptionalPeerRoot, 'package.json'), JSON.stringify({ name: resolvedOptionalPeer, version: '1.0.0' }));
+      // pnpm links a package's dependencies beside the package directory in
+      // the locator's node_modules, not under owner/node_modules.
+      const ownerSiblingTarget = path.join(path.dirname(ownerRoot), target.split('/').at(-1)!);
+      const ownerSiblingOrdinary = path.join(path.dirname(ownerRoot), ordinaryTarget.split('/').at(-1)!);
+      const ownerSiblingOptionalPeer = path.join(path.dirname(ownerRoot), resolvedOptionalPeer.split('/').at(-1)!);
+      await fs.mkdir(path.dirname(ownerSiblingTarget), { recursive: true });
+      await fs.symlink(targetRoot, ownerSiblingTarget, 'dir');
+      await fs.symlink(ordinaryRoot, ownerSiblingOrdinary, 'dir');
+      await fs.symlink(resolvedOptionalPeerRoot, ownerSiblingOptionalPeer, 'dir');
+      const wrapper = 'stage-wrapper';
+      await fs.mkdir(path.join(cacheRoot, 'packages'), { recursive: true });
+      await fs.writeFile(path.join(cacheRoot, archiveRelative), archive);
+      await fs.writeFile(path.join(cacheRoot, 'packages', `${ordinarySHA}.tgz`), ordinaryArchive);
+      const renderLock = (anchor: string, anchorVersion: string): string => [
+        "lockfileVersion: '9.0'", 'importers:', '  .:', '    dependencies:', `      '${anchor}':`, `        specifier: '${anchorVersion}'`, `        version: '${anchorVersion}'`,
+        'packages:', `  '${owner}@1.0.0':`, "    version: '1.0.0'", `  '${wrapper}@1.0.0':`, "    version: '1.0.0'",
+        `  '${target}@${targetReference}':`, `    version: '${version}'`, '    resolution:',
+        `      tarball: ${targetReference}`, `      integrity: ${integrity}`,
+        `  '${ordinaryTarget}@${ordinaryVersion}':`, '    resolution:',
+        `      tarball: https://registry.test/${ordinaryTarget}.tgz`, `      integrity: ${ordinaryIntegrity}`,
+        `  '${resolvedOptionalPeer}@1.0.0':`, "    version: '1.0.0'",
+        'snapshots:', `  '${owner}@${ownerReference}':`, '    dependencies:', `      '${target}': '${targetSnapshotReference}'`,
+        `      '${ordinaryTarget}': '${ordinarySnapshotReference}'`, '    optionalDependencies:', `      '${resolvedOptionalPeer}': '1.0.0'`,
+        `  '${wrapper}@1.0.0':`, '    dependencies:',
+        `      '${owner}': '${ownerReference}'`, '    optionalDependencies:', `      '${resolvedOptionalPeer}': '1.0.0'`,
+        `  '${owner}@${competingOwnerReference}':`, '    dependencies:',
+        `      '${target}': '${targetSnapshotReference}'`, `      '${ordinaryTarget}': '${ordinarySnapshotReference}'`,
+        `  '${target}@${targetSnapshotReference}':`, '',
+        `  '${target}@${competingPeerReference}':`, '', `  '${ordinaryTarget}@${ordinarySnapshotReference}':`, '',
+        `  '${resolvedOptionalPeer}@1.0.0':`, '',
+      ].join('\n');
+      await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), renderLock(owner, ownerReference));
+      const dependency = { from: owner, package: target, range: version, version, sha256, integrity,
+        dependencyType: 'dependency' as const, owner: 'platform' as const };
+      const ordinaryDependency = { from: owner, package: ordinaryTarget, range: ordinaryVersion,
+        version: ordinaryVersion, sha256: ordinarySHA, integrity: ordinaryIntegrity,
+        dependencyType: 'dependency' as const, owner: 'platform' as const };
+      await verifyInstalledRuntimeDependencyEdges(root, [dependency, ordinaryDependency]);
+
+      // An importer-selected pnpm package must resolve through its exact
+      // virtual-store locator; a matching copied flat directory is not enough.
+      const ownerLink = path.join(modules, owner);
+      await fs.rm(ownerLink);
+      await fs.cp(ownerRoot, ownerLink, { recursive: true });
+      await expect(verifyInstalledRuntimeDependencyEdges(root, [dependency]))
+        .rejects.toThrow('does not have a reachable runtime owner');
+      await fs.rm(ownerLink, { recursive: true, force: true });
+      await fs.symlink(ownerRoot, ownerLink, 'dir');
+
+      // The importer must reject a stale same-version owner locator that is
+      // not the package selected by the lock reference.
+      await fs.rm(ownerLink);
+      await fs.symlink(staleOwnerRoot, path.join(modules, owner), 'dir');
+      await expect(verifyInstalledRuntimeDependencyEdges(root, [dependency]))
+        .rejects.toThrow('does not have a reachable runtime owner');
+      await fs.rm(path.join(modules, owner));
+      await fs.symlink(ownerRoot, path.join(modules, owner), 'dir');
+
+      // An indirect owner remains discoverable through the live package graph
+      // when the staged root does not expose it directly.
+      const wrapperRoot = path.join(virtualStore, `${wrapper}@1.0.0`, 'node_modules', wrapper);
+      await fs.mkdir(path.join(wrapperRoot, 'node_modules'), { recursive: true });
+      await fs.writeFile(path.join(wrapperRoot, 'package.json'), JSON.stringify({
+        name: wrapper, version: '1.0.0', dependencies: { [owner]: '1.0.0' },
+        peerDependencies: { [unresolvedOptionalPeer]: '*', [resolvedOptionalPeer]: '1.0.0' },
+        peerDependenciesMeta: { [unresolvedOptionalPeer]: { optional: true }, [resolvedOptionalPeer]: { optional: true } },
+      }));
+      await fs.mkdir(path.dirname(path.join(wrapperRoot, 'node_modules', ...owner.split('/'))), { recursive: true });
+      await fs.symlink(ownerRoot, path.join(wrapperRoot, 'node_modules', owner), 'dir');
+      await fs.symlink(resolvedOptionalPeerRoot, path.join(path.dirname(wrapperRoot), resolvedOptionalPeer.split('/').at(-1)!), 'dir');
+      await fs.rm(path.join(modules, owner));
+      await fs.symlink(wrapperRoot, path.join(modules, wrapper), 'dir');
+      await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'stage', dependencies: { [wrapper]: '1.0.0' } }));
+      await fs.writeFile(path.join(root, 'pnpm-lock.yaml'), renderLock(wrapper, '1.0.0'));
+      await verifyInstalledRuntimeDependencyEdges(root, [dependency, ordinaryDependency]);
+
+      // The wrapper's snapshot requires owner peer A, so a live owner peer B
+      // link must fail even though both owner snapshots are locked.
+      const wrapperOwnerLink = path.join(wrapperRoot, 'node_modules', ...owner.split('/'));
+      await fs.rm(wrapperOwnerLink);
+      await fs.symlink(competingOwnerRoot, wrapperOwnerLink, 'dir');
+      await expect(verifyInstalledRuntimeDependencyEdges(root, [dependency]))
+        .rejects.toThrow('does not match the exact parent lock snapshot');
+      await fs.rm(wrapperOwnerLink);
+      await fs.symlink(ownerRoot, wrapperOwnerLink, 'dir');
+
+      // Both peer snapshots exist and satisfy the same package version pin,
+      // but the active owner snapshot selects only peer A.
+      await fs.rm(ownerSiblingTarget);
+      await fs.symlink(competingPeerRoot, ownerSiblingTarget, 'dir');
+      const rootTargetLink = path.join(modules, ...target.split('/'));
+      await fs.mkdir(path.dirname(rootTargetLink), { recursive: true });
+      await fs.symlink(targetRoot, rootTargetLink, 'dir');
+      await expect(verifyInstalledRuntimeDependencyEdges(root, [dependency]))
+        .rejects.toThrow('does not match the exact parent lock snapshot');
+
+      const wrongRoot = path.join(virtualStore, depPathToFilename(`${target}@9.0.0`, 120), 'node_modules', ...target.split('/'));
+      await fs.mkdir(wrongRoot, { recursive: true });
+      await fs.writeFile(path.join(wrongRoot, 'package.json'), JSON.stringify({ name: target, version: '9.0.0' }));
+      await fs.rm(ownerSiblingTarget);
+      await fs.symlink(wrongRoot, ownerSiblingTarget, 'dir');
+      // A valid root-level copy must not mask the invalid package selected by
+      // the live owner's nearer sibling link.
+      await expect(verifyInstalledRuntimeDependencyEdges(root, [dependency]))
+        .rejects.toThrow('does not match its parent lock snapshot version');
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

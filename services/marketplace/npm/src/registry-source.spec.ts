@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
+import { create as createTarball } from 'tar';
 import { RegistryPackageSource } from './registry-source.js';
 import { writeCachedArtifact } from './artifact-cache.js';
 
@@ -268,6 +269,39 @@ describe('RegistryPackageSource', () => {
       expect(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf8')).toBe(originalManifest);
       expect(await fs.readdir(packageRoot)).toEqual(['package.json']);
     } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('restores an existing package when verified-root registration fails after extraction', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-registry-anchor-rollback-'));
+    const packageRoot = path.join(root, 'node_modules', 'author', 'adapter');
+    const originalManifest = JSON.stringify({ name: 'author/adapter', version: '0.9.0' });
+    const archiveRoot = path.join(root, 'archive');
+    const archivePath = path.join(root, 'adapter.tgz');
+    let rootResolutionSpy: ReturnType<typeof vi.spyOn> | undefined;
+    try {
+      await fs.mkdir(packageRoot, { recursive: true });
+      await fs.writeFile(path.join(packageRoot, 'package.json'), originalManifest);
+      await fs.mkdir(path.join(archiveRoot, 'package'), { recursive: true });
+      await fs.writeFile(path.join(archiveRoot, 'package', 'package.json'), JSON.stringify({ name: 'author/adapter', version: '1.0.0' }));
+      await createTarball({ cwd: archiveRoot, gzip: true, file: archivePath }, ['package']);
+      const archive = await fs.readFile(archivePath);
+      const integrity = `sha512-${createHash('sha512').update(archive).digest('base64')}`;
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(archive, { status: 200 })));
+      const source = new RegistryPackageSource({ registryUrl: 'https://registry.test', signingPublicKey: 'test-key' });
+      rootResolutionSpy = vi.spyOn(source as unknown as { resolveVerifiedPackageRoot: (root: string, packageRoot: string) => Promise<string> },
+        'resolveVerifiedPackageRoot').mockRejectedValueOnce(new Error('forced realpath failure'));
+
+      await expect(source.install({
+        id: 'author/adapter', version: '1.0.0', integrity, source: 'marketplace', primaryKind: 'adapter',
+        downloadUrl: 'https://registry.test/adapter.tgz',
+      }, root)).rejects.toThrow('forced realpath failure');
+
+      expect(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf8')).toBe(originalManifest);
+      expect(await fs.readdir(packageRoot)).toEqual(['package.json']);
+    } finally {
+      rootResolutionSpy?.mockRestore();
       await fs.rm(root, { recursive: true, force: true });
     }
   });

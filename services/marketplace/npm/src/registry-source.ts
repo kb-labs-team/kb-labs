@@ -10,7 +10,7 @@ import * as fs from 'node:fs/promises';
 import { extract } from 'tar';
 import * as os from 'node:os';
 import type { MarketplaceSource, ResolvedPackage, InstalledPackage, MarketplaceInstallOptions, MarketplaceBootstrapRuntimeDependency, MarketplaceBootstrapRequest } from '@kb-labs/marketplace-contracts';
-import { assertSealedPlatformOverrides, verifyInstalledRuntimeDependencyEdges } from './npm-source.js';
+import { assertSealedPlatformOverrides, verifyInstalledRuntimeDependencyEdges, type VerifiedPhysicalPackageRoot } from './npm-source.js';
 import { registryEndpointUrl } from './registry-url.js';
 import { readCachedArtifact, writeCachedArtifact } from './artifact-cache.js';
 
@@ -45,7 +45,8 @@ export class RegistryPackageSource implements MarketplaceSource {
   private readonly baseUrl: string;
   private readonly authToken?: string;
   private readonly shareToken?: string;
-  private readonly pendingInstalls = new Map<string, { packageRoot: string; backupPath?: string }>();
+  private readonly pendingInstalls = new Map<string, { packageRoot: string; backupPath?: string; previousPin?: VerifiedPhysicalPackageRoot }>();
+  private readonly verifiedPhysicalRoots = new Map<string, VerifiedPhysicalPackageRoot>();
   private readonly artifactCacheRoot?: string;
 
   constructor(opts: RegistrySourceOptions) {
@@ -121,7 +122,21 @@ export class RegistryPackageSource implements MarketplaceSource {
     if (!first) { throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Candidate has no sealed platform artifacts', 'bootstrap'); }
     const expected = [...sealedArtifacts, ...platformRuntimeArtifacts.map(item => ({ ...item, cacheScope: 'packages' as const }))];
     await assertSealedPlatformOverrides(root, first.package, first.version, expected, platformRuntimeCacheRoot);
-    await verifyInstalledRuntimeDependencyEdges(root, runtimeDependencies, platformRuntimeCacheRoot);
+    const rootPrefix = `${path.resolve(root)}\0`;
+    const verifiedRoots = [...this.verifiedPhysicalRoots.entries()]
+      .filter(([key]) => key.startsWith(rootPrefix))
+      .map(([, pin]) => pin);
+    await verifyInstalledRuntimeDependencyEdges(root, runtimeDependencies, platformRuntimeCacheRoot, verifiedRoots);
+  }
+
+  private async resolveVerifiedPackageRoot(root: string, packageRoot: string): Promise<string> {
+    const modulesRoot = await fs.realpath(path.join(root, 'node_modules'));
+    const realPackageRoot = await fs.realpath(packageRoot);
+    const relativeRoot = path.relative(modulesRoot, realPackageRoot);
+    if (relativeRoot === '..' || relativeRoot.startsWith(`..${path.sep}`) || path.isAbsolute(relativeRoot)) {
+      throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Installed Registry package root escaped node_modules.', packageRoot);
+    }
+    return realPackageRoot;
   }
 
   async install(pkg: ResolvedPackage, root: string, opts?: MarketplaceInstallOptions): Promise<InstalledPackage> {
@@ -156,12 +171,20 @@ export class RegistryPackageSource implements MarketplaceSource {
     } catch (error) {
       if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') {throw error;}
     }
-    this.pendingInstalls.set(key, { packageRoot, ...(hadPrevious ? { backupPath } : {}) });
+    const previousPin = this.verifiedPhysicalRoots.get(key);
+    this.pendingInstalls.set(key, { packageRoot, ...(hadPrevious ? { backupPath } : {}), ...(previousPin ? { previousPin } : {}) });
     const tmpFile = path.join(os.tmpdir(), `kb-registry-${Date.now()}.tgz`);
+    const archiveSha256 = createHash('sha256').update(tarball).digest('hex');
     try {
       await fs.mkdir(packageRoot, { recursive: true });
       await fs.writeFile(tmpFile, tarball);
       await extract({ file: tmpFile, cwd: packageRoot, strip: 1 });
+      this.verifiedPhysicalRoots.set(key, {
+        package: pkg.id,
+        version: pkg.version,
+        root: await this.resolveVerifiedPackageRoot(root, packageRoot),
+        sha256: archiveSha256,
+      });
     } catch (error) {
       try {
         await this.rollbackInstall(pkg.id, root);
@@ -173,7 +196,7 @@ export class RegistryPackageSource implements MarketplaceSource {
       await fs.rm(tmpFile, { force: true });
     }
 
-    return { id: pkg.id, version: pkg.version, packageRoot, integrity: actualIntegrity, artifactSha256: createHash('sha256').update(tarball).digest('hex') };
+    return { id: pkg.id, version: pkg.version, packageRoot, integrity: actualIntegrity, artifactSha256: archiveSha256 };
   }
 
   /** Resolve path references at the configured source and refuse cross-origin tarball targets. */
@@ -229,6 +252,7 @@ export class RegistryPackageSource implements MarketplaceSource {
 
   async remove(packageId: string, root: string): Promise<void> {
     await fs.rm(path.join(root, 'node_modules', packageId), { recursive: true, force: true });
+    this.verifiedPhysicalRoots.delete(`${path.resolve(root)}\0${packageId}`);
   }
 
   async commitInstall(packageId: string, root: string): Promise<void> {
@@ -248,6 +272,8 @@ export class RegistryPackageSource implements MarketplaceSource {
       await fs.cp(pending.backupPath, pending.packageRoot, { recursive: true, dereference: false });
       await fs.rm(pending.backupPath, { recursive: true, force: true });
     }
+    if (pending.previousPin) { this.verifiedPhysicalRoots.set(key, pending.previousPin); }
+    else { this.verifiedPhysicalRoots.delete(key); }
     this.pendingInstalls.delete(key);
   }
 
