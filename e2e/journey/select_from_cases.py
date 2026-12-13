@@ -1124,6 +1124,33 @@ def installer_matrix_cases(results: list[dict]) -> list[dict[str, str]]:
             for selector in selectors_from_coverage(results)]
 
 
+def claimed_release_step_ids(results: list[dict], mode: str) -> list[str]:
+    """List executable Journey claims for release cases without claiming untested siblings.
+
+    Native CI runs the claims that have owners; the separate QA coverage gate still
+    rejects release cases with uncovered steps or a non-active status.
+    """
+    if mode not in {"local", "secured"}:
+        raise ValueError(f"unsupported QA coverage mode: {mode!r}")
+    selected: set[str] = set()
+    for coverage in results:
+        if coverage.get("mode") != mode:
+            continue
+        for case in coverage.get("cases", []):
+            if (case.get("release") is not True
+                    or case.get("status") not in {"active", "planned"}):
+                continue
+            for step in case.get("steps", []):
+                step_id = step.get("stepId")
+                if not isinstance(step_id, str):
+                    continue
+                if any(claim.get("kind") in {"journey", "e2e"}
+                       and str(claim.get("source", "")).startswith(("e2e/journey/", "e2e/studio/", "e2e/"))
+                       for claim in step.get("claims", []) if isinstance(claim, dict)):
+                    selected.add(step_id)
+    return sorted(selected)
+
+
 def _area_step_groups(results: list[dict], area: str, mode: str | None = None) -> tuple[list[str], list[str]]:
     """Split active area step IDs by whether each has a journey claim."""
     if mode is not None and mode not in {"local", "secured"}:
@@ -1342,6 +1369,9 @@ def main() -> int:
     if len(sys.argv) in {3, 4} and sys.argv[1] == "--claim-step-ids-for-area":
         mode = sys.argv[3] if len(sys.argv) == 4 else None
         print_report_text(",".join(claim_step_ids_for_area(coverage_results(), sys.argv[2], mode)), flush=True)
+        return 0
+    if len(sys.argv) == 3 and sys.argv[1] == "--claimed-release-step-ids":
+        print_report_text(",".join(claimed_release_step_ids(coverage_results(), sys.argv[2])), flush=True)
         return 0
     if len(sys.argv) in {3, 4} and sys.argv[1] == "--uncovered-step-ids-for-area":
         mode = sys.argv[3] if len(sys.argv) == 4 else None

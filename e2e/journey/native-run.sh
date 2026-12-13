@@ -112,21 +112,11 @@ plan_file="$native_root/selection.json"
 mock_port_file="$native_root/mock-llm.port"
 
 if [[ -z "${KB_JOURNEY_CASES:-}" ]]; then
-  catalog="$native_root/cases.json"
-  node ./cli/bin/dist/bin.js qa cases list --json > "$catalog"
-  export KB_JOURNEY_CASES="$(python3 - "$catalog" <<'PY'
-import json, sys
-payload = json.load(open(sys.argv[1], encoding="utf-8"))
-data = payload.get("data", payload)
-cases = data.get("cases", []) if isinstance(data, dict) else []
-ids = sorted(case["id"] for case in cases
-             if isinstance(case, dict) and case.get("release") is True
-             and case.get("status") in {"active", "planned"})
-if not ids:
-    raise SystemExit("No active or planned release cases were found.")
-print(",".join(ids))
-PY
-)"
+  export KB_JOURNEY_CASES="$(python3 e2e/journey/select_from_cases.py --claimed-release-step-ids local)"
+  if [[ -z "$KB_JOURNEY_CASES" ]]; then
+    echo "No claimed local release Journey steps were found." >&2
+    exit 2
+  fi
 fi
 export KB_JOURNEY_SELECTION_MODE=local
 python3 e2e/journey/select_from_cases.py > "$plan_file"

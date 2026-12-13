@@ -28,6 +28,11 @@ def plan_for(selector="agent:commit"):
 
 
 class NativeRunnerDispatchTests(unittest.TestCase):
+    def test_native_default_selection_requests_claimed_release_steps(self):
+        script = Path(__file__).with_name("native-run.sh").read_text(encoding="utf-8")
+        self.assertIn("--claimed-release-step-ids local", script)
+        self.assertIn("KB_JOURNEY_CASES=\"$(python3 e2e/journey/select_from_cases.py", script)
+
     def test_signal_handler_only_records_request(self):
         runner = Mock()
         with patch.object(native_launcher, "_ACTIVE_RUNNER", runner), \

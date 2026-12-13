@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import select_from_cases
 from select_from_cases import (installer_matrix_cases, read_coverage_result,
                                runners_for_case_selection,
-                               claim_step_ids_for_area, uncovered_step_ids_for_area,
+                               claim_step_ids_for_area, claimed_release_step_ids, uncovered_step_ids_for_area,
                                selection_from_coverage, selectors_from_coverage)
 from service_steps import Journey
 from service_steps import FlowGraph
@@ -403,6 +403,34 @@ class CaseJourneySelectionTests(unittest.TestCase):
         selected = selection_from_coverage([planned], "S-042.1", mode="local")
         self.assertEqual(selected["steps"], ["S-042.1"])
         self.assertEqual(selected["runners"], ["service-local:explore"])
+
+    def test_native_release_selection_uses_claimed_steps_without_weakening_full_case_coverage(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/installer_case_steps.py"
+        line = next(line for line, declaration in _case_declarations(source, root).items()
+                    if "S-353.2" in (declaration.get("cases") or ()))
+        partial = {"mode": "local", "cases": [{
+            "id": "S-353", "status": "planned", "release": True,
+            "steps": [
+                {"stepId": "S-353.1", "claims": []},
+                {"stepId": "S-353.2", "claims": [{
+                    "kind": "journey", "source": source, "line": line,
+                }]},
+                {"stepId": "S-353.3", "claims": []},
+            ],
+        }]}
+
+        self.assertEqual(claimed_release_step_ids([partial], "local"), ["S-353.2"])
+        selected = selection_from_coverage([partial], "S-353.2", mode="local", requested_runners="")
+        self.assertEqual(selected["runners"], ["service-local:explore"])
+        with self.assertRaisesRegex(ValueError, r"case S-353 includes unclaimed steps.*S-353\.1.*S-353\.3"):
+            selection_from_coverage([partial], "S-353", mode="local", requested_runners="")
+        output = StringIO()
+        with patch.object(select_from_cases, "coverage_results", return_value=[partial]), \
+             patch.object(sys, "argv", ["select_from_cases.py", "--claimed-release-step-ids", "local"]), \
+             redirect_stdout(output):
+            self.assertEqual(select_from_cases.main(), 0)
+        self.assertEqual(output.getvalue().strip(), "S-353.2")
 
     def test_s347_restart_claim_resolves_to_service_runner_only(self):
         root = Path(__file__).resolve().parents[2]
