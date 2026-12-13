@@ -197,18 +197,24 @@ export type InstallOwnedRelativePath = string & { readonly [installOwnedRelative
 interface MarketplaceEntryMetadata {
   trust?: 'trusted' | 'untrusted';
   signature?: EntitySignature;
+  marketplaceSignatureSubject?: string;
   primaryKind?: EntityKind;
   provides?: EntityKind[];
   enabled?: boolean;
+  /** Transiently carried while MarketplaceService projects a default into adapter lock state. */
+  managedBy?: 'release-default';
 }
 
 export type MarketplaceEntry = MarketplaceEntryMetadata & (
   | {
       source: 'marketplace'; version: string; integrity: string; package: string;
+      /** SHA-256 of archive bytes, retained for exact Marketplace update verification. */
+      artifactSha256: string;
       resolvedPath?: InstallOwnedRelativePath; marketplaceSource: 'registry' | 'npm';
       marketplaceSourceUrl?: string;
       marketplaceSourceChannel?: 'ordered' | 'catalog';
       marketplaceSourceKeyFingerprint?: string;
+      marketplaceSignatureSubject?: string;
       signatureStatus: 'verified' | 'unsigned'; link?: never;
     }
   | { source: 'platform'; version: string; integrity: string; package: string; resolvedPath: InstallOwnedRelativePath; link?: never }
@@ -218,7 +224,7 @@ export type MarketplaceEntry = MarketplaceEntryMetadata & (
 export type MarketplaceAdapterEntry =
   | { source: 'local'; link: UserOwnedLinkPath; enabled: boolean }
   | { source: 'platform'; version: string; integrity: string; resolvedPath: InstallOwnedRelativePath; enabled: boolean }
-  | { source: 'marketplace'; version: string; integrity: string; resolvedPath: InstallOwnedRelativePath; enabled: boolean; marketplaceSource: 'registry' | 'npm'; marketplaceSourceUrl?: string; marketplaceSourceChannel?: 'ordered' | 'catalog'; marketplaceSourceKeyFingerprint?: string; signatureStatus: 'verified' | 'unsigned' };
+  | { source: 'marketplace'; version: string; integrity: string; package?: string; artifactSha256: string; managedBy?: 'release-default'; signature?: EntitySignature; trust?: 'trusted' | 'untrusted'; primaryKind?: EntityKind; provides?: EntityKind[]; resolvedPath: InstallOwnedRelativePath; enabled: boolean; marketplaceSource: 'registry' | 'npm'; marketplaceSourceUrl?: string; marketplaceSourceChannel?: 'ordered' | 'catalog'; marketplaceSourceKeyFingerprint?: string; marketplaceSignatureSubject?: string; signatureStatus: 'verified' | 'unsigned' };
 export type MarketplaceLockEntry = MarketplaceEntry | MarketplaceAdapterEntry;
 
 export interface MarketplaceResolvedIdentity {

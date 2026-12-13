@@ -34,6 +34,7 @@ export {
   createMarketplaceEntry,
   createInstallOwnedRelativePath,
   MarketplaceLockValidationError,
+  isUserOwnedLinkPath,
   validateMarketplaceLock,
   enablePlugin,
   disablePlugin,

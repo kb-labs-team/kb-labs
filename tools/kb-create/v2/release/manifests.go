@@ -60,13 +60,10 @@ func EnrichWithManifests(source catalog.Catalog, manifestRoot string) (catalog.C
 			return catalog.Catalog{}, err
 		}
 	}
-	for i := range source.Adapters {
-		item := &source.Adapters[i]
-		item.Config, err = configFor(manifestRoot, item.ID, item.Package, item.Version)
-		if err != nil {
-			return catalog.Catalog{}, err
-		}
-	}
+	// Adapter metadata is supplied by the separately verified Marketplace
+	// release manifest. Marketplace adapter package roots are intentionally not
+	// staged in the platform candidate, so do not try to load adapter manifests
+	// from manifestRoot or replace the external projection here.
 	return source, nil
 }
 

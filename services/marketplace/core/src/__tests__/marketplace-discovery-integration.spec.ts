@@ -13,6 +13,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { DiscoveryManager } from '@kb-labs/core-discovery';
 import type { MarketplaceIdentityResolution } from '@kb-labs/plugin-contracts';
@@ -94,11 +95,14 @@ describe('Marketplace → Discovery Integration', () => {
       }),
     );
 
-    return { dir, integrity: computeIntegrity(pkgJson) };
+    const archivePath = path.join(tmpDir, `${name}.tgz`);
+    execFileSync('tar', ['-czf', archivePath, '-C', path.dirname(dir), path.basename(dir)]);
+    const artifactSha256 = crypto.createHash('sha256').update(await fs.readFile(archivePath)).digest('hex');
+    return { dir, integrity: computeIntegrity(pkgJson), artifactSha256 };
   }
 
   it('install → discover: plugin is available after marketplace install', async () => {
-    const { dir, integrity } = await createPluginOnDisk('commit', '@kb-labs/commit', '2.0.0');
+    const { dir, integrity, artifactSha256 } = await createPluginOnDisk('commit', '@kb-labs/commit', '2.0.0');
     await fs.writeFile(
       path.join(dir, 'kb.plugin.json'),
       JSON.stringify({
@@ -117,7 +121,7 @@ describe('Marketplace → Discovery Integration', () => {
         return { id: spec, version: '2.0.0', integrity, source: 'marketplace', primaryKind: 'plugin' };
       },
       async install(pkg: ResolvedPackage): Promise<InstalledPackage> {
-        return { id: pkg.id, version: pkg.version, packageRoot: dir, integrity: pkg.integrity };
+        return { id: pkg.id, version: pkg.version, packageRoot: dir, integrity: pkg.integrity, artifactSha256 };
       },
       async remove(packageName: string) {
         removedPackages.push(packageName);
@@ -305,14 +309,14 @@ describe('Marketplace → Discovery Integration', () => {
     const storeTwoRoot = path.join(tmpDir, 'machine-two');
     await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
     await fs.writeFile(path.join(projectRoot, '.kb', 'kb.config.json'), '{}');
-    const { dir } = await createPluginOnDisk('portable', '@kb-labs/portable', '1.0.0');
+    const { dir, artifactSha256 } = await createPluginOnDisk('portable', '@kb-labs/portable', '1.0.0');
     const integrity = 'sha512-cG9ydGFibGU=';
     const installer = {
-      async install(options: { name: string; version: string; projectDir: string }): Promise<{ packageRoot: string; integrity: string }> {
+      async install(options: { name: string; version: string; projectDir: string }): Promise<{ packageRoot: string; integrity: string; artifactSha256: string }> {
         const packageRoot = path.join(options.projectDir, 'node_modules', ...options.name.split('/'));
         await fs.mkdir(path.dirname(packageRoot), { recursive: true });
         await fs.cp(dir, packageRoot, { recursive: true });
-        return { packageRoot, integrity };
+        return { packageRoot, integrity, artifactSha256 };
       },
     };
     const source: PackageSource = {
@@ -347,13 +351,13 @@ describe('Marketplace → Discovery Integration', () => {
   }, 60_000);
 
   it('installs platform plugin entries into the shared store and discovers them without a platform graph install', async () => {
-    const { dir, integrity } = await createPluginOnDisk('platform-entry', '@kb-labs/platform', '1.0.0');
+    const { dir, integrity, artifactSha256 } = await createPluginOnDisk('platform-entry', '@kb-labs/platform', '1.0.0');
     const installer = {
-      async install(options: { name: string; projectDir: string }): Promise<{ packageRoot: string; integrity: string }> {
+      async install(options: { name: string; projectDir: string }): Promise<{ packageRoot: string; integrity: string; artifactSha256: string }> {
         const packageRoot = path.join(options.projectDir, 'node_modules', ...options.name.split('/'));
         await fs.mkdir(path.dirname(packageRoot), { recursive: true });
         await fs.cp(dir, packageRoot, { recursive: true });
-        return { packageRoot, integrity };
+        return { packageRoot, integrity, artifactSha256 };
       },
     };
     const source: PackageSource = {
@@ -394,14 +398,14 @@ describe('Marketplace → Discovery Integration', () => {
   });
 
   it('install → uninstall → discover: plugin is gone after uninstall', async () => {
-    const { dir, integrity } = await createPluginOnDisk('temp', '@kb-labs/temp', '1.0.0');
+    const { dir, integrity, artifactSha256 } = await createPluginOnDisk('temp', '@kb-labs/temp', '1.0.0');
 
     const source: PackageSource = {
       async resolve(spec: string): Promise<ResolvedPackage> {
         return { id: spec, version: '1.0.0', integrity, source: 'marketplace', primaryKind: 'plugin' };
       },
       async install(pkg: ResolvedPackage): Promise<InstalledPackage> {
-        return { id: pkg.id, version: pkg.version, packageRoot: dir, integrity: pkg.integrity };
+        return { id: pkg.id, version: pkg.version, packageRoot: dir, integrity: pkg.integrity, artifactSha256 };
       },
       async remove() {},
       async commitInstall() {},
@@ -426,14 +430,14 @@ describe('Marketplace → Discovery Integration', () => {
   });
 
   it('install → disable → discover: disabled plugin not found', async () => {
-    const { dir, integrity } = await createPluginOnDisk('optional', '@kb-labs/optional', '1.0.0');
+    const { dir, integrity, artifactSha256 } = await createPluginOnDisk('optional', '@kb-labs/optional', '1.0.0');
 
     const source: PackageSource = {
       async resolve(spec: string): Promise<ResolvedPackage> {
         return { id: spec, version: '1.0.0', integrity, source: 'marketplace', primaryKind: 'plugin' };
       },
       async install(pkg: ResolvedPackage): Promise<InstalledPackage> {
-        return { id: pkg.id, version: pkg.version, packageRoot: dir, integrity: pkg.integrity };
+        return { id: pkg.id, version: pkg.version, packageRoot: dir, integrity: pkg.integrity, artifactSha256 };
       },
       async remove() {},
       async commitInstall() {},

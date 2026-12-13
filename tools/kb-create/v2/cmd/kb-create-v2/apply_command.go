@@ -125,7 +125,7 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 	for id := range input.PendingSecrets {
 		secretIDs = append(secretIDs, id)
 	}
-	if failure := resolve.ValidateSecretInputIDs(planned.Artifacts, secretIDs); failure != nil {
+	if failure := resolve.ValidatePlanSecretInputIDs(planned, secretIDs); failure != nil {
 		return applyCommandResult{}, asDiag(failure)
 	}
 	root := planned.Request.PlatformRoot
@@ -312,7 +312,7 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 			"run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` before retrying the install", err)
 	}
 	prober := host.Prober{PlatformRoot: installRoot, Operation: "apply"}
-	runtimeDeps := runtime.Dependencies{Artifacts: artifactExecutor, CorrelationID: correlationID, Secrets: &store, Progress: input.Progress}
+	runtimeDeps := runtime.Dependencies{Artifacts: artifactExecutor, CorrelationID: correlationID, Secrets: &store, Progress: input.Progress, MarketplaceBootstrap: marketplace.MachineBootstrapper{Offline: offline}}
 	if deps.Runtime != nil {
 		if deps.Runtime.Artifacts != nil {
 			runtimeDeps.Artifacts = deps.Runtime.Artifacts
@@ -329,6 +329,9 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 		if deps.Runtime.Progress != nil {
 			runtimeDeps.Progress = deps.Runtime.Progress
 		}
+		if deps.Runtime.MarketplaceBootstrap != nil {
+			runtimeDeps.MarketplaceBootstrap = deps.Runtime.MarketplaceBootstrap
+		}
 	}
 	if runtimeDeps.Host == nil && planned.Host != nil {
 		if !initialInstall && reusedHost == nil {
@@ -341,6 +344,29 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 	}
 	if securedAdmin && !bootstrapCompleted && runtimeDeps.Host != nil {
 		runtimeDeps.Host = bootstrapOutcomeHost{starter: runtimeDeps.Host, store: store}
+	}
+	var marketplaceLease *marketplace.MutationLease
+	if len(planned.MarketplaceDefaults) > 0 {
+		leaseCtx, cancelLease := context.WithTimeout(applyCtx, 30*time.Second)
+		lease, leaseErr := marketplace.AcquireMutationLease(leaseCtx, installRoot)
+		cancelLease()
+		if leaseErr != nil {
+			var busy *marketplace.MutationBusyError
+			if errors.As(leaseErr, &busy) {
+				return applyCommandResult{}, marketplace.MutationBusyDiagnostic(leaseErr)
+			}
+			return applyCommandResult{}, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "exclusive Marketplace mutation guard", leaseErr)
+		}
+		marketplaceLease = lease
+		defer func() {
+			if marketplaceLease != nil {
+				_ = marketplaceLease.Release()
+			}
+		}()
+		if machine, ok := runtimeDeps.MarketplaceBootstrap.(marketplace.MachineBootstrapper); ok {
+			machine.MutationLock = lease.Token()
+			runtimeDeps.MarketplaceBootstrap = machine
+		}
 	}
 	applied, applyErr := runtime.Apply(applyCtx, planned, runtimeDeps)
 	if applyErr != nil {
@@ -384,6 +410,13 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 		if err := receipt.Write(platformRoot, applied); err != nil {
 			return applyCommandResult{}, contracts.NewDiag(contracts.CodeApplyFailed, "the activated installation receipt could not be finalized", "run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", root)+"` and resolve the reported layout issue", err)
 		}
+		if marketplaceLease != nil {
+			if err := marketplaceLease.Release(); err != nil {
+				marketplaceLease = nil
+				return applyCommandResult{}, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "release Marketplace mutation guard after activation", err)
+			}
+			marketplaceLease = nil
+		}
 		if planned.Host != nil {
 			starter := postInstallStarter
 			if starter == nil {
@@ -407,6 +440,13 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 		}
 	} else {
 		applied.Plan.Request.PlatformRoot = platformRoot
+	}
+	if marketplaceLease != nil {
+		if err := marketplaceLease.Release(); err != nil {
+			marketplaceLease = nil
+			return applyCommandResult{}, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "release Marketplace mutation guard before scenario packages", err)
+		}
+		marketplaceLease = nil
 	}
 	if specs := applied.Plan.Request.MarketplaceInstallSpecs; len(specs) > 0 {
 		installer := deps.Marketplace
@@ -511,7 +551,7 @@ func installMarketplaceScenarioPlugins(ctx context.Context, platformRoot string,
 		}
 		return contracts.MarketplaceInstallDiagnostic(strings.Join(specs, ", "), "Marketplace response", err)
 	}
-	applied.MarketplaceInstalls = installs
+	applied.MarketplaceInstalls = append(applied.MarketplaceInstalls, installs...)
 	if err := receipt.Write(platformRoot, *applied); err != nil {
 		return contracts.NewDiag(contracts.CodeReceiptUnavailable,
 			"Marketplace installed the scenario plugins, but their source and version could not be recorded in the receipt.",

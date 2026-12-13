@@ -128,12 +128,13 @@ describe('createExtensionStore (real pnpm, temp-dir store, no real HOME)', () =>
     async () => {
       const fixture = await createFixturePackage({ name: 'sample-plugin', version: '1.0.0' });
       const expectedIntegrity = 'sha512-cmVnaXN0cnkgdGFyYmFsbCBieXRlcw==';
+      const expectedArtifactSha256 = 'a'.repeat(64);
       let observedIntegrity: string | undefined;
       const installer: PackageInstaller = {
         install: async (options) => {
           observedIntegrity = options.expectedIntegrity;
           await fs.mkdir(options.projectDir, { recursive: true });
-          return { integrity: expectedIntegrity, packageRoot: fixture };
+          return { integrity: expectedIntegrity, artifactSha256: expectedArtifactSha256, packageRoot: fixture };
         },
       };
       const store = createExtensionStore({ root: kbHome, installer });
@@ -148,6 +149,7 @@ describe('createExtensionStore (real pnpm, temp-dir store, no real HOME)', () =>
 
       expect(observedIntegrity).toBe(expectedIntegrity);
       expect(resolved.entry.integrity).toBe(expectedIntegrity);
+      expect(resolved.entry.artifactSha256).toBe(expectedArtifactSha256);
     },
     INSTALL_TIMEOUT,
   );

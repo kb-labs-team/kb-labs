@@ -36,6 +36,8 @@ export interface StoreEntry {
   kind: StoreEntryKind;
   /** Integrity of the installed tarball (from the registry/lockfile when available). */
   integrity: string;
+  /** SHA-256 of the exact archive verified and installed, when the source provides a tarball URL. */
+  artifactSha256?: string;
   /** SDK contract range this version declares (ADR-0048 D6). Optional until 7.4 enforces it. */
   sdkApiVersion?: string;
   /** Static `dist/manifest.json` projection, read without executing plugin code. Absent when none was found. */
@@ -88,6 +90,8 @@ export interface InstallPackageRequest extends StoreEntryRef {
 export interface PackageInstallResult {
   /** Integrity string for the installed package (`sha512-...` from the registry, `sha256-...` fallback for non-registry specs). */
   integrity: string;
+  /** SHA-256 of the exact archive verified and installed, when available. */
+  artifactSha256?: string;
   /** Absolute, realpath'd root of the installed package inside `projectDir/node_modules/<name>`. */
   packageRoot: string;
 }

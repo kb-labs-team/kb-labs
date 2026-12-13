@@ -5,3 +5,5 @@
  */
 
 export { bootstrap, setup } from "./bootstrap.js";
+export { createMarketplaceService } from "./bootstrap.js";
+export { runAdapterBootstrapCommand } from "./adapter-bootstrap.js";

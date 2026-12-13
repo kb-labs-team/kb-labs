@@ -1,0 +1,494 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import type { MarketplaceBootstrapRequest, MarketplaceBootstrapRuntimeDependency, MarketplaceSource } from '@kb-labs/marketplace-contracts';
+import type { InstalledPackage, ResolvedPackage } from '@kb-labs/marketplace-contracts';
+import type { MarketplaceAdapterEntry, MarketplaceEntry } from '@kb-labs/plugin-contracts';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { createInstallOwnedRelativePath, DiagnosticCollector, isUserOwnedLinkPath, readMarketplaceLock } from '@kb-labs/core-discovery';
+import { MarketplaceService } from '../marketplace-service.js';
+
+const sourceUrl = 'https://packages.example.test/npm';
+const archive = Buffer.from('adapter archive fixture');
+const integrity = `sha512-${crypto.createHash('sha512').update(archive).digest('base64')}`;
+const sha256 = crypto.createHash('sha256').update(archive).digest('hex');
+const mutationToken = 'fixture-marketplace-mutation-token';
+
+interface FixturePin {
+  id: string;
+  package: string;
+  version: string;
+  sha256: string;
+  integrity: string;
+  kind?: 'adapter' | 'plugin';
+  runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[];
+}
+
+class FixtureMarketplaceSource implements MarketplaceSource {
+  readonly kind = 'npm' as const;
+  readonly sourceUrl = sourceUrl;
+  readonly installed: string[] = [];
+  readonly verified: Array<{ package: string; sha256: string }> = [];
+  readonly rolledBack: string[] = [];
+  readonly committed: string[] = [];
+  readonly stagedRuntimeDependencies: MarketplaceBootstrapRuntimeDependency[] = [];
+  failStageVerification = false;
+  failInstallPackage?: string;
+  failVerifyPackage?: string;
+  installHook?: () => Promise<void>;
+
+  constructor(
+    readonly pins: readonly FixturePin[],
+    private readonly packageRoots: ReadonlyMap<string, string>,
+  ) {}
+
+  async resolveIdentity(identity: string) {
+    const pin = this.pins.find(candidate => identity === `${candidate.package}@${candidate.version}`);
+    if (!pin) { return { status: 'not-found-unowned' as const }; }
+    return {
+      status: 'found' as const,
+      package: {
+        id: pin.package,
+        version: pin.version,
+        integrity: pin.integrity,
+        primaryKind: (pin.kind ?? 'adapter') as 'adapter' | 'plugin',
+      },
+    };
+  }
+
+  async verifyArtifact(pkg: ResolvedPackage, expectedSha256: string): Promise<void> {
+    this.verified.push({ package: pkg.id, sha256: expectedSha256 });
+    if (pkg.id === this.failVerifyPackage || expectedSha256 !== this.pins.find(pin => pin.package === pkg.id)?.sha256) {
+      throw new Error('verified artifact does not match the candidate pin');
+    }
+  }
+
+  async verifyBootstrapStage(_root: string, _sealed: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies: MarketplaceBootstrapRuntimeDependency[] = []): Promise<void> {
+    this.stagedRuntimeDependencies.push(...runtimeDependencies);
+    if (this.failStageVerification) { throw new Error('fixture staged graph verification failed'); }
+  }
+
+  async prepareRuntimeDependency(dependency: MarketplaceBootstrapRuntimeDependency, root: string): Promise<void> {
+    const archivePath = path.join(root, '.kb', 'v2', 'cache', 'marketplace', 'packages', `${dependency.sha256}.tgz`);
+    await fs.mkdir(path.dirname(archivePath), { recursive: true });
+    await fs.writeFile(archivePath, 'fixture-runtime-archive');
+    await fs.appendFile(path.join(root, 'pnpm-workspace.yaml'), `\n# fixture override ${dependency.package}\n`);
+  }
+
+  async resolve(spec: string): Promise<ResolvedPackage> {
+    const result = await this.resolveIdentity(spec);
+    if (result.status !== 'found') { throw new Error(`unexpected package spec ${spec}`); }
+    return { ...result.package, source: 'marketplace' };
+  }
+
+  async install(pkg: ResolvedPackage, _root: string): Promise<InstalledPackage> {
+    this.installed.push(pkg.id);
+    await this.installHook?.();
+    if (pkg.id === this.failInstallPackage) { throw new Error('fixture package install failed'); }
+    const pin = this.pins.find(candidate => candidate.package === pkg.id);
+    if (!pin) { throw new Error(`unexpected package ${pkg.id}`); }
+    return {
+      id: pkg.id,
+      version: pkg.version,
+      packageRoot: this.packageRoots.get(pkg.id)!,
+      integrity: pkg.integrity,
+      artifactSha256: this.pins.find(candidate => candidate.package === pkg.id)!.sha256,
+    };
+  }
+
+  async commitInstall(packageId: string): Promise<void> { this.committed.push(packageId); }
+  async rollbackInstall(packageId: string): Promise<void> { this.rolledBack.push(packageId); }
+  async remove(): Promise<void> {}
+}
+
+describe('MarketplaceService.bootstrapAdapters', () => {
+  let temporaryRoot: string | undefined;
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    if (temporaryRoot) { await fs.rm(temporaryRoot, { recursive: true, force: true }); }
+    temporaryRoot = undefined;
+  });
+
+  async function createService(pins: readonly FixturePin[]) {
+    temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-bootstrap-'));
+    const mutationLockPath = path.join(temporaryRoot, '.kb', 'v2', 'marketplace.lock.guard');
+    await fs.mkdir(path.dirname(mutationLockPath), { recursive: true });
+    await fs.writeFile(mutationLockPath, JSON.stringify({ schema: 'kb.marketplace.mutation-lock/v1', token: mutationToken, pid: process.pid }), { mode: 0o600 });
+    const roots = new Map<string, string>();
+    for (const pin of pins) {
+      const packageRoot = path.join(temporaryRoot, 'source-packages', pin.package);
+      const manifestPath = path.join(packageRoot, 'dist', 'adapter-manifest.js');
+      await fs.mkdir(path.dirname(manifestPath), { recursive: true });
+      await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({
+        name: pin.package,
+        version: pin.version,
+        ...(pin.kind === 'plugin' ? { kb: { manifest: './kb.plugin.json' } } : { kb: { adapter: { manifest: './dist/adapter-manifest.js' } } }),
+      }));
+      if (pin.kind === 'plugin') {
+        await fs.writeFile(path.join(packageRoot, 'kb.plugin.json'), JSON.stringify({ schema: 'kb.plugin/3', id: pin.id, version: pin.version }));
+      } else {
+        await fs.writeFile(manifestPath, `export const manifest = ${JSON.stringify({
+          schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: pin.id, name: pin.id, version: pin.version,
+          type: 'core', implements: 'ITestAdapter', networkRequired: false,
+        })};`);
+      }
+      await fs.writeFile(path.join(packageRoot, 'dist', 'index.js'), 'export const manifest = {};');
+      roots.set(pin.package, packageRoot);
+    }
+    const source = new FixtureMarketplaceSource(pins, roots);
+    const service = new MarketplaceService({
+      platformRoot: temporaryRoot,
+      sources: [source],
+      logger: new NoOpLogger(),
+      resolveSelectedAdapterSlot: async () => null,
+    });
+    return { service, source, root: temporaryRoot };
+  }
+
+  function request(adapters: readonly FixturePin[], overrides: Partial<MarketplaceBootstrapRequest> = {}): MarketplaceBootstrapRequest {
+    if (!temporaryRoot) { throw new Error('test root has not been created'); }
+    return {
+      schema: 'kb.marketplace.bootstrap/v1',
+      adapters: adapters.map(({ id, package: packageName, version, sha256: digest, integrity: pinIntegrity, runtimeDependencies }) => ({
+        id,
+        package: packageName,
+        version,
+        sha256: digest,
+        integrity: pinIntegrity,
+        source: { kind: 'npm', url: sourceUrl },
+        ...(runtimeDependencies ? { runtimeDependencies } : {}),
+      })),
+      sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.120.1', sha256: '1'.repeat(64) }],
+      pnpm: { node: '/runtime/node', script: '/runtime/pnpm.cjs', corepackHome: '/runtime/corepack', offline: false, cacheDir: '/runtime/cache', storeDir: '/runtime/store' },
+      mutationLock: { path: path.join(temporaryRoot, '.kb', 'v2', 'marketplace.lock.guard'), token: mutationToken },
+      ...overrides,
+    };
+  }
+
+  // case: S-353.2
+  it('installs an exact Marketplace package whose manifest identity differs from its npm name and records provenance', async () => {
+    const pin = {
+      id: 'filesystem-storage',
+      package: '@kb-labs/adapters-fs',
+      version: '2.120.1',
+      sha256,
+      integrity,
+    };
+    const { service, source, root } = await createService([pin]);
+
+    const result = await service.bootstrapAdapters(request([pin]));
+
+    expect(source.verified).toEqual([{ package: pin.package, sha256: pin.sha256 }]);
+    expect(source.installed).toEqual([pin.package]);
+    expect(result.installed).toEqual([{
+      id: pin.id,
+      kind: 'adapter',
+      package: pin.package,
+      version: pin.version,
+      sha256: pin.sha256,
+      integrity: pin.integrity,
+      source: { kind: 'npm', url: sourceUrl },
+      signatureStatus: 'unsigned',
+      enabled: true,
+      managedBy: 'release-default',
+      resolvedPath: './source-packages/@kb-labs/adapters-fs',
+    }]);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toMatchObject({
+      adapters: {
+        [pin.id]: {
+          source: 'marketplace',
+          package: pin.package,
+          version: pin.version,
+          integrity: pin.integrity,
+          marketplaceSource: 'npm',
+          marketplaceSourceUrl: sourceUrl,
+        },
+      },
+    });
+  });
+
+  // case: S-353.2
+  it('accepts only the active Go mutation lease and leaves its guard owned by Go', async () => {
+    const pin = { id: 'filesystem-storage', package: 'filesystem-storage', version: '2.120.1', sha256, integrity };
+    const { service, source, root } = await createService([pin]);
+    const guardPath = path.join(root, '.kb', 'v2', 'marketplace.lock.guard');
+    const guardBefore = await fs.readFile(guardPath, 'utf8');
+
+    await expect(service.bootstrapAdapters(request([pin], {
+      mutationLock: { path: guardPath, token: 'not-the-active-owner-token' },
+    }))).rejects.toMatchObject({ envelope: { code: 'KB_RUNTIME_INPUT_INVALID' } });
+    expect(source.installed).toEqual([]);
+    expect(await fs.readFile(guardPath, 'utf8')).toBe(guardBefore);
+
+    const result = await service.bootstrapAdapters(request([pin]));
+    expect(result.installed).toMatchObject([{ id: pin.id, package: pin.package }]);
+    expect(await fs.readFile(guardPath, 'utf8')).toBe(guardBefore);
+  });
+
+  // case: S-353.2
+  it('fails with a typed stale-lease recovery diagnostic without deleting the lease', async () => {
+    const pin = { id: 'filesystem-storage', package: 'filesystem-storage', version: '2.120.1', sha256, integrity };
+    const { service, source, root } = await createService([pin]);
+    const guardPath = path.join(root, '.kb', 'v2', 'marketplace.lock.guard');
+    const staleLease = { schema: 'kb.marketplace.mutation-lock/v1', token: 'stale-owner-token-123', pid: 2_147_483_647 };
+    const serializedLease = JSON.stringify(staleLease);
+    await fs.writeFile(guardPath, serializedLease, { mode: 0o600 });
+    vi.spyOn(Date, 'now').mockReturnValueOnce(1_000).mockReturnValue(31_001);
+
+    await expect(service.install({ scope: 'platform' }, [`${pin.package}@${pin.version}`])).rejects.toMatchObject({
+      envelope: {
+        code: 'KB_MARKETPLACE_MUTATION_BUSY',
+        message: expect.stringContaining('stale'),
+        hint: expect.stringContaining('<install-root>/.kb/v2/marketplace.lock.guard'),
+      },
+    });
+    expect(source.installed).toEqual([]);
+    expect(await fs.readFile(guardPath, 'utf8')).toBe(serializedLease);
+  });
+
+  // case: S-353.2
+  it('preflights every exact package digest before installing any adapter', async () => {
+    const pins = [
+      { id: 'adapter-one', package: '@kb-labs/adapter-one', version: '1.0.0', sha256, integrity },
+      { id: 'adapter-two', package: '@kb-labs/adapter-two', version: '1.0.0', sha256: '2'.repeat(64), integrity },
+    ];
+    const { service, source, root } = await createService(pins);
+    source.failVerifyPackage = pins[1]!.package;
+
+    await expect(service.bootstrapAdapters(request(pins))).rejects.toThrow('verified artifact does not match');
+
+    expect(source.verified.map(item => item.package)).toEqual(pins.map(pin => pin.package));
+    expect(source.installed).toEqual([]);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
+  });
+
+  it('passes exact platform runtime dependency closure through staged verification', async () => {
+    const pin: FixturePin = {
+      id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity,
+      runtimeDependencies: [{
+        from: '@kb-labs/adapters-fs', package: '@kb-labs/platform-core', range: '^2.120.0', version: '2.120.1', sha256: '1'.repeat(64),
+        integrity: `sha512-${Buffer.alloc(64, 1).toString('base64')}`, dependencyType: 'dependency', owner: 'platform',
+      }],
+    };
+    const { service, source, root } = await createService([pin]);
+    await expect(service.bootstrapAdapters(request([pin]))).resolves.toMatchObject({ installed: [{ id: pin.id }] });
+    expect(source.verified).toEqual([{ package: pin.package, sha256: pin.sha256 }]);
+    expect(source.installed).toEqual([pin.package]);
+    expect(source.stagedRuntimeDependencies).toEqual(pin.runtimeDependencies);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).not.toBeNull();
+  });
+
+  // case: S-353.2
+  it('restores runtime override files and archive cache when staged verification fails', async () => {
+    const bytes = Buffer.from('fixture-runtime-archive');
+    const dependency: MarketplaceBootstrapRuntimeDependency = {
+      from: '@kb-labs/adapters-fs', package: '@kb-labs/shared-contracts', range: '^2.0.0', version: '2.0.1',
+      sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+      integrity: `sha512-${crypto.createHash('sha512').update(bytes).digest('base64')}`,
+      dependencyType: 'dependency', owner: 'marketplace', source: { kind: 'npm', url: sourceUrl },
+    };
+    const pin: FixturePin = {
+      id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity,
+      runtimeDependencies: [dependency],
+    };
+    const { service, source, root } = await createService([pin]);
+    source.failStageVerification = true;
+    const workspacePath = path.join(root, 'pnpm-workspace.yaml');
+    await fs.writeFile(workspacePath, 'overrides:\n  existing: 1.0.0\n');
+    await expect(service.bootstrapAdapters(request([pin]))).rejects.toThrow('fixture staged graph verification failed');
+    expect(await fs.readFile(workspacePath, 'utf8')).toBe('overrides:\n  existing: 1.0.0\n');
+    await expect(fs.stat(path.join(root, '.kb', 'v2', 'cache', 'marketplace', 'packages', `${dependency.sha256}.tgz`)))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
+  });
+
+  it('preserves a disabled active adapter over a candidate default with the same identity', async () => {
+    const active = { id: 'filesystem-storage', package: '@vendor/fs-previous', version: '2.119.0', sha256, integrity };
+    const { service, source, root } = await createService([active]);
+    const result = await service.bootstrapAdapters(request([active], {
+      preservedEntries: [{
+        id: active.id,
+        kind: 'adapter',
+        entry: {
+          source: 'marketplace',
+          package: active.package,
+          version: active.version,
+          integrity: active.integrity,
+          resolvedPath: createInstallOwnedRelativePath('node_modules/@vendor/fs-previous'),
+          enabled: false,
+          marketplaceSource: 'npm',
+          marketplaceSourceUrl: sourceUrl,
+          signatureStatus: 'unsigned',
+          artifactSha256: active.sha256,
+        } as MarketplaceAdapterEntry,
+      }],
+    }));
+
+    expect(source.installed).toEqual([active.package]);
+    expect(result.installed).toMatchObject([{ id: active.id, package: active.package, version: active.version }]);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toMatchObject({
+      adapters: { [active.id]: { package: active.package, version: active.version, enabled: false } },
+    });
+  });
+
+  // case: S-353.2
+  it('rejects a candidate default that would replace a different preserved adapter selection', async () => {
+    const active = { id: 'filesystem-storage', package: '@vendor/fs-previous', version: '2.119.0', sha256, integrity };
+    const candidateDefault = { id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity };
+    const { service, source, root } = await createService([active, candidateDefault]);
+    await expect(service.bootstrapAdapters(request([candidateDefault], {
+      preservedEntries: [{
+        id: active.id, kind: 'adapter',
+        entry: {
+          source: 'marketplace', package: active.package, version: active.version, integrity: active.integrity,
+          resolvedPath: createInstallOwnedRelativePath('node_modules/@vendor/fs-previous'), enabled: false,
+          marketplaceSource: 'npm', marketplaceSourceUrl: sourceUrl, signatureStatus: 'unsigned', artifactSha256: active.sha256,
+        } as MarketplaceAdapterEntry,
+      }],
+    }))).rejects.toThrow('conflicts with a different preserved user selection');
+    expect(source.installed).toEqual([]);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
+  });
+
+  // case: S-353.2
+  it('updates only release-managed defaults and preserves their disabled state', async () => {
+    const previous = { id: 'filesystem-storage', package: '@kb-labs/adapters-fs-old', version: '2.119.0', sha256, integrity };
+    const current = { id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity };
+    const { service, source, root } = await createService([previous, current]);
+    await service.bootstrapAdapters(request([], {
+      preservedEntries: [{
+        id: previous.id,
+        kind: 'adapter',
+        entry: {
+          source: 'marketplace', package: previous.package, version: previous.version, integrity: previous.integrity,
+          artifactSha256: previous.sha256, managedBy: 'release-default',
+          resolvedPath: createInstallOwnedRelativePath('node_modules/@kb-labs/adapters-fs-old'), enabled: false,
+          marketplaceSource: 'npm', marketplaceSourceUrl: sourceUrl, signatureStatus: 'unsigned',
+        } as MarketplaceAdapterEntry,
+      }],
+      adapters: [{ id: current.id, package: current.package, version: current.version, sha256: current.sha256, integrity: current.integrity, source: { kind: 'npm', url: sourceUrl } }],
+    }));
+
+    expect(source.installed).toEqual([current.package]);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toMatchObject({
+      adapters: { [current.id]: { package: current.package, version: current.version, enabled: false, managedBy: 'release-default', artifactSha256: current.sha256 } },
+    });
+  });
+
+  // case: S-353.2
+  it('preserves local Marketplace links without treating them as archive pins', async () => {
+    const rawLocalLink = 'packages/adapters/custom-storage';
+    if (!isUserOwnedLinkPath(rawLocalLink)) { throw new Error('test local link should be valid'); }
+    const localLink = rawLocalLink;
+    const { service, source, root } = await createService([]);
+    await service.bootstrapAdapters(request([], {
+      preservedEntries: [{ id: 'custom-storage', kind: 'adapter', entry: { source: 'local', link: localLink, enabled: false } }],
+    }));
+
+    expect(source.installed).toEqual([]);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toMatchObject({
+      adapters: { 'custom-storage': { source: 'local', link: localLink, enabled: false } },
+    });
+  });
+
+  // case: S-353.2
+  it('serializes competing Marketplace writers across service instances', async () => {
+    const pin = { id: 'filesystem-storage', package: 'filesystem-storage', version: '2.120.1', sha256, integrity };
+    const { service, source, root } = await createService([pin]);
+    const secondService = new MarketplaceService({
+      platformRoot: root,
+      sources: [source],
+      logger: new NoOpLogger(),
+      resolveSelectedAdapterSlot: async () => null,
+    });
+    await fs.rm(path.join(root, '.kb', 'v2', 'marketplace.lock.guard'));
+
+    let startInstall: () => void = () => undefined;
+    const started = new Promise<void>(resolve => { startInstall = resolve; });
+    let unblockFirstInstall: () => void = () => undefined;
+    const firstInstallGate = new Promise<void>(resolve => { unblockFirstInstall = resolve; });
+    let first = true;
+    source.installHook = async () => {
+      if (first) { first = false; startInstall(); await firstInstallGate; }
+    };
+    const firstInstall = service.install({ scope: 'platform' }, [`${pin.package}@${pin.version}`]);
+    await started;
+    const secondInstall = secondService.install({ scope: 'platform' }, [`${pin.package}@${pin.version}`]);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(source.installed).toEqual([pin.package]);
+    unblockFirstInstall();
+    await Promise.all([firstInstall, secondInstall]);
+    expect(source.installed).toEqual([pin.package, pin.package]);
+  });
+
+  // case: S-353.2
+  it('re-materializes a preserved Marketplace plugin from its exact package pin and retains disabled state', async () => {
+    const plugin = { id: '@kb-labs/commit', package: '@vendor/commit-entry', version: '2.119.0', sha256, integrity, kind: 'plugin' as const };
+    const { service, source, root } = await createService([plugin]);
+    const result = await service.bootstrapAdapters(request([], {
+      preservedEntries: [{
+        id: plugin.id,
+        kind: 'plugin',
+        entry: {
+          source: 'marketplace', package: plugin.package, version: plugin.version, integrity: plugin.integrity,
+          primaryKind: 'plugin', provides: ['plugin'],
+          resolvedPath: createInstallOwnedRelativePath('node_modules/@vendor/commit-entry'), enabled: false,
+          marketplaceSource: 'npm', marketplaceSourceUrl: sourceUrl, signatureStatus: 'unsigned', artifactSha256: plugin.sha256,
+        } as MarketplaceEntry,
+      }],
+    }));
+
+    expect(source.installed).toEqual([plugin.package]);
+    expect(result.installed).toMatchObject([{ id: plugin.id, kind: 'plugin', package: plugin.package }]);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toMatchObject({
+      plugins: { [plugin.id]: { package: plugin.package, version: plugin.version, enabled: false } },
+    });
+  });
+
+  // case: S-353.2
+  it('rolls back earlier adapter writes and the Marketplace lock if a later package install fails', async () => {
+    const pins = [
+      { id: 'adapter-one', package: '@kb-labs/adapter-one', version: '1.0.0', sha256, integrity },
+      { id: 'adapter-two', package: '@kb-labs/adapter-two', version: '1.0.0', sha256: '2'.repeat(64), integrity },
+    ];
+    const { service, source, root } = await createService(pins);
+    source.failInstallPackage = pins[1]!.package;
+
+    await expect(service.bootstrapAdapters(request(pins))).rejects.toThrow('fixture package install failed');
+
+    expect(source.installed).toEqual(pins.map(pin => pin.package));
+    expect(source.rolledBack).toEqual([pins[0]!.package]);
+    expect(source.committed).toEqual([]);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
+  });
+
+  // case: S-353.2
+  it('rejects source, package, identity, version, integrity, or pin mismatches before mutation', async () => {
+    const pin = {
+      id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity,
+    };
+    const { service, source, root } = await createService([pin]);
+    const basePin = request([pin]).adapters[0]!;
+    const invalidRequests = [
+      request([pin], { adapters: [{ ...basePin, source: { kind: 'npm', url: 'https://other.example.test' } }] }),
+      request([pin], { adapters: [{ ...basePin, package: '@kb-labs/wrong-package' }] }),
+      request([pin], { adapters: [{ ...basePin, version: '2.120.2' }] }),
+      request([pin], { adapters: [{ ...basePin, integrity: 'sha256-wrong' }] }),
+      request([pin], { adapters: [{ ...basePin, sha256: 'f'.repeat(64) }] }),
+    ];
+
+    for (const invalid of invalidRequests) {
+      await expect(service.bootstrapAdapters(invalid)).rejects.toBeDefined();
+      expect(source.installed).toEqual([]);
+    }
+
+    const mismatchedManifestId = request([pin], { adapters: [{ ...basePin, id: 'wrong-manifest-id' }] });
+    await expect(service.bootstrapAdapters(mismatchedManifestId)).rejects.toThrow('declares manifest identity');
+    expect(source.installed).toEqual([pin.package]);
+    expect(source.rolledBack).toEqual([pin.package]);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
+  });
+});

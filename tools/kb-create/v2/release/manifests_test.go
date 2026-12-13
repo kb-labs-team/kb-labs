@@ -20,8 +20,8 @@ func TestEnrichWithManifestsRejectsPluginIdentityMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := installed.Manifest{
-		Schema: installed.ManifestSchema,
-		ID: "@kb-labs/manifest-id",
+		Schema:  installed.ManifestSchema,
+		ID:      "@kb-labs/manifest-id",
 		Package: "@kb-labs/plugin",
 		Version: "1.0.0",
 	}
@@ -55,6 +55,22 @@ func TestEnrichWithManifestsReplacesReleaseConfigProjection(t *testing.T) {
 	got, err := EnrichWithManifests(source, root)
 	if err != nil || len(got.Platforms[0].Config) != 2 || got.Platforms[0].Config[0].ID != "gateway.mode" || got.Platforms[0].Config[1].Env != "GATEWAY_TOKEN" || !got.Platforms[0].Config[1].Generate {
 		t.Fatalf("catalog/error = %#v / %v", got, err)
+	}
+}
+
+func TestEnrichWithManifestsKeepsExternalMarketplaceAdapterProjection(t *testing.T) {
+	root := t.TempDir()
+	config := []catalog.ConfigRequirement{{ID: "openai.apiKey", Secret: true, Optional: true, Env: "OPENAI_API_KEY"}}
+	source := catalog.Catalog{Adapters: []catalog.Adapter{{
+		Component:  catalog.Component{ID: "openai", Package: "@kb-labs/adapters-openai", Version: "2.0.0", SHA256: "marketplace-sha256", Tarball: "https://registry.npmjs.org/@kb-labs/adapters-openai/-/adapters-openai-2.0.0.tgz", Config: config},
+		DefaultFor: []string{"llm"},
+	}}}
+	got, err := EnrichWithManifests(source, root)
+	if err != nil {
+		t.Fatalf("EnrichWithManifests tried to load an external adapter from platform stage: %v", err)
+	}
+	if len(got.Adapters) != 1 || got.Adapters[0].Package != "@kb-labs/adapters-openai" || got.Adapters[0].Version != "2.0.0" || len(got.Adapters[0].Config) != 1 || got.Adapters[0].Config[0].ID != "openai.apiKey" {
+		t.Fatalf("Marketplace adapter projection changed: %#v", got.Adapters)
 	}
 }
 

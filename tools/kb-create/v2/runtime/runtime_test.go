@@ -31,13 +31,14 @@ type fixedClock struct{ time.Time }
 func (c fixedClock) Now() time.Time { return c.Time }
 
 type fakeInstaller struct {
-	artifacts  []contracts.Artifact
-	restored   []contracts.Artifact
-	err        error
-	removed    []contracts.Artifact
-	restores   int
-	prepareErr error
-	prepares   int
+	artifacts          []contracts.Artifact
+	restored           []contracts.Artifact
+	err                error
+	removed            []contracts.Artifact
+	restores           int
+	prepareErr         error
+	prepares           int
+	restorePackageRoot string
 }
 
 func (f *fakeInstaller) Prepare(items []contracts.Artifact) (contracts.PreparedArtifacts, error) {
@@ -61,6 +62,24 @@ func (f *fakeInstaller) Restore(plan, _ contracts.ResolvedInstallPlan) error {
 	items := plan.Artifacts
 	f.restored = append(f.restored, items...)
 	f.restores++
+	if f.restorePackageRoot != "" {
+		for _, item := range items {
+			if item.Package == "" {
+				continue
+			}
+			packageJSON := filepath.Join(f.restorePackageRoot, "node_modules", filepath.FromSlash(item.Package), "package.json")
+			if err := os.MkdirAll(filepath.Dir(packageJSON), 0o700); err != nil {
+				return err
+			}
+			data, err := json.Marshal(map[string]string{"name": item.Package, "version": item.Version})
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(packageJSON, data, 0o600); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 func (f *fakeInstaller) Uninstall(items []contracts.Artifact) error {

@@ -14,6 +14,7 @@ package marketplace
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/kb-labs/create/v2/contracts"
+	receiptpkg "github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/versionroot"
 )
 
@@ -39,17 +41,255 @@ type Lock struct {
 }
 
 type Item struct {
-	Version                         string `json:"version"`
-	Integrity                       string `json:"integrity"`
-	ResolvedPath                    string `json:"resolvedPath,omitempty"`
-	Package                         string `json:"package,omitempty"`
-	Source                          string `json:"source"`
-	MarketplaceSource               string `json:"marketplaceSource,omitempty"`
-	SignatureStatus                 string `json:"signatureStatus,omitempty"`
-	MarketplaceSourceURL            string `json:"marketplaceSourceUrl,omitempty"`
-	MarketplaceSourceChannel        string `json:"marketplaceSourceChannel,omitempty"`
-	MarketplaceSourceKeyFingerprint string `json:"marketplaceSourceKeyFingerprint,omitempty"`
-	Enabled                         bool   `json:"enabled"`
+	Version                         string                     `json:"version"`
+	Integrity                       string                     `json:"integrity"`
+	ResolvedPath                    string                     `json:"resolvedPath,omitempty"`
+	Package                         string                     `json:"package,omitempty"`
+	Source                          string                     `json:"source"`
+	MarketplaceSource               string                     `json:"marketplaceSource,omitempty"`
+	SignatureStatus                 string                     `json:"signatureStatus,omitempty"`
+	MarketplaceSourceURL            string                     `json:"marketplaceSourceUrl,omitempty"`
+	MarketplaceSourceChannel        string                     `json:"marketplaceSourceChannel,omitempty"`
+	MarketplaceSourceKeyFingerprint string                     `json:"marketplaceSourceKeyFingerprint,omitempty"`
+	Enabled                         bool                       `json:"enabled"`
+	Link                            string                     `json:"link,omitempty"`
+	ArtifactSHA256                  string                     `json:"artifactSha256,omitempty"`
+	ManagedBy                       string                     `json:"managedBy,omitempty"`
+	Extra                           map[string]json.RawMessage `json:"-"`
+}
+
+// UnmarshalJSON retains fields written by newer Marketplace versions so an
+// update can round-trip the authoritative lock row without lossy projection.
+func (item *Item) UnmarshalJSON(data []byte) error {
+	type plain Item
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(data, &all); err != nil {
+		return err
+	}
+	known := map[string]bool{"version": true, "integrity": true, "resolvedPath": true, "package": true, "source": true, "marketplaceSource": true, "signatureStatus": true, "marketplaceSourceUrl": true, "marketplaceSourceChannel": true, "marketplaceSourceKeyFingerprint": true, "enabled": true, "link": true, "artifactSha256": true, "managedBy": true}
+	extra := make(map[string]json.RawMessage)
+	for key, value := range all {
+		if !known[key] {
+			extra[key] = value
+		}
+	}
+	*item = Item(decoded)
+	item.Extra = extra
+	return nil
+}
+
+func (item Item) MarshalJSON() ([]byte, error) {
+	type plain Item
+	encoded, err := json.Marshal(plain(item))
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		return nil, err
+	}
+	for key, value := range item.Extra {
+		if _, exists := fields[key]; !exists {
+			fields[key] = value
+		}
+	}
+	return json.Marshal(fields)
+}
+
+// PreservedEntry is an immutable non-platform Marketplace lock row. The lock
+// is canonical for archive identity; local entries retain their links.
+type PreservedEntry struct {
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`
+	Package        string `json:"-"` // derived and revalidated from the canonical lock row/path
+	Entry          Item   `json:"entry"`
+	ArtifactSHA256 string `json:"-"` // canonical value is Entry.ArtifactSHA256
+}
+
+func (entry PreservedEntry) ArchiveSHA256() string {
+	if entry.Entry.ArtifactSHA256 != "" {
+		return entry.Entry.ArtifactSHA256
+	}
+	return entry.ArtifactSHA256
+}
+
+// SnapshotPreservedEntries reads the canonical active Marketplace lock.
+func SnapshotPreservedEntries(platformRoot string) ([]PreservedEntry, error) {
+	return snapshotPreservedEntries(platformRoot, true)
+}
+
+// SnapshotPreservedEntriesForRestore reads rows from a verified rollback
+// snapshot before Marketplace archives have been rematerialized. The one-shot
+// executor verifies package paths and manifests before activation.
+func SnapshotPreservedEntriesForRestore(platformRoot string) ([]PreservedEntry, error) {
+	return snapshotPreservedEntries(platformRoot, false)
+}
+
+func EnsureMarketplaceLock(platformRoot string) error {
+	if _, err := readLock(platformRoot); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	kbDir := filepath.Join(platformRoot, ".kb")
+	if err := os.MkdirAll(kbDir, 0o750); err != nil {
+		return err
+	}
+	data, err := json.Marshal(Lock{Schema: Schema, Plugins: map[string]Item{}})
+	if err != nil {
+		return err
+	}
+	return versionroot.AtomicWriteFile(filepath.Join(kbDir, "marketplace.lock"), append(data, '\n'), 0o600)
+}
+
+func snapshotPreservedEntries(platformRoot string, requireInstalled bool) ([]PreservedEntry, error) {
+	lock, err := readLock(platformRoot)
+	if os.IsNotExist(err) {
+		activeReceipt, receiptErr := receiptpkg.Read(platformRoot)
+		if receiptErr != nil && !os.IsNotExist(receiptErr) {
+			return nil, fmt.Errorf("read active receipt while Marketplace lock is absent: %w", receiptErr)
+		}
+		if receiptErr == nil && len(activeReceipt.MarketplaceInstalls) != 0 {
+			return nil, fmt.Errorf("active Marketplace receipt entries have no canonical Marketplace lock")
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read active Marketplace lock: %w", err)
+	}
+	var preserved []PreservedEntry
+	appendEntry := func(kind, id string, item Item) error {
+		if item.Source == "platform" {
+			return nil
+		}
+		if item.ManagedBy != "" && item.ManagedBy != "release-default" {
+			return fmt.Errorf("active Marketplace %s %q has an unsupported ownership marker", kind, id)
+		}
+		if item.ManagedBy != "" && (item.Source != "marketplace" || kind != "adapter") {
+			return fmt.Errorf("active Marketplace %s %q has an invalid release-default ownership marker", kind, id)
+		}
+		packageName := item.Package
+		if item.Source == "marketplace" {
+			if requireInstalled {
+				manifest, manifestErr := marketplacePackageManifest(platformRoot, item)
+				if manifestErr != nil {
+					return fmt.Errorf("active Marketplace %s %q package path is invalid: %w", kind, id, manifestErr)
+				}
+				if packageName == "" {
+					packageName = manifest.Name
+				}
+				if packageName != manifest.Name || item.Version != manifest.Version {
+					return fmt.Errorf("active Marketplace %s %q lock identity does not match its installed package", kind, id)
+				}
+			} else if packageName == "" || item.ResolvedPath != "" && !safeRelativePackagePath(item.ResolvedPath) {
+				return fmt.Errorf("rollback Marketplace %s %q lock row lacks an exact package identity or safe path", kind, id)
+			}
+			if packageName == "" || item.Integrity == "" || item.SignatureStatus == "" || !validMarketplaceSourceURL(item.MarketplaceSourceURL) || !validSHA256(item.ArtifactSHA256) {
+				return fmt.Errorf("active Marketplace %s %q lock entry is incomplete", kind, id)
+			}
+		}
+		if item.Package == "" {
+			item.Package = packageName
+		}
+		preserved = append(preserved, PreservedEntry{ID: id, Kind: kind, Package: packageName, Entry: item, ArtifactSHA256: item.ArtifactSHA256})
+		return nil
+	}
+	pluginIDs := make([]string, 0, len(lock.Plugins))
+	for id := range lock.Plugins {
+		pluginIDs = append(pluginIDs, id)
+	}
+	sort.Strings(pluginIDs)
+	for _, id := range pluginIDs {
+		if err := appendEntry("plugin", id, lock.Plugins[id]); err != nil {
+			return nil, err
+		}
+	}
+	adapterIDs := make([]string, 0, len(lock.Adapters))
+	for id := range lock.Adapters {
+		adapterIDs = append(adapterIDs, id)
+	}
+	sort.Strings(adapterIDs)
+	for _, id := range adapterIDs {
+		if err := appendEntry("adapter", id, lock.Adapters[id]); err != nil {
+			return nil, err
+		}
+	}
+	return preserved, nil
+}
+
+func safeRelativePackagePath(raw string) bool {
+	clean := filepath.Clean(filepath.FromSlash(raw))
+	return !filepath.IsAbs(clean) && clean != "." && clean != ".." && !strings.HasPrefix(clean, ".."+string(filepath.Separator))
+}
+
+func validSHA256(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+func marketplacePackageManifest(platformRoot string, item Item) (stagedPackageManifest, error) {
+	if item.Version == "" || !validSHA256(item.ArtifactSHA256) {
+		return stagedPackageManifest{}, fmt.Errorf("Marketplace lock row has no exact package archive identity")
+	}
+	if item.ResolvedPath != "" {
+		manifest, err := readStagedPackageManifest(platformRoot, item.ResolvedPath)
+		if err != nil {
+			return stagedPackageManifest{}, err
+		}
+		if item.Package != "" && item.Package != manifest.Name || manifest.Version != item.Version {
+			return stagedPackageManifest{}, fmt.Errorf("installed package identity does not match the Marketplace lock row")
+		}
+		return manifest, nil
+	}
+	if item.Package == "" {
+		return stagedPackageManifest{}, fmt.Errorf("Marketplace lock row has no exact package name")
+	}
+	layout, err := versionroot.ForPlatformPath(platformRoot)
+	if err != nil {
+		return stagedPackageManifest{}, err
+	}
+	kbHome := contracts.KBHomeDirectory(layout.Root)
+	if override := strings.TrimSpace(os.Getenv(contracts.KBHomeEnv)); override != "" {
+		kbHome = override
+	}
+	entryKey := strings.ReplaceAll(item.Package, "/", "+") + "@" + item.Version
+	entryDir := filepath.Join(kbHome, "store", "entries", entryKey)
+	entryBytes, err := os.ReadFile(filepath.Join(entryDir, "entry.json"))
+	if err != nil {
+		return stagedPackageManifest{}, fmt.Errorf("read exact Marketplace extension-store entry: %w", err)
+	}
+	var entry struct {
+		Schema         string `json:"schema"`
+		Name           string `json:"name"`
+		Version        string `json:"version"`
+		Integrity      string `json:"integrity"`
+		ArtifactSHA256 string `json:"artifactSha256"`
+	}
+	if err := json.Unmarshal(entryBytes, &entry); err != nil {
+		return stagedPackageManifest{}, fmt.Errorf("decode Marketplace extension-store entry: %w", err)
+	}
+	if entry.Schema != "kb.store-entry/1" || entry.Name != item.Package || entry.Version != item.Version || entry.Integrity != item.Integrity || entry.ArtifactSHA256 != item.ArtifactSHA256 {
+		return stagedPackageManifest{}, fmt.Errorf("Marketplace extension-store entry does not match the lock's exact archive identity")
+	}
+	return verifyMarketplacePackageAt(entryDir, filepath.Join("node_modules", filepath.FromSlash(item.Package)), item.Package, item.Version)
+}
+
+func verifyMarketplacePackageAt(root, relativePath, name, version string) (stagedPackageManifest, error) {
+	manifest, err := readStagedPackageManifest(root, relativePath)
+	if err != nil {
+		return stagedPackageManifest{}, err
+	}
+	if manifest.Name != name || manifest.Version != version {
+		return stagedPackageManifest{}, fmt.Errorf("installed package is %s@%s, expected %s@%s", manifest.Name, manifest.Version, name, version)
+	}
+	return manifest, nil
 }
 
 // WriteLock regenerates .kb/marketplace.lock at platformRoot from the exact
@@ -64,20 +304,33 @@ func WriteLock(platformRoot, existingRoot string, artifacts []contracts.Artifact
 	if existingRoot == "" {
 		existingRoot = platformRoot
 	}
-	existing, err := readLock(existingRoot)
+	// The staged one-shot executor owns freshly materialized Marketplace rows.
+	// Never replace them with outgoing active rows during update finalization.
+	existing, err := readLock(platformRoot)
+	if os.IsNotExist(err) {
+		existing = nil
+	}
+	stagedLockAvailable := existing != nil
 	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read existing marketplace lock at %s: %w", existingRoot, err)
+		return fmt.Errorf("read existing marketplace lock: %w", err)
+	}
+	prior, priorErr := readLock(existingRoot)
+	if priorErr != nil && !os.IsNotExist(priorErr) {
+		return fmt.Errorf("read prior marketplace lock at %s: %w", existingRoot, priorErr)
+	}
+	if existing == nil {
+		existing = prior
 	}
 
 	lock := Lock{Schema: Schema, Plugins: make(map[string]Item), Adapters: make(map[string]Item)}
 	if existing != nil {
 		for id, item := range existing.Plugins {
-			if item.Source != "platform" {
+			if item.Source != "platform" && (stagedLockAvailable || item.ManagedBy != "release-default") {
 				lock.Plugins[id] = item
 			}
 		}
 		for id, item := range existing.Adapters {
-			if item.Source != "platform" {
+			if item.Source != "platform" && (stagedLockAvailable || item.ManagedBy != "release-default") {
 				lock.Adapters[id] = item
 			}
 		}
@@ -97,12 +350,28 @@ func WriteLock(platformRoot, existingRoot string, artifacts []contracts.Artifact
 		}
 		enabled := true
 		if existing != nil {
-			prior, ok := existing.Plugins[a.ID]
+			priorItem, ok := existing.Plugins[a.ID]
 			if kind == "adapter" {
-				prior, ok = existing.Adapters[a.ID]
+				priorItem, ok = existing.Adapters[a.ID]
 			}
 			if ok {
-				enabled = prior.Enabled
+				enabled = priorItem.Enabled
+			} else if prior != nil {
+				priorItem, ok = prior.Plugins[a.ID]
+				if kind == "adapter" {
+					priorItem, ok = prior.Adapters[a.ID]
+				}
+				if ok {
+					enabled = priorItem.Enabled
+				}
+			}
+		} else if prior != nil {
+			priorItem, ok := prior.Plugins[a.ID]
+			if kind == "adapter" {
+				priorItem, ok = prior.Adapters[a.ID]
+			}
+			if ok {
+				enabled = priorItem.Enabled
 			}
 		}
 		item := Item{
@@ -166,6 +435,9 @@ func PreserveInstalledComponents(platformRoot string, request *contracts.Install
 	}
 	sort.Strings(adapterIDs)
 	for _, id := range adapterIDs {
+		if lock.Adapters[id].Source == "marketplace" || lock.Adapters[id].Source == "local" {
+			continue
+		}
 		if _, exists := adapters[id]; exists {
 			continue
 		}
@@ -235,18 +507,24 @@ func validateLockItem(kind, id string, item Item) error {
 			if !validMarketplaceSourceURL(item.MarketplaceSourceURL) {
 				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace source URL", kind, id)
 			}
-			if item.MarketplaceSourceChannel != "ordered" && item.MarketplaceSourceChannel != "catalog" {
+			if item.MarketplaceSource == "registry" && item.MarketplaceSourceChannel != "ordered" && item.MarketplaceSourceChannel != "catalog" {
 				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace source channel", kind, id)
 			}
-			if !validMarketplaceKeyFingerprint(item.MarketplaceSourceKeyFingerprint) {
+			if item.MarketplaceSource == "registry" && !validMarketplaceKeyFingerprint(item.MarketplaceSourceKeyFingerprint) {
 				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace signing-key fingerprint", kind, id)
 			}
+			if item.MarketplaceSourceKeyFingerprint != "" && !validMarketplaceKeyFingerprint(item.MarketplaceSourceKeyFingerprint) {
+				return fmt.Errorf("invalid marketplace lock %s %q: invalid Marketplace signing-key fingerprint", kind, id)
+			}
+		}
+		if item.MarketplaceSource == "npm" && item.MarketplaceSourceChannel != "" {
+			return fmt.Errorf("invalid marketplace lock %s %q: npm entries cannot contain a Registry channel", kind, id)
 		}
 	case "local":
 		if hasProvenance {
 			return fmt.Errorf("invalid marketplace lock %s %q: local entries cannot contain Marketplace provenance", kind, id)
 		}
-		if item.ResolvedPath == "" {
+		if item.ResolvedPath == "" && item.Link == "" {
 			return fmt.Errorf("invalid marketplace lock %s %q: local entries require a resolved path", kind, id)
 		}
 	default:
@@ -257,7 +535,7 @@ func validateLockItem(kind, id string, item Item) error {
 
 func validMarketplaceSourceURL(raw string) bool {
 	parsed, err := url.Parse(raw)
-	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Hostname() != "" && parsed.User == nil && parsed.Opaque == ""
+	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Hostname() != "" && parsed.User == nil && parsed.Opaque == "" && parsed.RawQuery == "" && parsed.Fragment == ""
 }
 
 func validMarketplaceKeyFingerprint(value string) bool {
@@ -271,6 +549,44 @@ func validMarketplaceKeyFingerprint(value string) bool {
 		}
 	}
 	return true
+}
+
+// ValidateReleaseDefaultOwnership proves that a lock marker refers to a pin
+// sealed by the currently active platform plan. The marker alone is never
+// accepted as ownership proof.
+func ValidateReleaseDefaultOwnership(entries []PreservedEntry, activePins []contracts.MarketplacePackagePin) error {
+	for _, entry := range entries {
+		if entry.Entry.ManagedBy != "release-default" {
+			continue
+		}
+		matched := false
+		for _, pin := range activePins {
+			if entry.Kind == "adapter" && entry.ID == pin.ID && entry.Package == pin.Package && entry.Entry.Version == pin.Version && entry.ArtifactSHA256 == pin.SHA256 && entry.Entry.Integrity == pin.Integrity && entry.Entry.MarketplaceSource == pin.Source.Kind && entry.Entry.MarketplaceSourceURL == pin.Source.URL {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return fmt.Errorf("release-default marker for Marketplace adapter %q is not backed by the active platform pin", entry.ID)
+		}
+	}
+	return nil
+}
+
+func ValidateMarketplacePinSubset(selected, verified []contracts.MarketplacePackagePin) error {
+	for _, candidate := range selected {
+		found := false
+		for _, pin := range verified {
+			if candidate.ID == pin.ID && candidate.Package == pin.Package && candidate.Version == pin.Version && candidate.PlatformVersion == pin.PlatformVersion && candidate.SHA256 == pin.SHA256 && candidate.Integrity == pin.Integrity && candidate.Source == pin.Source {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("Marketplace pin %q is not an exact member of the verified platform release", candidate.ID)
+		}
+	}
+	return nil
 }
 
 // MarketplacePins returns exact identities owned by the installed Marketplace lock.

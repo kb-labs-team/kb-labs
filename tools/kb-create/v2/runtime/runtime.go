@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
+	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/doctor"
 	"github.com/kb-labs/create/v2/lifecycle"
@@ -48,6 +50,12 @@ type HostProbe interface {
 	Probe(ctx context.Context, host contracts.HostSpec) error
 }
 
+// MarketplaceBootstrapper provisions release-pinned Marketplace-owned defaults
+// into the inactive platform stage and verifies them before host activation.
+type MarketplaceBootstrapper interface {
+	Bootstrap(context.Context, string, []contracts.MarketplacePackagePin, []marketplace.PreservedEntry, []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error)
+}
+
 type Clock interface{ Now() time.Time }
 
 // Progress events describe work performed by the shared apply engine. Frontends
@@ -64,12 +72,16 @@ type systemClock struct{}
 func (systemClock) Now() time.Time { return time.Now().UTC() }
 
 type Dependencies struct {
-	Artifacts                 ArtifactInstaller
-	Host                      HostStarter
-	Probe                     HostProbe
-	SnapshotSourceRoot        string
-	MarketplaceLockSourceRoot string
-	Clock                     Clock
+	Context                     context.Context
+	Artifacts                   ArtifactInstaller
+	Host                        HostStarter
+	Probe                       HostProbe
+	SnapshotSourceRoot          string
+	MarketplaceLockSourceRoot   string
+	MarketplaceBootstrap        MarketplaceBootstrapper
+	MarketplacePreservedEntries []marketplace.PreservedEntry
+	MarketplaceOwnershipPins    []contracts.MarketplacePackagePin
+	Clock                       Clock
 	// CorrelationID is supplied by a frontend; it is persisted verbatim in the
 	// receipt and must be safe to disclose in a diagnostic bundle.
 	CorrelationID string
@@ -150,14 +162,6 @@ func apply(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depende
 	if artifactErr != nil {
 		return contracts.InstallReceipt{}, fmt.Errorf("apply exact artifacts: %w", artifactErr)
 	}
-	// core-discovery's plugin registry reads .kb/marketplace.lock, not the
-	// resolved plan — without this, every installed plugin/adapter is on
-	// disk but invisible to the running platform (empty registry at /ready).
-	if err := marketplace.WriteLock(plan.Request.PlatformRoot, deps.MarketplaceLockSourceRoot,
-		plan.Artifacts, now(deps.Clock)); err != nil {
-		_ = previousProjections.Restore()
-		return contracts.InstallReceipt{}, fmt.Errorf("write marketplace lock: %w", err)
-	}
 	if plan.Host != nil {
 		if err := emit("Render config", true); err != nil {
 			return contracts.InstallReceipt{}, errors.Join(fmt.Errorf("report apply progress: %w", err), previousProjections.Restore())
@@ -170,6 +174,17 @@ func apply(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depende
 		if err := emit("Render config", false); err != nil {
 			return contracts.InstallReceipt{}, errors.Join(fmt.Errorf("report apply progress: %w", err), previousProjections.Restore())
 		}
+	}
+	marketplaceInstalls, err := bootstrapMarketplaceDefaults(ctx, plan, deps.MarketplaceBootstrap, deps.MarketplacePreservedEntries)
+	if err != nil {
+		return contracts.InstallReceipt{}, errors.Join(err, previousProjections.Restore())
+	}
+	// The Marketplace one-shot command owns the new Marketplace entries in the
+	// lock. Re-projecting platform artifacts afterwards preserves those entries.
+	if err := marketplace.WriteLock(plan.Request.PlatformRoot, plan.Request.PlatformRoot,
+		plan.Artifacts, now(deps.Clock)); err != nil {
+		_ = previousProjections.Restore()
+		return contracts.InstallReceipt{}, fmt.Errorf("write marketplace lock: %w", err)
 	}
 	now := now(deps.Clock)
 	var stopHost func() error
@@ -204,7 +219,7 @@ func apply(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depende
 	if err := emit("Verify installation", false); err != nil {
 		return contracts.InstallReceipt{}, stopFailedHost(stopHost, errors.Join(fmt.Errorf("report apply progress: %w", err), previousProjections.Restore()))
 	}
-	result := contracts.InstallReceipt{Schema: contracts.ReceiptSchema, ID: receiptID(plan.PlanHash, now), InstallationID: installationID, CreatedAt: now, CorrelationID: deps.CorrelationID, Plan: plan, Verification: check}
+	result := contracts.InstallReceipt{Schema: contracts.ReceiptSchema, ID: receiptID(plan.PlanHash, now), InstallationID: installationID, CreatedAt: now, CorrelationID: deps.CorrelationID, Plan: plan, Verification: check, MarketplaceInstalls: marketplaceInstalls}
 	if previous, readErr := receipt.Read(plan.Request.PlatformRoot); readErr == nil {
 		result.ProjectSelectedPath = previous.ProjectSelectedPath
 		result.ProjectID = previous.ProjectID
@@ -216,6 +231,115 @@ func apply(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depende
 		return contracts.InstallReceipt{}, stopFailedHost(stopHost, errors.Join(fmt.Errorf("commit verified receipt: %w", err), previousProjections.Restore()))
 	}
 	return result, nil
+}
+
+func bootstrapMarketplaceDefaults(ctx context.Context, plan contracts.ResolvedInstallPlan, bootstrapper MarketplaceBootstrapper, preserved []marketplace.PreservedEntry) ([]contracts.MarketplaceInstallRecord, error) {
+	if len(plan.MarketplaceDefaults) == 0 && len(preserved) == 0 {
+		return nil, nil
+	}
+	managedCandidate := make(map[string]bool, len(plan.MarketplaceDefaults))
+	for _, pin := range plan.MarketplaceDefaults {
+		managedCandidate[pin.ID] = true
+	}
+	filtered := make([]marketplace.PreservedEntry, 0, len(preserved))
+	for _, entry := range preserved {
+		if entry.Entry.ManagedBy == "release-default" {
+			stillDefault := managedCandidate[entry.ID]
+			if !stillDefault || entry.Kind != "adapter" {
+				continue
+			}
+		}
+		filtered = append(filtered, entry)
+	}
+	preserved = filtered
+	if len(plan.MarketplaceDefaults) == 0 && len(preserved) == 0 {
+		return nil, nil
+	}
+	preservedByID := make(map[string]marketplace.PreservedEntry, len(preserved))
+	for _, entry := range preserved {
+		preservedByID[entry.ID] = entry
+	}
+	for _, pin := range plan.MarketplaceDefaults {
+		if old, exists := preservedByID[pin.ID]; exists {
+			entry := old.Entry
+			sameIdentity := old.Kind == "adapter" && old.Package == pin.Package && entry.Version == pin.Version && entry.Integrity == pin.Integrity && entry.MarketplaceSource == pin.Source.Kind && entry.MarketplaceSourceURL == pin.Source.URL && old.ArchiveSHA256() == pin.SHA256
+			if !sameIdentity && entry.ManagedBy != "release-default" {
+				return nil, contracts.MarketplaceInstallDiagnostic(pin.Package+"@"+pin.Version, pin.Source.Kind, fmt.Errorf("candidate default conflicts with the exact active Marketplace entry %q", pin.ID))
+			}
+			if entry.ManagedBy == "release-default" && (old.Kind != "adapter" || entry.Source != "marketplace") {
+				return nil, contracts.MarketplaceInstallDiagnostic(pin.Package+"@"+pin.Version, pin.Source.Kind, fmt.Errorf("active release-default ownership marker for %q is invalid", pin.ID))
+			}
+		}
+	}
+	if bootstrapper == nil {
+		return nil, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "configured Marketplace sources", fmt.Errorf("Marketplace bootstrap executor is unavailable"))
+	}
+	sealed := make([]contracts.Artifact, 0, len(plan.Artifacts))
+	for _, artifact := range plan.Artifacts {
+		if artifact.IsBinary() || artifact.Package == "" {
+			continue
+		}
+		if artifact.Kind == "plugin" || artifact.Kind == "adapter" || artifact.Registry == "plugin" || artifact.Registry == "adapter" {
+			continue
+		}
+		sealed = append(sealed, artifact)
+	}
+	installed, err := bootstrapper.Bootstrap(ctx, plan.Request.PlatformRoot, plan.MarketplaceDefaults, preserved, sealed)
+	if err != nil {
+		var busy *marketplace.MutationBusyError
+		if errors.As(err, &busy) {
+			return nil, marketplace.MutationBusyDiagnostic(err)
+		}
+		return nil, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "configured Marketplace sources", err)
+	}
+	if len(installed) != len(plan.MarketplaceDefaults) {
+		return nil, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "Marketplace bootstrap result", fmt.Errorf("Marketplace returned %d installed records for %d exact pins", len(installed), len(plan.MarketplaceDefaults)))
+	}
+	installedByID := make(map[string]contracts.MarketplaceInstallRecord, len(installed))
+	for _, result := range installed {
+		if result.ID == "" {
+			return nil, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "Marketplace bootstrap result", fmt.Errorf("Marketplace returned an installed record without an identity"))
+		}
+		if _, duplicate := installedByID[result.ID]; duplicate {
+			return nil, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "Marketplace bootstrap result", fmt.Errorf("Marketplace returned duplicate installed record %q", result.ID))
+		}
+		installedByID[result.ID] = result
+	}
+	for _, pin := range plan.MarketplaceDefaults {
+		result, exists := installedByID[pin.ID]
+		if !exists {
+			return nil, contracts.MarketplaceInstallDiagnostic(pin.Package+"@"+pin.Version, pin.Source.Kind, fmt.Errorf("Marketplace result omitted sealed package identity %q", pin.ID))
+		}
+		if result.ID != pin.ID || result.Package != pin.Package || result.Version != pin.Version || result.SHA256 != pin.SHA256 || result.Integrity != pin.Integrity || result.Source != pin.Source.Kind || result.SourceURL != pin.Source.URL || result.PrimaryKind != "adapter" || result.SignatureStatus == "" {
+			return nil, contracts.MarketplaceInstallDiagnostic(pin.Package+"@"+pin.Version, pin.Source.Kind, fmt.Errorf("Marketplace result did not match the sealed package identity, version, digest, integrity or source"))
+		}
+		if result.Spec == "" {
+			result.Spec = pin.Package + "@" + pin.Version
+		}
+		installedByID[pin.ID] = result
+	}
+	installed = installed[:0]
+	for _, pin := range plan.MarketplaceDefaults {
+		installed = append(installed, installedByID[pin.ID])
+	}
+	byID := make(map[string]contracts.MarketplaceInstallRecord, len(preserved)+len(installed))
+	for _, entry := range preserved {
+		byID[entry.ID] = contracts.MarketplaceInstallRecord{
+			ID: entry.ID, Package: entry.Package, Spec: entry.Package + "@" + entry.Entry.Version,
+			Version: entry.Entry.Version, SHA256: entry.ArchiveSHA256(), Integrity: entry.Entry.Integrity,
+			PrimaryKind: entry.Kind, Source: entry.Entry.MarketplaceSource, SourceURL: entry.Entry.MarketplaceSourceURL,
+			SignatureStatus: entry.Entry.SignatureStatus,
+		}
+	}
+	for _, result := range installed {
+		byID[result.ID] = result
+	}
+	merged := make([]contracts.MarketplaceInstallRecord, 0, len(byID))
+	for _, result := range byID {
+		merged = append(merged, result)
+	}
+	sort.Slice(merged, func(i, j int) bool { return merged[i].ID < merged[j].ID })
+	return merged, nil
 }
 
 func installationID(platformRoot string, store *secrets.Store) (string, error) {
@@ -408,6 +532,10 @@ func Uninstall(platformRoot string, deps Dependencies) (contracts.Snapshot, erro
 // state. It never infers a target from package tags or legacy state, and it
 // leaves the host to the caller (which restarts it from the restored receipt).
 func Rollback(platformRoot, snapshotID string, deps Dependencies) (contracts.Snapshot, error) {
+	ctx := deps.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if snapshotID == "" {
 		return contracts.Snapshot{}, fmt.Errorf("rollback: snapshot ID is required")
 	}
@@ -425,6 +553,58 @@ func Rollback(platformRoot, snapshotID string, deps Dependencies) (contracts.Sna
 	active, err := receipt.Read(platformRoot)
 	if err != nil {
 		return snapshot, fmt.Errorf("rollback: read restored receipt: %w", err)
+	}
+	if err := marketplace.EnsureMarketplaceLock(platformRoot); err != nil {
+		return snapshot, fmt.Errorf("rollback: initialize target Marketplace lock snapshot: %w", err)
+	}
+	preserved, err := marketplace.SnapshotPreservedEntriesForRestore(platformRoot)
+	if err != nil {
+		return snapshot, fmt.Errorf("rollback: read target Marketplace lock snapshot: %w", err)
+	}
+	ownershipPins := deps.MarketplaceOwnershipPins
+	if ownershipPins == nil {
+		ownershipPins = active.Plan.MarketplaceDefaults
+	}
+	hasRuntimeDependencyPins := false
+	for _, pin := range active.Plan.MarketplaceDefaults {
+		if len(pin.RuntimeDependencies) > 0 {
+			hasRuntimeDependencyPins = true
+			break
+		}
+	}
+	if hasRuntimeDependencyPins {
+		verifiedRelease, verifyErr := catalog.DecodeVerified(active.Plan.ReleaseCatalog)
+		if verifyErr != nil {
+			return snapshot, fmt.Errorf("rollback: target release catalog is invalid: %w", verifyErr)
+		}
+		targetCatalog, catalogErr := verifiedRelease.Catalog()
+		if catalogErr != nil {
+			return snapshot, fmt.Errorf("rollback: read target release catalog: %w", catalogErr)
+		}
+		if err := catalog.ValidateMarketplaceRuntimeDependencyPins(active.Plan.MarketplaceDefaults, targetCatalog.Adapters); err != nil {
+			return snapshot, fmt.Errorf("rollback: target Marketplace runtime dependencies do not match the verified target release: %w", err)
+		}
+	}
+	if deps.MarketplaceOwnershipPins != nil {
+		if err := marketplace.ValidateMarketplacePinSubset(active.Plan.MarketplaceDefaults, deps.MarketplaceOwnershipPins); err != nil {
+			return snapshot, fmt.Errorf("rollback: target Marketplace defaults do not match the verified target release: %w", err)
+		}
+	}
+	if err := marketplace.ValidateReleaseDefaultOwnership(preserved, ownershipPins); err != nil {
+		return snapshot, fmt.Errorf("rollback: validate target Marketplace default ownership: %w", err)
+	}
+	if len(active.Plan.MarketplaceDefaults) != 0 || len(preserved) != 0 {
+		if deps.MarketplaceBootstrap == nil {
+			return snapshot, fmt.Errorf("rollback: Marketplace bootstrap executor is unavailable for target lock restoration")
+		}
+		marketplaceRecords, bootstrapErr := bootstrapMarketplaceDefaults(ctx, active.Plan, deps.MarketplaceBootstrap, preserved)
+		if bootstrapErr != nil {
+			return snapshot, fmt.Errorf("rollback: rematerialize target Marketplace entries: %w", bootstrapErr)
+		}
+		active.MarketplaceInstalls = marketplaceRecords
+		if err := receipt.Write(platformRoot, active); err != nil {
+			return snapshot, fmt.Errorf("rollback: write restored Marketplace receipt provenance: %w", err)
+		}
 	}
 	if _, err := verify.RunWithConfigRoot(active.Plan, now(deps.Clock), platformRoot); err != nil {
 		return snapshot, fmt.Errorf("rollback: verify restored installation: %w", err)

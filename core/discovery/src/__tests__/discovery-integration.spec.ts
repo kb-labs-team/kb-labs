@@ -185,6 +185,7 @@ describe('Discovery Integration: install → discover → available', () => {
     lock.plugins['@vendor/marketplace'] = createMarketplaceEntry({
       version: '1.0.0', integrity: marketplace.integrity, resolvedPath: marketplace.relPath,
       package: '@vendor/marketplace', source: 'marketplace', primaryKind: 'plugin', provides: ['plugin'],
+      artifactSha256: 'a'.repeat(64),
       marketplaceSource: 'registry', signatureStatus: 'verified',
     });
     lock.plugins['@vendor/linked'] = createMarketplaceEntry({

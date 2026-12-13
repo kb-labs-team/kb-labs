@@ -82,7 +82,7 @@ func TestExplicitComponentSelectionProjectsThroughPlanIntoInstalledConfig(t *tes
 	platform := catalog.PlatformBundle{Config: []catalog.ConfigRequirement{{
 		ID: "platform.components", Path: "/platform/components", Default: `["studio"]`,
 	}}}
-	patches, err := configPatches(platform, nil, nil, catalog.Catalog{}, request, contracts.ServiceGraph{}, false)
+	patches, err := configPatches(platform, nil, nil, nil, catalog.Catalog{}, request, contracts.ServiceGraph{}, false)
 	if err != nil {
 		t.Fatalf("configPatches() error = %v", err)
 	}
@@ -130,7 +130,7 @@ func TestExplicitEmptyComponentSelectionProjectsAsEmptyArray(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	patches, err := configPatches(catalog.PlatformBundle{}, nil, nil, catalog.Catalog{}, request, contracts.ServiceGraph{}, false)
+	patches, err := configPatches(catalog.PlatformBundle{}, nil, nil, nil, catalog.Catalog{}, request, contracts.ServiceGraph{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

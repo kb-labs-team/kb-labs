@@ -4317,6 +4317,9 @@ importers:
       '@kb-labs/marketplace-api':
         specifier: workspace:*
         version: link:../api
+      '@kb-labs/marketplace-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@kb-labs/marketplace-core':
         specifier: workspace:*
         version: link:../core

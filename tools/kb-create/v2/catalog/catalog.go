@@ -5,9 +5,13 @@ package catalog
 
 import (
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -18,15 +22,16 @@ import (
 const Schema = "kb.create.release-index/v2"
 
 type Catalog struct {
-	Schema        string                       `json:"schema"`
-	Digest        string                       `json:"digest"`
-	Channels      map[contracts.Channel]string `json:"channels"`
-	Compatibility *CompatibilityMatrix         `json:"compatibility,omitempty"`
-	Platforms     []PlatformBundle             `json:"platforms"`
-	SDKs          []Component                  `json:"sdks"`
-	Plugins       []Component                  `json:"plugins"`
-	Adapters      []Adapter                    `json:"adapters"`
-	Provenance    []ArtifactProvenance         `json:"provenance,omitempty"`
+	Schema              string                            `json:"schema"`
+	Digest              string                            `json:"digest"`
+	Channels            map[contracts.Channel]string      `json:"channels"`
+	Compatibility       *CompatibilityMatrix              `json:"compatibility,omitempty"`
+	Platforms           []PlatformBundle                  `json:"platforms"`
+	SDKs                []Component                       `json:"sdks"`
+	Plugins             []Component                       `json:"plugins"`
+	Adapters            []Adapter                         `json:"adapters"`
+	MarketplaceDefaults []contracts.MarketplacePackagePin `json:"marketplaceDefaults,omitempty"`
+	Provenance          []ArtifactProvenance              `json:"provenance,omitempty"`
 }
 
 // ArtifactProvenance binds an immutable package version to its source revision
@@ -167,8 +172,254 @@ func Validate(source Catalog) error {
 		if err := validateComponentRanges(adapter.Component); err != nil {
 			return err
 		}
+		if err := validateRuntimeDependencies(adapter.RuntimeDependencies); err != nil {
+			return fmt.Errorf("adapter %q has invalid runtime dependency metadata: %w", adapter.ID, err)
+		}
+	}
+	if err := validateMarketplaceDefaults(source); err != nil {
+		return err
 	}
 	return nil
+}
+
+func validateMarketplaceDefaults(source Catalog) error {
+	seenIDs := make(map[string]bool, len(source.MarketplaceDefaults))
+	seenPackages := make(map[string]bool, len(source.MarketplaceDefaults))
+	for _, pin := range source.MarketplaceDefaults {
+		if pin.ID == "" || pin.Package == "" || pin.Version == "" || pin.PlatformVersion == "" || pin.SHA256 == "" || pin.Integrity == "" {
+			return fmt.Errorf("Marketplace default pin must declare ID, package, exact version, platform version, SHA-256 digest and integrity")
+		}
+		if _, err := semrange.ParseVersion(pin.Version); err != nil {
+			return fmt.Errorf("Marketplace default %q version must be exact: %w", pin.ID, err)
+		}
+		if len(pin.SHA256) != sha256.Size*2 {
+			return fmt.Errorf("Marketplace default %q digest must be a SHA-256 hex value", pin.ID)
+		}
+		if _, err := hex.DecodeString(pin.SHA256); err != nil {
+			return fmt.Errorf("Marketplace default %q digest must be a SHA-256 hex value: %w", pin.ID, err)
+		}
+		if !validSRI(pin.Integrity) {
+			return fmt.Errorf("Marketplace default %q integrity is invalid", pin.ID)
+		}
+		if pin.Source.Kind != "npm" && pin.Source.Kind != "registry" {
+			return fmt.Errorf("Marketplace default %q source kind must be npm or registry", pin.ID)
+		}
+		parsedSource, err := url.Parse(pin.Source.URL)
+		if err != nil || (parsedSource.Scheme != "http" && parsedSource.Scheme != "https") || parsedSource.Host == "" || parsedSource.User != nil || parsedSource.RawQuery != "" || parsedSource.Fragment != "" {
+			return fmt.Errorf("Marketplace default %q source must be an absolute HTTP(S) URL without credentials, query or fragment", pin.ID)
+		}
+		identity := pin.PlatformVersion + "\x00" + pin.ID
+		packageIdentity := pin.PlatformVersion + "\x00" + pin.Package
+		if seenIDs[identity] || seenPackages[packageIdentity] {
+			return fmt.Errorf("duplicate Marketplace default identity %q (%s)", pin.ID, pin.Package)
+		}
+		seenIDs[identity] = true
+		seenPackages[packageIdentity] = true
+
+		var matched *Adapter
+		for i := range source.Adapters {
+			adapter := &source.Adapters[i]
+			if adapter.ID == pin.ID && adapter.Package == pin.Package && adapter.Version == pin.Version {
+				matched = adapter
+				break
+			}
+		}
+		if matched == nil || matched.SHA256 != pin.SHA256 {
+			return fmt.Errorf("Marketplace default %q does not match an exact adapter identity and digest in the release catalog", pin.ID)
+		}
+		if err := validateDefaultRuntimeDependencies(source, pin, *matched); err != nil {
+			return fmt.Errorf("Marketplace default %q has invalid runtime dependency closure: %w", pin.ID, err)
+		}
+		platformFound := false
+		for _, platform := range source.Platforms {
+			if platform.Version == pin.PlatformVersion {
+				platformFound = true
+			}
+			for _, member := range platform.Members {
+				if member.Package == pin.Package {
+					return fmt.Errorf("Marketplace default %q adapter root is included as a platform member", pin.ID)
+				}
+			}
+		}
+		if !platformFound {
+			return fmt.Errorf("Marketplace default %q references an unknown platform version", pin.ID)
+		}
+		if len(matched.DefaultFor) == 0 && !requiredCapability(source.Platforms, pin.PlatformVersion, matched.Provides) {
+			return fmt.Errorf("Marketplace default %q is neither a declared default nor a required platform capability adapter", pin.ID)
+		}
+	}
+	return nil
+}
+
+func validateRuntimeDependencies(dependencies []contracts.RuntimeDependency) error {
+	seen := make(map[string]contracts.RuntimeDependency, len(dependencies))
+	identityByPackage := make(map[string]contracts.RuntimeDependency, len(dependencies))
+	for _, dependency := range dependencies {
+		if dependency.From == "" || dependency.Package == "" || dependency.Range == "" || dependency.Version == "" || dependency.SHA256 == "" || dependency.Integrity == "" {
+			return fmt.Errorf("runtime dependency must declare parent, package, range, exact version, SHA-256 and integrity")
+		}
+		requiredRange, err := semrange.ParseRange(dependency.Range)
+		if err != nil {
+			return fmt.Errorf("runtime dependency %q has invalid range: %w", dependency.Package, err)
+		}
+		exactVersion, err := semrange.ParseVersion(dependency.Version)
+		if err != nil || !requiredRange.Satisfies(exactVersion) {
+			return fmt.Errorf("runtime dependency %q exact version does not satisfy its declared range", dependency.Package)
+		}
+		if len(dependency.SHA256) != sha256.Size*2 {
+			return fmt.Errorf("runtime dependency %q digest must be SHA-256 hex", dependency.Package)
+		}
+		if _, err := hex.DecodeString(dependency.SHA256); err != nil {
+			return fmt.Errorf("runtime dependency %q digest must be SHA-256 hex", dependency.Package)
+		}
+		if !validSRI(dependency.Integrity) {
+			return fmt.Errorf("runtime dependency %q integrity is invalid", dependency.Package)
+		}
+		switch dependency.DependencyType {
+		case "dependency", "optional", "peer":
+		default:
+			return fmt.Errorf("runtime dependency %q has unsupported dependencyType %q", dependency.Package, dependency.DependencyType)
+		}
+		switch dependency.Owner {
+		case "platform":
+			if dependency.Source != nil {
+				return fmt.Errorf("platform runtime dependency %q must not declare a Marketplace source", dependency.Package)
+			}
+		case "marketplace":
+			if dependency.Source == nil || !validMarketplaceSource(*dependency.Source) {
+				return fmt.Errorf("Marketplace runtime dependency %q must declare a valid source", dependency.Package)
+			}
+		default:
+			return fmt.Errorf("runtime dependency %q has unsupported owner %q", dependency.Package, dependency.Owner)
+		}
+		key := dependency.From + "\x00" + dependency.Package + "\x00" + dependency.Range + "\x00" + dependency.DependencyType
+		if previous, exists := seen[key]; exists && (previous.Version != dependency.Version || previous.SHA256 != dependency.SHA256 || previous.Integrity != dependency.Integrity || previous.Owner != dependency.Owner || !sameMarketplaceSource(previous.Source, dependency.Source)) {
+			return fmt.Errorf("runtime dependency %q has conflicting exact identities", dependency.Package)
+		}
+		seen[key] = dependency
+		if previous, exists := identityByPackage[dependency.Package]; exists && (previous.Version != dependency.Version || previous.SHA256 != dependency.SHA256 || previous.Integrity != dependency.Integrity || previous.Owner != dependency.Owner || !sameMarketplaceSource(previous.Source, dependency.Source)) {
+			return fmt.Errorf("runtime dependency package %q has conflicting closure identities", dependency.Package)
+		}
+		identityByPackage[dependency.Package] = dependency
+	}
+	return nil
+}
+
+func validateDefaultRuntimeDependencies(source Catalog, pin contracts.MarketplacePackagePin, adapter Adapter) error {
+	closurePackages := make(map[string]string, len(adapter.RuntimeDependencies)+1)
+	closurePackages[adapter.Package] = adapter.Version
+	for _, dependency := range adapter.RuntimeDependencies {
+		closurePackages[dependency.Package] = dependency.Version
+	}
+	for _, dependency := range adapter.RuntimeDependencies {
+		if _, parentExists := closurePackages[dependency.From]; !parentExists {
+			return fmt.Errorf("runtime dependency %q references a parent outside the verified adapter closure", dependency.Package)
+		}
+		if dependency.Owner == "marketplace" && (dependency.Source == nil || *dependency.Source != pin.Source) {
+			return fmt.Errorf("Marketplace runtime dependency %q source differs from adapter pin source", dependency.Package)
+		}
+		if dependency.Owner != "platform" {
+			continue
+		}
+		if _, ok := findPlatform(source.Platforms, pin.PlatformVersion); !ok {
+			return fmt.Errorf("target platform %s is absent", pin.PlatformVersion)
+		}
+		found := false
+		// Runtime closure packages can be platform bundle internals, SDK roots,
+		// or transitive packages. Only explicit platform roots appear in Members;
+		// the sealed provenance map is the complete package inventory.
+		for _, provenance := range source.Provenance {
+			if provenance.Package == dependency.Package && provenance.Version == dependency.Version && provenance.Integrity == dependency.Integrity {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("platform runtime dependency %q does not match exact sealed package provenance", dependency.Package)
+		}
+	}
+	return nil
+}
+
+// ValidateMarketplaceRuntimeDependencyPins ensures the resolved plan carries
+// the exact dependency projection sealed on each adapter metadata row.
+func ValidateMarketplaceRuntimeDependencyPins(selected []contracts.MarketplacePackagePin, adapters []Adapter) error {
+	for _, pin := range selected {
+		matched := false
+		for _, adapter := range adapters {
+			if adapter.ID != pin.ID || adapter.Package != pin.Package || adapter.Version != pin.Version || adapter.SHA256 != pin.SHA256 {
+				continue
+			}
+			matched = true
+			if !reflect.DeepEqual(pin.RuntimeDependencies, adapter.RuntimeDependencies) {
+				return fmt.Errorf("Marketplace adapter %q runtime dependency pins differ from verified catalog metadata", pin.ID)
+			}
+			break
+		}
+		if !matched {
+			return fmt.Errorf("Marketplace adapter %q has no matching verified metadata", pin.ID)
+		}
+	}
+	return nil
+}
+
+func validMarketplaceSource(source contracts.MarketplaceSourcePin) bool {
+	if source.Kind != "npm" && source.Kind != "registry" {
+		return false
+	}
+	parsed, err := url.Parse(source.URL)
+	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" && parsed.User == nil && parsed.RawQuery == "" && parsed.Fragment == ""
+}
+
+func sameMarketplaceSource(left, right *contracts.MarketplaceSourcePin) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
+}
+
+func validSRI(value string) bool {
+	for _, token := range strings.Fields(value) {
+		parts := strings.SplitN(token, "-", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		var expected int
+		switch parts[0] {
+		case "sha256":
+			expected = sha256.Size
+		case "sha384":
+			expected = 48
+		case "sha512":
+			expected = sha512.Size
+		default:
+			continue
+		}
+		decoded, err := base64.StdEncoding.DecodeString(parts[1])
+		if err == nil && len(decoded) == expected {
+			return true
+		}
+	}
+	return false
+}
+
+func requiredCapability(platforms []PlatformBundle, version string, provided []string) bool {
+	for _, platform := range platforms {
+		if platform.Version != version {
+			continue
+		}
+		for _, requirement := range platform.Requires {
+			if requirement.RequiredBy == "" {
+				continue
+			}
+			for _, capability := range provided {
+				if capability == requirement.Capability {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // ValidateReleaseSelection enforces the v1 release-export contract. Generic
@@ -182,6 +433,50 @@ func ValidateReleaseSelection(source Catalog) error {
 	for _, platform := range source.Platforms {
 		if platform.ServiceSelection == nil {
 			return fmt.Errorf("platform bundle %q has no release-owned service selection metadata", platform.ID+"@"+platform.Version)
+		}
+	}
+	for _, adapter := range source.Adapters {
+		if len(adapter.DefaultFor) == 0 {
+			continue
+		}
+		found := false
+		for _, pin := range source.MarketplaceDefaults {
+			if pin.ID == adapter.ID && pin.Package == adapter.Package && pin.Version == adapter.Version {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("release index has no authoritative Marketplace pin for default adapter %q", adapter.ID)
+		}
+	}
+	for _, platform := range source.Platforms {
+		for _, requirement := range platform.Requires {
+			if requirement.Capability != "serviceTransport" || requirement.RequiredBy == "" {
+				continue
+			}
+			found := false
+			for _, adapter := range source.Adapters {
+				provides := false
+				for _, capability := range adapter.Provides {
+					if capability == requirement.Capability {
+						provides = true
+						break
+					}
+				}
+				if !provides {
+					continue
+				}
+				for _, pin := range source.MarketplaceDefaults {
+					if pin.PlatformVersion == platform.Version && pin.ID == adapter.ID && pin.Package == adapter.Package && pin.Version == adapter.Version && pin.SHA256 == adapter.SHA256 {
+						found = true
+						break
+					}
+				}
+			}
+			if !found {
+				return fmt.Errorf("release index has no authoritative Marketplace pin for required platform capability %q in bundle %q", requirement.Capability, platform.Version)
+			}
 		}
 	}
 	return Validate(source)
@@ -545,6 +840,10 @@ func digest(source Catalog) (string, error) {
 	sort.Slice(source.Adapters, func(i, j int) bool {
 		return source.Adapters[i].ID+source.Adapters[i].Version < source.Adapters[j].ID+source.Adapters[j].Version
 	})
+	sort.Slice(source.MarketplaceDefaults, func(i, j int) bool {
+		left, right := source.MarketplaceDefaults[i], source.MarketplaceDefaults[j]
+		return left.PlatformVersion+left.ID+left.Package < right.PlatformVersion+right.ID+right.Package
+	})
 	data, err := json.Marshal(source)
 	if err != nil {
 		return "", err
@@ -624,8 +923,9 @@ type Component struct {
 
 type Adapter struct {
 	Component
-	Provides   []string `json:"provides"`
-	DefaultFor []string `json:"defaultFor,omitempty"`
+	Provides            []string                      `json:"provides"`
+	DefaultFor          []string                      `json:"defaultFor,omitempty"`
+	RuntimeDependencies []contracts.RuntimeDependency `json:"runtimeDependencies,omitempty"`
 }
 
 type Requirement = contracts.Requirement

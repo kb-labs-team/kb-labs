@@ -19,6 +19,7 @@ import (
 	"github.com/kb-labs/create/v2/host"
 	"github.com/kb-labs/create/v2/lifecycle"
 	"github.com/kb-labs/create/v2/logs"
+	"github.com/kb-labs/create/v2/marketplace"
 	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/runtime"
 	"github.com/kb-labs/create/v2/secrets"
@@ -245,10 +246,10 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 		return recoveryMutationResult{}, asDiag(err)
 	}
 	snapshot, err := receipt.ReadSnapshot(layout.SnapshotsDir(), target)
+	var targetReceipt contracts.InstallReceipt
 	if err == nil {
-		var saved contracts.InstallReceipt
-		saved, err = receipt.SnapshotReceipt(snapshot)
-		if err == nil && saved.InstallationID != outgoing.InstallationID {
+		targetReceipt, err = receipt.SnapshotReceipt(snapshot)
+		if err == nil && targetReceipt.InstallationID != outgoing.InstallationID {
 			err = fmt.Errorf("snapshot %s belongs to a different installation", target)
 		}
 	}
@@ -264,6 +265,19 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 	}
 	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	leaseCtx, cancelLease := context.WithTimeout(ctx, 30*time.Second)
+	marketplaceLease, err := marketplace.AcquireMutationLease(leaseCtx, root)
+	cancelLease()
+	if err != nil {
+		var busy *marketplace.MutationBusyError
+		if errors.As(err, &busy) {
+			failure := marketplace.MutationBusyDiagnostic(err)
+			return recoveryMutationResult{}, operationDiagnostic(root, correlationID, transcript.Path(), failure, nil)
+		}
+		failure := contracts.MarketplaceInstallDiagnostic("the target Marketplace installation", "exclusive rollback mutation guard", err)
+		return recoveryMutationResult{}, operationDiagnostic(root, correlationID, transcript.Path(), failure, nil)
+	}
+	defer marketplaceLease.Release()
 	command := hostCommand{PlatformRoot: root, Executable: input.Executable, Version: buildVersion}
 	lifecycle := lifecycleHost{command: command, state: state}
 	resumePrevious := lifecycle.Resume
@@ -319,23 +333,31 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 					changeErr = errors.Join(changeErr, os.RemoveAll(stage))
 				}
 			}()
+			release, err := catalog.DecodeVerified(targetReceipt.Plan.ReleaseCatalog)
+			if err != nil {
+				return "", err
+			}
+			targetCatalog, err := release.Catalog()
+			if err != nil {
+				return "", err
+			}
 			installer := input.Artifacts
 			if installer == nil {
-				release, err := catalog.DecodeVerified(outgoing.Plan.ReleaseCatalog)
+				previousRelease, err := catalog.DecodeVerified(outgoing.Plan.ReleaseCatalog)
 				if err != nil {
 					return "", err
 				}
 				registry := input.Registry
 				if registry == "" {
-					registry = outgoing.Plan.Registry
+					registry = targetReceipt.Plan.Registry
 				}
-				installer, err = newArtifactExecutor(layout, stage, registry, false, transcript, input.ArtifactRunner,
-					release, nil, outgoingRoot, nil)
+				installer, err = newArtifactExecutor(layout, stage, registry, true, transcript, input.ArtifactRunner,
+					release, &previousRelease, outgoingRoot, nil)
 				if err != nil {
 					return "", err
 				}
 			}
-			deps := runtime.Dependencies{Artifacts: installer, CorrelationID: correlationID, MarketplaceLockSourceRoot: outgoingRoot}
+			deps := runtime.Dependencies{Context: ctx, Artifacts: installer, CorrelationID: correlationID, MarketplaceLockSourceRoot: outgoingRoot, MarketplaceBootstrap: marketplace.MachineBootstrapper{Offline: true, MutationLock: marketplaceLease.Token()}, MarketplaceOwnershipPins: targetCatalog.MarketplaceDefaults}
 			if _, err := runtime.Rollback(stage, target, deps); err != nil {
 				return "", err
 			}
