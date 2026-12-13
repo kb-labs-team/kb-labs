@@ -1592,7 +1592,11 @@ thread.join()
                     service_steps.append({"name": "Studio shell", "capability": "studio",
                                           "status": "PASS", "cases": []})
                     states["workflow-ready"] = {"passed": True, "value": {"workflowId": "journey-hello"}}
-                payload = {"status": "PASS", "steps": service_steps, "states": states}
+                payload = {
+                    "status": "PASS", "steps": service_steps, "states": states,
+                    "run_id": argv[argv.index("--run-id") + 1],
+                    "case_run": {"runnerSelector": env["KB_JOURNEY_RUNNER_SELECTOR"]},
+                }
                 output_path.write_text(json.dumps(payload), encoding="utf-8")
                 output = "service runner passed"
             elif "marketplace install" in " ".join(argv) and "@kb-labs/steward" in " ".join(argv):
@@ -1678,6 +1682,12 @@ thread.join()
                                  if claim == "S-348.4" else "selected isolated installer claim")
                     runners = ("service-local:explore", "service-secured:explore") if claim == "S-348.4" else ()
                     journey.step(step_name, "platform.install", lambda: None, cases=[claim], runners=runners)
+                    if claim == "S-348.4" and selected_sources:
+                        source, line_text = selected_sources[step_name][claim][0].rsplit(":", 1)
+                        owner_step = journey.steps[-1]
+                        owner_step.source = source
+                        owner_step.source_line = int(line_text)
+                        owner_step.execution_surface = "e2e/journey/runner.py"
                 return journey
 
             def fake_doctor_root_isolation_step(**kwargs):
@@ -2200,11 +2210,20 @@ thread.join()
     # case: S-348.4
     def test_main_selected_component_profile_runs_installer_fixture_in_local_service_journey(self):
         runner = importlib.import_module("runner")
+        from select_from_cases import _case_declarations
+
         installer_group = runner.INSTALLER_CASE_GROUP.__name__
+        source = "e2e/journey/installer_case_steps.py"
+        root = Path(__file__).resolve().parents[2]
+        source_line = next(line for line, declaration in _case_declarations(source, root).items()
+                           if declaration.get("name") == "install and verify all eight optional-component profiles"
+                           and "S-348.4" in declaration.get("cases", ()))
+        owner = "install and verify all eight optional-component profiles"
+        selected_sources = {owner: {"S-348.4": [f"{source}:{source_line}"]}}
         with tempfile.TemporaryDirectory(prefix="journey-main-s348-installer-") as temporary:
             code, output, _service, outer, observed = self._run_selected_main(
                 Path(temporary), "local", selection="S-348.4", selector="service-local:explore",
-                selected_owners={"install and verify all eight optional-component profiles": ["S-348.4"]})
+                selected_owners={owner: ["S-348.4"]}, selected_sources=selected_sources)
         self.assertEqual(observed["fixture_calls"], [installer_group])
         self.assertIn(installer_group, observed["events"])
         self.assertEqual(output.count(f"SKIPPED {installer_group}: not selected"), 0)

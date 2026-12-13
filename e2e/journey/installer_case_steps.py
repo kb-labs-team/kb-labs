@@ -719,7 +719,7 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
 
     journey.step("install and verify all eight optional-component profiles",
                  "platform.install", install_and_inspect_matrix,
-                 cases=["S-348.1", "S-348.2", "S-348.3", "S-348.5"],
+                 cases=["S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5"],
                  runners=("service-local:explore", "service-secured:explore"))
     return journey
 
