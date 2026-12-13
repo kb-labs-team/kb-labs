@@ -22,6 +22,28 @@ CLEAR_CANDIDATES = ROOT / "e2e/verdaccio/clear-candidates.sh"
 
 
 class CandidatePackageRegistryTests(unittest.TestCase):
+    # case: S-353.2
+    def test_candidate_preparation_runs_real_marketplace_bootstrap_lifecycle(self):
+        script = (ROOT / "e2e/journey/prepare-candidate.sh").read_text(encoding="utf-8")
+        candidate_install = script.index('journey_install_candidate_runtime "$TARGET/release-index.json"')
+        lifecycle_install = script.index('journey_install_candidate_runtime "$TARGET/release-index.json" "$PACKAGES" "$LIFECYCLE_ROOT"')
+        lifecycle = script.index("TestMarketplaceBootstrapUsesPreparedCandidateLifecycle")
+        sdk_check = script.index('sdk_runtime_import_check.mjs')
+        self.assertLess(candidate_install, lifecycle)
+        self.assertLess(lifecycle_install, lifecycle)
+        self.assertLess(lifecycle, sdk_check)
+        self.assertIn('journey_start_registry\njourney_phase_start "install-candidate-runtime"', script)
+        for variable in (
+            "KB_MARKETPLACE_CANDIDATE_DIR=\"$TARGET\"",
+            "KB_MARKETPLACE_PACKAGES_DIR=\"$PACKAGES\"",
+            "KB_MARKETPLACE_LIFECYCLE_ROOT=\"$LIFECYCLE_ROOT\"",
+            "KB_MARKETPLACE_LIFECYCLE_CONTENT_ROOT=\"$LIFECYCLE_CONTENT_ROOT\"",
+            "KB_MARKETPLACE_SHARED_REGISTRY_URL=\"$JOURNEY_REGISTRY_HOST_URL\"",
+        ):
+            self.assertIn(variable, script)
+        self.assertIn('sdk_runtime_import_check.mjs" "$RUNTIME_CONTENT_ROOT"', script)
+        self.assertIn('LIFECYCLE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/kb-marketplace-lifecycle-root.XXXXXX")"', script)
+
     # case: S-268.11
     def test_registry_journey_override_leaves_platform_config_image_owned(self):
         script = (

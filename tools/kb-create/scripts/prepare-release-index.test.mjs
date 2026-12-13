@@ -478,7 +478,7 @@ test('required platform peers must be provided by the platform package graph', (
     '--output', join(root, 'release-index.json')];
   const missingPeer = spawnSync(process.execPath, args, { encoding: 'utf8' });
   assert.notEqual(missingPeer.status, 0);
-  assert.match(`${missingPeer.stdout}\n${missingPeer.stderr}`, /declares platform peer @kb-labs\/cli-runtime, which the platform package graph does not provide/);
+  assert.match(`${missingPeer.stdout}\n${missingPeer.stderr}`, /required internal package @kb-labs\/cli-runtime is absent from the platform runtime graph/);
 
   artifacts.push(packageArtifact(root, packageRoot, stage, '@kb-labs/cli-runtime', '2.0.0', ''));
   writeStageManifest(root, packageRoot, stage, artifacts);
@@ -554,7 +554,9 @@ function writeStageManifest(root, packageRoot, stage, artifacts) {
     if (result.status === 0) {
       try { packageManifest = JSON.parse(result.stdout); } catch {}
     }
-    if (packageManifest?.schema === 'kb.adapter/1' && platformReleaseConfig.marketplacePackages.includes(artifact.name)) {
+    const marketplaceRoot = platformReleaseConfig.marketplacePackages.includes(artifact.name) ||
+      (platformReleaseConfig.marketplacePlugins ?? []).includes(artifact.name);
+    if (marketplaceRoot && (packageManifest?.schema === 'kb.adapter/1' || packageManifest?.schema === 'kb.plugin/3')) {
       copyFileSync(tarballPath, join(marketplaceDir, artifact.tarball));
       marketplaceArtifacts.push(artifact);
       rmSync(tarballPath, { force: true });
@@ -580,7 +582,7 @@ function writeMarketplaceReleaseFixture(root, platformVersion = '2.0.0') {
   mkdirSync(marketplaceDir, { recursive: true });
   addMissingMarketplaceFixturePackages(root, join(root, 'fixture-packages'), marketplaceDir, []);
   const artifacts = [];
-  for (const packageName of platformReleaseConfig.marketplacePackages) {
+  for (const packageName of [...platformReleaseConfig.marketplacePackages, ...(platformReleaseConfig.marketplacePlugins ?? [])]) {
     const tarball = readdirSync(marketplaceDir).find(name => name.startsWith(`${packageName.split('/').at(-1)}-`) && name.endsWith('.tgz'));
     const sha256 = execFileSync('shasum', ['-a', '256', join(marketplaceDir, tarball)], { encoding: 'utf8' }).split(' ')[0];
     const version = JSON.parse(execFileSync('tar', ['-xOzf', join(marketplaceDir, tarball), 'package/package.json'], { encoding: 'utf8' })).version;
@@ -612,9 +614,15 @@ function addMissingMarketplaceFixturePackages(root, packageRoot, marketplaceDir,
     const manifest = {
       schema: 'kb.adapter/1', id: testAdapterID(packageName), name: packageName,
       version: '1.0.0', implements: provides.map(slot => implementation[slot] ?? 'IExtension'),
-      ...(slots.length && packageName !== '@kb-labs/adapters-service-transport-http'
-        ? { defaultFor: Object.fromEntries(slots.map(slot => [slot, []])) } : {}),
+      ...(slots.length ? { defaultFor: Object.fromEntries(slots.map(slot => [slot, []])) } : {}),
     };
+    const artifact = packageArtifact(root, packageRoot, marketplaceDir, packageName, '2.0.0', JSON.stringify(manifest));
+    existingArtifacts.push(artifact);
+  }
+  for (const packageName of platformReleaseConfig.marketplacePlugins ?? []) {
+    if (existing.has(packageName)) continue;
+    const pluginID = `test-${packageName.split('/').pop()}`;
+    const manifest = { schema: 'kb.plugin/3', id: pluginID };
     const artifact = packageArtifact(root, packageRoot, marketplaceDir, packageName, '2.0.0', JSON.stringify(manifest));
     existingArtifacts.push(artifact);
   }

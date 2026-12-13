@@ -100,9 +100,14 @@ journey_phase_end
 # Install the real candidate graph through kb-create's staging and package
 # installer, then run the same built-entrypoint checker used by S-054.16.
 RUNTIME_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/kb-candidate-runtime-root.XXXXXX")"
+LIFECYCLE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/kb-marketplace-lifecycle-root.XXXXXX")"
 cleanup() {
   local status=$?
   trap - EXIT
+  if ! rm -rf "$LIFECYCLE_ROOT"; then
+    echo "Could not remove Marketplace lifecycle temp root $LIFECYCLE_ROOT." >&2
+    (( status != 0 )) || status=1
+  fi
   if ! rm -rf "$RUNTIME_ROOT"; then
     echo "Could not remove candidate runtime temp root $RUNTIME_ROOT." >&2
     (( status != 0 )) || status=1
@@ -114,8 +119,23 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+journey_start_registry
 journey_phase_start "install-candidate-runtime"
 RUNTIME_CONTENT_ROOT="$(journey_install_candidate_runtime "$TARGET/release-index.json" "$PACKAGES" "$RUNTIME_ROOT")"
+journey_phase_end
+journey_phase_start "install-marketplace-lifecycle-runtime"
+LIFECYCLE_CONTENT_ROOT="$(journey_install_candidate_runtime "$TARGET/release-index.json" "$PACKAGES" "$LIFECYCLE_ROOT")"
+journey_phase_end
+journey_phase_start "marketplace-bootstrap-lifecycle"
+(
+  cd "$ROOT/tools/kb-create"
+  KB_MARKETPLACE_CANDIDATE_DIR="$TARGET" \
+  KB_MARKETPLACE_PACKAGES_DIR="$PACKAGES" \
+  KB_MARKETPLACE_LIFECYCLE_ROOT="$LIFECYCLE_ROOT" \
+  KB_MARKETPLACE_LIFECYCLE_CONTENT_ROOT="$LIFECYCLE_CONTENT_ROOT" \
+  KB_MARKETPLACE_SHARED_REGISTRY_URL="$JOURNEY_REGISTRY_HOST_URL" \
+    go test ./v2/marketplace -run '^TestMarketplaceBootstrapUsesPreparedCandidateLifecycle$' -count=1 -v
+)
 journey_phase_end
 journey_phase_start "verify-sdk-runtime-imports"
 node "$ROOT/e2e/journey/sdk_runtime_import_check.mjs" "$RUNTIME_CONTENT_ROOT"
