@@ -24,6 +24,15 @@ from installer_case_steps import (_s353_artifact_directory, _s353_attempt_root,
                                   _s353_json_command, gateway_registry_path)
 
 
+def write_candidate_package_fixture(packages: Path, package: str, version: str) -> None:
+    filename = f"{package.removeprefix('@').replace('/', '-')}-{version}.tgz"
+    package_json = json.dumps({"name": package, "version": version}).encode()
+    with tarfile.open(packages / filename, "w:gz") as archive:
+        entry = tarfile.TarInfo("package/package.json")
+        entry.size = len(package_json)
+        archive.addfile(entry, io.BytesIO(package_json))
+
+
 class NpmCandidateFaultProxyTests(unittest.TestCase):
     def test_native_nested_fixture_selects_verified_original_candidate_not_installed_derived_index(self):
         with tempfile.TemporaryDirectory(prefix="native-original-index-selection-") as temporary:
@@ -338,6 +347,12 @@ class NpmCandidateFaultProxyTests(unittest.TestCase):
             candidate.mkdir(parents=True)
             packages = workspace / "packages"
             packages.mkdir()
+            for package, version in (
+                ("@kb-labs/adapter-fixture", "1.2.3"),
+                ("@kb-labs/core-runtime", "2.4.0"),
+                ("@kb-labs/core-platform", "2.4.0"),
+            ):
+                write_candidate_package_fixture(packages, package, version)
             sealer = workspace / "sealer"
             sealer.touch()
             original = {
@@ -396,6 +411,12 @@ class NpmCandidateFaultProxyTests(unittest.TestCase):
             candidate.mkdir(parents=True)
             packages = workspace / "e2e/packages"
             packages.mkdir(parents=True)
+            for package, version in (
+                ("@kb-labs/adapter-fixture", "1.2.3"),
+                ("@kb-labs/core-runtime", "2.4.0"),
+                ("@kb-labs/core-platform", "2.4.0"),
+            ):
+                write_candidate_package_fixture(packages, package, version)
             original = {
                 "digest": "original-candidate-digest",
                 "channels": {"stable": "2.4.0"},
@@ -483,7 +504,14 @@ class NpmCandidateFaultProxyTests(unittest.TestCase):
                 home.mkdir()
                 candidate = workspace / ".journey/release/journey-candidate"
                 candidate.mkdir(parents=True)
-                (workspace / "e2e/packages").mkdir(parents=True)
+                packages = workspace / "e2e/packages"
+                packages.mkdir(parents=True)
+                for package, version in (
+                    ("@kb-labs/adapter-fixture", "1.2.3"),
+                    ("@kb-labs/core-runtime", "2.4.0"),
+                    ("@kb-labs/core-platform", "2.4.0"),
+                ):
+                    write_candidate_package_fixture(packages, package, version)
                 original = {
                     "digest": "original-digest", "channels": {"stable": "2.4.0"},
                     "platforms": [{"id": "platform", "package": "@kb-labs/core-runtime", "version": "2.4.0",
