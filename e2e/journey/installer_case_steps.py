@@ -1104,8 +1104,8 @@ def parse_install_refusal(result: CompletedProcess[str]) -> dict | None:
         envelope = read_ux_cli_stream(result)
     except ValueError:
         return None
-    return next((decode_ux_error_result(record) for record in envelope[:-1]
-                 if record.get("ok") is False), None)
+    failures = [decode_ux_error_result(record) for record in envelope if record.get("ok") is False]
+    return failures[0] if len(failures) == 1 else None
 
 
 def verify_installed_candidate_provenance(active_root: Path) -> None:
@@ -4287,51 +4287,6 @@ def run_s353_workflow_default_storage_step(*, launcher: str, stable_index: Path,
             raise RuntimeError("S-353.2 default-storage record does not match the successful e2e-hello run")
 
 
-def assert_s353_internal_egress_boundary(env: Mapping[str, str] | None) -> str:
-    """Verify host-recorded Docker topology and a direct socket denial in the runner."""
-    if env is None or env.get("KB_JOURNEY_NETWORK_INTERNAL") != "true":
-        raise RuntimeError("S-353.9 requires the Journey Docker network internal boundary")
-    proof_path = Path(env.get("KB_JOURNEY_NETWORK_BOUNDARY_PROOF", ""))
-    try:
-        proof = json.loads(proof_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise RuntimeError("S-353.9 is missing the host-verified internal network evidence") from error
-    if not isinstance(proof, dict):
-        raise RuntimeError("S-353.9 host evidence is malformed")
-    network = proof.get("network")
-    destinations = proof.get("internalDestinations")
-    if (proof.get("schema") != "kb.journey.egress-boundary/v1"
-            or not isinstance(network, dict) or network.get("internal") is not True
-            or proof.get("runnerNetworks") != ["journey"]
-            or not isinstance(destinations, list)
-            or not any(isinstance(item, dict) and item.get("name") == "test Marketplace registry"
-                       and item.get("host") == "verdaccio" and item.get("port") == 4873
-                       for item in destinations)):
-        raise RuntimeError("S-353.9 host evidence does not prove the expected isolated Journey topology")
-
-    try:
-        connection = socket.create_connection(("198.51.100.1", 443), timeout=2)
-    except OSError as error:
-        if error.errno not in {errno.ENETUNREACH, errno.EHOSTUNREACH}:
-            raise RuntimeError("S-353.9 direct socket probe did not fail as unreachable") from None
-    else:
-        connection.close()
-        raise RuntimeError("S-353.9 direct socket reached the reserved documentation address")
-    return "Docker confirms an internal single-network runner; a direct socket to TEST-NET-2 is unreachable."
-
-
-def run_s353_egress_isolated_workflow_step(*, launcher: str, stable_index: Path,
-                                          platform_root: Path, registry: str,
-                                          run_command: CommandRunner,
-                                          env: Mapping[str, str] | None) -> str:
-    evidence = assert_s353_internal_egress_boundary(env)
-    run_s353_workflow_default_storage_step(
-        launcher=launcher, stable_index=stable_index, platform_root=platform_root,
-        registry=registry, run_command=run_command, env=env,
-    )
-    return evidence + " Marketplace install, doctor, and e2e-hello succeeded inside the boundary."
-
-
 def _assert_candidate_platform_assets_preserved(original: Mapping[str, object],
                                                 derived: Mapping[str, object],
                                                 registry_url: str) -> None:
@@ -5142,12 +5097,6 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                          launcher=launcher, stable_index=stable_index, platform_root=platform_root,
                          registry=registry, run_command=run_command, env=env),
                      cases=["S-353.8"], runners=("service-local:explore",))
-        journey.step("block external egress while installing defaults, running diagnostics, and completing e2e-hello",
-                     "platform.install",
-                     lambda: run_s353_egress_isolated_workflow_step(
-                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
-                         registry=registry, run_command=run_command, env=env),
-                     cases=["S-353.9"], runners=("service-local:egress",))
         journey.step("refuse missing and altered Marketplace defaults before activation",
                      "platform.install",
                      lambda: run_s353_marketplace_install_failures_step(

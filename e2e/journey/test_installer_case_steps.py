@@ -1402,6 +1402,18 @@ class InstallerCaseStepsTest(unittest.TestCase):
         self.assertEqual(result.case_run["claims"],
                          [{"claimId": "PC-001.17", "kind": "journey", "status": "FAIL"}])
 
+    def test_install_refusal_parser_accepts_product_error_as_terminal_stream_record(self):
+        error = {"code": "KB_MARKETPLACE_INSTALL_FAILED", "area": "plugin", "stage": "extend",
+                 "severity": "error", "retryable": True, "message": "Marketplace install failed.",
+                 "cause": "package manager failed", "hint": "Inspect the correlated diagnostic."}
+        stdout = jsonl.encode_jsonl_records((
+            {"ok": True, "data": {"phase": "Render config", "state": "completed"}},
+            {"ok": False, "error": error,
+             "meta": {"stream": {"exitCode": 1, "terminal": True}}},
+        ))
+        result = subprocess.CompletedProcess(["kb-create", "install", "--json"], 1, stdout, "")
+        self.assertEqual(installer_case_steps.parse_install_refusal(result), error)
+
     def test_j52_installer_sequence_attributes_leak_and_keeps_later_rows(self):
         with tempfile.TemporaryDirectory(prefix="journey-host-lifecycle-") as temp:
             root = Path(temp) / "platform"
