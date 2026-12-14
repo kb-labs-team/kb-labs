@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -21,6 +22,23 @@ import (
 const (
 	BootstrapSchema       = "kb.marketplace.bootstrap/v1"
 	BootstrapResultSchema = "kb.marketplace.bootstrap-result/v1"
+)
+
+var (
+	marketplaceInstallCauseCodes  = regexp.MustCompile(`^Marketplace install failed \((NOT_FOUND|INSTALL_FAILED|RELEASE_TOO_FRESH|INTEGRITY_MISMATCH)\); package-manager recovery failed \((PNPM_OFFLINE_RECONCILE_FAILED|PACKAGE_MANAGER_STATE_RESTORE_FAILED)\)\.?$`)
+	marketplaceInstallPrimaryCode = regexp.MustCompile(`^Package manager operation failed \((NOT_FOUND|INSTALL_FAILED|RELEASE_TOO_FRESH|INTEGRITY_MISMATCH)\)\.?$`)
+	safePackageManagerDiagnostics = map[string]struct{}{
+		"ERR_PNPM_ADDING_TO_ROOT": {}, "ERR_PNPM_FETCH_404": {}, "ERR_PNPM_LOCKFILE_CONFIG_MISMATCH": {},
+		"ERR_PNPM_META_FETCH_FAIL": {}, "ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION": {}, "ERR_PNPM_NO_MATURE_MATCHING_VERSION": {},
+		"ERR_PNPM_NO_OFFLINE_META": {}, "ERR_PNPM_TARBALL_INTEGRITY": {}, "ERR_PNPM_TARBALL_INTEGRITY_FAILED": {},
+		"PNPM_OBSERVED_ECONNRESET": {}, "PNPM_OBSERVED_ECONNREFUSED": {}, "PNPM_OBSERVED_EHOSTUNREACH": {},
+		"PNPM_OBSERVED_ENETUNREACH": {}, "PNPM_OBSERVED_ENOTFOUND": {}, "PNPM_OBSERVED_EAI_AGAIN": {},
+		"PNPM_OPERATION_TIMEOUT": {}, "PNPM_OBSERVED_TLS_CERTIFICATE_ERROR": {},
+		"PNPM_OBSERVED_HTTP_401": {}, "PNPM_OBSERVED_HTTP_403": {}, "PNPM_OBSERVED_HTTP_408": {},
+		"PNPM_OBSERVED_HTTP_429": {}, "PNPM_OBSERVED_HTTP_500": {}, "PNPM_OBSERVED_HTTP_502": {},
+		"PNPM_OBSERVED_HTTP_503": {}, "PNPM_OBSERVED_HTTP_504": {},
+		"No recognized pnpm error code": {},
+	}
 )
 
 type BootstrapPnpm struct {
@@ -250,10 +268,15 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 			return nil, &MutationBusyError{Stale: strings.Contains(strings.ToLower(message), "stale"), Message: message}
 		}
 		message := fmt.Sprintf("Marketplace bootstrap failed: %s: %s", envelope.Error.Code, envelope.Error.Message)
+		if codes := marketplaceInstallCauseCodes.FindStringSubmatch(envelope.Error.Cause); codes != nil {
+			message += fmt.Sprintf(" Primary failure: %s; recovery failure: %s.", codes[1], codes[2])
+		} else if codes := marketplaceInstallPrimaryCode.FindStringSubmatch(envelope.Error.Cause); codes != nil {
+			message += fmt.Sprintf(" Primary failure: %s.", codes[1])
+		}
 		if envelope.Error.Hint != "" {
 			message += " Hint: " + envelope.Error.Hint
 		}
-		if diagnostic, ok := envelope.Error.Details["packageManagerDiagnostic"].(string); ok && diagnostic != "" {
+		if diagnostic, ok := envelope.Error.Details["packageManagerDiagnostic"].(string); ok && isSafePackageManagerDiagnostic(diagnostic) {
 			message += " Package manager: " + diagnostic
 		}
 		return nil, errors.New(message)
@@ -309,6 +332,22 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 		return nil, fmt.Errorf("Marketplace result omitted one or more requested default adapters")
 	}
 	return installed, nil
+}
+
+func isSafePackageManagerDiagnostic(value string) bool {
+	if value == "" || len(value) > 1024 {
+		return false
+	}
+	parts := strings.Split(value, "\n")
+	if len(parts) == 0 || len(parts) > 9 {
+		return false
+	}
+	for _, part := range parts {
+		if _, ok := safePackageManagerDiagnostics[part]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func verifyStagedBootstrapState(stageRoot string, request BootstrapRequest) error {

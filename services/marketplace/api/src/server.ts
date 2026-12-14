@@ -202,7 +202,23 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
       const cause = err.primaryFailureCode && err.recoveryFailureCode
         ? `Marketplace install failed (${err.primaryFailureCode}); package-manager recovery failed (${err.recoveryFailureCode}).`
         : `Package manager operation failed (${err.code}).`;
-      diagnostic = { code: 'KB_MARKETPLACE_INSTALL_FAILED', details: { package: err.spec, scope, source: 'npm' }, cause, templateValues: { sourceName: 'npm' } };
+      const packageManagerDiagnostics = projectPackageManagerDiagnostics(err.packageManagerDiagnostics);
+      const addDiagnostics = packageManagerDiagnostics.filter(item => item.operation === 'pnpm.add');
+      const packageManagerDiagnostic = addDiagnostics.find(item => item.output !== 'No recognized pnpm error code')?.output
+        ?? addDiagnostics[0]?.output
+        ?? packageManagerDiagnostics.find(item => item.output !== 'No recognized pnpm error code')?.output
+        ?? packageManagerDiagnostics[0]?.output;
+      diagnostic = {
+        code: 'KB_MARKETPLACE_INSTALL_FAILED',
+        details: {
+          package: err.spec,
+          scope,
+          source: 'npm',
+          ...(packageManagerDiagnostic ? { packageManagerDiagnostic } : {}),
+        },
+        cause,
+        templateValues: { sourceName: 'npm' },
+      };
     }
   } else if (err instanceof MarketplaceVersionError) {
     if (err.code === 'INTEGRITY_MISMATCH') {

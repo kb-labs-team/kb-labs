@@ -135,6 +135,98 @@ func TestMachineBootstrapperRejectsMissingStagedEntrypoint(t *testing.T) {
 	}
 }
 
+// case: S-054.26
+func TestMachineBootstrapperPreservesSafePackageManagerDiagnostic(t *testing.T) {
+	stage := t.TempDir()
+	entrypoint := filepath.Join(stage, "node_modules", "@kb-labs", "marketplace-app", "dist", "bin.js")
+	if err := os.MkdirAll(filepath.Dir(entrypoint), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entrypoint, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bootstrapper := MachineBootstrapper{
+		NodePath: "/usr/bin/node", PnpmScript: "/opt/corepack/pnpm.cjs",
+		MutationLock: MutationLockToken{Path: filepath.Join(stage, "marketplace.lock.guard"), Token: strings.Repeat("d", 48)},
+		Runner: func(context.Context, toolchain.Invocation) (toolchain.Result, error) {
+			return toolchain.Result{Stdout: `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","cause":"Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PNPM_OFFLINE_RECONCILE_FAILED).","hint":"Check the configured package source.","details":{"packageManagerDiagnostic":"ERR_PNPM_NO_OFFLINE_META"}}}`}, nil
+		},
+	}
+	_, err := bootstrapper.Bootstrap(context.Background(), stage, []contracts.MarketplacePackagePin{{ID: "sqlite", Package: "@kb-labs/adapters-sqlite", Version: "1.0.0"}}, nil, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "Package manager: ERR_PNPM_NO_OFFLINE_META") ||
+		!strings.Contains(err.Error(), "Primary failure: INSTALL_FAILED; recovery failure: PNPM_OFFLINE_RECONCILE_FAILED.") {
+		t.Fatalf("bootstrap failure = %v; want safe package-manager diagnostic", err)
+	}
+	for _, forbidden := range []string{"token=", "https://", stage, "ERR_PNPM_FAKE_CANARY"} {
+		if strings.Contains(err.Error(), forbidden) {
+			t.Fatalf("bootstrap failure exposed %q: %v", forbidden, err)
+		}
+	}
+}
+
+// case: S-054.26
+func TestMachineBootstrapperDoesNotInferUnknownMarketplaceCauseCodes(t *testing.T) {
+	stage := t.TempDir()
+	entrypoint := filepath.Join(stage, "node_modules", "@kb-labs", "marketplace-app", "dist", "bin.js")
+	if err := os.MkdirAll(filepath.Dir(entrypoint), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entrypoint, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bootstrapper := MachineBootstrapper{
+		NodePath: "/usr/bin/node", PnpmScript: "/opt/corepack/pnpm.cjs",
+		MutationLock: MutationLockToken{Path: filepath.Join(stage, "marketplace.lock.guard"), Token: strings.Repeat("d", 48)},
+		Runner: func(context.Context, toolchain.Invocation) (toolchain.Result, error) {
+			return toolchain.Result{Stdout: `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","cause":"Marketplace install failed (UNKNOWN_SECRET_TOKEN); package-manager recovery failed (UNKNOWN_RECOVERY_TOKEN)."}}`}, nil
+		},
+	}
+	_, err := bootstrapper.Bootstrap(context.Background(), stage, []contracts.MarketplacePackagePin{{ID: "sqlite", Package: "@kb-labs/adapters-sqlite", Version: "1.0.0"}}, nil, nil, nil)
+	if err == nil || strings.Contains(err.Error(), "Primary failure:") || strings.Contains(err.Error(), "UNKNOWN_SECRET_TOKEN") || strings.Contains(err.Error(), "UNKNOWN_RECOVERY_TOKEN") {
+		t.Fatalf("bootstrap error inferred or exposed unknown cause codes: %v", err)
+	}
+}
+
+// case: S-054.26
+func TestMachineBootstrapperBridgesSafePrimaryCodeAndUnknownCodeFallback(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","cause":"Package manager operation failed (INSTALL_FAILED).","details":{"packageManagerDiagnostic":"No recognized pnpm error code"}}}`)
+	if err == nil || !strings.Contains(err.Error(), "Primary failure: INSTALL_FAILED.") ||
+		!strings.Contains(err.Error(), "Package manager: No recognized pnpm error code") || strings.Contains(err.Error(), "recovery failure") {
+		t.Fatalf("fallback bootstrap failure = %v; want allowlisted primary and explicit fallback only", err)
+	}
+}
+
+// case: S-054.26
+func TestMachineBootstrapperRejectsUnallowlistedPackageManagerDiagnostic(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","cause":"Package manager operation failed (INSTALL_FAILED).","details":{"packageManagerDiagnostic":"ERR_PNPM_NO_OFFLINE_META token=private-sentinel https://user:password@registry.invalid/?_authToken=private-sentinel"}}}`)
+	if err == nil || !strings.Contains(err.Error(), "Primary failure: INSTALL_FAILED.") ||
+		strings.Contains(err.Error(), "Package manager:") || strings.Contains(err.Error(), "private-sentinel") ||
+		strings.Contains(err.Error(), "registry.invalid") || strings.Contains(err.Error(), "token=") {
+		t.Fatalf("bootstrap propagated malformed package-manager diagnostic: %v", err)
+	}
+}
+
+func runBootstrapErrorEnvelope(t *testing.T, response string) error {
+	t.Helper()
+	stage := t.TempDir()
+	entrypoint := filepath.Join(stage, "node_modules", "@kb-labs", "marketplace-app", "dist", "bin.js")
+	if err := os.MkdirAll(filepath.Dir(entrypoint), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entrypoint, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bootstrapper := MachineBootstrapper{
+		NodePath: "/usr/bin/node", PnpmScript: "/opt/corepack/pnpm.cjs",
+		MutationLock: MutationLockToken{Path: filepath.Join(stage, "marketplace.lock.guard"), Token: strings.Repeat("d", 48)},
+		Runner: func(context.Context, toolchain.Invocation) (toolchain.Result, error) {
+			return toolchain.Result{Stdout: response}, nil
+		},
+	}
+	_, err := bootstrapper.Bootstrap(context.Background(), stage, []contracts.MarketplacePackagePin{{ID: "sqlite", Package: "@kb-labs/adapters-sqlite", Version: "1.0.0"}}, nil, nil, nil)
+	return err
+}
+
 func TestMachineBootstrapperUsesInstallOwnedCorepackAndCachePaths(t *testing.T) {
 	stage := t.TempDir()
 	t.Setenv(contracts.KBHomeEnv, "relative-kbhome")

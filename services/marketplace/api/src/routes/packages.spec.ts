@@ -401,7 +401,7 @@ describe('Marketplace API error boundary', () => {
     });
   });
 
-  // case: S-220.12
+  // case: S-054.26, S-220.12
   it('reports safe install and recovery codes without exposing underlying errors', async () => {
     const { logger, errors } = makeContextLogger();
     const packageManagerError = new PackageInstallError(
@@ -412,10 +412,12 @@ describe('Marketplace API error boundary', () => {
     Object.assign(packageManagerError, {
       primaryFailureCode: 'INTEGRITY_MISMATCH',
       recoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED',
-      packageManagerDiagnostics: [{
-        operation: 'pnpm.add', stream: 'stderr', exitCode: 1,
-        output: 'sentinel-secret /private/var/private-root authorization=hidden',
-      }],
+      packageManagerDiagnostics: [
+        { operation: 'pnpm.add', stream: 'stderr', exitCode: 1,
+          output: 'ERR_PNPM_NO_OFFLINE_META: sentinel-secret /private/var/private-root authorization=hidden ERR_PNPM_FAKE_CANARY_123' },
+        { operation: 'pnpm.add', stream: 'stdout', exitCode: 1,
+          output: 'ERR_PNPM_TARBALL_INTEGRITY_FAILED: token=private-token' },
+      ],
     });
     const service = makeMarketplaceService({
       platformRoot: tmpdir(),
@@ -437,10 +439,15 @@ describe('Marketplace API error boundary', () => {
     expect(result.error).toMatchObject({
       code: 'KB_MARKETPLACE_INSTALL_FAILED',
       cause: expect.stringContaining('INTEGRITY_MISMATCH'),
+      details: { packageManagerDiagnostic: 'ERR_PNPM_NO_OFFLINE_META' },
       correlationId: expect.any(String),
     });
     expect(result.error?.cause).toContain('PNPM_OFFLINE_RECONCILE_FAILED');
     expect(JSON.stringify(result)).not.toContain('sentinel-secret');
+    expect(JSON.stringify(result)).not.toContain('private-token');
+    expect(JSON.stringify(result)).not.toContain('private-root');
+    expect(JSON.stringify(result)).not.toContain('authorization=hidden');
+    expect(JSON.stringify(result)).not.toContain('ERR_PNPM_FAKE_CANARY_123');
     expect(JSON.stringify(result)).not.toContain(tmpdir());
     expect(errors).toHaveLength(1);
     expect(errors[0]?.error?.message).toBe('Marketplace package-manager operation failed.');
@@ -455,7 +462,7 @@ describe('Marketplace API error boundary', () => {
   });
 
   // case: S-220.1
-  it('logs redacted pnpm repair stderr without adding it to the public error envelope', async () => {
+  it('returns only the allowlisted pnpm repair code in the public error envelope', async () => {
     const { logger, errors } = makeContextLogger();
     logger.registerSensitiveValues(['npm-repair-secret', 'registry-password', 'url-secret']);
     const packageManagerError = new PackageInstallError(
@@ -493,10 +500,14 @@ describe('Marketplace API error boundary', () => {
       error: {
         code: 'KB_MARKETPLACE_INSTALL_FAILED',
         cause: 'Package manager operation failed (INSTALL_FAILED).',
-        details: { package: '@kb-labs/test-adapter@1.0.0', scope: 'platform', source: 'npm' },
+        details: {
+          package: '@kb-labs/test-adapter@1.0.0',
+          scope: 'platform',
+          source: 'npm',
+          packageManagerDiagnostic: 'ERR_PNPM_LOCKFILE_CONFIG_MISMATCH',
+        },
       },
     });
-    expect(response.body).not.toContain('ERR_PNPM_LOCKFILE_CONFIG_MISMATCH');
     expect(response.body).not.toContain('npm-repair-secret');
     expect(response.body).not.toContain('url-secret');
     expect(response.body).not.toContain('registry-password');
@@ -510,6 +521,42 @@ describe('Marketplace API error boundary', () => {
     expect(JSON.stringify(errors[0])).not.toContain('npm-repair-secret');
     expect(JSON.stringify(errors[0])).not.toContain('url-secret');
     expect(JSON.stringify(errors[0])).not.toContain('registry-password');
+  });
+
+  // case: S-054.26
+  it('preserves an allowlisted unknown-code cause classification without its pnpm text', async () => {
+    const { logger, errors } = makeContextLogger();
+    logger.registerSensitiveValues(['child-env-secret', 'registry-url-secret']);
+    const packageManagerError = new PackageInstallError(
+      'INSTALL_FAILED',
+      '@kb-labs/adapters-sqlite@1.0.0',
+      'Marketplace package-manager operation failed.',
+    );
+    Object.assign(packageManagerError, {
+      packageManagerDiagnostics: [{
+        operation: 'pnpm.add', stream: 'stderr', exitCode: 1,
+        output: 'PNPM_OBSERVED_ECONNRESET token=child-env-secret https://user:registry-url-secret@registry.invalid/?_authToken=child-env-secret',
+      }],
+    });
+    const service = makeMarketplaceService({
+      platformRoot: tmpdir(), logger, source: createFailingSource(packageManagerError, false),
+    });
+    const server = await createServer({ service, logger });
+    servers.push(server);
+
+    const response = await injectAsPlatformAdmin(server, {
+      method: 'POST', url: '/api/v1/marketplace/packages/install',
+      payload: { specs: ['@kb-labs/adapters-sqlite'], scope: 'platform' },
+    });
+
+    expect(response.json().error?.details?.packageManagerDiagnostic).toBe('PNPM_OBSERVED_ECONNRESET');
+    expect(response.body).not.toContain('child-env-secret');
+    expect(response.body).not.toContain('registry-url-secret');
+    expect(errors[0]?.fields?.packageManagerDiagnostics).toMatchObject([{
+      operation: 'pnpm.add', stream: 'stderr', exitCode: 1, output: 'PNPM_OBSERVED_ECONNRESET',
+    }]);
+    expect(JSON.stringify(errors[0])).not.toContain('child-env-secret');
+    expect(JSON.stringify(errors[0])).not.toContain('registry-url-secret');
   });
 
   // case: S-220.1

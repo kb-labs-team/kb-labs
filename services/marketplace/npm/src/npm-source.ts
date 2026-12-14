@@ -112,11 +112,30 @@ const SAFE_PNPM_CODES = new Set([
   'ERR_PNPM_ADDING_TO_ROOT',
   'ERR_PNPM_FETCH_404',
   'ERR_PNPM_LOCKFILE_CONFIG_MISMATCH',
+  'ERR_PNPM_META_FETCH_FAIL',
   'ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION',
   'ERR_PNPM_NO_MATURE_MATCHING_VERSION',
   'ERR_PNPM_NO_OFFLINE_META',
   'ERR_PNPM_TARBALL_INTEGRITY',
   'ERR_PNPM_TARBALL_INTEGRITY_FAILED',
+]);
+const SAFE_PNPM_SIGNALS = new Set([
+  'PNPM_OBSERVED_ECONNRESET',
+  'PNPM_OBSERVED_ECONNREFUSED',
+  'PNPM_OBSERVED_EHOSTUNREACH',
+  'PNPM_OBSERVED_ENETUNREACH',
+  'PNPM_OBSERVED_ENOTFOUND',
+  'PNPM_OBSERVED_EAI_AGAIN',
+  'PNPM_OPERATION_TIMEOUT',
+  'PNPM_OBSERVED_TLS_CERTIFICATE_ERROR',
+  'PNPM_OBSERVED_HTTP_401',
+  'PNPM_OBSERVED_HTTP_403',
+  'PNPM_OBSERVED_HTTP_408',
+  'PNPM_OBSERVED_HTTP_429',
+  'PNPM_OBSERVED_HTTP_500',
+  'PNPM_OBSERVED_HTTP_502',
+  'PNPM_OBSERVED_HTTP_503',
+  'PNPM_OBSERVED_HTTP_504',
 ]);
 const SAFE_PNPM_OPERATIONS = new Set(['pnpm.add', 'pnpm.install-repair', 'pnpm.remove', 'unknown']);
 const SAFE_PNPM_STREAMS = new Set(['stdout', 'stderr', 'none']);
@@ -137,7 +156,10 @@ export function projectPackageManagerDiagnostics(
 function safePackageManagerOutput(output: string): string {
   const safeCodes = [...new Set(output.match(/\bERR_PNPM_[A-Z0-9_]+\b/g) ?? [])]
     .filter(code => SAFE_PNPM_CODES.has(code));
-  return safeCodes.length > 0 ? safeCodes.join('\n') : 'No recognized pnpm error code';
+  if (safeCodes.length > 0) { return safeCodes.join('\n'); }
+  const safeCauses = [...new Set(output.match(/\bPNPM_[A-Z0-9_]+\b/g) ?? [])]
+    .filter(cause => SAFE_PNPM_SIGNALS.has(cause));
+  return safeCauses.length > 0 ? safeCauses.join('\n') : 'No recognized pnpm error code';
 }
 
 export class NpmPackageSource implements MarketplaceSource {
@@ -458,10 +480,11 @@ export class NpmPackageSource implements MarketplaceSource {
 
   private packageManagerDiagnostics(operation: PackageManagerDiagnostic['operation'], error: unknown): PackageManagerDiagnostic[] {
     const result = error !== null && typeof error === 'object'
-      ? error as { exitCode?: unknown; stderr?: unknown; stdout?: unknown }
+      ? error as { exitCode?: unknown; stderr?: unknown; stdout?: unknown; timedOut?: unknown }
       : {};
     const stderr = typeof result.stderr === 'string' ? result.stderr : '';
     const stdout = typeof result.stdout === 'string' ? result.stdout : '';
+    const timedOut = result.timedOut === true;
     const exitCode = typeof result.exitCode === 'number' ? result.exitCode : undefined;
     const streams: Array<PackageManagerDiagnostic['stream']> = [];
     if (stderr) { streams.push('stderr'); }
@@ -472,10 +495,10 @@ export class NpmPackageSource implements MarketplaceSource {
       stream,
       ...(exitCode === undefined ? {} : { exitCode }),
       output: stream === 'stderr'
-        ? redactPackageManagerOutput(stderr, this.registrySecrets, this.redactSensitiveValues)
+        ? redactPackageManagerOutput(stderr, this.registrySecrets, this.redactSensitiveValues, timedOut)
         : stream === 'stdout'
-          ? redactPackageManagerOutput(stdout, this.registrySecrets, this.redactSensitiveValues)
-          : 'No output captured',
+          ? redactPackageManagerOutput(stdout, this.registrySecrets, this.redactSensitiveValues, timedOut)
+          : timedOut ? 'PNPM_OPERATION_TIMEOUT' : 'No output captured',
     }));
   }
 }
@@ -505,6 +528,7 @@ function redactPackageManagerOutput(
   output: string,
   registrySecrets: readonly string[],
   redactSensitiveValues?: (value: string) => string,
+  timedOut = false,
 ): string {
   const plain = output.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
   const configuredRedacted = registrySecrets
@@ -512,7 +536,25 @@ function redactPackageManagerOutput(
     .sort((left, right) => right.length - left.length)
     .reduce((value, secret) => value.split(secret).join('[REDACTED]'), plain);
   const platformRedacted = redactSensitiveValues?.(configuredRedacted) ?? configuredRedacted;
-  return safePackageManagerOutput(platformRedacted).slice(-MAX_PACKAGE_MANAGER_STDERR_LENGTH);
+  const safeOutput = safePackageManagerOutput(platformRedacted);
+  if (safeOutput !== 'No recognized pnpm error code') { return safeOutput.slice(-MAX_PACKAGE_MANAGER_STDERR_LENGTH); }
+  return classifyPackageManagerFailure(platformRedacted, timedOut);
+}
+
+function classifyPackageManagerFailure(output: string, timedOut: boolean): string {
+  if (timedOut || /\b(?:ERR_SOCKET_TIMEOUT|ESOCKETTIMEDOUT|ETIMEDOUT)\b/.test(output)) { return 'PNPM_OPERATION_TIMEOUT'; }
+  const httpStatus = output.match(/\bERR_PNPM_FETCH_(401|403|408|429|500|502|503|504)\b/);
+  if (httpStatus) { return `PNPM_OBSERVED_HTTP_${httpStatus[1]}`; }
+  const signals: Array<[RegExp, string]> = [
+    [/\bECONNRESET\b/, 'PNPM_OBSERVED_ECONNRESET'],
+    [/\bECONNREFUSED\b/, 'PNPM_OBSERVED_ECONNREFUSED'],
+    [/\bEHOSTUNREACH\b/, 'PNPM_OBSERVED_EHOSTUNREACH'],
+    [/\bENETUNREACH\b/, 'PNPM_OBSERVED_ENETUNREACH'],
+    [/\bENOTFOUND\b/, 'PNPM_OBSERVED_ENOTFOUND'],
+    [/\bEAI_AGAIN\b/, 'PNPM_OBSERVED_EAI_AGAIN'],
+    [/\b(?:CERT_HAS_EXPIRED|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE)\b/, 'PNPM_OBSERVED_TLS_CERTIFICATE_ERROR'],
+  ];
+  return signals.find(([pattern]) => pattern.test(output))?.[1] ?? 'No recognized pnpm error code';
 }
 
 function safePackageManagerError(error: unknown): Error {

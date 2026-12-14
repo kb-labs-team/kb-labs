@@ -901,7 +901,7 @@ describe('NpmPackageSource', () => {
       '#!/bin/sh',
       'if [ "$1" = "add" ]; then',
       '  printf "%08189d%s\\n" 0 "registry-password-marker" >&2',
-      '  printf "%s\\n" \'{"password":"prefix SECRET_SUFFIX"}\' \'password=prefix,SECRET_SUFFIX\' \'https://:SECRET_SUFFIX@registry.invalid/download\' \'https://registry.invalid/download?X-Amz-Signature=SECRET_SUFFIX\' \'client_secret=SECRET_SUFFIX\' \'ERR_PNPM_SECRET_VALUE\' \'ERR_PNPM_FAKE_CANARY_123\' \'ERR_PNPM_NO_OFFLINE_META\' >&2',
+      '  printf "%s\\n" \'{"password":"prefix SECRET_SUFFIX"}\' \'password=prefix,SECRET_SUFFIX\' \'https://:SECRET_SUFFIX@registry.invalid/download\' \'https://registry.invalid/download?X-Amz-Signature=SECRET_SUFFIX\' \'client_secret=SECRET_SUFFIX\' \'ERR_PNPM_SECRET_VALUE\' \'ERR_PNPM_FAKE_CANARY_123\' \'ERR_PNPM_META_FETCH_FAIL\' \'ERR_PNPM_NO_OFFLINE_META\' >&2',
       'fi',
       'exit 1',
       '',
@@ -917,9 +917,58 @@ describe('NpmPackageSource', () => {
     } catch (error) { failure = error; }
 
     const diagnostic = (failure as { packageManagerDiagnostics?: Array<{ output: string }> }).packageManagerDiagnostics?.[0]?.output ?? '';
-    expect(diagnostic).toBe('ERR_PNPM_NO_OFFLINE_META');
+    expect(diagnostic).toBe('ERR_PNPM_META_FETCH_FAIL\nERR_PNPM_NO_OFFLINE_META');
     expect(diagnostic).not.toContain('SECRET_SUFFIX');
     expect(diagnostic).not.toContain('ERR_PNPM_SECRET_VALUE');
+  });
+
+  // case: S-054.26
+  it('projects unknown pnpm stderr to an allowlisted transport cause without retaining output', async () => {
+    const { root } = await createInstallRoot();
+    const binDirectory = path.join(root, 'bin');
+    await fs.mkdir(binDirectory, { recursive: true });
+    const pnpmShim = path.join(binDirectory, 'pnpm');
+    await fs.writeFile(pnpmShim, [
+      '#!/bin/sh',
+      'printf "%s\\n" "request failed: ECONNRESET token=child-env-secret https://user:url-secret@registry.invalid/?_authToken=query-secret ERR_PNPM_UNKNOWN_CANARY" >&2',
+      'exit 1',
+      '',
+    ].join('\n'), { mode: 0o700 });
+    vi.stubEnv('PATH', `${binDirectory}:${process.env.PATH ?? ''}`);
+    const source = new NpmPackageSource({ registryUrl: 'https://user:url-secret@registry.test/?token=query-secret' });
+
+    let failure: unknown;
+    try {
+      await source.install({
+        id: '@kb-labs/test-adapter', version: '1.0.0', integrity: '', source: 'marketplace', primaryKind: 'adapter',
+      }, root);
+    } catch (error) { failure = error; }
+
+    const installError = failure as { details?: Record<string, string>; packageManagerDiagnostics?: Array<{ output: string }> };
+    expect(installError.packageManagerDiagnostics?.[0]?.output).toBe('PNPM_OBSERVED_ECONNRESET');
+    expect(installError.details?.packageManagerDiagnostic).toBe('PNPM_OBSERVED_ECONNRESET');
+    expect(JSON.stringify(failure)).not.toContain('ECONNRESET token');
+    for (const secret of ['child-env-secret', 'url-secret', 'query-secret', 'ERR_PNPM_UNKNOWN_CANARY', root]) {
+      expect(JSON.stringify(failure)).not.toContain(secret);
+    }
+  });
+
+  // case: S-054.26
+  it('classifies HTTP status and process timeout without retaining pnpm text', async () => {
+    const { root } = await createInstallRoot();
+    const source = new NpmPackageSource({ registryUrl: 'https://registry.test/' });
+    const diagnostics = (source as unknown as { packageManagerDiagnostics(operation: 'pnpm.add', error: unknown): Array<{ output: string }> })
+      .packageManagerDiagnostics('pnpm.add', { timedOut: true, stderr: '', stdout: '' });
+    const unknownDiagnostics = (source as unknown as { packageManagerDiagnostics(operation: 'pnpm.add', error: unknown): Array<{ output: string }> })
+      .packageManagerDiagnostics('pnpm.add', { stderr: 'opaque output with token=not-copied' });
+    const httpDiagnostics = (source as unknown as { packageManagerDiagnostics(operation: 'pnpm.add', error: unknown): Array<{ output: string }> })
+      .packageManagerDiagnostics('pnpm.add', { stderr: 'ERR_PNPM_FETCH_503: https://registry.invalid/?token=not-copied' });
+
+    expect(diagnostics).toEqual([{ operation: 'pnpm.add', stream: 'none', output: 'PNPM_OPERATION_TIMEOUT' }]);
+    expect(unknownDiagnostics).toEqual([{ operation: 'pnpm.add', stream: 'stderr', output: 'No recognized pnpm error code' }]);
+    expect(httpDiagnostics).toEqual([{ operation: 'pnpm.add', stream: 'stderr', output: 'PNPM_OBSERVED_HTTP_503' }]);
+    expect(JSON.stringify([diagnostics, unknownDiagnostics, httpDiagnostics])).not.toContain('not-copied');
+    await fs.rm(root, { recursive: true, force: true });
   });
 
   it('captures and redacts stdout when the package-manager repair fails during rollback', async () => {
