@@ -4434,7 +4434,7 @@ def run_s353_observed_install_step(*, launcher: str, stable_index: Path,
                     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
                     assert_s353_marketplace_install_provenance(receipt)
                     active_root = active_platform_root(root)
-                    lock_path = active_root / ".kb/marketplace.lock"
+                    lock_path = active_root / layout_value("versionStatePaths.kb_marketplace_lock")
                     index = json.loads(index_path.read_text(encoding="utf-8"))
                     _s353_assert_lock_for_index(lock_path.read_bytes(), receipt, index)
                     pid_path = active_root / layout_value("hostStateDirectory") / "host.pid"
@@ -4576,7 +4576,7 @@ def run_s353_marketplace_update_rollback_step(*, launcher: str, stable_index: Pa
                 gateway_before = gateway_path.read_bytes() if gateway_path.is_file() else None
                 receipt_path = installed_path(failure_root, "currentLink", ".kb/v2/receipt.json")
                 provenance_path = installed_path(failure_root, "currentLink", ".kb/v2/installed-provenance.json")
-                lock_path = active_platform_root(failure_root) / ".kb/marketplace.lock"
+                lock_path = active_platform_root(failure_root) / layout_value("versionStatePaths.kb_marketplace_lock")
                 if not all(path.is_file() for path in (receipt_path, provenance_path, lock_path)):
                     raise RuntimeError("S-353.4 baseline omitted its receipt, provenance, or Marketplace lock")
                 receipt_before = receipt_path.read_bytes()
@@ -4669,7 +4669,7 @@ def run_s353_marketplace_update_rollback_step(*, launcher: str, stable_index: Pa
                 baseline_root = active_platform_root(rollback_root)
                 baseline_receipt_bytes = receipt_path.read_bytes()
                 baseline_receipt = json.loads(baseline_receipt_bytes)
-                baseline_lock_path = baseline_root / ".kb/marketplace.lock"
+                baseline_lock_path = baseline_root / layout_value("versionStatePaths.kb_marketplace_lock")
                 baseline_lock = baseline_lock_path.read_bytes()
                 baseline_entries = _s353_assert_lock_for_index(baseline_lock, baseline_receipt, stable_data)
                 assert_s353_marketplace_install_provenance(baseline_receipt)
@@ -4697,7 +4697,7 @@ def run_s353_marketplace_update_rollback_step(*, launcher: str, stable_index: Pa
                 outgoing_version = outgoing_receipt.get("plan", {}).get("serviceGraph", {}).get("platformVersion")
                 if outgoing_version != update_version:
                     raise RuntimeError("S-353.5 update did not activate its exact N+1 platform")
-                outgoing_lock_path = outgoing_root / ".kb/marketplace.lock"
+                outgoing_lock_path = outgoing_root / layout_value("versionStatePaths.kb_marketplace_lock")
                 outgoing_lock = outgoing_lock_path.read_bytes()
                 outgoing_entries = _s353_assert_lock_for_index(outgoing_lock, outgoing_receipt, update_data)
                 if (set(outgoing_entries) != set(baseline_entries)
@@ -4714,7 +4714,7 @@ def run_s353_marketplace_update_rollback_step(*, launcher: str, stable_index: Pa
                 restored_root = active_platform_root(rollback_root)
                 restored_receipt = json.loads(installed_path(
                     rollback_root, "currentLink", ".kb/v2/receipt.json").read_text(encoding="utf-8"))
-                restored_lock_path = restored_root / ".kb/marketplace.lock"
+                restored_lock_path = restored_root / layout_value("versionStatePaths.kb_marketplace_lock")
                 restored_lock = restored_lock_path.read_bytes()
                 restored_version = restored_receipt.get("plan", {}).get("serviceGraph", {}).get("platformVersion")
                 if (rollback.get("operation") != "rollback"
