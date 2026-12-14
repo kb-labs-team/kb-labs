@@ -165,6 +165,35 @@ func TestMachineBootstrapperPreservesSafePackageManagerDiagnostic(t *testing.T) 
 }
 
 // case: S-054.26
+func TestMachineBootstrapperBridgesTypedPostAddFailureStage(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","cause":"Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PNPM_OFFLINE_RECONCILE_FAILED).","details":{"packageManagerDiagnostic":"ERR_PNPM_NO_OFFLINE_META","packageManagerStage":"post-add-manifest","packageManagerErrno":"EISDIR"}}}`)
+	if err == nil || !strings.Contains(err.Error(), "Package manager stage: post-add-manifest.") ||
+		!strings.Contains(err.Error(), "Filesystem errno: EISDIR.") ||
+		!strings.Contains(err.Error(), "Package manager: ERR_PNPM_NO_OFFLINE_META") {
+		t.Fatalf("bootstrap failure = %v; want typed post-add diagnostic", err)
+	}
+	for _, forbidden := range []string{"token=", "https://", "ERR_PNPM_FAKE_CANARY"} {
+		if strings.Contains(err.Error(), forbidden) {
+			t.Fatalf("bootstrap failure exposed %q: %v", forbidden, err)
+		}
+	}
+	installDiagnostic := contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "configured Marketplace sources", err)
+	if !strings.Contains(installDiagnostic.Cause, "Package manager stage: post-add-manifest.") ||
+		!strings.Contains(installDiagnostic.Cause, "Filesystem errno: EISDIR.") {
+		t.Fatalf("CLI install diagnostic cause = %q; want safe post-add stage and errno", installDiagnostic.Cause)
+	}
+}
+
+// case: S-054.26
+func TestMachineBootstrapperRejectsUnallowlistedPostAddStageAndErrno(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","details":{"packageManagerStage":"post-add-secret /private/path","packageManagerErrno":"EFAKE token=private"}}}`)
+	if err == nil || strings.Contains(err.Error(), "Package manager stage:") ||
+		strings.Contains(err.Error(), "Filesystem errno:") || strings.Contains(err.Error(), "private") {
+		t.Fatalf("bootstrap propagated malformed post-add diagnostic: %v", err)
+	}
+}
+
+// case: S-054.26
 func TestMachineBootstrapperDoesNotInferUnknownMarketplaceCauseCodes(t *testing.T) {
 	stage := t.TempDir()
 	entrypoint := filepath.Join(stage, "node_modules", "@kb-labs", "marketplace-app", "dist", "bin.js")

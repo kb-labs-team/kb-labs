@@ -25,8 +25,15 @@ const (
 )
 
 var (
-	marketplaceInstallCauseCodes  = regexp.MustCompile(`^Marketplace install failed \((NOT_FOUND|INSTALL_FAILED|RELEASE_TOO_FRESH|INTEGRITY_MISMATCH)\); package-manager recovery failed \((PNPM_OFFLINE_RECONCILE_FAILED|PACKAGE_MANAGER_STATE_RESTORE_FAILED)\)\.?$`)
-	marketplaceInstallPrimaryCode = regexp.MustCompile(`^Package manager operation failed \((NOT_FOUND|INSTALL_FAILED|RELEASE_TOO_FRESH|INTEGRITY_MISMATCH)\)\.?$`)
+	marketplaceInstallCauseCodes    = regexp.MustCompile(`^Marketplace install failed \((NOT_FOUND|INSTALL_FAILED|RELEASE_TOO_FRESH|INTEGRITY_MISMATCH)\); package-manager recovery failed \((PNPM_OFFLINE_RECONCILE_FAILED|PACKAGE_MANAGER_STATE_RESTORE_FAILED)\)\.?$`)
+	marketplaceInstallPrimaryCode   = regexp.MustCompile(`^Package manager operation failed \((NOT_FOUND|INSTALL_FAILED|RELEASE_TOO_FRESH|INTEGRITY_MISMATCH)\)\.?$`)
+	safePackageManagerFailureStages = map[string]struct{}{
+		"post-add-manifest": {}, "post-add-lockfile": {}, "post-add-integrity-check": {}, "post-add-content-hash": {},
+	}
+	safePackageManagerErrnos = map[string]struct{}{
+		"EACCES": {}, "EIO": {}, "EISDIR": {}, "EMFILE": {}, "ENFILE": {}, "ENOENT": {},
+		"ENOSPC": {}, "ENOTDIR": {}, "EPERM": {}, "EROFS": {},
+	}
 	safePackageManagerDiagnostics = map[string]struct{}{
 		"ERR_PNPM_ADDING_TO_ROOT": {}, "ERR_PNPM_FETCH_404": {}, "ERR_PNPM_LOCKFILE_CONFIG_MISMATCH": {},
 		"ERR_PNPM_META_FETCH_FAIL": {}, "ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION": {}, "ERR_PNPM_NO_MATURE_MATCHING_VERSION": {},
@@ -278,6 +285,16 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 		}
 		if diagnostic, ok := envelope.Error.Details["packageManagerDiagnostic"].(string); ok && isSafePackageManagerDiagnostic(diagnostic) {
 			message += " Package manager: " + diagnostic
+		}
+		if stage, ok := envelope.Error.Details["packageManagerStage"].(string); ok {
+			if _, safe := safePackageManagerFailureStages[stage]; safe {
+				message += " Package manager stage: " + stage + "."
+			}
+		}
+		if errno, ok := envelope.Error.Details["packageManagerErrno"].(string); ok {
+			if _, safe := safePackageManagerErrnos[errno]; safe {
+				message += " Filesystem errno: " + errno + "."
+			}
 		}
 		return nil, errors.New(message)
 	}

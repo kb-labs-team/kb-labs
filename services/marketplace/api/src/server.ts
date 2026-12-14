@@ -84,9 +84,13 @@ export async function createServer(opts: CreateServerOptions): Promise<FastifyIn
         const scope = typeof body?.scope === 'string' ? body.scope : 'platform';
         const mapped = mapMarketplaceError(err, correlationId, scope);
         const capturedPackageManagerDiagnostics = collectPackageManagerDiagnostics(err);
+        const packageManagerStage = err instanceof PackageInstallError ? safePackageManagerStage(err.packageManagerStage) : undefined;
+        const packageManagerErrno = err instanceof PackageInstallError ? safePackageManagerErrno(err.packageManagerErrno) : undefined;
         const installFailureCodes = err instanceof PackageInstallError ? {
           ...(err.primaryFailureCode ? { primaryInstallFailureCode: err.primaryFailureCode } : {}),
           ...(err.recoveryFailureCode ? { packageManagerRecoveryFailureCode: err.recoveryFailureCode } : {}),
+          ...(packageManagerStage ? { packageManagerStage } : {}),
+          ...(packageManagerErrno ? { packageManagerErrno } : {}),
         } : {};
         const packageManagerDiagnostics = capturedPackageManagerDiagnostics.length > 0
           ? logger.redactSensitiveValues(projectPackageManagerDiagnostics(capturedPackageManagerDiagnostics))
@@ -197,7 +201,17 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
     } else if (err.code === 'RELEASE_TOO_FRESH') {
       diagnostic = { code: 'KB_MARKETPLACE_PACKAGE_TOO_FRESH', details: { package: err.spec, scope } };
     } else if (err.code === 'INTEGRITY_MISMATCH') {
-      diagnostic = { code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH', details: { package: err.spec, scope } };
+      const packageManagerStage = safePackageManagerStage(err.packageManagerStage);
+      const packageManagerErrno = safePackageManagerErrno(err.packageManagerErrno);
+      diagnostic = {
+        code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH',
+        details: {
+          package: err.spec,
+          scope,
+          ...(packageManagerStage ? { packageManagerStage } : {}),
+          ...(packageManagerErrno ? { packageManagerErrno } : {}),
+        },
+      };
     } else {
       const cause = err.primaryFailureCode && err.recoveryFailureCode
         ? `Marketplace install failed (${err.primaryFailureCode}); package-manager recovery failed (${err.recoveryFailureCode}).`
@@ -208,6 +222,8 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
         ?? addDiagnostics[0]?.output
         ?? packageManagerDiagnostics.find(item => item.output !== 'No recognized pnpm error code')?.output
         ?? packageManagerDiagnostics[0]?.output;
+      const packageManagerStage = safePackageManagerStage(err.packageManagerStage);
+      const packageManagerErrno = safePackageManagerErrno(err.packageManagerErrno);
       diagnostic = {
         code: 'KB_MARKETPLACE_INSTALL_FAILED',
         details: {
@@ -215,6 +231,8 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
           scope,
           source: 'npm',
           ...(packageManagerDiagnostic ? { packageManagerDiagnostic } : {}),
+          ...(packageManagerStage ? { packageManagerStage } : {}),
+          ...(packageManagerErrno ? { packageManagerErrno } : {}),
         },
         cause,
         templateValues: { sourceName: 'npm' },
@@ -256,4 +274,19 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
         ? createCatalogErrorEnvelope({ ...contextual, hint })
         : createCatalogErrorEnvelope(contextual);
   return { statusCode: entry.httpStatus, envelope };
+}
+
+const SAFE_PACKAGE_MANAGER_STAGES = new Set([
+  'post-add-manifest', 'post-add-lockfile', 'post-add-integrity-check', 'post-add-content-hash',
+]);
+const SAFE_PACKAGE_MANAGER_ERRNOS = new Set([
+  'EACCES', 'EIO', 'EISDIR', 'EMFILE', 'ENFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM', 'EROFS',
+]);
+
+function safePackageManagerStage(value: unknown): string | undefined {
+  return typeof value === 'string' && SAFE_PACKAGE_MANAGER_STAGES.has(value) ? value : undefined;
+}
+
+function safePackageManagerErrno(value: unknown): string | undefined {
+  return typeof value === 'string' && SAFE_PACKAGE_MANAGER_ERRNOS.has(value) ? value : undefined;
 }

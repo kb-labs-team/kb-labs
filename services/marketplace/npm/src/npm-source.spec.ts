@@ -127,6 +127,7 @@ async function createLocalRegistry(root: string): Promise<{
 
 describe('NpmPackageSource', () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
@@ -1004,6 +1005,66 @@ describe('NpmPackageSource', () => {
     expect(JSON.stringify(failure)).not.toContain('rollback-secret');
     expect((failure as Error).message).not.toContain('ERR_PNPM_NO_OFFLINE_META');
     expect((failure as Error & { cause?: Error }).cause?.message).not.toContain('ERR_PNPM_NO_OFFLINE_META');
+  });
+
+  // case: S-054.26
+  it.each([
+    { mode: 'manifest', stage: 'post-add-manifest', errno: 'EISDIR', integrity: false },
+    { mode: 'lockfile', stage: 'post-add-lockfile', errno: undefined, integrity: true },
+    { mode: 'integrity', stage: 'post-add-integrity-check', errno: undefined, integrity: true },
+  ] as const)('preserves safe post-add stage $stage when offline reconcile fails', async ({ mode, stage, errno, integrity }) => {
+    const { root } = await createInstallRoot();
+    const binDirectory = path.join(root, 'bin');
+    await fs.mkdir(binDirectory, { recursive: true });
+    const pnpmShim = path.join(binDirectory, 'pnpm');
+    const script = [
+      '#!/bin/sh',
+      'if [ "$1" = "add" ]; then',
+      '  mkdir -p node_modules/@kb-labs/test-adapter',
+      '  if [ "$POST_ADD_FAILURE_MODE" = "manifest" ]; then mkdir -p node_modules/@kb-labs/test-adapter/package.json; else printf "%s\\n" \'{"name":"@kb-labs/test-adapter","version":"1.0.0"}\' > node_modules/@kb-labs/test-adapter/package.json; fi',
+      '  if [ "$POST_ADD_FAILURE_MODE" = "lockfile" ]; then printf "%s\\n" "packages: [" > pnpm-lock.yaml; fi',
+      '  if [ "$POST_ADD_FAILURE_MODE" = "integrity" ]; then printf "%s\\n" "lockfileVersion: \'9.0\'" "packages:" "  \'@kb-labs/test-adapter@1.0.0\':" "    resolution:" "      integrity: sha512-Y2Fubm90LW1vZGU=" > pnpm-lock.yaml; fi',
+      '  exit 0',
+      'fi',
+      'printf "%s\\n" "ERR_PNPM_NO_OFFLINE_META: repair-secret https://user:password@registry.invalid/?token=secret" >&2',
+      'exit 1',
+      '',
+    ].join('\n');
+    await fs.writeFile(pnpmShim, script, { mode: 0o700 });
+    vi.stubEnv('PATH', `${binDirectory}:${process.env.PATH ?? ''}`);
+    vi.stubEnv('POST_ADD_FAILURE_MODE', mode);
+
+    const tarball = Buffer.from('verified adapter archive');
+    const expectedIntegrity = `sha512-${crypto.createHash('sha512').update(tarball).digest('base64')}`;
+    if (integrity) { vi.stubGlobal('fetch', vi.fn(async () => new Response(tarball, { status: 200 }))); }
+    const source = new NpmPackageSource({ registryUrl: 'https://registry.test/' });
+    let failure: unknown;
+    try {
+      await source.install({
+        id: '@kb-labs/test-adapter',
+        version: '1.0.0',
+        integrity: integrity ? expectedIntegrity : '',
+        source: 'marketplace',
+        primaryKind: 'adapter',
+        ...(integrity ? { downloadUrl: 'https://registry.test/test-adapter.tgz' } : {}),
+      }, root);
+    } catch (error) { failure = error; }
+
+    expect(failure).toMatchObject({
+      code: 'INSTALL_FAILED',
+      primaryFailureCode: mode === 'integrity' ? 'INTEGRITY_MISMATCH' : 'INSTALL_FAILED',
+      recoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED',
+      packageManagerStage: stage,
+      ...(errno ? { packageManagerErrno: errno } : {}),
+      packageManagerDiagnostics: expect.arrayContaining([
+        expect.objectContaining({ operation: 'pnpm.install-repair', output: 'ERR_PNPM_NO_OFFLINE_META' }),
+      ]),
+    });
+    expect((failure as Error).message).not.toContain(root);
+    expect(JSON.stringify(failure)).not.toContain('repair-secret');
+    expect(JSON.stringify(failure)).not.toContain('registry.invalid');
+    expect(JSON.stringify(failure)).not.toContain(root);
+    await fs.rm(root, { recursive: true, force: true });
   });
 
   async function createInstallRoot(): Promise<{ root: string; home: string }> {

@@ -461,6 +461,109 @@ describe('Marketplace API error boundary', () => {
     expect(JSON.stringify(errors[0])).not.toContain(tmpdir());
   });
 
+  // case: S-054.26
+  it('projects only typed post-add failure stage and errno into the install envelope', async () => {
+    const { logger, errors } = makeContextLogger();
+    const packageManagerError = new PackageInstallError(
+      'INSTALL_FAILED',
+      '@kb-labs/test-adapter@1.0.0',
+      'Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PNPM_OFFLINE_RECONCILE_FAILED).',
+      undefined,
+      [{ operation: 'pnpm.install-repair', stream: 'stderr', exitCode: 1, output: 'ERR_PNPM_NO_OFFLINE_META' }],
+      { primaryFailureCode: 'INSTALL_FAILED', recoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED' },
+    );
+    Object.assign(packageManagerError, {
+      packageManagerStage: 'post-add-manifest', packageManagerErrno: 'EISDIR',
+    });
+    const service = makeMarketplaceService({
+      platformRoot: tmpdir(), logger, source: createFailingSource(packageManagerError, false),
+    });
+    const server = await createServer({ service, logger });
+    servers.push(server);
+
+    const response = await injectAsPlatformAdmin(server, {
+      method: 'POST', url: '/api/v1/marketplace/packages/install',
+      payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' },
+    });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error).toMatchObject({
+      code: 'KB_MARKETPLACE_INSTALL_FAILED',
+      cause: expect.stringContaining('PNPM_OFFLINE_RECONCILE_FAILED'),
+      details: {
+        packageManagerDiagnostic: 'ERR_PNPM_NO_OFFLINE_META',
+        packageManagerStage: 'post-add-manifest',
+        packageManagerErrno: 'EISDIR',
+      },
+    });
+    expect(errors[0]?.fields).toMatchObject({
+      primaryInstallFailureCode: 'INSTALL_FAILED',
+      packageManagerRecoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED',
+      packageManagerStage: 'post-add-manifest',
+      packageManagerErrno: 'EISDIR',
+    });
+    expect(response.body).not.toContain(tmpdir());
+  });
+
+  // case: S-054.26
+  it('keeps safe post-add stage on the catalogued integrity-mismatch branch', async () => {
+    const { logger } = makeContextLogger();
+    const packageManagerError = new PackageInstallError(
+      'INTEGRITY_MISMATCH', '@kb-labs/test-adapter@1.0.0', 'Marketplace install failed (INTEGRITY_MISMATCH).',
+    );
+    Object.assign(packageManagerError, {
+      packageManagerStage: 'post-add-integrity-check', packageManagerErrno: 'EIO',
+    });
+    const service = makeMarketplaceService({
+      platformRoot: tmpdir(), logger, source: createFailingSource(packageManagerError, false),
+    });
+    const server = await createServer({ service, logger });
+    servers.push(server);
+
+    const response = await injectAsPlatformAdmin(server, {
+      method: 'POST', url: '/api/v1/marketplace/packages/install',
+      payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' },
+    });
+
+    expect(response.statusCode).toBe(502);
+    expect(response.json().error).toMatchObject({
+      code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH',
+      details: {
+        packageManagerStage: 'post-add-integrity-check',
+        packageManagerErrno: 'EIO',
+      },
+    });
+    expect(response.body).not.toContain(tmpdir());
+  });
+
+  // case: S-054.26
+  it('omits post-add stage and errno values outside the allowlist', async () => {
+    const { logger } = makeContextLogger();
+    const packageManagerError = new PackageInstallError(
+      'INSTALL_FAILED', '@kb-labs/test-adapter@1.0.0', 'Marketplace install failed.',
+    );
+    Object.assign(packageManagerError, {
+      packageManagerStage: 'post-add-secret /private/path', packageManagerErrno: 'EFAKE token=private',
+    });
+    const service = makeMarketplaceService({
+      platformRoot: tmpdir(), logger, source: createFailingSource(packageManagerError, false),
+    });
+    const server = await createServer({ service, logger });
+    servers.push(server);
+
+    const response = await injectAsPlatformAdmin(server, {
+      method: 'POST', url: '/api/v1/marketplace/packages/install',
+      payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' },
+    });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error?.code).toBe('KB_MARKETPLACE_INSTALL_FAILED');
+    expect(response.body).not.toContain('post-add-secret');
+    expect(response.body).not.toContain('/private/path');
+    expect(response.body).not.toContain('EFAKE');
+    expect(response.body).not.toContain('token=private');
+  });
+
   // case: S-220.1
   it('returns only the allowlisted pnpm repair code in the public error envelope', async () => {
     const { logger, errors } = makeContextLogger();

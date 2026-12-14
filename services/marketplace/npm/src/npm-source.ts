@@ -71,6 +71,21 @@ export type PackageManagerRecoveryFailureCode =
   | 'PNPM_OFFLINE_RECONCILE_FAILED'
   | 'PACKAGE_MANAGER_STATE_RESTORE_FAILED';
 
+export type PackageManagerFailureStage =
+  | 'post-add-manifest'
+  | 'post-add-lockfile'
+  | 'post-add-integrity-check'
+  | 'post-add-content-hash';
+
+export type PackageManagerFailureErrno =
+  | 'EACCES' | 'EIO' | 'EISDIR' | 'EMFILE' | 'ENFILE' | 'ENOENT'
+  | 'ENOSPC' | 'ENOTDIR' | 'EPERM' | 'EROFS';
+
+export interface PackageManagerFailureDiagnostic {
+  packageManagerStage: PackageManagerFailureStage;
+  packageManagerErrno?: PackageManagerFailureErrno;
+}
+
 export class PackageInstallError extends Error {
   readonly code: 'NOT_FOUND' | 'INSTALL_FAILED' | 'RELEASE_TOO_FRESH' | 'INTEGRITY_MISMATCH';
   readonly hint = 'Check the configured package source and package-manager diagnostics, then retry the Marketplace operation.';
@@ -79,6 +94,8 @@ export class PackageInstallError extends Error {
   readonly packageManagerDiagnostics: readonly PackageManagerDiagnostic[];
   readonly primaryFailureCode?: PackageInstallError['code'];
   readonly recoveryFailureCode?: PackageManagerRecoveryFailureCode;
+  readonly packageManagerStage?: PackageManagerFailureStage;
+  readonly packageManagerErrno?: PackageManagerFailureErrno;
 
   constructor(
     code: PackageInstallError['code'],
@@ -87,6 +104,7 @@ export class PackageInstallError extends Error {
     options?: ErrorOptions,
     packageManagerDiagnostics: readonly PackageManagerDiagnostic[] = [],
     failureCodes?: { primaryFailureCode: PackageInstallError['code']; recoveryFailureCode: PackageManagerRecoveryFailureCode },
+    failureDiagnostic?: PackageManagerFailureDiagnostic,
   ) {
     super(message, options);
     this.name = 'PackageInstallError';
@@ -95,11 +113,17 @@ export class PackageInstallError extends Error {
     this.packageManagerDiagnostics = packageManagerDiagnostics;
     this.primaryFailureCode = failureCodes?.primaryFailureCode;
     this.recoveryFailureCode = failureCodes?.recoveryFailureCode;
+    this.packageManagerStage = failureDiagnostic?.packageManagerStage;
+    this.packageManagerErrno = failureDiagnostic?.packageManagerErrno;
     this.details = {
       package: spec,
       ...(failureCodes ? {
         primaryFailureCode: failureCodes.primaryFailureCode,
         recoveryFailureCode: failureCodes.recoveryFailureCode,
+      } : {}),
+      ...(failureDiagnostic ? {
+        packageManagerStage: failureDiagnostic.packageManagerStage,
+        ...(failureDiagnostic.packageManagerErrno ? { packageManagerErrno: failureDiagnostic.packageManagerErrno } : {}),
       } : {}),
       ...(packageManagerDiagnostics[0]?.output && packageManagerDiagnostics[0].output !== 'No output captured'
         ? { packageManagerDiagnostic: packageManagerDiagnostics[0].output.slice(0, 2048) }
@@ -326,6 +350,7 @@ export class NpmPackageSource implements MarketplaceSource {
 
     const state = await snapshotPackageManagerState(root);
     let pnpmStarted = false;
+    let postAddStage: PackageManagerFailureStage | undefined;
     try {
       if (pkg.integrity) { await mergeMinimumReleaseAgeExclude(root, pkg.id, pkg.version); }
       pnpmStarted = true;
@@ -358,17 +383,22 @@ export class NpmPackageSource implements MarketplaceSource {
       }
 
       const packageRoot = path.join(root, 'node_modules', pkg.id);
+      postAddStage = 'post-add-manifest';
       const packageJson = JSON.parse(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf-8')) as { version?: unknown };
       const version = typeof packageJson.version === 'string' ? packageJson.version : pkg.version;
+      postAddStage = 'post-add-lockfile';
       const lockIntegrity = pkg.integrity
         ? await readInstalledTarballIntegrity(root, pkg.id, pkg.version)
         : undefined;
       const verifiedOfflinePin = opts?.bootstrap?.pnpm.offline ? pkg.integrity : undefined;
+      postAddStage = 'post-add-integrity-check';
       if (pkg.integrity && lockIntegrity !== pkg.integrity && !(verifiedOfflinePin && !lockIntegrity)) {
         throw new PackageInstallError('INTEGRITY_MISMATCH', spec,
           `Installed tarball integrity did not match the Marketplace catalog pin for ${spec}.`);
       }
+      postAddStage = 'post-add-content-hash';
       const integrity = lockIntegrity ?? verifiedOfflinePin ?? await computeIntegrity(packageRoot);
+      postAddStage = undefined;
 
       this.pendingInstalls.set(installKey(root, pkg.id), { snapshot: state, ...(opts?.bootstrap ? { pnpm: opts.bootstrap.pnpm } : {}), ...(storeDir ? { storeDir } : {}) });
       return {
@@ -379,15 +409,16 @@ export class NpmPackageSource implements MarketplaceSource {
         ...(artifactSha256 ? { artifactSha256 } : {}),
       };
     } catch (error) {
+      const postAddFailure = postAddStage ? asPostAddFailure(error, spec, postAddStage) : error;
       try {
         if (pnpmStarted) {await reconcileRestoredPackageGraph(root, state, opts?.bootstrap?.pnpm, storeDir);}
         else {await restorePackageManagerState(root, state);}
       } catch (rollbackError) {
         const packageManagerDiagnostics = [
-          ...(error instanceof PackageInstallError ? error.packageManagerDiagnostics : []),
+          ...(postAddFailure instanceof PackageInstallError ? postAddFailure.packageManagerDiagnostics : []),
           ...this.packageManagerDiagnostics('pnpm.install-repair', rollbackError),
         ];
-        const primaryFailureCode = error instanceof PackageInstallError ? error.code : 'INSTALL_FAILED';
+        const primaryFailureCode = postAddFailure instanceof PackageInstallError ? postAddFailure.code : 'INSTALL_FAILED';
         const recoveryFailureCode = pnpmStarted
           ? 'PNPM_OFFLINE_RECONCILE_FAILED'
           : 'PACKAGE_MANAGER_STATE_RESTORE_FAILED';
@@ -398,9 +429,15 @@ export class NpmPackageSource implements MarketplaceSource {
           undefined,
           packageManagerDiagnostics,
           { primaryFailureCode, recoveryFailureCode },
+          postAddFailure instanceof PackageInstallError && postAddFailure.packageManagerStage
+            ? {
+              packageManagerStage: postAddFailure.packageManagerStage,
+              ...(postAddFailure.packageManagerErrno ? { packageManagerErrno: postAddFailure.packageManagerErrno } : {}),
+            }
+            : undefined,
         );
       }
-      throw error;
+      throw postAddFailure;
     }
   }
 
@@ -561,6 +598,42 @@ function safePackageManagerError(error: unknown): Error {
   const result = error !== null && typeof error === 'object' ? error as { exitCode?: unknown } : {};
   const exitCode = typeof result.exitCode === 'number' ? ` (exit ${result.exitCode})` : '';
   return new Error(`Package-manager command failed${exitCode}.`);
+}
+
+const SAFE_PACKAGE_MANAGER_ERRNOS = new Set<PackageManagerFailureErrno>([
+  'EACCES', 'EIO', 'EISDIR', 'EMFILE', 'ENFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM', 'EROFS',
+]);
+
+function safePostAddErrno(error: unknown): PackageManagerFailureErrno | undefined {
+  if (error === null || typeof error !== 'object' || !('code' in error)) { return undefined; }
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && SAFE_PACKAGE_MANAGER_ERRNOS.has(code as PackageManagerFailureErrno)
+    ? code as PackageManagerFailureErrno
+    : undefined;
+}
+
+function asPostAddFailure(
+  error: unknown,
+  spec: string,
+  stage: PackageManagerFailureStage,
+): PackageInstallError {
+  const code = error instanceof PackageInstallError ? error.code : 'INSTALL_FAILED';
+  const errno = safePostAddErrno(error);
+  const message = error instanceof PackageInstallError
+    ? `Marketplace install failed (${code}).`
+    : `Marketplace package verification failed during ${stage}.`;
+  return new PackageInstallError(
+    code,
+    spec,
+    message,
+    { cause: new Error('Post-add package verification failed.') },
+    error instanceof PackageInstallError ? error.packageManagerDiagnostics : [],
+    undefined,
+    {
+      packageManagerStage: stage,
+      ...(errno ? { packageManagerErrno: errno } : {}),
+    },
+  );
 }
 
 function installKey(root: string, packageId: string): string {
