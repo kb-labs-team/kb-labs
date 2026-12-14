@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   verifyArtifactAPIRecords,
+  buildS3531Evidence,
   verifyCandidateRunIdentity,
   verifyPlanPackageSet,
 } from './verify_release_candidate_artifacts.mjs';
@@ -27,8 +30,8 @@ test('S-353.1 binds exactly the two uploaded artifact API records to this run an
     platformArtifactId: '21', marketplaceArtifactId: '22',
     platformDigest: digestA, marketplaceDigest: digestB });
   assert.deepEqual(result, {
-    [`release-candidate-${candidateId}`]: { id: '21', digest: digestA },
-    [`marketplace-candidate-${candidateId}`]: { id: '22', digest: digestB },
+    [`release-candidate-${candidateId}`]: { id: '21', workflowRunId: runId, digest: digestA },
+    [`marketplace-candidate-${candidateId}`]: { id: '22', workflowRunId: runId, digest: digestB },
   });
 });
 
@@ -79,4 +82,53 @@ test('S-353.1 requires the uploaded platform package set to match the release pl
   assert.deepEqual(verifyPlanPackageSet(plan, rows), new Set(rows.map(row => row.name)));
   assert.throws(() => verifyPlanPackageSet(plan, rows.slice(1)), /differs from the same-run/);
   assert.throws(() => verifyPlanPackageSet({ ...plan, flow: 'sdk' }, rows), /unsupported shape/);
+});
+
+test('S-353.1 hosted evidence keeps both artifact identities and verified package digests reviewable', () => {
+  const platformDigest = digestA;
+  const marketplaceDigest = digestB;
+  const apiArtifacts = verifyArtifactAPIRecords({ records: artifactRows(), candidateId, runId,
+    platformArtifactId: '21', marketplaceArtifactId: '22', platformDigest, marketplaceDigest });
+  const evidence = buildS3531Evidence({
+    candidate: { candidateId, commitSha, runId, version },
+    artifactRecords: apiArtifacts, platformDigest, marketplaceDigest,
+    platformData: { platformNames: new Set(['@kb-labs/core-runtime']),
+      manifestRows: [{ name: '@kb-labs/core-runtime', version: '2.0.0', sha256: '3'.repeat(64) }],
+      runtimeArtifacts: new Map([['@kb-labs/core-runtime', { integrity: 'sha512-exact',
+        tarball: 'https://npm.kblabs.ru/@kb-labs/core-runtime/-/core-runtime-2.0.0.tgz' }]]),
+      index: { digest: '4'.repeat(64) } },
+    marketplaceData: { adapters: [{ id: 'workflow', package: '@kb-labs/adapter-workflow',
+      version: '2.0.0', sha256: '5'.repeat(64) }],
+      plugins: [{ id: 'mind', package: '@kb-labs/mind', version: '2.0.0', sha256: '6'.repeat(64) }],
+      packages: [
+        { name: '@kb-labs/adapter-workflow', version: '2.0.0', sha256: '5'.repeat(64) },
+        { name: '@kb-labs/adapter-shared-runtime', version: '1.4.0', sha256: '7'.repeat(64) },
+      ] },
+    marketplaceSourceUrl: 'https://npm.kblabs.ru',
+  });
+  assert.equal(evidence.schema, 'kb.journey.release-candidate-artifact-evidence/v1');
+  assert.equal(evidence.status, 'PASS');
+  assert.equal(evidence.artifacts[`release-candidate-${candidateId}`].uploadedDigest, platformDigest);
+  assert.equal(evidence.artifacts[`marketplace-candidate-${candidateId}`].uploadedDigest, marketplaceDigest);
+  assert.equal(evidence.artifacts[`marketplace-candidate-${candidateId}`].workflowRunId, runId);
+  assert.equal(evidence.platformPackages[0].integrity, 'sha512-exact');
+  assert.equal(evidence.marketplaceAdapters[0].id, 'workflow');
+  assert.equal(evidence.marketplacePlugins[0].package, '@kb-labs/mind');
+  assert.deepEqual(evidence.marketplacePackages, [
+    { name: '@kb-labs/adapter-workflow', version: '2.0.0', sha256: '5'.repeat(64) },
+    { name: '@kb-labs/adapter-shared-runtime', version: '1.4.0', sha256: '7'.repeat(64) },
+  ]);
+  assert.equal(evidence.marketplaceSourceUrl, 'https://npm.kblabs.ru');
+  assert.equal(Object.hasOwn(evidence, 'case_run'), false, 'hosted artifact proof must not impersonate a Journey claim');
+});
+
+test('S-353.1 hosted verifier precedes evidence upload and candidate delivery', () => {
+  const workflow = readFileSync(resolve('.github/workflows/release-build-candidate.yml'), 'utf8');
+  const verify = workflow.indexOf('name: Verify same-run candidate artifact API digests and contents');
+  const evidenceUpload = workflow.indexOf('name: Upload S-353.1 hosted verification evidence');
+  const canary = workflow.indexOf('name: Deliver canary');
+  assert.ok(verify >= 0 && evidenceUpload > verify && canary > evidenceUpload,
+    'post-upload integrity verification must gate evidence retention and canary delivery');
+  assert.match(workflow.slice(verify, evidenceUpload), /--evidence-path/);
+  assert.match(workflow.slice(evidenceUpload, canary), /if-no-files-found: error/);
 });

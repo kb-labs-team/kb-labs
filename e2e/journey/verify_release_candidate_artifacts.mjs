@@ -52,7 +52,11 @@ export function verifyArtifactAPIRecords({ records, candidateId, runId,
         || String(record.digest ?? '').toLowerCase() !== item.digest.toLowerCase()) {
       throw new Error(`artifact API identity or digest differs from this run's upload for ${item.name}`);
     }
-    verified[item.name] = { id: String(record.id), digest: String(record.digest).toLowerCase() };
+    verified[item.name] = {
+      id: String(record.id),
+      workflowRunId: String(record.workflow_run.id),
+      digest: String(record.digest).toLowerCase(),
+    };
   }
   return verified;
 }
@@ -88,6 +92,41 @@ export function verifyPlanPackageSet(plan, manifestRows) {
     throw new Error('platform candidate npm package manifest differs from the same-run platform release plan');
   }
   return new Set(artifactPackages);
+}
+
+export function buildS3531Evidence({ candidate, artifactRecords, platformDigest, marketplaceDigest,
+                                    platformData, marketplaceData, marketplaceSourceUrl }) {
+  return {
+    schema: 'kb.journey.release-candidate-artifact-evidence/v1',
+    status: 'PASS',
+    ...candidate,
+    artifacts: Object.fromEntries(Object.entries(artifactRecords).map(([name, record]) => [name, {
+      ...record, uploadedDigest: name.startsWith('release-candidate-') ? platformDigest : marketplaceDigest,
+    }])),
+    checks: [
+      'same-run artifact API identities and upload digests',
+      'candidate, commit, run, and platform version provenance',
+      'release plan and platform package manifest membership',
+      'sealed platform runtime inventory package versions and tarball digests',
+      'Marketplace package closure, configured adapter roots, and seven product plugins',
+      'Marketplace default membership and platform-owned dependency identities',
+      'downloaded sealed index accepted by the installer planner',
+    ],
+    platformPackages: [...platformData.platformNames].sort().map(name => {
+      const row = platformData.manifestRows.find(item => item.name === name);
+      const artifact = platformData.runtimeArtifacts.get(name);
+      return { name, version: row.version, sha256: row.sha256, integrity: artifact.integrity,
+        tarballUrl: artifact.tarball };
+    }),
+    marketplaceAdapters: marketplaceData.adapters.map(({ id, package: packageName, version: packageVersion, sha256 }) =>
+      ({ id, package: packageName, version: packageVersion, sha256 })),
+    marketplacePlugins: marketplaceData.plugins.map(({ id, package: packageName, version: packageVersion, sha256 }) =>
+      ({ id, package: packageName, version: packageVersion, sha256 })),
+    marketplacePackages: marketplaceData.packages.map(({ name, version: packageVersion, sha256 }) =>
+      ({ name, version: packageVersion, sha256 })),
+    marketplaceSourceUrl: marketplaceSourceUrl ?? null,
+    releaseIndexDigest: platformData.index.digest,
+  };
 }
 
 async function listRunArtifacts({ apiUrl, repository, runId, token }) {
@@ -186,7 +225,7 @@ function validatePlatformBundle(bundleDir, planPath, candidate, config) {
       throw new Error(`Marketplace default ${pin.package} does not match the exact selected platform adapter membership`);
     }
   }
-  return { provenance, platformNames, index, runtimeArtifacts };
+  return { provenance, platformNames, index, runtimeArtifacts, manifestRows };
 }
 
 function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate, config, platformNames,
@@ -246,7 +285,7 @@ function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate, confi
       }
     }
   }
-  return verified;
+  return { ...verified, packages: stageRows.map(({ name, version, sha256 }) => ({ name, version, sha256 })) };
 }
 
 export async function verifyDownloadedArtifacts(options) {
@@ -284,14 +323,8 @@ export async function verifyDownloadedArtifacts(options) {
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
-  return {
-    candidateId, commitSha, runId, version,
-    artifacts: artifactRecords,
-    platformPackageCount: platformData.platformNames.size,
-    adapterRootCount: marketplaceData.adapters.length,
-    pluginRoots: marketplaceData.plugins.map(plugin => plugin.package),
-    releaseIndexDigest: platformData.index.digest,
-  };
+  return buildS3531Evidence({ candidate, artifactRecords, platformDigest, marketplaceDigest,
+    platformData, marketplaceData, marketplaceSourceUrl: config.marketplaceSources?.[0]?.url });
 }
 
 async function main() {
@@ -313,6 +346,9 @@ async function main() {
     planPath: resolve(requireValue(args['plan-path'], '--plan-path')),
   });
   const line = JSON.stringify({ status: 'artifact-evidence-verified', ...result });
+  if (args['evidence-path']) {
+    writeFileSync(resolve(args['evidence-path']), `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx' });
+  }
   process.stdout.write(`${line}\n`);
   if (process.env.GITHUB_STEP_SUMMARY) {
     const summary = [

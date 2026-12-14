@@ -206,6 +206,19 @@ jobs:
           --platform-dir "$PLATFORM_ARTIFACT_DIR"
           --marketplace-dir "$MARKETPLACE_ARTIFACT_DIR"
           --plan-path .kb/release/plans/root/current/plan.json
+          --evidence-path "$RUNNER_TEMP/s353-1-evidence.json"
+
+      - name: Upload S-353.1 hosted verification evidence
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Preserves the same-run post-upload S-353.1 verification result as reviewable GitHub artifact evidence; the check itself runs before this upload and blocks canary delivery on failure.
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: s353-1-candidate-evidence-${{ inputs.candidate_id }}
+          path: ${{ runner.temp }}/s353-1-evidence.json
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Record hosted artifact digest outside the bundle
         env:
