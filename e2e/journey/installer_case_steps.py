@@ -4395,6 +4395,8 @@ def _s353_test_index(*, workspace: Path, candidate_root: Path, original_index: P
         raise RuntimeError("S-353.3 original builder candidate failed identity verification")
     if not sealer.is_file():
         raise RuntimeError("S-353.3 candidate artifact omitted the release-index sealer")
+    candidate_packages = _s353_select_candidate_packages(
+        original, packages, output.parent / f"{output.stem}-candidate-packages")
     executable_sealer = output.parent / "kb-create-release-index-test-tool"
     shutil.copyfile(sealer, executable_sealer)
     executable_sealer.chmod(0o700)
@@ -4417,7 +4419,7 @@ def _s353_test_index(*, workspace: Path, candidate_root: Path, original_index: P
     binary_base = f"{binary_url.scheme}://{binary_url.netloc}{binary_base_path}"
 
     args = ["node", str(workspace / "e2e/platform/prepare-release-index.mjs"),
-            "--packages-dir", str(packages),
+            "--packages-dir", str(candidate_packages),
             "--registry-manifest", str(workspace / "e2e/platform/registry-manifest.json"),
             "--sealer", str(executable_sealer),
             "--binary-dir", str(candidate_root),
@@ -4453,6 +4455,65 @@ def _s353_test_index(*, workspace: Path, candidate_root: Path, original_index: P
         if derived_pin.get("source", {}).get("url") != registry_url:
             raise RuntimeError(f"S-353.3 derived index did not seal the run-owned source for {identity[0]}")
     return output
+
+
+def _s353_select_candidate_packages(index: Mapping[str, object], source: Path, destination: Path) -> Path:
+    """Select only sealed package identities from the multi-version E2E registry fixture."""
+    identities: set[tuple[str, str]] = set()
+
+    def add_rows(rows: object) -> None:
+        if not isinstance(rows, list):
+            return
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            package, version = row.get("package"), row.get("version")
+            if isinstance(package, str) and package and isinstance(version, str) and version:
+                identities.add((package, version))
+
+    for key in ("sdks", "plugins", "adapters", "marketplaceDefaults"):
+        add_rows(index.get(key))
+    for platform in index.get("platforms", []) if isinstance(index.get("platforms"), list) else []:
+        if not isinstance(platform, Mapping):
+            continue
+        add_rows([platform])
+        for key in ("members", "runtimeArtifacts", "adapterRefs"):
+            add_rows(platform.get(key))
+    for pin in index.get("marketplaceDefaults", []) if isinstance(index.get("marketplaceDefaults"), list) else []:
+        if isinstance(pin, Mapping):
+            runtime_dependencies = pin.get("runtimeDependencies")
+            if isinstance(runtime_dependencies, list):
+                # The production release sealer records only internal @kb-labs
+                # runtime edges here. External npm packages resolve from the
+                # configured registry and have no candidate workspace tarball.
+                add_rows([edge for edge in runtime_dependencies
+                          if isinstance(edge, Mapping)
+                          and isinstance(edge.get("package"), str)
+                          and edge["package"].startswith("@kb-labs/")])
+    if not identities:
+        raise RuntimeError("S-353.3 candidate index contains no package identities")
+    versions_by_package: dict[str, str] = {}
+    for package, version in identities:
+        previous = versions_by_package.get(package)
+        if previous is not None and previous != version:
+            raise RuntimeError(f"S-353.3 sealed candidate index contains duplicate package identities: {package}")
+        versions_by_package[package] = version
+
+    if destination.exists():
+        raise RuntimeError("S-353.3 candidate package selection directory already exists")
+    destination.mkdir(parents=True)
+    filename_owners: dict[str, tuple[str, str]] = {}
+    for package, version in sorted(identities):
+        filename = f"{package.removeprefix('@').replace('/', '-')}-{version}.tgz"
+        previous = filename_owners.get(filename)
+        if previous is not None and previous != (package, version):
+            raise RuntimeError("S-353.3 candidate package filenames are ambiguous")
+        filename_owners[filename] = (package, version)
+        artifact = source / filename
+        if not artifact.is_file():
+            raise RuntimeError(f"S-353.3 sealed candidate package artifact is missing: {package}@{version}")
+        shutil.copyfile(artifact, destination / filename)
+    return destination
 
 
 def _native_source_aligned_test_index(*, original_index: Path, registry_url: str,

@@ -84,13 +84,14 @@ export async function createServer(opts: CreateServerOptions): Promise<FastifyIn
         const scope = typeof body?.scope === 'string' ? body.scope : 'platform';
         const mapped = mapMarketplaceError(err, correlationId, scope);
         const capturedPackageManagerDiagnostics = collectPackageManagerDiagnostics(err);
-        const packageManagerStage = err instanceof PackageInstallError ? safePackageManagerStage(err.packageManagerStage) : undefined;
-        const packageManagerErrno = err instanceof PackageInstallError ? safePackageManagerErrno(err.packageManagerErrno) : undefined;
-        const packageManagerSyscall = err instanceof PackageInstallError ? safePackageManagerSyscall(err.packageManagerSyscall) : undefined;
-        const packageManagerPathCategory = err instanceof PackageInstallError ? safePackageManagerPathCategory(err.packageManagerPathCategory) : undefined;
-        const installFailureCodes = err instanceof PackageInstallError ? {
-          ...(err.primaryFailureCode ? { primaryInstallFailureCode: err.primaryFailureCode } : {}),
-          ...(err.recoveryFailureCode ? { packageManagerRecoveryFailureCode: err.recoveryFailureCode } : {}),
+        const packageInstallError = findPackageInstallError(err);
+        const packageManagerStage = packageInstallError ? safePackageManagerStage(packageInstallError.packageManagerStage) : undefined;
+        const packageManagerErrno = packageInstallError ? safePackageManagerErrno(packageInstallError.packageManagerErrno) : undefined;
+        const packageManagerSyscall = packageInstallError ? safePackageManagerSyscall(packageInstallError.packageManagerSyscall) : undefined;
+        const packageManagerPathCategory = packageInstallError ? safePackageManagerPathCategory(packageInstallError.packageManagerPathCategory) : undefined;
+        const installFailureCodes = packageInstallError ? {
+          ...(packageInstallError.primaryFailureCode ? { primaryInstallFailureCode: packageInstallError.primaryFailureCode } : {}),
+          ...(packageInstallError.recoveryFailureCode ? { packageManagerRecoveryFailureCode: packageInstallError.recoveryFailureCode } : {}),
           ...(packageManagerStage ? { packageManagerStage } : {}),
           ...(packageManagerErrno ? { packageManagerErrno } : {}),
           ...(packageManagerSyscall ? { packageManagerSyscall } : {}),
@@ -144,6 +145,24 @@ function collectPackageManagerDiagnostics(error: unknown): PackageInstallError['
   return diagnostics;
 }
 
+function findPackageInstallError(error: unknown): PackageInstallError | undefined {
+  const visited = new Set<unknown>();
+  const visit = (value: unknown): PackageInstallError | undefined => {
+    if (!value || typeof value !== 'object' || visited.has(value)) { return undefined; }
+    visited.add(value);
+    if (value instanceof PackageInstallError) { return value; }
+    if (value instanceof AggregateError) {
+      for (const nested of value.errors) {
+        const found = visit(nested);
+        if (found) { return found; }
+      }
+    }
+    if ('cause' in value) { return visit((value as { cause?: unknown }).cause); }
+    return undefined;
+  };
+  return visit(error);
+}
+
 function asError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
@@ -151,13 +170,33 @@ function asError(value: unknown): Error {
 function mapMarketplaceError(err: Error, correlationId: string, scope: string): { statusCode: number; envelope: ReturnType<typeof createErrorEnvelope> } {
   if (err instanceof MarketplaceInstallRollbackError) {
     const entry = getCatalogEntry('KB_MARKETPLACE_INSTALL_FAILED');
+    const packageInstallError = findPackageInstallError(err);
+    const packageManagerDiagnostics = packageInstallError
+      ? projectPackageManagerDiagnostics(packageInstallError.packageManagerDiagnostics)
+      : [];
+    const addDiagnostics = packageManagerDiagnostics.filter(item => item.operation === 'pnpm.add');
+    const packageManagerDiagnostic = addDiagnostics.find(item => item.output !== 'No recognized pnpm error code')?.output
+      ?? addDiagnostics[0]?.output;
+    const packageManagerStage = safePackageManagerStage(packageInstallError?.packageManagerStage);
+    const packageManagerErrno = safePackageManagerErrno(packageInstallError?.packageManagerErrno);
+    const packageManagerSyscall = safePackageManagerSyscall(packageInstallError?.packageManagerSyscall);
+    const packageManagerPathCategory = safePackageManagerPathCategory(packageInstallError?.packageManagerPathCategory);
     return {
       statusCode: entry?.httpStatus ?? 500,
       envelope: createErrorEnvelope('KB_MARKETPLACE_INSTALL_FAILED', {
         correlationId,
         message: err.message,
         hint: err.hint,
-        details: { package: err.packageId, scope: err.scope, source: err.source },
+        details: {
+          package: err.packageId,
+          scope: err.scope,
+          source: err.source,
+          ...(packageManagerDiagnostic ? { packageManagerDiagnostic } : {}),
+          ...(packageManagerStage ? { packageManagerStage } : {}),
+          ...(packageManagerErrno ? { packageManagerErrno } : {}),
+          ...(packageManagerSyscall ? { packageManagerSyscall } : {}),
+          ...(packageManagerPathCategory ? { packageManagerPathCategory } : {}),
+        },
         templateValues: { sourceName: err.source },
       }),
     };

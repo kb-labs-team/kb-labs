@@ -53,6 +53,7 @@ from installer_case_steps import (_add_installed_manifest_requirement, _data, _s
                                   _snapshot_installation_owned_tree, shim_owner_matches,
                                   assert_foreign_shim_diagnosis, assert_other_shim_diagnosis,
                                   assert_gateway_index_diagnosis, verify_installation_spellings,
+                                  _s353_select_candidate_packages,
                                   add_installed_host_stop_case_step)
 from installer_case_steps import verify_package_manager_failure_diagnostic
 from service_port_assertions import service_transport_ports, service_transport_urls
@@ -708,6 +709,68 @@ def journey_layout_path_violations(journey_root: Path, layout: dict, owner_modul
 
 
 class InstallerCaseStepsTest(unittest.TestCase):
+    def test_s353_candidate_package_selection_uses_only_sealed_versions(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "registry-packages"
+            source.mkdir()
+            destination = root / "candidate-packages"
+            for filename in (
+                "kb-labs-core-runtime-2.122.1.tgz",
+                "kb-labs-core-runtime-2.120.3-canary.1.tgz",
+                "kb-labs-adapters-fs-2.122.1.tgz",
+                "kb-labs-adapters-fs-2.121.0.tgz",
+                "kb-labs-marketplace-helper-2.122.1.tgz",
+                "unrelated-1.0.0.tgz",
+            ):
+                (source / filename).write_bytes(filename.encode())
+
+            index = {
+                "platforms": [{
+                    "package": "@kb-labs/core-runtime", "version": "2.122.1",
+                    "members": [], "runtimeArtifacts": [], "adapterRefs": [],
+                }],
+                "marketplaceDefaults": [{
+                    "package": "@kb-labs/adapters-fs", "version": "2.122.1",
+                    "runtimeDependencies": [
+                        {"package": "@kb-labs/marketplace-helper", "version": "2.122.1"},
+                        {"package": "left-pad", "version": "1.0.0"},
+                    ],
+                }],
+            }
+            selected = _s353_select_candidate_packages(index, source, destination)
+
+            self.assertEqual(sorted(path.name for path in selected.iterdir()), [
+                "kb-labs-adapters-fs-2.122.1.tgz",
+                "kb-labs-core-runtime-2.122.1.tgz",
+                "kb-labs-marketplace-helper-2.122.1.tgz",
+            ])
+
+    def test_s353_candidate_package_selection_fails_for_missing_sealed_package(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "registry-packages"
+            source.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "sealed candidate package artifact is missing"):
+                _s353_select_candidate_packages(
+                    {"marketplaceDefaults": [{"package": "@kb-labs/adapters-fs", "version": "2.122.1"}]},
+                    source, root / "candidate-packages",
+                )
+
+    def test_s353_candidate_package_selection_rejects_duplicate_sealed_package_names(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "registry-packages"
+            source.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "duplicate package identities"):
+                _s353_select_candidate_packages(
+                    {"marketplaceDefaults": [
+                        {"package": "@kb-labs/adapters-fs", "version": "2.122.1"},
+                        {"package": "@kb-labs/adapters-fs", "version": "2.121.0"},
+                    ]},
+                    source, root / "candidate-packages",
+                )
+
     def test_candidate_commit_install_selects_candidate_marketplace_source(self):
         args = candidate_commit_install_args(
             "kb-create", Path("/candidate/release-index.json"), Path("/tmp/install"),

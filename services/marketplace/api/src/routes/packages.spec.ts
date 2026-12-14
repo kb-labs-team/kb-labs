@@ -736,6 +736,50 @@ describe('Marketplace API error boundary', () => {
     expect(JSON.stringify(errors[0]?.error)).not.toContain('ERR_PNPM_FAKE_CANARY_123');
   });
 
+  // case: S-054.26
+  it('projects safe pnpm ENOENT fields through the Marketplace rollback wrapper', async () => {
+    const { logger, errors } = makeContextLogger();
+    const packageManagerError = new PackageInstallError(
+      'INSTALL_FAILED', '@kb-labs/test-adapter@1.0.0', 'pnpm add failed.',
+    );
+    Object.assign(packageManagerError, {
+      packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT',
+      packageManagerSyscall: 'open', packageManagerPathCategory: 'store',
+      packageManagerDiagnostics: [{ operation: 'pnpm.add', stream: 'stderr', exitCode: 1, output: 'PNPM_OBSERVED_ERRNO_ENOENT', syscall: 'open', pathCategory: 'store' }],
+    });
+    const rollbackError = new MarketplaceInstallRollbackError(
+      '@kb-labs/test-adapter', 'platform', 'npm', tmpdir(),
+      new Error('pnpm add failed'), new AggregateError([packageManagerError], 'rollback failed'),
+    );
+    const service = makeMarketplaceService({
+      platformRoot: tmpdir(), logger, source: createFailingSource(rollbackError, true),
+    });
+    const server = await createServer({ service, logger });
+    servers.push(server);
+
+    const response = await injectAsPlatformAdmin(server, {
+      method: 'POST', url: '/api/v1/marketplace/packages/install',
+      payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' },
+    });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error).toMatchObject({
+      code: 'KB_MARKETPLACE_INSTALL_FAILED',
+      details: {
+        packageManagerDiagnostic: 'PNPM_OBSERVED_ERRNO_ENOENT', packageManagerStage: 'pnpm-add',
+        packageManagerErrno: 'ENOENT', packageManagerSyscall: 'open', packageManagerPathCategory: 'store',
+      },
+    });
+    expect(errors[0]?.fields).toMatchObject({
+      packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT',
+      packageManagerSyscall: 'open', packageManagerPathCategory: 'store',
+      packageManagerDiagnostics: [{
+        operation: 'pnpm.add', stream: 'stderr', output: 'PNPM_OBSERVED_ERRNO_ENOENT', syscall: 'open', pathCategory: 'store',
+      }],
+    });
+    expect(response.body).not.toContain('private-pnpm-path');
+  });
+
   // case: S-220.1
   it('returns a typed freshness refusal without exposing pnpm output', async () => {
     const { logger, errors } = makeContextLogger();
