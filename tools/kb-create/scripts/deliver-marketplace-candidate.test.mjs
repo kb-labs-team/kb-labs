@@ -508,7 +508,7 @@ test('release delivery workflow isolates hosted-test registry from canary policy
   assert.equal(platformFlowPolicies.platform.channelDeliveryTargets.stable, 'kblabs');
 });
 
-// case: S-353.6 (partial: candidate fixture delivery and tag transition only; not the release-promote orchestrator or GitHub pointer)
+// Coverage note: S-353.6 checks candidate-fixture delivery and tag transition only; it does not cover the release-promote orchestrator or GitHub pointer.
 test('S-353.6 hosted fixture uses npm and run-owned Verdaccio for candidate delivery and tag transition', {
   skip: !process.env.KB_S3536_VERDACCIO_URL,
 }, async t => {
