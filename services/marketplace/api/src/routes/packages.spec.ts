@@ -506,6 +506,36 @@ describe('Marketplace API error boundary', () => {
   });
 
   // case: S-054.26
+  it('projects the typed pnpm-add stage when add and offline repair both fail', async () => {
+    const { logger } = makeContextLogger();
+    const packageManagerError = new PackageInstallError(
+      'INSTALL_FAILED', '@kb-labs/test-adapter@1.0.0',
+      'Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PNPM_OFFLINE_RECONCILE_FAILED).',
+      undefined,
+      [{ operation: 'pnpm.add', stream: 'none', exitCode: 1, output: 'No recognized pnpm error code' }],
+      { primaryFailureCode: 'INSTALL_FAILED', recoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED' },
+      { packageManagerStage: 'pnpm-add' },
+    );
+    const service = makeMarketplaceService({
+      platformRoot: tmpdir(), logger, source: createFailingSource(packageManagerError, false),
+    });
+    const server = await createServer({ service, logger });
+    servers.push(server);
+
+    const response = await injectAsPlatformAdmin(server, {
+      method: 'POST', url: '/api/v1/marketplace/packages/install',
+      payload: { specs: ['@kb-labs/test-adapter'], scope: 'platform' },
+    });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json().error).toMatchObject({
+      code: 'KB_MARKETPLACE_INSTALL_FAILED',
+      details: { packageManagerStage: 'pnpm-add' },
+    });
+    expect(response.body).not.toContain(tmpdir());
+  });
+
+  // case: S-054.26
   it('keeps safe post-add stage on the catalogued integrity-mismatch branch', async () => {
     const { logger } = makeContextLogger();
     const packageManagerError = new PackageInstallError(

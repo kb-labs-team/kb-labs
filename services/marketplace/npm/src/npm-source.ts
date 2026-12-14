@@ -72,6 +72,7 @@ export type PackageManagerRecoveryFailureCode =
   | 'PACKAGE_MANAGER_STATE_RESTORE_FAILED';
 
 export type PackageManagerFailureStage =
+  | 'pnpm-add'
   | 'post-add-manifest'
   | 'post-add-lockfile'
   | 'post-add-integrity-check'
@@ -373,12 +374,18 @@ export class NpmPackageSource implements MarketplaceSource {
             : failureText.includes('ERR_PNPM_TARBALL_INTEGRITY') || failureText.includes('ERR_PNPM_TARBALL_INTEGRITY_FAILED')
               ? 'INTEGRITY_MISMATCH'
               : 'INSTALL_FAILED';
+        const errno = safePackageManagerErrno(err);
         throw new PackageInstallError(
           code,
           spec,
           `pnpm add ${spec} failed (${code}).`,
           { cause: safePackageManagerError(err) },
           diagnostics,
+          undefined,
+          {
+            packageManagerStage: 'pnpm-add',
+            ...(errno ? { packageManagerErrno: errno } : {}),
+          },
         );
       }
 
@@ -604,7 +611,7 @@ const SAFE_PACKAGE_MANAGER_ERRNOS = new Set<PackageManagerFailureErrno>([
   'EACCES', 'EIO', 'EISDIR', 'EMFILE', 'ENFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM', 'EROFS',
 ]);
 
-function safePostAddErrno(error: unknown): PackageManagerFailureErrno | undefined {
+function safePackageManagerErrno(error: unknown): PackageManagerFailureErrno | undefined {
   if (error === null || typeof error !== 'object' || !('code' in error)) { return undefined; }
   const code = (error as { code?: unknown }).code;
   return typeof code === 'string' && SAFE_PACKAGE_MANAGER_ERRNOS.has(code as PackageManagerFailureErrno)
@@ -618,7 +625,7 @@ function asPostAddFailure(
   stage: PackageManagerFailureStage,
 ): PackageInstallError {
   const code = error instanceof PackageInstallError ? error.code : 'INSTALL_FAILED';
-  const errno = safePostAddErrno(error);
+  const errno = safePackageManagerErrno(error);
   const message = error instanceof PackageInstallError
     ? `Marketplace install failed (${code}).`
     : `Marketplace package verification failed during ${stage}.`;

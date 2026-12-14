@@ -185,6 +185,19 @@ func TestMachineBootstrapperBridgesTypedPostAddFailureStage(t *testing.T) {
 }
 
 // case: S-054.26
+func TestMachineBootstrapperBridgesTypedPnpmAddFailureStage(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","cause":"Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PNPM_OFFLINE_RECONCILE_FAILED).","details":{"packageManagerDiagnostic":"No recognized pnpm error code","packageManagerStage":"pnpm-add"}}}`)
+	if err == nil || !strings.Contains(err.Error(), "Package manager stage: pnpm-add.") ||
+		!strings.Contains(err.Error(), "Package manager: No recognized pnpm error code") {
+		t.Fatalf("bootstrap failure = %v; want safe pnpm-add stage and unknown-code fallback", err)
+	}
+	installDiagnostic := contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "configured Marketplace sources", err)
+	if !strings.Contains(installDiagnostic.Cause, "Package manager stage: pnpm-add.") {
+		t.Fatalf("CLI install diagnostic cause = %q; want safe pnpm-add stage", installDiagnostic.Cause)
+	}
+}
+
+// case: S-054.26
 func TestMachineBootstrapperRejectsUnallowlistedPostAddStageAndErrno(t *testing.T) {
 	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","details":{"packageManagerStage":"post-add-secret /private/path","packageManagerErrno":"EFAKE token=private"}}}`)
 	if err == nil || strings.Contains(err.Error(), "Package manager stage:") ||

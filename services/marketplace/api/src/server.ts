@@ -277,7 +277,7 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
 }
 
 const SAFE_PACKAGE_MANAGER_STAGES = new Set([
-  'post-add-manifest', 'post-add-lockfile', 'post-add-integrity-check', 'post-add-content-hash',
+  'pnpm-add', 'post-add-manifest', 'post-add-lockfile', 'post-add-integrity-check', 'post-add-content-hash',
 ]);
 const SAFE_PACKAGE_MANAGER_ERRNOS = new Set([
   'EACCES', 'EIO', 'EISDIR', 'EMFILE', 'ENFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM', 'EROFS',

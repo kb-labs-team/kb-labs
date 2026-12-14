@@ -869,6 +869,7 @@ describe('NpmPackageSource', () => {
       code: 'INSTALL_FAILED',
       primaryFailureCode: 'RELEASE_TOO_FRESH',
       recoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED',
+      packageManagerStage: 'pnpm-add',
       packageManagerDiagnostics: [
         { operation: 'pnpm.add', stream: 'stderr', output: expect.stringContaining('ERR_PNPM_NO_MATURE_MATCHING_VERSION') },
         { operation: 'pnpm.add', stream: 'stdout', output: 'No recognized pnpm error code' },

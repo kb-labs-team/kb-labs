@@ -28,7 +28,7 @@ var (
 	marketplaceInstallCauseCodes    = regexp.MustCompile(`^Marketplace install failed \((NOT_FOUND|INSTALL_FAILED|RELEASE_TOO_FRESH|INTEGRITY_MISMATCH)\); package-manager recovery failed \((PNPM_OFFLINE_RECONCILE_FAILED|PACKAGE_MANAGER_STATE_RESTORE_FAILED)\)\.?$`)
 	marketplaceInstallPrimaryCode   = regexp.MustCompile(`^Package manager operation failed \((NOT_FOUND|INSTALL_FAILED|RELEASE_TOO_FRESH|INTEGRITY_MISMATCH)\)\.?$`)
 	safePackageManagerFailureStages = map[string]struct{}{
-		"post-add-manifest": {}, "post-add-lockfile": {}, "post-add-integrity-check": {}, "post-add-content-hash": {},
+		"pnpm-add": {}, "post-add-manifest": {}, "post-add-lockfile": {}, "post-add-integrity-check": {}, "post-add-content-hash": {},
 	}
 	safePackageManagerErrnos = map[string]struct{}{
 		"EACCES": {}, "EIO": {}, "EISDIR": {}, "EMFILE": {}, "ENFILE": {}, "ENOENT": {},
