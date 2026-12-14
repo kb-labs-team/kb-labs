@@ -965,11 +965,15 @@ describe('NpmPackageSource', () => {
       .packageManagerDiagnostics('pnpm.add', { stderr: 'opaque output with token=not-copied' });
     const httpDiagnostics = (source as unknown as { packageManagerDiagnostics(operation: 'pnpm.add', error: unknown): Array<{ output: string }> })
       .packageManagerDiagnostics('pnpm.add', { stderr: 'ERR_PNPM_FETCH_503: https://registry.invalid/?token=not-copied' });
+    const errnoDiagnostics = (source as unknown as { packageManagerDiagnostics(operation: 'pnpm.add', error: unknown): Array<{ output: string }> })
+      .packageManagerDiagnostics('pnpm.add', { stderr: 'write failed ENOSPC for /private/path token=not-copied' });
 
     expect(diagnostics).toEqual([{ operation: 'pnpm.add', stream: 'none', output: 'PNPM_OPERATION_TIMEOUT' }]);
     expect(unknownDiagnostics).toEqual([{ operation: 'pnpm.add', stream: 'stderr', output: 'No recognized pnpm error code' }]);
     expect(httpDiagnostics).toEqual([{ operation: 'pnpm.add', stream: 'stderr', output: 'PNPM_OBSERVED_HTTP_503' }]);
-    expect(JSON.stringify([diagnostics, unknownDiagnostics, httpDiagnostics])).not.toContain('not-copied');
+    expect(errnoDiagnostics).toEqual([{ operation: 'pnpm.add', stream: 'stderr', output: 'PNPM_OBSERVED_ERRNO_ENOSPC' }]);
+    expect(JSON.stringify([diagnostics, unknownDiagnostics, httpDiagnostics, errnoDiagnostics])).not.toContain('not-copied');
+    expect(JSON.stringify(errnoDiagnostics)).not.toContain('/private/path');
     await fs.rm(root, { recursive: true, force: true });
   });
 

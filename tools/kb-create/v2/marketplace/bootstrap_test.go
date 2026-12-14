@@ -198,6 +198,19 @@ func TestMachineBootstrapperBridgesTypedPnpmAddFailureStage(t *testing.T) {
 }
 
 // case: S-054.26
+func TestMachineBootstrapperBridgesSafeFilesystemErrnoClassification(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","details":{"packageManagerDiagnostic":"PNPM_OBSERVED_ERRNO_ENOSPC"}}}`)
+	if err == nil || !strings.Contains(err.Error(), "Package manager: PNPM_OBSERVED_ERRNO_ENOSPC") {
+		t.Fatalf("bootstrap failure = %v; want allowlisted filesystem errno classification", err)
+	}
+	for _, forbidden := range []string{"/private/path", "token=", "ENOSPC at", "secret"} {
+		if strings.Contains(err.Error(), forbidden) {
+			t.Fatalf("bootstrap failure exposed %q: %v", forbidden, err)
+		}
+	}
+}
+
+// case: S-054.26
 func TestMachineBootstrapperRejectsUnallowlistedPostAddStageAndErrno(t *testing.T) {
 	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","details":{"packageManagerStage":"post-add-secret /private/path","packageManagerErrno":"EFAKE token=private"}}}`)
 	if err == nil || strings.Contains(err.Error(), "Package manager stage:") ||
