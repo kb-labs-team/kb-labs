@@ -68,6 +68,44 @@ test('candidate job expands the shared build once and leaves only hosted-only st
   const marketplaceArtifactUpload = steps.findIndex(step => step.name === 'Upload same-run Marketplace candidate artifact');
   assert.ok(marketplaceArtifactUpload > buildActionIndexes[0], 'Marketplace bytes must be staged by preflight before artifact upload');
   assert.ok(marketplaceArtifactUpload < steps.findIndex(step => step.name === 'Upload immutable candidate bundle'));
+  const platformUpload = steps.find(step => step.name === 'Upload immutable candidate bundle');
+  const marketplaceUpload = steps.find(step => step.name === 'Upload same-run Marketplace candidate artifact');
+  assert.equal(platformUpload.with.name, 'release-candidate-${{ inputs.candidate_id }}');
+  assert.equal(platformUpload.with.path, '.kb/release/bundle');
+  assert.equal(marketplaceUpload.with.name, 'marketplace-candidate-${{ inputs.candidate_id }}');
+  assert.equal(marketplaceUpload.with.path, '.kb/release/marketplace-artifacts');
+  const platformDownload = steps.find(step => step.name === 'Download the uploaded same-run candidate artifacts for S-353.1 evidence');
+  const marketplaceDownload = steps.find(step => step.name === 'Download the uploaded same-run Marketplace artifact for S-353.1 evidence');
+  const artifactVerification = steps.find(step => step.name === 'Verify same-run candidate artifact API digests and contents');
+  const platformUploadIndex = steps.findIndex(step => step.name === platformUpload.name);
+  const marketplaceUploadIndex = steps.findIndex(step => step.name === marketplaceUpload.name);
+  const platformDownloadIndex = steps.findIndex(step => step.name === platformDownload.name);
+  const marketplaceDownloadIndex = steps.findIndex(step => step.name === marketplaceDownload.name);
+  const artifactVerificationIndex = steps.findIndex(step => step.name === artifactVerification.name);
+  const canaryDeliveryIndex = steps.findIndex(step => step.name === 'Deliver canary');
+  assert.ok(marketplaceUploadIndex < platformUploadIndex, 'both candidate artifacts upload before downloads begin');
+  assert.ok(platformUploadIndex < platformDownloadIndex && platformUploadIndex < marketplaceDownloadIndex,
+    'platform artifact upload precedes both same-run downloads');
+  assert.ok(marketplaceUploadIndex < platformDownloadIndex && marketplaceUploadIndex < marketplaceDownloadIndex,
+    'Marketplace artifact upload precedes both same-run downloads');
+  assert.ok(platformDownloadIndex < artifactVerificationIndex && marketplaceDownloadIndex < artifactVerificationIndex,
+    'both same-run artifacts download before content verification');
+  assert.ok(artifactVerificationIndex < canaryDeliveryIndex,
+    'candidate artifact verification must succeed before canary delivery can run');
+  assert.equal(platformDownload.with.name, platformUpload.with.name);
+  assert.equal(marketplaceDownload.with.name, marketplaceUpload.with.name);
+  assert.notEqual(platformDownload['continue-on-error'], true, 'a missing same-run artifact must fail the candidate job');
+  assert.notEqual(marketplaceDownload['continue-on-error'], true, 'a missing same-run artifact must fail the candidate job');
+  assert.notEqual(artifactVerification['continue-on-error'], true, 'a failed integrity check must fail the candidate job');
+  assert.equal(artifactVerification.env.RUN_ID, '${{ github.run_id }}');
+  assert.equal(artifactVerification.env.CANDIDATE_ID, '${{ inputs.candidate_id }}');
+  assert.equal(artifactVerification.env.COMMIT_SHA, '${{ inputs.commit_sha }}');
+  assert.equal(artifactVerification.env.PLATFORM_ARTIFACT_ID, '${{ steps.upload-candidate.outputs.artifact-id }}');
+  assert.equal(artifactVerification.env.MARKETPLACE_ARTIFACT_ID, '${{ steps.upload-marketplace-candidate.outputs.artifact-id }}');
+  assert.equal(artifactVerification.env.PLATFORM_ARTIFACT_DIGEST, '${{ steps.upload-candidate.outputs.artifact-digest }}');
+  assert.equal(artifactVerification.env.MARKETPLACE_ARTIFACT_DIGEST, '${{ steps.upload-marketplace-candidate.outputs.artifact-digest }}');
+  assert.match(artifactVerification.run, /verify_release_candidate_artifacts\.mjs/);
+  assert.equal(workflow.permissions.actions, 'read');
   assert.deepEqual(
     Object.fromEntries(['CANDIDATE_ID', 'RUN_ID', 'GATE_POLICY', 'GATE_RESULT', 'GATE_RUN_ID'].map(name => [name, preflightEntrypoints[0].env[name]])),
     {

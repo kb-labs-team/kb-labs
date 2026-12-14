@@ -133,6 +133,7 @@ jobs:
           gate-run-id: ${{ needs.journey-gate.result == 'success' && github.run_id || '' }}
 
       - name: Upload same-run Marketplace candidate artifact
+        id: upload-marketplace-candidate
         if: inputs.flow == 'platform'
         env:
           RELEASE_PREFLIGHT_COVERAGE: hosted-only
@@ -155,6 +156,56 @@ jobs:
           path: .kb/release/bundle
           if-no-files-found: error
           retention-days: 30
+
+      - name: Download the uploaded same-run candidate artifacts for S-353.1 evidence
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Requires uploaded same-run artifacts from the hosted Actions service; failure fails the candidate job and blocks candidate/canary delivery without changing prior gate results.
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-candidate-${{ inputs.candidate_id }}
+          path: ${{ runner.temp }}/s353-1-candidate/platform
+
+      - name: Download the uploaded same-run Marketplace artifact for S-353.1 evidence
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Requires uploaded same-run artifacts from the hosted Actions service; failure fails the candidate job and blocks candidate/canary delivery without changing prior gate results.
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: marketplace-candidate-${{ inputs.candidate_id }}
+          path: ${{ runner.temp }}/s353-1-candidate/marketplace
+
+      - name: Verify same-run candidate artifact API digests and contents
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Requires the hosted Actions artifact API and same-run upload metadata; failure fails the candidate job and blocks candidate/canary delivery without changing prior gate results.
+          GITHUB_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          RUN_ID: ${{ github.run_id }}
+          VERSION: ${{ inputs.version }}
+          PLATFORM_ARTIFACT_ID: ${{ steps.upload-candidate.outputs.artifact-id }}
+          MARKETPLACE_ARTIFACT_ID: ${{ steps.upload-marketplace-candidate.outputs.artifact-id }}
+          PLATFORM_ARTIFACT_DIGEST: ${{ steps.upload-candidate.outputs.artifact-digest }}
+          MARKETPLACE_ARTIFACT_DIGEST: ${{ steps.upload-marketplace-candidate.outputs.artifact-digest }}
+          PLATFORM_ARTIFACT_DIR: ${{ runner.temp }}/s353-1-candidate/platform
+          MARKETPLACE_ARTIFACT_DIR: ${{ runner.temp }}/s353-1-candidate/marketplace
+        run: >-
+          node e2e/journey/verify_release_candidate_artifacts.mjs
+          --candidate-id "$CANDIDATE_ID"
+          --commit-sha "$COMMIT_SHA"
+          --run-id "$RUN_ID"
+          --version "$VERSION"
+          --platform-artifact-id "$PLATFORM_ARTIFACT_ID"
+          --marketplace-artifact-id "$MARKETPLACE_ARTIFACT_ID"
+          --platform-digest "$PLATFORM_ARTIFACT_DIGEST"
+          --marketplace-digest "$MARKETPLACE_ARTIFACT_DIGEST"
+          --platform-dir "$PLATFORM_ARTIFACT_DIR"
+          --marketplace-dir "$MARKETPLACE_ARTIFACT_DIR"
+          --plan-path .kb/release/plans/root/current/plan.json
 
       - name: Record hosted artifact digest outside the bundle
         env:
