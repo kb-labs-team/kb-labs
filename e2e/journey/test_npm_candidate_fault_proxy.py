@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 from pathlib import Path
@@ -15,6 +16,8 @@ from npm_candidate_fault_proxy import NpmCandidateFaultProxy
 from invocations import CompletedProcess
 from installer_case_steps import (_s353_artifact_directory, _s353_attempt_root,
                                   _s353_assert_lock_for_index, _s353_test_index,
+                                  _native_source_aligned_test_index,
+                                  _build_native_release_index_sealer,
                                   _s353_json_command, gateway_registry_path)
 
 
@@ -225,8 +228,14 @@ class NpmCandidateFaultProxyTests(unittest.TestCase):
             original = {
                 "digest": "candidate-digest",
                 "channels": {"stable": "2.4.0"},
-                "platforms": [{"package": "@kb-labs/core-runtime", "version": "2.4.0",
-                               "binaries": [{"url": "http://origin:8080/journey-candidate/binaries/2.4.0/kb-create-linux-amd64"}]}],
+                "platforms": [{"id": "platform", "package": "@kb-labs/core-runtime", "version": "2.4.0",
+                               "runtimeArtifacts": [{"package": "@kb-labs/core-platform", "version": "2.4.0",
+                                                     "tarball": "http://verdaccio:4873/@kb-labs/core-platform/-/core-platform-2.4.0.tgz", "sha256": "c" * 64,
+                                                     "integrity": "sha512-runtime"}],
+                               "binaries": [{"id": "kb-create", "version": "2.4.0", "os": "darwin",
+                                             "arch": "arm64", "url": "http://origin:8080/journey-candidate/binaries/2.4.0/kb-create-darwin-arm64",
+                                             "sha256": "d" * 64, "integrity": "sha512-binary", "sri": "sha512-binary-sri",
+                                             "filename": "kb-create-darwin-arm64", "sizeBytes": 37}]}],
                 "marketplaceDefaults": [{"id": "fs", "package": self.package, "version": self.version,
                                          "platformVersion": "2.4.0", "sha256": "a" * 64,
                                          "integrity": "sha512-test", "runtimeDependencies": [],
@@ -244,6 +253,9 @@ class NpmCandidateFaultProxyTests(unittest.TestCase):
                 output_path = Path(args[args.index("--output") + 1])
                 derived = json.loads(original_path.read_text())
                 derived["marketplaceDefaults"][0]["source"]["url"] = args[args.index("--package-registry") + 1]
+                derived["platforms"][0]["runtimeArtifacts"][0]["tarball"] = (
+                    args[args.index("--package-registry") + 1]
+                    + "/@kb-labs/core-platform/-/core-platform-2.4.0.tgz")
                 output_path.write_text(json.dumps(derived))
                 return CompletedProcess(args, 0, "", "")
 
@@ -259,6 +271,173 @@ class NpmCandidateFaultProxyTests(unittest.TestCase):
             self.assertEqual(derived["marketplaceDefaults"][0]["sha256"], original["marketplaceDefaults"][0]["sha256"])
             self.assertEqual(derived["marketplaceDefaults"][0]["integrity"], original["marketplaceDefaults"][0]["integrity"])
             self.assertEqual(original_path.read_text(), json.dumps(original))
+
+    def test_native_test_index_keeps_candidate_separate_and_records_both_hashes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            home = workspace / "home"
+            home.mkdir()
+            candidate = workspace / ".journey/release/journey-candidate"
+            candidate.mkdir(parents=True)
+            packages = workspace / "e2e/packages"
+            packages.mkdir(parents=True)
+            original = {
+                "digest": "original-candidate-digest",
+                "channels": {"stable": "2.4.0"},
+                "platforms": [{"id": "platform", "package": "@kb-labs/core-runtime", "version": "2.4.0",
+                               "runtimeArtifacts": [{"package": "@kb-labs/core-platform", "version": "2.4.0",
+                                                     "tarball": "http://verdaccio:4873/@kb-labs/core-platform/-/core-platform-2.4.0.tgz", "sha256": "c" * 64,
+                                                     "integrity": "sha512-runtime"}],
+                               "binaries": [{"id": "kb-create", "version": "2.4.0", "os": "darwin",
+                                             "arch": "arm64", "url": "http://origin:8080/journey-candidate/binaries/2.4.0/kb-create-darwin-arm64",
+                                             "sha256": "d" * 64, "integrity": "sha512-binary", "sri": "sha512-binary-sri",
+                                             "filename": "kb-create-darwin-arm64", "sizeBytes": 37}]}],
+                "marketplaceDefaults": [{"id": "fs", "package": self.package, "version": self.version,
+                                         "platformVersion": "2.4.0", "sha256": "a" * 64,
+                                         "integrity": "sha512-test", "runtimeDependencies": [],
+                                         "source": {"kind": "npm", "url": "http://verdaccio:4873"}}],
+            }
+            original_path = candidate / "release-index.json"
+            original_bytes = (json.dumps(original) + "\n").encode()
+            original_path.write_bytes(original_bytes)
+            (candidate / "candidate-provenance.json").write_text(json.dumps({
+                "sourceCommit": "1" * 40, "sourceTree": "2" * 40,
+            }))
+
+            def execute(args, **_kwargs):
+                if "verify" in args:
+                    return CompletedProcess(args, 0, "", "")
+                output_path = Path(args[args.index("--output") + 1])
+                derived = json.loads(original_path.read_text())
+                derived["digest"] = "derived-test-index-digest"
+                registry_url = args[args.index("--package-registry") + 1]
+                derived["marketplaceDefaults"][0]["source"]["url"] = registry_url
+                derived["platforms"][0]["runtimeArtifacts"][0]["tarball"] = (
+                    registry_url + "/@kb-labs/core-platform/-/core-platform-2.4.0.tgz")
+                output_path.write_text(json.dumps(derived) + "\n")
+                return CompletedProcess(args, 0, "", "")
+
+            def build_native_sealer(*, output, **_kwargs):
+                output.write_bytes(b"native macOS sealer fixture")
+                return "darwin", "arm64"
+
+            env = {
+                "HOME": str(home), "KB_JOURNEY_WORKSPACE_ROOT": str(workspace),
+                "KB_JOURNEY_EXPECTED_SOURCE_COMMIT": "1" * 40,
+                "KB_JOURNEY_EXPECTED_SOURCE_TREE": "2" * 40,
+            }
+            with patch("installer_case_steps._build_native_release_index_sealer",
+                       side_effect=build_native_sealer), \
+                 patch("installer_case_steps.evidence_run_command", side_effect=execute):
+                derived_path, identity = _native_source_aligned_test_index(
+                    original_index=original_path, registry_url="http://127.0.0.1:49387", env=env)
+
+            derived = json.loads(derived_path.read_text())
+            candidate_identity = identity["originalCandidate"]
+            derived_identity = identity["derivedTestIndex"]
+            self.assertEqual(original_path.read_bytes(), original_bytes)
+            for field in ("id", "package", "version", "platformVersion", "sha256", "integrity",
+                          "runtimeDependencies"):
+                self.assertEqual(derived["marketplaceDefaults"][0][field],
+                                 original["marketplaceDefaults"][0][field])
+            self.assertEqual(derived["marketplaceDefaults"][0]["source"],
+                             {"kind": "npm", "url": "http://127.0.0.1:49387"})
+            expected_runtime = dict(original["platforms"][0]["runtimeArtifacts"][0])
+            expected_runtime["tarball"] = (
+                "http://127.0.0.1:49387/@kb-labs/core-platform/-/core-platform-2.4.0.tgz")
+            self.assertEqual(derived["platforms"][0]["runtimeArtifacts"], [expected_runtime])
+            self.assertEqual(derived["platforms"][0]["binaries"], original["platforms"][0]["binaries"])
+            self.assertEqual(candidate_identity["sha256"], hashlib.sha256(original_bytes).hexdigest())
+            self.assertEqual(derived_identity["sha256"], hashlib.sha256(derived_path.read_bytes()).hexdigest())
+            self.assertNotEqual(candidate_identity["sha256"], derived_identity["sha256"])
+            self.assertEqual(candidate_identity["releaseDigest"], "original-candidate-digest")
+            self.assertEqual(derived_identity["releaseDigest"], "derived-test-index-digest")
+            self.assertEqual(identity["sealer"]["goos"], "darwin")
+            self.assertEqual(identity["sealer"]["goarch"], "arm64")
+            evidence_path = Path(identity["evidencePath"])
+            evidence = json.loads(evidence_path.read_text())
+            self.assertEqual(evidence["originalCandidate"], candidate_identity)
+            self.assertEqual(evidence["derivedTestIndex"], derived_identity)
+
+    def test_native_test_index_rejects_runtime_or_binary_mutation(self):
+        for field, mutation in (("runtimeArtifacts", "sha256"), ("binaries", "sha256"),
+                                ("runtimeArtifacts", "tarball")):
+            with self.subTest(field=field, mutation=mutation), tempfile.TemporaryDirectory() as temporary:
+                workspace = Path(temporary)
+                home = workspace / "home"
+                home.mkdir()
+                candidate = workspace / ".journey/release/journey-candidate"
+                candidate.mkdir(parents=True)
+                (workspace / "e2e/packages").mkdir(parents=True)
+                original = {
+                    "digest": "original-digest", "channels": {"stable": "2.4.0"},
+                    "platforms": [{"id": "platform", "package": "@kb-labs/core-runtime", "version": "2.4.0",
+                                   "runtimeArtifacts": [{"package": "@kb-labs/core-platform", "version": "2.4.0",
+                                                         "tarball": "http://verdaccio:4873/@kb-labs/core-platform/-/core-platform-2.4.0.tgz", "sha256": "c" * 64,
+                                                         "integrity": "sha512-runtime"}],
+                                   "binaries": [{"id": "kb-create", "version": "2.4.0", "os": "darwin",
+                                                 "arch": "arm64", "url": "http://origin/kb-create-darwin-arm64",
+                                                 "sha256": "d" * 64, "integrity": "sha512-binary",
+                                                 "sri": "sha512-binary-sri"}]}],
+                    "marketplaceDefaults": [{"id": "fs", "package": self.package, "version": self.version,
+                                             "platformVersion": "2.4.0", "sha256": "a" * 64,
+                                             "integrity": "sha512-test", "runtimeDependencies": [],
+                                             "source": {"kind": "npm", "url": "http://verdaccio:4873"}}],
+                }
+                original_path = candidate / "release-index.json"
+                original_path.write_text(json.dumps(original) + "\n")
+                (candidate / "candidate-provenance.json").write_text(json.dumps({
+                    "sourceCommit": "1" * 40, "sourceTree": "2" * 40,
+                }))
+
+                def execute(args, **_kwargs):
+                    if "verify" in args:
+                        return CompletedProcess(args, 0, "", "")
+                    derived = json.loads(original_path.read_text())
+                    derived["digest"] = "derived-digest"
+                    registry_url = args[args.index("--package-registry") + 1]
+                    derived["marketplaceDefaults"][0]["source"]["url"] = registry_url
+                    derived["platforms"][0]["runtimeArtifacts"][0]["tarball"] = (
+                        registry_url + "/@kb-labs/core-platform/-/core-platform-2.4.0.tgz")
+                    if mutation == "tarball":
+                        derived["platforms"][0][field][0][mutation] = (
+                            "http://unexpected.example/@kb-labs/core-platform/-/core-platform-2.4.0.tgz")
+                    else:
+                        derived["platforms"][0][field][0][mutation] = "e" * 64
+                    Path(args[args.index("--output") + 1]).write_text(json.dumps(derived) + "\n")
+                    return CompletedProcess(args, 0, "", "")
+
+                def build_native_sealer(*, output, **_kwargs):
+                    output.write_bytes(b"native macOS sealer fixture")
+                    return "darwin", "arm64"
+
+                env = {"HOME": str(home), "KB_JOURNEY_WORKSPACE_ROOT": str(workspace),
+                       "KB_JOURNEY_EXPECTED_SOURCE_COMMIT": "1" * 40,
+                       "KB_JOURNEY_EXPECTED_SOURCE_TREE": "2" * 40}
+                with patch("installer_case_steps._build_native_release_index_sealer",
+                           side_effect=build_native_sealer), \
+                     patch("installer_case_steps.evidence_run_command", side_effect=execute):
+                    message = ("changed candidate runtime artifact URL beyond the expected registry origin"
+                               if mutation == "tarball" else
+                               f"changed candidate platform runtime artifact identity or digest"
+                               if field == "runtimeArtifacts" else
+                               f"changed candidate platform binaries")
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        _native_source_aligned_test_index(
+                            original_index=original_path, registry_url="http://127.0.0.1:49387", env=env)
+
+    def test_native_sealer_refuses_non_darwin_go_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            output = workspace / "sealer"
+            result = CompletedProcess(["go", "env", "GOOS", "GOARCH"], 0, "linux\narm64\n", "")
+            with patch("installer_case_steps.platform.machine", return_value="arm64"), \
+                 patch("installer_case_steps.evidence_run_command", return_value=result) as run:
+                with self.assertRaisesRegex(RuntimeError, "Go target does not match"):
+                    _build_native_release_index_sealer(workspace=workspace, output=output, env={})
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0], ["go", "env", "GOOS", "GOARCH"])
+            self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

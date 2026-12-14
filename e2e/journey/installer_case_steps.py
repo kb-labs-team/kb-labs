@@ -1969,8 +1969,11 @@ def run_port_conflict_step(*, mode: str, launcher: str, stable_index: Path,
 
 def verify_package_manager_failure_diagnostic(*, launcher: str, stable_index: Path,
                                               platform_root: Path, registry: str,
-                                              run_command: CommandRunner) -> None:
+                                              run_command: CommandRunner,
+                                              fixture_index: Path | None = None,
+                                              fixture_identity: Mapping[str, object] | None = None) -> str | None:
     """Prove apply retains a redacted package-manager tail and full transcript."""
+    install_index = fixture_index or stable_index
     failure_root = platform_root.parent / "pc001-pnpm-failure-root"
     request_path = platform_root.parent / "pc001-pnpm-failure-request.json"
     fake_bin = platform_root.parent / "pc001-pnpm-failure-bin"
@@ -1979,8 +1982,9 @@ def verify_package_manager_failure_diagnostic(*, launcher: str, stable_index: Pa
     def assert_failure_diagnostic() -> None:
         plan = _json_command(
             run_command,
-            [launcher, "plan", "--json", "--index", str(stable_index), "--platform-root", str(failure_root),
-             "--service-profile", "default", "--scenario", "commit", "--registry", registry],
+            [launcher, "plan", "--json", "--index", str(install_index), "--platform-root", str(failure_root),
+             "--service-profile", "default", "--scenario", "commit", "--registry", registry,
+             "--marketplace-npm-url", registry],
             "PC-001 package-manager failure plan",
         ).get("plan", {})
         request = plan.get("request")
@@ -1994,8 +1998,9 @@ def verify_package_manager_failure_diagnostic(*, launcher: str, stable_index: Pa
         failure_env = dict(os.environ)
         failure_env["PATH"] = str(fake_bin) + os.pathsep + failure_env.get("PATH", "")
         result = run_command(
-            [launcher, "apply", "--json", "--index", str(stable_index), "--input", str(request_path),
-             "--platform-root", str(failure_root), "--registry", registry],
+            [launcher, "apply", "--json", "--index", str(install_index), "--input", str(request_path),
+             "--platform-root", str(failure_root), "--registry", registry,
+             "--marketplace-npm-url", registry],
             env=failure_env,
         )
         _, error = _diagnostic(result, "PC-001 package-manager failure")
@@ -2012,6 +2017,15 @@ def verify_package_manager_failure_diagnostic(*, launcher: str, stable_index: Pa
             raise RuntimeError("package-manager failure omitted its redacted installer transcript or diagnostic dossier")
 
     assert_failure_diagnostic()
+    if fixture_identity is None:
+        return None
+    original = fixture_identity.get("originalCandidate", {})
+    derived = fixture_identity.get("derivedTestIndex", {})
+    return ("Used a source-aligned derived test index; original candidate identity remains separately recorded: "
+            f"candidate sha256={original.get('sha256')}, releaseDigest={original.get('releaseDigest')}; "
+            f"test-index sha256={derived.get('sha256')}, releaseDigest={derived.get('releaseDigest')}, "
+            f"Marketplace source={derived.get('marketplaceSourceUrl')}; identity evidence="
+            f"{fixture_identity.get('evidencePath')}.")
 
 
 def verify_request_file_gateway_input(*, launcher: str, stable_index: Path,
@@ -4144,6 +4158,92 @@ def run_s353_workflow_default_storage_step(*, launcher: str, stable_index: Path,
             raise RuntimeError("S-353.2 default-storage record does not match the successful e2e-hello run")
 
 
+def _assert_candidate_platform_assets_preserved(original: Mapping[str, object],
+                                                derived: Mapping[str, object],
+                                                registry_url: str) -> None:
+    """Preserve sealed bytes while allowing runtime tarballs' expected registry origin change."""
+    def platform_rows(index: Mapping[str, object]) -> dict[tuple[str, str, str], Mapping[str, object]]:
+        rows = index.get("platforms")
+        if not isinstance(rows, list) or not rows:
+            raise RuntimeError("release index omitted platform asset rows")
+        result: dict[tuple[str, str, str], Mapping[str, object]] = {}
+        for row in rows:
+            if not isinstance(row, Mapping):
+                raise RuntimeError("release index contains an invalid platform asset row")
+            key = tuple(row.get(field) for field in ("id", "version", "package"))
+            if any(not isinstance(value, str) or not value for value in key):
+                raise RuntimeError("release index platform asset row omitted its ID, version, or package")
+            if key in result:
+                raise RuntimeError(f"release index contains duplicate platform asset row {key!r}")
+            result[key] = row
+        return result
+
+    def origin(value: object) -> tuple[str, str, int | None] | None:
+        if not isinstance(value, str):
+            return None
+        try:
+            parsed = urlsplit(value)
+            if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+                return None
+            return parsed.scheme.lower(), parsed.hostname.lower(), parsed.port
+        except ValueError:
+            return None
+
+    pins = original.get("marketplaceDefaults")
+    if not isinstance(pins, list):
+        raise RuntimeError("candidate index omitted source pins for platform artifact URL validation")
+    source_origins = {
+        origin(pin.get("source", {}).get("url"))
+        for pin in pins if isinstance(pin, Mapping) and isinstance(pin.get("source"), Mapping)
+    }
+    source_origins.discard(None)
+    expected_new_origin = origin(registry_url)
+    if len(source_origins) != 1 or expected_new_origin is None:
+        raise RuntimeError("candidate test index has ambiguous Marketplace registry origins")
+    old_origin = next(iter(source_origins))
+
+    before, after = platform_rows(original), platform_rows(derived)
+    if set(before) != set(after):
+        raise RuntimeError("derived test index changed candidate platform bundle identities")
+    for identity, original_platform in before.items():
+        derived_platform = after[identity]
+        if original_platform.get("binaries", []) != derived_platform.get("binaries", []):
+            raise RuntimeError(
+                f"derived test index changed candidate platform binaries for {identity[0]}@{identity[1]}"
+            )
+        runtime_before = original_platform.get("runtimeArtifacts", [])
+        runtime_after = derived_platform.get("runtimeArtifacts", [])
+        if (not isinstance(runtime_before, list) or not isinstance(runtime_after, list)
+                or len(runtime_before) != len(runtime_after)):
+            raise RuntimeError(
+                f"derived test index changed candidate platform runtimeArtifacts for {identity[0]}@{identity[1]}"
+            )
+        for before_artifact, after_artifact in zip(runtime_before, runtime_after):
+            if not isinstance(before_artifact, Mapping) or not isinstance(after_artifact, Mapping):
+                raise RuntimeError("candidate platform runtimeArtifacts contains an invalid row")
+            before_identity = {key: value for key, value in before_artifact.items() if key != "tarball"}
+            after_identity = {key: value for key, value in after_artifact.items() if key != "tarball"}
+            if before_identity != after_identity:
+                raise RuntimeError(
+                    f"derived test index changed candidate platform runtime artifact identity or digest "
+                    f"for {before_artifact.get('package')}@{before_artifact.get('version')}"
+                )
+            before_url, after_url = before_artifact.get("tarball"), after_artifact.get("tarball")
+            try:
+                before_parts = urlsplit(before_url) if isinstance(before_url, str) else None
+                after_parts = urlsplit(after_url) if isinstance(after_url, str) else None
+            except ValueError:
+                before_parts = after_parts = None
+            if (before_parts is None or after_parts is None or origin(before_url) != old_origin
+                    or origin(after_url) != expected_new_origin
+                    or (before_parts.path, before_parts.query, before_parts.fragment) !=
+                    (after_parts.path, after_parts.query, after_parts.fragment)):
+                raise RuntimeError(
+                    f"derived test index changed candidate runtime artifact URL beyond the expected registry origin "
+                    f"for {before_artifact.get('package')}@{before_artifact.get('version')}"
+                )
+
+
 def _s353_test_index(*, workspace: Path, candidate_root: Path, original_index: Path,
                      packages: Path, output: Path, sealer: Path, registry_url: str,
                      env: Mapping[str, str]) -> Path:
@@ -4209,6 +4309,7 @@ def _s353_test_index(*, workspace: Path, candidate_root: Path, original_index: P
     derived = json.loads(output.read_text(encoding="utf-8"))
     if stable_platform_version(derived) != stable_platform_version(original):
         raise RuntimeError("S-353.3 derived index changed the exact candidate platform version")
+    _assert_candidate_platform_assets_preserved(original, derived, registry_url)
     def pins(index: dict) -> dict[tuple[str, str], dict]:
         return {(row.get("package"), row.get("version")): row
                 for row in index.get("marketplaceDefaults", []) if isinstance(row, dict)}
@@ -4223,6 +4324,80 @@ def _s353_test_index(*, workspace: Path, candidate_root: Path, original_index: P
         if derived_pin.get("source", {}).get("url") != registry_url:
             raise RuntimeError(f"S-353.3 derived index did not seal the run-owned source for {identity[0]}")
     return output
+
+
+def _native_source_aligned_test_index(*, original_index: Path, registry_url: str,
+                                      env: Mapping[str, str]) -> tuple[Path, dict[str, object]]:
+    """Reseal candidate pins for the native run-owned registry without changing package bytes."""
+    home = Path(env.get("HOME", ""))
+    workspace = Path(env.get("KB_JOURNEY_WORKSPACE_ROOT", "")).resolve()
+    if not home.is_dir() or not workspace.is_dir():
+        raise RuntimeError("native source-aligned test index requires the isolated HOME and workspace")
+    candidate_root = workspace / ".journey/release/journey-candidate"
+    packages = workspace / "e2e/packages"
+    if not packages.is_dir() or not candidate_root.is_dir():
+        raise RuntimeError("native source-aligned test index is missing verified candidate fixture inputs")
+
+    fixture_root = Path(tempfile.mkdtemp(prefix="native-source-aligned-index-", dir=home))
+    sealer = fixture_root / "kb-create-release-index-native"
+    target = _build_native_release_index_sealer(workspace=workspace, output=sealer, env=env)
+
+    derived_path = fixture_root / "release-index.json"
+    _s353_test_index(workspace=workspace, candidate_root=candidate_root,
+                     original_index=original_index, packages=packages, output=derived_path,
+                     sealer=sealer, registry_url=registry_url, env=env)
+    original_bytes = original_index.read_bytes()
+    derived_bytes = derived_path.read_bytes()
+    original = json.loads(original_bytes)
+    derived = json.loads(derived_bytes)
+    identity: dict[str, object] = {
+        "schema": "kb.journey.native-derived-index/v1",
+        "originalCandidate": {
+            "path": str(original_index),
+            "sha256": hashlib.sha256(original_bytes).hexdigest(),
+            "releaseDigest": original.get("digest"),
+        },
+        "derivedTestIndex": {
+            "path": str(derived_path),
+            "sha256": hashlib.sha256(derived_bytes).hexdigest(),
+            "releaseDigest": derived.get("digest"),
+            "marketplaceSourceUrl": registry_url,
+            "packagePinsPreserved": True,
+        },
+        "sealer": {"path": str(sealer), "goos": target[0], "goarch": target[1]},
+    }
+    evidence_root = Path(env.get("KB_JOURNEY_INVOCATIONS", str(fixture_root)))
+    evidence_root.mkdir(parents=True, exist_ok=True)
+    identity_path = evidence_root / "pc001-source-aligned-index-identity.json"
+    identity["evidencePath"] = str(identity_path)
+    identity_path.write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return derived_path, identity
+
+
+def _build_native_release_index_sealer(*, workspace: Path, output: Path,
+                                       env: Mapping[str, str]) -> tuple[str, str]:
+    """Compile the sealer for this macOS runner; never execute the Linux artifact sealer."""
+    native_env = dict(env)
+    native_env.pop("GOOS", None)
+    native_env.pop("GOARCH", None)
+    native_env["CGO_ENABLED"] = "0"
+    native_env["GOTOOLCHAIN"] = "local"
+    cwd = str(workspace / "tools/kb-create")
+    toolchain = evidence_run_command(["go", "env", "GOOS", "GOARCH"], cwd=cwd,
+                                    env=native_env, timeout=30)
+    target = toolchain.stdout.split()
+    expected_arch = {"x86_64": "amd64", "amd64": "amd64", "arm64": "arm64", "aarch64": "arm64"}.get(
+        platform.machine().lower())
+    if (toolchain.returncode != 0 or len(target) != 2 or target[0] != "darwin"
+            or target[1] != expected_arch):
+        raise RuntimeError("native release-index sealer Go target does not match the macOS runner architecture")
+    built = evidence_run_command(
+        ["go", "build", "-trimpath", "-o", str(output), "./v2/cmd/kb-create-release-index"],
+        cwd=cwd, env=native_env, timeout=300)
+    if built.returncode != 0 or not output.is_file():
+        details = (built.stderr or built.stdout or "").strip()[-1000:]
+        raise RuntimeError(f"could not build the native macOS release-index sealer: {details}")
+    return target[0], target[1]
 
 
 def run_s353_marketplace_install_failures_step(*, launcher: str, stable_index: Path,
@@ -4815,10 +4990,19 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
     journey.step_guard = installer_primary_host_guard(platform_root, launcher, run_command)
     journey.step("compare installed candidate bytes with sealed provenance", "platform.install",
                  lambda: verify_installed_candidate_provenance(installed_root), cases=["PC-001.19"])
+    def package_manager_failure_journey_step() -> str | None:
+        fixture_index = None
+        fixture_identity = None
+        if env and env.get("KB_JOURNEY_NATIVE_ROOT"):
+            fixture_index, fixture_identity = _native_source_aligned_test_index(
+                original_index=stable_index, registry_url=registry, env=env)
+        return verify_package_manager_failure_diagnostic(
+            launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+            registry=registry, run_command=run_command,
+            fixture_index=fixture_index, fixture_identity=fixture_identity)
+
     journey.step("report package-manager stderr when exact-artifact apply fails", "platform.install",
-                 lambda: verify_package_manager_failure_diagnostic(
-                     launcher=launcher, stable_index=stable_index, platform_root=platform_root,
-                     registry=registry, run_command=run_command),
+                 package_manager_failure_journey_step,
                  cases=["PC-001.2"])
     journey.step("refuse candidate-derived package bytes that disagree with provenance", "platform.install",
                  lambda: run_candidate_provenance_mismatch_step(

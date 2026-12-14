@@ -937,8 +937,12 @@ class InstallerCaseStepsTest(unittest.TestCase):
             log.write_text(stderr + "\n")
             diagnostic = home / "apply.json"
             diagnostic.write_text("{}\n")
+            derived_index = home / "source-aligned-index.json"
+            derived_index.write_text("sealed test index\n")
+            calls = []
 
             def run_command(args, **kwargs):
+                calls.append(args)
                 if args[1] == "plan":
                     payload = {"ok": True, "data": {"plan": {"request": {
                         "platformRoot": str(failure_root),
@@ -960,10 +964,21 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 }
                 return subprocess.CompletedProcess(args, 1, json.dumps({"ok": False, "error": error}), "")
 
-            verify_package_manager_failure_diagnostic(
+            message = verify_package_manager_failure_diagnostic(
                 launcher="kb-create", stable_index=index, platform_root=platform_root,
                 registry="http://registry.test", run_command=run_command,
+                fixture_index=derived_index,
+                fixture_identity={
+                    "originalCandidate": {"sha256": "a" * 64, "releaseDigest": "candidate"},
+                    "derivedTestIndex": {"sha256": "b" * 64, "releaseDigest": "test-index",
+                                         "marketplaceSourceUrl": "http://registry.test"},
+                },
             )
+            for args in calls:
+                self.assertEqual(args[args.index("--index") + 1], str(derived_index))
+                self.assertEqual(args[args.index("--marketplace-npm-url") + 1], "http://registry.test")
+            self.assertIn("candidate sha256=" + "a" * 64, message)
+            self.assertIn("test-index sha256=" + "b" * 64, message)
 
             def dropped_stderr(args, **kwargs):
                 result = run_command(args, **kwargs)
@@ -977,6 +992,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 verify_package_manager_failure_diagnostic(
                     launcher="kb-create", stable_index=index, platform_root=platform_root,
                     registry="http://registry.test", run_command=dropped_stderr,
+                    fixture_index=derived_index,
                 )
 
     def test_diagnostic_hint_contains_the_command_declared_in_details(self):
