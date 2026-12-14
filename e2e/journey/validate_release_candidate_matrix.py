@@ -59,7 +59,8 @@ def artifact_scopes(report_dir: Path) -> list[Path]:
     return [report_dir]
 
 
-def native_execution_problems(report_dir: Path, candidate: dict[str, Any]) -> list[str]:
+def native_execution_problems(report_dir: Path, candidate: dict[str, Any],
+                              original_index: Path | None = None) -> list[str]:
     problems = []
     scopes = artifact_scopes(report_dir)
     execution_paths = [(scope, path) for scope in scopes
@@ -80,6 +81,35 @@ def native_execution_problems(report_dir: Path, candidate: dict[str, Any]) -> li
             continue
         if value.get("status") != "PASS":
             problems.append(f"native execution manifest {path} did not complete with PASS")
+        aligned = value.get("sourceAlignedIndex")
+        if aligned is not None:
+            try:
+                from native_source_aligned_index import validate_source_aligned_index_pair
+                if original_index is None or not isinstance(aligned, dict):
+                    raise ValueError("original candidate index is unavailable")
+                index_rel, identity_rel = aligned.get("indexPath"), aligned.get("identityPath")
+                if not isinstance(index_rel, str) or not isinstance(identity_rel, str):
+                    raise ValueError("derived index evidence paths are malformed")
+                for rel in (Path(index_rel), Path(identity_rel)):
+                    if rel.is_absolute() or ".." in rel.parts:
+                        raise ValueError("derived index evidence path is unsafe")
+                derived_path, identity_path = path.parent / index_rel, path.parent / identity_rel
+                derived_bytes = derived_path.read_bytes()
+                identity = json.loads(identity_path.read_text(encoding="utf-8"))
+                derived_index = json.loads(derived_bytes)
+                original_bytes = original_index.read_bytes()
+                original_value = json.loads(original_bytes)
+                validate_source_aligned_index_pair(original_value, derived_index, aligned["registryUrl"])
+                if (hashlib.sha256(derived_bytes).hexdigest() != aligned.get("indexSha256")
+                        or hashlib.sha256(original_bytes).hexdigest() != aligned.get("originalIndexSha256")
+                        or identity.get("originalCandidate", {}).get("sha256") != aligned.get("originalIndexSha256")
+                        or identity.get("derivedTestIndex", {}).get("sha256") != aligned.get("indexSha256")
+                        or identity.get("derivedTestIndex", {}).get("marketplaceSourceUrl") != aligned.get("registryUrl")
+                        or identity.get("originalCandidate", {}).get("releaseDigest") != candidate.get("releaseDigest")
+                        or identity.get("derivedTestIndex", {}).get("releaseDigest") != aligned.get("releaseDigest")):
+                    raise ValueError("derived index identity does not match the verified candidate")
+            except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
+                problems.append(f"native source-aligned index evidence is invalid: {error}")
         for field in ("sourceCommit", "sourceTree", "releaseIndexSha256", "releaseDigest", "inventorySha256"):
             if value.get(field) != candidate.get(field):
                 problems.append(f"native execution manifest {path} has mismatched candidate {field}")
@@ -125,6 +155,13 @@ def native_execution_problems(report_dir: Path, candidate: dict[str, Any]) -> li
                 if (not isinstance(marker, dict) or marker.get("runId") != run_id
                         or marker.get("runnerSelector") != selector or marker.get("exitCode") != 0):
                     problems.append(f"native runner {selector} report is not bound to its successful execution")
+                if isinstance(aligned, dict) and isinstance(report, dict):
+                    case_run = report.get("case_run", {})
+                    report_aligned = case_run.get("sourceAlignedIndex") if isinstance(case_run, dict) else None
+                    if (not isinstance(report_aligned, dict)
+                            or report_aligned.get("indexSha256") != aligned.get("indexSha256")
+                            or report_aligned.get("releaseDigest") != aligned.get("releaseDigest")):
+                        problems.append(f"native runner {selector} report is not bound to the derived index")
                 referenced_reports.add((scope.name, relative.as_posix()))
     promoted = {(scope.name, path.relative_to(scope).as_posix())
                 for scope in scopes for path in scope.glob("*-native-macos-*.json")}
@@ -173,7 +210,7 @@ def validate(*, report_dir: Path, catalog: Path, release_index: Path,
         expected_release_digest=candidate["releaseDigest"],
         expected_inventory_sha256=candidate["inventorySha256"],
     ))
-    problems.extend(native_execution_problems(report_dir, candidate))
+    problems.extend(native_execution_problems(report_dir, candidate, release_index))
     return sorted(set(problems))
 
 

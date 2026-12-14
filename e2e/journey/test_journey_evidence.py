@@ -9,13 +9,29 @@ from pathlib import Path
 from unittest.mock import patch
 
 import invocations
-from journey_evidence import (apply_clean_install_case_evidence, capture_clean_install_artifacts,
+from journey_evidence import (apply_clean_install_case_evidence, bind_release_candidate_to_report, capture_clean_install_artifacts,
                               clean_install_evidence_profile, selected_owner_evidence_problems)
 from scoreboard import build_scoreboard
 from service_steps import Journey
 
 
 class CleanInstallCaseEvidenceTests(unittest.TestCase):
+    def test_native_source_aligned_report_keeps_original_candidate_and_distinct_receipt(self):
+        original_digest, derived_digest = "a" * 64, "b" * 64
+        report = {"case_run": {
+            "schema": "kb.qa-case-run/v3", "mode": "local", "profile": {"os": "darwin"},
+            "installedReleaseDigest": derived_digest,
+            "sourceAlignedIndex": {"releaseDigest": derived_digest, "indexSha256": "c" * 64},
+        }}
+        bound = bind_release_candidate_to_report(report, {
+            "sourceCommit": "1" * 40, "sourceTree": "2" * 40,
+            "releaseIndexSha256": "3" * 64, "releaseDigest": original_digest,
+            "inventorySha256": "4" * 64,
+        }, os_name="Darwin", require_installed_receipt=True)
+        self.assertEqual(bound["case_run"]["releaseCandidate"]["releaseDigest"], original_digest)
+        self.assertEqual(bound["case_run"]["installedReleaseDigest"], derived_digest)
+        self.assertEqual(bound["case_run"]["sourceAlignedIndex"]["indexSha256"], "c" * 64)
+
     def test_profile_uses_observed_node_major_and_cli_surface(self):
         with patch("journey_evidence.platform.system", return_value="Linux"), \
              patch("journey_evidence.probe_harness_command") as probe:

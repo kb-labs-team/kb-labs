@@ -154,6 +154,29 @@ def run_selection(plan: dict, *, root: Path, report_root: Path, environment: dic
     _PENDING_SIGNAL = None
     base = dict(os.environ if environment is None else environment)
     run_id = base.get("KB_JOURNEY_NATIVE_RUN_ID", "native-run")
+    derived_identity = None
+    original_index = root / ".journey/release/journey-candidate/release-index.json"
+    if base.get("KB_JOURNEY_NATIVE_ROOT") and base.get("KB_JOURNEY_REGISTRY"):
+        # Candidate provenance remains the builder index. Native installs use a
+        # run-owned reseal because their registry has a different origin.
+        from installer_case_steps import _native_source_aligned_test_index
+        fixture_env = dict(base)
+        fixture_env.setdefault("HOME", str(Path(base["KB_JOURNEY_NATIVE_ROOT"]) / "home"))
+        fixture_env["KB_JOURNEY_INVOCATIONS"] = str(report_root)
+        derived, derived_identity = _native_source_aligned_test_index(
+            original_index=original_index, registry_url=base["KB_JOURNEY_REGISTRY"], env=fixture_env)
+        retained = report_root / "source-aligned-release-index.json"
+        retained.write_bytes(derived.read_bytes())
+        retained_identity = dict(derived_identity)
+        retained_identity["derivedTestIndex"] = {
+            **derived_identity["derivedTestIndex"], "path": "source-aligned-release-index.json",
+        }
+        identity_path = report_root / "source-aligned-index-identity.json"
+        identity_path.write_text(json.dumps(retained_identity, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        base["KB_JOURNEY_NATIVE_DERIVED_INDEX"] = str(retained)
+        base["KB_JOURNEY_NATIVE_DERIVED_INDEX_SHA256"] = retained_identity["derivedTestIndex"]["sha256"]
+        base["KB_JOURNEY_NATIVE_DERIVED_RELEASE_DIGEST"] = retained_identity["derivedTestIndex"]["releaseDigest"]
+        base["KB_JOURNEY_NATIVE_SOURCE_ALIGNED_IDENTITY"] = str(identity_path)
     evidence_root = Path(base["KB_JOURNEY_NATIVE_REPORT_OUTPUT_ROOT"]) \
         if base.get("KB_JOURNEY_NATIVE_REPORT_OUTPUT_ROOT") else None
     status = 0
@@ -163,6 +186,11 @@ def run_selection(plan: dict, *, root: Path, report_root: Path, environment: dic
         if _PENDING_SIGNAL is not None:
             return 128 + _PENDING_SIGNAL
         env = runner_environment(plan, runner, base, report_root)
+        if derived_identity is not None:
+            env["KB_JOURNEY_NATIVE_DERIVED_INDEX"] = base["KB_JOURNEY_NATIVE_DERIVED_INDEX"]
+            env["KB_JOURNEY_NATIVE_DERIVED_INDEX_SHA256"] = base["KB_JOURNEY_NATIVE_DERIVED_INDEX_SHA256"]
+            env["KB_JOURNEY_NATIVE_DERIVED_RELEASE_DIGEST"] = base["KB_JOURNEY_NATIVE_DERIVED_RELEASE_DIGEST"]
+            env["KB_JOURNEY_NATIVE_SOURCE_ALIGNED_IDENTITY"] = base["KB_JOURNEY_NATIVE_SOURCE_ALIGNED_IDENTITY"]
         print(f"==> native Journey {runner['selector']} ({runner['front_door']}/{runner['scenario']}/{runner['variant']})",
               flush=True)
         process = start_background_command(
@@ -218,6 +246,14 @@ def run_selection(plan: dict, *, root: Path, report_root: Path, environment: dic
         "sourceTree": base.get("KB_JOURNEY_EXPECTED_SOURCE_TREE", ""),
         "releaseIndexSha256": base.get("KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256", ""),
         "releaseDigest": base.get("KB_JOURNEY_EXPECTED_RELEASE_DIGEST", ""),
+        "sourceAlignedIndex": {
+            "identityPath": "source-aligned-index-identity.json",
+            "indexPath": "source-aligned-release-index.json",
+            "indexSha256": base.get("KB_JOURNEY_NATIVE_DERIVED_INDEX_SHA256", ""),
+            "releaseDigest": base.get("KB_JOURNEY_NATIVE_DERIVED_RELEASE_DIGEST", ""),
+            "registryUrl": base.get("KB_JOURNEY_REGISTRY", ""),
+            "originalIndexSha256": base.get("KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256", ""),
+        } if derived_identity is not None else None,
         "inventorySha256": base.get("KB_JOURNEY_EXPECTED_INVENTORY_SHA256", ""),
         "runners": run_records,
     }, indent=2, sort_keys=True) + "\n", encoding="utf-8")

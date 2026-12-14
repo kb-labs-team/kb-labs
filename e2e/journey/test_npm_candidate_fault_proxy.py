@@ -19,11 +19,34 @@ from installer_case_steps import (_s353_artifact_directory, _s353_attempt_root,
                                   _s353_assert_lock_for_index, _s353_test_index,
                                   _s353_assert_installed_runtime_graph,
                                   _native_source_aligned_test_index,
+                                  _native_original_candidate_index,
                                   _build_native_release_index_sealer,
                                   _s353_json_command, gateway_registry_path)
 
 
 class NpmCandidateFaultProxyTests(unittest.TestCase):
+    def test_native_nested_fixture_selects_verified_original_candidate_not_installed_derived_index(self):
+        with tempfile.TemporaryDirectory(prefix="native-original-index-selection-") as temporary:
+            workspace = Path(temporary)
+            candidate = workspace / ".journey/release/journey-candidate/release-index.json"
+            candidate.parent.mkdir(parents=True)
+            original = {"digest": "a" * 64, "marketplaceDefaults": []}
+            candidate.write_text(json.dumps(original))
+            derived = workspace / "derived-release-index.json"
+            derived.write_text(json.dumps({"digest": "b" * 64}))
+            raw = candidate.read_bytes()
+            native_env = {
+                "KB_JOURNEY_NATIVE_ROOT": str(workspace / "native"),
+                "KB_JOURNEY_WORKSPACE_ROOT": str(workspace),
+                "KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256": hashlib.sha256(raw).hexdigest(),
+                "KB_JOURNEY_EXPECTED_RELEASE_DIGEST": "a" * 64,
+            }
+            self.assertEqual(_native_original_candidate_index(derived, native_env), candidate.resolve())
+            self.assertEqual(_native_original_candidate_index(derived, {}), derived)
+            native_env["KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256"] = "0" * 64
+            with self.assertRaisesRegex(RuntimeError, "does not match verified candidate identity"):
+                _native_original_candidate_index(derived, native_env)
+
     def test_s353_installed_runtime_graph_requires_exact_archives_and_peer_provider(self):
         with tempfile.TemporaryDirectory(prefix="s353-runtime-graph-") as temporary:
             root = Path(temporary)

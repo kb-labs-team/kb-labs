@@ -101,6 +101,14 @@ def layout_relative(identity: str, suffix: str) -> str:
 def saved_release_index(home: str | Path, environment: Mapping[str, str] | None = None) -> Path:
     """Resolve install.sh's release-index path from the same XDG data root it uses."""
     env = os.environ if environment is None else environment
+    native_index = env.get("KB_JOURNEY_NATIVE_DERIVED_INDEX")
+    if native_index:
+        if not env.get("KB_JOURNEY_NATIVE_ROOT"):
+            raise ValueError("native derived release index is only valid for a native Journey")
+        path = Path(native_index)
+        if not path.is_file():
+            raise ValueError("native derived release index is missing")
+        return path
     data_root = Path(env.get("XDG_DATA_HOME") or (Path(home) / ".local" / "share"))
     return data_root / "kb-create" / "release-index.json"
 

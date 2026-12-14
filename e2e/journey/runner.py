@@ -1541,7 +1541,8 @@ def capture_installed_receipt_digest(stream_receipt: dict | None = None) -> str:
         stream_digest = plan.get("releaseDigest") if isinstance(plan, dict) else None
         if not isinstance(stream_digest, str) or stream_digest.casefold() != digest:
             raise ValueError("operation result receipt digest does not match the installed receipt plan")
-    expected = BASE_ENV.get("KB_JOURNEY_EXPECTED_RELEASE_DIGEST")
+    expected = (BASE_ENV.get("KB_JOURNEY_NATIVE_DERIVED_RELEASE_DIGEST")
+                or BASE_ENV.get("KB_JOURNEY_EXPECTED_RELEASE_DIGEST"))
     if expected and expected.casefold() != digest:
         raise ValueError("installed receipt digest does not match the sealed candidate")
     CLEAN_INSTALL_RECEIPT_DIGEST = digest

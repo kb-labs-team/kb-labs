@@ -129,6 +129,17 @@ def _bind_release_candidate_reports(report_dir: Path, before: Mapping[Path, tupl
             raise ValueError(f"Journey report {path.name} receipt digest does not match installed platform")
         if installed_release_digest is not None:
             report["case_run"] = {**case_run, "installedReleaseDigest": installed_release_digest}
+            derived_digest = os.environ.get("KB_JOURNEY_NATIVE_DERIVED_RELEASE_DIGEST")
+            derived_sha = os.environ.get("KB_JOURNEY_NATIVE_DERIVED_INDEX_SHA256")
+            if derived_digest and derived_sha:
+                report["case_run"]["sourceAlignedIndex"] = {
+                    "releaseDigest": derived_digest.casefold(),
+                    "indexSha256": derived_sha.casefold(),
+                    "registryUrl": os.environ.get("KB_JOURNEY_REGISTRY", ""),
+                }
+                original_digest = identity.get("releaseDigest")
+                if isinstance(original_digest, str):
+                    report["case_run"]["candidateId"] = f"sha256:{original_digest.casefold()}"
         bound = bind_release_candidate_to_report(
             report, identity, os_name=platform.system(),
             require_installed_receipt=requires_installed_receipt)

@@ -16,6 +16,19 @@ class SavedReleaseIndexPathTests(unittest.TestCase):
         self.assertEqual(saved_release_index("/isolated/home", {}),
                          Path("/isolated/home/.local/share/kb-create/release-index.json"))
 
+    def test_native_source_aligned_index_override_requires_native_run_and_existing_file(self):
+        with tempfile.TemporaryDirectory(prefix="native-index-override-") as temporary:
+            derived = Path(temporary) / "derived.json"
+            derived.write_text("{}")
+            env = {"KB_JOURNEY_NATIVE_ROOT": temporary,
+                   "KB_JOURNEY_NATIVE_DERIVED_INDEX": str(derived)}
+            self.assertEqual(saved_release_index("/unused", env), derived)
+            with self.assertRaisesRegex(ValueError, "only valid for a native Journey"):
+                saved_release_index("/unused", {"KB_JOURNEY_NATIVE_DERIVED_INDEX": str(derived)})
+            with self.assertRaisesRegex(ValueError, "is missing"):
+                saved_release_index("/unused", {"KB_JOURNEY_NATIVE_ROOT": temporary,
+                                                  "KB_JOURNEY_NATIVE_DERIVED_INDEX": str(derived) + ".missing"})
+
 
 class FixtureHostTeardownTests(unittest.TestCase):
     def test_fixture_teardown_requires_a_stopped_status_and_removed_pid_record(self):

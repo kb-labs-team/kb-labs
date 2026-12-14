@@ -95,8 +95,13 @@ def bind_release_candidate_to_report(report: Mapping[str, Any],
 
     result = dict(report)
     bound_case_run = dict(case_run)
+    aligned = bound_case_run.get("sourceAlignedIndex")
+    aligned_receipt = (isinstance(aligned, Mapping)
+                       and aligned.get("releaseDigest") == bound_case_run.get("installedReleaseDigest")
+                       and isinstance(aligned.get("indexSha256"), str)
+                       and _DIGEST.fullmatch(aligned["indexSha256"]))
     if (require_installed_receipt
-            and bound_case_run.get("installedReleaseDigest") != release_digest):
+            and bound_case_run.get("installedReleaseDigest") != release_digest and not aligned_receipt):
         raise ValueError("Journey report is not bound to the installed candidate receipt")
     profile = case_run.get("profile")
     bound_profile = dict(profile) if isinstance(profile, Mapping) else {}
@@ -245,7 +250,13 @@ def release_candidate_matrix_problems(
             problems.add(f"{report_label} is missing a registered local runner identity")
             continue
         installed_digest = case_run.get("installedReleaseDigest")
-        if requires_installed_receipt and release_digest.casefold() != str(installed_digest).casefold():
+        aligned = case_run.get("sourceAlignedIndex")
+        valid_aligned = (os_name == "darwin" and isinstance(aligned, Mapping)
+                         and aligned.get("releaseDigest") == installed_digest
+                         and isinstance(aligned.get("indexSha256"), str)
+                         and _DIGEST.fullmatch(aligned["indexSha256"]))
+        if (requires_installed_receipt and release_digest.casefold() != str(installed_digest).casefold()
+                and not valid_aligned):
             problems.add(f"{report_label} installed receipt digest does not match candidate release digest")
             continue
         execution = report.get("execution")

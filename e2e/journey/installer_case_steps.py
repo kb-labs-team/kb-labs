@@ -4503,6 +4503,24 @@ def _native_source_aligned_test_index(*, original_index: Path, registry_url: str
     return derived_path, identity
 
 
+def _native_original_candidate_index(stable_index: Path, env: Mapping[str, str] | None) -> Path:
+    """Resolve the verified builder index when native installs consume a derived index."""
+    if not env or not env.get("KB_JOURNEY_NATIVE_ROOT"):
+        return Path(stable_index)
+    workspace = Path(env.get("KB_JOURNEY_WORKSPACE_ROOT", "")).resolve()
+    original = workspace / ".journey/release/journey-candidate/release-index.json"
+    if not original.is_file():
+        raise RuntimeError("native Journey original candidate index is missing")
+    raw = original.read_bytes()
+    expected_sha = env.get("KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256", "").casefold()
+    expected_digest = env.get("KB_JOURNEY_EXPECTED_RELEASE_DIGEST", "").casefold()
+    value = json.loads(raw)
+    if (not expected_sha or hashlib.sha256(raw).hexdigest() != expected_sha
+            or not isinstance(value, dict) or str(value.get("digest", "")).casefold() != expected_digest):
+        raise RuntimeError("native Journey original candidate index does not match verified candidate identity")
+    return original
+
+
 def _build_native_release_index_sealer(*, workspace: Path, output: Path,
                                        env: Mapping[str, str]) -> tuple[str, str]:
     """Compile the sealer for this macOS runner; never execute the Linux artifact sealer."""
@@ -4545,7 +4563,7 @@ def run_s353_marketplace_install_failures_step(*, launcher: str, stable_index: P
     source_packages = workspace / "e2e/packages"
     if not workspace.is_dir() or not source_packages.is_dir():
         raise RuntimeError("S-353.3 runner does not have the builder candidate workspace assets")
-    original_index = Path(stable_index)
+    original_index = _native_original_candidate_index(stable_index, base_env)
     candidate_index = candidate_root / "release-index.json"
     if not candidate_index.is_file():
         raise RuntimeError("S-353.3 builder candidate release index is missing")
@@ -4693,7 +4711,7 @@ def run_s353_observed_install_step(*, launcher: str, stable_index: Path,
         index_path = artifacts / "release-index-test.json"
         with NpmCandidateFaultProxy(registry) as marketplace_proxy:
             _s353_test_index(workspace=workspace, candidate_root=candidate_root,
-                             original_index=Path(stable_index), packages=packages,
+                             original_index=_native_original_candidate_index(stable_index, base_env), packages=packages,
                              output=index_path, sealer=sealer,
                              registry_url=marketplace_proxy.base_url, env=base_env)
             marketplace_proxy._load_local_packages(packages)
@@ -4806,7 +4824,7 @@ def run_s353_marketplace_update_rollback_step(*, launcher: str, stable_index: Pa
     if env is None or "HOME" not in env:
         raise RuntimeError("S-353.4/.5 require the isolated installed Journey environment")
     base_env = dict(env)
-    original_index = Path(stable_index)
+    original_index = _native_original_candidate_index(stable_index, base_env)
     workspace = Path(base_env.get("KB_JOURNEY_WORKSPACE_ROOT", "")).resolve()
     candidate_root = workspace / ".journey/release/journey-candidate"
     source_packages = workspace / "e2e/packages"
@@ -5124,7 +5142,8 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
         fixture_identity = None
         if env and env.get("KB_JOURNEY_NATIVE_ROOT"):
             fixture_index, fixture_identity = _native_source_aligned_test_index(
-                original_index=stable_index, registry_url=registry, env=env)
+                original_index=_native_original_candidate_index(stable_index, env),
+                registry_url=registry, env=env)
         return verify_package_manager_failure_diagnostic(
             launcher=launcher, stable_index=stable_index, platform_root=platform_root,
             registry=registry, run_command=run_command,
