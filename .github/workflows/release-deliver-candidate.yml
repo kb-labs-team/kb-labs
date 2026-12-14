@@ -53,18 +53,6 @@ jobs:
     name: Deliver ${{ inputs.candidate_id }} from ${{ inputs.channel }} channel
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    services:
-      verdaccio:
-        image: verdaccio/verdaccio:5
-        ports:
-          - 4873:4873
-        volumes:
-          - ${{ github.workspace }}/.kb/verdaccio/config.yaml:/verdaccio/conf/config.yaml:ro
-        options: >-
-          --health-cmd "wget -qO- http://127.0.0.1:4873/-/ping || exit 1"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
     steps:
       - name: Download immutable candidate bundle
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -117,6 +105,53 @@ jobs:
       - name: Install delivery tooling
         run: pnpm install --frozen-lockfile
 
+      - name: Start run-owned Verdaccio for hosted delivery coverage
+        env:
+          VERDACCIO_CONTAINER: kb-s3536-${{ github.run_id }}-${{ github.run_attempt }}
+          VERDACCIO_STORAGE: ${{ runner.temp }}/kb-s3536-verdaccio-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$VERDACCIO_STORAGE"
+          sudo chown -R 10001:65533 "$VERDACCIO_STORAGE"
+          docker run --detach --rm \
+            --name "$VERDACCIO_CONTAINER" \
+            --publish 127.0.0.1::4873 \
+            --volume "$GITHUB_WORKSPACE/.kb/verdaccio/config.yaml:/verdaccio/conf/config.yaml:ro" \
+            --volume "$VERDACCIO_STORAGE:/verdaccio/storage" \
+            verdaccio/verdaccio:5
+          registry_port="$(docker port "$VERDACCIO_CONTAINER" 4873/tcp | sed 's/.*://')"
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent "http://127.0.0.1:${registry_port}/-/ping" >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              docker logs "$VERDACCIO_CONTAINER"
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "KB_S3536_VERDACCIO_URL=http://127.0.0.1:${registry_port}" >> "$GITHUB_ENV"
+
+      - name: Verify candidate delivery and tag transition with run-owned Verdaccio
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: S-353.6 exercises production Marketplace delivery and registry-tag transition against this job's disposable Verdaccio. Failure blocks the subsequent delivery step but does not change results of earlier release gates; this does not dispatch release-promote or update the GitHub binary pointer.
+        run: >-
+          node --test
+          --test-name-pattern='S-353.6 hosted fixture'
+          tools/kb-create/scripts/deliver-marketplace-candidate.test.mjs
+
+      - name: Remove run-owned Verdaccio
+        if: always()
+        env:
+          VERDACCIO_CONTAINER: kb-s3536-${{ github.run_id }}-${{ github.run_attempt }}
+          VERDACCIO_STORAGE: ${{ runner.temp }}/kb-s3536-verdaccio-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          docker rm --force "$VERDACCIO_CONTAINER" >/dev/null 2>&1 || true
+          sudo chown -R "$(id -u):$(id -g)" "$VERDACCIO_STORAGE" 2>/dev/null || true
+          rm -rf "$VERDACCIO_STORAGE"
+
       - name: Build platform tooling
         # Delivery only invokes the CLI and release plugin. Building the full
         # workspace here needlessly serializes hundreds of unrelated packages
@@ -129,6 +164,32 @@ jobs:
           FLOW: ${{ inputs.flow }}
           CHANNEL: ${{ inputs.channel }}
         run: node .kb/workflows/scripts/resolve-candidate-gate.mjs --flow "$FLOW" --channel "$CHANNEL"
+
+      - name: Start clean canary registry at the policy target
+        if: inputs.channel == 'canary'
+        env:
+          VERDACCIO_CONTAINER: kb-canary-${{ github.run_id }}-${{ github.run_attempt }}
+          VERDACCIO_STORAGE: ${{ runner.temp }}/kb-canary-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$VERDACCIO_STORAGE"
+          sudo chown -R 10001:65533 "$VERDACCIO_STORAGE"
+          docker run --detach --rm \
+            --name "$VERDACCIO_CONTAINER" \
+            --publish 127.0.0.1:4873:4873 \
+            --volume "$GITHUB_WORKSPACE/.kb/verdaccio/config.yaml:/verdaccio/conf/config.yaml:ro" \
+            --volume "$VERDACCIO_STORAGE:/verdaccio/storage" \
+            verdaccio/verdaccio:5
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4873/-/ping >/dev/null; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              docker logs "$VERDACCIO_CONTAINER"
+              exit 1
+            fi
+            sleep 2
+          done
 
       - name: Deliver exact candidate tarballs
         env:
@@ -288,3 +349,14 @@ jobs:
             if [ "$attempt" -lt 5 ]; then sleep 20; fi
           done
           exit "$status"
+
+      - name: Remove run-owned canary registry
+        if: always() && inputs.channel == 'canary'
+        env:
+          VERDACCIO_CONTAINER: kb-canary-${{ github.run_id }}-${{ github.run_attempt }}
+          VERDACCIO_STORAGE: ${{ runner.temp }}/kb-canary-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          docker rm --force "$VERDACCIO_CONTAINER" >/dev/null 2>&1 || true
+          sudo chown -R "$(id -u):$(id -g)" "$VERDACCIO_STORAGE" 2>/dev/null || true
+          rm -rf "$VERDACCIO_STORAGE"

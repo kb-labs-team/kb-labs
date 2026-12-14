@@ -8,35 +8,40 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createMarketplaceReleaseManifest } from './marketplace-release-artifact.mjs';
 import { deliverMarketplaceCandidate, marketplacePromotionArtifacts, verifyMarketplaceCandidateRegistry } from './deliver-marketplace-candidate.mjs';
+import { transitionRegistryTags } from '../../../.kb/workflows/scripts/registry-tag-transition.mjs';
+import { platformFlowPolicies } from '../../../plugins/release/src/core/platform-flow-policy.mjs';
 
 const candidate = { id: 'candidate-abc', commitSha: 'a'.repeat(40), runId: '123456789', platformVersion: '2.0.0' };
 const packageName = '@kb-labs/adapters-fs';
 
-async function fixture(t, { adapterSDKRange = '2.0.0', includeMarketplaceDependency = false, marketplaceDependencyRange = '^1.0.0', includeMarketplacePlugin = false } = {}) {
+async function fixture(t, { adapterSDKRange = '2.0.0', includeMarketplaceDependency = false, marketplaceDependencyRange = '^1.0.0', includeMarketplacePlugin = false, registryUrl } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kb-marketplace-delivery-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const files = new Map();
-  const server = createServer((request, response) => {
-    const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
-    const metadataMatch = /^\/(.+)\/(\d+\.\d+\.\d+)$/.exec(path);
-    if (metadataMatch) {
-      const key = `${metadataMatch[1]}@${metadataMatch[2]}`;
+  let registry = registryUrl;
+  if (!registry) {
+    const server = createServer((request, response) => {
+      const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+      const metadataMatch = /^\/(.+)\/(\d+\.\d+\.\d+)$/.exec(path);
+      if (metadataMatch) {
+        const key = `${metadataMatch[1]}@${metadataMatch[2]}`;
+        const bytes = files.get(key);
+        if (!bytes) { response.writeHead(404).end(); return; }
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+          name: metadataMatch[1], version: metadataMatch[2], dist: { tarball: `${registry}/files/${encodeURIComponent(key)}` },
+        }));
+        return;
+      }
+      const key = decodeURIComponent(path.replace(/^\/files\//, ''));
       const bytes = files.get(key);
       if (!bytes) { response.writeHead(404).end(); return; }
-      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
-        name: metadataMatch[1], version: metadataMatch[2], dist: { tarball: `${registry}/files/${encodeURIComponent(key)}` },
-      }));
-      return;
-    }
-    const key = decodeURIComponent(path.replace(/^\/files\//, ''));
-    const bytes = files.get(key);
-    if (!bytes) { response.writeHead(404).end(); return; }
-    response.writeHead(200).end(bytes);
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
-  const address = server.address();
-  const registry = `http://127.0.0.1:${address.port}`;
+      response.writeHead(200).end(bytes);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const address = server.address();
+    registry = `http://127.0.0.1:${address.port}`;
+  }
   const artifactsDir = join(root, 'artifacts');
   const packageRoot = join(root, 'package');
   const sdkRoot = join(root, 'sdk-package');
@@ -468,3 +473,183 @@ test('rejects a Marketplace-owned runtime dependency version outside its declare
 function setPlatformRegistry(f) {
   for (const [name, bytes] of Object.entries(f.platformBytes)) f.files.set(`${name}@${name === '@kb-labs/sdk' ? '2.0.0' : '3.0.0'}`, bytes);
 }
+
+test('release delivery workflow isolates hosted-test registry from canary policy registry', () => {
+  const workflow = readFileSync(new URL('../../../.github/workflows/release-deliver-candidate.yml', import.meta.url), 'utf8');
+  const indexOfStep = name => workflow.indexOf(`- name: ${name}`);
+  const hostedStart = indexOfStep('Start run-owned Verdaccio for hosted delivery coverage');
+  const hostedVerify = indexOfStep('Verify candidate delivery and tag transition with run-owned Verdaccio');
+  const hostedCleanup = indexOfStep('Remove run-owned Verdaccio');
+  const build = indexOfStep('Build platform tooling');
+  const resolveTarget = indexOfStep('Resolve declared channel delivery target');
+  const canaryStart = indexOfStep('Start clean canary registry at the policy target');
+  const candidateDelivery = indexOfStep('Deliver exact candidate tarballs');
+  const canaryCleanup = indexOfStep('Remove run-owned canary registry');
+  const smoke = indexOfStep('Run post-publish launcher smoke');
+  assert.ok(hostedStart < hostedVerify && hostedVerify < hostedCleanup && hostedCleanup < build,
+    'test registry must be disposed before release tooling/build and actual delivery');
+  assert.ok(resolveTarget < canaryStart && canaryStart < candidateDelivery,
+    'clean canary registry starts only after candidate target resolution and before canary delivery');
+  assert.ok(smoke < canaryCleanup,
+    'canary registry remains available through the final post-publish smoke step');
+
+  const hostedBlock = workflow.slice(hostedStart, hostedCleanup);
+  assert.match(hostedBlock, /--publish 127\.0\.0\.1::4873/,
+    'hosted test Verdaccio must use a dynamic port, separate from the canary policy port');
+  const canaryBlock = workflow.slice(canaryStart, candidateDelivery);
+  assert.match(canaryBlock, /if: inputs\.channel == 'canary'/,
+    'stable delivery must not start or depend on the canary registry');
+  assert.match(canaryBlock, /--publish 127\.0\.0\.1:4873:4873/,
+    'canary Verdaccio must bind the policy address and port');
+  assert.match(workflow.slice(canaryCleanup), /if: always\(\) && inputs\.channel == 'canary'/,
+    'the canary registry is cleaned up after delivery on success or failure');
+  assert.equal(platformFlowPolicies.platform.deliveryTargets.local.registry, 'http://127.0.0.1:4873');
+  assert.equal(platformFlowPolicies.platform.channelDeliveryTargets.canary, 'local');
+  assert.equal(platformFlowPolicies.platform.channelDeliveryTargets.stable, 'kblabs');
+});
+
+// case: S-353.6 (partial: candidate fixture delivery and tag transition only; not the release-promote orchestrator or GitHub pointer)
+test('S-353.6 hosted fixture uses npm and run-owned Verdaccio for candidate delivery and tag transition', {
+  skip: !process.env.KB_S3536_VERDACCIO_URL,
+}, async t => {
+  const registry = new URL(process.env.KB_S3536_VERDACCIO_URL);
+  assert.equal(registry.protocol, 'http:');
+  assert.ok(['127.0.0.1', 'localhost'].includes(registry.hostname), 'test registry must be the job-local Verdaccio service');
+  assert.equal(platformFlowPolicies.platform.channelDeliveryTargets.stable, 'kblabs');
+  assert.deepEqual(platformFlowPolicies.platform.deliveryTargets.kblabs,
+    { registry: 'https://npm.kblabs.ru', kind: 'public' });
+
+  const f = await fixture(t, {
+    registryUrl: registry.href.replace(/\/$/, ''),
+    includeMarketplacePlugin: true,
+    includeMarketplaceDependency: true,
+  });
+  const npmrc = join(f.root, 'npmrc');
+  writeFileSync(npmrc, '', { mode: 0o600 });
+  const originalWorkingDirectory = process.cwd();
+  const inheritedAuthVariables = Object.keys(process.env)
+    .filter(name => /^(?:NPM_TOKEN|NODE_AUTH_TOKEN|NPM_CONFIG_.*(?:AUTH|TOKEN|PASSWORD|SECRET)|npm_config_.*(?:auth|token|password|secret))/i.test(name))
+    .map(name => [name, process.env[name]]);
+  const savedEnvironment = new Map([
+    'NPM_CONFIG_USERCONFIG', 'npm_config_userconfig', 'NPM_CONFIG_REGISTRY', 'npm_config_registry',
+    'NPM_CONFIG_UPDATE_NOTIFIER', 'NPM_CONFIG_AUDIT', 'NPM_CONFIG_FUND',
+  ].map(name => [name, process.env[name]]));
+  for (const [name] of inheritedAuthVariables) delete process.env[name];
+  Object.assign(process.env, {
+    NPM_CONFIG_USERCONFIG: npmrc,
+    npm_config_userconfig: npmrc,
+    NPM_CONFIG_REGISTRY: f.registry,
+    npm_config_registry: f.registry,
+    NPM_CONFIG_UPDATE_NOTIFIER: 'false',
+    NPM_CONFIG_AUDIT: 'false',
+    NPM_CONFIG_FUND: 'false',
+  });
+  process.chdir(f.root);
+
+  const runNpm = args => execFileSync('npm', args, {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: process.env,
+  }).trim();
+  const publishToFixture = (tarballPath, tag) => runNpm([
+    'publish', tarballPath, '--registry', f.registry, '--tag', tag, '--access', 'public',
+  ]);
+  const viewTags = name => JSON.parse(runNpm([
+    'view', name, 'dist-tags', '--json', '--registry', f.registry,
+  ]) || '{}');
+  const packSimple = (name, version, stem) => {
+    const packageRoot = join(f.root, `legacy-${stem}`);
+    const packageDir = join(packageRoot, 'package');
+    mkdirSync(packageDir, { recursive: true });
+    writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name, version }));
+    const tarballPath = join(f.root, `${stem}.tgz`);
+    execFileSync('tar', ['-czf', tarballPath, '-C', packageRoot, 'package']);
+    return tarballPath;
+  };
+
+  try {
+    const previousVersions = new Map([
+      ['@kb-labs/sdk', '1.9.9'],
+      ['@kb-labs/core-types', '2.9.9'],
+      ['@kb-labs/adapters-fs', '1.2.2'],
+      ['@kb-labs/commit', '2.120.0'],
+    ]);
+    for (const [name, version] of previousVersions) {
+      publishToFixture(packSimple(name, version, name.split('/').at(-1)), 'latest');
+    }
+
+    const platformPackages = JSON.parse(readFileSync(join(f.platformArtifactsDir, 'manifest.json'), 'utf8'));
+    for (const artifact of [...platformPackages].reverse()) {
+      publishToFixture(join(f.platformArtifactsDir, artifact.tarball), `candidate-${candidate.id}`);
+    }
+
+    const delivered = await deliverMarketplaceCandidate({
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      candidate,
+      tag: `candidate-${candidate.id}`,
+      expectedRegistry: f.registry,
+      releaseConfig: f.releaseConfig,
+      retryDelayMs: 0,
+      maxAttempts: 2,
+    });
+    assert.deepEqual(delivered.results.map(row => `${row.package}@${row.version}`).sort(), [
+      '@kb-labs/adapters-fs@1.2.3',
+      '@kb-labs/commit@2.120.1',
+      '@kb-labs/shared-runtime@1.2.0',
+      '@kb-labs/shared-transitive@1.0.3',
+    ]);
+    assert.ok(delivered.results.every(row => row.status === 'published'));
+    for (const artifact of [
+      ...platformPackages,
+      ...delivered.results.map(row => ({ name: row.package, version: row.version })),
+    ]) {
+      const tags = viewTags(artifact.name);
+      assert.equal(tags[`candidate-${candidate.id}`], artifact.version,
+        `candidate dist-tag resolves ${artifact.name}@${artifact.version} in Verdaccio`);
+    }
+
+    const promotionArtifacts = marketplacePromotionArtifacts(delivered, platformPackages);
+    assert.deepEqual(promotionArtifacts.map(row => `${row.name}@${row.version}`).sort(), [
+      '@kb-labs/adapters-fs@1.2.3',
+      '@kb-labs/commit@2.120.1',
+      '@kb-labs/core-types@3.0.0',
+      '@kb-labs/sdk@2.0.0',
+    ]);
+    const transitionCalls = [];
+    const transition = transitionRegistryTags({
+      artifacts: promotionArtifacts,
+      registry: f.registry,
+      tag: 'latest',
+      env: { ...process.env },
+      runNpm: args => {
+        const registryIndex = args.indexOf('--registry');
+        assert.ok(registryIndex >= 0 && args[registryIndex + 1] === f.registry,
+          'every npm tag read/write must target only the run-owned Verdaccio registry');
+        transitionCalls.push([...args]);
+        return runNpm(args);
+      },
+      sleep: () => {},
+    });
+    assert.deepEqual(new Set(transition.moved), new Set(promotionArtifacts.map(row => row.name)));
+    assert.ok(transitionCalls.some(args => args[0] === 'dist-tag' && args[1] === 'add'));
+
+    for (const artifact of promotionArtifacts) {
+      assert.equal(viewTags(artifact.name).latest, artifact.version,
+        `latest resolves ${artifact.name}@${artifact.version} after local registry transition`);
+      assert.equal(viewTags(artifact.name)[`candidate-${candidate.id}`], artifact.version,
+        `candidate tag remains available for ${artifact.name}@${artifact.version}`);
+    }
+    for (const helper of ['@kb-labs/shared-runtime', '@kb-labs/shared-transitive']) {
+      assert.equal(viewTags(helper).latest, undefined, `${helper} is a dependency, not a release root`);
+      assert.equal(viewTags(helper)[`candidate-${candidate.id}`], '1.2.0');
+    }
+    assert.deepEqual([...previousVersions.keys()].filter(name => viewTags(name).latest === previousVersions.get(name)), [],
+      'every candidate root advances its local latest tag');
+  } finally {
+    process.chdir(originalWorkingDirectory);
+    for (const [name, value] of inheritedAuthVariables) process.env[name] = value;
+    for (const [name, value] of savedEnvironment) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
