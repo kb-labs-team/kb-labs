@@ -3741,21 +3741,150 @@ def _s353_update_index(*, stable_index: Path, packages: Path, registry_url: str)
     return update_index
 
 
-def _s353_runtime_inventory(index: Mapping[str, object], platform_version: str) -> list[tuple[str, ...]]:
-    platforms = index.get("platforms", [])
-    bundle = next((item for item in platforms if isinstance(item, Mapping)
-                   and item.get("version") == platform_version), None) if isinstance(platforms, list) else None
-    if not isinstance(bundle, Mapping):
-        raise RuntimeError(f"S-353 release index has no platform bundle {platform_version}")
-    return sorted(tuple(str(artifact.get(key, "")) for key in ("package", "version", "sha256", "integrity"))
-                  for artifact in bundle.get("runtimeArtifacts", []) if isinstance(artifact, Mapping))
-
-
 def _s353_receipt_runtime_inventory(receipt: Mapping[str, object]) -> list[tuple[str, ...]]:
     plan = receipt.get("plan")
     rows = plan.get("platformRuntimeArtifacts", []) if isinstance(plan, Mapping) else []
-    return sorted(tuple(str(artifact.get(key, "")) for key in ("package", "version", "sha256", "integrity"))
-                  for artifact in rows if isinstance(artifact, Mapping))
+    inventory = []
+    for artifact in rows:
+        if not isinstance(artifact, Mapping):
+            continue
+        provenance = artifact.get("provenance")
+        integrity = provenance.get("integrity", "") if isinstance(provenance, Mapping) else ""
+        inventory.append(tuple(str(value) for value in (
+            artifact.get("package", ""), artifact.get("version", ""),
+            artifact.get("sha256", ""), integrity)))
+    return sorted(inventory)
+
+
+def _s353_assert_installed_runtime_graph(index: Mapping[str, object], receipt: Mapping[str, object],
+                                         install_root: Path) -> None:
+    """Verify sealed runtime overrides and the peer packages materialized at the root."""
+    version = stable_platform_version(index)
+    plan = receipt.get("plan")
+    service_graph = plan.get("serviceGraph") if isinstance(plan, Mapping) else None
+    selected_version = service_graph.get("platformVersion") if isinstance(service_graph, Mapping) else None
+    if selected_version != version:
+        raise RuntimeError("S-353 installed receipt does not select the platform in the sealed index")
+    cache_root = install_root / layout_value("sharedRuntimePaths.kb_v2_cache.statePath")
+    package_root = install_root / layout_value("packageManagerStateDirectories.installer.path")
+    workspace_path = package_root / "pnpm-workspace.yaml"
+    try:
+        workspace_text = workspace_path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise RuntimeError("S-353 installed runtime workspace configuration is missing") from error
+    if not re.search(r"(?m)^autoInstallPeers:\s*false\s*$", workspace_text):
+        raise RuntimeError("S-353 installed runtime graph does not disable pnpm peer auto-install")
+
+    bundle = next((row for row in index.get("platforms", [])
+                   if isinstance(row, Mapping) and row.get("version") == version), None)
+    if not isinstance(bundle, Mapping):
+        raise RuntimeError(f"S-353 sealed index has no platform bundle {version}")
+    raw_artifacts = bundle.get("runtimeArtifacts")
+    if not isinstance(raw_artifacts, list) or any(not isinstance(row, Mapping) for row in raw_artifacts):
+        raise RuntimeError("S-353 sealed runtime inventory is malformed")
+    artifacts = raw_artifacts
+    receipt_rows = plan.get("platformRuntimeArtifacts") if isinstance(plan, Mapping) else None
+    if not isinstance(receipt_rows, list) or any(not isinstance(row, Mapping) for row in receipt_rows):
+        raise RuntimeError("S-353 receipt runtime inventory is malformed")
+    inventory_by_name: dict[str, Mapping[str, object]] = {}
+    for artifact in artifacts:
+        name, artifact_version, sha256 = (artifact.get(key) for key in ("package", "version", "sha256"))
+        if not all(isinstance(value, str) and value for value in (name, artifact_version, sha256)):
+            raise RuntimeError("S-353 sealed runtime inventory contains an incomplete artifact")
+        if name in inventory_by_name:
+            raise RuntimeError(f"S-353 sealed runtime inventory repeats package {name}")
+        inventory_by_name[str(name)] = artifact
+
+    roots = plan.get("artifacts", []) if isinstance(plan, Mapping) else []
+    if not isinstance(roots, list) or any(not isinstance(row, Mapping) for row in roots):
+        raise RuntimeError("S-353 selected install artifact roots are malformed")
+    root_by_package = {row.get("package"): row for row in roots if isinstance(row.get("package"), str)}
+    defaults = plan.get("marketplaceDefaults", []) if isinstance(plan, Mapping) else []
+    if not isinstance(defaults, list) or any(not isinstance(row, Mapping) for row in defaults):
+        raise RuntimeError("S-353 selected Marketplace runtime edges are malformed")
+    selected: dict[str, tuple[str, str, str, str]] = {}
+    selected_providers: set[str] = set()
+    for pin in defaults:
+        dependencies = pin.get("runtimeDependencies", [])
+        if not isinstance(dependencies, list) or any(not isinstance(row, Mapping) for row in dependencies):
+            raise RuntimeError("S-353 Marketplace runtime dependency edges are malformed")
+        for dependency in dependencies:
+            if dependency.get("owner") != "platform":
+                continue
+            name = dependency.get("package")
+            sealed = inventory_by_name.get(name) if isinstance(name, str) else None
+            identity = tuple(str(dependency.get(key, "")) for key in ("package", "version", "sha256", "integrity"))
+            if sealed is None or identity != tuple(str(sealed.get(key, "")) for key in
+                                                    ("package", "version", "sha256", "integrity")):
+                raise RuntimeError(f"S-353 Marketplace runtime edge is not sealed in selected platform: {name}")
+            root = root_by_package.get(name)
+            if root is not None:
+                if (root.get("version") != sealed.get("version") or root.get("sha256") != sealed.get("sha256")
+                        or root.get("tarball") != sealed.get("tarball")):
+                    raise RuntimeError(f"S-353 selected artifact root conflicts with sealed runtime edge: {name}")
+                continue
+            prior = selected.get(name)
+            if prior is not None and prior != identity:
+                raise RuntimeError(f"S-353 selected runtime edges conflict for {name}")
+            selected[name] = identity
+            if dependency.get("dependencyType") == "peer":
+                selected_providers.add(name)
+
+    selected_receipt = _s353_receipt_runtime_inventory(receipt)
+    expected_selected = sorted(selected.values())
+    if selected_receipt != expected_selected:
+        raise RuntimeError("S-353 receipt runtime graph differs from selected Marketplace runtime edges")
+    if len(receipt_rows) != len(selected):
+        raise RuntimeError("S-353 receipt runtime graph contains extra or duplicate dependencies")
+
+    by_name: dict[str, Mapping[str, object]] = {}
+    overrides: dict[str, str] = {}
+    for name in selected:
+        artifact = inventory_by_name[name]
+        _name, artifact_version, sha256 = (artifact.get(key) for key in ("package", "version", "sha256"))
+        archive_path = cache_root / "packages" / f"{sha256}.tgz"
+        try:
+            archive = archive_path.read_bytes()
+        except OSError as error:
+            raise RuntimeError(f"S-353 exact runtime archive is not materialized: {name}@{artifact_version}") from error
+        integrity = "sha512-" + base64.b64encode(hashlib.sha512(archive).digest()).decode("ascii")
+        if hashlib.sha256(archive).hexdigest() != sha256 or integrity != artifact.get("integrity"):
+            raise RuntimeError(f"S-353 materialized runtime archive differs from sealed SHA/SRI: {name}@{artifact_version}")
+        by_name[str(name)] = artifact
+        overrides[str(name)] = "file:" + str(archive_path.resolve())
+
+    for name, spec in overrides.items():
+        line = re.compile(r"(?m)^\s*[\"']?" + re.escape(name) + r"[\"']?:\s*[\"']?" +
+                          re.escape(spec) + r"[\"']?\s*$")
+        if len(line.findall(workspace_text)) != 1:
+            raise RuntimeError(f"S-353 runtime override does not point to its exact sealed archive: {name}")
+
+    providers = plan.get("platformRuntimeProviders", []) if isinstance(plan, Mapping) else []
+    if (not isinstance(providers, list) or any(not isinstance(name, str) for name in providers)
+            or len(providers) != len(set(providers)) or set(providers) != selected_providers):
+        raise RuntimeError("S-353 receipt runtime peer providers differ from selected Marketplace peer edges")
+    package_json_path = package_root / "package.json"
+    try:
+        package_json = json.loads(package_json_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError("S-353 installed runtime package manifest is missing") from error
+    dependencies = package_json.get("dependencies", {})
+    if not isinstance(dependencies, Mapping):
+        raise RuntimeError("S-353 installed runtime dependencies are invalid")
+    for name in providers:
+        artifact = by_name.get(name) if isinstance(name, str) else None
+        if artifact is None:
+            raise RuntimeError(f"S-353 required peer provider is absent from sealed runtime graph: {name}")
+        expected_spec = "file:" + str((cache_root / "packages" / f"{artifact['sha256']}.tgz").resolve())
+        if dependencies.get(name) != expected_spec:
+            raise RuntimeError(f"S-353 required peer provider does not use its exact sealed archive: {name}")
+        manifest_path = package_root / "node_modules" / Path(*name.split("/")) / "package.json"
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError(f"S-353 required peer provider is not materialized: {name}") from error
+        if manifest.get("name") != name or manifest.get("version") != artifact.get("version"):
+            raise RuntimeError(f"S-353 installed peer provider differs from sealed identity: {name}")
 
 
 def _s353_marketplace_lock_entries(lock_bytes: bytes) -> dict:
@@ -4156,6 +4285,51 @@ def run_s353_workflow_default_storage_step(*, launcher: str, stable_index: Path,
             raise RuntimeError("S-353.2 default-storage workflow record is not readable JSON") from error
         if record.get("runId") != run_id or str(record.get("status", "")).lower() != "success":
             raise RuntimeError("S-353.2 default-storage record does not match the successful e2e-hello run")
+
+
+def assert_s353_internal_egress_boundary(env: Mapping[str, str] | None) -> str:
+    """Verify host-recorded Docker topology and a direct socket denial in the runner."""
+    if env is None or env.get("KB_JOURNEY_NETWORK_INTERNAL") != "true":
+        raise RuntimeError("S-353.9 requires the Journey Docker network internal boundary")
+    proof_path = Path(env.get("KB_JOURNEY_NETWORK_BOUNDARY_PROOF", ""))
+    try:
+        proof = json.loads(proof_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError("S-353.9 is missing the host-verified internal network evidence") from error
+    if not isinstance(proof, dict):
+        raise RuntimeError("S-353.9 host evidence is malformed")
+    network = proof.get("network")
+    destinations = proof.get("internalDestinations")
+    if (proof.get("schema") != "kb.journey.egress-boundary/v1"
+            or not isinstance(network, dict) or network.get("internal") is not True
+            or proof.get("runnerNetworks") != ["journey"]
+            or not isinstance(destinations, list)
+            or not any(isinstance(item, dict) and item.get("name") == "test Marketplace registry"
+                       and item.get("host") == "verdaccio" and item.get("port") == 4873
+                       for item in destinations)):
+        raise RuntimeError("S-353.9 host evidence does not prove the expected isolated Journey topology")
+
+    try:
+        connection = socket.create_connection(("198.51.100.1", 443), timeout=2)
+    except OSError as error:
+        if error.errno not in {errno.ENETUNREACH, errno.EHOSTUNREACH}:
+            raise RuntimeError("S-353.9 direct socket probe did not fail as unreachable") from None
+    else:
+        connection.close()
+        raise RuntimeError("S-353.9 direct socket reached the reserved documentation address")
+    return "Docker confirms an internal single-network runner; a direct socket to TEST-NET-2 is unreachable."
+
+
+def run_s353_egress_isolated_workflow_step(*, launcher: str, stable_index: Path,
+                                          platform_root: Path, registry: str,
+                                          run_command: CommandRunner,
+                                          env: Mapping[str, str] | None) -> str:
+    evidence = assert_s353_internal_egress_boundary(env)
+    run_s353_workflow_default_storage_step(
+        launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+        registry=registry, run_command=run_command, env=env,
+    )
+    return evidence + " Marketplace install, doctor, and e2e-hello succeeded inside the boundary."
 
 
 def _assert_candidate_platform_assets_preserved(original: Mapping[str, object],
@@ -4612,6 +4786,7 @@ def run_s353_observed_install_step(*, launcher: str, stable_index: Path,
                     lock_path = active_root / layout_value("versionStatePaths.kb_marketplace_lock")
                     index = json.loads(index_path.read_text(encoding="utf-8"))
                     _s353_assert_lock_for_index(lock_path.read_bytes(), receipt, index)
+                    _s353_assert_installed_runtime_graph(index, receipt, root)
                     pid_path = active_root / layout_value("hostStateDirectory") / "host.pid"
                     pid_record = json.loads(pid_path.read_text(encoding="utf-8"))
                     from datetime import datetime
@@ -4848,9 +5023,8 @@ def run_s353_marketplace_update_rollback_step(*, launcher: str, stable_index: Pa
                 baseline_lock = baseline_lock_path.read_bytes()
                 baseline_entries = _s353_assert_lock_for_index(baseline_lock, baseline_receipt, stable_data)
                 assert_s353_marketplace_install_provenance(baseline_receipt)
-                baseline_inventory = _s353_runtime_inventory(stable_data, stable_version)
-                if _s353_receipt_runtime_inventory(baseline_receipt) != baseline_inventory:
-                    raise RuntimeError("S-353.5 baseline receipt differs from the sealed runtime inventory")
+                _s353_assert_installed_runtime_graph(stable_data, baseline_receipt, rollback_root)
+                baseline_inventory = _s353_receipt_runtime_inventory(baseline_receipt)
                 if baseline_receipt.get("plan", {}).get("request", {}).get("components") != ["workflow"]:
                     raise RuntimeError("S-353.5 baseline did not select Workflow exactly")
                 _s353_fixture_health(launcher=launcher, root=rollback_root,
@@ -4875,12 +5049,11 @@ def run_s353_marketplace_update_rollback_step(*, launcher: str, stable_index: Pa
                 outgoing_lock_path = outgoing_root / layout_value("versionStatePaths.kb_marketplace_lock")
                 outgoing_lock = outgoing_lock_path.read_bytes()
                 outgoing_entries = _s353_assert_lock_for_index(outgoing_lock, outgoing_receipt, update_data)
+                _s353_assert_installed_runtime_graph(update_data, outgoing_receipt, rollback_root)
                 if (set(outgoing_entries) != set(baseline_entries)
                         or {key: value.get("version") for key, value in outgoing_entries.items()}
                            != {key: value.get("version") for key, value in update_pins_by_id(update_data).items()}):
                     raise RuntimeError("S-353.5 outgoing Marketplace lock does not match the sealed N+1 defaults")
-                if _s353_receipt_runtime_inventory(outgoing_receipt) != _s353_runtime_inventory(update_data, update_version):
-                    raise RuntimeError("S-353.5 outgoing runtime inventory differs from the sealed N+1 bundle")
                 rollback = _s353_json_command(
                     run_command,
                     [launcher, "rollback", "--json", "--yes", "--snapshot", snapshot_id,
@@ -4892,6 +5065,7 @@ def run_s353_marketplace_update_rollback_step(*, launcher: str, stable_index: Pa
                 restored_lock_path = restored_root / layout_value("versionStatePaths.kb_marketplace_lock")
                 restored_lock = restored_lock_path.read_bytes()
                 restored_version = restored_receipt.get("plan", {}).get("serviceGraph", {}).get("platformVersion")
+                _s353_assert_installed_runtime_graph(stable_data, restored_receipt, rollback_root)
                 if (rollback.get("operation") != "rollback"
                         or restored_version != stable_version
                         or restored_lock != baseline_lock
@@ -4968,6 +5142,12 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                          launcher=launcher, stable_index=stable_index, platform_root=platform_root,
                          registry=registry, run_command=run_command, env=env),
                      cases=["S-353.8"], runners=("service-local:explore",))
+        journey.step("block external egress while installing defaults, running diagnostics, and completing e2e-hello",
+                     "platform.install",
+                     lambda: run_s353_egress_isolated_workflow_step(
+                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                         registry=registry, run_command=run_command, env=env),
+                     cases=["S-353.9"], runners=("service-local:egress",))
         journey.step("refuse missing and altered Marketplace defaults before activation",
                      "platform.install",
                      lambda: run_s353_marketplace_install_failures_step(

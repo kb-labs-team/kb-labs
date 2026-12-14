@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 from pathlib import Path
@@ -16,12 +17,103 @@ from npm_candidate_fault_proxy import NpmCandidateFaultProxy
 from invocations import CompletedProcess
 from installer_case_steps import (_s353_artifact_directory, _s353_attempt_root,
                                   _s353_assert_lock_for_index, _s353_test_index,
+                                  _s353_assert_installed_runtime_graph,
                                   _native_source_aligned_test_index,
                                   _build_native_release_index_sealer,
                                   _s353_json_command, gateway_registry_path)
 
 
 class NpmCandidateFaultProxyTests(unittest.TestCase):
+    def test_s353_installed_runtime_graph_requires_exact_archives_and_peer_provider(self):
+        with tempfile.TemporaryDirectory(prefix="s353-runtime-graph-") as temporary:
+            root = Path(temporary)
+            package = "@kb-labs/runtime-peer"
+            version = "2.3.4"
+            transitive = "@kb-labs/runtime-transitive"
+            artifacts = []
+            cache = root / "state/cache/packages"
+            cache.mkdir(parents=True)
+            for name, artifact_version, content in (
+                    (package, version, b"sealed-runtime-peer"),
+                    (transitive, "1.8.0", b"sealed-runtime-transitive")):
+                sha256 = hashlib.sha256(content).hexdigest()
+                integrity = "sha512-" + base64.b64encode(hashlib.sha512(content).digest()).decode("ascii")
+                (cache / f"{sha256}.tgz").write_bytes(content)
+                artifacts.append({"package": name, "version": artifact_version,
+                                  "sha256": sha256, "integrity": integrity,
+                                  "tarball": f"https://registry.example/{name}-{artifact_version}.tgz"})
+            unselected_bytes = b"valid sealed but unselected runtime artifact"
+            unselected = {"package": "@kb-labs/runtime-extra", "version": "9.9.9",
+                          "sha256": hashlib.sha256(unselected_bytes).hexdigest(),
+                          "integrity": "sha512-" + base64.b64encode(hashlib.sha512(unselected_bytes).digest()).decode(),
+                          "tarball": "https://registry.example/runtime-extra-9.9.9.tgz"}
+            root_bytes = b"valid selected root artifact"
+            root_artifact = {"package": "@kb-labs/runtime-root", "version": "4.0.0",
+                             "sha256": hashlib.sha256(root_bytes).hexdigest(),
+                             "integrity": "sha512-" + base64.b64encode(hashlib.sha512(root_bytes).digest()).decode(),
+                             "tarball": "https://registry.example/runtime-root-4.0.0.tgz"}
+            def receipt_artifact(row):
+                return {"id": row["package"], "kind": "platform-runtime-dependency",
+                        "package": row["package"], "version": row["version"],
+                        "sha256": row["sha256"], "tarball": row["tarball"],
+                        "provenance": {"integrity": row["integrity"]}}
+            package_root = root / "state/package-manager"
+            module = package_root / "node_modules/@kb-labs/runtime-peer"
+            module.mkdir(parents=True)
+            (module / "package.json").write_text(json.dumps({"name": package, "version": version}))
+            override_lines = [f'  "{row["package"]}": "file:{(cache / (row["sha256"] + ".tgz")).resolve()}"'
+                              for row in artifacts]
+            workspace_text = "autoInstallPeers: false\noverrides:\n" + "\n".join(override_lines) + "\n"
+            (package_root / "pnpm-workspace.yaml").write_text(workspace_text)
+            (package_root / "package.json").write_text(json.dumps({
+                "dependencies": {package: "file:" + str((cache / f"{artifacts[0]['sha256']}.tgz").resolve())},
+            }))
+            index = {
+                "channels": {"stable": "1.0.0"},
+                "platforms": [{"version": "1.0.0", "runtimeArtifacts": [*artifacts, root_artifact, unselected]}],
+            }
+            edges = [{"package": row["package"], "version": row["version"], "sha256": row["sha256"],
+                      "integrity": row["integrity"], "owner": "platform",
+                      "dependencyType": "peer" if row["package"] == package else "runtime"}
+                     for row in [*artifacts, root_artifact]]
+            selected_edges = list(edges)
+            receipt = {"plan": {
+                "serviceGraph": {"platformVersion": "1.0.0"},
+                "platformRuntimeArtifacts": [receipt_artifact(row) for row in artifacts],
+                "platformRuntimeProviders": [package],
+                "artifacts": [receipt_artifact(root_artifact)],
+                "marketplaceDefaults": [{"runtimeDependencies": edges}],
+            }}
+            _s353_assert_installed_runtime_graph(index, receipt, root)
+            self.assertFalse((package_root / "node_modules/@kb-labs/runtime-transitive/package.json").exists())
+            receipt["plan"]["platformRuntimeArtifacts"] = [
+                *[receipt_artifact(row) for row in artifacts], receipt_artifact(unselected)]
+            with self.assertRaisesRegex(RuntimeError, "receipt runtime graph differs"):
+                _s353_assert_installed_runtime_graph(index, receipt, root)
+            receipt["plan"]["platformRuntimeArtifacts"] = [receipt_artifact(row) for row in artifacts]
+            receipt["plan"]["marketplaceDefaults"][0]["runtimeDependencies"].append({
+                "package": unselected["package"], "version": unselected["version"],
+                "sha256": unselected["sha256"], "integrity": unselected["integrity"],
+                "owner": "platform", "dependencyType": "runtime",
+            })
+            with self.assertRaisesRegex(RuntimeError, "receipt runtime graph differs"):
+                _s353_assert_installed_runtime_graph(index, receipt, root)
+            receipt["plan"]["marketplaceDefaults"][0]["runtimeDependencies"] = selected_edges
+            (package_root / "pnpm-workspace.yaml").write_text(workspace_text.replace(
+                "autoInstallPeers: false", "autoInstallPeers: true"))
+            with self.assertRaisesRegex(RuntimeError, "disable pnpm peer auto-install"):
+                _s353_assert_installed_runtime_graph(index, receipt, root)
+            (package_root / "pnpm-workspace.yaml").write_text(workspace_text)
+            (package_root / "package.json").write_text(json.dumps({"dependencies": {package: version}}))
+            with self.assertRaisesRegex(RuntimeError, "exact sealed archive"):
+                _s353_assert_installed_runtime_graph(index, receipt, root)
+            (package_root / "package.json").write_text(json.dumps({
+                "dependencies": {package: "file:" + str((cache / f"{artifacts[0]['sha256']}.tgz").resolve())},
+            }))
+            (cache / f"{artifacts[0]['sha256']}.tgz").write_bytes(b"foreign-generation-bytes")
+            with self.assertRaisesRegex(RuntimeError, "sealed SHA/SRI"):
+                _s353_assert_installed_runtime_graph(index, receipt, root)
+
     def test_s353_lifecycle_json_command_binds_env_before_calling_json_helper(self):
         expected_env = {"PATH": "/fixture/bin", "KB_JOURNEY_MARKER": "fixture"}
         observed = {}
