@@ -462,7 +462,7 @@ describe('Marketplace API error boundary', () => {
   });
 
   // case: S-054.26
-  it('projects only typed post-add failure stage and errno into the install envelope', async () => {
+  it('projects allowlisted pnpm ENOENT syscall and path category into the install envelope', async () => {
     const { logger, errors } = makeContextLogger();
     const packageManagerError = new PackageInstallError(
       'INSTALL_FAILED',
@@ -473,7 +473,8 @@ describe('Marketplace API error boundary', () => {
       { primaryFailureCode: 'INSTALL_FAILED', recoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED' },
     );
     Object.assign(packageManagerError, {
-      packageManagerStage: 'post-add-manifest', packageManagerErrno: 'EISDIR',
+      packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT',
+      packageManagerSyscall: 'open', packageManagerPathCategory: 'store',
     });
     const service = makeMarketplaceService({
       platformRoot: tmpdir(), logger, source: createFailingSource(packageManagerError, false),
@@ -492,15 +493,19 @@ describe('Marketplace API error boundary', () => {
       cause: expect.stringContaining('PNPM_OFFLINE_RECONCILE_FAILED'),
       details: {
         packageManagerDiagnostic: 'ERR_PNPM_NO_OFFLINE_META',
-        packageManagerStage: 'post-add-manifest',
-        packageManagerErrno: 'EISDIR',
+        packageManagerStage: 'pnpm-add',
+        packageManagerErrno: 'ENOENT',
+        packageManagerSyscall: 'open',
+        packageManagerPathCategory: 'store',
       },
     });
     expect(errors[0]?.fields).toMatchObject({
       primaryInstallFailureCode: 'INSTALL_FAILED',
       packageManagerRecoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED',
-      packageManagerStage: 'post-add-manifest',
-      packageManagerErrno: 'EISDIR',
+      packageManagerStage: 'pnpm-add',
+      packageManagerErrno: 'ENOENT',
+      packageManagerSyscall: 'open',
+      packageManagerPathCategory: 'store',
     });
     expect(response.body).not.toContain(tmpdir());
   });
@@ -574,6 +579,7 @@ describe('Marketplace API error boundary', () => {
     );
     Object.assign(packageManagerError, {
       packageManagerStage: 'post-add-secret /private/path', packageManagerErrno: 'EFAKE token=private',
+      packageManagerSyscall: 'open /private/path', packageManagerPathCategory: 'store token=private',
     });
     const service = makeMarketplaceService({
       platformRoot: tmpdir(), logger, source: createFailingSource(packageManagerError, false),
@@ -592,6 +598,8 @@ describe('Marketplace API error boundary', () => {
     expect(response.body).not.toContain('/private/path');
     expect(response.body).not.toContain('EFAKE');
     expect(response.body).not.toContain('token=private');
+    expect(response.body).not.toContain('packageManagerSyscall');
+    expect(response.body).not.toContain('packageManagerPathCategory');
   });
 
   // case: S-220.1

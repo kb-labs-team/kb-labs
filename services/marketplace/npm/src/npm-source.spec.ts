@@ -977,6 +977,70 @@ describe('NpmPackageSource', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
+  // case: S-054.26
+  it('classifies only recognizable Node ENOENT syscall and path categories without retaining paths', async () => {
+    const root = path.join(os.tmpdir(), 'safe-project-root');
+    const cacheDir = path.join(os.tmpdir(), 'safe-cache-root');
+    const storeDir = path.join(os.tmpdir(), 'safe-store-root');
+    const source = new NpmPackageSource({ registryUrl: 'https://registry.test/' });
+    const diagnostics = (source as unknown as {
+      packageManagerDiagnostics(operation: 'pnpm.add', error: unknown, context: { root: string; cacheDir: string; storeDir: string; nodePath: string; pnpmScript: string }): Array<{ output: string; syscall?: string; pathCategory?: string }>;
+    }).packageManagerDiagnostics.bind(source);
+    const context = { root, cacheDir, storeDir, nodePath: '/private/runtime/node', pnpmScript: '/private/runtime/pnpm.cjs' };
+    const cases = [
+      [{ code: 'ENOENT', syscall: 'spawn /private/missing/pnpm', path: '/private/missing/pnpm' }, 'spawn', 'package-manager-executable'],
+      [{ code: 'ENOENT', syscall: 'open', path: `${cacheDir}/missing.tgz` }, 'open', 'cache'],
+      [{ code: 'ENOENT', syscall: 'open', path: `${storeDir}/missing-index` }, 'open', 'store'],
+      [{ code: 'ENOENT', syscall: 'open', path: 'package.json' }, 'open', 'project'],
+      [{ code: 'ENOENT', syscall: 'open', path: '/private/addons/module.node' }, 'open', 'native-addon'],
+      [{ code: 'ENOENT', syscall: 'open', path: '/private/workspace/pnpm-workspace.yaml' }, 'open', 'workspace'],
+      [{ code: 'ENOENT', syscall: 'open', path: '/private/unclassified/missing' }, 'open', 'unknown'],
+    ] as const;
+    for (const [error, syscall, pathCategory] of cases) {
+      const result = diagnostics('pnpm.add', error, context)[0];
+      expect(result).toMatchObject({ syscall, pathCategory });
+      expect(JSON.stringify(result)).not.toContain('/private');
+      expect(JSON.stringify(result)).not.toContain(root);
+      expect(JSON.stringify(result)).not.toContain(cacheDir);
+      expect(JSON.stringify(result)).not.toContain(storeDir);
+    }
+    expect(diagnostics('pnpm.add', { code: 'EACCES', syscall: 'open', path: '/private/path' }, context)[0])
+      .not.toHaveProperty('syscall');
+    expect(diagnostics('pnpm.add', { syscall: 'open', path: `${root}/missing` }, context)[0])
+      .not.toHaveProperty('syscall');
+    expect(diagnostics('pnpm.add', { stderr: `ENOENT: no such file or directory, open '${cacheDir}/missing'` }, context)[0])
+      .toMatchObject({ syscall: 'open', pathCategory: 'cache' });
+    expect(diagnostics('pnpm.add', { stderr: 'ENOENT without syscall or quoted path /private/secret' }, context)[0])
+      .not.toHaveProperty('pathCategory');
+  });
+
+  // case: S-054.26
+  it('carries safe ENOENT classification from pnpm add while omitting the reported path', async () => {
+    const { root } = await createInstallRoot();
+    const binDirectory = path.join(root, 'bin');
+    await fs.mkdir(binDirectory, { recursive: true });
+    await fs.writeFile(path.join(binDirectory, 'pnpm'), [
+      '#!/bin/sh',
+      'if [ "$1" = "add" ]; then',
+      `  printf '%s\\n' "ERR_PNPM_ENOENT ENOENT: no such file or directory, open '${root}/missing-store/index.json'" >&2`,
+      '  exit 1',
+      'fi',
+      'exit 0',
+      '',
+    ].join('\n'), { mode: 0o700 });
+    vi.stubEnv('PATH', `${binDirectory}:${process.env.PATH ?? ''}`);
+    const source = new NpmPackageSource({ registryUrl: 'https://registry.test/' });
+    let failure: unknown;
+    try {
+      await source.install({ id: '@kb-labs/test-adapter', version: '1.0.0', integrity: '', source: 'marketplace', primaryKind: 'adapter' }, root);
+    } catch (error) { failure = error; }
+    expect(failure).toMatchObject({
+      packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT', packageManagerSyscall: 'open', packageManagerPathCategory: 'project',
+    });
+    expect(JSON.stringify(failure)).not.toContain(root);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
   it('captures and redacts stdout when the package-manager repair fails during rollback', async () => {
     const { root } = await createInstallRoot();
     const binDirectory = path.join(root, 'bin');

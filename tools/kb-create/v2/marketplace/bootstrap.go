@@ -34,6 +34,15 @@ var (
 		"EACCES": {}, "EIO": {}, "EISDIR": {}, "EMFILE": {}, "ENFILE": {}, "ENOENT": {},
 		"ENOSPC": {}, "ENOTDIR": {}, "EPERM": {}, "EROFS": {},
 	}
+	safePackageManagerSyscalls = map[string]struct{}{
+		"access": {}, "chmod": {}, "chown": {}, "close": {}, "copyfile": {}, "fchmod": {}, "fchown": {}, "fdatasync": {}, "fstat": {},
+		"fsync": {}, "ftruncate": {}, "futimes": {}, "lchown": {}, "link": {}, "lstat": {}, "mkdir": {}, "mkdtemp": {},
+		"open": {}, "opendir": {}, "read": {}, "readdir": {}, "readlink": {}, "realpath": {}, "rename": {}, "rmdir": {},
+		"spawn": {}, "stat": {}, "symlink": {}, "truncate": {}, "unlink": {}, "utimes": {}, "write": {},
+	}
+	safePackageManagerPathCategories = map[string]struct{}{
+		"package-manager-executable": {}, "cache": {}, "store": {}, "project": {}, "native-addon": {}, "workspace": {}, "unknown": {},
+	}
 	safePackageManagerDiagnostics = map[string]struct{}{
 		"ERR_PNPM_ADDING_TO_ROOT": {}, "ERR_PNPM_FETCH_404": {}, "ERR_PNPM_LOCKFILE_CONFIG_MISMATCH": {},
 		"ERR_PNPM_META_FETCH_FAIL": {}, "ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION": {}, "ERR_PNPM_NO_MATURE_MATCHING_VERSION": {},
@@ -298,6 +307,16 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 		if errno, ok := envelope.Error.Details["packageManagerErrno"].(string); ok {
 			if _, safe := safePackageManagerErrnos[errno]; safe {
 				message += " Filesystem errno: " + errno + "."
+			}
+		}
+		if syscall, ok := envelope.Error.Details["packageManagerSyscall"].(string); ok {
+			if _, safe := safePackageManagerSyscalls[syscall]; safe {
+				message += " Package manager syscall: " + syscall + "."
+			}
+		}
+		if category, ok := envelope.Error.Details["packageManagerPathCategory"].(string); ok {
+			if _, safe := safePackageManagerPathCategories[category]; safe {
+				message += " Missing path category: " + category + "."
 			}
 		}
 		return nil, errors.New(message)

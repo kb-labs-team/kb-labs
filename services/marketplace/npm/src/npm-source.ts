@@ -65,7 +65,12 @@ export interface PackageManagerDiagnostic {
   stream: 'stdout' | 'stderr' | 'none';
   exitCode?: number;
   output: string;
+  syscall?: PackageManagerSyscall;
+  pathCategory?: PackageManagerPathCategory;
 }
+
+export type PackageManagerSyscall = 'access' | 'chmod' | 'chown' | 'close' | 'copyfile' | 'fchmod' | 'fchown' | 'fdatasync' | 'fstat' | 'fsync' | 'ftruncate' | 'futimes' | 'lchown' | 'link' | 'lstat' | 'mkdir' | 'mkdtemp' | 'open' | 'opendir' | 'read' | 'readdir' | 'readlink' | 'realpath' | 'rename' | 'rmdir' | 'spawn' | 'stat' | 'symlink' | 'truncate' | 'unlink' | 'utimes' | 'write';
+export type PackageManagerPathCategory = 'package-manager-executable' | 'cache' | 'store' | 'project' | 'native-addon' | 'workspace' | 'unknown';
 
 export type PackageManagerRecoveryFailureCode =
   | 'PNPM_OFFLINE_RECONCILE_FAILED'
@@ -85,6 +90,8 @@ export type PackageManagerFailureErrno =
 export interface PackageManagerFailureDiagnostic {
   packageManagerStage: PackageManagerFailureStage;
   packageManagerErrno?: PackageManagerFailureErrno;
+  packageManagerSyscall?: PackageManagerSyscall;
+  packageManagerPathCategory?: PackageManagerPathCategory;
 }
 
 export class PackageInstallError extends Error {
@@ -97,6 +104,8 @@ export class PackageInstallError extends Error {
   readonly recoveryFailureCode?: PackageManagerRecoveryFailureCode;
   readonly packageManagerStage?: PackageManagerFailureStage;
   readonly packageManagerErrno?: PackageManagerFailureErrno;
+  readonly packageManagerSyscall?: PackageManagerSyscall;
+  readonly packageManagerPathCategory?: PackageManagerPathCategory;
 
   constructor(
     code: PackageInstallError['code'],
@@ -116,6 +125,8 @@ export class PackageInstallError extends Error {
     this.recoveryFailureCode = failureCodes?.recoveryFailureCode;
     this.packageManagerStage = failureDiagnostic?.packageManagerStage;
     this.packageManagerErrno = failureDiagnostic?.packageManagerErrno;
+    this.packageManagerSyscall = failureDiagnostic?.packageManagerSyscall;
+    this.packageManagerPathCategory = failureDiagnostic?.packageManagerPathCategory;
     this.details = {
       package: spec,
       ...(failureCodes ? {
@@ -125,6 +136,8 @@ export class PackageInstallError extends Error {
       ...(failureDiagnostic ? {
         packageManagerStage: failureDiagnostic.packageManagerStage,
         ...(failureDiagnostic.packageManagerErrno ? { packageManagerErrno: failureDiagnostic.packageManagerErrno } : {}),
+        ...(failureDiagnostic.packageManagerSyscall ? { packageManagerSyscall: failureDiagnostic.packageManagerSyscall } : {}),
+        ...(failureDiagnostic.packageManagerPathCategory ? { packageManagerPathCategory: failureDiagnostic.packageManagerPathCategory } : {}),
       } : {}),
       ...(packageManagerDiagnostics[0]?.output && packageManagerDiagnostics[0].output !== 'No output captured'
         ? { packageManagerDiagnostic: packageManagerDiagnostics[0].output.slice(0, 2048) }
@@ -174,6 +187,22 @@ const SAFE_PNPM_SIGNALS = new Set([
 ]);
 const SAFE_PNPM_OPERATIONS = new Set(['pnpm.add', 'pnpm.install-repair', 'pnpm.remove', 'unknown']);
 const SAFE_PNPM_STREAMS = new Set(['stdout', 'stderr', 'none']);
+const SAFE_PACKAGE_MANAGER_SYSCALLS = new Set<PackageManagerSyscall>([
+  'access', 'chmod', 'chown', 'close', 'copyfile', 'fchmod', 'fchown', 'fdatasync', 'fstat', 'fsync', 'ftruncate', 'futimes',
+  'lchown', 'link', 'lstat', 'mkdir', 'mkdtemp', 'open', 'opendir', 'read', 'readdir', 'readlink', 'realpath', 'rename',
+  'rmdir', 'spawn', 'stat', 'symlink', 'truncate', 'unlink', 'utimes', 'write',
+]);
+const SAFE_PACKAGE_MANAGER_PATH_CATEGORIES = new Set<PackageManagerPathCategory>([
+  'package-manager-executable', 'cache', 'store', 'project', 'native-addon', 'workspace', 'unknown',
+]);
+
+function isPackageManagerSyscall(value: unknown): value is PackageManagerSyscall {
+  return typeof value === 'string' && SAFE_PACKAGE_MANAGER_SYSCALLS.has(value as PackageManagerSyscall);
+}
+
+function isPackageManagerPathCategory(value: unknown): value is PackageManagerPathCategory {
+  return typeof value === 'string' && SAFE_PACKAGE_MANAGER_PATH_CATEGORIES.has(value as PackageManagerPathCategory);
+}
 
 export function projectPackageManagerDiagnostics(
   diagnostics: readonly PackageManagerDiagnostic[],
@@ -185,6 +214,8 @@ export function projectPackageManagerDiagnostics(
       ? { exitCode: diagnostic.exitCode }
       : {}),
     output: safePackageManagerOutput(typeof diagnostic.output === 'string' ? diagnostic.output : ''),
+    ...(isPackageManagerSyscall(diagnostic.syscall) ? { syscall: diagnostic.syscall } : {}),
+    ...(isPackageManagerPathCategory(diagnostic.pathCategory) ? { pathCategory: diagnostic.pathCategory } : {}),
   }));
 }
 
@@ -375,7 +406,13 @@ export class NpmPackageSource implements MarketplaceSource {
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        const diagnostics = this.packageManagerDiagnostics('pnpm.add', err);
+        const diagnostics = this.packageManagerDiagnostics('pnpm.add', err, {
+          root,
+          cacheDir: opts?.bootstrap?.pnpm.cacheDir ?? this.artifactCacheRoot,
+          storeDir,
+          nodePath: opts?.bootstrap?.pnpm.node,
+          pnpmScript: opts?.bootstrap?.pnpm.script,
+        });
         const failureText = `${msg}\n${diagnostics.map(diagnostic => diagnostic.output).join('\n')}`;
         const code = failureText.includes('ERR_PNPM_FETCH_404') || failureText.includes('Not Found - 404')
           ? 'NOT_FOUND'
@@ -384,7 +421,7 @@ export class NpmPackageSource implements MarketplaceSource {
             : failureText.includes('ERR_PNPM_TARBALL_INTEGRITY') || failureText.includes('ERR_PNPM_TARBALL_INTEGRITY_FAILED')
               ? 'INTEGRITY_MISMATCH'
               : 'INSTALL_FAILED';
-        const errno = safePackageManagerErrno(err);
+        const errno = safePackageManagerErrno(err) ?? (diagnostics[0]?.syscall ? 'ENOENT' : undefined);
         throw new PackageInstallError(
           code,
           spec,
@@ -395,6 +432,8 @@ export class NpmPackageSource implements MarketplaceSource {
           {
             packageManagerStage: 'pnpm-add',
             ...(errno ? { packageManagerErrno: errno } : {}),
+            ...(diagnostics[0]?.syscall ? { packageManagerSyscall: diagnostics[0].syscall } : {}),
+            ...(diagnostics[0]?.pathCategory ? { packageManagerPathCategory: diagnostics[0].pathCategory } : {}),
           },
         );
       }
@@ -450,6 +489,8 @@ export class NpmPackageSource implements MarketplaceSource {
             ? {
               packageManagerStage: postAddFailure.packageManagerStage,
               ...(postAddFailure.packageManagerErrno ? { packageManagerErrno: postAddFailure.packageManagerErrno } : {}),
+              ...(postAddFailure.packageManagerSyscall ? { packageManagerSyscall: postAddFailure.packageManagerSyscall } : {}),
+              ...(postAddFailure.packageManagerPathCategory ? { packageManagerPathCategory: postAddFailure.packageManagerPathCategory } : {}),
             }
             : undefined,
         );
@@ -532,7 +573,7 @@ export class NpmPackageSource implements MarketplaceSource {
     }
   }
 
-  private packageManagerDiagnostics(operation: PackageManagerDiagnostic['operation'], error: unknown): PackageManagerDiagnostic[] {
+  private packageManagerDiagnostics(operation: PackageManagerDiagnostic['operation'], error: unknown, pathContext?: PackageManagerPathContext): PackageManagerDiagnostic[] {
     const result = error !== null && typeof error === 'object'
       ? error as { exitCode?: unknown; stderr?: unknown; stdout?: unknown; timedOut?: unknown }
       : {};
@@ -544,6 +585,9 @@ export class NpmPackageSource implements MarketplaceSource {
     if (stderr) { streams.push('stderr'); }
     if (stdout) { streams.push('stdout'); }
     if (streams.length === 0) { streams.push('none'); }
+    const nodeFailure = operation === 'pnpm.add' && pathContext
+      ? classifyNodeEnoent(error, `${stderr}\n${stdout}`, pathContext)
+      : undefined;
     return streams.map(stream => ({
       operation,
       stream,
@@ -553,12 +597,56 @@ export class NpmPackageSource implements MarketplaceSource {
         : stream === 'stdout'
           ? redactPackageManagerOutput(stdout, this.registrySecrets, this.redactSensitiveValues, timedOut)
           : timedOut ? 'PNPM_OPERATION_TIMEOUT' : 'No output captured',
+      ...(nodeFailure ? { syscall: nodeFailure.syscall, pathCategory: nodeFailure.pathCategory } : {}),
     }));
   }
 }
 
 const MAX_PACKAGE_MANAGER_STDERR_LENGTH = 8 * 1024;
 const CREDENTIAL_NAME = /(?:auth|token|password|passwd|secret|credential|api[_-]?key)/i;
+
+type PackageManagerPathContext = { root: string; cacheDir?: string; storeDir?: string; nodePath?: string; pnpmScript?: string };
+
+function classifyNodeEnoent(
+  error: unknown,
+  output: string,
+  context: PackageManagerPathContext,
+): { syscall: PackageManagerSyscall; pathCategory: PackageManagerPathCategory } | undefined {
+  const record = error !== null && typeof error === 'object' ? error as Record<string, unknown> : {};
+  const code = record.code;
+  if (code !== undefined && code !== 'ENOENT') { return undefined; }
+  const rawSyscall = code === 'ENOENT' && typeof record.syscall === 'string' ? record.syscall : undefined;
+  let syscall = rawSyscall?.trim().split(/\s+/, 1)[0];
+  let missingPath = code === 'ENOENT' && typeof record.path === 'string' ? record.path : undefined;
+  if (!syscall || !missingPath) {
+    // Node's stable ENOENT format is parsed only when it names both the syscall
+    // and a quoted path. The path remains transient and is never returned.
+    const match = output.match(/\bENOENT: no such file or directory, (access|chmod|chown|close|copyfile|fchmod|fchown|fdatasync|fstat|fsync|ftruncate|futimes|lchown|link|lstat|mkdir|mkdtemp|open|opendir|read|readdir|readlink|realpath|rename|rmdir|spawn|stat|symlink|truncate|unlink|utimes|write) ['"]([^'"\r\n]+)['"]/);
+    if (!match) { return undefined; }
+    syscall ??= match[1];
+    missingPath ??= match[2];
+  }
+  if (!isPackageManagerSyscall(syscall) || !missingPath) { return undefined; }
+  return { syscall, pathCategory: classifyMissingPath(missingPath, syscall, context) };
+}
+
+function classifyMissingPath(missingPath: string, syscall: PackageManagerSyscall, context: PackageManagerPathContext): PackageManagerPathCategory {
+  const normalized = path.resolve(context.root, missingPath);
+  const matches = (base: string | undefined) => {
+    if (!base) { return false; }
+    const relative = path.relative(path.resolve(base), normalized);
+    return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
+  };
+  if (syscall === 'spawn' || [context.nodePath, context.pnpmScript].some(value => value && normalized === path.resolve(value))) {
+    return 'package-manager-executable';
+  }
+  if (/\.node$/i.test(normalized)) { return 'native-addon'; }
+  if (/pnpm-workspace\.yaml$/i.test(normalized)) { return 'workspace'; }
+  if (matches(context.storeDir)) { return 'store'; }
+  if (matches(context.cacheDir)) { return 'cache'; }
+  if (matches(context.root)) { return 'project'; }
+  return 'unknown';
+}
 
 function extractRegistrySecrets(registryUrl: string): string[] {
   let parsed: URL;

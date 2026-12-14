@@ -86,11 +86,15 @@ export async function createServer(opts: CreateServerOptions): Promise<FastifyIn
         const capturedPackageManagerDiagnostics = collectPackageManagerDiagnostics(err);
         const packageManagerStage = err instanceof PackageInstallError ? safePackageManagerStage(err.packageManagerStage) : undefined;
         const packageManagerErrno = err instanceof PackageInstallError ? safePackageManagerErrno(err.packageManagerErrno) : undefined;
+        const packageManagerSyscall = err instanceof PackageInstallError ? safePackageManagerSyscall(err.packageManagerSyscall) : undefined;
+        const packageManagerPathCategory = err instanceof PackageInstallError ? safePackageManagerPathCategory(err.packageManagerPathCategory) : undefined;
         const installFailureCodes = err instanceof PackageInstallError ? {
           ...(err.primaryFailureCode ? { primaryInstallFailureCode: err.primaryFailureCode } : {}),
           ...(err.recoveryFailureCode ? { packageManagerRecoveryFailureCode: err.recoveryFailureCode } : {}),
           ...(packageManagerStage ? { packageManagerStage } : {}),
           ...(packageManagerErrno ? { packageManagerErrno } : {}),
+          ...(packageManagerSyscall ? { packageManagerSyscall } : {}),
+          ...(packageManagerPathCategory ? { packageManagerPathCategory } : {}),
         } : {};
         const packageManagerDiagnostics = capturedPackageManagerDiagnostics.length > 0
           ? logger.redactSensitiveValues(projectPackageManagerDiagnostics(capturedPackageManagerDiagnostics))
@@ -203,6 +207,8 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
     } else if (err.code === 'INTEGRITY_MISMATCH') {
       const packageManagerStage = safePackageManagerStage(err.packageManagerStage);
       const packageManagerErrno = safePackageManagerErrno(err.packageManagerErrno);
+      const packageManagerSyscall = safePackageManagerSyscall(err.packageManagerSyscall);
+      const packageManagerPathCategory = safePackageManagerPathCategory(err.packageManagerPathCategory);
       diagnostic = {
         code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH',
         details: {
@@ -210,6 +216,8 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
           scope,
           ...(packageManagerStage ? { packageManagerStage } : {}),
           ...(packageManagerErrno ? { packageManagerErrno } : {}),
+          ...(packageManagerSyscall ? { packageManagerSyscall } : {}),
+          ...(packageManagerPathCategory ? { packageManagerPathCategory } : {}),
         },
       };
     } else {
@@ -224,6 +232,8 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
         ?? packageManagerDiagnostics[0]?.output;
       const packageManagerStage = safePackageManagerStage(err.packageManagerStage);
       const packageManagerErrno = safePackageManagerErrno(err.packageManagerErrno);
+      const packageManagerSyscall = safePackageManagerSyscall(err.packageManagerSyscall);
+      const packageManagerPathCategory = safePackageManagerPathCategory(err.packageManagerPathCategory);
       diagnostic = {
         code: 'KB_MARKETPLACE_INSTALL_FAILED',
         details: {
@@ -233,6 +243,8 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
           ...(packageManagerDiagnostic ? { packageManagerDiagnostic } : {}),
           ...(packageManagerStage ? { packageManagerStage } : {}),
           ...(packageManagerErrno ? { packageManagerErrno } : {}),
+          ...(packageManagerSyscall ? { packageManagerSyscall } : {}),
+          ...(packageManagerPathCategory ? { packageManagerPathCategory } : {}),
         },
         cause,
         templateValues: { sourceName: 'npm' },
@@ -282,6 +294,14 @@ const SAFE_PACKAGE_MANAGER_STAGES = new Set([
 const SAFE_PACKAGE_MANAGER_ERRNOS = new Set([
   'EACCES', 'EIO', 'EISDIR', 'EMFILE', 'ENFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM', 'EROFS',
 ]);
+const SAFE_PACKAGE_MANAGER_SYSCALLS = new Set([
+  'access', 'chmod', 'chown', 'close', 'copyfile', 'fchmod', 'fchown', 'fdatasync', 'fstat', 'fsync', 'ftruncate', 'futimes',
+  'lchown', 'link', 'lstat', 'mkdir', 'mkdtemp', 'open', 'opendir', 'read', 'readdir', 'readlink', 'realpath', 'rename',
+  'rmdir', 'spawn', 'stat', 'symlink', 'truncate', 'unlink', 'utimes', 'write',
+]);
+const SAFE_PACKAGE_MANAGER_PATH_CATEGORIES = new Set([
+  'package-manager-executable', 'cache', 'store', 'project', 'native-addon', 'workspace', 'unknown',
+]);
 
 function safePackageManagerStage(value: unknown): string | undefined {
   return typeof value === 'string' && SAFE_PACKAGE_MANAGER_STAGES.has(value) ? value : undefined;
@@ -289,4 +309,12 @@ function safePackageManagerStage(value: unknown): string | undefined {
 
 function safePackageManagerErrno(value: unknown): string | undefined {
   return typeof value === 'string' && SAFE_PACKAGE_MANAGER_ERRNOS.has(value) ? value : undefined;
+}
+
+function safePackageManagerSyscall(value: unknown): string | undefined {
+  return typeof value === 'string' && SAFE_PACKAGE_MANAGER_SYSCALLS.has(value) ? value : undefined;
+}
+
+function safePackageManagerPathCategory(value: unknown): string | undefined {
+  return typeof value === 'string' && SAFE_PACKAGE_MANAGER_PATH_CATEGORIES.has(value) ? value : undefined;
 }

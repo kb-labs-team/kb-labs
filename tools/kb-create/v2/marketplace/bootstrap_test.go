@@ -198,6 +198,30 @@ func TestMachineBootstrapperBridgesTypedPnpmAddFailureStage(t *testing.T) {
 }
 
 // case: S-054.26
+func TestMachineBootstrapperBridgesSafeNodeEnoentClassification(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","details":{"packageManagerStage":"pnpm-add","packageManagerErrno":"ENOENT","packageManagerSyscall":"open","packageManagerPathCategory":"store"}}}`)
+	if err == nil || !strings.Contains(err.Error(), "Filesystem errno: ENOENT.") ||
+		!strings.Contains(err.Error(), "Package manager syscall: open.") ||
+		!strings.Contains(err.Error(), "Missing path category: store.") {
+		t.Fatalf("bootstrap failure = %v; want safe ENOENT classification", err)
+	}
+	for _, forbidden := range []string{"/private", "token=", "https://"} {
+		if strings.Contains(err.Error(), forbidden) {
+			t.Fatalf("bootstrap failure exposed %q: %v", forbidden, err)
+		}
+	}
+}
+
+// case: S-054.26
+func TestMachineBootstrapperRejectsUnsafeNodeEnoentClassification(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","details":{"packageManagerSyscall":"open /private/path","packageManagerPathCategory":"store token=secret"}}}`)
+	if err == nil || strings.Contains(err.Error(), "Package manager syscall:") ||
+		strings.Contains(err.Error(), "Missing path category:") || strings.Contains(err.Error(), "private") || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("bootstrap propagated malformed Node ENOENT classification: %v", err)
+	}
+}
+
+// case: S-054.26
 func TestMachineBootstrapperBridgesSafeFilesystemErrnoClassification(t *testing.T) {
 	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","details":{"packageManagerDiagnostic":"PNPM_OBSERVED_ERRNO_ENOSPC"}}}`)
 	if err == nil || !strings.Contains(err.Error(), "Package manager: PNPM_OBSERVED_ERRNO_ENOSPC") {
