@@ -968,6 +968,8 @@ class DispatchRegistryTests(unittest.TestCase):
         self.assertIn("S-353.3", local_declarations[run_installer_case_steps.__name__]["cases"])
         self.assertIn("S-353.4", local_declarations[run_installer_case_steps.__name__]["cases"])
         self.assertIn("S-353.5", local_declarations[run_installer_case_steps.__name__]["cases"])
+        self.assertIn("S-353.8", local_declarations[run_installer_case_steps.__name__]["cases"])
+        self.assertNotIn("S-353.9", local_declarations[run_installer_case_steps.__name__]["cases"])
         self.assertTrue(
             {f"S-348.{step}" for step in range(1, 9)}.issubset(
                 set(local_declarations[run_installer_case_steps.__name__]["cases"])),
@@ -993,7 +995,7 @@ class DispatchRegistryTests(unittest.TestCase):
         )
         self.assertTrue(s353_graph.group_selected(f"isolated-fixture:{run_installer_case_steps.__name__}"))
 
-        for case_id in ("S-353.4", "S-353.5"):
+        for case_id in ("S-353.4", "S-353.5", "S-353.8"):
             scoped_selection = JourneySelection(
                 requested=(case_id,), claims=frozenset({case_id}), owning_steps={},
                 prerequisite_steps=frozenset(), prerequisite_flows=frozenset(), capabilities=frozenset(),

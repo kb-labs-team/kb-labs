@@ -4354,6 +4354,145 @@ def run_s353_marketplace_install_failures_step(*, launcher: str, stable_index: P
                             raise RuntimeError(f"S-353.3 {mode} failed-command log exposed a credential value")
 
 
+def run_s353_observed_install_step(*, launcher: str, stable_index: Path,
+                                   platform_root: Path, registry: str,
+                                   run_command: CommandRunner,
+                                   env: Mapping[str, str] | None) -> None:
+    """Observe the installed defaults lifecycle and all Node HTTP destinations."""
+    if env is None or "HOME" not in env:
+        raise RuntimeError("S-353.8 requires an isolated installed Journey environment")
+    from adapter_defaults_steps import _assert_no_project_adapter_config, config
+    from workflow_steps import (_run_id, _terminal_run, _wait_for_workflow_fixtures,
+                                prepare_workflow_fixtures)
+    from network_sentinel import NetworkSentinelProxy
+
+    base_env = dict(env)
+    node = shutil.which("node", path=base_env.get("PATH"))
+    if not node:
+        raise RuntimeError("S-353.8 cannot observe installed requests without the Journey Node runtime")
+    node_version = evidence_run_command([node, "--version"], env=base_env, timeout=10)
+    version_match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", node_version.stdout.strip())
+    if node_version.returncode != 0 or not version_match or int(version_match.group(1)) < 24:
+        raise RuntimeError("S-353.8 requires Node 24 env-proxy support on the installed Journey runner")
+
+    workspace = Path(base_env.get("KB_JOURNEY_WORKSPACE_ROOT", "")).resolve()
+    candidate_root = workspace / ".journey/release/journey-candidate"
+    source_packages = workspace / "e2e/packages"
+    candidate_index = candidate_root / "release-index.json"
+    sealer = workspace / ".journey/kb-create-release-index"
+    if not candidate_index.is_file() or not source_packages.is_dir():
+        raise RuntimeError("S-353.8 runner is missing its verified builder candidate assets")
+
+    with _s353_artifact_directory(Path(base_env["HOME"])) as artifacts:
+        packages = artifacts / "candidate-packages"
+        shutil.copytree(source_packages, packages)
+        index_path = artifacts / "release-index-test.json"
+        with NpmCandidateFaultProxy(registry) as marketplace_proxy:
+            _s353_test_index(workspace=workspace, candidate_root=candidate_root,
+                             original_index=Path(stable_index), packages=packages,
+                             output=index_path, sealer=sealer,
+                             registry_url=marketplace_proxy.base_url, env=base_env)
+            marketplace_proxy._load_local_packages(packages)
+            with NetworkSentinelProxy() as observer:
+                with _s353_attempt_root(artifacts, launcher=launcher,
+                                        run_command=run_command, env=base_env) as root:
+                    project = root.parent / "project"
+                    project.mkdir()
+                    child_env = component_profile_environment(
+                        base_env, root.parent, project, "s353-observed-install", registry)
+                    child_env.update({
+                        "NODE_USE_ENV_PROXY": "1",
+                        "HTTP_PROXY": observer.url, "HTTPS_PROXY": observer.url,
+                        "http_proxy": observer.url, "https_proxy": observer.url,
+                        "ALL_PROXY": observer.url, "all_proxy": observer.url,
+                        "NO_PROXY": "", "no_proxy": "",
+                    })
+                    if "OPENAI_API_KEY" in child_env:
+                        raise RuntimeError("S-353.8 observer install unexpectedly has OPENAI_API_KEY")
+                    install = run_command(
+                        [launcher, "install", "--json", "--index", str(index_path),
+                         "--platform-root", str(root), "--project-root", str(project),
+                         "--service-profile", "default", "--scenario", "explore",
+                         "--components", "workflow", "--secret-env",
+                         "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD",
+                         "--registry", registry, "--marketplace-npm-url", marketplace_proxy.base_url],
+                        env=child_env, timeout=1200)
+                    stream = read_ux_cli_stream(install)
+                    if install.returncode != 0:
+                        raise RuntimeError(f"S-353.8 observed install failed: {(install.stderr or install.stdout)[-1200:]}")
+                    events = [record.get("data") for record in stream[:-1]
+                              if isinstance(record.get("data"), dict)]
+                    host_starts = [(i, event) for i, event in enumerate(events)
+                                   if event.get("phase") == "Start host" and event.get("state") == "started"]
+                    render_completions = [i for i, event in enumerate(events)
+                                          if event.get("phase") == "Render config" and event.get("state") == "completed"]
+                    if (len(host_starts) != 1 or len(render_completions) != 1
+                            or render_completions[0] >= host_starts[0][0]):
+                        raise RuntimeError("S-353.8 lifecycle stream did not prove config rendering before first host start")
+
+                    receipt_path = installed_path(root, "currentLink", ".kb/v2/receipt.json")
+                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                    assert_s353_marketplace_install_provenance(receipt)
+                    active_root = active_platform_root(root)
+                    lock_path = active_root / ".kb/marketplace.lock"
+                    index = json.loads(index_path.read_text(encoding="utf-8"))
+                    _s353_assert_lock_for_index(lock_path.read_bytes(), receipt, index)
+                    pid_path = active_root / layout_value("hostStateDirectory") / "host.pid"
+                    pid_record = json.loads(pid_path.read_text(encoding="utf-8"))
+                    from datetime import datetime
+                    started_at = datetime.fromisoformat(str(pid_record.get("startedAt")).replace("Z", "+00:00"))
+                    if max(receipt_path.stat().st_mtime, lock_path.stat().st_mtime) >= started_at.timestamp():
+                        raise RuntimeError("S-353.8 exact receipt/Marketplace lock were not persisted before host start")
+
+                    cli = lambda args: evidence_run_command(
+                        component_profile_cli_command(root, args), cwd=str(project),
+                        env=child_env, timeout=180)
+                    adapter_list = cli(["adapter", "list", "--json"])
+                    adapter_data = decode_ux_success_result(read_ux_cli_result(adapter_list))
+                    rows = {row.get("slot"): row for row in adapter_data.get("adapters", [])
+                            if isinstance(row, dict) and isinstance(row.get("slot"), str)}
+                    if adapter_list.returncode != 0:
+                        raise RuntimeError("S-353.8 installed adapter diagnostics failed")
+                    assert_s348_default_adapter_rows(rows)
+                    doctor = evidence_run_command(
+                        [launcher, "doctor", "--platform-root", str(root), "--json"],
+                        env=child_env, timeout=180)
+                    doctor_data = decode_ux_success_result(read_kb_create_cli_result("doctor", doctor))
+                    if (doctor.returncode != 0 or doctor_data.get("installed") is not True
+                            or doctor_data.get("running") is not True or doctor_data.get("reachable") is not True):
+                        raise RuntimeError("S-353.8 doctor did not confirm the installed Gateway is reachable")
+                    assert_s348_openai_credential_warnings(
+                        [row for row in doctor_data.get("findings", []) if isinstance(row, dict)])
+                    _assert_no_project_adapter_config(project)
+                    for key in ("adapters", "adapterOptions"):
+                        if config(active_root).get("platform", {}).get(key):
+                            raise RuntimeError(f"S-353.8 install wrote user platform {key}")
+                    _run_s353_default_workflow(launcher=launcher, root=root, project=project, env=child_env)
+
+                    parsed_registry = urlsplit(registry)
+                    registry_host = (parsed_registry.hostname or "").lower()
+                    registry_port = parsed_registry.port or (443 if parsed_registry.scheme == "https" else 80)
+                    marketplace_port = urlsplit(marketplace_proxy.base_url).port
+                    targets = {(host, port) for _method, host, port in observer.events}
+                    if (registry_host, registry_port) not in targets:
+                        raise RuntimeError("S-353.8 observer saw no request to the configured test npm registry")
+                    if not any(port == marketplace_port and host in {"127.0.0.1", "localhost"}
+                               for host, port in targets):
+                        raise RuntimeError("S-353.8 observer saw no request to its sealed Marketplace source")
+                    gateway_url = receipt.get("plan", {}).get("request", {}).get("gatewayUrl")
+                    if not isinstance(gateway_url, str):
+                        gateway_url = config(active_root).get("platform", {}).get("adapterOptions", {}).get(
+                            "serviceTransport", {}).get("services", {}).get("gateway", {}).get("url")
+                    gateway = urlsplit(gateway_url or "")
+                    gateway_host = (gateway.hostname or "").lower()
+                    gateway_port = gateway.port
+                    if not gateway_host or not gateway_port or (gateway_host, gateway_port) not in targets:
+                        raise RuntimeError("S-353.8 observer saw no separately identified local Gateway request")
+                    if any(host == "openai.com" or host.endswith(".openai.com")
+                           for _method, host, _port in observer.events):
+                        raise RuntimeError("S-353.8 network observer recorded a blocked OpenAI endpoint request")
+
+
 def run_s353_marketplace_update_rollback_step(*, launcher: str, stable_index: Path,
                                               platform_root: Path, registry: str,
                                               run_command: CommandRunner,
@@ -4648,6 +4787,12 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                          launcher=launcher, stable_index=stable_index, platform_root=platform_root,
                          registry=registry, run_command=run_command, env=env),
                      cases=["S-353.2"], runners=("service-local:explore",))
+        journey.step("observe Marketplace bootstrap before host start and block OpenAI traffic through diagnostics and Workflow",
+                     "platform.install",
+                     lambda: run_s353_observed_install_step(
+                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                         registry=registry, run_command=run_command, env=env),
+                     cases=["S-353.8"], runners=("service-local:explore",))
         journey.step("refuse missing and altered Marketplace defaults before activation",
                      "platform.install",
                      lambda: run_s353_marketplace_install_failures_step(

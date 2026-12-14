@@ -3905,6 +3905,7 @@
     "accept the recorded or omitted project selection without registering again",
     "preflight installer case fixtures",
     "install the selected Workflow profile and verify Marketplace defaults in default storage",
+    "observe Marketplace bootstrap before host start and block OpenAI traffic through diagnostics and Workflow",
     "refuse missing and altered Marketplace defaults before activation",
     "preserve the active install when an exact Marketplace update default is missing, then rollback a successful default-backed update",
     "verify staged SQLite compatibility before install and rollback activation",
