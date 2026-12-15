@@ -37,7 +37,7 @@ from bootstrap_secret_steps import (register_install_password_absence_step,
                                     register_supplied_password_absence_step)
 from platform_update_variant_steps import run_platform_update_variant_steps
 from platform_channel_steps import run_platform_channel_steps
-from installer_case_steps import (run_doctor_root_isolation_step,
+from installer_case_steps import (CLEAN_INSTALL_CLAIM_ID, run_doctor_root_isolation_step,
                                   run_installer_case_steps, run_invalid_request_step,
                                   run_apply_scenario_step,
                                   run_uninstall_decline_step, run_missing_project_request_steps,
@@ -1232,11 +1232,11 @@ def capture_clean_install_case_evidence() -> None:
     if CASE_JOURNEY is None:
         return
     evidence_case_run = CASE_JOURNEY.result().__dict__["case_run"]
-    if any(claim.get("claimId") == "PC-001.2" and claim.get("kind", "journey") == "journey"
+    if any(claim.get("claimId") == CLEAN_INSTALL_CLAIM_ID and claim.get("kind", "journey") == "journey"
            for claim in evidence_case_run.get("claims", [])):
         report_root = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).parent
         CLEAN_INSTALL_EVIDENCE_CAPTURE = capture_clean_install_artifacts(
-            report_root=report_root, run_id=CLEAN_INSTALL_EVIDENCE_RUN_ID, claim_id="PC-001.2",
+            report_root=report_root, run_id=CLEAN_INSTALL_EVIDENCE_RUN_ID, claim_id=CLEAN_INSTALL_CLAIM_ID,
             config_path=PLATFORM_CURRENT / layout_value("generatedRuntimeConfig"),
             installation_root=PLATFORM,
             invocation_log_path=CLEAN_INSTALL_ATTEMPT_ROOT / "invocations" / "calls.jsonl",
@@ -1280,7 +1280,7 @@ def finalize_run(passed: bool) -> int:
             f"installer-case-{CASE_JOURNEY.mode}-{FRONT_DOOR}-{SCENARIO}-{VARIANT}.json")
         result = CASE_JOURNEY.result().__dict__
         result["case_run"] = apply_clean_install_case_evidence(
-            result["case_run"], result["steps"], claim_id="PC-001.2",
+            result["case_run"], result["steps"], claim_id=CLEAN_INSTALL_CLAIM_ID,
             profile=_journey_evidence_profile(),
             candidate_digest=CLEAN_INSTALL_CANDIDATE_DIGEST,
             candidate_verified=CLEAN_INSTALL_CANDIDATE_VERIFIED,
@@ -2000,7 +2000,7 @@ def _main(*, update_variant_runner=None):
         human_install_args = [launcher, "install", "--registry", REGISTRY, *marketplace_flags]
         if doctor_secret:
             set_secret_env_mapping(human_install_args, "gateway.internalSecret", "KB_JOURNEY_DOCTOR_SECRET")
-        with invocation_context(step_id="PC-001.2", report_root=CLEAN_INSTALL_ATTEMPT_ROOT):
+        with invocation_context(step_id=CLEAN_INSTALL_CLAIM_ID, report_root=CLEAN_INSTALL_ATTEMPT_ROOT):
             code, output, duration, apply_offset = pty_install(
                 human_install_args, env, choice, access_mode
             )
@@ -2123,7 +2123,7 @@ def _main(*, update_variant_runner=None):
         elif doctor_secret and operation == "apply":
             set_secret_env_mapping(args, "gateway.internalSecret", "KB_JOURNEY_DOCTOR_SECRET")
         if operation == "install":
-            with invocation_context(step_id="PC-001.2", report_root=CLEAN_INSTALL_ATTEMPT_ROOT):
+            with invocation_context(step_id=CLEAN_INSTALL_CLAIM_ID, report_root=CLEAN_INSTALL_ATTEMPT_ROOT):
                 result, elapsed = run(args, env=env, timeout=1200)
         else:
             result, elapsed = run(args, env=env, timeout=1200)

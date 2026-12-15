@@ -77,6 +77,10 @@ from service_steps import Journey
 
 CommandRunner = Callable[..., CompletedProcess]
 
+# Evidence and invocation metadata refer to the literal claim on the failed-apply
+# diagnostic step in run_installer_case_steps.
+CLEAN_INSTALL_CLAIM_ID = "PC-001.2"
+
 def optional_component_selection_prompts(transcript: str) -> list[str]:
     """Return interactive prompts that expose the optional component choices."""
     without_ansi = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", transcript)
