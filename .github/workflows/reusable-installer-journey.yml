@@ -283,6 +283,7 @@ jobs:
         with:
           pattern: service-journey-results-*
           path: .journey/reports
+          merge-multiple: true
       - name: Restore the sealed candidate for cross-OS verification
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
