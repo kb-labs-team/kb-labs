@@ -6,7 +6,7 @@
  * `services/marketplace/api`'s own tests).
  */
 
-import { mkdtemp, mkdir, rm, realpath } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,6 +43,7 @@ describe("createPluginsRoutes", () => {
   let registry: IProjectRegistry;
   let projectDir: string;
   let projectId: string;
+  let projectName: string;
   let app: FastifyInstance | undefined;
 
   beforeEach(async () => {
@@ -54,6 +55,7 @@ describe("createPluginsRoutes", () => {
     await mkdir(join(projectDir, ".kb"));
     const { project } = await registry.add(projectDir);
     projectId = project.id;
+    projectName = project.name;
   });
 
   afterEach(async () => {
@@ -108,6 +110,67 @@ describe("createPluginsRoutes", () => {
 
     expect(res.statusCode).toBe(404);
     expect((res.json() as ErrorBody).error.code).toBe("KB_PROJECT_UNKNOWN");
+  });
+
+  it("GET rejects project names and paths even when they identify a registered project", async () => {
+    const marketplace = stubMarketplace();
+    const instance = await setup(marketplace);
+
+    for (const projectRef of [projectName, projectDir]) {
+      const res = await instance.inject({
+        method: "GET",
+        url: `/api/v1/plugins?projectId=${encodeURIComponent(projectRef)}`,
+      });
+      expect(res.statusCode).toBe(404);
+      expect((res.json() as ErrorBody).error.code).toBe("KB_PROJECT_UNKNOWN");
+    }
+    expect(marketplace.listPackages).not.toHaveBeenCalled();
+  });
+
+  it("GET rejects a disabled project before reading Marketplace inventory", async () => {
+    const marketplace = stubMarketplace();
+    const instance = await setup(marketplace);
+    const file = JSON.parse(await readFile(registry.filePath, "utf8")) as {
+      projects: Array<{ status: string }>;
+    };
+    file.projects[0]!.status = "disabled";
+    await writeFile(registry.filePath, `${JSON.stringify(file)}\n`);
+
+    const res = await instance.inject({ method: "GET", url: `/api/v1/plugins?projectId=${projectId}` });
+
+    expect(res.statusCode).toBe(404);
+    expect((res.json() as ErrorBody).error.code).toBe("KB_PROJECT_UNKNOWN");
+    expect(marketplace.listPackages).not.toHaveBeenCalled();
+  });
+
+  it("GET rejects a missing project directory before reading Marketplace inventory", async () => {
+    const marketplace = stubMarketplace();
+    const instance = await setup(marketplace);
+    await rm(projectDir, { recursive: true, force: true });
+
+    const res = await instance.inject({ method: "GET", url: `/api/v1/plugins?projectId=${projectId}` });
+
+    expect(res.statusCode).toBe(404);
+    expect((res.json() as ErrorBody).error.code).toBe("KB_PROJECT_UNKNOWN");
+    expect(marketplace.listPackages).not.toHaveBeenCalled();
+  });
+
+  it("GET preserves registry identity corruption", async () => {
+    const marketplace = stubMarketplace();
+    const instance = await setup(marketplace);
+    const otherRoot = await mkdtemp(join(tmpdir(), "kb-plugins-other-"));
+    const file = JSON.parse(await readFile(registry.filePath, "utf8")) as {
+      projects: Array<{ path: string }>;
+    };
+    file.projects[0]!.path = otherRoot;
+    await writeFile(registry.filePath, `${JSON.stringify(file)}\n`);
+
+    const res = await instance.inject({ method: "GET", url: `/api/v1/plugins?projectId=${projectId}` });
+
+    expect(res.statusCode).toBe(500);
+    expect((res.json() as ErrorBody).error.code).toBe("KB_PROJECT_REGISTRY_CORRUPT");
+    expect(marketplace.listPackages).not.toHaveBeenCalled();
+    await rm(otherRoot, { recursive: true, force: true });
   });
 
   it("POST /plugins/enable calls the marketplace client with scope=project", async () => {
@@ -177,6 +240,21 @@ describe("createPluginsRoutes", () => {
     });
   });
 
+  it("POST /plugins/install rejects a project name before installation", async () => {
+    const marketplace = stubMarketplace();
+    const instance = await setup(marketplace);
+
+    const res = await instance.inject({
+      method: "POST",
+      url: "/api/v1/plugins/install",
+      payload: { projectId: projectName, spec: "@kb/demo@1.0.0" },
+    });
+
+    expect(res.statusCode).toBe(404);
+    expect((res.json() as ErrorBody).error.code).toBe("KB_PROJECT_UNKNOWN");
+    expect(marketplace.installPackages).not.toHaveBeenCalled();
+  });
+
   it("POST /plugins/install-from-registry resolves a registered project ID before the service-only install", async () => {
     const marketplace = stubMarketplace({
       installRegistryPackage: vi.fn().mockResolvedValue({ installed: [{ id: "@kb/demo", version: "1.0.0" }], warnings: [], scope: "project" }),
@@ -207,8 +285,8 @@ describe("createPluginsRoutes", () => {
       payload: { projectId: projectDir, spec: "@kb/demo@1.0.0" },
     });
 
-    expect(res.statusCode).toBe(400);
-    expect((res.json() as ErrorBody).error.code).toBe("KB_RUNTIME_INPUT_INVALID");
+    expect(res.statusCode).toBe(404);
+    expect((res.json() as ErrorBody).error.code).toBe("KB_PROJECT_UNKNOWN");
     expect(marketplace.installRegistryPackage).not.toHaveBeenCalled();
   });
 

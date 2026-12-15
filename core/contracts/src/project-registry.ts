@@ -10,6 +10,16 @@
 export type ProjectId = string;
 
 /**
+ * A project identity that has been resolved at a trusted execution boundary.
+ * `projectRoot` is local execution metadata and must not be sent to a remote
+ * service as proof of project identity or authorization.
+ */
+export interface ProjectExecutionContext {
+  projectId: ProjectId;
+  projectRoot: string;
+}
+
+/**
  * Lifecycle status stored in the registry.
  * `disabled` is reserved for the host (idle shutdown / runtime limit); nothing sets it yet.
  */

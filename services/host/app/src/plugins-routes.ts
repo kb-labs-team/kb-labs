@@ -23,7 +23,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createErrorEnvelope, isErrorEnvelope, toErrorEnvelope, type ErrorEnvelope } from "@kb-labs/core-platform";
-import { isProjectId, projectErrorEnvelope, showProject } from "@kb-labs/core-project-registry";
+import { projectErrorEnvelope, resolveProjectExecutionContext } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import type { HostRoutes } from "@kb-labs/gateway-app";
 import { invalidBody, sendData, sendEnvelope } from "./envelope.js";
@@ -51,8 +51,8 @@ interface InstallRegistryBody {
 
 /** Resolves a registered project id to its absolute path. */
 async function resolveProjectRoot(registry: IProjectRegistry, projectId: string): Promise<string> {
-  const summary = await showProject(registry, projectId);
-  return summary.path;
+  const context = await resolveProjectExecutionContext(registry, projectId);
+  return context.projectRoot;
 }
 
 /** Marketplace enable/disable throws a plain `Error` for an unknown package id (500). */
@@ -168,10 +168,6 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
     app.post<{ Body: InstallRegistryBody }>("/api/v1/plugins/install-from-registry", async (request, reply) => {
       const { projectId, spec } = request.body ?? {};
       if (!requireString(reply, projectId, "projectId") || !requireString(reply, spec, "spec")) {
-        return reply;
-      }
-      if (!isProjectId(projectId)) {
-        sendEnvelope(reply, invalidBody("projectId", "must be a registered project id"));
         return reply;
       }
       try {

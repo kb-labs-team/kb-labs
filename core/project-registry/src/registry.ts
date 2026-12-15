@@ -391,6 +391,15 @@ export function createProjectRegistry(options: ProjectRegistryOptions = {}): IPr
       return view(record);
     },
 
+    async getById(id: ProjectId): Promise<ProjectView> {
+      const snapshot = await readFile();
+      const identityMismatch = snapshot.identityMismatches.find(({ record }) => record.id === id);
+      if (identityMismatch) {throw identityMismatch.error;}
+      const record = snapshot.file.projects.find((project) => project.id === id);
+      if (!record) {throw unknown(id);}
+      return view(record);
+    },
+
     async remove(ref: string): Promise<ProjectRecord> {
       const alias = await aliasId(ref);
       return mutate((file) => {

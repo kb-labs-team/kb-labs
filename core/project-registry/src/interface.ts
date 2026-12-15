@@ -14,6 +14,8 @@ export interface IProjectRegistry {
   add(path: string, options?: AddProjectOptions): Promise<AddProjectResult>;
   list(): Promise<ProjectRegistryList>;
   get(ref: string): Promise<ProjectView>;
+  /** Exact ID lookup for execution boundaries. Unlike get(), this never resolves names or paths. */
+  getById(id: ProjectId): Promise<ProjectView>;
   remove(ref: string): Promise<ProjectRecord>;
   touch(ref: string): Promise<ProjectRecord>;
   stateDir(id: ProjectId): string;

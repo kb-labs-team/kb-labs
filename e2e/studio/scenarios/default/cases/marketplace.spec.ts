@@ -311,3 +311,38 @@ test('show installed platform adapters without project actions @S-182.8', async 
   await expect(row.getByRole('switch')).toHaveCount(0)
   await expect(row.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0)
 })
+
+test('Host project plugin inventory accepts only the registered project ID @S-196.10', async ({ page }) => {
+  await signInIfSecured(page)
+
+  const projectsResponse = await page.request.get(`${GATEWAY}/api/v1/projects`)
+  expect(projectsResponse.ok()).toBeTruthy()
+  const projectsPayload = await projectsResponse.json() as {
+    ok: true
+    data: Array<{ id: string; name: string; path: string }>
+  }
+  const project = projectsPayload.data.find((item) => item.name === projectAName)
+  expect(project, `The fixture must have a registered ${projectAName} project`).toBeTruthy()
+
+  const byId = await page.request.get(`${GATEWAY}/api/v1/plugins`, { params: { projectId: project!.id } })
+  expect(byId.status()).toBe(200)
+  expect(await byId.json()).toMatchObject({ ok: true, data: expect.any(Array) })
+
+  const byName = await page.request.get(`${GATEWAY}/api/v1/plugins`, { params: { projectId: project!.name } })
+  expect(byName.status()).toBe(404)
+  expect(await byName.json()).toMatchObject({ ok: false, error: { code: 'KB_PROJECT_UNKNOWN' } })
+
+  const byPath = await page.request.get(`${GATEWAY}/api/v1/plugins`, { params: { projectId: project!.path } })
+  expect(byPath.status()).toBe(404)
+  expect(await byPath.json()).toMatchObject({ ok: false, error: { code: 'KB_PROJECT_UNKNOWN' } })
+
+  const unknownId = await page.request.get(`${GATEWAY}/api/v1/plugins`, { params: { projectId: 'prj_does_not_exist' } })
+  expect(unknownId.status()).toBe(404)
+  expect(await unknownId.json()).toMatchObject({ ok: false, error: { code: 'KB_PROJECT_UNKNOWN' } })
+
+  const installByName = await page.request.post(`${GATEWAY}/api/v1/plugins/install`, {
+    data: { projectId: project!.name, spec: '@kb-labs/commit@1.0.0' },
+  })
+  expect(installByName.status()).toBe(404)
+  expect(await installByName.json()).toMatchObject({ ok: false, error: { code: 'KB_PROJECT_UNKNOWN' } })
+})
