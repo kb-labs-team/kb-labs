@@ -278,6 +278,10 @@ class CaseJourneySelectionTests(unittest.TestCase):
             captured = []
 
             def invoke(command, **options):
+                if command[2:4] == ["project", "add"]:
+                    return subprocess.CompletedProcess(command, 0, json.dumps({
+                        "ok": True, "data": {"project": {"path": str(options["cwd"])}},
+                    }), "")
                 if command[2:5] == ["qa", "cases", "list"]:
                     return subprocess.CompletedProcess(command, 0, json.dumps({
                         "ok": True, "data": {"cases": [{"id": "S-042", "area": "quality"}]},
