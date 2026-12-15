@@ -439,7 +439,9 @@ def install_fixture_root(root: Path, *, launcher: str, index: Path, run_command:
                          label: str, selection: tuple[str, str] | None = None,
                          gateway_url: str | None = None,
                          marketplace_npm_url: str | None = None,
-                         scenario_answers: dict[str, str] | None = None) -> Path:
+                         scenario_answers: dict[str, str] | None = None,
+                         registry: str | None = None,
+                         marketplace_registry: tuple[str, str, str] | None = None) -> Path:
     """Obtain a complete installation only through the product installer."""
     args = [launcher, "install", "--json", "--index", str(index), "--platform-root", str(root),
             "--service-profile", "default", "--scenario", "explore",
@@ -450,6 +452,13 @@ def install_fixture_root(root: Path, *, launcher: str, index: Path, run_command:
         args.extend(("--scenario-answers", json.dumps(scenario_answers)))
     if gateway_url:
         args.extend(("--gateway-url", gateway_url))
+    if registry:
+        args.extend(("--registry", registry))
+    if marketplace_registry:
+        url, public_key_env, token_env = marketplace_registry
+        args.extend(("--marketplace-registry-url", url,
+                     "--marketplace-registry-public-key-env", public_key_env,
+                     "--marketplace-registry-token-env", token_env))
     if marketplace_npm_url:
         args.extend(("--marketplace-npm-url", marketplace_npm_url))
     result = run_command(args)
@@ -522,11 +531,15 @@ def installed_fixture(root: Path, *, launcher: str, index: Path,
                       run_command: Callable[..., CompletedProcess], label: str,
                       selection: tuple[str, str] | None = None,
                       gateway_url: str | None = None,
-                      scenario_answers: dict[str, str] | None = None) -> Iterator[Path]:
+                      scenario_answers: dict[str, str] | None = None,
+                      registry: str | None = None, marketplace_npm_url: str | None = None,
+                      marketplace_registry: tuple[str, str, str] | None = None) -> Iterator[Path]:
     try:
         receipt_path = install_fixture_root(root, launcher=launcher, index=index,
                                             run_command=run_command, label=label, selection=selection,
-                                            gateway_url=gateway_url, scenario_answers=scenario_answers)
+                                            gateway_url=gateway_url, scenario_answers=scenario_answers,
+                                            registry=registry, marketplace_npm_url=marketplace_npm_url,
+                                            marketplace_registry=marketplace_registry)
         yield receipt_path
     except BaseException:
         cleanup_fixture_root(root, launcher, run_command)

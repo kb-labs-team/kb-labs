@@ -1,14 +1,15 @@
 """Installed-platform checks for workflow execution inside git worktrees."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shlex
-import socket
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit, urlunsplit
 
 from invocations import (decode_ux_error_result, decode_ux_success_result, read_ux_cli_result,
                          run_command)
@@ -17,6 +18,7 @@ from kb_invocation import kb_command
 from commit_fixture import commit_fixture_source_version
 from installed_fixture import active_platform_root, installed_fixture, layout_value
 from worktree_host_steps import check_worktree_host_cwd
+from worktree_fixture_ports import reserve_gateway_ports
 
 
 def _git(args: list[str], cwd: Path) -> None:
@@ -32,11 +34,35 @@ def _gateway_mode(platform: Path) -> str | None:
     return config.get("gateway", {}).get("access", {}).get("mode")
 
 
+def _marketplace_registry_source(platform: Path, env: dict[str, str]) -> tuple[str, str, str] | None:
+    """Use the Journey's signed Registry through its already configured Gateway."""
+    registry_url = env.get("KB_JOURNEY_MARKETPLACE_REGISTRY_URL", "")
+    encoded_key = env.get("KB_JOURNEY_MARKETPLACE_PUBLIC_KEY_B64", "")
+    if bool(registry_url) != bool(encoded_key):
+        raise ValueError("Journey Marketplace Registry URL and public key must be configured together")
+    if not registry_url:
+        return None
+    try:
+        key = base64.b64decode(encoded_key, validate=True).decode("utf-8")
+        receipt = json.loads((platform / ".kb/v2/receipt.json").read_text(encoding="utf-8"))
+        health = urlsplit(receipt["verification"]["hostHealthUrl"])
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        raise ValueError("could not resolve the Journey signed Marketplace Registry") from error
+    if not key or health.scheme not in {"http", "https"} or not health.netloc or not health.path.endswith("/health"):
+        raise ValueError("Journey signed Marketplace Registry has an invalid Gateway or key")
+    env["KB_JOURNEY_MARKETPLACE_PUBLIC_KEY"] = key
+    env["KB_JOURNEY_MARKETPLACE_TOKEN"] = ""
+    gateway = urlunsplit((health.scheme, health.netloc, health.path.removesuffix("/health"), "", ""))
+    return (gateway.rstrip("/") + "/api/v1/marketplace-registry",
+            "KB_JOURNEY_MARKETPLACE_PUBLIC_KEY", "KB_JOURNEY_MARKETPLACE_TOKEN")
+
+
 def run_worktree_steps(
     journey: Journey,
     cli: str | Path,
     *,
     platform_root: str,
+    registry: str,
     mode: str = "local",
     env: dict[str, str] | None = None,
     runner: Callable = run_command,
@@ -67,20 +93,29 @@ def run_worktree_steps(
             fixture_env.pop("KB_PROJECT_ROOT", None)
             fixture_env.pop("KB_PROJECT_ID", None)
             fixture_env.pop("KB_WORKSPACE_ROOT", None)
-            with socket.socket() as port_owner:
-                port_owner.bind(("127.0.0.1", 0))
-                gateway_url = f"http://127.0.0.1:{port_owner.getsockname()[1]}"
-
+            if not registry:
+                return "worktree fixture requires the Journey candidate registry"
+            try:
+                marketplace_registry = _marketplace_registry_source(Path(platform_root), fixture_env)
+            except ValueError as error:
+                return str(error)
             def install_command(args):
                 return runner(args, cwd=root, env=fixture_env, capture_output=True,
                               text=True, check=False, timeout=1200)
 
-            cleanup.enter_context(installed_fixture(
+            reservations = cleanup.enter_context(ExitStack())
+            gateway_url = reservations.enter_context(reserve_gateway_ports(Path(platform_root)))
+            fixture = installed_fixture(
                 fixture_platform, launcher=str(source_home / ".local/bin/kb-create"),
                 index=source_home / ".local/share/kb-create/release-index.json",
                 run_command=install_command, label="worktree isolation fixture",
-                gateway_url=gateway_url, scenario_answers=answers,
-            ))
+                gateway_url=gateway_url, scenario_answers=answers, registry=registry,
+                marketplace_npm_url=registry, marketplace_registry=marketplace_registry,
+            )
+            # The installer must bind these ports itself. Release the reservations
+            # immediately before starting it.
+            reservations.close()
+            cleanup.enter_context(fixture)
             fixture_env["KB_PLATFORM_ROOT"] = str(active_platform_root(fixture_platform))
             if _gateway_mode(Path(fixture_env["KB_PLATFORM_ROOT"])) != mode:
                 return "isolated worktree Gateway access mode does not match the Journey"
