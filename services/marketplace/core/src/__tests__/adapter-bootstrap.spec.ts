@@ -7,14 +7,39 @@ import type { MarketplaceBootstrapRequest, MarketplaceBootstrapRuntimeDependency
 import type { InstalledPackage, ResolvedPackage } from '@kb-labs/marketplace-contracts';
 import type { MarketplaceAdapterEntry, MarketplaceEntry } from '@kb-labs/plugin-contracts';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { toErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import { createInstallOwnedRelativePath, DiagnosticCollector, isUserOwnedLinkPath, readMarketplaceLock } from '@kb-labs/core-discovery';
-import { MarketplaceService } from '../marketplace-service.js';
+import { MarketplaceInstallRollbackError, MarketplaceService } from '../marketplace-service.js';
 
 const sourceUrl = 'https://packages.example.test/npm';
 const archive = Buffer.from('adapter archive fixture');
 const integrity = `sha512-${crypto.createHash('sha512').update(archive).digest('base64')}`;
 const sha256 = crypto.createHash('sha256').update(archive).digest('hex');
 const mutationToken = 'fixture-marketplace-mutation-token';
+
+describe('Marketplace bootstrap package-manager diagnostics', () => {
+  it('projects only safe nested ENOENT fields into the CLI bootstrap envelope', () => {
+    const packageInstallError = Object.assign(new Error('pnpm add failed'), {
+      packageManagerStage: 'pnpm-add',
+      packageManagerErrno: 'ENOENT',
+      packageManagerSyscall: 'open',
+      packageManagerPathCategory: 'store',
+    });
+    const error = new MarketplaceInstallRollbackError(
+      '@kb-labs/adapters-fs', 'platform', 'npm', '/platform-root',
+      packageInstallError, new Error('offline reconcile failed'),
+    );
+
+    expect(toErrorEnvelope(error)).toMatchObject({
+      code: 'KB_MARKETPLACE_INSTALL_FAILED',
+      details: {
+        package: '@kb-labs/adapters-fs', scope: 'platform', source: 'npm',
+        packageManagerDiagnostic: 'PNPM_OBSERVED_ERRNO_ENOENT', packageManagerStage: 'pnpm-add',
+        packageManagerErrno: 'ENOENT', packageManagerSyscall: 'open', packageManagerPathCategory: 'store',
+      },
+    });
+  });
+});
 
 interface FixturePin {
   id: string;

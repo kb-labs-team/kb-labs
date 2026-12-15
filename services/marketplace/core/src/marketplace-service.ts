@@ -1920,6 +1920,7 @@ export class AdapterScopeError extends Error {
 export class MarketplaceInstallRollbackError extends Error {
   readonly code = 'KB_MARKETPLACE_INSTALL_FAILED';
   readonly hint: string;
+  readonly details: Record<string, string>;
 
   constructor(readonly packageId: string, readonly scope: MarketplaceScope, readonly source: string, scopeRoot: string, cause: unknown, rollbackCause: unknown) {
     super(`Marketplace could not restore the platform after installing ${packageId}.`, {
@@ -1927,7 +1928,72 @@ export class MarketplaceInstallRollbackError extends Error {
     });
     this.name = 'MarketplaceInstallRollbackError';
     this.hint = `Run "pnpm install --offline" in ${scopeRoot} to restore the package graph, then retry "kb marketplace install ${packageId} --scope ${scope}".`;
+    this.details = {
+      package: packageId,
+      scope,
+      source,
+      ...packageManagerFailureEnvelopeDetails(cause),
+    };
   }
+}
+
+const SAFE_BOOTSTRAP_PACKAGE_MANAGER_STAGES = new Set([
+  'pnpm-add', 'post-add-manifest', 'post-add-lockfile', 'post-add-integrity-check', 'post-add-content-hash',
+]);
+const SAFE_BOOTSTRAP_PACKAGE_MANAGER_ERRNOS = new Set([
+  'EACCES', 'EIO', 'EISDIR', 'EMFILE', 'ENFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM', 'EROFS',
+]);
+const SAFE_BOOTSTRAP_PACKAGE_MANAGER_SYSCALLS = new Set([
+  'access', 'chmod', 'chown', 'close', 'copyfile', 'fchmod', 'fchown', 'fdatasync', 'fstat', 'fsync',
+  'ftruncate', 'futimes', 'lchown', 'link', 'lstat', 'mkdir', 'mkdtemp', 'open', 'opendir', 'read',
+  'readdir', 'readlink', 'realpath', 'rename', 'rmdir', 'spawn', 'stat', 'symlink', 'truncate', 'unlink',
+  'utimes', 'write',
+]);
+const SAFE_BOOTSTRAP_PACKAGE_MANAGER_PATH_CATEGORIES = new Set([
+  'package-manager-executable', 'cache', 'store', 'project', 'native-addon', 'workspace', 'unknown',
+]);
+
+function packageManagerFailureEnvelopeDetails(error: unknown): Record<string, string> {
+  const failure = findPackageManagerFailure(error);
+  if (!failure) { return {}; }
+  const details: Record<string, string> = {};
+  const stage = failure.packageManagerStage;
+  const errno = failure.packageManagerErrno;
+  const syscall = failure.packageManagerSyscall;
+  const pathCategory = failure.packageManagerPathCategory;
+  if (typeof stage === 'string' && SAFE_BOOTSTRAP_PACKAGE_MANAGER_STAGES.has(stage)) {
+    details.packageManagerStage = stage;
+  }
+  if (typeof errno === 'string' && SAFE_BOOTSTRAP_PACKAGE_MANAGER_ERRNOS.has(errno)) {
+    details.packageManagerErrno = errno;
+    details.packageManagerDiagnostic = `PNPM_OBSERVED_ERRNO_${errno}`;
+  }
+  if (typeof syscall === 'string' && SAFE_BOOTSTRAP_PACKAGE_MANAGER_SYSCALLS.has(syscall)) {
+    details.packageManagerSyscall = syscall;
+  }
+  if (typeof pathCategory === 'string' && SAFE_BOOTSTRAP_PACKAGE_MANAGER_PATH_CATEGORIES.has(pathCategory)) {
+    details.packageManagerPathCategory = pathCategory;
+  }
+  return details;
+}
+
+function findPackageManagerFailure(error: unknown): Record<string, unknown> | undefined {
+  const visited = new Set<unknown>();
+  const visit = (value: unknown): Record<string, unknown> | undefined => {
+    if (!value || typeof value !== 'object' || visited.has(value)) { return undefined; }
+    visited.add(value);
+    const record = value as Record<string, unknown>;
+    if (typeof record.packageManagerStage === 'string') { return record; }
+    if (value instanceof AggregateError) {
+      for (const nested of value.errors) {
+        const found = visit(nested);
+        if (found) { return found; }
+      }
+    }
+    if ('cause' in record) { return visit(record.cause); }
+    return undefined;
+  };
+  return visit(error);
 }
 
 /**
