@@ -119,7 +119,14 @@ def run_hermetic_cli(
         if register_project:
             if project_root is None:
                 raise ValueError("hermetic project registration requires a project root")
-            register = kb_command(["project", "add", str(Path(project_root).resolve()), "--json"])
+            register_args = ["project", "add", str(Path(project_root).resolve()), "--json"]
+            # Register workspace QA with the same CLI and isolated registry as the query.
+            if (workspace_root is not None and len(command) > 1
+                    and Path(command[0]).name == "node"
+                    and Path(command[1]) == workspace_root / "cli/bin/dist/bin.js"):
+                register = [*command[:2], *register_args]
+            else:
+                register = kb_command(register_args)
             registered = run_command(register, cwd=fixture_cwd, env=fixture_env,
                                      runner=runner, timeout=min(timeout, 120))
             if registered.returncode != 0:

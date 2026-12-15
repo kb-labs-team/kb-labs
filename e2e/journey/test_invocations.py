@@ -644,6 +644,34 @@ class PtyInvocationTest(unittest.TestCase):
             self.assertEqual(registered_home, Path(invocations_seen[1][1]["KB_HOME"]))
             self.assertNotEqual(registered_home, project / ".kb")
 
+    def test_workspace_qa_registers_with_the_same_cli_in_its_isolated_home(self):
+        from hermetic_cli import run_hermetic_cli
+
+        with tempfile.TemporaryDirectory(prefix="journey-workspace-registration-") as temporary:
+            workspace = Path(temporary).resolve()
+            cli = workspace / "cli/bin/dist/bin.js"
+            cli.parent.mkdir(parents=True)
+            cli.touch()
+            calls = []
+
+            def configure(home, **_kwargs):
+                return {"HOME": str(home), "KB_HOME": str(Path(home) / ".kb"),
+                        "KB_PLATFORM_ROOT": str(Path(home) / "platform")}
+
+            def run(argv, **kwargs):
+                calls.append((argv, kwargs["env"]["KB_HOME"]))
+                data = {"project": {"id": "prj_fixture", "path": str(workspace)}}
+                return subprocess.CompletedProcess(argv, 0, json.dumps({"ok": True, "data": data}), "")
+
+            with patch("hermetic_cli.configure_hermetic_cli_fixture", side_effect=configure):
+                result = run_hermetic_cli(["node", str(cli), "qa", "cases", "list", "--json"],
+                                          workspace_root=workspace, project_root=workspace,
+                                          register_project=True, env={}, runner=run)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(calls[0][0], ["node", str(cli), "project", "add", str(workspace), "--json"])
+            self.assertEqual(calls[1][0][2:5], ["qa", "cases", "list"])
+            self.assertEqual(calls[0][1], calls[1][1])
+
     def test_missing_project_state_is_rejected_before_url_is_built(self):
         from project_service_path import project_service_path
         from journey_values import MissingJourneyState, journey_value

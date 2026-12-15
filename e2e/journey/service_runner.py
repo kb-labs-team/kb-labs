@@ -1614,7 +1614,7 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
     def run_worktree_identity_flows() -> None:
         run_worktree_steps(journey, Path.home() / ".local/bin/kb",
                            platform_root=str(active_platform_root(Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)))),
-                           env=env)
+                           gateway_url=BASE_URL, env=env)
         run_mcp_project_identity_step(journey, resource_root())
 
     graph.flow("worktree workflow identity flow", "worktree", "workflow",

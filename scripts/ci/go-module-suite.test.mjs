@@ -376,7 +376,7 @@ test('reusable installer workflow runs a native macOS install from the candidate
     < native.steps.indexOf(setup));
   const upload = native.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
   assert.equal(upload.with?.name, 'service-journey-results-macos-native');
-  assert.match(upload.with?.path, /\.journey\/reports\/service-native-macos\.json/);
+  assert.ok(upload.with?.path.includes('.journey/reports/*-native-macos-*.json'));
   assert.match(upload.with?.path, /\.journey\/reports\/invocations\/native-macos\/\*\*/);
   assert.ok(coverage.needs.includes('native_macos'), 'release coverage includes the native Marketplace run');
   assert.ok(!native.steps.some((step) => step.uses?.startsWith('docker/')));
@@ -437,8 +437,9 @@ test('shared candidate services start, publish, and clean up the native origin a
   const fixture = temporaryDirectory('journey-candidate-services-');
   const workspace = path.join(fixture, 'workspace');
   mkdirSync(path.join(workspace, 'e2e/journey'), { recursive: true });
+  mkdirSync(path.join(workspace, 'e2e/verdaccio'), { recursive: true });
   mkdirSync(path.join(workspace, '.journey/release/journey-candidate'), { recursive: true });
-  for (const file of ['e2e/compose-owner.sh', 'e2e/journey/candidate-services.sh']) {
+  for (const file of ['e2e/compose-owner.sh', 'e2e/journey/candidate-services.sh', 'e2e/verdaccio/clear-candidates.sh']) {
     writeFileSync(path.join(workspace, file), readFileSync(path.join(root, file)));
   }
   writeFileSync(path.join(workspace, '.journey/release/journey-candidate/release-index.json'), '{}');

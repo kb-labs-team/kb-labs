@@ -14,6 +14,7 @@ from invocations import (decode_ux_error_result, decode_ux_success_result, read_
 from service_steps import Journey
 from kb_invocation import kb_command
 from commit_fixture import commit_fixture_source_version
+from worktree_host_steps import check_worktree_host_cwd
 
 
 def _git(args: list[str], cwd: Path) -> None:
@@ -28,6 +29,7 @@ def run_worktree_steps(
     cli: str | Path,
     *,
     platform_root: str,
+    gateway_url: str,
     env: dict[str, str] | None = None,
     runner: Callable = run_command,
 ) -> None:
@@ -139,6 +141,12 @@ def run_worktree_steps(
                             env=step_env, capture_output=True, text=True, check=False, timeout=180)
             if plugin.returncode:
                 return f"installed commit plugin failed in worktree: {(plugin.stderr or plugin.stdout).strip()}"
+            host_error = check_worktree_host_cwd(
+                gateway_url, project_id, checkout, [other, root],
+                env=child_env, secured=journey.mode == "secured",
+            )
+            if host_error:
+                return host_error
             try:
                 plan = decode_ux_success_result(read_ux_cli_result(plugin))["plan"]
                 if Path(plan["repoRoot"]).resolve() != checkout.resolve() or plan["metadata"]["totalCommits"] != 0:

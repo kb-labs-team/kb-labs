@@ -5,6 +5,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -52,7 +53,12 @@ class WorktreeStepsTest(unittest.TestCase):
             )
 
         journey = Journey("local", "worktree-fixture")
-        run_worktree_steps(journey, "/installed/kb", platform_root="/installed/platform", env={}, runner=fake_run)
+        with patch("worktree_steps.check_worktree_host_cwd", return_value=None) as host_check:
+            run_worktree_steps(journey, "/installed/kb", platform_root="/installed/platform",
+                               gateway_url="http://127.0.0.1:1234", env={}, runner=fake_run)
+        host_check.assert_called_once()
+        self.assertEqual(host_check.call_args.args[0:2], ("http://127.0.0.1:1234", "prj_fixture"))
+        self.assertFalse(host_check.call_args.kwargs["secured"])
 
         result = journey.result()
         self.assertEqual(result.status, "PASS", result.first_failure)
@@ -90,7 +96,8 @@ class WorktreeStepsTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True}), "")
 
         journey = Journey("local", "worktree-install-failure")
-        run_worktree_steps(journey, "/installed/kb", platform_root="/installed/platform", env={}, runner=fake_run)
+        run_worktree_steps(journey, "/installed/kb", platform_root="/installed/platform",
+                           gateway_url="http://127.0.0.1:1234", env={}, runner=fake_run)
         self.assertEqual(journey.result().status, "FAIL")
         self.assertEqual(len([args for args in calls if args[1:3] == ["project", "remove"]]), 2)
 
