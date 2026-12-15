@@ -998,6 +998,9 @@ importers:
       '@kb-labs/core-sys':
         specifier: workspace:*
         version: link:../../core/sys
+      '@kb-labs/core-workspace':
+        specifier: workspace:*
+        version: link:../../core/workspace
       '@kb-labs/llm-router':
         specifier: workspace:*
         version: link:../../core/llm-router

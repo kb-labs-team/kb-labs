@@ -1245,7 +1245,9 @@ def main() -> int:
     requested = ",".join(read_requested_cases(os.environ))
     if requested:
         mode = journey_value("KB_JOURNEY_SELECTION_MODE")
-        print_report_text(json.dumps(selection_from_coverage(
+        # The plan contains only case IDs, registered step names and runner names.
+        # Serialize it directly so text redaction cannot corrupt JSON keys.
+        print(json.dumps(selection_from_coverage(
             results, requested, mode=mode, requested_runners="" if mode else None)), flush=True)
     else:
         print_report_text(json.dumps(selectors_from_coverage(results)), flush=True)
@@ -1258,7 +1260,7 @@ def coverage_results(root: Path | None = None) -> list[dict]:
     list_command = ["node", "./cli/bin/dist/bin.js", "qa", "cases", "list", "--json"]
     with invocation_context(step_id="journey.case-selection"):
         catalog_result = run_hermetic_cli(list_command, cwd=root, env=os.environ, timeout=120,
-                                          workspace_root=root)
+                                          workspace_root=root, project_root=root, register_project=True)
     catalog = decode_ux_success_result(read_ux_cli_result(catalog_result))
     if not isinstance(catalog, dict) or not isinstance(catalog.get("cases"), list):
         raise ValueError("QA case catalog result has no cases array")
@@ -1271,7 +1273,7 @@ def coverage_results(root: Path | None = None) -> list[dict]:
                    "--level", "all", "--mode", mode, "--json"]
         with invocation_context(step_id="journey.case-selection"):
             result = run_hermetic_cli(command, cwd=root, env=os.environ, timeout=120,
-                                      workspace_root=root)
+                                      workspace_root=root, project_root=root, register_project=True)
         if result.returncode != 0:
             raise ValueError(describe_cli_failure(" ".join(command), result.stdout, result.stderr, result.returncode))
         coverage = read_coverage_result(result)

@@ -39,6 +39,17 @@ def coverage(mode: str, *, source: str, kind: str = "journey", status: str = "ac
 
 
 class CaseJourneySelectionTests(unittest.TestCase):
+    def test_machine_selection_preserves_step_names_ending_in_token(self):
+        plan = {"runners": ["service-secured:explore"],
+                "selectedOwningSteps": {"project MCP accepts a machine access token": ["S-045.8"]}}
+        output = StringIO()
+        with patch.object(select_from_cases, "coverage_results", return_value=[]), \
+             patch.object(select_from_cases, "read_requested_cases", return_value=["S-045.8"]), \
+             patch.object(select_from_cases, "journey_value", return_value="secured"), \
+             patch.object(select_from_cases, "selection_from_coverage", return_value=plan), redirect_stdout(output):
+            self.assertEqual(select_from_cases.main(), 0)
+        self.assertEqual(json.loads(output.getvalue()), plan)
+
     def test_selection_only_prerequisites_do_not_gate_cross_runner_step_execution(self):
         journey = Journey("local", "cross-runner-selection-prerequisite")
         ran = []

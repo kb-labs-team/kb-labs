@@ -42,6 +42,7 @@
     "@kb-labs/core-runtime": "workspace:*",
     "@kb-labs/core-sandbox": "workspace:*",
     "@kb-labs/core-sys": "workspace:*",
+    "@kb-labs/core-workspace": "workspace:*",
     "@kb-labs/plugin-contracts": "workspace:*",
     "@kb-labs/plugin-runtime": "workspace:*",
     "@kb-labs/llm-router": "workspace:*",
