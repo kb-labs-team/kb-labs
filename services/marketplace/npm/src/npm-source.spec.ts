@@ -991,6 +991,7 @@ describe('NpmPackageSource', () => {
       [{ code: 'ENOENT', syscall: 'spawn /private/missing/pnpm', path: '/private/missing/pnpm' }, 'spawn', 'package-manager-executable'],
       [{ code: 'ENOENT', syscall: 'open', path: `${cacheDir}/missing.tgz` }, 'open', 'cache'],
       [{ code: 'ENOENT', syscall: 'open', path: `${storeDir}/missing-index` }, 'open', 'store'],
+      [{ code: 'ENOENT', syscall: 'scandir', path: `${storeDir}/missing-directory` }, 'scandir', 'store'],
       [{ code: 'ENOENT', syscall: 'open', path: 'package.json' }, 'open', 'project'],
       [{ code: 'ENOENT', syscall: 'open', path: '/private/addons/module.node' }, 'open', 'native-addon'],
       [{ code: 'ENOENT', syscall: 'open', path: '/private/workspace/pnpm-workspace.yaml' }, 'open', 'workspace'],
@@ -1010,6 +1011,10 @@ describe('NpmPackageSource', () => {
       .not.toHaveProperty('syscall');
     expect(diagnostics('pnpm.add', { stderr: `ENOENT: no such file or directory, open '${cacheDir}/missing'` }, context)[0])
       .toMatchObject({ syscall: 'open', pathCategory: 'cache' });
+    const pnpmOutput = `pnpm: ENOENT: no such file or directory, scandir '${storeDir}/missing-directory'\n    at Object.readdirSync (node:fs:1630:26)`;
+    const projected = diagnostics('pnpm.add', { stdout: pnpmOutput }, context)[0];
+    expect(projected).toMatchObject({ output: 'PNPM_OBSERVED_ERRNO_ENOENT', syscall: 'scandir', pathCategory: 'store' });
+    expect(JSON.stringify(projected)).not.toContain(storeDir);
     expect(diagnostics('pnpm.add', { stderr: 'ENOENT without syscall or quoted path /private/secret' }, context)[0])
       .not.toHaveProperty('pathCategory');
   });
@@ -1022,7 +1027,7 @@ describe('NpmPackageSource', () => {
     await fs.writeFile(path.join(binDirectory, 'pnpm'), [
       '#!/bin/sh',
       'if [ "$1" = "add" ]; then',
-      `  printf '%s\\n' "ERR_PNPM_ENOENT ENOENT: no such file or directory, open '${root}/missing-store/index.json'" >&2`,
+      `  printf '%s\\n' "pnpm: ENOENT: no such file or directory, scandir '${root}/missing-store'"`,
       '  exit 1',
       'fi',
       'exit 0',
@@ -1035,7 +1040,7 @@ describe('NpmPackageSource', () => {
       await source.install({ id: '@kb-labs/test-adapter', version: '1.0.0', integrity: '', source: 'marketplace', primaryKind: 'adapter' }, root);
     } catch (error) { failure = error; }
     expect(failure).toMatchObject({
-      packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT', packageManagerSyscall: 'open', packageManagerPathCategory: 'project',
+      packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT', packageManagerSyscall: 'scandir', packageManagerPathCategory: 'project',
     });
     expect(JSON.stringify(failure)).not.toContain(root);
     await fs.rm(root, { recursive: true, force: true });

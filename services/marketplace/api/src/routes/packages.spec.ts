@@ -474,7 +474,7 @@ describe('Marketplace API error boundary', () => {
     );
     Object.assign(packageManagerError, {
       packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT',
-      packageManagerSyscall: 'open', packageManagerPathCategory: 'store',
+      packageManagerSyscall: 'scandir', packageManagerPathCategory: 'store',
     });
     const service = makeMarketplaceService({
       platformRoot: tmpdir(), logger, source: createFailingSource(packageManagerError, false),
@@ -495,7 +495,7 @@ describe('Marketplace API error boundary', () => {
         packageManagerDiagnostic: 'ERR_PNPM_NO_OFFLINE_META',
         packageManagerStage: 'pnpm-add',
         packageManagerErrno: 'ENOENT',
-        packageManagerSyscall: 'open',
+        packageManagerSyscall: 'scandir',
         packageManagerPathCategory: 'store',
       },
     });
@@ -504,7 +504,7 @@ describe('Marketplace API error boundary', () => {
       packageManagerRecoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED',
       packageManagerStage: 'pnpm-add',
       packageManagerErrno: 'ENOENT',
-      packageManagerSyscall: 'open',
+      packageManagerSyscall: 'scandir',
       packageManagerPathCategory: 'store',
     });
     expect(response.body).not.toContain(tmpdir());

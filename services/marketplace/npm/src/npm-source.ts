@@ -69,7 +69,7 @@ export interface PackageManagerDiagnostic {
   pathCategory?: PackageManagerPathCategory;
 }
 
-export type PackageManagerSyscall = 'access' | 'chmod' | 'chown' | 'close' | 'copyfile' | 'fchmod' | 'fchown' | 'fdatasync' | 'fstat' | 'fsync' | 'ftruncate' | 'futimes' | 'lchown' | 'link' | 'lstat' | 'mkdir' | 'mkdtemp' | 'open' | 'opendir' | 'read' | 'readdir' | 'readlink' | 'realpath' | 'rename' | 'rmdir' | 'spawn' | 'stat' | 'symlink' | 'truncate' | 'unlink' | 'utimes' | 'write';
+export type PackageManagerSyscall = 'access' | 'chmod' | 'chown' | 'close' | 'copyfile' | 'fchmod' | 'fchown' | 'fdatasync' | 'fstat' | 'fsync' | 'ftruncate' | 'futimes' | 'lchown' | 'link' | 'lstat' | 'mkdir' | 'mkdtemp' | 'open' | 'opendir' | 'read' | 'readdir' | 'readlink' | 'realpath' | 'rename' | 'rmdir' | 'scandir' | 'spawn' | 'stat' | 'symlink' | 'truncate' | 'unlink' | 'utimes' | 'write';
 export type PackageManagerPathCategory = 'package-manager-executable' | 'cache' | 'store' | 'project' | 'native-addon' | 'workspace' | 'unknown';
 
 export type PackageManagerRecoveryFailureCode =
@@ -190,7 +190,7 @@ const SAFE_PNPM_STREAMS = new Set(['stdout', 'stderr', 'none']);
 const SAFE_PACKAGE_MANAGER_SYSCALLS = new Set<PackageManagerSyscall>([
   'access', 'chmod', 'chown', 'close', 'copyfile', 'fchmod', 'fchown', 'fdatasync', 'fstat', 'fsync', 'ftruncate', 'futimes',
   'lchown', 'link', 'lstat', 'mkdir', 'mkdtemp', 'open', 'opendir', 'read', 'readdir', 'readlink', 'realpath', 'rename',
-  'rmdir', 'spawn', 'stat', 'symlink', 'truncate', 'unlink', 'utimes', 'write',
+  'rmdir', 'scandir', 'spawn', 'stat', 'symlink', 'truncate', 'unlink', 'utimes', 'write',
 ]);
 const SAFE_PACKAGE_MANAGER_PATH_CATEGORIES = new Set<PackageManagerPathCategory>([
   'package-manager-executable', 'cache', 'store', 'project', 'native-addon', 'workspace', 'unknown',
@@ -621,7 +621,7 @@ function classifyNodeEnoent(
   if (!syscall || !missingPath) {
     // Node's stable ENOENT format is parsed only when it names both the syscall
     // and a quoted path. The path remains transient and is never returned.
-    const match = output.match(/\bENOENT: no such file or directory, (access|chmod|chown|close|copyfile|fchmod|fchown|fdatasync|fstat|fsync|ftruncate|futimes|lchown|link|lstat|mkdir|mkdtemp|open|opendir|read|readdir|readlink|realpath|rename|rmdir|spawn|stat|symlink|truncate|unlink|utimes|write) ['"]([^'"\r\n]+)['"]/);
+    const match = output.match(/\bENOENT: no such file or directory, (access|chmod|chown|close|copyfile|fchmod|fchown|fdatasync|fstat|fsync|ftruncate|futimes|lchown|link|lstat|mkdir|mkdtemp|open|opendir|read|readdir|readlink|realpath|rename|rmdir|scandir|spawn|stat|symlink|truncate|unlink|utimes|write) ['"]([^'"\r\n]+)['"]/);
     if (!match) { return undefined; }
     syscall ??= match[1];
     missingPath ??= match[2];

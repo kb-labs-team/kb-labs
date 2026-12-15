@@ -1927,7 +1927,7 @@ export class MarketplaceInstallRollbackError extends Error {
       cause: new AggregateError([cause, rollbackCause], 'Marketplace install rollback failed'),
     });
     this.name = 'MarketplaceInstallRollbackError';
-    this.hint = `Run "pnpm install --offline" in ${scopeRoot} to restore the package graph, then retry "kb marketplace install ${packageId} --scope ${scope}".`;
+    this.hint = `Run "pnpm install --offline" in the platform installation root to restore the package graph, then retry "kb marketplace install ${packageId} --scope ${scope}".`;
     this.details = {
       package: packageId,
       scope,
@@ -1946,11 +1946,24 @@ const SAFE_BOOTSTRAP_PACKAGE_MANAGER_ERRNOS = new Set([
 const SAFE_BOOTSTRAP_PACKAGE_MANAGER_SYSCALLS = new Set([
   'access', 'chmod', 'chown', 'close', 'copyfile', 'fchmod', 'fchown', 'fdatasync', 'fstat', 'fsync',
   'ftruncate', 'futimes', 'lchown', 'link', 'lstat', 'mkdir', 'mkdtemp', 'open', 'opendir', 'read',
-  'readdir', 'readlink', 'realpath', 'rename', 'rmdir', 'spawn', 'stat', 'symlink', 'truncate', 'unlink',
+  'readdir', 'readlink', 'realpath', 'rename', 'rmdir', 'scandir', 'spawn', 'stat', 'symlink', 'truncate', 'unlink',
   'utimes', 'write',
 ]);
 const SAFE_BOOTSTRAP_PACKAGE_MANAGER_PATH_CATEGORIES = new Set([
   'package-manager-executable', 'cache', 'store', 'project', 'native-addon', 'workspace', 'unknown',
+]);
+const SAFE_BOOTSTRAP_PACKAGE_MANAGER_DIAGNOSTICS = new Set([
+  'ERR_PNPM_ADDING_TO_ROOT', 'ERR_PNPM_FETCH_404', 'ERR_PNPM_LOCKFILE_CONFIG_MISMATCH', 'ERR_PNPM_META_FETCH_FAIL',
+  'ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION', 'ERR_PNPM_NO_MATURE_MATCHING_VERSION', 'ERR_PNPM_NO_OFFLINE_META',
+  'ERR_PNPM_TARBALL_INTEGRITY', 'ERR_PNPM_TARBALL_INTEGRITY_FAILED',
+  'PNPM_OBSERVED_ECONNRESET', 'PNPM_OBSERVED_ECONNREFUSED', 'PNPM_OBSERVED_EHOSTUNREACH',
+  'PNPM_OBSERVED_ENETUNREACH', 'PNPM_OBSERVED_ENOTFOUND', 'PNPM_OBSERVED_EAI_AGAIN',
+  'PNPM_OBSERVED_ERRNO_EACCES', 'PNPM_OBSERVED_ERRNO_EIO', 'PNPM_OBSERVED_ERRNO_EISDIR',
+  'PNPM_OBSERVED_ERRNO_EMFILE', 'PNPM_OBSERVED_ERRNO_ENFILE', 'PNPM_OBSERVED_ERRNO_ENOENT',
+  'PNPM_OBSERVED_ERRNO_ENOSPC', 'PNPM_OBSERVED_ERRNO_ENOTDIR', 'PNPM_OBSERVED_ERRNO_EPERM',
+  'PNPM_OBSERVED_ERRNO_EROFS', 'PNPM_OPERATION_TIMEOUT', 'PNPM_OBSERVED_TLS_CERTIFICATE_ERROR',
+  'PNPM_OBSERVED_HTTP_401', 'PNPM_OBSERVED_HTTP_403', 'PNPM_OBSERVED_HTTP_408', 'PNPM_OBSERVED_HTTP_429',
+  'PNPM_OBSERVED_HTTP_500', 'PNPM_OBSERVED_HTTP_502', 'PNPM_OBSERVED_HTTP_503', 'PNPM_OBSERVED_HTTP_504',
 ]);
 
 function packageManagerFailureEnvelopeDetails(error: unknown): Record<string, string> {
@@ -1961,12 +1974,19 @@ function packageManagerFailureEnvelopeDetails(error: unknown): Record<string, st
   const errno = failure.packageManagerErrno;
   const syscall = failure.packageManagerSyscall;
   const pathCategory = failure.packageManagerPathCategory;
+  const packageDetails = failure.details !== null && typeof failure.details === 'object'
+    ? failure.details as Record<string, unknown>
+    : undefined;
+  const diagnostic = packageDetails?.packageManagerDiagnostic;
   if (typeof stage === 'string' && SAFE_BOOTSTRAP_PACKAGE_MANAGER_STAGES.has(stage)) {
     details.packageManagerStage = stage;
   }
   if (typeof errno === 'string' && SAFE_BOOTSTRAP_PACKAGE_MANAGER_ERRNOS.has(errno)) {
     details.packageManagerErrno = errno;
     details.packageManagerDiagnostic = `PNPM_OBSERVED_ERRNO_${errno}`;
+  }
+  if (typeof diagnostic === 'string' && SAFE_BOOTSTRAP_PACKAGE_MANAGER_DIAGNOSTICS.has(diagnostic)) {
+    details.packageManagerDiagnostic = diagnostic;
   }
   if (typeof syscall === 'string' && SAFE_BOOTSTRAP_PACKAGE_MANAGER_SYSCALLS.has(syscall)) {
     details.packageManagerSyscall = syscall;

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/clikit/toolchain"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/receipt"
@@ -282,6 +283,37 @@ func TestMachineBootstrapperRejectsUnallowlistedPackageManagerDiagnostic(t *test
 		strings.Contains(err.Error(), "Package manager:") || strings.Contains(err.Error(), "private-sentinel") ||
 		strings.Contains(err.Error(), "registry.invalid") || strings.Contains(err.Error(), "token=") {
 		t.Fatalf("bootstrap propagated malformed package-manager diagnostic: %v", err)
+	}
+}
+
+// case: S-054.26
+func TestMachineBootstrapperClassificationSurvivesTopLevelInstallEnvelope(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","cause":"Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PNPM_OFFLINE_RECONCILE_FAILED).","details":{"packageManagerDiagnostic":"PNPM_OBSERVED_ERRNO_ENOENT","packageManagerStage":"pnpm-add","packageManagerErrno":"ENOENT","packageManagerSyscall":"scandir","packageManagerPathCategory":"store"}}}`)
+	if err == nil {
+		t.Fatal("bootstrap unexpectedly accepted a failed Marketplace envelope")
+	}
+	failure := contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "configured Marketplace sources", err)
+	envelope, err := diag.ToEnvelope(failure)
+	if err != nil {
+		t.Fatalf("serialize top-level install diagnostic: %v", err)
+	}
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatalf("marshal top-level install envelope: %v", err)
+	}
+	for _, expected := range []string{
+		"Primary failure: INSTALL_FAILED; recovery failure: PNPM_OFFLINE_RECONCILE_FAILED.",
+		"Package manager: PNPM_OBSERVED_ERRNO_ENOENT", "Package manager stage: pnpm-add.",
+		"Filesystem errno: ENOENT.", "Package manager syscall: scandir.", "Missing path category: store.",
+	} {
+		if !strings.Contains(envelope.Cause, expected) {
+			t.Errorf("top-level cause %q does not retain safe Marketplace detail %q", envelope.Cause, expected)
+		}
+	}
+	for _, forbidden := range []string{"/private", "token=", "https://", "missing-store"} {
+		if strings.Contains(string(encoded), forbidden) {
+			t.Errorf("top-level Marketplace envelope exposed %q: %s", forbidden, encoded)
+		}
 	}
 }
 

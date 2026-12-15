@@ -336,7 +336,7 @@ const SAFE_PACKAGE_MANAGER_ERRNOS = new Set([
 const SAFE_PACKAGE_MANAGER_SYSCALLS = new Set([
   'access', 'chmod', 'chown', 'close', 'copyfile', 'fchmod', 'fchown', 'fdatasync', 'fstat', 'fsync', 'ftruncate', 'futimes',
   'lchown', 'link', 'lstat', 'mkdir', 'mkdtemp', 'open', 'opendir', 'read', 'readdir', 'readlink', 'realpath', 'rename',
-  'rmdir', 'spawn', 'stat', 'symlink', 'truncate', 'unlink', 'utimes', 'write',
+  'rmdir', 'scandir', 'spawn', 'stat', 'symlink', 'truncate', 'unlink', 'utimes', 'write',
 ]);
 const SAFE_PACKAGE_MANAGER_PATH_CATEGORIES = new Set([
   'package-manager-executable', 'cache', 'store', 'project', 'native-addon', 'workspace', 'unknown',
