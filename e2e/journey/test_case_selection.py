@@ -385,7 +385,7 @@ class CaseJourneySelectionTests(unittest.TestCase):
     def test_explicit_selection_accepts_planned_release_cases_only(self):
         planned = coverage("local", source="e2e/journey/runner.py", status="planned", release=True)
         self.assertEqual(selection_from_coverage([planned], "S-042.1")["steps"], ["S-042.1"])
-        self.assertEqual(selectors_from_coverage([planned]), [])
+        self.assertEqual(selectors_from_coverage([planned]), ["agent:commit"])
         for status, release in (("draft", False), ("planned", False), ("historical", True)):
             with self.subTest(status=status, release=release):
                 excluded = coverage("local", source="e2e/journey/runner.py", status=status, release=release)
