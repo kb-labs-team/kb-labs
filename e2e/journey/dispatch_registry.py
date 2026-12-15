@@ -65,6 +65,8 @@ def runners_for_source(source: str, mode: str) -> set[str]:
         "e2e/journey/steps/accounts.py",
         "e2e/journey/studio_steps.py",
         "e2e/journey/workflow_steps.py",
+        "e2e/journey/worktree_steps.py",
+        "e2e/journey/configured_project_gateway_steps.py",
         # Marketplace lifecycle steps are executed by service_runner.py; the
         # installer runner only imports that module for a narrow recovery helper.
         "e2e/journey/marketplace_steps.py",

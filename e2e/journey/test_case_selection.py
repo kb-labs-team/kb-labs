@@ -39,6 +39,28 @@ def coverage(mode: str, *, source: str, kind: str = "journey", status: str = "ac
 
 
 class CaseJourneySelectionTests(unittest.TestCase):
+    def test_project_workflow_claims_select_only_service_runners(self):
+        root = Path(__file__).resolve().parents[2]
+        sources = ("e2e/journey/worktree_steps.py",
+                   "e2e/journey/configured_project_gateway_steps.py",
+                   "e2e/journey/service_runner.py")
+        steps = []
+        for step_id in ("S-198.5", "S-198.13", "S-198.14"):
+            claims = [
+                {"kind": "journey", "source": source, "line": line}
+                for source in sources for line, declaration in _case_declarations(source, root).items()
+                if step_id in (declaration.get("cases") or ())
+                and line == next(n for n, d in _case_declarations(source, root).items()
+                                 if d is declaration)
+            ]
+            steps.append({"stepId": step_id, "claims": claims})
+        case = {"id": "S-198", "status": "planned", "release": True, "steps": steps}
+        for mode, runner in (("local", "service-local:explore"), ("secured", "service-secured:explore")):
+            with self.subTest(mode=mode):
+                selected = selection_from_coverage([{"mode": mode, "cases": [case]}],
+                                                   "S-198.5,S-198.13,S-198.14", mode=mode)
+                self.assertEqual(selected["runners"], [runner])
+
     def test_machine_selection_preserves_step_names_ending_in_token(self):
         plan = {"runners": ["service-secured:explore"],
                 "selectedOwningSteps": {"project MCP accepts a machine access token": ["S-045.8"]}}
