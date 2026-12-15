@@ -381,6 +381,17 @@ class CaseJourneySelectionTests(unittest.TestCase):
                 select_from_cases.main()
         self.assertIn("hint: Run \"kb auth login\"", str(raised.exception))
 
+    # case: S-262.8
+    def test_explicit_selection_accepts_planned_release_cases_only(self):
+        planned = coverage("local", source="e2e/journey/runner.py", status="planned", release=True)
+        self.assertEqual(selection_from_coverage([planned], "S-042.1")["steps"], ["S-042.1"])
+        self.assertEqual(selectors_from_coverage([planned]), [])
+        for status, release in (("draft", False), ("planned", False), ("historical", True)):
+            with self.subTest(status=status, release=release):
+                excluded = coverage("local", source="e2e/journey/runner.py", status=status, release=release)
+                with self.assertRaisesRegex(ValueError, "unknown or unclaimed"):
+                    selection_from_coverage([excluded], "S-042.1")
+
     def test_selects_only_entry_points_with_active_release_journey_claims(self):
         results = [
             coverage("local", source="e2e/journey/service_runner.py"),

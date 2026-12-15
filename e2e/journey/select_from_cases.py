@@ -1109,7 +1109,8 @@ def selection_from_coverage(results: list[dict], requested: str, *, mode: str | 
     root = resource_root()
     for coverage in results:
         for case in coverage.get("cases", []):
-            if case.get("status") != "active":
+            if case.get("status") != "active" and not (
+                    case.get("status") == "planned" and case.get("release") is True):
                 continue
             case_id = case.get("id")
             if not isinstance(case_id, str):
