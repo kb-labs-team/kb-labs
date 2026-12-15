@@ -517,10 +517,12 @@ def cleanup_fixture_root(root: Path, launcher: str, run_command: Callable[..., C
 @contextmanager
 def installed_fixture(root: Path, *, launcher: str, index: Path,
                       run_command: Callable[..., CompletedProcess], label: str,
-                      selection: tuple[str, str] | None = None) -> Iterator[Path]:
+                      selection: tuple[str, str] | None = None,
+                      gateway_url: str | None = None) -> Iterator[Path]:
     try:
         receipt_path = install_fixture_root(root, launcher=launcher, index=index,
-                                            run_command=run_command, label=label, selection=selection)
+                                            run_command=run_command, label=label, selection=selection,
+                                            gateway_url=gateway_url)
         yield receipt_path
     except BaseException:
         cleanup_fixture_root(root, launcher, run_command)

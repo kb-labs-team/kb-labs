@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import socket
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
@@ -14,6 +15,7 @@ from invocations import (decode_ux_error_result, decode_ux_success_result, read_
 from service_steps import Journey
 from kb_invocation import kb_command
 from commit_fixture import commit_fixture_source_version
+from installed_fixture import active_platform_root, installed_fixture
 
 
 def _git(args: list[str], cwd: Path) -> None:
@@ -37,6 +39,47 @@ def run_worktree_steps(
     def verify() -> str | None:
         with tempfile.TemporaryDirectory(prefix="kb-worktree-journey-") as temp, ExitStack() as cleanup:
             root = Path(temp)
+            # Adapter bindings are platform wide. Own a separate installation and
+            # registry so this fixture cannot change another Journey's runtime.
+            fixture_platform = root / "platform"
+            source_home = Path(child_env.get("HOME", str(Path.home())))
+            password = child_env.get("KB_JOURNEY_ADMIN_PASSWORD")
+            if not password:
+                return "worktree fixture requires the Journey installer password"
+            fixture_env = {**child_env, "KB_PLATFORM_ROOT": str(fixture_platform),
+                           "KB_HOME": str(root / "kb-home")}
+            fixture_env.pop("KB_PROJECT_ROOT", None)
+            fixture_env.pop("KB_PROJECT_ID", None)
+            fixture_env.pop("KB_WORKSPACE_ROOT", None)
+            with socket.socket() as port_owner:
+                port_owner.bind(("127.0.0.1", 0))
+                gateway_url = f"http://127.0.0.1:{port_owner.getsockname()[1]}"
+
+            def install_command(args):
+                return runner(args, cwd=root, env=fixture_env, capture_output=True,
+                              text=True, check=False, timeout=1200)
+
+            cleanup.enter_context(installed_fixture(
+                fixture_platform, launcher=str(source_home / ".local/bin/kb-create"),
+                index=source_home / ".local/share/kb-create/release-index.json",
+                run_command=install_command, label="worktree isolation fixture",
+                gateway_url=gateway_url,
+            ))
+            fixture_env["KB_PLATFORM_ROOT"] = str(active_platform_root(fixture_platform))
+            workspace = Path(child_env.get("KB_JOURNEY_WORKSPACE_ROOT", Path(__file__).resolve().parents[2]))
+            adapter_manifest = json.loads((workspace / "adapters/workspace-worktree/package.json").read_text())
+            adapter = "@kb-labs/adapters-workspace-worktree"
+            if adapter_manifest.get("name") != adapter or not adapter_manifest.get("version"):
+                return "worktree adapter fixture has no package identity"
+            for args in (
+                [str(cli), "marketplace", "install", f"{adapter}@{adapter_manifest['version']}", "--scope", "platform", "--json"],
+                [str(cli), "adapter", "bind", "workspace", adapter, "--json"],
+                [str(source_home / ".local/bin/kb-create"), "restart", "--platform-root", str(fixture_platform), "--json"],
+            ):
+                result = runner(args, cwd=root, env=fixture_env, capture_output=True,
+                                text=True, check=False, timeout=180)
+                if result.returncode:
+                    return f"could not configure isolated worktree provider: {(result.stderr or result.stdout).strip()}"
             repo = root / "registered-repository"
             other = root / "other-project"
             external = root / "external-worktrees"
@@ -46,6 +89,17 @@ def run_worktree_steps(
             repo.mkdir()
             other.mkdir()
             external.mkdir()
+            # The provider runs pnpm install --frozen-lockfile in each worktree.
+            (repo / "package.json").write_text(json.dumps({
+                "name": "worktree-journey-fixture", "version": "1.0.0",
+                "private": True, "dependencies": {},
+            }, indent=2) + "\n", encoding="utf-8")
+            (repo / "pnpm-lock.yaml").write_text(
+                "lockfileVersion: '9.0'\n\n"
+                "settings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\n"
+                "importers:\n  .: {}\n", encoding="utf-8",
+            )
+            (repo / ".gitignore").write_text("node_modules/\n.worktrees/\n", encoding="utf-8")
             (repo / ".kb" / "workflows").mkdir(parents=True)
             (repo / ".kb" / "workflows" / "worktree-probe.yml").write_text(
                 "name: worktree-probe\nversion: 1.0.0\non:\n  manual: true\njobs:\n"
@@ -62,12 +116,12 @@ def run_worktree_steps(
             _git(["commit", "-m", "fixture"], repo)
 
             add = runner([str(cli), "project", "add", str(repo), "--json"], cwd=repo,
-                         env=child_env, capture_output=True, text=True, check=False, timeout=90)
+                         env=fixture_env, capture_output=True, text=True, check=False, timeout=90)
             if add.returncode != 0:
                 return f"kb project add failed for worktree fixture: {(add.stderr or add.stdout).strip()}"
             def cleanup_project(path: Path) -> None:
                 result = runner([str(cli), "project", "remove", str(path), "--yes", "--json"], cwd=path,
-                                env=child_env, capture_output=True, text=True, check=False, timeout=90)
+                                env=fixture_env, capture_output=True, text=True, check=False, timeout=90)
                 if result.returncode:
                     raise RuntimeError(f"could not unregister worktree fixture: {(result.stderr or result.stdout).strip()}")
             cleanup.callback(cleanup_project, repo)
@@ -78,7 +132,7 @@ def run_worktree_steps(
                 return f"kb project add returned no project ID for worktree fixture: {error}"
 
             other_add = runner([str(cli), "project", "add", str(other), "--json"], cwd=other,
-                               env=child_env, capture_output=True, text=True, check=False, timeout=90)
+                               env=fixture_env, capture_output=True, text=True, check=False, timeout=90)
             if other_add.returncode:
                 return "could not register conflicting project B"
             cleanup.callback(cleanup_project, other)
@@ -91,17 +145,37 @@ def run_worktree_steps(
             nested_id = None
             nested = root / "nested-repository" / "registered"
 
-            # The worker must resolve the owner from its own worktree. Check the
-            # project ID in the step, alongside a platform-scoped command.
+            # Verify the worktree against Git's independent ownership metadata
+            # before using it as cwd for the CLI commands.
+            check_roots = (
+                "const fs=require('fs'),p=require('path'),cp=require('child_process');"
+                "const real=x=>fs.realpathSync(x),w=real(process.env.KB_WORKSPACE_ROOT),"
+                f"r=real({json.dumps(str(repo))}),platform=real({json.dumps(fixture_env['KB_PLATFORM_ROOT'])});"
+                "const git=(dir,arg)=>cp.execFileSync('git',['-C',dir,'rev-parse',arg],{encoding:'utf8'}).trim();"
+                "const common=dir=>real(p.resolve(dir,git(dir,'--git-common-dir')));"
+                "const gd=real(p.resolve(w,git(w,'--git-dir')));"
+                "if(w===r||real(git(w,'--show-toplevel'))!==w||common(w)!==common(r)||"
+                "p.dirname(gd)!==p.join(common(r),'worktrees')||real(process.env.KB_PLATFORM_ROOT)!==platform)"
+                "process.exit(1)"
+            )
             check_id = f"const fs=require('fs');const x=JSON.parse(fs.readFileSync(0,'utf8'));if(x.data?.project?.id!=={json.dumps(project_id)})process.exit(1)"
-            command = (f'cd "$KB_WORKSPACE_ROOT" && '
-                       f"test -n \"$KB_PLATFORM_ROOT\" && test \"$KB_WORKSPACE_ROOT\" = \"$PWD\" && "
+            project_scopes = [{"id": "journey-a", "label": "Project A", "path": "."}]
+            check_config = (
+                "const fs=require('fs');const x=JSON.parse(fs.readFileSync(0,'utf8')).data;"
+                f"if(!x?.found||x.layer!=='project'||JSON.stringify(x.value)!==JSON.stringify({json.dumps(project_scopes)}))"
+                "process.exit(1)"
+            )
+            command = (f"node -e {shlex.quote(check_roots)} && "
+                       f'cd "$KB_WORKSPACE_ROOT" && '
                        f"{shlex.join(kb_command(['project', 'show', '--json'], executable=cli))} | node -e {shlex.quote(check_id)} && "
-                       f"{shlex.join(kb_command(['config', 'show', '--scope', 'platform', '--json'], executable=cli))} >/dev/null")
+                       f"{shlex.join(kb_command(['config', 'get', 'plugins.commit.scope.scopes', '--json'], executable=cli))} | node -e {shlex.quote(check_config)} && "
+                       f"{shlex.join(kb_command(['config', 'get', '--scope', 'platform', 'platform.adapters.storage', '--json'], executable=cli))} >/dev/null")
             (repo / ".kb/workflows/worktree-probe.yml").write_text(
                 "name: worktree-probe\nversion: 1.0.0\non:\n  manual: true\njobs:\n"
                 "  probe:\n    runsOn: local\n    steps:\n"
-                "      - name: Check roots\n        id: roots\n        uses: builtin:shell\n        with:\n"
+                "      - name: Check roots\n        id: roots\n        uses: builtin:shell\n"
+                f"        env: {{ KB_HOME: {json.dumps(fixture_env['KB_HOME'])} }}\n"
+                "        with:\n"
                 f"          command: {json.dumps(command)}\n", encoding="utf-8",
             )
             _git(["add", "."], repo)
@@ -109,16 +183,16 @@ def run_worktree_steps(
             _git(["worktree", "add", "--detach", str(checkout), "main"], repo)
 
             def install_plugin(path: Path) -> str | None:
-                workspace = Path(child_env.get("KB_JOURNEY_WORKSPACE_ROOT", Path(__file__).resolve().parents[2]))
+                workspace = Path(fixture_env.get("KB_JOURNEY_WORKSPACE_ROOT", Path(__file__).resolve().parents[2]))
                 version = commit_fixture_source_version(workspace)
                 installed = runner([str(cli), "marketplace", "install", f"@kb-labs/commit@{version}",
-                                    "--scope", "project", "--json"], cwd=path, env=child_env,
+                                    "--scope", "project", "--json"], cwd=path, env=fixture_env,
                                    capture_output=True, text=True, check=False, timeout=180)
                 if installed.returncode:
                     return f"could not install project Commit plugin: {(installed.stderr or installed.stdout).strip()}"
                 def uninstall_plugin() -> None:
                     result = runner([str(cli), "marketplace", "uninstall", "@kb-labs/commit",
-                                     "--scope", "project", "--json"], cwd=path, env=child_env,
+                                     "--scope", "project", "--json"], cwd=path, env=fixture_env,
                                     capture_output=True, text=True, check=False, timeout=180)
                     if result.returncode:
                         raise RuntimeError("could not uninstall worktree fixture Commit plugin")
@@ -128,9 +202,14 @@ def run_worktree_steps(
             install_error = install_plugin(repo)
             if install_error:
                 return install_error
+            configured = runner([str(cli), "config", "set", "--scope", "project",
+                                 "plugins.commit.scope.scopes", json.dumps(project_scopes), "--json"],
+                                cwd=repo, env=fixture_env, capture_output=True, text=True, check=False, timeout=90)
+            if configured.returncode:
+                return f"could not configure project A: {(configured.stderr or configured.stdout).strip()}"
 
             step_env = {
-                **child_env,
+                **fixture_env,
                 "KB_PROJECT_ID": other_id,
             }
             for key in ("KB_PROJECT_ROOT", "KB_WORKSPACE_ROOT"):
@@ -176,7 +255,7 @@ def run_worktree_steps(
             _git(["commit", "-m", "fixture"], unregistered)
             _git(["worktree", "add", "--detach", str(unregistered_checkout), "main"], unregistered)
             unknown = runner([str(cli), "project", "show", "--json"], cwd=unregistered_checkout,
-                             env=child_env, capture_output=True, text=True, check=False, timeout=90)
+                             env=fixture_env, capture_output=True, text=True, check=False, timeout=90)
             try:
                 error = decode_ux_error_result(read_ux_cli_result(unknown))
             except (ValueError, KeyError, TypeError) as error:
@@ -197,7 +276,7 @@ def run_worktree_steps(
             nested_worktree = external / "nested-worktree"
             _git(["worktree", "add", "--detach", str(nested_worktree), "main"], outer)
             registered = runner([str(cli), "project", "add", str(nested), "--json"], cwd=nested,
-                                env=child_env, capture_output=True, text=True, check=False, timeout=90)
+                                env=fixture_env, capture_output=True, text=True, check=False, timeout=90)
             if registered.returncode == 0:
                 cleanup.callback(cleanup_project, nested)
             try:

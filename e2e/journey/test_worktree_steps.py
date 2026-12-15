@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import subprocess
 import sys
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -13,6 +17,15 @@ from worktree_steps import run_worktree_steps
 
 
 class WorktreeStepsTest(unittest.TestCase):
+    def setUp(self):
+        for target, result in (
+            ("worktree_steps.installed_fixture", nullcontext()),
+            ("worktree_steps.active_platform_root", Path("/tmp")),
+        ):
+            mock = patch(target, return_value=result)
+            mock.start()
+            self.addCleanup(mock.stop)
+
     # case: S-198.5, S-198.6, S-198.7
     def test_registered_and_unregistered_git_worktree_responses(self):
         commands = []
@@ -20,6 +33,9 @@ class WorktreeStepsTest(unittest.TestCase):
 
         def fake_run(args, *, cwd, env, **kwargs):
             commands.append((args, Path(cwd), env))
+            if args[1:3] in (["marketplace", "install"], ["adapter", "bind"]) or args[1:2] == ["restart"]:
+                if args[1:3] != ["marketplace", "install"] or "workspace-worktree" in args[3]:
+                    return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True}), "")
             if args[1:3] == ["project", "add"]:
                 project_id = {"other-project": "prj_other", "registered": "prj_nested"}.get(Path(cwd).name, "prj_fixture")
                 stdout = json.dumps({"ok": True, "data": {"project": {"id": project_id}}})
@@ -35,8 +51,25 @@ class WorktreeStepsTest(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, stdout, "")
             if args[1:3] == ["workflow", "lint"]:
                 return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True}), "")
+            if args[1:3] == ["config", "set"]:
+                return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True}), "")
             if args[1:3] == ["workflow", "run"]:
-                workflow_definitions.append((Path(cwd) / ".kb/workflows/worktree-probe.yml").read_text())
+                package = json.loads((Path(cwd) / "package.json").read_text())
+                self.assertEqual(package["name"], "worktree-journey-fixture")
+                self.assertEqual(package["dependencies"], {})
+                lock = (Path(cwd) / "pnpm-lock.yaml").read_text()
+                self.assertIn("lockfileVersion: '9.0'", lock)
+                self.assertIn("  .: {}", lock)
+                definition = (Path(cwd) / ".kb/workflows/worktree-probe.yml").read_text()
+                workflow_definitions.append(definition)
+                self.assertIn(f'KB_HOME: {json.dumps(env["KB_HOME"])}', definition)
+                self.assertIn("plugins.commit.scope.scopes", definition)
+                command = json.loads(definition.split("command: ", 1)[1])
+                probe = shlex.split(command)[:3]
+                probe_env = {**os.environ, "KB_PLATFORM_ROOT": "/tmp", "KB_WORKSPACE_ROOT": str(cwd)}
+                self.assertEqual(subprocess.run(probe, env=probe_env, capture_output=True).returncode, 0)
+                probe_env["KB_WORKSPACE_ROOT"] = str(Path(cwd).parents[1] / "registered-repository")
+                self.assertNotEqual(subprocess.run(probe, env=probe_env, capture_output=True).returncode, 0)
                 return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {"runId": "run-fixture"}}), "")
             if args[1:3] == ["workflow", "runs"]:
                 return subprocess.CompletedProcess(args, 0, "Run SUCCESS.\n", "")
@@ -52,7 +85,8 @@ class WorktreeStepsTest(unittest.TestCase):
             )
 
         journey = Journey("local", "worktree-fixture")
-        run_worktree_steps(journey, "/installed/kb", platform_root="/installed/platform", env={}, runner=fake_run)
+        run_worktree_steps(journey, "/installed/kb", platform_root="/installed/platform",
+                           env={"KB_JOURNEY_ADMIN_PASSWORD": "fixture"}, runner=fake_run)
 
         result = journey.result()
         self.assertEqual(result.status, "PASS", result.first_failure)
@@ -60,19 +94,28 @@ class WorktreeStepsTest(unittest.TestCase):
                          {"S-198.5", "S-198.6", "S-198.7"})
         worktree_commands = [item for item in commands if item[1].name == "registered-worktree"]
         self.assertEqual(worktree_commands[0][0][1:3], ["commit", "commit"])
-        self.assertEqual(worktree_commands[0][2]["KB_PLATFORM_ROOT"], "/installed/platform")
+        self.assertEqual(worktree_commands[0][2]["KB_PLATFORM_ROOT"], "/tmp")
         self.assertEqual(worktree_commands[0][2]["KB_PROJECT_ID"], "prj_other")
         self.assertNotIn("KB_WORKSPACE_ROOT", worktree_commands[0][2])
         self.assertEqual(worktree_commands[1][0][1:3], ["workflow", "lint"])
         self.assertEqual(worktree_commands[2][0][1:3], ["workflow", "run"])
         self.assertEqual(worktree_commands[3][0][1:3], ["workflow", "runs"])
-        installs = [item for item in commands if item[0][1:3] == ["marketplace", "install"]]
+        installs = [item for item in commands if item[0][1:3] == ["marketplace", "install"]
+                    and "@kb-labs/commit@" in item[0][3]]
         uninstalls = [item for item in commands if item[0][1:3] == ["marketplace", "uninstall"]]
         self.assertEqual({item[1] for item in installs}, {item[1] for item in uninstalls})
         self.assertEqual(len(workflow_definitions), 1)
         self.assertIn("/installed/kb project show --json", workflow_definitions[0])
-        self.assertIn('cd "$KB_WORKSPACE_ROOT"', json.loads(workflow_definitions[0].split("command: ", 1)[1]))
+        workflow_command = json.loads(workflow_definitions[0].split("command: ", 1)[1])
+        self.assertIn("--show-toplevel", workflow_command)
+        self.assertIn("--git-common-dir", workflow_command)
+        self.assertIn("--git-dir", workflow_command)
+        self.assertIn("/tmp", workflow_command)
+        self.assertNotIn('test "$KB_WORKSPACE_ROOT" = "$PWD"', workflow_command)
+        self.assertIn("/installed/kb config get --scope platform platform.adapters.storage --json", workflow_command)
         self.assertEqual(len(installs), 2)
+        config_sets = [item for item in commands if item[0][1:3] == ["config", "set"]]
+        self.assertIn("plugins.commit.scope.scopes", config_sets[0][0])
         self.assertEqual(len([item for item in commands if item[0][1:3] == ["project", "remove"]]), 3)
 
 
@@ -85,12 +128,13 @@ class WorktreeStepsTest(unittest.TestCase):
                 project_id = "prj_other" if Path(cwd).name == "other-project" else "prj_main"
                 return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
                     "project": {"id": project_id}}}), "")
-            if args[1:3] == ["marketplace", "install"]:
+            if args[1:3] == ["marketplace", "install"] and "@kb-labs/commit@" in args[3]:
                 return subprocess.CompletedProcess(args, 1, "", "install failed")
             return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True}), "")
 
         journey = Journey("local", "worktree-install-failure")
-        run_worktree_steps(journey, "/installed/kb", platform_root="/installed/platform", env={}, runner=fake_run)
+        run_worktree_steps(journey, "/installed/kb", platform_root="/installed/platform",
+                           env={"KB_JOURNEY_ADMIN_PASSWORD": "fixture"}, runner=fake_run)
         self.assertEqual(journey.result().status, "FAIL")
         self.assertEqual(len([args for args in calls if args[1:3] == ["project", "remove"]]), 2)
 
