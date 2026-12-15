@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
 
@@ -82,3 +84,61 @@ def run_configured_project_gateway_step(
 
     journey.step("confirm configured Host project registration before workflow execution", "workflow",
                  verify, cases=["S-198.14"])
+
+    def reject_untrusted_gateway() -> str | None:
+        requests: list[str] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append(self.path)
+                self.send_error(403)
+
+            def do_POST(self):
+                requests.append(self.path)
+                self.send_error(403)
+
+            def log_message(self, format, *args):
+                pass
+
+        with tempfile.TemporaryDirectory(prefix="kb-untrusted-gateway-") as temp:
+            root = Path(temp)
+            project = root / "project"
+            project.mkdir()
+            home = root / "home"
+            home.mkdir(mode=0o700)
+            auth_home = Path(child_env.get("KB_HOME") or Path(child_env.get("HOME", str(Path.home()))) / ".kb")
+            for name in ("session.json", "credentials.json"):
+                source = auth_home / name
+                if source.is_file():
+                    destination = home / name
+                    shutil.copyfile(source, destination)
+                    destination.chmod(0o600)
+            isolated_env = {**child_env, "KB_HOME": str(home)}
+            registered = runner([str(cli), "project", "add", str(project), "--json"], cwd=project,
+                                env=isolated_env, capture_output=True, text=True, check=False, timeout=90)
+            if registered.returncode:
+                return "could not register isolated project for untrusted Gateway check"
+            with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    url = f"http://127.0.0.1:{server.server_port}"
+                    result = runner([str(cli), "workflow", "runs", "list", "--gateway-url", url, "--json"],
+                                    cwd=project, env=isolated_env, capture_output=True, text=True,
+                                    check=False, timeout=90)
+                finally:
+                    server.shutdown()
+                    thread.join()
+            try:
+                error = decode_ux_error_result(read_ux_cli_result(result))
+            except (ValueError, KeyError, TypeError):
+                return "untrusted Gateway did not return a typed CLI error"
+            if (result.returncode == 0 or error.get("code") != "KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED"
+                    or "without the override" not in error.get("hint", "")):
+                return "untrusted Gateway did not return the required project binding error and hint"
+            if requests:
+                return "CLI sent a request to the untrusted Gateway"
+        return None
+
+    journey.step("reject untrusted Gateway without sending a project ID", "workflow",
+                 reject_untrusted_gateway, cases=["S-198.13"])

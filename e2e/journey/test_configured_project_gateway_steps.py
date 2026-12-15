@@ -25,6 +25,11 @@ class ConfiguredProjectGatewayStepsTest(unittest.TestCase):
                 code = 0
             elif args[1:3] == ["project", "remove"]:
                 payload, code = {"ok": True, "data": {}}, 0
+            elif Path(cwd).name == "project":
+                payload = {"ok": False, "error": {"code": "KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED",
+                           "message": "Project ID required",
+                           "hint": "Use the configured Gateway without the override."}}
+                code = 1
             elif Path(cwd).name == "local-only-project":
                 payload = {"ok": False, "error": {"code": "KB_PROJECT_UNKNOWN",
                            "message": "The project prj_local is not in the registry.",
@@ -40,11 +45,12 @@ class ConfiguredProjectGatewayStepsTest(unittest.TestCase):
         result = journey.result()
         self.assertEqual(result.status, "PASS", result.first_failure)
         workflow_calls = [call for call in calls if call[0][1] == "workflow"]
-        self.assertEqual(len(workflow_calls), 2)
+        self.assertEqual(len(workflow_calls), 3)
         self.assertEqual(workflow_calls[0][0][1:], workflow_calls[1][0][1:])
         self.assertIn("--gateway-url", workflow_calls[0][0])
         self.assertNotEqual(workflow_calls[0][2].get("KB_HOME"), workflow_calls[1][2].get("KB_HOME"))
-        self.assertEqual(calls[-1][0][1:4], ["project", "remove", "prj_host"])
+        self.assertTrue(any(call[0][1:4] == ["project", "remove", "prj_host"] for call in calls))
+        self.assertNotEqual(workflow_calls[2][2].get("KB_HOME"), workflow_calls[0][2].get("KB_HOME"))
 
 
 if __name__ == "__main__":
