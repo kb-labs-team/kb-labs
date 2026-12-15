@@ -25,7 +25,7 @@ from installer_case_steps import (commit_marketplace_install_record,
                                   first_admin_credential_disclosed_once,
                                   requested_commit_marketplace_install_satisfied)
 import runner
-from runner import (REGISTRY, _healthy_workflow_run_detail, marketplace_install_flags,
+from runner import (REGISTRY, journey_component_install_args, _healthy_workflow_run_detail, marketplace_install_flags,
                     read_apply_result, registry_gateway_url_from_plan, registry_install_config,
                     studio_analytics_fixture_environment)
 import journey_resources
@@ -113,6 +113,24 @@ class StudioAnalyticsFixtureEnvironmentTests(unittest.TestCase):
         self.assertEqual(studio_analytics_fixture_environment({"eventType": "incomplete"}), {})
 
 
+class JourneyComponentInstallArgsTests(unittest.TestCase):
+    # case: S-120.1
+    def test_local_explore_installs_components_used_by_journey_claims(self):
+        self.assertEqual(
+            journey_component_install_args("service-local:explore", "explore", "local", "default"),
+            ["--components", "mcp,studio,workflow"],
+        )
+
+    def test_other_runner_profiles_keep_their_component_selection(self):
+        for selector, scenario, mode, variant in (
+            ("service-secured:explore", "explore", "secured", "secured"),
+            ("service-local:explore", "explore", "local", "studio"),
+            ("agent:commit", "commit", "local", "default"),
+        ):
+            with self.subTest(selector=selector, variant=variant):
+                self.assertEqual(journey_component_install_args(selector, scenario, mode, variant), [])
+
+
 class WorkflowHostStateBoundaryTests(unittest.TestCase):
     def test_commit_first_use_claims_select_their_isolated_service_group(self):
         from service_runner import service_selection_groups
@@ -125,21 +143,30 @@ class WorkflowHostStateBoundaryTests(unittest.TestCase):
         self.assertIn("fixtures-installed", service["depends_on"])
 
     # case: S-120.1
-    def test_empty_project_studio_claim_selects_a_host_only_group(self):
+    def test_selected_project_studio_claim_requires_registered_project_and_host(self):
         groups = runner.outer_selection_groups()
-        self.assertEqual(runner.OUTER_GROUP_DEPENDENCIES["studio-empty-project"], ("host-running",))
-        self.assertIn("S-120.1", groups["studio-empty-project"]["cases"])
+        self.assertEqual(
+            runner.OUTER_GROUP_DEPENDENCIES["studio-project-dashboard"],
+            ("host-running", "project-registered"),
+        )
+        self.assertIn("S-120.1", groups["studio-project-dashboard"]["cases"])
         selection = JourneySelection(
             requested=("S-120.1",), claims=frozenset({"S-120.1"}), owning_steps={},
             prerequisite_steps=frozenset(), prerequisite_flows=frozenset(), capabilities=frozenset(),
             runner_selector="service-local:explore", requested_runners="",
         )
-        journey = Journey("local", "s120-empty-project-selection", selection=selection)
+        journey = Journey("local", "s120-selected-project-selection", selection=selection)
         graph = FlowGraph(journey, runner.OUTER_GROUP_DEPENDENCIES,
-                          states={"host-running": {"passed": True, "evidence": "isolated host ready"}},
+                          states={
+                              "host-running": {"passed": True, "evidence": "isolated host ready"},
+                              "project-registered": {
+                                  "passed": True, "evidence": "registered project verified",
+                                  "value": {"id": "prj_s120_test", "name": "journey-project"},
+                              },
+                          },
                           groups=groups)
         calls = []
-        status = graph.flow("Studio dashboard with empty project registry", "studio-empty-project", "studio",
+        status = graph.flow("Studio dashboard with selected project", "studio-project-dashboard", "studio",
                             lambda: calls.append("browser") or None, cases=["S-120.1"])
         self.assertEqual(status, "PASS")
         self.assertEqual(calls, ["browser"])
@@ -193,6 +220,45 @@ class WorkflowHostStateBoundaryTests(unittest.TestCase):
 
 
 class EmptyProjectStudioFixtureTests(unittest.TestCase):
+    def test_selected_project_studio_check_keeps_registered_project_available(self):
+        with tempfile.TemporaryDirectory(prefix="journey-registered-studio-") as directory:
+            project = Path(directory) / "fresh-project"
+            project.mkdir()
+            row = {"id": "prj_fixture", "path": str(project.resolve()),
+                   "name": "friendly-alias", "status": "active"}
+            calls = []
+
+            def execute(args):
+                calls.append(args)
+                return subprocess.CompletedProcess(args, 0,
+                    json.dumps({"ok": True, "data": {"projects": [row]}}), "")
+
+            def browser_check():
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0], ["project", "list", "--json"])
+                return "selected project dashboard passed"
+
+            result = runner.run_with_registered_project(
+                project, "prj_fixture", "friendly-alias", execute, browser_check)
+
+        self.assertEqual(result, "selected project dashboard passed")
+        self.assertEqual(calls, [["project", "list", "--json"]])
+
+    def test_selected_project_studio_check_is_blocked_when_project_is_not_registered(self):
+        with tempfile.TemporaryDirectory(prefix="journey-missing-studio-project-") as directory:
+            project = Path(directory) / "fresh-project"
+            project.mkdir()
+
+            def execute(args):
+                return subprocess.CompletedProcess(args, 0,
+                    json.dumps({"ok": True, "data": {"projects": []}}), "")
+
+            result = runner.run_with_registered_project(
+                project, "prj_fixture", "friendly-alias", execute,
+                lambda: self.fail("browser check must not run without the selected registered project"))
+
+        self.assertEqual(result, "selected Studio project is not registered and active before the browser check")
+
     def test_empty_registry_check_restores_selected_project_even_after_browser_failure(self):
         with tempfile.TemporaryDirectory(prefix="journey-empty-studio-") as directory:
             project = Path(directory) / "fresh-project"
@@ -712,7 +778,7 @@ thread.join()
         expectations = [
             (r"Project directory \(press Enter to install without a project\)", ""),
             (r"Platform channel", "stable"),
-            (r"Service profile", "default"),
+            (r"Optional components", ""),
             (r"Studio access", "secured"),
             (r"Admin email: ", "admin@example.test"),
             (r"Admin tenant: ", "acme-team"),
@@ -1188,7 +1254,7 @@ thread.join()
                 "PC-001.2,PC-002.3,PC-002.8": {
                     "candidate provenance": ["PC-001.2", "PC-002.3", "PC-002.8"],
                     "clean install leaves a running host and reports its resolved plan": ["PC-001.2"],
-                    "platform readiness (gateway + project workflow)": ["PC-002.3"],
+                    "platform readiness (gateway + baseline project and selected services)": ["PC-002.3"],
                     "registered project runtime identity": ["PC-002.8"],
                 },
                 "S-140.5": {"project MCP cross-project isolation": ["S-140.5"]},
@@ -1335,13 +1401,13 @@ thread.join()
                 output_path = Path(argv[argv.index("--output") + 1])
                 if failed_project_probe:
                     service_steps = [
-                        {"name": "platform readiness (gateway + project workflow)", "status": "BLOCKED",
+                        {"name": "platform readiness (gateway + baseline project and selected services)", "status": "BLOCKED",
                          "message": "blocked by state project-registered: kb project show exited 7: secondary shim missing",
                          "cases": ["PC-002.3"]},
                         {"name": "independent auth check", "status": "PASS", "cases": ["PC-002.8"]},
                     ]
                 else:
-                    service_steps = ([{"name": "platform readiness (gateway + project workflow)", "status": "PASS",
+                    service_steps = ([{"name": "platform readiness (gateway + baseline project and selected services)", "status": "PASS",
                                        "cases": ["PC-002.3"]},
                                       {"name": "registered project runtime identity", "status": "PASS",
                                        "cases": ["PC-002.8"]}]
@@ -1647,7 +1713,7 @@ thread.join()
         self.assertEqual(code, 0, output)
         self.assertEqual(outer["status"], "PASS", json.dumps(outer, sort_keys=True))
         required_studio_rows = {
-            "Studio dashboard with empty project registry",
+            "Studio dashboard with selected project",
             "Studio project attachment isolation with empty Project A",
             "Studio workflow history with empty Project B",
             "Studio late browser verdict",
@@ -1675,9 +1741,7 @@ thread.join()
             "host:stop", "host:start", "host:stop", *isolated_groups, "host:start", "host:stop",
             "uninstall",
         ])
-        self.assertEqual(observed["project_registry_events"][:5], [
-            "list:1", "remove:prj_main", "list:0", "add:prj_main", "list:1",
-        ])
+        self.assertEqual(observed["project_registry_events"], ["list:1", "list:1"])
 
     def test_stop_failure_is_captured_and_final_uninstall_still_runs(self):
         with tempfile.TemporaryDirectory(prefix="journey-main-stop-failure-") as temporary:
@@ -1908,7 +1972,7 @@ thread.join()
             code, output, service, _outer, _observed = self._run_selected_main(
                 Path(temporary), "local", selection="PC-002.3,PC-002.8",
                 selected_owners={
-                    "platform readiness (gateway + project workflow)": ["PC-002.3"],
+                    "platform readiness (gateway + baseline project and selected services)": ["PC-002.3"],
                     "registered project runtime identity": ["PC-002.8"],
                 },
                 failed_project_probe=True,
@@ -1918,7 +1982,7 @@ thread.join()
             self.assertTrue((Path(temporary) / "reports" / "journey-summary.md").is_file())
             self.assertIs(service["states"]["project-registered"]["passed"], False)
             dependent = next(step for step in service["steps"]
-                             if step["name"] == "platform readiness (gateway + project workflow)")
+                             if step["name"] == "platform readiness (gateway + baseline project and selected services)")
             independent = next(step for step in service["steps"]
                                if step["name"] == "independent auth check")
             self.assertEqual(dependent["status"], "BLOCKED")
@@ -2289,6 +2353,128 @@ class ProjectRegistrationContractTests(unittest.TestCase):
 
 
 class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
+    def test_missing_doctor_sentinel_is_persisted_through_apply(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-doctor-secret-setup-") as temp:
+            root = Path(temp)
+            home = root / "home"
+            platform = root / "platform"
+            current = platform / "current"
+            active = platform / "versions" / "2.120.1"
+            active.mkdir(parents=True)
+            current.symlink_to(Path("versions") / active.name)
+            receipt = current / ".kb/v2/receipt.json"
+            secret_state = active / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+            decoy_secret_state = platform / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+            home.mkdir()
+            receipt.parent.mkdir(parents=True)
+            secret_state.parent.mkdir(parents=True, exist_ok=True)
+            decoy_secret_state.parent.mkdir(parents=True, exist_ok=True)
+            receipt.write_text(json.dumps({"plan": {"request": {
+                "platformRoot": str(platform), "serviceProfile": "default",
+            }}}), encoding="utf-8")
+            secret_state.write_text(json.dumps({
+                "schema": 2, "generation": 1,
+                "requirements": {"gateway.internalSecret": "previous-configured-value"},
+            }), encoding="utf-8")
+            decoy_secret_state.write_text(json.dumps({
+                "schema": 2, "generation": 1,
+                "requirements": {"gateway.internalSecret": "unrelated-decoy-value"},
+            }), encoding="utf-8")
+            secret = "doctor-test-secret-sentinel"
+            seen = []
+            diagnostics = {}
+
+            def apply(args, *, env, timeout):
+                seen.append(args)
+                secret_state.write_text(json.dumps({
+                    "schema": 2, "generation": 2,
+                    "requirements": {"gateway.internalSecret": secret},
+                }), encoding="utf-8")
+                return (subprocess.CompletedProcess(args, 0, json.dumps({"ok": True,
+                    "data": {"operation": "apply"}}), ""), 0.0)
+
+            with (patch.object(runner, "HOME", home),
+                  patch.object(runner, "PLATFORM", platform),
+                  patch.object(runner, "PLATFORM_CURRENT", current),
+                  patch.object(runner, "run", side_effect=apply)):
+                self.assertTrue(runner.ensure_doctor_secret_configured(
+                    "kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret}, secret,
+                    diagnostics=diagnostics))
+
+            self.assertEqual(len(seen), 1)
+            self.assertEqual(json.loads(secret_state.read_text(encoding="utf-8"))["generation"], 2)
+            self.assertEqual(json.loads(decoy_secret_state.read_text(encoding="utf-8"))["generation"], 1)
+            args = seen[0]
+            self.assertIn("--input", args)
+            self.assertIn(str(platform), args)
+            self.assertIn("gateway.internalSecret=KB_JOURNEY_DOCTOR_SECRET", args)
+            self.assertEqual(list(home.glob(".doctor-secret-request-*.json")), [])
+            self.assertEqual(diagnostics, {
+                "alreadyConfigured": False,
+                "setupAttempted": True,
+                "setupExitCode": 0,
+                "setupErrorClass": None,
+                "failureStage": "configured",
+                "configured": True,
+            })
+            self.assertNotIn(secret, json.dumps(diagnostics))
+
+    def test_failed_secret_apply_records_only_safe_error_metadata(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-doctor-secret-failure-") as temp:
+            root = Path(temp)
+            home = root / "home"
+            platform = root / "platform"
+            current = platform / "current"
+            receipt = current / ".kb/v2/receipt.json"
+            secret_state = platform / runner.layout_value(
+                "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+            home.mkdir()
+            receipt.parent.mkdir(parents=True)
+            secret_state.parent.mkdir(parents=True)
+            receipt.write_text(json.dumps({"plan": {"request": {
+                "platformRoot": str(platform), "serviceProfile": "default",
+            }}}), encoding="utf-8")
+            secret = "doctor-test-secret-sentinel"
+            previous_secret = "previous-configured-value"
+            secret_state.write_text(json.dumps({
+                "schema": 2, "generation": 1,
+                "requirements": {"gateway.internalSecret": previous_secret},
+            }), encoding="utf-8")
+            result = subprocess.CompletedProcess(
+                ["kb-create", "apply", "--json"], 1,
+                json.dumps({"ok": False, "error": {
+                    "code": "KB_RESTART_WORK_IN_FLIGHT",
+                    "message": f"unsafe raw detail containing {secret}",
+                    "cause": f"private state {previous_secret}",
+                }}), "private stderr output")
+            diagnostics = {}
+
+            with (patch.object(runner, "HOME", home),
+                  patch.object(runner, "PLATFORM", platform),
+                  patch.object(runner, "PLATFORM_CURRENT", current),
+                  patch.object(runner, "run", return_value=(result, 0.0))):
+                self.assertFalse(runner.ensure_doctor_secret_configured(
+                    "kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret}, secret,
+                    diagnostics=diagnostics))
+
+            self.assertEqual(diagnostics, {
+                "alreadyConfigured": False,
+                "setupAttempted": True,
+                "setupExitCode": 1,
+                "setupErrorClass": "restart_work_in_flight",
+                "failureStage": "apply_failed",
+                "configured": False,
+            })
+            serialized = json.dumps(diagnostics)
+            self.assertNotIn(secret, serialized)
+            self.assertNotIn(previous_secret, serialized)
+            self.assertNotIn("private stderr", serialized)
+            self.assertEqual(list(home.glob(".doctor-secret-request-*.json")), [])
+
     def test_receipt_diagnostic_checks_the_stored_secret_and_all_output_streams(self):
         runner = importlib.import_module("runner")
         with tempfile.TemporaryDirectory(prefix="journey-broken-doctor-") as temp:
@@ -2309,6 +2495,10 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                 "generation": 1,
                 "requirements": {"gateway.internalSecret": secret},
                 "bootstrap": {},
+            }), encoding="utf-8")
+            decoy_secret_state.write_text(json.dumps({
+                "schema": 2, "generation": 1,
+                "requirements": {"gateway.internalSecret": "different-decoy-value"},
             }), encoding="utf-8")
             note.write_bytes(b"journey first value\n")
             failures = []
@@ -2367,6 +2557,7 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
 
             self.assertEqual(failures, [])
             self.assertEqual(run_calls, expected_commands)
+
             self.assertEqual(note.read_bytes(), b"journey first value\n")
             self.assertTrue(receipt.is_file())
             claims = {case_id for _, kwargs in recorded for case_id in kwargs.get("cases", [])}
@@ -2405,6 +2596,10 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                         secret_state.write_text(json.dumps({
                             "schema": 2, "generation": 1,
                             "requirements": {"gateway.internalSecret": secret_value},
+                        }), encoding="utf-8")
+                        decoy_secret_state.write_text(json.dumps({
+                            "schema": 2, "generation": 1,
+                            "requirements": {"gateway.internalSecret": "different-decoy-value"},
                         }), encoding="utf-8")
                     hint = "Run `kb-create install` to create the platform, then retry `kb-create doctor`."
                     human_text = (

@@ -19,6 +19,9 @@ def _versioned_platform(root: Path, version: str) -> Path:
     platform = root / "platform"
     version_root = platform / "versions" / "v1"
     (version_root / ".kb/v2").mkdir(parents=True)
+    generated = version_root / layout_value("generatedRuntimeConfig")
+    generated.parent.mkdir(parents=True)
+    generated.write_text("{}\n")
     (version_root / ".kb/kb.config.jsonc").write_text("{}\n")
     (version_root / ".kb/marketplace.lock").write_text('{"plugins":[]}\n')
     (version_root / ".kb/v2/receipt.json").write_text(json.dumps({

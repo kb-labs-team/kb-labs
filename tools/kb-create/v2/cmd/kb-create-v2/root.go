@@ -95,8 +95,9 @@ var operationDescriptors = []operationDescriptor{
 		}
 		return executeRollback(ctx, rollbackCommandInput{PlatformRoot: flags.String("platform-root"), Registry: flags.String("registry"), Executable: deps.Executable, Snapshot: flags.String("snapshot"), Yes: flags.Bool("yes"), JSON: jsonMode(cmd), Command: cmd, Artifacts: artifactInstaller, ArtifactRunner: deps.ArtifactRunner})
 	}},
-	{Name: "supervise", Short: "Run the host supervisor", Hidden: true, Args: cobra.NoArgs, Flags: []string{"platform-root", "foreground"}, Human: renderSupervise, Handler: func(ctx context.Context, _ *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
-		return executeHostSupervise(ctx, hostCommand{PlatformRoot: flags.String("platform-root"), Foreground: flags.Bool("foreground"), Executable: deps.Executable, Version: buildVersion})
+	{Name: "supervise", Short: "Run the host supervisor", Hidden: true, Args: cobra.NoArgs, Flags: []string{"platform-root", "foreground", "resume-version-root", "resume-receipt"}, Human: renderSupervise, Handler: func(ctx context.Context, _ *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
+		return executeHostSupervise(ctx, hostCommand{PlatformRoot: flags.String("platform-root"), Foreground: flags.Bool("foreground"), Executable: deps.Executable, Version: buildVersion,
+			ResumeVersionRoot: flags.String("resume-version-root"), ResumeReceipt: flags.String("resume-receipt")})
 	}},
 	{Name: "version", Short: "Show launcher build identity", Args: cobra.NoArgs, Human: renderVersion, Handler: func(ctx context.Context, _ *cobra.Command, _ *commandFlagReader, _ commandDependencies) (any, *diag.Diag) {
 		return executeVersion(ctx, versionCommandInput{})

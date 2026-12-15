@@ -8,7 +8,8 @@ import { runKbCommand, runProcessSync } from '../../../kb-command'
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
 const enabled = process.env.KB_STUDIO_FIRST_TIER_JOURNEY === '1'
-const emptyProjectPhase = process.env.KB_STUDIO_EMPTY_PROJECT_PHASE === '1'
+const selectedProjectId = process.env.KB_STUDIO_PROJECT_ID ?? ''
+const selectedProjectName = process.env.KB_STUDIO_PROJECT_NAME ?? ''
 const accessMode = process.env.KB_ACCESS_MODE ?? 'local'
 
 async function signInIfSecured(page: import('@playwright/test').Page) {
@@ -25,15 +26,26 @@ async function signInIfSecured(page: import('@playwright/test').Page) {
   await expect(page).not.toHaveURL(/\/login$/)
 }
 
-test('dashboard opens on a fresh host with an empty project registry @S-120.1', async ({ page }) => {
-  test.skip(!enabled || !emptyProjectPhase || accessMode !== 'local',
-    'Runs only in the isolated local empty-project phase before project registration')
+test('dashboard opens with the registered selected project @S-120.1', async ({ page }) => {
+  test.skip(!enabled || !selectedProjectId || !selectedProjectName || accessMode !== 'local',
+    'Runs only with the selected registered project in local mode')
+  test.setTimeout(60_000)
+
+  await page.addInitScript((projectId) => {
+    localStorage.setItem('kb-studio-active-project', projectId)
+  }, selectedProjectId)
 
   const projectsResponse = await page.request.get(`${GATEWAY}/api/v1/projects`)
   expect(projectsResponse.status()).toBe(200)
-  const projects = await projectsResponse.json() as { ok?: boolean; data?: unknown[] }
+  const projects = await projectsResponse.json() as {
+    ok?: boolean
+    data?: Array<{ id?: string; name?: string }>
+  }
   expect(projects.ok).toBe(true)
-  expect(projects.data).toEqual([])
+  expect(projects.data).toContainEqual(expect.objectContaining({
+    id: selectedProjectId,
+    name: selectedProjectName,
+  }))
 
   const healthResponse = await page.request.get(`${GATEWAY}/api/observability/health`)
   expect(healthResponse.status()).toBe(200)
@@ -45,7 +57,7 @@ test('dashboard opens on a fresh host with an empty project registry @S-120.1', 
   expect(readyResponse.status()).toBe(200)
 
   await page.goto(`${GATEWAY}/`)
-  await expect(page.getByText('No registered project', { exact: true })).toBeVisible()
+  await expect(page.getByText(selectedProjectName, { exact: true })).toBeVisible()
   await expect(page.getByText('Intelligence Dashboard', { exact: true })).toBeVisible()
   await expect(page.getByText('Real-time platform observability and performance analytics', { exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toHaveCount(0)

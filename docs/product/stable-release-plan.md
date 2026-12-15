@@ -23,6 +23,25 @@ remaining work and does not replace the cases or their run evidence.
   PASS for every applicable release claim on each OS; missing OS evidence,
   missing candidate identity, or a candidate mismatch fails closed. S-348.4's
   PASS is valid only when all eight component selections pass on that OS.
+
+- The preliminary first-candidate package scope is the standalone Marketplace
+  plugin `@kb-labs/commit` and the adapter package closure declared by
+  `tools/kb-create/config/platform-release.jsonc` and adapter manifests:
+  `@kb-labs/adapters-fs`, `@kb-labs/adapters-sqlite` (including `kv` and
+  `vector-store`), `@kb-labs/adapters-analytics-sqlite`,
+  `@kb-labs/adapters-state-broker`, `@kb-labs/adapters-eventbus-cache`,
+  `@kb-labs/adapters-pino`, `@kb-labs/adapters-log-ringbuffer`,
+  `@kb-labs/adapters-log-document`,
+  `@kb-labs/adapters-service-transport-http`, and
+  `@kb-labs/adapters-openai` (including embeddings). This is a scope baseline,
+  not a published or verified package set; exact versions and the sealed index
+  identity must come from the same candidate used for the installed journeys.
+- The clean CLI-only profile must install and start without adapter bindings,
+  adapter options, or `OPENAI_API_KEY`. Doctor reports missing OpenAI
+  credentials as warnings; first-use credentials for an external OpenAI
+  request are a separate requirement. The deterministic LLM fixture in S-350
+  proves the Commit preview flow and does not stand in for external OpenAI
+  credentials.
 - Run the repository release checks and clean-machine installation against the
   same candidate. A stable tag and publication are release operations and need
   explicit owner authorization after the candidate has passed verification.
@@ -50,6 +69,12 @@ scenarios outside the gate remain available for future releases.
 - S-348 has interactive component selection and an installed journey matrix
   for all eight combinations. Candidate runs and evidence of selected
   component operations remain outstanding on both required operating systems.
+- S-348.5 already claims a clean CLI-only install with no adapter options and
+  no OpenAI key. Its current journey assertion checks storage, embeddings, and
+  vector storage plus doctor warnings; it must cover the full default-provider
+  list in the case before S-348 can become active. No candidate publication or
+  successful run on both operating systems is established by this source
+  change.
 - S-349 has journey assertions for the missing-receipt diagnostic, secret
   redaction, and project-file preservation, in addition to the healthy and
   restored-state checks. These still need installed candidate evidence.

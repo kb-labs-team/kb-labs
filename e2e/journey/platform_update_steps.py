@@ -148,7 +148,8 @@ def run_platform_update_steps(
     journey = Journey(mode, f"platform-update-{mode}", parent=parent_journey)
     root = str(platform_root)
     receipt_path = platform_root / layout_relative('currentLink', '.kb/v2/receipt.json')
-    config_paths = [platform_root / layout_relative('currentLink', layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath'))]
+    generated_config_path = platform_root / layout_relative("currentLink", layout_value("generatedRuntimeConfig"))
+    shared_config_path = platform_root / layout_value("sharedRuntimePaths.kb_kb_config_jsonc.statePath")
     snapshot_id = ""
     runtime_log_path = platform_root / layout_relative('currentLink', layout_relative('sharedRuntimePaths.kb_logs.platformPath', 'post-update-before-restart.log'))
     updated_plan_hash = ""
@@ -169,7 +170,7 @@ def run_platform_update_steps(
         return {"configSha256": dict(config_checkpoints)}
 
     def record_config_checkpoint(name: str) -> None:
-        digest = _hash(config_paths[0])
+        digest = _hash(generated_config_path)
         config_checkpoints[name] = digest
 
     def assert_shared_file_fingerprints(checkpoint: str) -> None:
@@ -221,7 +222,7 @@ def run_platform_update_steps(
         if not isinstance(config_result, dict):
             raise RuntimeError("platform config set did not confirm the user choice")
         reported_config = config_result.get("file")
-        if not isinstance(reported_config, str) or Path(reported_config).resolve() != config_paths[0].resolve():
+        if not isinstance(reported_config, str) or Path(reported_config).resolve() != shared_config_path.resolve():
             raise RuntimeError("platform config set did not identify the installed platform config file")
         assert_platform_storage_choice("after config set")
         config_state_path = layout_value('sharedRuntimePaths.kb_kb_config_jsonc.statePath')
@@ -244,10 +245,10 @@ def run_platform_update_steps(
         status = _json_command(run_command, [launcher, "status", "--platform-root", root, "--json"], "initial status")
         if status.get("running") is not True or status.get("reachable") is not True:
             raise RuntimeError("initial kb-create status did not confirm a running, reachable host")
-        before_update = _hash(config_paths[0])
+        before_update = _hash(generated_config_path)
         config_checkpoints["beforeUpdate"] = before_update
         if before_update is None:
-            raise RuntimeError(f"generated platform config is missing: {config_paths[0]}")
+            raise RuntimeError(f"generated platform config is missing: {generated_config_path}")
         if verify_user is not None:
             login = verify_user()
             if login.returncode != 0:

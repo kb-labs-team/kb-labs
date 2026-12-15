@@ -135,7 +135,6 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
     packageArtifact(root, packageRoot, stage, '@kb-labs/gateway-app', '2.0.0', '{"schema":"kb.service/1","id":"gateway","dependsOn":["rest"],"runtime":{"port":4000,"healthCheck":"/health"}}', { bin: { 'gateway-app': './dist/index.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/rest-api-app', '2.0.0', '{"schema":"kb.service/1","id":"rest","runtime":{"port":5050,"healthCheck":"/health"}}', { bin: { 'rest-api-app': './dist/index.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/marketplace-app', '2.0.0', '{"schema":"kb.service/1","id":"marketplace","runtime":{"port":5070,"healthCheck":"/health"}}', { bin: { 'marketplace-app': './dist/index.js' } }),
-    packageArtifact(root, packageRoot, stage, '@kb-labs/marketplace-registry-app', '2.0.0', '{"schema":"kb.service/1","id":"marketplace-registry","dependsOn":["state-daemon"],"runtime":{"port":5071,"healthCheck":"/health"}}', { bin: { 'marketplace-registry-app': './dist/index.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/state-daemon', '2.0.0', '{"schema":"kb.service/1","id":"state-daemon","runtime":{"healthCheck":"/health"}}', { bin: { 'kb-state-daemon': './dist/index.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/mcp-daemon', '2.0.0', '{"schema":"kb.service/1","id":"mcp-daemon","runtime":{"port":7779,"healthCheck":"/health"}}', { bin: { 'mcp-app': './dist/index.js' } }),
     packageArtifact(root, packageRoot, stage, '@kb-labs/studio-app', '2.0.0', '{"schema":"kb.service/1","id":"studio","dependsOn":["rest","gateway"],"runtime":{"port":3000,"healthCheck":"/"}}', { bin: { 'studio-app': './dist/index.js' } }),
@@ -150,7 +149,7 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
   const output = join(root, 'release-index.json');
   const releaseConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
   const serviceSelection = readPlatformReleaseConfig(releaseConfigPath).serviceSelection;
-  execFileSync(process.execPath, [script.pathname, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-requires', 'serviceTransport', '--platform-adapter-config', '{"serviceTransport":"@kb-labs/adapters-service-transport-http","kvStore":"@kb-labs/adapters-sqlite/kv","llm":"@kb-labs/adapters-openai"}', '--platform-adapter-options', '{"serviceTransport":{"services":{"workflow":{"url":"http://127.0.0.1:7778"}}},"llm":{"apiKey":"${OPENAI_API_KEY}"}}', '--platform-member-packages', '@kb-labs/core-contracts,@kb-labs/scaffold,@kb-labs/release', '--release-notes', 'Candidate release notes from the journey fixture.', '--output', output], { stdio: 'pipe' });
+  execFileSync(process.execPath, [script.pathname, '--flow', 'platform', '--channel', 'canary', '--artifacts-dir', stage, ...provenanceArgs(stage), '--binary-manifest', binaryManifest, '--platform-requires', 'serviceTransport', '--platform-adapter-config', '{"serviceTransport":"@kb-labs/adapters-service-transport-http","kvStore":"@kb-labs/adapters-sqlite/kv","llm":"@kb-labs/adapters-openai"}', '--platform-adapter-options', '{"serviceTransport":{"services":{"workflow":{"url":"http://127.0.0.1:7778"},"marketplace-registry":{"url":"http://registry:5071/api"}}},"llm":{"apiKey":"${OPENAI_API_KEY}"}}', '--platform-member-packages', '@kb-labs/core-contracts,@kb-labs/scaffold,@kb-labs/release', '--release-notes', 'Candidate release notes from the journey fixture.', '--output', output], { stdio: 'pipe' });
   assert.equal(existsSync(join(stage, 'v2-manifest-root')), false, 'release-index inspection files must stay out of the staged npm artifact directory');
   assert.equal(existsSync(join(stage, 'manifest-export.json')), false, 'release-index input files must stay out of the staged npm artifact directory');
   const index = JSON.parse(readFileSync(output, 'utf8'));
@@ -167,6 +166,10 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
   assert.equal(index.platforms[0].releaseNotes, 'Candidate release notes from the journey fixture.');
   assert.ok(index.platforms[0].sizeBytes > 0, 'platform bundle must carry its sealed tarball size');
   assert.deepEqual(index.platforms[0].serviceSelection, serviceSelection, 'the sealed release index must include release-owned service selection metadata');
+  assert.equal(index.platforms[0].serviceSelection.baselineServices.includes('marketplace-registry'), false,
+    'external Registry transport must not be a baseline service root');
+  assert.equal(index.platforms[0].profiles.default.services.some(({ id }) => id === 'marketplace-registry'), false,
+    'the release default graph must not invent an external Registry host service');
   assert.equal(index.plugins[0].id, '@kb-labs/commit');
   assert.equal(index.plugins.find(p => p.package === '@kb-labs/release')?.id, '@kb-labs/release');
   // The launcher runs the platform as one host process; the index must say how.
@@ -188,10 +191,10 @@ test('prepares a sealed index from staged plugin, service and adapter manifests'
   assert.deepEqual(index.platforms[0].requires, [{ capability: 'serviceTransport', requiredBy: 'platform' }]);
   assert.deepEqual(index.platforms[0].config, [
     { id: 'platform.adapters', path: '/platform/adapters', default: '{"serviceTransport":"@kb-labs/adapters-service-transport-http"}' },
-    { id: 'platform.adapterOptions', path: '/platform/adapterOptions', default: '{"serviceTransport":{"services":{"workflow":{"url":"http://127.0.0.1:7778"}}}}' },
+    { id: 'platform.adapterOptions', path: '/platform/adapterOptions', default: '{"serviceTransport":{"services":{"workflow":{"url":"http://127.0.0.1:7778"},"marketplace-registry":{"url":"http://registry:5071/api"}}}}' },
     { id: 'marketplace.sources', path: '/marketplace/sources', default: '[{"kind":"npm","url":"https://registry.npmjs.org"}]' },
   ]);
-  assert.deepEqual(index.platforms[0].members.map(({ package: packageName }) => packageName), ['@kb-labs/workflow-daemon', '@kb-labs/gateway-app', '@kb-labs/rest-api-app', '@kb-labs/marketplace-app', '@kb-labs/marketplace-registry-app', '@kb-labs/state-daemon', '@kb-labs/mcp-daemon', '@kb-labs/studio-app', '@kb-labs/host-app', '@kb-labs/core-contracts', '@kb-labs/scaffold', '@kb-labs/release', '@kb-labs/adapters-service-transport-http', '@kb-labs/adapters-sqlite', '@kb-labs/adapters-openai']);
+  assert.deepEqual(index.platforms[0].members.map(({ package: packageName }) => packageName), ['@kb-labs/workflow-daemon', '@kb-labs/gateway-app', '@kb-labs/rest-api-app', '@kb-labs/marketplace-app', '@kb-labs/state-daemon', '@kb-labs/mcp-daemon', '@kb-labs/studio-app', '@kb-labs/host-app', '@kb-labs/core-contracts', '@kb-labs/scaffold', '@kb-labs/release', '@kb-labs/adapters-service-transport-http', '@kb-labs/adapters-sqlite', '@kb-labs/adapters-openai']);
   // Regression coverage for the members[]-id divergence bug: this array used
   // to re-derive each member's catalog id from its package name (falling
   // back to idFor() whenever the package wasn't a staged service or adapter),
@@ -341,6 +344,16 @@ test('seals the runtime range from the packed workspace SDK contract', () => {
   assert.ok(expectedServices.length > 0, 'the workspace build must stage service manifests');
   assert.ok(expectedAdapters.length > 0, 'the workspace build must stage adapter manifests');
   assert.deepEqual(index.platforms[0].profiles.default.services.map(item => item.id).sort(), expectedServices);
+  const defaultServiceIDs = new Set(index.platforms[0].profiles.default.services.map(({ id }) => id));
+  for (const serviceID of releaseConfig.serviceSelection.baselineServices) {
+    assert.ok(defaultServiceIDs.has(serviceID), `baseline service ${serviceID} must exist in the actual candidate default graph`);
+  }
+  assert.ok(defaultServiceIDs.has('state-daemon'),
+    'state-daemon is supplied by its core package manifest, even though it is not in registryManifest.services');
+  assert.equal(defaultServiceIDs.has('marketplace-registry'), false,
+    'external Registry transport must not become a bundled candidate service');
+  assert.equal(releaseConfig.serviceSelection.baselineServices.includes('marketplace-registry'), false,
+    'external Registry transport must not be a baseline component root');
   assert.deepEqual(index.adapters.map(item => item.id).sort(), expectedAdapters);
 
   const platformLabel = index.compatibility.labels.find(label => label.kind === 'platform');

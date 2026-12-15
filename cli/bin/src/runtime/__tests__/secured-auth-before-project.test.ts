@@ -431,4 +431,58 @@ describe('secured CLI auth ordering', () => {
     expect(mocks.hasUsablePlatformAuth).not.toHaveBeenCalled();
     expect(mocks.resolveProjectConfig).not.toHaveBeenCalled();
   });
+
+  // case: S-041.10
+  it('uses generated effective local access mode before the session gate', async () => {
+    isolatedHome = await mkdtemp(path.join(os.tmpdir(), 'kb-cli-generated-local-mode-'));
+    process.env.HOME = isolatedHome;
+    process.env.KB_HOME = path.join(isolatedHome, '.kb');
+    process.env.KB_PLATFORM_ROOT = isolatedHome;
+    process.env.GATEWAY_PORT = '4300';
+    process.env.KB_NET_OFFSET = '200';
+    delete process.env.KB_GATEWAY_URL;
+    await mkdir(process.env.KB_HOME, { recursive: true });
+
+    const project = path.join(isolatedHome, 'registered-project');
+    await mkdir(project, { recursive: true });
+    const registry = createProjectRegistry({ root: process.env.KB_HOME });
+    await registry.add(project);
+
+    const loaded = await configFixture(project, {});
+    const effectiveConfig = { gateway: { access: { mode: 'local' } } };
+    mocks.loadPlatformConfiguration.mockResolvedValue({
+      ...loaded,
+      rawConfig: {},
+      effectiveConfig,
+    });
+    mocks.initializePlatform.mockResolvedValue({
+      platform: { logger: mocks.logger, getAdapter: () => undefined },
+      platformConfig: {}, rawConfig: {}, effectiveConfig,
+      platformRoot: isolatedHome, projectRoot: project,
+    });
+    mocks.resolveProjectConfig.mockReset();
+    const records: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation(((record: string | Uint8Array) => {
+      records.push(String(record));
+      return true;
+    }) as typeof process.stdout.write);
+
+    const exitCode = await executeCli(['project', 'list', '--json'], { cwd: project });
+
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(records[0]!)).toMatchObject({
+      ok: true,
+      data: { projects: [expect.objectContaining({ path: expect.stringContaining('/registered-project') })], total: 1 },
+    });
+    records.length = 0;
+
+    const showExitCode = await executeCli(['project', 'show', '--json'], { cwd: project });
+
+    expect(showExitCode).toBe(0);
+    expect(JSON.parse(records[0]!)).toMatchObject({
+      ok: true,
+      data: { project: expect.objectContaining({ path: expect.stringContaining('/registered-project') }) },
+    });
+    expect(mocks.hasUsablePlatformAuth).not.toHaveBeenCalled();
+  });
 });

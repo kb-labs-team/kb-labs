@@ -168,6 +168,31 @@ class ContainerOutcomeTests(unittest.TestCase):
                     monitor_container(backend, FULL_CONTAINER_ID, directory)
         self.assertEqual(backend.metrics_calls, 2)
 
+    def test_proc_ready_failure_accepts_confirmed_same_container_exit(self):
+        detail = (
+            "OCI runtime exec failed: exec failed: unable to start container process: "
+            "procReady not received"
+        )
+
+        class Backend:
+            def __init__(self):
+                self.inspect_states = iter((True, False))
+                self.metrics_calls = 0
+
+            def inspect_for_monitor(self, _container_id, *, timeout):
+                return {"Id": FULL_CONTAINER_ID, "Name": "/runner",
+                        "State": {"Running": next(self.inspect_states), "ExitCode": 0}}
+
+            def metrics_for_monitor(self, container_id):
+                self.metrics_calls += 1
+                raise DockerCommandError(("exec", container_id, "sh"), 128, detail)
+
+        backend = Backend()
+        with tempfile.TemporaryDirectory(prefix="journey-container-monitor-") as directory:
+            with patch("container_outcomes.time.sleep"):
+                monitor_container(backend, FULL_CONTAINER_ID, directory)
+        self.assertEqual(backend.metrics_calls, 1)
+
     def test_initial_inspect_timeout_retries_once_for_the_same_full_container_id(self):
         class Backend:
             def __init__(self):

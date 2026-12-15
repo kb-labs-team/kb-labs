@@ -2,7 +2,7 @@ cli:
   commands:
     - path: "<%= it.name %> ping"
       describe: "Health ping for <%= it.name %>"
-      handler: "./commands/ping.js#default"
+      handler: "./cli/commands/ping.js#default"
       flags:
         - name: json
           type: boolean

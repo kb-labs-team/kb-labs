@@ -36,9 +36,17 @@ def isolated_environment(home: Path, fixture_bin: Path, *, required_tools=(), ov
 
 
 def require_compose_command(test_case) -> list[str]:
-    """Resolve Compose through the workspace owner or skip its missing precondition."""
+    """Resolve Compose under the same isolated HOME used by the tests."""
     owner = Path(__file__).resolve().parents[1] / "compose-owner.sh"
-    resolved = subprocess.run(["bash", str(owner), "resolve"], capture_output=True, text=True, check=False)
+    with tempfile.TemporaryDirectory(prefix="journey-compose-probe-home-") as home:
+        env = {
+            "HOME": home,
+            "PATH": os.environ.get("PATH", ""),
+            "LANG": "C.UTF-8",
+            "TERM": "xterm-256color",
+        }
+        resolved = subprocess.run(["bash", str(owner), "resolve"], env=env,
+                                  capture_output=True, text=True, check=False)
     if resolved.returncode != 0:
         test_case.skipTest(resolved.stderr.strip())
     return json.loads(resolved.stdout)

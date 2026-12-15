@@ -74,7 +74,26 @@ func NewRunner(platformRoot string) (*ProcessRunner, error) {
 	if err != nil {
 		return nil, err
 	}
-	platformRoot = layout.PlatformRoot()
+	return runnerForRoot(layout, layout.PlatformRoot(), "")
+}
+
+// NewVersionRunner reopens the exact tree of a previously verified running host.
+func NewVersionRunner(installRoot, treeRoot, receiptID string) (*ProcessRunner, error) {
+	layout, err := versionroot.ForPlatformPath(installRoot)
+	if err != nil {
+		return nil, err
+	}
+	treeRoot = filepath.Clean(treeRoot)
+	if receiptID == "" || filepath.Dir(treeRoot) != layout.VersionsDir() {
+		return nil, specInvalid(fmt.Errorf("the recorded host version is outside the installation or has no receipt identity"))
+	}
+	if err := layout.ValidateRetainedTree(treeRoot); err != nil {
+		return nil, specInvalid(err)
+	}
+	return runnerForRoot(layout, treeRoot, receiptID)
+}
+
+func runnerForRoot(layout versionroot.Layout, platformRoot, expectedReceiptID string) (*ProcessRunner, error) {
 	active, err := receipt.Read(platformRoot)
 	if err != nil {
 		return nil, contracts.NewDiag(contracts.CodeReceiptUnavailable,
@@ -92,7 +111,10 @@ func NewRunner(platformRoot string) (*ProcessRunner, error) {
 			"The active receipt does not match the install-root ownership identity.",
 			"Run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", layout.InstallRoot())+"` and repair or reinstall the platform.", err)
 	}
-	spec, err := LoadSpec(platformRoot)
+	if expectedReceiptID != "" && active.ID != expectedReceiptID {
+		return nil, specInvalid(fmt.Errorf("the recorded host version no longer contains receipt %s", expectedReceiptID))
+	}
+	spec, err := specFromReceipt(platformRoot, active)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +141,7 @@ func NewRunner(platformRoot string) (*ProcessRunner, error) {
 		return nil, err
 	}
 	return &ProcessRunner{Spec: spec, State: state, InstallRoot: layout.InstallRoot(), InstallationID: installationID, PlatformRoot: root, TreeRoot: filepath.Clean(treeRoot),
-		Identity: identity, SecretEnv: store.Environment}, nil
+		Identity: identity, SecretEnv: store.Environment, pinnedVersion: expectedReceiptID != ""}, nil
 }
 
 func NewRecordedRunner(installRoot string) (*ProcessRunner, error) {

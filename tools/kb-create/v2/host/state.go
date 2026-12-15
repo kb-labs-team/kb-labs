@@ -18,7 +18,10 @@ import (
 const KBHomeEnv = contracts.KBHomeEnv
 
 // State names the per-installation host lifecycle files.
-type State struct{ Dir string }
+type State struct {
+	Dir               string
+	installationOwned bool
+}
 
 // StateForRoot returns lifecycle files inside the installation container so
 // the running host record survives a switch between immutable version roots.
@@ -30,7 +33,7 @@ func StateForRoot(platformRoot string) (State, error) {
 	if err != nil {
 		return State{}, fmt.Errorf("resolve platform root for lifecycle state: %w", err)
 	}
-	return State{Dir: layout.HostStateDir()}, nil
+	return State{Dir: layout.HostStateDir(), installationOwned: true}, nil
 }
 
 // KBHome resolves the explicitly overridden home or the installation-owned home.
@@ -79,11 +82,42 @@ func (s State) HostExit() string       { return filepath.Join(s.Dir, "host-exit.
 func (s State) UpdateRequests() string { return filepath.Join(s.Dir, "update-requests.json") }
 func (s State) OperationLock() string  { return operationlock.Path(s.Dir) }
 
+// ValidateDirectory rejects symlinked installation lifecycle state before any write.
+func (s State) ValidateDirectory() error {
+	if s.installationOwned {
+		canonical, err := contracts.CanonicalPath(s.Dir)
+		if err != nil {
+			return err
+		}
+		if canonical != s.Dir {
+			return fmt.Errorf("host state is not in its declared installation directory: %s", s.Dir)
+		}
+	}
+	info, err := os.Lstat(s.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("host state is not a real directory: %s", s.Dir)
+	}
+	return nil
+}
+
 // Ensure creates the state directory with owner-only permissions.
-func (s State) Ensure() error { return os.MkdirAll(s.Dir, 0o700) }
+func (s State) Ensure() error {
+	if err := s.ValidateDirectory(); err != nil {
+		return err
+	}
+	return os.MkdirAll(s.Dir, 0o700)
+}
 
 func (s State) unwritable(cause error) *diag.Diag {
-	return contracts.NewDiag(contracts.CodeHostStateDirUnwritable, "Cannot write to the state directory "+s.Dir+".", "Fix the directory permissions or free disk space.", cause)
+	failure := contracts.NewDiag(contracts.CodeHostStateDirUnwritable, "Cannot write to the state directory "+s.Dir+".", "Fix the directory permissions or free disk space.", cause)
+	failure.Meta = map[string]any{"path": s.Dir}
+	return failure
 }
 
 // AcquireOperation takes the kernel-owned per-installation lifecycle lock so two
@@ -111,7 +145,7 @@ func operationLockFailure(state State, path string, cause error) *diag.Diag {
 			process = strconv.Itoa(holder)
 		}
 		failure := contracts.NewDiag(contracts.CodeOperationInProgress, fmt.Sprintf("Another launcher operation is already running (process %s).", process), "Wait for it to finish, then rerun the command.", nil)
-		failure.Meta = map[string]any{"pid": process, "path": path}
+		failure.Meta = map[string]any{"pid": process}
 		return failure
 	case errors.Is(cause, operationlock.ErrUnsupportedPlatform):
 		return contracts.NewDiag(contracts.CodeOperationLockUnsupported,

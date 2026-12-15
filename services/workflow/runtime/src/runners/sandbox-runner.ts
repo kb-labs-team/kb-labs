@@ -468,7 +468,10 @@ export class SandboxRunner implements Runner {
         diagnostics: result.error?.diagnostics,
       },
       outputs: getCapturedCommandOutputs(result.data, context.secrets),
-      failure: classifyFailure(result.error, { source: 'execution', phase: 'response' }),
+      failure: classifyFailure(result.error, {
+        source: result.error?.code === 'WORKFLOW_SHELL_COMMAND_FAILED' ? 'command' : 'execution',
+        phase: 'response',
+      }),
     }
   }
 

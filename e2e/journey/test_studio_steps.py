@@ -480,7 +480,7 @@ class StudioJourneyTests(unittest.TestCase):
             playwright = root / "private-playwright.json"
             output_dir = root / "private-results"
             playwright.write_text(json.dumps({"suites": [{"specs": [{
-                "title": "Empty project @S-120.1",
+                "title": "Selected project dashboard @S-120.1",
                 "tests": [{"results": [{"status": "passed"}]}],
             }]}]}))
             env = {

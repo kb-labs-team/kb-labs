@@ -6,7 +6,7 @@
 import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
 import { getListenOptions, publishTcpListenAddress } from "@kb-labs/shared-http";
 import { runService, type ServiceContext } from "@kb-labs/shared-daemon";
-import { readKbConfig, type MarketplaceSourcesConfig } from "@kb-labs/core-config";
+import { interpolateConfig, loadEffectiveConfig, type MarketplaceSourcesConfig } from "@kb-labs/core-config";
 import { createErrorEnvelope, ErrorEnvelopeError } from "@kb-labs/core-platform/error-envelope";
 import { createServer } from "@kb-labs/marketplace-api";
 import { MarketplaceService } from "@kb-labs/marketplace-core";
@@ -32,11 +32,9 @@ export async function setup({
   platformRoot,
   publishListenAddress,
 }: ServiceContext): Promise<() => Promise<void>> {
-  const repoRoot = platformRoot;
-
-  const kbConfig = await readKbConfig(repoRoot, { required: true });
+  const kbConfig = await loadEffectiveConfig({ platformRoot });
   const marketplace = (kbConfig?.data as { marketplace?: { sources?: MarketplaceSourcesConfig } } | undefined)?.marketplace;
-  const sourcesConfig = marketplace?.sources;
+  const sourcesConfig = interpolateConfig(marketplace?.sources);
   if (!sourcesConfig?.[0]) {
     throw new ErrorEnvelopeError(createErrorEnvelope('KB_CONFIG_INVALID', { details: { path: 'marketplace.sources' } }));
   }
@@ -64,10 +62,10 @@ export async function setup({
     sources,
     ...(registryCatalogSource ? { registryCatalog: new RegistryCatalogClient(registryCatalogSource.url) } : {}),
     resolveSelectedAdapterSlot: async (packageId) => {
-      const currentConfig = await readKbConfig(repoRoot);
+      const currentConfig = await loadEffectiveConfig({ platformRoot });
       const data = isRecord(currentConfig?.data) ? currentConfig.data : {};
       const platform = isRecord(data.platform) ? data.platform : {};
-      const adapters = isRecord(platform.adapters) ? platform.adapters : {};
+      const adapters = isRecord(platform.adapters) ? interpolateConfig(platform.adapters, false) : {};
       for (const [slot, binding] of Object.entries(adapters)) {
         if (binding === packageId || (Array.isArray(binding) && binding.includes(packageId))) {
           return slot;

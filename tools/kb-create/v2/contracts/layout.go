@@ -24,6 +24,7 @@ type platformLayout struct {
 	OwnershipRecord                string                             `json:"ownershipRecord"`
 	OwnershipRecordStagingPrefix   string                             `json:"ownershipRecordStagingPrefix"`
 	OwnedEntries                   []string                           `json:"ownedEntries"`
+	GeneratedRuntimeConfig         string                             `json:"generatedRuntimeConfig"`
 	SharedRuntimePaths             []SharedRuntimePath                `json:"sharedRuntimePaths"`
 	VersionStatePaths              []VersionStatePath                 `json:"versionStatePaths"`
 	RuntimeStatePaths              []string                           `json:"runtimeStatePaths"`
@@ -90,6 +91,15 @@ func CurrentPlatformRoot(installRoot string) string {
 		panic("invalid embedded platform layout current-link path")
 	}
 	return filepath.Join(installRoot, filepath.FromSlash(layout.CurrentLink))
+}
+
+// GeneratedRuntimeConfigPath is the version-owned installer projection.
+func GeneratedRuntimeConfigPath() string {
+	var layout platformLayout
+	if err := json.Unmarshal(platformLayoutJSON, &layout); err != nil || layout.GeneratedRuntimeConfig == "" {
+		panic("invalid embedded platform layout generated runtime config path")
+	}
+	return layout.GeneratedRuntimeConfig
 }
 
 func SharedStateDirectory(installRoot string) string {

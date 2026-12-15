@@ -140,11 +140,7 @@ func productionCommandDependencies(command *cobra.Command) commandDependencies {
 }
 
 func recordedGatewayURL(active contracts.InstallReceipt) string {
-	if active.Plan.Request.GatewayURL != "" {
-		return active.Plan.Request.GatewayURL
-	}
-	origin, _ := gateway.OriginFromHealthURL(active.Verification.HostHealthURL)
-	return origin
+	return gateway.RecordedOrigin(active)
 }
 
 func planHasGateway(plan contracts.ResolvedInstallPlan) bool {

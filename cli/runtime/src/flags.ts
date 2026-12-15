@@ -125,6 +125,13 @@ export function parseArgs(argv: string[]): {
   const flagsObj: Record<string, unknown> = {};
   const cmdPath: string[] = [];
 
+  // Keep the conventional `kb help` form aligned with root `--help`; when
+  // followed by a command path, the same form requests help for that command.
+  if (args[0] === "help") {
+    args.shift();
+    global.help = true;
+  }
+
   while (args.length) {
     const a = args[0]!;
     if (a === "--") {

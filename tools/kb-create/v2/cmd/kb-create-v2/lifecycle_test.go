@@ -4,6 +4,7 @@ package v2cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -47,7 +48,10 @@ func TestRollbackRestoresSnapshotFilesAfterCommandPackageRestore(t *testing.T) {
 	if err := receipt.Write(root, previous); err != nil {
 		t.Fatal(err)
 	}
-	config := filepath.Join(root, ".kb", "kb.config.jsonc")
+	config := filepath.Join(root, contracts.GeneratedRuntimeConfigPath())
+	if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(config, []byte("original config bytes\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -214,6 +218,123 @@ func TestUpdateKeepsTheOldHostServingUntilExplicitRestart(t *testing.T) {
 	}
 }
 
+// case: S-024.9
+func TestFailedRollbackRestoresRunningVersionWhileNewerVersionRemainsPending(t *testing.T) {
+	inst := newInstallation(t, "-exit", "5")
+	current := platformRootForTest(t, inst.root)
+	original, err := receipt.Read(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original.Verification.HostHealthURL = original.Plan.Host.HealthURL
+	if err := receipt.Write(current, original); err != nil {
+		t.Fatal(err)
+	}
+	runningPlan := updatePlan(t, inst.root, inst.port)
+	first, code, raw := inst.update(t, runningPlan, &recordingInstaller{})
+	if code != 0 {
+		t.Fatalf("install healthy update: %d %s", code, raw)
+	}
+	snapshot := first["snapshot"].(map[string]any)["id"].(string)
+	if _, code, raw := inst.run("start", "--json"); code != 0 {
+		t.Fatalf("start healthy version: %d %s", code, raw)
+	}
+	pendingPlan := updatePlan(t, inst.root, freeLoopbackPort(t))
+	pendingPlan.ServiceGraph.PlatformVersion = "3.0.0"
+	pendingPlan.PlanHash = "pending-after-failed-rollback"
+	if _, code, raw := inst.update(t, pendingPlan, &recordingInstaller{}); code != 0 {
+		t.Fatalf("install pending version: %d %s", code, raw)
+	}
+	installedBefore, err := os.ReadFile(receipt.Path(current))
+	if err != nil {
+		t.Fatal(err)
+	}
+	generatedPath := filepath.Join(current, contracts.GeneratedRuntimeConfigPath())
+	generatedBefore, err := os.ReadFile(generatedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, failure := executeRollback(context.Background(), rollbackCommandInput{
+		PlatformRoot: inst.root, Executable: inst.launcher, Snapshot: snapshot, Yes: true, Artifacts: &recordingInstaller{},
+	})
+	if failure == nil || failure.Code != contracts.CodeUpdateHostNotHealthy {
+		t.Fatalf("rollback failure = %#v, want unhealthy rollback target", failure)
+	}
+	installedAfter, err := os.ReadFile(receipt.Path(current))
+	if err != nil || !bytes.Equal(installedAfter, installedBefore) {
+		t.Fatalf("failed rollback changed the installed receipt: %v", err)
+	}
+	if generatedAfter, err := os.ReadFile(generatedPath); err != nil || !bytes.Equal(generatedAfter, generatedBefore) {
+		t.Fatalf("failed rollback changed the installed generated config: %v", err)
+	}
+	status, code, raw := inst.run("status", "--json")
+	if code != 0 || status["runningVersion"] != "2.0.0" || status["installedVersion"] != "3.0.0" || status["pendingRestart"] == nil {
+		t.Fatalf("failed rollback did not preserve the pending restart: %d %s", code, raw)
+	}
+	state, address := inst.hostState(t)
+	if state != host.StateRunning || address != runningPlan.Host.HealthURL {
+		t.Fatalf("restored host = %q at %q, want %q at %q", state, address, host.StateRunning, runningPlan.Host.HealthURL)
+	}
+}
+
+type blockedRollbackInstaller struct {
+	recordingInstaller
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (i *blockedRollbackInstaller) Restore(contracts.ResolvedInstallPlan, contracts.ResolvedInstallPlan) error {
+	close(i.entered)
+	<-i.release
+	return fmt.Errorf("injected snapshot artifact failure")
+}
+
+// case: S-024.10
+func TestHostCommandsCannotInterruptRollback(t *testing.T) {
+	inst := newInstallation(t)
+	if _, code, raw := inst.run("start", "--json"); code != 0 {
+		t.Fatalf("start: %d %s", code, raw)
+	}
+	first, code, raw := inst.update(t, updatePlan(t, inst.root, inst.port), &recordingInstaller{})
+	if code != 0 {
+		t.Fatalf("update: %d %s", code, raw)
+	}
+	installer := &blockedRollbackInstaller{entered: make(chan struct{}), release: make(chan struct{})}
+	finished := make(chan *diag.Diag, 1)
+	go func() {
+		_, failure := executeRollback(context.Background(), rollbackCommandInput{
+			PlatformRoot: inst.root, Executable: inst.launcher, Snapshot: first["snapshot"].(map[string]any)["id"].(string),
+			Yes: true, Artifacts: installer,
+		})
+		finished <- failure
+	}()
+	t.Cleanup(func() {
+		close(installer.release)
+		select {
+		case failure := <-finished:
+			if failure == nil {
+				t.Error("rollback unexpectedly succeeded")
+			}
+			status, code, raw := inst.run("status", "--json")
+			if code != 0 || status["runningVersion"] != "1.0.0" || status["installedVersion"] != "2.0.0" || status["pendingRestart"] == nil {
+				t.Errorf("rollback did not restore the previous running version: %d %s", code, raw)
+			}
+		case <-time.After(15 * time.Second):
+			t.Error("rollback did not return after releasing the artifact fixture")
+		}
+	})
+	select {
+	case <-installer.entered:
+	case <-time.After(15 * time.Second):
+		t.Fatal("rollback did not enter artifact restoration")
+	}
+	for _, operation := range []string{"start", "stop", "restart"} {
+		if _, code, raw := inst.run(operation, "--json"); code != 1 || errorCodeFromOutput(raw) != contracts.CodeOperationInProgress {
+			t.Errorf("%s raced rollback: %d %s", operation, code, raw)
+		}
+	}
+}
+
 func TestUnhealthyUpdatedHostRestoresPreviousVersionAtExplicitRestart(t *testing.T) {
 	inst := newInstallation(t)
 	if _, code, raw := inst.run("start", "--json"); code != 0 {
@@ -354,7 +475,10 @@ func TestDoctorSeparatesTheInstallationFromThePlatform(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(platformRootForTest(t, inst.root), ".kb"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(platformRootForTest(t, inst.root), ".kb", "kb.config.jsonc"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(platformRootForTest(t, inst.root), contracts.GeneratedRuntimeConfigPath())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(platformRootForTest(t, inst.root), contracts.GeneratedRuntimeConfigPath()), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -397,7 +521,7 @@ func TestDoctorSeparatesTheInstallationFromThePlatform(t *testing.T) {
 	}
 
 	// A broken installation is reported as installation, whatever the platform does.
-	if err := os.Remove(filepath.Join(platformRootForTest(t, inst.root), ".kb", "kb.config.jsonc")); err != nil {
+	if err := os.Remove(filepath.Join(platformRootForTest(t, inst.root), contracts.GeneratedRuntimeConfigPath())); err != nil {
 		t.Fatal(err)
 	}
 	payload, code, raw = invoke(t, operationTestSetup{Operation: "doctor", PlatformRoot: inst.root, JSON: true})
@@ -412,7 +536,10 @@ func TestDoctorReportsMissingProjectionReadOnlyAndFixRestoresIt(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(platformRootForTest(t, inst.root), ".kb"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(platformRootForTest(t, inst.root), ".kb", "kb.config.jsonc"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(platformRootForTest(t, inst.root), contracts.GeneratedRuntimeConfigPath())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(platformRootForTest(t, inst.root), contracts.GeneratedRuntimeConfigPath()), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	active, err := receipt.Read(platformRootForTest(t, inst.root))
@@ -511,7 +638,10 @@ func TestDoctorOptionalCredentialWarningKeepsFreshInstallHealthy(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(platformRootForTest(t, inst.root), ".kb"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(platformRootForTest(t, inst.root), ".kb", "kb.config.jsonc"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(platformRootForTest(t, inst.root), contracts.GeneratedRuntimeConfigPath())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(platformRootForTest(t, inst.root), contracts.GeneratedRuntimeConfigPath()), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	active, err := receipt.Read(platformRootForTest(t, inst.root))

@@ -4,7 +4,6 @@
 package lifecycle
 
 import (
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -51,15 +50,11 @@ func Rollback(platformRoot, snapshotsDirectory, snapshotID string, restorePackag
 			return snapshot, fmt.Errorf("read outgoing receipt for snapshot %s: %w", snapshotID, readErr)
 		}
 		previous = current.Plan
-		receiptBytes, ok := snapshot.Files[".kb/v2/receipt.json"]
-		if !ok {
-			return snapshot, fmt.Errorf("restore packages for snapshot %s: snapshot receipt is missing", snapshotID)
+		restored, err := receipt.SnapshotReceipt(snapshot)
+		if err != nil {
+			return snapshot, fmt.Errorf("restore packages for snapshot %s: %w", snapshotID, err)
 		}
-		var restored contracts.InstallReceipt
-		if err := json.Unmarshal(receiptBytes, &restored); err != nil {
-			return snapshot, fmt.Errorf("restore packages for snapshot %s: decode snapshot receipt: %w", snapshotID, err)
-		}
-		if restored.Schema != contracts.ReceiptSchema || restored.ID != snapshot.ReceiptID {
+		if restored.InstallationID != current.InstallationID {
 			return snapshot, fmt.Errorf("restore packages for snapshot %s: snapshot receipt identity is invalid", snapshotID)
 		}
 		plan = restored.Plan

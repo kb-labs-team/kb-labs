@@ -162,6 +162,30 @@ def _workflow_run_jobs(detail: dict, command: str) -> list[dict]:
     return checked
 
 
+def _assert_cancelled_run_tree_finished(detail: dict) -> None:
+    command = "kb workflow runs view --json=all"
+    detail = _workflow_run_detail_data(detail, command)
+    if detail.get("status") != "cancelled" or not isinstance(detail.get("finishedAt"), str) or not detail["finishedAt"]:
+        raise AssertionError(f"{command} must report a cancelled run with finishedAt: {detail!r}")
+    jobs = _workflow_run_jobs(detail, command)
+    if len(jobs) != 1:
+        raise AssertionError(f"{command} cancellation fixture expected exactly one job: {detail!r}")
+    job = jobs[0]
+    if (_contract_status(job, command) != "cancelled"
+            or not isinstance(job.get("finishedAt"), str) or not job["finishedAt"]):
+        raise AssertionError(f"{command} must report the active job cancelled with finishedAt: {job!r}")
+    steps = job["steps"]
+    target_steps = [step for step in steps if step.get("spec", {}).get("id") == "wait"]
+    if len(target_steps) != 1:
+        raise AssertionError(f"{command} did not return exactly one wait step: {job!r}")
+    if any(_contract_status(step, command) == "running" for step in steps):
+        raise AssertionError(f"{command} still contains a running step after cancellation: {steps!r}")
+    target = target_steps[0]
+    if (_contract_status(target, command) != "cancelled"
+            or not isinstance(target.get("finishedAt"), str) or not target["finishedAt"]):
+        raise AssertionError(f"{command} must report the active step cancelled with finishedAt: {target!r}")
+
+
 def _workflow_run_start_data(value: object, command: str = "kb workflow run --json") -> dict:
     result = _contract_object(value, command)
     _contract_string(result, "runId", command)
@@ -400,7 +424,16 @@ def _cancellation_case(journey: Journey, *, env: dict[str, str], project: Path,
         raise AssertionError(f"workflow run did not become cancelled: {detail!r}")
 
     journey.step("verify cancelled workflow status", "workflow", verify_cancelled, cases=["S-008.3"],
-                 requires=("step:start active workflow for cancellation",))
+                 requires=("step:start active workflow for cancellation",
+                           "step:request workflow cancellation"))
+
+    def verify_cancelled_detail() -> None:
+        detail = _case_json_cli("S-008.7", ["workflow", "runs", "view", run_id[0], "--json=all"],
+                                env=env, cwd=project)
+        _assert_cancelled_run_tree_finished(detail)
+
+    journey.step("verify cancelled run, job, and step details", "workflow", verify_cancelled_detail,
+                 cases=["S-008.7"], requires=("step:verify cancelled workflow status",))
 
     def reject_repeat_cancel() -> None:
         result = _case_cli("S-008.4", ["workflow", "runs", "cancel", run_id[0]], env=env, cwd=project)
@@ -414,7 +447,8 @@ def _cancellation_case(journey: Journey, *, env: dict[str, str], project: Path,
             raise AssertionError(f"repeat cancellation changed the terminal status: {detail!r}")
 
     journey.step("reject cancellation after workflow finished", "workflow", reject_repeat_cancel,
-                 cases=["S-008.4"], requires=("step:start active workflow for cancellation",))
+                 cases=["S-008.4"], requires=("step:request workflow cancellation",
+                                              "step:verify cancelled run, job, and step details"))
     marker.touch()
     ready.unlink(missing_ok=True)
     definition.unlink(missing_ok=True)
@@ -650,6 +684,13 @@ def _write_workflows(project: Path) -> None:
         "jobs:\n  smoke:\n    runsOn: local\n    steps:\n"
         "      - name: Deliberate failure\n        id: deliberate-failure\n        uses: builtin:shell\n"
         "        with:\n          command: 'echo journey-failure-diagnostic && exit 23'\n",
+        encoding="utf-8",
+    )
+    (workflows / "journey-signal-fails.yml").write_text(
+        "name: journey-signal-fails\nversion: 1.0.0\non:\n  manual: true\n"
+        "jobs:\n  smoke:\n    runsOn: local\n    steps:\n"
+        "      - name: Deliberate signal termination\n        id: signal-termination\n        uses: builtin:shell\n"
+        "        with:\n          command: 'kill -KILL $$'\n",
         encoding="utf-8",
     )
 
@@ -943,7 +984,7 @@ def _rerun_case(journey: Journey, *, env: dict[str, str], project: Path,
 def _wait_for_workflow_fixtures(*, env: dict[str, str], cwd: Path,
                                 clock: Callable[[], float], sleep: Callable[[float], None]) -> None:
     deadline = clock() + 30
-    expected = {"journey-hello", "journey-fails", "journey-cron-target"}
+    expected = {"journey-hello", "journey-fails", "journey-signal-fails", "journey-cron-target"}
     observed_ids: list[str] = []
     last_error_type: str | None = None
     while clock() < deadline:
@@ -1599,8 +1640,13 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
             raise AssertionError(f"run detail did not identify the failed step and diagnostic: {failed_detail!r}")
         error = failed[0].get("error")
         error_message = error.get("message", "") if isinstance(error, dict) else str(error or "")
-        if not error_message.strip():
-            raise AssertionError("failed step detail did not include an error message")
+        if (not isinstance(error, dict)
+                or error.get("code") != "WORKFLOW_SHELL_COMMAND_FAILED"
+                or "exit code 23" not in error_message
+                or not isinstance(error.get("hint"), str)
+                or not error.get("hint")
+                or (error.get("details") or {}).get("exitCode") != "23"):
+            raise AssertionError(f"failed step detail did not include the typed shell failure and exit code: {failed[0]!r}")
         env["KB_STUDIO_DIAGNOSTIC_RUN_ID"] = failed_id
 
     journey.step("inspect failed step and error", "workflow", inspect_failure,
@@ -1670,6 +1716,30 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
                  requires=("step:install plugin cron fixture",
                            "step:discover installed project workflow definitions"),
                  runners=("service-local:explore", "service-secured:explore"))
+
+    def inspect_signal_terminated_failure() -> None:
+        result = _case_json_cli(
+            "S-029.5", ["workflow", "run", "--workflow-id=journey-signal-fails", "--json"],
+            env=env, cwd=project,
+        )
+        detail = _case_terminal_run("S-029.5", _run_id(result), env=env, cwd=project, clock=clock, sleep=sleep)
+        steps = [step for job in _workflow_run_jobs(detail, "kb workflow runs view --json=all")
+                 for step in job["steps"] if (step.get("spec") or {}).get("id") == "signal-termination"]
+        if detail.get("status") != "failed" or len(steps) != 1 or steps[0].get("status") != "failed":
+            raise AssertionError(f"signal-terminated shell did not fail its run and step: {detail!r}")
+        error = _contract_object(steps[0].get("error"), "kb workflow runs view --json=all")
+        details = error.get("details")
+        if (error.get("code") != "WORKFLOW_SHELL_PROCESS_TERMINATED"
+                or "SIGKILL" not in _contract_string(error, "message", "kb workflow runs view --json=all")
+                or not _contract_string(error, "hint", "kb workflow runs view --json=all")
+                or not isinstance(details, dict)
+                or details.get("signal") != "SIGKILL"
+                or "exitCode" in details
+                or "exitCode" in (steps[0].get("outputs") or {})):
+            raise AssertionError(f"signal failure lost its reason or reported a successful exit code: {steps[0]!r}")
+
+    journey.step("run and inspect a signal-terminated workflow", "workflow", inspect_signal_terminated_failure,
+                 cases=["S-029.5"], requires=("step:discover installed project workflow definitions",))
 
     def inspect_history() -> None:
         with invocation_context(step_id="S-009.1"):

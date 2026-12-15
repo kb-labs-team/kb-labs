@@ -75,13 +75,13 @@ func InspectInstallation(platformRoot string, state host.State) Section {
 		if active.Plan.Host != nil || len(active.Plan.ServiceGraph.Services) != 0 {
 			return NewSection([]Check{{ID: "client-profile", Code: contracts.CodeHostSpecInvalid, Detail: "The client profile unexpectedly declares host services."}})
 		}
-		if _, err := os.Stat(filepath.Join(platformRoot, ".kb", "kb.config.jsonc")); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(platformRoot, contracts.GeneratedRuntimeConfigPath())); !os.IsNotExist(err) {
 			return NewSection([]Check{{ID: "client-runtime-config", Detail: "The client profile must not contain host runtime configuration."}})
 		}
 		return NewSection([]Check{{ID: "receipt", OK: true, Detail: "client installation " + active.ID}, stateCheck(platformRoot, state)})
 	}
 	checks = append(checks, Check{ID: "receipt", OK: true, Detail: "platform " + active.Plan.ServiceGraph.PlatformVersion + ", receipt " + active.ID})
-	if _, err := os.Stat(filepath.Join(platformRoot, ".kb", "kb.config.jsonc")); err != nil {
+	if _, err := os.Stat(filepath.Join(platformRoot, contracts.GeneratedRuntimeConfigPath())); err != nil {
 		checks = append(checks, Check{ID: "config", Detail: "The generated runtime config is missing.", Hint: "Run \"kb-create apply\" again to regenerate it."})
 	} else {
 		checks = append(checks, Check{ID: "config", OK: true})

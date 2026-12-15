@@ -128,6 +128,45 @@ func TestApplyCommitsReceiptOnlyAfterVerification(t *testing.T) {
 	}
 }
 
+// case: PC-001.20
+func TestApplyRendersRequestSettingsAndCommitsMatchingReceipt(t *testing.T) {
+	root := t.TempDir()
+	plan := planIn(root, "request-config-plan")
+	plan.Request.Values = map[string]string{"gateway.access.mode": `"secured"`}
+	plan.Request.ServiceTransportURLs = map[string]string{"rest": "http://rest-install:4400"}
+	plan.Request.MarketplaceSources = &contracts.MarketplaceSources{NpmURL: "https://npm-install.example.test"}
+	plan.MarketplaceNpmURL = "https://npm-install.example.test"
+	plan.ConfigPatches = []contracts.ConfigPatch{
+		{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "request:gateway.access.mode"},
+		{Path: "/platform/adapterOptions/serviceTransport/services/rest/url", JSON: `"http://rest-install:4400"`, Owner: "request:serviceTransportURLs.rest"},
+	}
+	installed, err := Apply(context.Background(), plan, Dependencies{Artifacts: &fakeInstaller{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, contracts.GeneratedRuntimeConfigPath()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	if config["gateway"].(map[string]any)["access"].(map[string]any)["mode"] != "secured" ||
+		config["marketplace"].(map[string]any)["sources"].([]any)[0].(map[string]any)["url"] != "https://npm-install.example.test" {
+		t.Fatalf("installed config does not match request: %s", data)
+	}
+	persisted, err := receiptpkg.Read(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Plan.Request.Values["gateway.access.mode"] != installed.Plan.Request.Values["gateway.access.mode"] ||
+		persisted.Plan.Request.ServiceTransportURLs["rest"] != "http://rest-install:4400" ||
+		persisted.Plan.MarketplaceNpmURL != "https://npm-install.example.test" {
+		t.Fatalf("installed receipt does not match rendered config plan: %+v", persisted.Plan)
+	}
+}
+
 // case: S-316.3
 func TestUpdateKeepsUserConfigWhenTargetAddsServiceDefault(t *testing.T) {
 	root := t.TempDir()
@@ -143,15 +182,69 @@ func TestUpdateKeepsUserConfigWhenTargetAddsServiceDefault(t *testing.T) {
 	target.ServiceGraph.Services = []contracts.Service{{ID: "gateway"}, {ID: "new-service", Required: false}}
 	target.Artifacts = []contracts.Artifact{{ID: "new-service", Package: "@kb-labs/new-service", Version: "2.1.0",
 		Config: []contracts.ConfigRequirement{{ID: "new-service.mode", Default: "built-in"}}}}
-	_, snapshot, err := Update(context.Background(), target, Dependencies{Artifacts: &fakeInstaller{}, PreserveGeneratedConfig: true, VerificationConfigRoot: root})
+	_, snapshot, err := Update(context.Background(), target, Dependencies{Artifacts: &fakeInstaller{}})
 	if err != nil {
 		t.Fatalf("target with a built-in optional service default did not verify against the stored config: %v", err)
 	}
-	if got := string(snapshot.Files[".kb/kb.config.jsonc"]); got != string(userConfig) {
-		t.Fatalf("installer-owned rollback snapshot did not capture the active shared config: %q", got)
+	if _, ok := snapshot.Files[".kb/kb.config.jsonc"]; ok {
+		t.Fatal("rollback snapshot captured the shared user config")
 	}
 	if got, err := os.ReadFile(configPath); err != nil || string(got) != string(userConfig) {
 		t.Fatalf("update changed the user config: %q, %v", got, err)
+	}
+}
+
+// case: PC-001.20
+func TestUpdateRendersAndReceiptsChangedRequestConfiguration(t *testing.T) {
+	root := t.TempDir()
+	initial := planIn(root, "before-config-update")
+	initial.Request.MarketplaceSources = &contracts.MarketplaceSources{NpmURL: "https://npm-a.example.test"}
+	initial.MarketplaceNpmURL = "https://npm-a.example.test"
+	if _, err := Apply(context.Background(), initial, Dependencies{Artifacts: &fakeInstaller{}}); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, contracts.GeneratedRuntimeConfigPath())
+
+	target := planIn(root, "after-config-update")
+	target.Request.Values = map[string]string{"gateway.access.mode": `"secured"`}
+	target.Request.ServiceTransportURLs = map[string]string{"rest": "http://rest-new:5000"}
+	target.Request.MarketplaceSources = &contracts.MarketplaceSources{NpmURL: "https://npm-b.example.test"}
+	target.MarketplaceNpmURL = "https://npm-b.example.test"
+	target.ConfigPatches = []contracts.ConfigPatch{
+		{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "request:gateway.access.mode"},
+		{Path: "/platform/adapterOptions/serviceTransport/services/rest/url", JSON: `"http://rest-new:5000"`, Owner: "request:serviceTransportURLs.rest"},
+	}
+	_, _, err := Update(context.Background(), target, Dependencies{Artifacts: &fakeInstaller{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rendered map[string]any
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &rendered); err != nil {
+		t.Fatal(err)
+	}
+	if rendered["gateway"].(map[string]any)["access"].(map[string]any)["mode"] != "secured" {
+		t.Fatalf("update did not render changed Values: %s", data)
+	}
+	transport := rendered["platform"].(map[string]any)["adapterOptions"].(map[string]any)["serviceTransport"].(map[string]any)
+	if transport["services"].(map[string]any)["rest"].(map[string]any)["url"] != "http://rest-new:5000" {
+		t.Fatalf("updated ServiceTransportURLs were not rendered: %s", data)
+	}
+	marketplace := rendered["marketplace"].(map[string]any)["sources"].([]any)
+	if len(marketplace) != 1 || marketplace[0].(map[string]any)["url"] != "https://npm-b.example.test" {
+		t.Fatalf("updated Marketplace source was not rendered: %s", data)
+	}
+	updated, err := receiptpkg.Read(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Plan.Request.Values["gateway.access.mode"] != `"secured"` ||
+		updated.Plan.Request.ServiceTransportURLs["rest"] != "http://rest-new:5000" ||
+		updated.Plan.MarketplaceNpmURL != "https://npm-b.example.test" {
+		t.Fatalf("updated receipt does not agree with rendered config: %+v", updated.Plan)
 	}
 }
 
@@ -287,7 +380,7 @@ func TestApplyStopsHostAndPreservesPreviousStateWhenVerificationFails(t *testing
 	if err := receiptpkg.Write(root, previous); err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(root, ".kb", "kb.config.jsonc")
+	configPath := filepath.Join(root, contracts.GeneratedRuntimeConfigPath())
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +429,7 @@ func TestApplyRemovesGeneratedProjectionWhenTheHostDoesNotStart(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "port in use") {
 		t.Fatalf("expected the host failure, got %v", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(root, ".kb", "kb.config.jsonc")); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(root, contracts.GeneratedRuntimeConfigPath())); !os.IsNotExist(statErr) {
 		t.Fatalf("stale config after failed apply: %v", statErr)
 	}
 	if _, statErr := os.Stat(filepath.Join(root, ".kb", "v2", "receipt.json")); !os.IsNotExist(statErr) {
@@ -359,7 +452,7 @@ func TestApplyClientProfileInstallsWithoutRuntimeConfigOrHostProbe(t *testing.T)
 	if len(probe.specs) != 0 {
 		t.Fatalf("client host starts = %#v", probe.specs)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".kb", "kb.config.jsonc")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, contracts.GeneratedRuntimeConfigPath())); !os.IsNotExist(err) {
 		t.Fatalf("client runtime config stat error = %v", err)
 	}
 	if _, err := receiptpkg.Read(root); err != nil {
@@ -717,7 +810,7 @@ func TestDoctorFixSnapshotsSafeDefaultAndVerifies(t *testing.T) {
 	if err != nil || snapshot.ID == "" {
 		t.Fatalf("snapshot/error = %#v / %v", snapshot, err)
 	}
-	data, readErr := os.ReadFile(filepath.Join(root, ".kb", "kb.config.jsonc"))
+	data, readErr := os.ReadFile(filepath.Join(root, contracts.GeneratedRuntimeConfigPath()))
 	if readErr != nil || !strings.Contains(string(data), `"mode": "safe"`) {
 		t.Fatalf("config/error = %s / %v", data, readErr)
 	}
@@ -743,8 +836,11 @@ func TestDoctorFixVerifiesConfigThroughInstalledActiveRoot(t *testing.T) {
 	if err := receiptpkg.Write(stage, installed); err != nil {
 		t.Fatal(err)
 	}
-	sharedConfig := filepath.Join(installRoot, "state", "kb.config.jsonc")
-	if err := os.WriteFile(sharedConfig, []byte("{}\n"), 0o600); err != nil {
+	generatedConfig := filepath.Join(stage, contracts.GeneratedRuntimeConfigPath())
+	if err := os.MkdirAll(filepath.Dir(generatedConfig), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(generatedConfig, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := layout.ActivateInitial(stage, "2.0.0", plan.PlanHash); err != nil {
@@ -761,24 +857,24 @@ func TestDoctorFixVerifiesConfigThroughInstalledActiveRoot(t *testing.T) {
 		Path: "/plugin/mode", Default: []byte(`"safe"`),
 	}}}, Dependencies{Clock: fixedClock{time.Unix(13, 0)}})
 	if err != nil {
-		t.Fatalf("doctor fix for installed shared config: %v", err)
+		t.Fatalf("doctor fix for installed generated config: %v", err)
 	}
 	if snapshot.ID == "" {
 		t.Fatal("doctor fix did not create a recovery snapshot")
 	}
-	data, err := os.ReadFile(sharedConfig)
+	data, err := os.ReadFile(filepath.Join(activeRoot, contracts.GeneratedRuntimeConfigPath()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var config map[string]any
 	if err := json.Unmarshal(data, &config); err != nil {
-		t.Fatalf("decode shared config: %v", err)
+		t.Fatalf("decode generated config: %v", err)
 	}
 	plugin, ok := config["plugin"].(map[string]any)
 	if !ok || plugin["mode"] != "safe" {
-		t.Fatalf("shared config value = %#v; want plugin.mode=safe", config["plugin"])
+		t.Fatalf("generated config value = %#v; want plugin.mode=safe", config["plugin"])
 	}
 	if _, err := os.Stat(filepath.Join(installRoot, ".kb", "kb.config.jsonc")); !os.IsNotExist(err) {
-		t.Fatalf("doctor fix wrote config outside active shared-state projection: %v", err)
+		t.Fatalf("doctor fix wrote config outside active generated projection: %v", err)
 	}
 }

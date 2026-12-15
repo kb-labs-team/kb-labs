@@ -84,6 +84,47 @@ telemetry must never cause the agent to execute a task twice.
 Cases: S-353 through S-359 and optional Agents case S-360. [ADR-0056](../adr/0056-activity-and-interactions.md)
 describes the architecture. Release verification remains outstanding.
 
+## 2026-12-12
+
+### Release 1 requires a no-configuration local install and bundled adapter defaults
+
+A clean local Release 1 installation must provide a working CLI and host
+without an adapter binding, user-written adapter options, or an OpenAI API key.
+The installed platform resolves its declared local defaults, including
+filesystem storage, SQLite document/KV/vector storage, SQLite analytics,
+StateBroker-backed cache/event bus, Pino logging, and persisted log readers.
+OpenAI remains the default LLM and embeddings provider, but credentials are
+external and optional for installation and startup: doctor reports the missing
+key as a warning, and a request that needs OpenAI returns the typed missing
+credentials error without sending a request. The clean-install and component
+selection release contract is S-348, especially S-348.1, S-348.2, and
+S-348.5. S-054 remains the broader adapter behavior catalog; its other cases
+are not pulled into the Release 1 gate by this decision.
+
+The preliminary package scope for the first candidate is the separately
+installed Marketplace plugin `@kb-labs/commit` plus the adapter package
+closure declared by `tools/kb-create/config/platform-release.jsonc` and the
+adapter manifests: `@kb-labs/adapters-fs`, `@kb-labs/adapters-sqlite`
+(including its `kv` and `vector-store` entrypoints),
+`@kb-labs/adapters-analytics-sqlite`, `@kb-labs/adapters-state-broker`,
+`@kb-labs/adapters-eventbus-cache`, `@kb-labs/adapters-pino`,
+`@kb-labs/adapters-log-ringbuffer`, `@kb-labs/adapters-log-document`,
+`@kb-labs/adapters-service-transport-http`, and `@kb-labs/adapters-openai`
+(including embeddings). This is a planning baseline, not evidence that these
+packages have already been published together or passed a clean candidate
+install. Record the exact package versions and sealed release-index identity
+from candidate evidence before claiming that set as published.
+
+S-348 is `planned` and `release: true`, so its clean-install and no-config
+adapter obligations remain outstanding. PC-001 and S-054 are deliberately not
+promoted wholesale: their larger case scopes include secured installation,
+updates, provider replacement, and other behavior outside this focused gate.
+Release cases:
+S-348.1, S-348.2, S-348.5, S-350.1–S-350.5. Related non-gating
+provider-credential contracts remain in S-054.5, S-054.8, S-054.24, and
+S-054.25.
+
+
 ## 2026-12-11
 
 ### Release 1: a selectable local platform for one developer
@@ -507,7 +548,7 @@ diagnosed by the index owner. Cases: PC-001.10, PC-001.12, PC-001.16, S-025.8.
 
 ### Marketplace npm endpoints come from platform source configuration
 
-The npm source URL is explicit in the installed platform configuration: Release 1 declares npmjs, and `kb-create --marketplace-npm-url` replaces it for a mirror. Marketplace resolution does not inherit npmrc or `NPM_CONFIG_REGISTRY`; those settings affect package-manager operations but must not silently change the source used to resolve Marketplace identities. This keeps the URL visible in status/doctor and stable across updates. Cases: S-268.6, S-268.12.
+The npm source URL is explicit in the installed platform configuration: Release 1 declares npmjs, and `kb-create --marketplace-npm-url` replaces it for a mirror. When no Marketplace-specific npm URL is supplied, an explicit `--registry` also selects the Marketplace npm source, as described by S-285.14. Ambient npmrc, `npm_config_registry`, and `NPM_CONFIG_REGISTRY` settings affect package-manager operations only; they must not silently change the source used to resolve Marketplace identities. This keeps the URL visible in status/doctor and stable across updates. Cases: S-268.6, S-268.12, S-285.14.
 
 ## 2026-10-22
 

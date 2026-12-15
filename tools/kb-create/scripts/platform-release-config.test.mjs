@@ -8,7 +8,7 @@ test('the platform release config binds every persistent built-in used by a fres
   const config = readPlatformReleaseConfig(releaseConfigPath);
   assert.deepEqual(config.marketplaceSources, [{ kind: 'npm', url: 'https://registry.npmjs.org' }]);
   assert.deepEqual(config.serviceSelection, {
-    baselineServices: ['gateway', 'marketplace', 'marketplace-registry', 'rest', 'state-daemon'],
+    baselineServices: ['gateway', 'marketplace', 'rest', 'state-daemon'],
     optionalComponents: { workflow: ['workflow'], mcp: ['mcp-daemon'], studio: ['studio'] },
   });
   assert.deepEqual(config.platformRequires, [...Object.keys(config.adapters), 'llm']);

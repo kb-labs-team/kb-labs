@@ -16,6 +16,7 @@ import (
 	"github.com/kb-labs/create/v2/render"
 	"github.com/kb-labs/create/v2/testworkspace"
 	"github.com/kb-labs/create/v2/versionroot"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -455,11 +456,11 @@ func TestMissingGatewayCanBeResolvedFromHostDeclaration(t *testing.T) {
 	}
 }
 
-// case: PC-001.20, S-285.2
-func TestExplicitGatewaySuppliesMissingTransportEntry(t *testing.T) {
+// case: PC-001.16, PC-001.20, S-285.2, S-348.4
+func TestGatewayResolutionRemovesDefaultRuntimeEndpointsAndKeepsExternal(t *testing.T) {
 	graph := contracts.ServiceGraph{Services: []contracts.Service{{ID: "gateway", Port: 4000}, {ID: "rest", Port: 5050}}}
 	host := contracts.HostSpec{HealthURL: "http://127.0.0.1:4000/health"}
-	patches := []contracts.ConfigPatch{{Path: "/platform/adapterOptions", JSON: `{"serviceTransport":{"services":{"rest":{"url":"http://127.0.0.1:5050"},"marketplace-registry":{"url":"http://registry:5071/api"}}}}`}}
+	patches := []contracts.ConfigPatch{{Path: "/platform/adapterOptions", JSON: `{"serviceTransport":{"services":{"rest":{"url":"http://127.0.0.1:5050"},"marketplace-registry":{"url":"http://registry:5071/api"}}}}`, Owner: "manifest:platform.adapterOptions"}}
 	if err := configureGatewayAddress("http://127.0.0.1:5500", &graph, &host, patches); err != nil {
 		t.Fatal(err)
 	}
@@ -474,9 +475,9 @@ func TestExplicitGatewaySuppliesMissingTransportEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if options.ServiceTransport.Services["gateway"].URL != "http://127.0.0.1:5500" || graph.Services[0].Port != 5500 || graph.Services[1].Port != 5050 ||
-		options.ServiceTransport.Services["rest"].URL != "http://127.0.0.1:5050" ||
+		options.ServiceTransport.Services["rest"].URL != "" ||
 		options.ServiceTransport.Services["marketplace-registry"].URL != "http://registry:5071/api" {
-		t.Fatalf("options=%s graph=%+v", patches[0].JSON, graph)
+		t.Fatalf("internal endpoint or explicit external endpoint was not handled correctly: options=%s graph=%+v", patches[0].JSON, graph)
 	}
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(patches[0].JSON), &raw); err != nil {
@@ -484,6 +485,142 @@ func TestExplicitGatewaySuppliesMissingTransportEntry(t *testing.T) {
 	}
 	if raw["serviceTransport"].(map[string]any)["offset"] != float64(0) {
 		t.Fatalf("transport would shift the already shifted URLs again: %s", patches[0].JSON)
+	}
+}
+
+// case: PC-001.20
+func TestGatewayResolutionPreservesRequestOwnedAdapterOptions(t *testing.T) {
+	graph := contracts.ServiceGraph{Services: []contracts.Service{{ID: "gateway", Port: 4000}, {ID: "rest", Port: 5050}}}
+	optionsJSON := `{"serviceTransport":{"offset":12,"services":{"rest":{"url":"http://127.0.0.1:5050","headers":{"X-Route":"explicit"}},"marketplace-registry":{"url":"http://registry:5071/api"}}},"custom":{"keep":true}}`
+	patches := []contracts.ConfigPatch{{Path: "/platform/adapterOptions", JSON: optionsJSON, Owner: "request:platform.adapterOptions"}}
+	if err := configureGatewayAddress("http://127.0.0.1:5500", &graph, &contracts.HostSpec{}, patches); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(patches[0].JSON), &got); err != nil {
+		t.Fatal(err)
+	}
+	transport := got["serviceTransport"].(map[string]any)
+	services := transport["services"].(map[string]any)
+	if services["rest"].(map[string]any)["url"] != "http://127.0.0.1:5050" ||
+		services["rest"].(map[string]any)["headers"].(map[string]any)["X-Route"] != "explicit" ||
+		transport["offset"] != float64(0) || got["custom"].(map[string]any)["keep"] != true {
+		t.Fatalf("request-owned adapter options were changed: %s", patches[0].JSON)
+	}
+	actualListenPort := gatewayListenAddressPort(t, services, transport)
+	if actualListenPort != 5500 {
+		t.Fatalf("Gateway listenAddress port=%d, want plan port 5500", actualListenPort)
+	}
+}
+
+// case: PC-001.20
+func TestRequestValuesRetainAdapterOptionsProvenanceDuringPlanning(t *testing.T) {
+	source := catalog.Catalog{
+		Channels: map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"},
+		Platforms: []catalog.PlatformBundle{{
+			ID: "platform", Version: "2.0.0", Package: "@kb/platform", SHA256: "platform",
+			Host:     &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"},
+			Profiles: map[string]contracts.ServiceGraph{"default": {Services: []contracts.Service{{ID: "gateway", Port: 4000}, {ID: "rest", Port: 5050}}}},
+			Config:   []catalog.ConfigRequirement{{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{"gateway":{"url":"http://127.0.0.1:4000"},"rest":{"url":"http://127.0.0.1:5050"}}}}`}},
+		}},
+	}
+	const explicit = `{"serviceTransport":{"offset":9,"services":{"gateway":{"url":"http://127.0.0.1:4000"},"rest":{"url":"http://127.0.0.1:5050","headers":{"X-Route":"kept"}}}}}`
+	plan, err := planWithFixtureProvenance(contracts.InstallRequest{
+		PlatformRoot: t.TempDir(), GatewayURL: "http://127.0.0.1:5500",
+		Values: map[string]string{"platform.adapterOptions": explicit},
+	}, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, patch := range plan.ConfigPatches {
+		if patch.Path != "/platform/adapterOptions" {
+			continue
+		}
+		if patch.Owner != "request:platform.adapterOptions" {
+			t.Fatalf("patch owner = %q, want request provenance", patch.Owner)
+		}
+		var config map[string]any
+		if err := json.Unmarshal([]byte(patch.JSON), &config); err != nil {
+			t.Fatal(err)
+		}
+		transport := config["serviceTransport"].(map[string]any)
+		if transport["offset"] != float64(0) || transport["services"].(map[string]any)["rest"].(map[string]any)["headers"].(map[string]any)["X-Route"] != "kept" {
+			t.Fatalf("explicit request values were lost during planning: %s", patch.JSON)
+		}
+		actualListenPort := gatewayListenAddressPort(t, transport["services"].(map[string]any), transport)
+		if actualListenPort != 5500 {
+			t.Fatalf("Gateway listenAddress port=%d, want planned GatewayURL port 5500", actualListenPort)
+		}
+		return
+	}
+	t.Fatalf("resolved plan dropped explicit platform.adapterOptions: %#v", plan.ConfigPatches)
+}
+
+func gatewayListenAddressPort(t *testing.T, services, transport map[string]any) int {
+	t.Helper()
+	service, ok := services["gateway"].(map[string]any)
+	if !ok {
+		t.Fatalf("rendered transport has no Gateway service: %#v", services)
+	}
+	address, ok := service["url"].(string)
+	if !ok {
+		t.Fatalf("Gateway service URL = %#v", service["url"])
+	}
+	parsed, err := url.Parse(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil {
+		t.Fatalf("Gateway URL has no valid port: %q", address)
+	}
+	offset, ok := transport["offset"].(float64)
+	if !ok {
+		t.Fatalf("transport offset = %#v", transport["offset"])
+	}
+	// This matches service-transport-http listenAddress(): applyPortOffset(url, offset).
+	return port + int(offset)
+}
+
+// case: PC-001.20
+func TestMarketplaceNpmURLFromRequestValuesBeatsRegistryAndPriorReceipt(t *testing.T) {
+	request := contracts.InstallRequest{Values: map[string]string{
+		"marketplace.sources": `[{"kind":"npm","url":"https://npm.explicit.example.test"}]`,
+	}}
+	patches := []contracts.ConfigPatch{{
+		Path: "/marketplace/sources", JSON: request.Values["marketplace.sources"], Owner: "request:marketplace.sources",
+	}}
+	got := resolvedMarketplaceNpmURL(request, patches, Options{
+		Registry: "https://ambient-registry.example.test", MarketplaceNpmURL: "https://previous-receipt.example.test",
+	})
+	if got != "https://npm.explicit.example.test" {
+		t.Fatalf("effective Marketplace npm URL = %q, want explicit request value", got)
+	}
+}
+
+// case: PC-001.20
+func TestRegistryOnlyMarketplaceRequestHasNoEffectiveNpmURL(t *testing.T) {
+	request := contracts.InstallRequest{MarketplaceSources: &contracts.MarketplaceSources{RegistryURL: "https://marketplace.example.test"}}
+	got := resolvedMarketplaceNpmURL(request, nil, Options{Registry: "https://ambient-registry.example.test", MarketplaceNpmURL: "https://previous-receipt.example.test"})
+	if got != "" {
+		t.Fatalf("Registry-only Marketplace selection has phantom npm URL %q", got)
+	}
+	got = resolvedMarketplaceNpmURL(request, nil, Options{Registry: "https://explicit-registry.example.test", MarketplaceNpmFromPackageRegistry: true})
+	if got != "https://explicit-registry.example.test" {
+		t.Fatalf("explicit --registry fallback = %q", got)
+	}
+	request = contracts.InstallRequest{Values: map[string]string{
+		"marketplace.sources": `[{"kind":"registry","url":"https://marketplace.example.test"}]`,
+	}}
+	patches := []contracts.ConfigPatch{{Path: "/marketplace/sources", JSON: request.Values["marketplace.sources"], Owner: "request:marketplace.sources"}}
+	got = resolvedMarketplaceNpmURL(request, patches, Options{MarketplaceNpmURL: "https://previous-receipt.example.test"})
+	if got != "" {
+		t.Fatalf("Registry-only request.Values source has phantom npm URL %q", got)
+	}
+	replanned := "https://explicit-registry.example.test"
+	got = resolvedMarketplaceNpmURL(request, patches, Options{ResolvedMarketplaceNpmURL: &replanned})
+	if got != replanned {
+		t.Fatalf("replanning changed the effective Marketplace npm URL: %q, want %q", got, replanned)
 	}
 }
 
@@ -531,9 +668,8 @@ func TestPlanKeepsExplicitExternalTransportAndDoesNotShiftModulePorts(t *testing
 	if gateway["url"] != "http://127.0.0.1:4100" {
 		t.Fatalf("gateway config = %#v", gateway)
 	}
-	rest := services["rest"].(map[string]any)
-	if rest["url"] != "http://127.0.0.1:5050" {
-		t.Fatalf("rest config = %#v", rest)
+	if _, exists := services["rest"]; exists {
+		t.Fatalf("project runtime retained a fixed default listener: %#v", services["rest"])
 	}
 	if got := services["marketplace-registry"].(map[string]any)["url"]; got != "http://registry:5071/api" {
 		t.Fatalf("explicit external transport URL = %#v", got)

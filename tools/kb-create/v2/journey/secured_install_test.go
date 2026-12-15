@@ -275,7 +275,7 @@ func install(t *testing.T, answers string) journeyResult {
 func readInstall(t *testing.T, root, installRoot string, plan contracts.ResolvedInstallPlan) journeyResult {
 	t.Helper()
 	result := journeyResult{root: root, installRoot: installRoot, plan: plan, secrets: map[string]string{}}
-	config, err := os.ReadFile(filepath.Join(root, ".kb", "kb.config.jsonc"))
+	config, err := os.ReadFile(filepath.Join(root, contracts.GeneratedRuntimeConfigPath()))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -111,6 +112,10 @@ func Write(platformRoot string, receipt contracts.InstallReceipt) error {
 	return os.Rename(path+".tmp", path)
 }
 
+func snapshotManagedPaths() []string {
+	return []string{".kb/v2/receipt.json", ".kb/v2/bin/kb-dev", contracts.GeneratedRuntimeConfigPath(), ".kb/install.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"}
+}
+
 // CreateSnapshot captures only launcher-managed projections. It must run
 // before update/uninstall and is intentionally unable to copy arbitrary user
 // files from project roots.
@@ -120,7 +125,7 @@ func CreateSnapshot(platformRoot, directory string, now time.Time) (contracts.Sn
 		return contracts.Snapshot{}, fmt.Errorf("read active receipt: %w", err)
 	}
 	files := map[string][]byte{}
-	for _, relative := range []string{".kb/v2/receipt.json", ".kb/v2/bin/kb-dev", ".kb/kb.config.jsonc", ".kb/install.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"} {
+	for _, relative := range snapshotManagedPaths() {
 		data, readErr := os.ReadFile(filepath.Join(platformRoot, relative))
 		if readErr == nil {
 			files[relative] = data
@@ -157,7 +162,11 @@ func RestoreSnapshot(platformRoot, directory, id string) (contracts.Snapshot, er
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			return contracts.Snapshot{}, err
 		}
-		if err := os.WriteFile(path, snapshot.Files[relative], 0o600); err != nil {
+		mode := os.FileMode(0o600)
+		if relative == ".kb/v2/bin/kb-dev" {
+			mode = 0o700
+		}
+		if err := os.WriteFile(path, snapshot.Files[relative], mode); err != nil {
 			return contracts.Snapshot{}, err
 		}
 	}
@@ -179,6 +188,9 @@ func writableRoot(platformRoot string) (string, error) {
 // its files. Lifecycle rollback uses this to restore external artifacts before
 // the snapshot becomes the single writer of generated platform files.
 func ReadSnapshot(directory, id string) (contracts.Snapshot, error) {
+	if id == "" || filepath.Base(id) != id || id == "." || id == ".." {
+		return contracts.Snapshot{}, fmt.Errorf("invalid snapshot identifier")
+	}
 	data, err := os.ReadFile(SnapshotPath(directory, id))
 	if err != nil {
 		return contracts.Snapshot{}, err
@@ -190,17 +202,32 @@ func ReadSnapshot(directory, id string) (contracts.Snapshot, error) {
 	if snapshot.Schema != contracts.SnapshotSchema || snapshot.ID != id {
 		return contracts.Snapshot{}, fmt.Errorf("invalid snapshot %q", id)
 	}
-	keys := make([]string, 0, len(snapshot.Files))
+	managed := snapshotManagedPaths()
 	for relative := range snapshot.Files {
-		keys = append(keys, relative)
-	}
-	sort.Strings(keys)
-	for _, relative := range keys {
-		if filepath.IsAbs(relative) || filepath.Clean(relative) != relative || relative == "." || relative == ".." {
+		if !slices.Contains(managed, relative) {
 			return contracts.Snapshot{}, fmt.Errorf("snapshot contains unsafe managed path %q", relative)
 		}
 	}
 	return snapshot, nil
+}
+
+// SnapshotReceipt validates the receipt embedded in a recovery snapshot.
+func SnapshotReceipt(snapshot contracts.Snapshot) (contracts.InstallReceipt, error) {
+	var installed contracts.InstallReceipt
+	raw, ok := snapshot.Files[".kb/v2/receipt.json"]
+	if !ok {
+		return installed, fmt.Errorf("snapshot receipt is missing")
+	}
+	if err := json.Unmarshal(raw, &installed); err != nil {
+		return contracts.InstallReceipt{}, fmt.Errorf("decode snapshot receipt: %w", err)
+	}
+	if installed.Schema != contracts.ReceiptSchema || installed.ID != snapshot.ReceiptID {
+		return contracts.InstallReceipt{}, fmt.Errorf("snapshot receipt identity is invalid")
+	}
+	if err := contracts.ValidatePlanArtifactIdentities(installed.Plan); err != nil {
+		return contracts.InstallReceipt{}, err
+	}
+	return installed, nil
 }
 
 func writeSnapshot(directory string, snapshot contracts.Snapshot) error {

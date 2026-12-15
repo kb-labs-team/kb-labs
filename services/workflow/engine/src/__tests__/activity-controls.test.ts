@@ -51,6 +51,9 @@ describe('workflow Activity controls', () => {
     const resumed = await engine.getRun(run.id)
     expect(resumed?.jobs[0]?.steps[0]?.status).toBe('success')
     expect(resumed?.jobs[0]?.status).toBe('queued')
+    expect(await engine.markJobStarted(run.id, job.id)).toBe(true)
+    expect(await engine.markStepStarted(run.id, job.id, job.steps[1]!.id)).toBe(true)
+    expect((await engine.getRun(run.id))?.jobs[0]?.steps[0]?.status).toBe('success')
   })
   // case: S-361.3
   it('cancels a waiting approval and rejects a late answer', async () => {

@@ -45,6 +45,10 @@ func LoadSpec(platformRoot string) (Spec, error) {
 	if err != nil {
 		return Spec{}, contracts.NewDiag(contracts.CodeReceiptUnavailable, "active V2 receipt could not be read", "run apply first or restore a named V2 snapshot", err)
 	}
+	return specFromReceipt(platformRoot, active)
+}
+
+func specFromReceipt(platformRoot string, active contracts.InstallReceipt) (Spec, error) {
 	if active.Plan.Host == nil {
 		return Spec{}, specInvalid(fmt.Errorf("the receipt declares no host"))
 	}

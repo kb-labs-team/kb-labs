@@ -3583,203 +3583,83 @@ export const uiKitCatalog: UIComponentManifest[] = [
       },
       {
         "name": "p",
-        "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16 | undefined",
+        "type": "string | number | symbol | undefined",
         "required": false,
         "description": "Padding from design tokens",
-        "kind": "enum",
-        "options": [
-          "0",
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "8",
-          "10",
-          "12",
-          "16"
-        ]
+        "kind": "number",
+        "options": []
       },
       {
         "name": "pt",
-        "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16 | undefined",
+        "type": "string | number | symbol | undefined",
         "required": false,
         "description": "Padding top",
-        "kind": "enum",
-        "options": [
-          "0",
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "8",
-          "10",
-          "12",
-          "16"
-        ]
+        "kind": "number",
+        "options": []
       },
       {
         "name": "pr",
-        "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16 | undefined",
+        "type": "string | number | symbol | undefined",
         "required": false,
         "description": "Padding right",
-        "kind": "enum",
-        "options": [
-          "0",
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "8",
-          "10",
-          "12",
-          "16"
-        ]
+        "kind": "number",
+        "options": []
       },
       {
         "name": "pb",
-        "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16 | undefined",
+        "type": "string | number | symbol | undefined",
         "required": false,
         "description": "Padding bottom",
-        "kind": "enum",
-        "options": [
-          "0",
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "8",
-          "10",
-          "12",
-          "16"
-        ]
+        "kind": "number",
+        "options": []
       },
       {
         "name": "pl",
-        "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16 | undefined",
+        "type": "string | number | symbol | undefined",
         "required": false,
         "description": "Padding left",
-        "kind": "enum",
-        "options": [
-          "0",
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "8",
-          "10",
-          "12",
-          "16"
-        ]
+        "kind": "number",
+        "options": []
       },
       {
         "name": "m",
-        "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16 | undefined",
+        "type": "string | number | symbol | undefined",
         "required": false,
         "description": "Margin from design tokens",
-        "kind": "enum",
-        "options": [
-          "0",
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "8",
-          "10",
-          "12",
-          "16"
-        ]
+        "kind": "number",
+        "options": []
       },
       {
         "name": "mt",
-        "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16 | undefined",
+        "type": "string | number | symbol | undefined",
         "required": false,
         "description": "Margin top",
-        "kind": "enum",
-        "options": [
-          "0",
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "8",
-          "10",
-          "12",
-          "16"
-        ]
+        "kind": "number",
+        "options": []
       },
       {
         "name": "mr",
-        "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16 | undefined",
+        "type": "string | number | symbol | undefined",
         "required": false,
         "description": "Margin right",
-        "kind": "enum",
-        "options": [
-          "0",
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "8",
-          "10",
-          "12",
-          "16"
-        ]
+        "kind": "number",
+        "options": []
       },
       {
         "name": "mb",
-        "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16 | undefined",
+        "type": "string | number | symbol | undefined",
         "required": false,
         "description": "Margin bottom",
-        "kind": "enum",
-        "options": [
-          "0",
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "8",
-          "10",
-          "12",
-          "16"
-        ]
+        "kind": "number",
+        "options": []
       },
       {
         "name": "ml",
-        "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16 | undefined",
+        "type": "string | number | symbol | undefined",
         "required": false,
         "description": "Margin left",
-        "kind": "enum",
-        "options": [
-          "0",
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "8",
-          "10",
-          "12",
-          "16"
-        ]
+        "kind": "number",
+        "options": []
       },
       {
         "name": "as",
@@ -3881,23 +3761,11 @@ export const uiKitCatalog: UIComponentManifest[] = [
       },
       {
         "name": "gap",
-        "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16 | undefined",
+        "type": "string | number | symbol | undefined",
         "required": false,
         "description": "Gap from design tokens",
-        "kind": "enum",
-        "options": [
-          "0",
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "8",
-          "10",
-          "12",
-          "16"
-        ]
+        "kind": "number",
+        "options": []
       },
       {
         "name": "wrap",

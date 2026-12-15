@@ -672,6 +672,9 @@ export class WorkflowHostService {
   }
 
   async cancelRun(runId: string): Promise<void> {
+    // Stop local shell work before resolving the run from storage. Identity
+    // registration may be holding a serialized write for this same run.
+    this.options.engine.signalLocalShellCancellation(runId);
     const resolved = await this.resolveRunId(runId);
     const run = resolved ? await this.options.engine.getRun(resolved) : null;
     if (!run) {
@@ -680,6 +683,7 @@ export class WorkflowHostService {
     if (run.status !== 'running' && run.status !== 'queued') {
       throw new Error(`Cannot cancel run with status "${run.status}"`);
     }
+    this.options.engine.signalLocalShellCancellation(run.id);
     await this.options.engine.cancelRun(run.id);
     const finalRun = await this.options.engine.getRun(run.id);
     if (!finalRun) {

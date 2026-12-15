@@ -45,7 +45,8 @@ class PlatformStateDumpTests(unittest.TestCase):
             active = create_test_install_container(root)
             database = active / ".kb/data/database/kb.sqlite"
             database.parent.mkdir(parents=True)
-            config = active / ".kb/kb.config.jsonc"
+            config = active / ".kb/generated/platform.json"
+            config.parent.mkdir(parents=True)
             config.write_text(json.dumps({"platform": {"adapterOptions": {
                 "documentDatabase": {"filename": str(database)},
             }}}))

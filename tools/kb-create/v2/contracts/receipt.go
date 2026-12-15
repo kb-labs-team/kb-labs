@@ -151,15 +151,16 @@ type ProviderBinding struct {
 // The runtime converts its artifacts/config/variables to actions; it must not
 // re-resolve versions or discover unplanned services.
 type ResolvedInstallPlan struct {
-	Schema           string            `json:"schema"`
-	BinarySource     string            `json:"binarySource,omitempty"`
-	Registry         string            `json:"registry,omitempty"`
-	Request          InstallRequest    `json:"request"`
-	Artifacts        []Artifact        `json:"artifacts"`
-	ReleaseCatalog   json.RawMessage   `json:"releaseCatalog"`
-	ServiceGraph     ServiceGraph      `json:"serviceGraph"`
-	PlatformChannel  string            `json:"platformChannel"`
-	ProviderBindings []ProviderBinding `json:"providerBindings,omitempty"`
+	Schema            string            `json:"schema"`
+	BinarySource      string            `json:"binarySource,omitempty"`
+	Registry          string            `json:"registry,omitempty"`
+	MarketplaceNpmURL string            `json:"marketplaceNpmUrl,omitempty"`
+	Request           InstallRequest    `json:"request"`
+	Artifacts         []Artifact        `json:"artifacts"`
+	ReleaseCatalog    json.RawMessage   `json:"releaseCatalog"`
+	ServiceGraph      ServiceGraph      `json:"serviceGraph"`
+	PlatformChannel   string            `json:"platformChannel"`
+	ProviderBindings  []ProviderBinding `json:"providerBindings,omitempty"`
 	// Host is how the launcher runs this platform: one supervised process. The
 	// resolver copies it from the platform bundle; a plan without it is invalid.
 	Host                *HostSpec     `json:"host,omitempty"`

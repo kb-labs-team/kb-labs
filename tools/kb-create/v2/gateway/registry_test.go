@@ -3,6 +3,8 @@ package gateway
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -84,6 +86,56 @@ func TestRegisterForTransactionRestoresExactRegistryAndActiveReceiptOnCommitFail
 	}
 }
 
+// case: S-024.8
+func TestRegistryRollbackPreservesOtherInstallationsWrittenDuringActivation(t *testing.T) {
+	for _, initialA := range []bool{false, true} {
+		t.Run(strconv.FormatBool(initialA), func(t *testing.T) {
+			base := t.TempDir()
+			rootA, currentA, _ := installedRootSpellings(t, filepath.Join(base, "a"))
+			rootB, currentB, _ := installedRootSpellings(t, filepath.Join(base, "b"))
+			rootC, _, _ := installedRootSpellings(t, filepath.Join(base, "c"))
+			registry := Registry{Path: filepath.Join(base, "launcher", "gateway-roots.json")}
+			if initialA {
+				if err := registry.Writer(Apply).Register(rootA, "http://127.0.0.1:4100"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := registry.Writer(Apply).Register(rootC, "http://127.0.0.1:4400"); err != nil {
+				t.Fatal(err)
+			}
+			failed := errors.New("injected activation failure")
+			err := registry.Writer(Rollback).RegisterForTransaction(rootA, "http://127.0.0.1:4200", func() error {
+				if err := registry.Writer(Install).RegisterMany([]Root{{PlatformRoot: rootB, URL: "http://127.0.0.1:4300"}}); err != nil {
+					return err
+				}
+				if err := registry.Writer(Uninstall).Remove(rootC); err != nil {
+					return err
+				}
+				return failed
+			})
+			if !errors.Is(err, failed) {
+				t.Fatalf("activation error = %v, want the injected failure", err)
+			}
+			roots, err := registry.readFile()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{currentB: "http://127.0.0.1:4300"}
+			if initialA {
+				want[currentA] = "http://127.0.0.1:4100"
+			}
+			if len(roots) != len(want) {
+				t.Fatalf("registry after rollback = %#v, want %v", roots, want)
+			}
+			for _, row := range roots {
+				if row.URL != want[row.PlatformRoot] {
+					t.Fatalf("registry after rollback = %#v, want %v", roots, want)
+				}
+			}
+		})
+	}
+}
+
 func TestRegistryUnreadableIndexReturnsActionableCataloguedDiagnostic(t *testing.T) {
 	base := t.TempDir()
 	root, _, _ := installedRootSpellings(t, filepath.Join(base, "platform"))
@@ -156,7 +208,7 @@ func TestAllocateUsesNextHundredPortOffsetAndKeepsRootAddress(t *testing.T) {
 	root := t.TempDir()
 	rootA, _, _ := installedRootSpellings(t, filepath.Join(root, "a"))
 	rootB, _, _ := installedRootSpellings(t, filepath.Join(root, "b"))
-	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json")}
+	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json"), canBindPort: func(string) bool { return true }}
 	if err := registry.Writer(Apply).Register(rootA, "http://127.0.0.1:4000"); err != nil {
 		t.Fatal(err)
 	}
@@ -173,12 +225,49 @@ func TestAllocateUsesNextHundredPortOffsetAndKeepsRootAddress(t *testing.T) {
 	}
 }
 
+// case: PC-001.10
+func TestAllocateSkipsGatewayPortsAlreadyBoundOnLoopback(t *testing.T) {
+	basePort, wantPort := 0, 0
+	var heldListener net.Listener
+	for port := AllocatedGatewayPortMin; port+AllocatedGatewayPortStep <= AllocatedGatewayPortMax; port += AllocatedGatewayPortStep {
+		listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			continue
+		}
+		nextPort := port + AllocatedGatewayPortStep
+		probe, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(nextPort)))
+		if err != nil {
+			_ = listener.Close()
+			continue
+		}
+		if err := probe.Close(); err != nil {
+			_ = listener.Close()
+			t.Fatal(err)
+		}
+		basePort, wantPort, heldListener = port, nextPort, listener
+		break
+	}
+	if heldListener == nil {
+		t.Skip("no free consecutive automatic Gateway port pair is available")
+	}
+	defer heldListener.Close()
+
+	rootB, _, _ := installedRootSpellings(t, filepath.Join(t.TempDir(), "b"))
+	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json")}
+	defaultURL := fmt.Sprintf("http://127.0.0.1:%d", basePort)
+	allocated, err := registry.Allocate(rootB, defaultURL, "", gatewayOnlyGraph())
+	wantURL := fmt.Sprintf("http://127.0.0.1:%d", wantPort)
+	if err != nil || allocated != wantURL {
+		t.Fatalf("allocated = %q, error = %v; want first unoccupied Gateway origin %q", allocated, err, wantURL)
+	}
+}
+
 // case: PC-001.16, PC-001.20
 func TestAllocateIgnoresUnboundServiceGraphPorts(t *testing.T) {
 	base := t.TempDir()
 	rootA, _, _ := installedRootSpellings(t, filepath.Join(base, "a"))
 	rootB, _, _ := installedRootSpellings(t, filepath.Join(base, "b"))
-	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json")}
+	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json"), canBindPort: func(string) bool { return true }}
 	graph := contracts.ServiceGraph{Services: []contracts.Service{
 		{ID: "gateway", Port: 4000},
 		{ID: "mcp-daemon", Port: 30000},
@@ -197,7 +286,7 @@ func TestAllocateDoesNotRejectGatewayDueToDerivedPortRange(t *testing.T) {
 	base := t.TempDir()
 	rootA, _, _ := installedRootSpellings(t, filepath.Join(base, "a"))
 	rootB, _, _ := installedRootSpellings(t, filepath.Join(base, "b"))
-	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json")}
+	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json"), canBindPort: func(string) bool { return true }}
 	graph := contracts.ServiceGraph{Services: []contracts.Service{
 		{ID: "gateway", Port: 4000}, {ID: "mcp-daemon", Port: 40000},
 	}}
@@ -213,7 +302,7 @@ func TestAllocateDoesNotRejectGatewayDueToDerivedPortRange(t *testing.T) {
 func TestAllocateMovesOutOfDomainDefaultIntoSafeProductDomain(t *testing.T) {
 	root := t.TempDir()
 	rootA, _, _ := installedRootSpellings(t, filepath.Join(root, "a"))
-	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json")}
+	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json"), canBindPort: func(string) bool { return true }}
 	graph := contracts.ServiceGraph{Services: []contracts.Service{
 		{ID: "gateway", Port: 4000},
 		{ID: "mcp-daemon", Port: 5000},
@@ -241,7 +330,7 @@ func TestAllocateHonorsExplicitAddress(t *testing.T) {
 	root := t.TempDir()
 	rootA, _, _ := installedRootSpellings(t, filepath.Join(root, "a"))
 	rootB, _, _ := installedRootSpellings(t, filepath.Join(root, "b"))
-	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json")}
+	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json"), canBindPort: func(string) bool { return true }}
 	if err := registry.Writer(Apply).Register(rootA, "http://127.0.0.1:4000"); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +344,7 @@ func TestRemoveReleasesAddressForNextRoot(t *testing.T) {
 	root := t.TempDir()
 	rootA, _, _ := installedRootSpellings(t, filepath.Join(root, "a"))
 	rootB, _, _ := installedRootSpellings(t, filepath.Join(root, "b"))
-	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json")}
+	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json"), canBindPort: func(string) bool { return true }}
 	if err := registry.Writer(Apply).Register(rootA, "http://127.0.0.1:4000"); err != nil {
 		t.Fatal(err)
 	}
@@ -268,12 +357,59 @@ func TestRemoveReleasesAddressForNextRoot(t *testing.T) {
 	}
 }
 
+// case: S-181.8
+func TestApplySeedsOnlyMissingShimOwnerGateway(t *testing.T) {
+	base := t.TempDir()
+	rootA, currentA, _ := installedRootSpellings(t, filepath.Join(base, "a"))
+	rootB, _, _ := installedRootSpellings(t, filepath.Join(base, "b"))
+	activeA, err := receipt.Read(currentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeA.Plan.Request.GatewayURL = "http://127.0.0.1:4000"
+	if err := receipt.Write(currentA, activeA); err != nil {
+		t.Fatal(err)
+	}
+	registry := Registry{Path: filepath.Join(base, "gateway-roots.json"), canBindPort: func(string) bool { return true }}
+	assertAddresses := func(wantA, wantB string) {
+		t.Helper()
+		roots, err := registry.readFile()
+		if err != nil || len(roots) != 2 {
+			t.Fatalf("read registrations: %#v, %v", roots, err)
+		}
+		addresses := make(map[string]string, len(roots))
+		for _, root := range roots {
+			addresses[root.PlatformRoot] = root.URL
+		}
+		layoutB, err := versionroot.ForPlatformPath(rootB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if addresses[currentA] != wantA || addresses[layoutB.PlatformRoot()] != wantB {
+			t.Fatalf("registrations = %#v; want A = %q and B = %q", roots, wantA, wantB)
+		}
+	}
+	writer := registry.Writer(Apply)
+	if err := writer.RegisterWithShimOwner(rootB, "http://127.0.0.1:4200", rootA); err != nil {
+		t.Fatal(err)
+	}
+	assertAddresses("http://127.0.0.1:4000", "http://127.0.0.1:4200")
+
+	if err := registry.Writer(Update).RegisterForTransaction(rootA, "http://127.0.0.1:4100", func() error {
+		// A has published its new address, but still has its older active receipt.
+		return writer.RegisterWithShimOwner(rootB, "http://127.0.0.1:4300", rootA)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertAddresses("http://127.0.0.1:4100", "http://127.0.0.1:4300")
+}
+
 func TestStoppedRootKeepsItsGatewayAllocationUntilUninstall(t *testing.T) {
 	base := t.TempDir()
 	rootA, _, _ := installedRootSpellings(t, filepath.Join(base, "a"))
 	rootB, _, _ := installedRootSpellings(t, filepath.Join(base, "b"))
 	rootC, _, _ := installedRootSpellings(t, filepath.Join(base, "c"))
-	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json")}
+	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json"), canBindPort: func(string) bool { return true }}
 	if err := registry.Writer(Apply).RegisterMany([]Root{
 		{PlatformRoot: rootA, URL: "http://127.0.0.1:4000"},
 		{PlatformRoot: rootB, URL: "http://127.0.0.1:4100"},
@@ -398,7 +534,7 @@ func TestRegistryUsesInstallationIdentityAcrossRootSpellings(t *testing.T) {
 func TestAllocationIgnoresReceiptlessRootWithoutWritingRegistry(t *testing.T) {
 	base := t.TempDir()
 	root, _, active := installedRootSpellings(t, filepath.Join(base, "a"))
-	registry := Registry{Path: filepath.Join(base, "gateway-roots.json")}
+	registry := Registry{Path: filepath.Join(base, "gateway-roots.json"), canBindPort: func(string) bool { return true }}
 	if err := registry.Writer(Apply).Register(root, "http://127.0.0.1:4000"); err != nil {
 		t.Fatal(err)
 	}

@@ -39,7 +39,10 @@ func installation(t *testing.T, hostCommand string) (root string, state host.Sta
 	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".kb", "kb.config.jsonc"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, contracts.GeneratedRuntimeConfigPath())), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, contracts.GeneratedRuntimeConfigPath()), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return root, state
@@ -73,7 +76,7 @@ func TestClientInstallationIsHealthyWithoutHostOrRuntimeConfig(t *testing.T) {
 	if !section.OK {
 		t.Fatalf("client installation section = %+v", section)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".kb", "kb.config.jsonc")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, contracts.GeneratedRuntimeConfigPath())); !os.IsNotExist(err) {
 		t.Fatalf("client runtime config stat error = %v", err)
 	}
 }
@@ -98,7 +101,7 @@ func TestInstallationSectionReportsInvalidReceiptHostSpec(t *testing.T) {
 
 func TestInstallationSectionNamesWhatIsMissing(t *testing.T) {
 	root, state := installation(t, filepath.Join(t.TempDir(), "no-such-host"))
-	if err := os.Remove(filepath.Join(root, ".kb", "kb.config.jsonc")); err != nil {
+	if err := os.Remove(filepath.Join(root, contracts.GeneratedRuntimeConfigPath())); err != nil {
 		t.Fatal(err)
 	}
 	section := InspectInstallation(root, state)

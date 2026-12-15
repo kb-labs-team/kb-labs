@@ -139,6 +139,39 @@ func TestOperationLockAdmitsOneLauncherAtATime(t *testing.T) {
 	again()
 }
 
+// case: S-296.8
+func TestOperationLockRefusesSymlinkedStateDirectory(t *testing.T) {
+	for _, path := range []string{"host", "installer"} {
+		t.Run(path, func(t *testing.T) {
+			base, outside := t.TempDir(), t.TempDir()
+			state, err := StateForRoot(filepath.Join(base, "platform"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			link := state.Dir
+			if path == "installer" {
+				link = filepath.Dir(link)
+			}
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, link); err != nil {
+				t.Fatal(err)
+			}
+			release, err := state.AcquireOperation("recover-host")
+			if release != nil || operationCode(err) != contracts.CodeHostStateDirUnwritable {
+				if release != nil {
+					release()
+				}
+				t.Fatalf("AcquireOperation for symlinked state returned a lease or wrong diagnostic: %v", err)
+			}
+			if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+				t.Fatalf("foreign directory was changed: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
 func TestOperationLockIgnoresUnownedFileContentsAndKeepsPath(t *testing.T) {
 	state := State{Dir: t.TempDir()}
 	if err := os.WriteFile(state.OperationLock(), []byte("garbage from a dead process"), 0o600); err != nil {

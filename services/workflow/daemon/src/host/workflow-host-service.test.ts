@@ -9,6 +9,7 @@ function createService(overrides: Partial<Record<string, any>> = {}) {
     getRun: vi.fn(async () => null),
     getAllRuns: vi.fn(async () => []),
     getActiveExecutions: vi.fn(async () => []),
+    signalLocalShellCancellation: vi.fn(),
     cancelRun: vi.fn(async () => undefined),
     runFromSpec: vi.fn(async () => ({ id: 'run-1', status: 'queued' })),
     ...overrides.engine,
@@ -45,6 +46,26 @@ describe('WorkflowHostService', () => {
     });
 
     await expect(service.cancelRun('run-1')).rejects.toThrow(`Cannot cancel run with status "${status}"`);
+  });
+
+  // case: S-008.6
+  it('signals local shell cancellation before resolving the run from storage', async () => {
+    const calls: string[] = [];
+    let status = 'running';
+    const service = createService({
+      engine: {
+        signalLocalShellCancellation: vi.fn(() => { calls.push('signal'); }),
+        getRun: vi.fn(async () => {
+          calls.push('read');
+          return { id: 'run-1', status };
+        }),
+        cancelRun: vi.fn(async () => { calls.push('cancel'); status = 'cancelled'; }),
+      },
+    });
+
+    await service.cancelRun('run-1');
+    expect(calls[0]).toBe('signal');
+    expect(calls).toContain('cancel');
   });
 
   it('submits job and returns jobId', async () => {

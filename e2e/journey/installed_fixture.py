@@ -35,6 +35,7 @@ def _layout_path_values() -> dict[str, str]:
     contract = _layout()
     paths = {
         "currentLink": contract["currentLink"],
+        "generatedRuntimeConfig": contract["generatedRuntimeConfig"],
         "versionRoots.path": contract["versionRoots"]["path"],
         "sharedStateDirectory": contract["sharedStateDirectory"],
         "kbHomeDirectory": contract["kbHomeDirectory"],
