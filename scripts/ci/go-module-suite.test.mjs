@@ -449,7 +449,7 @@ test('shared candidate services start, publish, and clean up the native origin a
   const publish = path.join(fixture, 'publish-call');
   for (const command of ['python3']) {
     writeFileSync(path.join(bin, command), '#!/bin/sh\nprintf "%s\\n" "$$" >> "$SERVICE_PIDS"\n'
-      + 'printf "49184\\n" > "$4"\nexec sleep 3600\n', { mode: 0o755 });
+      + 'printf "49184\\n" > "$5"\nexec sleep 3600\n', { mode: 0o755 });
   }
   writeFileSync(path.join(bin, 'curl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   writeFileSync(path.join(bin, 'sudo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
