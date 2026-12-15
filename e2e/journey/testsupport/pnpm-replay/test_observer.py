@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from observer import Lines, summarize
+from observer import Lines, summarize, plain_signal, exit_category
 from node_shim import is_add
 from report import validate
 
@@ -37,6 +37,26 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(len(lines.finish()), 1)
         self.assertEqual(lines.events[0]["code"], "ENOENT")
 
+    def test_plain_node_error_categories_are_allowlisted(self):
+        signal = plain_signal(b"Error: ENOENT: no such file or directory, scandir '/store/secret'",
+                              "/project", {"PNPM_STORE_DIR": "/store"})
+        self.assertEqual(signal, {"kind": "node_filesystem", "code": "ENOENT",
+                                  "syscall": "scandir", "pathCategory": "store"})
+        self.assertNotIn("secret", json.dumps(signal))
+        for text, kind, code in (
+            (b"Error [ERR_MODULE_NOT_FOUND]: private", "module_not_found", "ERR_MODULE_NOT_FOUND"),
+            (b"code: 'MODULE_NOT_FOUND'", "module_not_found", "MODULE_NOT_FOUND"),
+            (b"FATAL ERROR: Reached heap limit", "heap_oom", "HEAP_OOM"),
+            (b"some ENOENT token", "errno_token", "ENOENT"),
+            (b"Error: EMFILE: too many open files, open '/tmp/secret'", "node_filesystem", "EMFILE"),
+        ):
+            result = plain_signal(text, "/project", {})
+            self.assertEqual((result["kind"], result["code"]), (kind, code))
+            self.assertNotIn("secret", json.dumps(result))
+        self.assertIsNone(plain_signal(b'{"level":"warn","message":"ENOENT"}', "/project", {}))
+        self.assertEqual(exit_category(-9), "signal_kill")
+        self.assertEqual(exit_category(137), "exit_137")
+
     def test_only_bootstrap_reporter_add_is_observed(self):
         self.assertTrue(is_add(["/x/pnpm.cjs", "add", "--reporter=ndjson"]))
         self.assertFalse(is_add(["/x/pnpm.cjs", "install", "--reporter=ndjson"]))
@@ -65,6 +85,31 @@ class ObserverTests(unittest.TestCase):
             self.assertNotIn("secret", observation)
             self.assertNotIn("/private", observation)
             self.assertEqual(json.loads(observation)["events"][0]["code"], "ENOENT")
+
+    def test_plain_error_subprocess_is_captured_without_raw_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            node = root / "fake-node"
+            observation = root / "observation"
+            node.write_text("#!/usr/bin/env python3\n"
+                            "import sys\n"
+                            'print("Error: ENOENT: no such file or directory, scandir \'/private/secret\'", file=sys.stderr)\n'
+                            "sys.exit(1)\n")
+            node.chmod(0o755)
+            command = ("import node_shim,sys; node_shim.NODE=sys.argv[1]; "
+                       "node_shim.OUTPUT=sys.argv[2]; node_shim.STAGES=sys.argv[2]+'.stages'; "
+                       "sys.exit(node_shim.main(['pnpm.cjs','add','--reporter=ndjson']))")
+            result = subprocess.run([sys.executable, "-c", command, str(node), str(observation)],
+                                    cwd=Path(__file__).parent, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"/private/secret", result.stderr)
+            output = observation.read_text()
+            self.assertNotIn("secret", output)
+            record = json.loads(output)
+            validate([record])
+            self.assertEqual(record["exitCategory"], "exit_1")
+            self.assertEqual(record["textSignals"][0]["syscall"], "scandir")
+            self.assertEqual(record["textSignals"][0]["code"], "ENOENT")
 
     def test_output_rejects_untrusted_fields(self):
         with self.assertRaises(ValueError):

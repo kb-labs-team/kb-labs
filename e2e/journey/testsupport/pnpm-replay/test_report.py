@@ -38,7 +38,7 @@ class ReportTests(unittest.TestCase):
             root = Path(directory)
             (root / "stages").write_text("runner_entry\nshim_ready\nbootstrap_seen\npnpm_add_started\npnpm_add_failure\nrunner_failure\n")
             (root / "proof").write_text('{"lane":"service-local:explore","failure":"marketplace-pnpm-add-enoent"}')
-            (root / "observation").write_text(json.dumps({"exit": "failure", "events": [{
+            (root / "observation").write_text(json.dumps({"exit": "failure", "exitCategory": "exit_1", "textSignals": [], "events": [{
                 "level": "error", "code": "ENOENT", "syscall": "open", "pathCategory": "store", "nestedError": False
             }]}) + "\n")
             output = io.StringIO()
@@ -52,17 +52,26 @@ class ReportTests(unittest.TestCase):
             self.assertNotIn("secret", output.getvalue())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ObservationCountTests(unittest.TestCase):
+    def test_plain_signal_requires_exact_filesystem_evidence(self):
+        from report import terminal_failure_reason, validate
+        record = {"exit": "failure", "exitCategory": "exit_1", "events": [], "textSignals": [
+            {"kind": "node_filesystem", "code": "ENOENT", "syscall": "scandir", "pathCategory": "store"}]}
+        validate([record])
+        self.assertIsNone(terminal_failure_reason([record]))
+        for kind, code in (("errno_token", "ENOENT"), ("module_not_found", "MODULE_NOT_FOUND"),
+                           ("heap_oom", "HEAP_OOM")):
+            signal = {"kind": kind, "code": code, "syscall": "other_or_absent", "pathCategory": "absent"}
+            changed = dict(record, textSignals=[signal])
+            validate([changed])
+            self.assertEqual(terminal_failure_reason([changed]), "failed_event_mismatch")
+
     def test_terminal_failure_conditions_are_distinguished(self):
         from report import observation_counts, terminal_failure_reason
         event = {"level": "error", "code": "ENOENT", "syscall": "open", "pathCategory": "store", "nestedError": False}
-        success = {"exit": "success", "events": []}
-        failed = {"exit": "failure", "events": [event]}
-        empty = {"exit": "failure", "events": []}
+        success = {"exit": "success", "exitCategory": "success", "events": [], "textSignals": []}
+        failed = {"exit": "failure", "exitCategory": "exit_1", "events": [event], "textSignals": []}
+        empty = {"exit": "failure", "exitCategory": "exit_1", "events": [], "textSignals": []}
         for records, reason in (([success], "failed_record_missing"),
                                 ([failed, failed], "multiple_failed_records"),
                                 ([failed, success], "failed_record_not_last"),
@@ -71,5 +80,9 @@ class ObservationCountTests(unittest.TestCase):
             self.assertEqual(terminal_failure_reason(records), reason)
         self.assertEqual(observation_counts([success, failed]), {
             "records": 2, "successful": 1, "failed": 1, "events": 1, "failedWithEvents": 1,
-            "failedEvents": 1, "lastExit": "failure", "lastEventCount": 1,
+            "failedEvents": 1, "lastExit": "failure", "lastEventCount": 1, "textSignals": 0, "failedTextSignals": 0,
         })
+
+
+if __name__ == "__main__":
+    unittest.main()

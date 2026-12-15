@@ -1,11 +1,15 @@
 """Bounded, allowlisted summaries for test-only pnpm NDJSON observation."""
 import json
 import os
+import re
 
 CODES = frozenset({"ENOENT", "EACCES", "EPERM", "ENOTDIR", "EISDIR", "ENOSPC",
                    "EEXIST", "EXDEV", "ELOOP", "ECONNRESET", "ETIMEDOUT"})
-SYSCALLS = frozenset({"open", "stat", "lstat", "scandir", "mkdir", "rename",
-                      "unlink", "readlink", "copyfile", "link", "symlink", "realpath"})
+SYSCALLS = frozenset({"access", "chmod", "chown", "close", "copyfile", "fchmod", "fchown",
+                      "fdatasync", "fstat", "fsync", "ftruncate", "futimes", "lchown", "link",
+                      "lstat", "mkdir", "mkdtemp", "open", "opendir", "read", "readdir",
+                      "readlink", "realpath", "rename", "rmdir", "scandir", "spawn", "stat",
+                      "symlink", "truncate", "unlink", "utimes", "write"})
 PNPM_CODES = frozenset({"ERR_PNPM_NO_OFFLINE_TARBALL", "ERR_PNPM_FETCH_404",
                         "ERR_PNPM_LOCKFILE_MISSING_DEPENDENCY", "ERR_PNPM_UNEXPECTED_STORE"})
 MAX_LINE = 65536
@@ -42,12 +46,62 @@ def summarize(line, root, env):
             "pathCategory": category(path, root, env), "nestedError": bool(nested)}
 
 
+FS_CODES = frozenset({"ENOENT", "EACCES", "EPERM", "ENOTDIR", "EISDIR", "ENOSPC",
+                      "EMFILE", "ENFILE", "EIO", "EROFS", "EXDEV", "EEXIST", "ELOOP"})
+TEXT_KINDS = frozenset({"node_filesystem", "errno_token", "module_not_found", "heap_oom"})
+TEXT_CODES = FS_CODES | {"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "HEAP_OOM"}
+ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
+FS_MESSAGE = re.compile(
+    r"\b(" + "|".join(sorted(FS_CODES)) + r"): (?:no such file or directory|permission denied|"
+    r"operation not permitted|not a directory|illegal operation on a directory|no space left on device|"
+    r"too many open files(?: in system)?|input/output error|read-only file system|"
+    r"cross-device link not permitted|file already exists|too many symbolic links encountered), "
+    r"([a-z]+) ['\"]([^'\"\r\n]+)['\"]", re.IGNORECASE)
+
+
+def plain_signal(line, root, env):
+    # JSON records are handled separately, so progress and warning payloads
+    # cannot be mistaken for terminal plain-text errors.
+    line = ANSI.sub(b"", line).strip()
+    if not line or line.startswith(b"{"):
+        return None
+    text = line.decode("utf-8", errors="replace")
+    match = FS_MESSAGE.search(text)
+    if match and match[1].upper() in FS_CODES and match[2].lower() in SYSCALLS:
+        return {"kind": "node_filesystem", "code": match[1].upper(), "syscall": match[2].lower(),
+                "pathCategory": category(match[3], root, env)}
+    for code in ("ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"):
+        if re.search(r"(?:Error \[" + code + r"\]|code: ['\"]" + code + r"['\"])", text):
+            return {"kind": "module_not_found", "code": code, "syscall": "other_or_absent", "pathCategory": "absent"}
+    if "JavaScript heap out of memory" in text or "Reached heap limit" in text:
+        return {"kind": "heap_oom", "code": "HEAP_OOM", "syscall": "other_or_absent", "pathCategory": "absent"}
+    match = re.search(r"\b(" + "|".join(sorted(FS_CODES)) + r")\b", text)
+    if match:
+        return {"kind": "errno_token", "code": match[1], "syscall": "other_or_absent", "pathCategory": "absent"}
+    return None
+
+
+def exit_category(status):
+    if status == 0:
+        return "success"
+    if status == 1:
+        return "exit_1"
+    if status == 137:
+        return "exit_137"
+    if status == -9:
+        return "signal_kill"
+    if status < 0:
+        return "other_signal"
+    return "other_nonzero"
+
+
 class Lines:
     def __init__(self, root, env):
         self.root, self.env = root, env
         self.buffer = b""
         self.discard = False
         self.events = []
+        self.signals = []
 
     def feed(self, chunk):
         # Split each chunk so even a single oversized line stays bounded.
@@ -57,6 +111,10 @@ class Lines:
                     event = summarize(self.buffer, self.root, self.env)
                     if event is not None:
                         self.events.append(event)
+                if not self.discard and len(self.signals) < 16:
+                    signal = plain_signal(self.buffer, self.root, self.env)
+                    if signal is not None and signal not in self.signals:
+                        self.signals.append(signal)
                 self.buffer, self.discard = b"", False
             if not self.discard:
                 if len(self.buffer) + len(part) > MAX_LINE:

@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, "/probe")
-from observer import Lines
+from observer import Lines, exit_category
 
 NODE = "/tmp/kb-probe-bin/real-node"
 OUTPUT = "/probe-output/observations.jsonl"
@@ -65,7 +65,11 @@ def main(args):
         stage("pnpm_add_success" if status == 0 else "pnpm_add_failure")
         events = [event for observer in observers for event in observer.finish()]
         # No raw streams, paths, command arguments, or arbitrary values are written.
-        record = {"exit": "success" if status == 0 else "failure", "events": events}
+        signals = []
+        for observer in observers:
+            signals.extend(signal for signal in observer.signals if signal not in signals)
+        record = {"exit": "success" if status == 0 else "failure", "events": events,
+                  "textSignals": signals, "exitCategory": exit_category(status)}
         fd = os.open(OUTPUT, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
             os.write(fd, (json.dumps(record, separators=(",", ":")) + "\n").encode())

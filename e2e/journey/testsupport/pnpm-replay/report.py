@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 import sys
-from observer import CODES, PNPM_CODES, SYSCALLS
+from observer import CODES, PNPM_CODES, SYSCALLS, FS_CODES, TEXT_KINDS, TEXT_CODES
 
 CATEGORIES = {"absent", "relative", "project", "store", "cache", "corepack", "other_absolute"}
 STAGES = {"runner_entry", "node_unavailable", "shim_ready", "bootstrap_seen",
@@ -25,10 +25,29 @@ def validate(records):
     if not isinstance(records, list) or not records or len(records) > 1024:
         raise ValueError("no valid observation")
     for record in records:
-        if not isinstance(record, dict) or set(record) != {"exit", "events"}:
+        if not isinstance(record, dict) or set(record) != {"exit", "events", "textSignals", "exitCategory"}:
             raise ValueError("invalid observation")
         if record["exit"] not in ("success", "failure") or not isinstance(record["events"], list) or len(record["events"]) > 64:
             raise ValueError("invalid observation")
+        status = record["exitCategory"]
+        if (status not in ("success", "exit_1", "exit_137", "signal_kill", "other_signal", "other_nonzero")
+                or (record["exit"] == "success") != (status == "success")
+                or not isinstance(record["textSignals"], list) or len(record["textSignals"]) > 32):
+            raise ValueError("invalid observation")
+        for signal in record["textSignals"]:
+            if (not isinstance(signal, dict) or set(signal) != {"kind", "code", "syscall", "pathCategory"}
+                    or not isinstance(signal["kind"], str) or signal["kind"] not in TEXT_KINDS
+                    or not isinstance(signal["code"], str) or signal["code"] not in TEXT_CODES
+                    or not isinstance(signal["syscall"], str) or signal["syscall"] not in SYSCALLS | {"other_or_absent"}
+                    or not isinstance(signal["pathCategory"], str) or signal["pathCategory"] not in CATEGORIES):
+                raise ValueError("invalid observation")
+            kind, code = signal["kind"], signal["code"]
+            if ((kind in ("node_filesystem", "errno_token") and code not in FS_CODES)
+                    or (kind == "module_not_found" and code not in {"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND"})
+                    or (kind == "heap_oom" and code != "HEAP_OOM")
+                    or (kind == "node_filesystem" and (signal["syscall"] not in SYSCALLS or signal["pathCategory"] == "absent"))
+                    or (kind != "node_filesystem" and (signal["syscall"] != "other_or_absent" or signal["pathCategory"] != "absent"))):
+                raise ValueError("invalid observation")
         for event in record["events"]:
             if (not isinstance(event, dict) or set(event) != {"level", "code", "syscall", "pathCategory", "nestedError"}
                 or event["level"] not in ("error", "fatal")
@@ -93,6 +112,8 @@ def observation_counts(records):
         "failedEvents": sum(len(record["events"]) for record in failures),
         "lastExit": records[-1]["exit"] if records else "absent",
         "lastEventCount": len(records[-1]["events"]) if records else 0,
+        "textSignals": sum(len(record["textSignals"]) for record in records),
+        "failedTextSignals": sum(len(record["textSignals"]) for record in failures),
     }
 
 
@@ -104,9 +125,18 @@ def terminal_failure_reason(records):
         return "multiple_failed_records"
     if records[-1] is not failures[0]:
         return "failed_record_not_last"
-    if not failures[0]["events"]:
+    failed = failures[0]
+    # The independent install proof establishes ENOENT. Require a matching
+    # filesystem error with an allowlisted syscall and path category.
+    structured = any(event["code"] == "ENOENT" and event["syscall"] in SYSCALLS
+                     and event["pathCategory"] != "absent" for event in failed["events"])
+    plain = any(signal["kind"] == "node_filesystem" and signal["code"] == "ENOENT"
+                for signal in failed["textSignals"])
+    if structured or plain:
+        return None
+    if not failed["events"] and not failed["textSignals"]:
         return "failed_record_without_events"
-    return None
+    return "failed_event_mismatch"
 
 
 def main(path, proof_path):
@@ -144,6 +174,8 @@ def main(path, proof_path):
         result = {"stages": stages, "result": error.reason}
         if counts is not None:
             result["counts"] = counts
+            # Only the failed record's validated enum fields are exposed.
+            result["failedObservations"] = [record for record in records if record["exit"] == "failure"]
         print(json.dumps(result, separators=(",", ":")))
         raise
     print(json.dumps({"stages": stages, "result": "validated", "counts": counts, "observations": records}, separators=(",", ":")))
