@@ -5,6 +5,20 @@ import sys
 from observer import CODES, PNPM_CODES, SYSCALLS
 
 CATEGORIES = {"absent", "relative", "project", "store", "cache", "corepack", "other_absolute"}
+STAGES = {"runner_entry", "node_unavailable", "shim_ready", "bootstrap_seen",
+          "pnpm_add_started", "pnpm_spawn_failed", "pnpm_add_success", "pnpm_add_failure",
+          "runner_success", "runner_failure", "shim_setup_failed"}
+PROOF_FAILURES = {"runner_succeeded", "installer_report_missing", "installer_report_invalid",
+                  "lane_report_mismatch", "attempts_missing", "attempts_invalid",
+                  "attempt_identity_mismatch", "invocations_missing", "invocations_invalid",
+                  "install_invocation_missing", "install_invocation_ambiguous",
+                  "install_failure_mismatch", "attestation_internal_error"}
+
+
+class ReportError(ValueError):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
 
 
 def validate(records):
@@ -31,28 +45,83 @@ def validate_proof(proof):
         raise ValueError("unexpected install proof")
 
 
+def read_stages(path):
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(65537)
+        if len(raw) > 65536:
+            return []
+        stages = raw.decode("ascii").splitlines()
+        if any(stage not in STAGES for stage in stages):
+            return []
+        return list(dict.fromkeys(stages))
+    except (OSError, UnicodeError):
+        return []
+
+
+def read_proof(path):
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(1025)
+    except FileNotFoundError:
+        raise ReportError("proof_missing") from None
+    except OSError:
+        raise ReportError("proof_unreadable") from None
+    try:
+        if len(raw) > 1024:
+            raise ValueError()
+        proof = json.loads(raw)
+        if (isinstance(proof, dict) and set(proof) == {"failureReason"}
+                and isinstance(proof["failureReason"], str) and proof["failureReason"] in PROOF_FAILURES):
+            raise ReportError(proof["failureReason"])
+        validate_proof(proof)
+    except ReportError:
+        raise
+    except (ValueError, TypeError, RecursionError):
+        raise ReportError("proof_invalid") from None
+
+
 def main(path, proof_path):
-    with Path(proof_path).open("rb") as stream:
-        proof = stream.read(1025)
-    if len(proof) > 1024:
-        raise ValueError("invalid proof")
-    validate_proof(json.loads(proof))
-    with Path(path).open("rb") as stream:
-        raw = stream.read(1024 * 1024 + 1)
-    if len(raw) > 1024 * 1024:
-        raise ValueError("observation too large")
-    records = validate([json.loads(line) for line in raw.splitlines()])
-    failures = [record for record in records if record["exit"] == "failure"]
-    if len(failures) != 1 or records[-1] is not failures[0] or not failures[0]["events"]:
-        raise ValueError("no terminal failed observation")
-    print(json.dumps(records, separators=(",", ":")))
+    path, proof_path = Path(path), Path(proof_path)
+    stages = read_stages(proof_path.parent / "stages")
+    try:
+        if not stages:
+            raise ReportError("stage_data_missing_or_invalid")
+        read_proof(proof_path)
+        required = ["runner_entry", "shim_ready", "bootstrap_seen", "pnpm_add_started",
+                    "pnpm_add_failure", "runner_failure"]
+        if (any(stage not in stages for stage in required)
+                or [stages.index(stage) for stage in required] != sorted(stages.index(stage) for stage in required)
+                or "runner_success" in stages):
+            raise ReportError("stage_sequence_incomplete")
+        try:
+            with path.open("rb") as stream:
+                raw = stream.read(1024 * 1024 + 1)
+        except FileNotFoundError:
+            raise ReportError("observation_missing") from None
+        except OSError:
+            raise ReportError("observation_unreadable") from None
+        if len(raw) > 1024 * 1024:
+            raise ReportError("observation_too_large")
+        try:
+            records = validate([json.loads(line) for line in raw.splitlines()])
+        except (ValueError, TypeError, RecursionError):
+            raise ReportError("observation_invalid") from None
+        failures = [record for record in records if record["exit"] == "failure"]
+        if len(failures) != 1 or records[-1] is not failures[0] or not failures[0]["events"]:
+            raise ReportError("terminal_failed_event_missing")
+    except ReportError as error:
+        print(json.dumps({"stages": stages, "result": error.reason}, separators=(",", ":")))
+        raise
+    print(json.dumps({"stages": stages, "result": "validated", "observations": records}, separators=(",", ":")))
     return True
 
 
 if __name__ == "__main__":
     try:
-        ok = main(sys.argv[1], sys.argv[2])
-    except (ValueError, OSError, TypeError, RecursionError):
-        print("No validated pnpm observation")
+        main(sys.argv[1], sys.argv[2])
+    except ReportError:
         sys.exit(1)
-    sys.exit(0 if ok else 1)
+    except (OSError, ValueError, TypeError, RecursionError):
+        print('{"result":"report_internal_error"}')
+        sys.exit(1)

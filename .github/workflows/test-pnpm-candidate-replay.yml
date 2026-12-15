@@ -44,11 +44,17 @@ jobs:
             echo "Candidate provenance verification failed"
             exit 1
           fi
-          if ! tar -xf "$candidate/.journey/workspace-dist.tar" -C "$candidate" >/dev/null 2>&1 ||
-             ! python3 "$candidate/e2e/journey/verify_workspace_checkout.py" >/dev/null 2>&1 ||
-             ! mkdir -m 700 "$RUNNER_TEMP/pnpm-probe-output" >/dev/null 2>&1 ||
+          if ! tar -xf "$candidate/.journey/workspace-dist.tar" -C "$candidate" >/dev/null 2>&1; then
+            echo "candidate_archive_restore_failed"
+            exit 1
+          fi
+          if ! python3 "$candidate/e2e/journey/verify_workspace_checkout.py" >/dev/null 2>&1; then
+            echo "workspace_verification_failed"
+            exit 1
+          fi
+          if ! mkdir -m 700 "$RUNNER_TEMP/pnpm-probe-output" >/dev/null 2>&1 ||
              ! python3 "$probe/prepare.py" "$candidate" "$probe" "$RUNNER_TEMP/pnpm-probe-output" >/dev/null 2>&1; then
-            echo "Candidate replay preparation failed"
+            echo "observer_setup_failed"
             exit 1
           fi
       - name: Replay the failing lane with bounded observation

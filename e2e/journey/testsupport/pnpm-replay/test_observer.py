@@ -54,7 +54,7 @@ class ObserverTests(unittest.TestCase):
                             "sys.exit(1)\n")
             node.chmod(0o755)
             command = ("import node_shim,sys; node_shim.NODE=sys.argv[1]; "
-                       "node_shim.OUTPUT=sys.argv[2]; "
+                       "node_shim.OUTPUT=sys.argv[2]; node_shim.STAGES=sys.argv[2]+'.stages'; "
                        "sys.exit(node_shim.main(['pnpm.cjs','add','--reporter=ndjson']))")
             result = subprocess.run([sys.executable, "-c", command, str(node), str(output)],
                                     cwd=Path(__file__).parent, capture_output=True)

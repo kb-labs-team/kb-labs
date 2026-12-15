@@ -12,16 +12,32 @@ from observer import Lines
 
 NODE = "/tmp/kb-probe-bin/real-node"
 OUTPUT = "/probe-output/observations.jsonl"
+STAGES = "/probe-output/stages"
 
 
 def is_add(args):
     return len(args) >= 2 and os.path.basename(args[0]) == "pnpm.cjs" and args[1] == "add" and "--reporter=ndjson" in args[2:]
 
 
+def stage(name):
+    fd = os.open(STAGES, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.write(fd, (name + "\n").encode())
+    finally:
+        os.close(fd)
+
+
 def main(args):
+    if len(args) >= 2 and args[1] == "bootstrap-adapters":
+        stage("bootstrap_seen")
     if not is_add(args):
         os.execv(NODE, [NODE, *args])
-    child = subprocess.Popen([NODE, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    stage("pnpm_add_started")
+    try:
+        child = subprocess.Popen([NODE, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError:
+        stage("pnpm_spawn_failed")
+        raise
     previous = {}
     def forward(signum, _frame):
         if child.poll() is None:
@@ -46,6 +62,7 @@ def main(args):
                     while view:
                         view = view[os.write(fd, view):]
         status = child.wait()
+        stage("pnpm_add_success" if status == 0 else "pnpm_add_failure")
         events = [event for observer in observers for event in observer.finish()]
         # No raw streams, paths, command arguments, or arbitrary values are written.
         record = {"exit": "success" if status == 0 else "failure", "events": events}
