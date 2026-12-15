@@ -7,6 +7,7 @@
  * environments, or workspace provisioning — that's the platform's responsibility.
  */
 
+import { WorkflowJobClaims } from "./workflow-job-claims.js";
 import type { WorkflowEngine } from "@kb-labs/workflow-engine";
 import type { WorkflowService } from "@kb-labs/workflow-engine";
 import { createMissingSecretError } from "@kb-labs/workflow-engine";
@@ -183,16 +184,9 @@ export async function createWorkflowWorker(
   // Includes pending dequeues and setup before a job enters runningJobs.
   const processingJobs = new Set<Promise<boolean>>();
 
-  // In-process guard against double-processing the same (runId, jobId) job
-  // when the queue happens to hold more than one entry for it at once (e.g.
-  // a stale entry still in the queue racing a fresh retry/gate-restart
-  // re-enqueue for the same job). This is a coarser guard than "don't
-  // dequeue the same queue entry twice" — that race is now closed by the
-  // lock inside Scheduler.dequeueFromPriority, which makes each entry
-  // dequeue-once regardless of process count. This Set only needs to matter
-  // *within* this process, since `concurrency` worker loops below poll
-  // concurrently and could otherwise both pick up an entry for the same job.
-  const claimedJobs = new Set<string>();
+  // Hold a dequeued entry until an earlier execution releases the same job.
+  // Resume and gate restart can enqueue while the previous worker is unwinding.
+  const claimedJobs = new WorkflowJobClaims();
 
   // ExecutionBackend from platform — unified across all hosts (CLI, REST API, workflow)
   // In container mode this is a RoutingBackend; in standard mode — in-process/worker-pool.
@@ -286,39 +280,25 @@ export async function createWorkflowWorker(
     if (!entry) {
       return false; // No job available
     }
-    // Get run and job from state store using IDs from queue entry
-    const run = await engine.getRun(entry.runId);
-    if (!run) {
-      workerLogger.warn("Dequeued workflow job is missing from this project state", {
-        runId: entry.runId,
-        jobId: entry.jobId,
-        projectId,
-        outcome: "dropped",
-      });
-      return true; // Entry was processed (but run missing - data corruption)
-    }
-
-    const job = run.jobs.find((j) => j.id === entry.jobId);
-    if (!job) {
-      logger.error("Data inconsistency: Job not found in run", undefined, {
-        runId: run.id,
-        jobId: entry.jobId,
-      });
-      return true; // Entry was processed (but job missing - data corruption)
-    }
-
-    const jobKey = `${run.id}:${job.id}`;
-
-    // See claimedJobs' declaration above for what this does and doesn't guard.
-    if (claimedJobs.has(jobKey)) {
-      return true; // Another loop already claimed this job
-    }
-    claimedJobs.add(jobKey);
-    try {
-      return await processClaimedJob(run, job, jobKey);
-    } finally {
-      claimedJobs.delete(jobKey);
-    }
+    const jobKey = `${entry.runId}:${entry.jobId}`;
+    return claimedJobs.withClaim(jobKey, async () => {
+      // Read after acquiring the claim so a resumed job uses its latest state.
+      const run = await engine.getRun(entry.runId);
+      if (!run) {
+        workerLogger.warn("Dequeued workflow job is missing from this project state", {
+          runId: entry.runId, jobId: entry.jobId, projectId, outcome: "dropped",
+        });
+        return true;
+      }
+      const job = run.jobs.find(candidate => candidate.id === entry.jobId);
+      if (!job) {
+        logger.error("Data inconsistency: Job not found in run", undefined, {
+          runId: run.id, jobId: entry.jobId,
+        });
+        return true;
+      }
+      return processClaimedJob(run, job, jobKey);
+    });
   }
 
   type ClaimedRun = NonNullable<Awaited<ReturnType<typeof engine.getRun>>>;
@@ -371,7 +351,6 @@ export async function createWorkflowWorker(
 
     // A queued job may have been paused before a worker claimed it.
     if (await engine.parkAtActivityBoundary(run.id, job.id)) {
-      claimedJobs.delete(jobKey);
       return true;
     }
     // Atomically checks the run/job state before starting. Cancellation can
@@ -381,12 +360,10 @@ export async function createWorkflowWorker(
     try {
       started = await engine.markJobStarted(run.id, job.id);
     } catch (error) {
-      claimedJobs.delete(jobKey);
       throw error;
     }
     if (started === false) {
       await engine.parkAtActivityBoundary(run.id, job.id);
-      claimedJobs.delete(jobKey);
       return true;
     }
 

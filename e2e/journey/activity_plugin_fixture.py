@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from installed_fixture import layout_value
 from invocations import decode_ux_success_result, read_ux_cli_result, run_command
 from kb_invocation import kb_command
 
@@ -44,7 +45,7 @@ def call(cli: str, root: Path, args: list[str], env: dict[str, str], *, failure:
 def sdk_path(env: dict[str, str]) -> Path:
     if env.get("KB_ACTIVITY_SDK_PATH"):
         return Path(env["KB_ACTIVITY_SDK_PATH"]).resolve(strict=True)
-    platform = Path(env["KB_JOURNEY_PLATFORM_ROOT"]) / "current"
+    platform = Path(env["KB_JOURNEY_PLATFORM_ROOT"]) / layout_value("currentLink")
     cli_package = platform / "node_modules/@kb-labs/cli-bin"
     script = """
 import { createRequire } from 'node:module';

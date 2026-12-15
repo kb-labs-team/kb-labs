@@ -1748,9 +1748,15 @@ class InstallerCaseStepsTest(unittest.TestCase):
             index = root / "index.json"
             index.write_text("{}")
             calls = []
+            host_running = False
 
             def run_command(args, **kwargs):
+                nonlocal host_running
                 calls.append(args)
+                if args[1] in {"start", "install"}:
+                    host_running = True
+                elif args[1] == "stop":
+                    host_running = False
                 if args[1] == "install":
                     install_root = Path(args[args.index("--platform-root") + 1])
                     self.assertTrue(install_root.is_dir(), "JSON installer fixture root must exist before install")
@@ -1852,7 +1858,8 @@ class InstallerCaseStepsTest(unittest.TestCase):
                         "alreadyExisted": True}}), "")
                 if args[1] == "status":
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
-                        "host": {"state": "running"}, "running": True, "reachable": True}}), "")
+                        "host": {"state": "running" if host_running else "stopped"},
+                        "running": host_running, "reachable": host_running}}), "")
                 if args[1] == "auth":
                     if kwargs.get("input") != "x18-journey-first-admin\n":
                         return subprocess.CompletedProcess(args, 1, "", "missing password stdin")
@@ -1906,16 +1913,20 @@ class InstallerCaseStepsTest(unittest.TestCase):
             receipt.write_text("{}")
             move_test_platform_into_container(root)
             calls = []
+            running = True
 
             def run_command(args):
+                nonlocal running
                 calls.append(args[1])
-                payload = {"host": {"state": "running"}} if args[1] == "status" else {}
+                if args[1] == "stop":
+                    running = False
+                payload = {"running": running, "host": {"state": "running" if running else "stopped"}} if args[1] == "status" else {}
                 return subprocess.CompletedProcess(args, 0,
                     json.dumps({"ok": True, "data": payload}), "")
 
             cleanup_installer_fixture_root(root, "kb-create", run_command)
 
-        self.assertEqual(calls, ["status", "stop", "uninstall"])
+        self.assertEqual(calls, ["status", "stop", "status", "uninstall"])
         self.assertFalse(root.exists())
 
     def test_fixture_cleanup_failure_is_recorded_with_the_step_failure(self):
@@ -2520,7 +2531,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             primary, automatic, explicit = parent / "root-a", parent / "root-b", parent / "root-c"
             index = parent / "release-index.json"
             index.write_text("{}")
-            for root, port, service_port in ((primary, 4000, 5070), (automatic, 4100, 5070)):
+            for root, port, service_port in ((primary, 4000, 5070), (automatic, 4200, 5070)):
                 (root / ".kb/v2").mkdir(parents=True)
                 (root / ".kb/v2/receipt.json").write_text(json.dumps({
                     "installationId": f"install-{root.name}",
@@ -2541,17 +2552,21 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 move_test_platform_into_container(root)
             calls = []
             install_requests = []
+            stopped_roots = set()
 
             def run_command(args, *, env=None, **kwargs):
                 calls.append(args)
                 command = args[1]
+                root = Path(args[args.index("--platform-root") + 1]) if "--platform-root" in args else None
                 if command == "install":
                     install_requests.append(json.loads(Path(args[args.index("--input") + 1]).read_text()))
                 if command == "status":
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
-                        "host": {"state": "running"},
+                        "running": root not in stopped_roots,
+                        "host": {"state": "stopped" if root in stopped_roots else "running"},
                     }}), "")
                 if command == "stop":
+                    stopped_roots.add(root)
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {}}), "")
                 if command == "uninstall":
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {}}), "")
@@ -3069,7 +3084,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             receipt = source / ".kb/v2/receipt.json"
             receipt.parent.mkdir(parents=True)
             main_gateway_health_url = "http://127.0.0.1:4100/health"
-            receipt.write_text(json.dumps({"verification": {"hostHealthUrl": main_gateway_health_url},
+            receipt.write_text(json.dumps({"id": "primary-receipt", "verification": {"hostHealthUrl": main_gateway_health_url},
                                            "plan": {"artifacts": [
                 {"kind": "platform", "id": "platform", "package": "@kb/platform", "version": "1.0.0"},
             ]}}))
@@ -3133,11 +3148,13 @@ class InstallerCaseStepsTest(unittest.TestCase):
                     output = {"ok": True, "data": {"operation": "stop"}}
                 elif args[1] == "status" and Path(args[args.index("--platform-root") + 1]) in {
                         source, source / "current", (source / "current").resolve()}:
-                    output = {"ok": True, "data": {"host": {"state": "running" if primary_running else "stopped"}}}
+                    output = {"ok": True, "data": {"running": primary_running,
+                        "host": {"state": "running" if primary_running else "stopped"},
+                        "installation": {"receiptId": "primary-receipt"}}}
                 elif args[1] == "status":
                     requested = Path(args[args.index("--platform-root") + 1])
                     state = "running" if fixture_running.get(requested, False) else "stopped"
-                    output = {"ok": True, "data": {"host": {"state": state}}}
+                    output = {"ok": True, "data": {"running": state == "running", "host": {"state": state}}}
                 else:
                     output = {"ok": True, "data": {"host": {"state": "running"}}}
                 return subprocess.CompletedProcess(args, 0, json.dumps(output), "")
