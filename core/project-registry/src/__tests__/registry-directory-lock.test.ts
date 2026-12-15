@@ -48,7 +48,7 @@ function start(path: string, mode = 'increment') {
 afterEach(async () => {
   await Promise.all(children.splice(0).map(async (child) => {
     if (child.exitCode !== null || child.signalCode !== null) { return }
-    const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
+    const closed = new Promise<void>((resolve) => { child.once('close', () => resolve()) })
     child.kill('SIGKILL')
     await closed
   }))
@@ -162,7 +162,7 @@ it('does not enter after the deadline even if the owner releases during a retry 
     timeoutMs: 20, retryMs: 100,
   })
   const rejection = expect(waiter).rejects.toMatchObject({ code: 'KB_PROJECT_REGISTRY_LOCKED' })
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await new Promise((resolve) => { setTimeout(resolve, 50) })
   release()
   await owner
   await rejection

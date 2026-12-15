@@ -307,7 +307,7 @@ export async function assertLLMReasoningEffort(
   llm: ILLM,
   options?: LLMOptions,
 ): Promise<void> {
-  if (!options?.reasoningEffort) return;
+  if (!options?.reasoningEffort) { return; }
   const capabilities = await llm.getProtocolCapabilities?.({ model: options.model });
   if (!capabilities?.reasoningEfforts?.includes(options.reasoningEffort)) {
     throw new Error(`Requested reasoning effort "${options.reasoningEffort}" is unsupported for the selected model`);

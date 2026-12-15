@@ -25,7 +25,7 @@ function configSnapshot(config: Record<string, unknown> | undefined, executionMo
   const adapters: Record<string, string | string[] | null> = {};
   const packageName = /^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9._-]+)*$/;
   for (const [slot, binding] of Object.entries(record(platform.adapters))) {
-    if (!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(slot)) continue;
+    if (!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(slot)) { continue; }
     if (binding === null || (typeof binding === 'string' && binding.length <= 214 && packageName.test(binding))) {
       adapters[slot] = binding;
     } else if (Array.isArray(binding) && binding.every((item): item is string =>
@@ -38,16 +38,16 @@ function configSnapshot(config: Record<string, unknown> | undefined, executionMo
   const redacted: string[] = [];
   const options = { ...record(platform.adapterOptions), ...record(config?.adapterOptions) };
   for (const [slot, value] of Object.entries(options)) {
-    if (!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(slot)) continue;
+    if (!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(slot)) { continue; }
     for (const [key, option] of Object.entries(record(value))) {
-      if (!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(key)) continue;
+      if (!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(key)) { continue; }
       const safeModel = slot === 'llm' && key === 'model' && typeof option === 'string'
         && /^[a-z][a-z0-9._-]{0,63}$/.test(option) && !/^(?:sk-|key-|token-)/i.test(option);
       const safeLevel = slot === 'logger' && key === 'level'
         && typeof option === 'string' && ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'].includes(option);
       if ((SAFE_NUMERIC_OPTIONS.has(key) && typeof option === 'number' && Number.isFinite(option) && option >= 0)
         || (SAFE_BOOLEAN_OPTIONS.has(key) && typeof option === 'boolean') || safeModel || safeLevel) {
-        if (typeof option !== 'number' && typeof option !== 'boolean' && typeof option !== 'string') continue;
+        if (typeof option !== 'number' && typeof option !== 'boolean' && typeof option !== 'string') { continue; }
         (adapterOptions[slot] ??= {})[key] = option;
       } else {
         redacted.push(`${slot}.${key}`);
@@ -65,7 +65,7 @@ function configSnapshot(config: Record<string, unknown> | undefined, executionMo
 }
 
 function authorize(request: FastifyRequest, reply: FastifyReply) {
-  if (!request.authContext) return sendAuthError(reply, 401);
+  if (!request.authContext) { return sendAuthError(reply, 401); }
   if (!request.authContext.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_READ)) {
     return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_READ);
   }
@@ -92,7 +92,7 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: AdminR
     },
   }, async (request, reply) => {
     const denied = authorize(request, reply);
-    if (denied) return denied;
+    if (denied) { return denied; }
     return configSnapshot(options.platformConfig, options.executionMode);
   });
 
@@ -115,7 +115,7 @@ export function registerGatewayAdminRoutes(app: FastifyInstance, options: AdminR
     },
   }, async (request, reply) => {
     const denied = authorize(request, reply);
-    if (denied) return denied;
+    if (denied) { return denied; }
     const routes = Object.entries(options.getDocument().paths ?? {})
       .flatMap(([url, operations]) => Object.keys(record(operations))
         .filter((method) => HTTP_METHODS.has(method))

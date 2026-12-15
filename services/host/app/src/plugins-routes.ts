@@ -102,7 +102,7 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
   const { registry, marketplace, activity } = options;
 
   function installContext(request: FastifyRequest & { authContext?: Parameters<typeof activityIdentity>[0] }, projectId: string) {
-    if (!request.authContext) return undefined;
+    if (!request.authContext) { return undefined; }
     return activityIdentity(request.authContext, projectId);
   }
 

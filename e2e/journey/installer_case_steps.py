@@ -170,7 +170,7 @@ def _temporary_installed_component_home(prefix: str, parent: Path):
     try:
         yield str(home)
     except BaseException:
-        native_root = os.environ.get("KB_JOURNEY_NATIVE_ROOT")
+        native_root = journey_value("KB_JOURNEY_NATIVE_ROOT", "")
         current_name = Path(layout_value("currentLink")).name
         host_state = Path(layout_value("hostStateDirectory"))
         receipt_present = any(current.is_symlink()

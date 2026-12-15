@@ -10,7 +10,7 @@ registerHooks({
     return nextResolve(specifier, context)
   },
 })
-const { openProjectRegistryV2 } = await import('../../project-registry-v2.ts')
+const { openProjectRegistryV2 } = await import(new URL('../../project-registry-v2.ts', import.meta.url).href)
 const [root, bindingJson, signals] = process.argv.slice(2)
 const binding = JSON.parse(bindingJson)
 const wait = new Int32Array(new SharedArrayBuffer(4))

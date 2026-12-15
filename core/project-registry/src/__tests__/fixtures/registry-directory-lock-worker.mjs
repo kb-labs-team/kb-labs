@@ -13,7 +13,7 @@ if (mode === 'delayed-reaper') {
     if (!delayed && String(path).startsWith(lock + '/owner-')) {
       delayed = true
       process.send?.('before-reap')
-      await new Promise((resolve) => process.once('message', resolve))
+      await new Promise((resolve) => { process.once('message', resolve) })
       try {
         return await originalUnlink(path)
       } finally {
@@ -31,7 +31,7 @@ registerHooks({
     return nextResolve(specifier === './errors.js' ? './errors.ts' : specifier, context)
   },
 })
-const { withRegistryDirectoryLock } = await import('../../registry-directory-lock.ts')
+const { withRegistryDirectoryLock } = await import(new URL('../../registry-directory-lock.ts', import.meta.url).href)
 
 try {
   await withRegistryDirectoryLock(lock, async () => {
@@ -44,7 +44,7 @@ try {
     try {
       const counter = join(root, 'counter')
       const previous = Number(await readFile(counter, 'utf8'))
-      await new Promise((resolve) => setTimeout(resolve, 5))
+      await new Promise((resolve) => { setTimeout(resolve, 5) })
       await writeFile(counter, String(previous + 1))
     } finally {
       await handle.close()

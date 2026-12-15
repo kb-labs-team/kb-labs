@@ -97,7 +97,7 @@ export function useLLM(options?: UseLLMOptions): ILLM | undefined {
   }
 
   // The router already checks explicit effort against its selected adapter.
-  if (isLLMRouter(llm)) return llm;
+  if (isLLMRouter(llm)) { return llm; }
 
   return new GuardedLLM(llm);
 }

@@ -49,7 +49,7 @@ function start(path: string, mode = 'claim') {
 afterEach(async () => {
   await Promise.all(children.splice(0).map(async (child) => {
     if (child.exitCode !== null || child.signalCode !== null) { return }
-    const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
+    const closed = new Promise<void>((resolve) => { child.once('close', () => resolve()) })
     child.kill('SIGKILL')
     await closed
   }))

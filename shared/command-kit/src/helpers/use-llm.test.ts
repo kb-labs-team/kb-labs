@@ -46,7 +46,9 @@ describe('tier-bound LLM', () => {
     expect((await large?.getProtocolCapabilities?.())?.reasoningEfforts).toEqual(['low', 'medium', 'high']);
     await large?.chatWithTools?.([{ role: 'user', content: 'hello' }], { tools: [], reasoningEffort: 'high' });
     await large?.complete('hello', { reasoningEffort: 'high' });
-    if (large) for await (const _chunk of large.stream('hello', { reasoningEffort: 'high' })) { /* consume */ }
+    if (large) {
+      for await (const _chunk of large.stream('hello', { reasoningEffort: 'high' })) { /* consume */ }
+    }
     expect(adapter.getProtocolCapabilities).toHaveBeenCalledWith({ model: 'custom-fast' });
     expect(adapter.getProtocolCapabilities).toHaveBeenCalledWith({ model: 'custom-deep' });
     expect(adapter.chatWithTools).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({

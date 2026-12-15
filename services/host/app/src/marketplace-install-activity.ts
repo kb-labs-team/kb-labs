@@ -25,7 +25,7 @@ export async function trackMarketplaceInstall<T>(
     }
   }
   const finish = async (status: 'completed' | 'failed') => {
-    if (!activity || !context || !record) return;
+    if (!activity || !context || !record) { return; }
     try {
       await activity.execute(context, 'activity.update', {
         id: record.id,

@@ -146,7 +146,7 @@ export async function withRegistryDirectoryLock<T>(
       }
       const remaining = deadline - performance.now()
       if (remaining <= 0) { throw lockTimeout(timeoutMs) }
-      await new Promise((resolve) => setTimeout(resolve, Math.min(remaining, retryMs + Math.floor(Math.random() * retryMs))))
+      await new Promise((resolve) => { setTimeout(resolve, Math.min(remaining, retryMs + Math.floor(Math.random() * retryMs))) })
     }
     return await fn()
   } finally {

@@ -2,7 +2,7 @@ import { fork, type ChildProcess } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -18,7 +18,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   await Promise.all(children.splice(0).map(async (child) => {
     if (child.exitCode !== null || child.signalCode !== null) { return }
-    const closed = new Promise<void>((resolve) => child.once('close', () => resolve()))
+    const closed = new Promise<void>((resolve) => { child.once('close', () => resolve()) })
     child.kill('SIGKILL')
     await closed
   }))
@@ -116,11 +116,11 @@ it('holds the same interprocess lock for admission and disable', async () => {
   const deadline = Date.now() + 4000
   while (!(await access(join(signals, 'entered')).then(() => true, () => false))) {
     if (Date.now() > deadline || child.exitCode !== null) { throw new Error(`Admission did not start: ${stderr}`) }
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await new Promise((resolve) => { setTimeout(resolve, 10) })
   }
   let disabled = false
   const disabling = registry.disable(first.id).then(() => { disabled = true })
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await new Promise((resolve) => { setTimeout(resolve, 50) })
   expect(disabled).toBe(false)
   await writeFile(join(signals, 'release'), '')
   await exited
@@ -220,7 +220,7 @@ it('keeps the lock until an asynchronous admission callback settles', async () =
   await entered
   let disabled = false
   const disabling = registry.disable(first.id).then(() => { disabled = true })
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await new Promise((resolve) => { setTimeout(resolve, 50) })
   expect(disabled).toBe(false)
   expect(sideEffect).toBe(false)
   release()

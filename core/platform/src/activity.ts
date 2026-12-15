@@ -291,7 +291,7 @@ export class ActivityService {
     }
   }
   private async visible(ctx: ActivityContext, record: ActivityVisibleRecord): Promise<boolean> {
-    return !this.options.authorize || await this.options.authorize(ctx, 'activity.read', record);
+    return !this.options.authorize || this.options.authorize(ctx, 'activity.read', record);
   }
   private async find(tx: IDocumentTransaction, scope: string, key: string): Promise<Row | undefined> {
     return (await tx.find<Row>(COLLECTION, { scope, key }, { limit: 1 }))[0];
@@ -644,7 +644,7 @@ export class ActivityService {
     if (!row || !await this.visible(ctx, row.value as ActivityVisibleRecord)) { return false; }
     if (record.recordType === 'interaction') {
       const parent = await this.find(tx, scope, 'record:' + record.activityId);
-      return !!parent && await this.visible(ctx, parent.value as ActivityVisibleRecord);
+      return !!parent && this.visible(ctx, parent.value as ActivityVisibleRecord);
     }
     return true;
   }

@@ -11,7 +11,7 @@ fs.readFile = async (path, ...args) => {
     if (!intercepted && String(path) === root + '/projects.json' && error.code === 'ENOENT') {
       intercepted = true
       process.send?.('legacy-read')
-      await new Promise((resolve) => process.once('message', resolve))
+      await new Promise((resolve) => { process.once('message', resolve) })
     }
     throw error
   }
@@ -26,7 +26,7 @@ registerHooks({
   },
 })
 try {
-  const { createProjectRegistry } = await import('../../registry.ts')
+  const { createProjectRegistry } = await import(new URL('../../registry.ts', import.meta.url).href)
   await createProjectRegistry({ root }).add(project)
   process.send?.('done')
 } catch (error) {
