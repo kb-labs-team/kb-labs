@@ -5,10 +5,9 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 
 from installed_fixture import layout_value
-from invocations import decode_ux_success_result, read_ux_cli_result, run_command
+from invocations import ProcessError, decode_ux_success_result, read_ux_cli_result, run_command
 from kb_invocation import kb_command
 
 FIXTURE = Path(__file__).parent / "fixtures" / "activity-publisher"
@@ -60,8 +59,8 @@ for (const path of req.resolve.paths('@kb-labs/sdk') ?? []) {
 }
 throw new Error('Installed CLI SDK dependency unavailable');
 """
-    return Path(subprocess.check_output(["node", "--input-type=module", "-e", script, str(cli_package)],
-                                        env=env, text=True)).resolve(strict=True)
+    result = run_command(["node", "--input-type=module", "-e", script, str(cli_package)], env=env, check=True)
+    return Path(result.stdout).resolve(strict=True)
 
 
 def install(cli: str, root: Path, env: dict[str, str], *, role: str = "publisher") -> Path:
@@ -89,7 +88,7 @@ def install(cli: str, root: Path, env: dict[str, str], *, role: str = "publisher
     sdk_link = target / "node_modules/@kb-labs/sdk"
     sdk_link.parent.mkdir(parents=True)
     sdk_link.symlink_to(sdk_path(env), target_is_directory=True)
-    subprocess.run(["node", "build.mjs"], cwd=target, env=env, check=True, capture_output=True, text=True)
+    run_command(["node", "build.mjs"], cwd=target, env=env, check=True, capture_output=True, text=True)
     call(cli, root, ["marketplace", "plugins", "add", "--link", str(target.relative_to(root))], env)
     return target
 
@@ -107,7 +106,7 @@ def restrict_reader(target: Path, env: dict[str, str]) -> None:
     manifest = target / "manifest.js"
     manifest.write_text(manifest.read_text().replace(
         "activity: { read: true, publish: true, update: true }", "activity: { read: true }"))
-    subprocess.run(["node", "build.mjs"], cwd=target, env=env, check=True, capture_output=True, text=True)
+    run_command(["node", "build.mjs"], cwd=target, env=env, check=True, capture_output=True, text=True)
 
 
 def check_source_scopes(cli: str, a: Path, b: Path, env: dict[str, str], marker: str, root: dict,
@@ -212,7 +211,7 @@ def activity_plugin_journey(project_a: Path, project_b: Path, env: dict[str, str
         finished = invoke(cli, project_a, env, "finish", marker, root["id"])
         if finished["child"]["parentId"] != root["id"] or finished["root"]["status"] != "completed":
             return "Plugin did not complete its linked child and root"
-    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
+    except (ValueError, KeyError, TypeError, OSError, ProcessError) as error:
         return str(error)
     finally:
         for root, path, role in reversed(installed):
@@ -278,7 +277,7 @@ jobs:
         # The second step only reads. It must not publish another record.
         if len([record for record in records if record.get("parentId") == step_id]) != 1:
             return "Read-only plugin invocation created extra work"
-    except (ValueError, KeyError, TypeError, OSError, StopIteration, subprocess.SubprocessError) as error:
+    except (ValueError, KeyError, TypeError, OSError, StopIteration, ProcessError) as error:
         return str(error)
     finally:
         workflow.unlink(missing_ok=True)

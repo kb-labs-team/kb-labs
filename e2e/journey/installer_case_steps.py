@@ -19,7 +19,6 @@ import shlex
 import socket
 import stat
 import sys
-import subprocess
 import tempfile
 import tarfile
 import threading
@@ -47,6 +46,10 @@ from installed_fixture import (
 )
 from invocations import (
     CompletedProcess,
+    Process,
+    ProcessTimeout,
+    start_interactive_process,
+    store_report_secret,
     decode_ux_error_result,
     decode_ux_success_result,
     read_kb_create_cli_result,
@@ -281,7 +284,7 @@ def component_profile_environment(base: Mapping[str, str], home: Path, project: 
     return child_env
 
 
-def start_historical_workflow_port_holder(port: int = 7778) -> subprocess.Popen[str] | None:
+def start_historical_workflow_port_holder(port: int = 7778) -> Process[str] | None:
     """Start an unrelated child listener, or preserve an existing listener untouched."""
     source = (
         "import socket, sys, time\n"
@@ -295,8 +298,7 @@ def start_historical_workflow_port_holder(port: int = 7778) -> subprocess.Popen[
         "print('listening', flush=True)\n"
         "time.sleep(3600)\n"
     )
-    process = subprocess.Popen([sys.executable, "-c", source, str(port)],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    process = start_interactive_process([sys.executable, "-c", source, str(port)])
     ready, _, _ = select.select([process.stdout], [], [], 5)
     if not ready:
         process.terminate()
@@ -314,14 +316,14 @@ def start_historical_workflow_port_holder(port: int = 7778) -> subprocess.Popen[
     return process
 
 
-def stop_historical_workflow_port_holder(process: subprocess.Popen[str] | None) -> None:
+def stop_historical_workflow_port_holder(process: Process[str] | None) -> None:
     """Stop only the child listener created by start_historical_workflow_port_holder."""
     if process is None or process.poll() is not None:
         return
     process.terminate()
     try:
         process.communicate(timeout=5)
-    except subprocess.TimeoutExpired:
+    except ProcessTimeout:
         process.kill()
         process.communicate(timeout=5)
 
@@ -557,9 +559,9 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         if not registry:
                             raise RuntimeError("MCP component checks require the installed Journey package registry")
                         (home / ".npmrc").write_text(f"registry={registry}\n", encoding="utf-8")
+                        store_report_secret(child_env, "OPENAI_API_KEY", "kb-labs-s348-mock-key", "MCP fixture")
                         child_env.update({
                             "NPM_CONFIG_REGISTRY": registry,
-                            "OPENAI_API_KEY": "kb-labs-s348-mock-key",
                             "KB_JOURNEY_PLATFORM_ROOT": str(root),
                             "KB_JOURNEY_PROJECT_FIXTURES_FILE": str(home / "project-fixtures.json"),
                             "GATEWAY_URL": gateway_url,

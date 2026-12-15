@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path'
 import { errorCatalog } from '@kb-labs/core-platform/error-envelope'
 import { connectToInstalledStudio, openInstalledStudio } from '../../installed-studio'
-import { runProcessSync } from '../../../kb-command'
+import { restartPlatform } from '../../../kb-command'
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
 const analyticsStatsUnsupported = errorCatalog.codes.find(({ code }) => code === 'KB_ANALYTICS_STATS_UNSUPPORTED')
@@ -141,9 +141,7 @@ test('Installed analytics preserves recorded activity across restart @S-347.1 @S
   if (!initial.llm.calls) await expect(page.getByText('No model usage recorded', { exact: true }).first()).toBeVisible()
   const kb = requireFixture('KB_STUDIO_KB_BIN')
   const root = requireFixture('KB_PLATFORM_ROOT')
-  runProcessSync(join(dirname(kb), 'kb-create'), ['restart', '--platform-root', root, '--json'], {
-    timeout: 300_000, stdio: 'pipe',
-  })
+  restartPlatform(join(dirname(kb), 'kb-create'), root)
   await verifyEvent()
   const after = page.waitForResponse(r => r.url().includes('/plugins/analytics/overview'))
   await page.reload()

@@ -26,7 +26,7 @@ test('installer journey uploads v3 case records and relative evidence artifacts 
   }
 
   assert.equal(restore.with.path, '.journey/reports');
-  assert.equal(restore.with['merge-multiple'], true, 'restoration keeps report-relative evidence refs resolvable');
+  assert.notEqual(restore.with['merge-multiple'], true, 'artifact scopes preserve report-relative evidence refs');
 });
 
 test('hosted PC-001 diagnostic runs independently of the legacy release gate', () => {

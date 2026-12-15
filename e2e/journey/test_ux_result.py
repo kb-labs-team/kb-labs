@@ -54,6 +54,12 @@ from invocations import (decode_ux_error_result, decode_ux_success_result, descr
 from test_catalog_exit_status import catalogued_exit
 
 PROCESS_OWNER = "invocations.py"
+# Native bootstrap supervisors own process groups before the Journey invocation
+# environment exists. Ordinary Journey steps remain restricted to invocations.
+NATIVE_PROCESS_OWNERS = {
+    "native_launcher.py", "native_registry.py", "native_process_group.py", "native_source_clean.py",
+}
+
 PROCESS_MODULE_FAMILIES = {
     "subprocess": "launches processes and creates completed results",
     "pty": "creates terminal-backed child processes",
@@ -241,7 +247,8 @@ def journey_modules_for_process_import_rail(journey_root: Path) -> list[Path]:
     owner = journey_root / PROCESS_OWNER
     return sorted(path for path in journey_root.rglob("*.py")
                   if path.is_file() and not fnmatch.fnmatchcase(path.name, "test_*.py")
-                  and path != owner and "__pycache__" not in path.parts)
+                  and path != owner and path.name not in NATIVE_PROCESS_OWNERS
+                  and "__pycache__" not in path.parts)
 
 
 class UxResultDecodeTests(unittest.TestCase):
@@ -419,7 +426,9 @@ class JourneyProcessOwnershipTests(unittest.TestCase):
     def test_runtime_process_creation_is_confined_to_invocations_owner(self):
         root = Path(__file__).resolve().parents[2]
         sites = _process_creation_sites(root)
-        self.assertEqual(set(sites), {"e2e/journey/invocations.py"}, sites)
+        self.assertEqual(set(sites), {"e2e/journey/invocations.py"} | {
+            f"e2e/journey/{name}" for name in NATIVE_PROCESS_OWNERS
+        }, sites)
 
     def test_runtime_process_creation_rail_detects_imported_aliases_outside_owner(self):
         import tempfile

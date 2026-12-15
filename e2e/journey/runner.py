@@ -16,7 +16,6 @@ import platform
 import re
 import stat
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -80,6 +79,7 @@ from invocations import (
     catalogued_error_hint,
     invocation_context,
     open_http,
+    probe_harness_command,
     print_report_text,
     read_kb_create_cli_result,
     read_ux_cli_result,
@@ -869,14 +869,8 @@ def sample_pnpm_rss(_root_pid: int) -> float:
             except (FileNotFoundError, PermissionError, ProcessLookupError, ValueError, OSError):
                 continue
         return peak_kib / 1024
-    try:
-        result = subprocess.run(
-            ["ps", "-axo", "pid=,rss=,command="], capture_output=True, text=True,
-            timeout=5, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return 0.0
-    if result.returncode != 0:
+    result = probe_harness_command(["ps", "-axo", "pid=,rss=,command="], timeout=5)
+    if result is None:
         return 0.0
     for line in result.stdout.splitlines():
         fields = line.strip().split(None, 2)
@@ -1231,6 +1225,22 @@ def human_text_is_clean(output: str):
     if "goroutine " in output or re.search(r"(?m)^panic:", output) or "stack trace" in output.lower():
         fail("human output contains a stack trace")
 
+
+def capture_clean_install_case_evidence() -> None:
+    """Capture installed configuration while the platform still exists."""
+    global CLEAN_INSTALL_EVIDENCE_CAPTURE
+    if CASE_JOURNEY is None:
+        return
+    evidence_case_run = CASE_JOURNEY.result().__dict__["case_run"]
+    if any(claim.get("claimId") == "PC-001.2" and claim.get("kind", "journey") == "journey"
+           for claim in evidence_case_run.get("claims", [])):
+        report_root = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).parent
+        CLEAN_INSTALL_EVIDENCE_CAPTURE = capture_clean_install_artifacts(
+            report_root=report_root, run_id=CLEAN_INSTALL_EVIDENCE_RUN_ID, claim_id="PC-001.2",
+            config_path=PLATFORM_CURRENT / layout_value("generatedRuntimeConfig"),
+            installation_root=PLATFORM,
+            invocation_log_path=CLEAN_INSTALL_ATTEMPT_ROOT / "invocations" / "calls.jsonl",
+        )
 
 def _journey_evidence_profile() -> dict[str, str]:
     return clean_install_evidence_profile()
@@ -2320,22 +2330,13 @@ def _main(*, update_variant_runner=None):
                     "successful install did not leave a running, reachable host", cases=["S-040.3"],
                     requires=("step:candidate provenance",),
                     runners=("human:default", "human:nondefault"))
-    record_case("clean install leaves a running host and reports its resolved plan",
-                install_running and install_plan_summary_ok and install_marketplace_ok
-                and (mode != "secured" or first_admin_shown_once),
-                "install did not leave a reachable host, return its Commit Marketplace receipt and resolved plan, or return the secured credential exactly once",
-                cases=["PC-001.2"], requires=("step:candidate provenance",),
-                runners=("agent:commit", "agent-secured:commit", "service-local:explore",
-                         "service-secured:explore"))
-    evidence_case_run = CASE_JOURNEY.result().__dict__["case_run"]
-    if any(claim.get("claimId") == "PC-001.2" and claim.get("kind", "journey") == "journey"
-           for claim in evidence_case_run.get("claims", [])):
-        report_root = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).parent
-        CLEAN_INSTALL_EVIDENCE_CAPTURE = capture_clean_install_artifacts(
-            report_root=report_root, run_id=CLEAN_INSTALL_EVIDENCE_RUN_ID, claim_id="PC-001.2",
-            config_path=PLATFORM_CURRENT / layout_value("generatedRuntimeConfig"),
-            installation_root=PLATFORM,
-            invocation_log_path=CLEAN_INSTALL_ATTEMPT_ROOT / "invocations" / "calls.jsonl",
+    if FRONT_DOOR != "human" or VARIANT.endswith("secured"):
+        CASE_JOURNEY.step(
+            "clean install leaves a running host and reports its resolved plan", "platform.install",
+            lambda: None if (install_running and install_plan_summary_ok and install_marketplace_ok
+                             and (mode != "secured" or first_admin_shown_once)) else
+            "install did not leave a reachable host, return its Commit Marketplace receipt and resolved plan, or return the secured credential exactly once",
+            role="lifecycle",
         )
     installed_doctor, _ = run([launcher, "doctor", "--platform-root", str(PLATFORM), "--json"],
                               env=env, timeout=120)
@@ -2857,6 +2858,8 @@ def _main(*, update_variant_runner=None):
                 if group is INSTALLER_CASE_GROUP:
                     installer_case_journey = fixture_journey
                 replay_steps(fixture_journey, CASE_JOURNEY)
+                if group is INSTALLER_CASE_GROUP:
+                    capture_clean_install_case_evidence()
 
             for group in fixture_groups:
                 key = fixture_group_keys[group]

@@ -945,6 +945,16 @@ def run_command(argv: list[str], *, cwd: str | Path | None = None,
     return result
 
 
+# Interactive harness fixtures need direct ownership of their pipes and lifetime.
+Process = subprocess.Popen
+ProcessTimeout = subprocess.TimeoutExpired
+ProcessError = subprocess.SubprocessError
+
+
+def start_interactive_process(argv: list[str]) -> subprocess.Popen[str]:
+    return subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
 def run_harness_command(argv: list[str], *, timeout: float = 300) -> subprocess.CompletedProcess[str]:
     """Run harness infrastructure commands through the shared process owner."""
     return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)

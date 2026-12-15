@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
+import { runProcessSync } from '../../../kb-command'
 import { join } from 'node:path'
 
 const enabled = process.env.KB_STUDIO_FIRST_TIER_JOURNEY === '1' &&
@@ -14,7 +14,7 @@ function fixture(command: string, ...args: string[]): unknown {
     ? '/opt/kb-journey/e2e/journey/activity_plugin_fixture.py'
     : workspace ? join(workspace, 'e2e/journey/activity_plugin_fixture.py') : undefined
   if (!script) throw new Error('The Activity plugin fixture path is unavailable')
-  const output = execFileSync('python3', [script, command, ...args], {
+  const output = runProcessSync('python3', [script, command, ...args], {
     encoding: 'utf8', env: { ...process.env, KB_JOURNEY_CLI_PATH: process.env.KB_STUDIO_KB_BIN },
     timeout: 180_000,
   })

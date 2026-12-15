@@ -44,7 +44,7 @@ export async function marketplaceFixture(page: Page) {
     if (request.method() !== 'GET') state.requests.push({ path, body })
     if (path === '/api/auth/me') return respond(route, { userId: 'local-admin', email: 'local-admin', tenantId: 'local', namespaceId: 'local' })
     if (path === '/api/auth/permissions') return respond(route, { permissions: ['platform-settings:read', 'platform-settings:write', 'plugins:read', 'plugins:write', 'activity:read', 'activity:publish', 'activity:update'] })
-    const activityProject = /^\/api\/v1\/projects\/([^/]+)\/rest\/activity\/activity\.(snapshot|changes|read|notifications)$/.exec(path)
+    const activityProject = path.match(/^\/api\/v1\/projects\/([^/]+)\/rest\/activity\/activity\.(snapshot|changes|read|notifications)$/)
     if (activityProject) {
       const item = state.activity.get(decodeURIComponent(activityProject[1]!))
       if (activityProject[2] === 'snapshot') return respond(route, { records: item ? [item] : [], cursor: 'fixture' })
@@ -52,7 +52,7 @@ export async function marketplaceFixture(page: Page) {
       if (activityProject[2] === 'read') return respond(route, { record: item, actions: [] })
       return respond(route, { records: [] })
     }
-    const registryProject = /^\/api\/v1\/projects\/([^/]+)\/rest\/studio\/registry$/.exec(path)
+    const registryProject = path.match(/^\/api\/v1\/projects\/([^/]+)\/rest\/studio\/registry$/)
     if (registryProject) {
       const entry = state.installed.get(decodeURIComponent(registryProject[1]!))
       return respond(route, {

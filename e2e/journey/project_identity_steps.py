@@ -909,8 +909,7 @@ def run_project_identity_steps(journey: Journey, repo_root: Path) -> None:
 
 def run_mcp_project_identity_step(journey: Journey, repo_root: Path) -> None:
     """Verify MCP client configuration keeps the registered owner from nested and worktree cwd."""
-    import subprocess
-
+    
     cli = repo_root / "cli/bin/dist/bin.js"
 
     def verify() -> str | None:
@@ -930,7 +929,7 @@ def run_mcp_project_identity_step(journey: Journey, repo_root: Path) -> None:
             )
 
             def git(*args: str, cwd: Path) -> str | None:
-                result = subprocess.run(
+                result = run_command(
                     ["git", *args], cwd=cwd, env=env,
                     capture_output=True, text=True, check=False, timeout=30,
                 )

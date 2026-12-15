@@ -19,3 +19,9 @@ export function runKbCommand(
   }
   return runProcessSync(executable, [...path, ...arguments_], options)
 }
+
+export function restartPlatform(executable: string, root: string): string {
+  return runProcessSync(executable, ['restart', '--platform-root', root, '--json'], {
+    timeout: 300_000, stdio: 'pipe',
+  })
+}

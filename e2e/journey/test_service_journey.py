@@ -2264,6 +2264,15 @@ raise SystemExit(1)
 
             def fake_runner(command, **kwargs):
                 calls.append(command)
+                if command[:3] == ["kb", "marketplace", "install"]:
+                    lock = Path(kwargs["cwd"]) / ".kb" / "marketplace.lock"
+                    lock.parent.mkdir(parents=True, exist_ok=True)
+                    contents = json.loads(lock.read_text()) if lock.exists() else {"plugins": {}}
+                    package = command[3].split("@", 2)
+                    package_id = "@".join(package[:2])
+                    contents["plugins"][package_id] = {"package": package_id, "version": "2.120.1"}
+                    lock.write_text(json.dumps(contents))
+                    return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {}}), "")
                 if command[:3] == ["kb", "config", "set"]:
                     return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {"file": "/tmp/kb.config.jsonc"}}), "")
                 if command[:2] == ["kb-create", "restart"]:

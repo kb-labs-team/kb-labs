@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 import os
 import shlex
-import subprocess
 import tempfile
 import time
 from pathlib import Path
 from typing import Callable
 
+from invocations import run_command
 from installed_fixture import configure_hermetic_cli_fixture
 from service_steps import Journey
 from workflow_steps import _json_cli, _run_id, _terminal_run, _workflow_run_list_data
@@ -26,7 +26,7 @@ def run_project_reregistration_step(journey: Journey, repo_root: Path) -> None:
                 source_config=repo_root / ".kb" / "kb.config.jsonc")
 
             def invoke(*args: str) -> dict:
-                result = subprocess.run(
+                result = run_command(
                     ["node", str(cli), *args], cwd=project, env=env,
                     capture_output=True, text=True, check=False, timeout=120)
                 raw = result.stdout + result.stderr
@@ -154,7 +154,7 @@ def run_project_queue_lifecycle_probe(journey: Journey, *, env: dict[str, str],
             try:
                 for root in roots:
                     root.mkdir()
-                    initialized = subprocess.run(["git", "init", "--quiet", str(root)], capture_output=True,
+                    initialized = run_command(["git", "init", "--quiet", str(root)], capture_output=True,
                                                  text=True, check=False, timeout=30)
                     if initialized.returncode:
                         raise AssertionError(f"could not initialize {root.name}: {initialized.stderr}")

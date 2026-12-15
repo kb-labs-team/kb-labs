@@ -1240,7 +1240,8 @@ thread.join()
         receipt_path.parent.mkdir(parents=True)
         install_receipt = {
             "id": "receipt-main",
-            "plan": {"request": {"scenarioId": "commit"},
+            "plan": {"request": {"scenarioId": "commit", "marketplaceInstallSpecs": ["@kb-labs/commit@1.0.0"]},
+                     "releaseDigest": "a" * 64,
                      "serviceGraph": {"platformVersion": "2.120.1"},
                      "artifacts": [{"id": "fixture-package", "kind": "plugin",
                                     "package": "@kb-labs/fixture-package", "version": "1.0.0"}]},
@@ -1253,7 +1254,7 @@ thread.join()
             selected_owners = {
                 "PC-001.2,PC-002.3,PC-002.8": {
                     "candidate provenance": ["PC-001.2", "PC-002.3", "PC-002.8"],
-                    "clean install leaves a running host and reports its resolved plan": ["PC-001.2"],
+                    "report package-manager stderr when exact-artifact apply fails": ["PC-001.2"],
                     "platform readiness (gateway + baseline project and selected services)": ["PC-002.3"],
                     "registered project runtime identity": ["PC-002.8"],
                 },
@@ -1536,7 +1537,7 @@ thread.join()
                 ("runner.verify_broken_install_doctor", {}),
                 ("runner.verify_listener_ownership", {}),
                 ("runner.run_installer_case_steps", {"side_effect": lambda **_kwargs:
-                    fixture_result("run_installer_case_steps", "PC-001.4")}),
+                    fixture_result("run_installer_case_steps", "PC-001.2" if "PC-001.2" in selection else "PC-001.4")}),
                 ("runner.run_apply_scenario_step", {"side_effect": lambda **_kwargs:
                     fixture_result("run_apply_scenario_step")}),
                 ("runner.run_invalid_request_step", {"side_effect": lambda **_kwargs:
@@ -2482,11 +2483,13 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             platform = root / "platform"
             current = platform / "current"
             receipt = current / ".kb/v2/receipt.json"
-            secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+            secret_state = current / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+            decoy_secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
             project = root / "project"
             note = project / "note.txt"
             receipt.parent.mkdir(parents=True)
-            secret_state.parent.mkdir(parents=True)
+            secret_state.parent.mkdir(parents=True, exist_ok=True)
+            decoy_secret_state.parent.mkdir(parents=True, exist_ok=True)
             project.mkdir()
             receipt.write_text('{"receipt":"test"}', encoding="utf-8")
             secret = "doctor-test-secret-sentinel"
@@ -2584,9 +2587,11 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                     platform, current = root / "platform", root / "platform/current"
                     receipt = current / ".kb/v2/receipt.json"
                     project, note = root / "project", root / "project/note.txt"
-                    secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+                    secret_state = current / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+                    decoy_secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
                     receipt.parent.mkdir(parents=True)
-                    secret_state.parent.mkdir(parents=True)
+                    secret_state.parent.mkdir(parents=True, exist_ok=True)
+                    decoy_secret_state.parent.mkdir(parents=True, exist_ok=True)
                     project.mkdir()
                     receipt.write_text('{"receipt":"test"}', encoding="utf-8")
                     note.write_bytes(b"project remains intact\n")
@@ -2810,9 +2815,9 @@ class JourneyNativePortOwnershipTests(unittest.TestCase):
         process_table = subprocess.CompletedProcess(
             ["ps"], 0, "100  2048 /usr/bin/node /usr/local/bin/pnpm install\n"
                          "101  4096 /usr/bin/node other-command\n", "")
-        with patch.object(runner.subprocess, "run", return_value=process_table) as probe:
+        with (patch.object(runner, "Path") as path,
+              patch.object(runner, "probe_harness_command", return_value=process_table) as probe):
+            path.return_value.is_dir.return_value = False
             measured = runner.sample_pnpm_rss(100)
-        probe.assert_called_once_with(
-            ["ps", "-axo", "pid=,rss=,command="], capture_output=True, text=True, timeout=5, check=False,
-        )
+        probe.assert_called_once_with(["ps", "-axo", "pid=,rss=,command="], timeout=5)
         self.assertEqual(measured, 2.0)
