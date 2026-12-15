@@ -1438,7 +1438,7 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
                lambda: run_configured_project_gateway_step(
                    journey, cli_path, platform_root=journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True),
                    gateway_url=BASE_URL, env=env),
-               cases=["S-198.14"], record_empty_success=False)
+               cases=["S-198.13", "S-198.14"], record_empty_success=False)
 
 
 def _find_project_id(payload: object) -> str:
