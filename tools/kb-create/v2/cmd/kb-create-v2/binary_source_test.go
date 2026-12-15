@@ -294,7 +294,8 @@ func TestCanaryBinaryMirrorApplyCommand(t *testing.T) {
 					t.Fatalf("digest mismatch not reported: %s", output)
 				}
 			case "404":
-				if !strings.Contains(output, mirror.URL+requests[0]) || !strings.Contains(output, "--binary-source") || !strings.Contains(output, "KB_CREATE_DOWNLOAD_BASE_URL") || strings.Contains(output, "doctor --fix") || !strings.Contains(output, contracts.ShellCommand(append([]string{"kb-create"}, args...)...)) {
+				retry, _ := retryArguments(args)
+				if !strings.Contains(output, mirror.URL+requests[0]) || !strings.Contains(output, "--binary-source") || !strings.Contains(output, "KB_CREATE_DOWNLOAD_BASE_URL") || strings.Contains(output, "doctor --fix") || !strings.Contains(output, retry) {
 					t.Fatalf("download diagnostic: %s", output)
 				}
 			}
