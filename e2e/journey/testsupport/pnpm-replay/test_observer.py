@@ -57,6 +57,17 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(exit_category(-9), "signal_kill")
         self.assertEqual(exit_category(137), "exit_137")
 
+    def test_warning_and_error_contexts_do_not_share_cause(self):
+        for text, kind in (
+            ("\u2009WARN\u2009Error: ENOENT: no such file or directory, scandir '/store/secret'", "warning_token"),
+            ("Error: ENOENT: no such file or directory", "node_error_header"),
+            ("code: 'ENOENT'", "node_error_property"),
+            ("unclassified ENOENT", "errno_token"),
+        ):
+            signal = plain_signal(text.encode(), "/project", {"PNPM_STORE_DIR": "/store"})
+            self.assertEqual(signal["kind"], kind)
+            self.assertNotIn("secret", json.dumps(signal))
+
     def test_only_bootstrap_reporter_add_is_observed(self):
         self.assertTrue(is_add(["/x/pnpm.cjs", "add", "--reporter=ndjson"]))
         self.assertFalse(is_add(["/x/pnpm.cjs", "install", "--reporter=ndjson"]))

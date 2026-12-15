@@ -56,12 +56,13 @@ class ObservationCountTests(unittest.TestCase):
     def test_plain_signal_requires_exact_filesystem_evidence(self):
         from report import terminal_failure_reason, validate
         record = {"exit": "failure", "exitCategory": "exit_1", "events": [], "textSignals": [
-            {"kind": "node_filesystem", "code": "ENOENT", "syscall": "scandir", "pathCategory": "store"}]}
+            {"kind": "node_filesystem", "code": "ENOENT", "syscall": "scandir", "pathCategory": "store", "stream": "stderr"}]}
         validate([record])
         self.assertIsNone(terminal_failure_reason([record]))
-        for kind, code in (("errno_token", "ENOENT"), ("module_not_found", "MODULE_NOT_FOUND"),
+        for kind, code in (("errno_token", "ENOENT"), ("warning_token", "ENOENT"), ("node_error_header", "ENOENT"),
+                           ("node_error_property", "ENOENT"), ("module_not_found", "MODULE_NOT_FOUND"),
                            ("heap_oom", "HEAP_OOM")):
-            signal = {"kind": kind, "code": code, "syscall": "other_or_absent", "pathCategory": "absent"}
+            signal = {"kind": kind, "code": code, "syscall": "other_or_absent", "pathCategory": "absent", "stream": "stderr"}
             changed = dict(record, textSignals=[signal])
             validate([changed])
             self.assertEqual(terminal_failure_reason([changed]), "failed_event_mismatch")

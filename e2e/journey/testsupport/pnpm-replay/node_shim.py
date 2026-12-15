@@ -66,8 +66,8 @@ def main(args):
         events = [event for observer in observers for event in observer.finish()]
         # No raw streams, paths, command arguments, or arbitrary values are written.
         signals = []
-        for observer in observers:
-            signals.extend(signal for signal in observer.signals if signal not in signals)
+        for stream, observer in zip(("stdout", "stderr"), observers):
+            signals.extend({**signal, "stream": stream} for signal in observer.signals)
         record = {"exit": "success" if status == 0 else "failure", "events": events,
                   "textSignals": signals, "exitCategory": exit_category(status)}
         fd = os.open(OUTPUT, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)

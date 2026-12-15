@@ -48,7 +48,8 @@ def summarize(line, root, env):
 
 FS_CODES = frozenset({"ENOENT", "EACCES", "EPERM", "ENOTDIR", "EISDIR", "ENOSPC",
                       "EMFILE", "ENFILE", "EIO", "EROFS", "EXDEV", "EEXIST", "ELOOP"})
-TEXT_KINDS = frozenset({"node_filesystem", "errno_token", "module_not_found", "heap_oom"})
+TEXT_KINDS = frozenset({"node_filesystem", "errno_token", "warning_token", "node_error_header",
+                        "node_error_property", "module_not_found", "heap_oom"})
 TEXT_CODES = FS_CODES | {"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "HEAP_OOM"}
 ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 FS_MESSAGE = re.compile(
@@ -65,11 +66,26 @@ def plain_signal(line, root, env):
     line = ANSI.sub(b"", line).strip()
     if not line or line.startswith(b"{"):
         return None
-    text = line.decode("utf-8", errors="replace")
+    text = line.decode("utf-8", errors="replace").strip()
+    errno_pattern = r"\b(" + "|".join(sorted(FS_CODES)) + r")\b"
+    # pnpm emits a padded WARN prefix in human output. A warning can include
+    # Node error text, so classify it before looking for a filesystem error.
+    if re.match(r"^(?:WARN(?:ING)?|warning)\b", text, re.IGNORECASE):
+        match = re.search(errno_pattern, text)
+        if match:
+            return {"kind": "warning_token", "code": match[1], "syscall": "other_or_absent", "pathCategory": "absent"}
+        return None
     match = FS_MESSAGE.search(text)
     if match and match[1].upper() in FS_CODES and match[2].lower() in SYSCALLS:
         return {"kind": "node_filesystem", "code": match[1].upper(), "syscall": match[2].lower(),
                 "pathCategory": category(match[3], root, env)}
+    for kind, pattern in (
+        ("node_error_header", r"^Error: (" + "|".join(sorted(FS_CODES)) + r"):"),
+        ("node_error_property", r"^code: ['\"](" + "|".join(sorted(FS_CODES)) + r")[ '\"]"),
+    ):
+        match = re.search(pattern, text)
+        if match:
+            return {"kind": kind, "code": match[1], "syscall": "other_or_absent", "pathCategory": "absent"}
     for code in ("ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"):
         if re.search(r"(?:Error \[" + code + r"\]|code: ['\"]" + code + r"['\"])", text):
             return {"kind": "module_not_found", "code": code, "syscall": "other_or_absent", "pathCategory": "absent"}

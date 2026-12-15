@@ -35,14 +35,15 @@ def validate(records):
                 or not isinstance(record["textSignals"], list) or len(record["textSignals"]) > 32):
             raise ValueError("invalid observation")
         for signal in record["textSignals"]:
-            if (not isinstance(signal, dict) or set(signal) != {"kind", "code", "syscall", "pathCategory"}
+            if (not isinstance(signal, dict) or set(signal) != {"kind", "code", "syscall", "pathCategory", "stream"}
                     or not isinstance(signal["kind"], str) or signal["kind"] not in TEXT_KINDS
                     or not isinstance(signal["code"], str) or signal["code"] not in TEXT_CODES
                     or not isinstance(signal["syscall"], str) or signal["syscall"] not in SYSCALLS | {"other_or_absent"}
-                    or not isinstance(signal["pathCategory"], str) or signal["pathCategory"] not in CATEGORIES):
+                    or not isinstance(signal["pathCategory"], str) or signal["pathCategory"] not in CATEGORIES
+                    or signal["stream"] not in ("stdout", "stderr")):
                 raise ValueError("invalid observation")
             kind, code = signal["kind"], signal["code"]
-            if ((kind in ("node_filesystem", "errno_token") and code not in FS_CODES)
+            if ((kind in ("node_filesystem", "errno_token", "warning_token", "node_error_header", "node_error_property") and code not in FS_CODES)
                     or (kind == "module_not_found" and code not in {"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND"})
                     or (kind == "heap_oom" and code != "HEAP_OOM")
                     or (kind == "node_filesystem" and (signal["syscall"] not in SYSCALLS or signal["pathCategory"] == "absent"))
