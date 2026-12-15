@@ -53,7 +53,7 @@ function executeCoverageCommand(context: unknown, input: unknown): unknown {
 afterEach(() => { for (const dir of dirs.splice(0)) { rmSync(dir, { recursive: true, force: true }); } });
 
 describe('qa:coverage-show evidence mode', () => {
-  it('accepts native macOS reports while retaining failed release claims', async () => {
+  it('uses local native Journey claims for release coverage and rejects supplemental smoke reports', async () => {
     const root = fixture();
     const scenario = join(root, 'docs', 'qa', 'scenarios', 'S-010-example.md');
     const catalog = readFileSync(scenario, 'utf8');
@@ -67,12 +67,24 @@ describe('qa:coverage-show evidence mode', () => {
     const run = join(root, 'runs', 'native.json');
     const ui = { warn: vi.fn(), success: vi.fn() };
     for (const [status, passed] of [['PASS', true], ['FAIL', false]] as const) {
-      writeFileSync(run, JSON.stringify(nativeCaseReport(status, 'native smoke failed')));
+      writeFileSync(run, JSON.stringify({ case_run: {
+        schema: 'kb.qa-case-run/v2', runId: 'native-journey', mode: 'local',
+        profile: { os: 'darwin' },
+        claims: ['S-298.1', 'S-261.2'].map(claimId => ({ claimId, kind: 'journey', status })),
+      } }));
       const result = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
         run, level: 'all', mode: 'local', json: true,
       } } as never);
       expect(result).toMatchObject({ schema: 'kb.qa-case-coverage/v1', releasePassed: passed });
     }
+    writeFileSync(run, JSON.stringify(nativeCaseReport('PASS')));
+    const supplemental = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
+      run, level: 'all', mode: 'local', json: true,
+    } } as never);
+    expect(supplemental).toMatchObject({ ok: false, error: {
+      code: 'KB_RUNTIME_INPUT_INVALID',
+      diagnostics: [expect.objectContaining({ message: expect.stringContaining('mode must be local or secured') })],
+    } });
   });
   it('retains step FAIL and incomplete evidence diagnostics for a failed release evaluation', async () => {
     const root = fixture();
