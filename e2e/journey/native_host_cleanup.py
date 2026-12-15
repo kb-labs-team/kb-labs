@@ -13,6 +13,11 @@ from installed_fixture import layout_value
 CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
 
 
+def _run_cleanup_command(*args, **kwargs):
+    """Launch the native supervisor's root-scoped cleanup command."""
+    return subprocess.run(*args, **kwargs)
+
+
 def _payload(result: subprocess.CompletedProcess[str], operation: str) -> dict:
     if result.returncode != 0:
         raise RuntimeError(f"kb-create {operation} exited {result.returncode}: "
@@ -30,7 +35,7 @@ def _payload(result: subprocess.CompletedProcess[str], operation: str) -> dict:
 
 
 def stop_owned_platform(platform_root: Path, launcher: Path, native_root: Path,
-                        *, runner: CommandRunner = subprocess.run) -> str | None:
+                        *, runner: CommandRunner = _run_cleanup_command) -> str | None:
     """Use kb-create's root-scoped stop and status contracts; never signal a PID directly."""
     platform_root = platform_root.resolve()
     native_root = native_root.resolve()
@@ -109,7 +114,7 @@ def owned_platform_roots(native_root: Path) -> list[tuple[Path, Path]]:
     return roots
 
 
-def stop_all_owned_platforms(native_root: Path, *, runner: CommandRunner = subprocess.run) -> list[str]:
+def stop_all_owned_platforms(native_root: Path, *, runner: CommandRunner = _run_cleanup_command) -> list[str]:
     native_root = native_root.resolve()
     failures = []
     for platform_root, launcher in owned_platform_roots(native_root):

@@ -32,7 +32,10 @@ func TestReleasePlatformRootsBuildClosureContainsTheCliAndNoSite(t *testing.T) {
 	script := filepath.Join(ws.Root, "tools", "kb-create", "scripts", "release-flow-roots.mjs")
 	out, err := exec.Command("node", script, "platform").Output()
 	if err != nil {
-		t.Fatalf("release-flow-roots resolver failed (Node 24 must be on PATH): %v", err)
+		if exit, ok := err.(*exec.ExitError); ok {
+			t.Fatalf("release-flow-roots resolver failed: %v: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		}
+		t.Fatalf("release-flow-roots resolver failed: %v", err)
 	}
 	roots := ws.FilterByName(strings.Split(strings.TrimSpace(string(out)), ","))
 	closure, err := expandBuildDependencyClosure(roots, ws.Packages)

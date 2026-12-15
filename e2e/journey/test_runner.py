@@ -1241,6 +1241,7 @@ thread.join()
         install_receipt = {
             "id": "receipt-main",
             "plan": {"request": {"scenarioId": "commit", "marketplaceInstallSpecs": ["@kb-labs/commit@1.0.0"]},
+                     "host": {"healthUrl": "http://127.0.0.1:4000/health"},
                      "releaseDigest": "a" * 64,
                      "serviceGraph": {"platformVersion": "2.120.1"},
                      "artifacts": [{"id": "fixture-package", "kind": "plugin",
@@ -1490,6 +1491,8 @@ thread.join()
             stack.enter_context(patch.object(
                 runner, "run_command", side_effect=lambda command, **kwargs: fake_run(command, **kwargs)[0]))
             stack.enter_context(patch.object(runner, "open_http", side_effect=fake_http))
+            stack.enter_context(patch.object(runner, "_listener_pids_for_port", return_value={"4242"}))
+            stack.enter_context(patch.object(runner, "_listener_process_details", return_value=(str(platform), str(platform))))
             stack.enter_context(patch.object(runner, "write_scoreboards"))
             if extra_update_group:
                 original_outer_selection_groups = runner.outer_selection_groups
