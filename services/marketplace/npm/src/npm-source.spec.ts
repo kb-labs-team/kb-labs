@@ -765,6 +765,15 @@ describe('NpmPackageSource', () => {
 
       const corepackHome = getCorepackHome();
       const pnpmScript = path.join(corepackHome, 'v1', 'pnpm', '11.4.0', 'bin', 'pnpm.cjs');
+      const wrapper = path.join(home, 'pnpm-capture.cjs');
+      const invocation = path.join(home, 'pnpm-invocation.json');
+      await fs.writeFile(wrapper, [
+        "const fs = require('node:fs');",
+        "const { spawnSync } = require('node:child_process');",
+        `fs.writeFileSync(${JSON.stringify(invocation)}, JSON.stringify(process.argv.slice(2)));`,
+        `const result = spawnSync(process.execPath, [${JSON.stringify(pnpmScript)}, ...process.argv.slice(2)], { stdio: 'inherit' });`,
+        'process.exit(result.status ?? 1);',
+      ].join('\n'));
       const storeDir = path.join(home, 'pnpm-store');
       await isolatePnpmEnvironment(home, registry.url, storeDir);
       await registry.close();
@@ -777,7 +786,7 @@ describe('NpmPackageSource', () => {
         platformRuntimeArtifacts: [],
         pnpm: {
           node: process.execPath,
-          script: pnpmScript,
+          script: wrapper,
           corepackHome,
           offline: true,
           cacheDir: path.join(home, 'pnpm-cache'),
@@ -786,6 +795,7 @@ describe('NpmPackageSource', () => {
       } });
 
       expect(installed.artifactSha256).toBe(sha256);
+      expect(JSON.parse(await fs.readFile(invocation, 'utf8'))).toEqual(expect.arrayContaining(['add', '--reporter=ndjson']));
       expect(installed.integrity).toBe(resolved.integrity);
       expect(await fs.readFile(path.join(installed.packageRoot, 'package.json'), 'utf8')).toContain(packageId);
     } finally {
@@ -1017,6 +1027,21 @@ describe('NpmPackageSource', () => {
     expect(JSON.stringify(projected)).not.toContain(storeDir);
     expect(diagnostics('pnpm.add', { stderr: 'ENOENT without syscall or quoted path /private/secret' }, context)[0])
       .not.toHaveProperty('pathCategory');
+    // pnpm 11's ndjson reporter emits the errno, syscall and path as separate
+    // fields in an error record. Preserve only the allowlisted classification.
+    const ndjson = JSON.stringify({
+      level: 'error', name: 'pnpm', code: 'ENOENT', errno: -2,
+      syscall: 'open', path: `${storeDir}/missing.tgz`,
+      err: { code: 'ENOENT', message: 'private token=not-copied' },
+    });
+    const structured = diagnostics('pnpm.add', { stdout: ndjson }, context)[0];
+    expect(structured).toMatchObject({ output: 'PNPM_OBSERVED_ERRNO_ENOENT', syscall: 'open', pathCategory: 'store' });
+    expect(JSON.stringify(structured)).not.toContain(storeDir);
+    expect(JSON.stringify(structured)).not.toContain('not-copied');
+    const invalid = JSON.stringify({ level: 'error', name: 'pnpm', code: 'ENOENT', syscall: 'open /private', path: storeDir });
+    expect(diagnostics('pnpm.add', { stdout: invalid }, context)[0]).not.toHaveProperty('syscall');
+    expect(diagnostics('pnpm.add', { stderr: `\u001b[31mENOENT\u001b[0m: no such file or directory, open '${cacheDir}/missing'` }, context)[0])
+      .toMatchObject({ syscall: 'open', pathCategory: 'cache' });
   });
 
   // case: S-054.26

@@ -389,6 +389,9 @@ export class NpmPackageSource implements MarketplaceSource {
     // so adding to the project root is intentional. Without this flag pnpm throws
     // ERR_PNPM_ADDING_TO_ROOT when a pnpm-workspace.yaml exists in the project directory.
     args.push('--ignore-workspace-root-check');
+    // Bootstrap captures subprocess output. Structured pnpm events preserve
+    // filesystem error fields for safe diagnostics without changing CLI output.
+    if (opts?.bootstrap) { args.push('--reporter=ndjson'); }
 
     const state = await snapshotPackageManagerState(root);
     let pnpmStarted = false;
@@ -619,9 +622,24 @@ function classifyNodeEnoent(
   let syscall = rawSyscall?.trim().split(/\s+/, 1)[0];
   let missingPath = code === 'ENOENT' && typeof record.path === 'string' ? record.path : undefined;
   if (!syscall || !missingPath) {
-    // Node's stable ENOENT format is parsed only when it names both the syscall
-    // and a quoted path. The path remains transient and is never returned.
-    const match = output.match(/\bENOENT: no such file or directory, (access|chmod|chown|close|copyfile|fchmod|fchown|fdatasync|fstat|fsync|ftruncate|futimes|lchown|link|lstat|mkdir|mkdtemp|open|opendir|read|readdir|readlink|realpath|rename|rmdir|scandir|spawn|stat|symlink|truncate|unlink|utimes|write) ['"]([^'"\r\n]+)['"]/);
+    // pnpm's ndjson reporter emits the error as separate fields. Only accept
+    // its error records and allowlisted syscalls. Paths remain transient.
+    const plain = output.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
+    for (const line of plain.split(/\r?\n/)) {
+      if (!line.trimStart().startsWith('{')) { continue; }
+      let event: Record<string, unknown>;
+      try { event = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+      if (!event || event.level !== 'error' || event.name !== 'pnpm' || event.code !== 'ENOENT' ||
+          !isPackageManagerSyscall(event.syscall) || typeof event.path !== 'string' || !event.path) { continue; }
+      syscall ??= event.syscall;
+      missingPath ??= event.path;
+      break;
+    }
+    if (syscall && missingPath && isPackageManagerSyscall(syscall)) {
+      return { syscall, pathCategory: classifyMissingPath(missingPath, syscall, context) };
+    }
+    // The path is never returned or retained.
+    const match = plain.match(/\bENOENT: no such file or directory, (access|chmod|chown|close|copyfile|fchmod|fchown|fdatasync|fstat|fsync|ftruncate|futimes|lchown|link|lstat|mkdir|mkdtemp|open|opendir|read|readdir|readlink|realpath|rename|rmdir|scandir|spawn|stat|symlink|truncate|unlink|utimes|write) ['"]([^'"\r\n]+)['"]/);
     if (!match) { return undefined; }
     syscall ??= match[1];
     missingPath ??= match[2];
