@@ -57,6 +57,7 @@ function TestComponent() {
           <span data-testid="userId">{auth.user.userId}</span>
           <span data-testid="email">{auth.user.email}</span>
           <span data-testid="tenantId">{auth.user.tenantId}</span>
+          <span data-testid="namespaceId">{auth.user.namespaceId}</span>
           {/* Must NOT render role */}
           {'role' in auth.user && <span data-testid="role">ROLE_LEAKED</span>}
         </>
@@ -83,7 +84,7 @@ describe('AuthProvider initial load', () => {
     vi.stubGlobal('fetch', mockFetch({
       '/api/auth/me': {
         status: 200,
-        body: success({ userId: 'local-admin', email: 'local-admin', tenantId: 'local' }),
+        body: success({ userId: 'local-admin', email: 'local-admin', tenantId: 'local', namespaceId: 'local' }),
       },
       '/api/auth/permissions': {
         status: 200,
@@ -101,6 +102,7 @@ describe('AuthProvider initial load', () => {
       expect(screen.getByTestId('status').textContent).toBe('authenticated'),
     );
     expect(screen.getByTestId('email').textContent).toBe('local-admin');
+    expect(screen.getByTestId('namespaceId').textContent).toBe('local');
   });
 
   // case: S-020.3

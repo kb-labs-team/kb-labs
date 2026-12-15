@@ -1,0 +1,97 @@
+import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
+import { ProjectMcpService, type McpServerConfig } from '../../mcp/project-service.js';
+import { effectiveInstructions, listInstructionFiles, listSkillSettings, readInstructionFile, setSkillEnabled, writeInstructionFile } from '../../workspace/project-settings.js';
+
+function stringValue(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value) { throw new Error(`Provide ${label}.`); }
+  return value;
+}
+function param(input: RestInput, key: string) {
+  return stringValue((input.params as Record<string, unknown> | undefined)?.[key], key);
+}
+function body(input: RestInput): Record<string, unknown> {
+  const value = input.body;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) { throw new Error('Provide a request body.'); }
+  return value as Record<string, unknown>;
+}
+export const skillsHandler = defineHandler({
+  async execute(ctx: PluginContextV3) { return { skills: listSkillSettings(ctx.cwd) }; },
+});
+export const skillHandler = defineHandler({
+  async execute(ctx: PluginContextV3, input: RestInput) {
+    const name = param(input, 'name');
+    const skill = listSkillSettings(ctx.cwd).find(item => item.name === name);
+    if (!skill) { throw new Error('Skill not found.'); }
+    const { readProjectSkill } = await import('../../core/prompt/project-instructions.js');
+    return { skill: { ...skill, content: readProjectSkill(ctx.cwd, name, true)!.content } };
+  },
+});
+export const setSkillHandler = defineHandler({
+  async execute(ctx: PluginContextV3, input: RestInput) {
+    const name = param(input, 'name');
+    const enabled = body(input).enabled;
+    if (typeof enabled !== 'boolean') { throw new Error('Provide enabled.'); }
+    setSkillEnabled(ctx.cwd, name, enabled);
+    return { skill: listSkillSettings(ctx.cwd).find(item => item.name === name) };
+  },
+});
+export const instructionsHandler = defineHandler({
+  async execute(ctx: PluginContextV3) {
+    return { files: listInstructionFiles(ctx.cwd).map(({ path, exists, tokenEstimate }) => ({ path, exists, tokenEstimate })) };
+  },
+});
+export const instructionHandler = defineHandler({
+  async execute(ctx: PluginContextV3, input: RestInput) {
+    return readInstructionFile(ctx.cwd, stringValue((input.query as Record<string, unknown> | undefined)?.path, 'path'));
+  },
+});
+export const saveInstructionHandler = defineHandler({
+  async execute(ctx: PluginContextV3, input: RestInput) {
+    const data = body(input);
+    if (typeof data.content !== 'string') { throw new Error('Provide content.'); }
+    return writeInstructionFile(ctx.cwd, stringValue(data.path, 'path'), data.content);
+  },
+});
+export const effectiveInstructionHandler = defineHandler({
+  async execute(ctx: PluginContextV3, input: RestInput) {
+    const path = (input.query as Record<string, unknown> | undefined)?.path;
+    if (path !== undefined && typeof path !== 'string') { throw new Error('Invalid path.'); }
+    return effectiveInstructions(ctx.cwd, path);
+  },
+});
+export const mcpServersHandler = defineHandler({
+  async execute(ctx: PluginContextV3) { return { servers: await new ProjectMcpService(ctx.cwd).list() }; },
+});
+export const saveMcpServerHandler = defineHandler({
+  async execute(ctx: PluginContextV3, input: RestInput) {
+    const config = body(input).config as McpServerConfig;
+    if (!config || typeof config !== 'object') { throw new Error('Provide server configuration.'); }
+    return { server: await new ProjectMcpService(ctx.cwd).save(config) };
+  },
+});
+export const removeMcpServerHandler = defineHandler({
+  async execute(ctx: PluginContextV3, input: RestInput) {
+    await new ProjectMcpService(ctx.cwd).remove(param(input, 'id'));
+    return { removed: true };
+  },
+});
+export const testMcpServerHandler = defineHandler({
+  async execute(ctx: PluginContextV3, input: RestInput) {
+    const data = body(input);
+    const service = new ProjectMcpService(ctx.cwd);
+    return { discovery: data.config ? await service.testConfig(data.config as McpServerConfig) : await service.test(stringValue(data.id, 'id')) };
+  },
+});
+export const mcpProposalsHandler = defineHandler({
+  async execute(ctx: PluginContextV3) { return { proposals: await new ProjectMcpService(ctx.cwd).proposals() }; },
+});
+export const approveMcpProposalHandler = defineHandler({
+  async execute(ctx: PluginContextV3, input: RestInput) {
+    return { proposal: await new ProjectMcpService(ctx.cwd).approve(param(input, 'id')) };
+  },
+});
+export const declineMcpProposalHandler = defineHandler({
+  async execute(ctx: PluginContextV3, input: RestInput) {
+    return { proposal: await new ProjectMcpService(ctx.cwd).decline(param(input, 'id')) };
+  },
+});

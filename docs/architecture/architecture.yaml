@@ -17,7 +17,7 @@ nodes:
     summary: Runtime foundation, public contracts and extension packages.
     diagram: diagrams/c2-developer-platform.mmd
     documents: [00-system-overview.md]
-    children: [core-runtime, plugin-system, gateway]
+    children: [core-runtime, plugin-system, gateway, project-context]
   - id: core-runtime
     title: Core runtime
     level: C3
@@ -25,6 +25,14 @@ nodes:
     summary: Core packages provide platform primitives and plugin execution.
     documents: [capability-abstractions.md, platform-adapter-pipeline.md, environment-execution-boundary.md, execution-isolation.md]
     children: [platform-services]
+  - id: project-context
+    title: Project context flow (target)
+    level: C3
+    parent: developer-platform
+    summary: Target flow for resolving project identity at each entry point and propagating context into project execution.
+    diagram: diagrams/project-context-flow.mmd
+    documents: [project-context-flow.md, project-context-migration.md]
+    children: []
   - id: platform-services
     title: Platform services
     level: C4

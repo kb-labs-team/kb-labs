@@ -55,3 +55,55 @@ it('returns a shared safe error envelope for plugin REST failures', async () => 
   expect(response.body).not.toContain('secret stack detail');
   await server.close();
 });
+
+// case: S-359.3
+it('binds trusted project identity and intersects Activity permissions for REST handlers', async () => {
+  const server = Fastify();
+  let descriptor: unknown;
+  const backend = backendReturning({ ok: true, data: {}, executionTimeMs: 1 });
+  const execute = backend.execute.bind(backend);
+  backend.execute = async (request, options) => {
+    descriptor = request.descriptor;
+    return execute(request, options);
+  };
+  await mountRoutes(server, {
+    ...manifest,
+    permissions: { platform: { activity: { read: true, publish: true, update: true } } },
+  }, {
+    ...options, backend,
+    resolveIdentity: () => ({
+      projectId: 'prj_0000000000000001', tenantId: 'verified-tenant',
+      permissions: ['activity:publish'],
+    }),
+  });
+  await server.inject({ method: 'GET', url: '/index', headers: { 'x-tenant-id': 'spoofed' } });
+  expect(descriptor).toMatchObject({
+    projectId: 'prj_0000000000000001', tenantId: 'verified-tenant',
+    hostContext: { tenantId: 'verified-tenant' },
+    permissions: { platform: { activity: { read: false, publish: true, update: false } } },
+  });
+  await server.close();
+});
+
+// case: S-359.3
+it('ignores caller identity headers when no trusted identity is resolved', async () => {
+  const server = Fastify();
+  let descriptor: unknown;
+  const backend = backendReturning({ ok: true, data: {}, executionTimeMs: 1 });
+  const execute = backend.execute.bind(backend);
+  backend.execute = async (request, options) => {
+    descriptor = request.descriptor;
+    return execute(request, options);
+  };
+  await mountRoutes(server, {
+    ...manifest, permissions: { platform: { activity: { publish: true } } },
+  }, { ...options, backend });
+  await server.inject({ method: 'GET', url: '/index', headers: { 'x-tenant-id': 'spoofed' } });
+  expect(descriptor).toMatchObject({
+    permissions: { platform: { activity: { read: false, publish: false, update: false } } },
+  });
+  expect(descriptor).not.toHaveProperty('tenantId');
+  expect(descriptor).not.toHaveProperty('projectId');
+  expect(descriptor).not.toHaveProperty('hostContext.tenantId');
+  await server.close();
+});

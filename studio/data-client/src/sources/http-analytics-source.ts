@@ -19,7 +19,7 @@ import type {
  * Calls REST API /v1/analytics/* endpoints
  */
 export class HttpAnalyticsSource implements AnalyticsDataSource {
-  constructor(private readonly client: HttpClient, private readonly projectId?: string) {}
+  constructor(private readonly client: HttpClient, readonly projectId?: string) {}
 
   private path(path: string): string {
     if (!this.projectId) {throw new Error('Select a project to view project analytics.');}

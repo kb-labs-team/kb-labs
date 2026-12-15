@@ -30,6 +30,7 @@
  * ```
  */
 
+import { randomUUID } from 'node:crypto';
 import type {
   ILLM,
   LLMOptions,
@@ -38,6 +39,7 @@ import type {
   LLMToolCallOptions,
   LLMToolCallResponse,
   LLMProtocolCapabilities,
+  LLMCapabilityOptions,
 } from '@kb-labs/core-platform';
 import type { ITransport } from '../transport/transport';
 import { RemoteAdapter } from './remote-adapter';
@@ -74,11 +76,8 @@ export class LLMProxy extends RemoteAdapter<ILLM> implements ILLM {
     return (await this.callRemote('complete', [prompt, options])) as LLMResponse;
   }
 
-  getProtocolCapabilities(): LLMProtocolCapabilities {
-    return {
-      cache: { supported: false },
-      stream: { supported: false },
-    };
+  async getProtocolCapabilities(options?: LLMCapabilityOptions): Promise<LLMProtocolCapabilities> {
+    return await this.callRemote('getProtocolCapabilities', options ? [options] : []) as LLMProtocolCapabilities;
   }
 
   /**
@@ -115,7 +114,21 @@ export class LLMProxy extends RemoteAdapter<ILLM> implements ILLM {
     messages: LLMMessage[],
     options: LLMToolCallOptions
   ): Promise<LLMToolCallResponse> {
-    return (await this.callRemote('chatWithTools', [messages, options])) as LLMToolCallResponse;
+    const { signal, onTextDelta, ...requestOptions } = options;
+    const streamId = onTextDelta ? randomUUID() : undefined;
+    const unsubscribe = streamId ? this.getTransport().onPushMessage?.((message) => {
+      if (typeof message !== 'object' || message === null || !('type' in message)
+        || message.type !== 'llm:delta' || !('streamId' in message) || message.streamId !== streamId
+        || !('chunk' in message) || typeof message.chunk !== 'string') { return; }
+      onTextDelta?.(message.chunk);
+    }) : undefined;
+    try {
+      return (await this.callRemote('chatWithTools', [
+        messages, streamId ? { ...requestOptions, streamId } : requestOptions,
+      ], undefined, signal)) as LLMToolCallResponse;
+    } finally {
+      unsubscribe?.();
+    }
   }
 }
 

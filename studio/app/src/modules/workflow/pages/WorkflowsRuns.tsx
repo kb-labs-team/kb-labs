@@ -3,21 +3,20 @@
  * All workflow runs list — Triage / Board / Table views
  */
 
-import { useMutateData } from '@kb-labs/studio-hooks';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  UIButton, UISelect, UIIcon, useUIMessage } from '@kb-labs/studio-ui-kit';
-import { useData } from '@kb-labs/studio-hooks';
+  UIButton, UISelect, UIIcon } from '@kb-labs/studio-ui-kit';
+import { useData, useMutateData } from '@kb-labs/studio-hooks';
 import type { WorkflowRun, WorkflowInfo } from '@kb-labs/workflow-contracts';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
-import { UIPage, UIPageHeader, UICard } from '@kb-labs/studio-ui-kit';
+import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import { ViewModeSelector } from '../components/shared/ViewModeSelector';
 import { TriageView } from '../components/triage/TriageView';
 import { BoardView } from '../components/board/BoardView';
 import { TableView } from '../components/table/TableView';
 import { RunWorkflowModal } from '../components/RunWorkflowModal';
-import { useWorkflowProject } from '../components/shared/WorkflowProjectPicker';
+import { useProjectContext } from '@/providers/project-context-provider';
 
 type ViewMode = 'triage' | 'board' | 'table';
 
@@ -29,11 +28,12 @@ const VIEWS = {
 
 export default function WorkflowsRuns() {
   const navigate = useNavigate();
-  const [messageApi, contextHolder] = useUIMessage();
   const [viewMode, setViewMode] = useState<ViewMode>('triage');
   const [filters, setFilters] = useState<{ limit: number; status?: string }>({ limit: 50 });
   const [runModalOpen, setRunModalOpen] = useState(false);
-  const { projectId, picker, hasProjects } = useWorkflowProject();
+  const { projectId: selectedProjectId } = useProjectContext();
+  const projectId = selectedProjectId ?? '';
+  const hasProjects = Boolean(selectedProjectId);
 
   const { data, isLoading, refetch } = useData<{ runs: WorkflowRun[]; total: number }>(projectWorkflowEndpoint(projectId, 'runs'), {
     params: { limit: filters.limit, ...(filters.status ? { status: filters.status } : {}) },
@@ -41,20 +41,17 @@ export default function WorkflowsRuns() {
     pollingMs: viewMode !== 'table' ? 5000 : undefined,
   });
   const { data: workflowsData } = useData<{ workflows: WorkflowInfo[] }>(projectWorkflowEndpoint(projectId, 'workflows'), { params: { limit: 100 }, enabled: hasProjects });
-
-  const runWorkflowMutation = useMutateData<
-    { workflowId: string; input: Record<string, unknown> },
-    { runId: string; status: string }
-  >(
-    (p) => projectWorkflowEndpoint(projectId, `workflows/${encodeURIComponent(p.workflowId)}/runs`),
-    { mapBody: (p) => ({ inputs: p.input }) },
+  const runWorkflowMutation = useMutateData<{ workflowId: string; input: Record<string, unknown> }, { runId: string }>(
+    (params) => projectWorkflowEndpoint(projectId, `workflows/${encodeURIComponent(params.workflowId)}/runs`),
+    { mapBody: (params) => ({ inputs: params.input }) },
   );
 
+
   const runs = data?.runs ?? [];
+  const openRun = (id: string) => navigate(`/p/workflows/runs/${encodeURIComponent(id)}`, { state: { workflowName: runs.find(run => run.id === id)?.name } });
 
   return (
     <UIPage width="full">
-      {contextHolder}
       <UIPageHeader
         title="Workflow Runs"
         description={hasProjects ? 'Workflow executions for the selected project' : 'Register a project to view workflow executions'}
@@ -64,10 +61,10 @@ export default function WorkflowsRuns() {
           { title: 'Runs' },
         ]}
         actions={
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <ViewModeSelector views={VIEWS} current={viewMode} onChange={setViewMode} />
-            {picker}
             <UIButton
+              aria-label="Refresh workflow runs"
               icon={<UIIcon name="ReloadOutlined" spin={isLoading} />}
               onClick={() => refetch()}
             />
@@ -114,32 +111,23 @@ export default function WorkflowsRuns() {
 
       {/* View */}
       {viewMode === 'triage' && (
-        <TriageView runs={runs} onRunClick={(id) => navigate(`/p/workflows/runs/${id}`)} />
+        <TriageView runs={runs} onRunClick={openRun} />
       )}
       {viewMode === 'board' && (
-        <BoardView runs={runs} onRunClick={(id) => navigate(`/p/workflows/runs/${id}`)} />
+        <BoardView runs={runs} onRunClick={openRun} />
       )}
       {viewMode === 'table' && (
-        <UICard>
-          <TableView runs={runs} loading={isLoading} onRunClick={(id) => navigate(`/p/workflows/runs/${id}`)} />
-        </UICard>
+        <TableView runs={runs} loading={isLoading} onRunClick={openRun} />
       )}
 
       <RunWorkflowModal
         open={runModalOpen}
         workflows={workflowsData?.workflows ?? []}
-        loading={runWorkflowMutation.isLoading}
         onClose={() => setRunModalOpen(false)}
-        onRun={(workflowId, input) => {
-          runWorkflowMutation.mutate({ workflowId, input }, {
-            onSuccess: (data) => {
-              setRunModalOpen(false);
-              navigate(`/p/workflows/runs/${data.runId}`);
-            },
-            onError: (err) => {
-              messageApi.error(`Failed to start workflow "${workflowId}": ${err.message}`);
-            },
-          });
+        onRun={async (workflowId, input) => {
+          const result = await runWorkflowMutation.mutateAsync({ workflowId, input });
+          const workflowName = workflowsData?.workflows.find((workflow) => workflow.id === workflowId)?.name ?? workflowId;
+          navigate(`/p/workflows/runs/${encodeURIComponent(result.runId)}`, { state: { workflowName } });
         }}
       />
     </UIPage>

@@ -15,17 +15,19 @@ import type { Turn, TurnDelta } from '../contracts/index.js';
 export interface TurnReducerState {
   turnsById: Map<string, Turn>;
   lastSeq: number;
+  /** Patches from the latest event, or null when the cursor came from a snapshot. */
+  seenPatches: Set<string> | null;
 }
 
 export function createInitialState(): TurnReducerState {
-  return { turnsById: new Map(), lastSeq: 0 };
+  return { turnsById: new Map(), lastSeq: 0, seenPatches: null };
 }
 
 /** Seed state from a full projection (cold-start snapshot or gap-recovery resume). */
 export function loadProjection(turns: Turn[], seq: number): TurnReducerState {
   const turnsById = new Map<string, Turn>();
   for (const t of turns) { turnsById.set(t.id, t); }
-  return { turnsById, lastSeq: seq };
+  return { turnsById, lastSeq: seq, seenPatches: null };
 }
 
 /** Insert/replace a turn directly, bypassing delta application — used for
@@ -40,7 +42,7 @@ export function setTurn(state: TurnReducerState, turn: Turn): TurnReducerState {
 /** Advance the seq cursor without touching turns — used when a message
  * (like run:completed) carries a seq but no incremental turn patch. */
 export function advanceSeq(state: TurnReducerState, seq: number): TurnReducerState {
-  return seq > state.lastSeq ? { ...state, lastSeq: seq } : state;
+  return seq > state.lastSeq ? { ...state, lastSeq: seq, seenPatches: null } : state;
 }
 
 export type ApplyDeltaResult =
@@ -50,10 +52,18 @@ export type ApplyDeltaResult =
   | { status: 'gap'; state: TurnReducerState };
 
 export function applyDelta(state: TurnReducerState, delta: TurnDelta): ApplyDeltaResult {
-  if (delta.seq <= state.lastSeq) {
+  // One persisted event may produce several patches with the same sequence.
+  // A snapshot already includes all patches through its cursor.
+  const key = delta.kind === 'turn:created'
+    ? delta.kind + ':' + delta.turn.id
+    : delta.kind + ':' + delta.turnId + ('step' in delta ? ':' + delta.step.id : '');
+  if (delta.seq < state.lastSeq || (delta.seq === state.lastSeq
+    && (!state.seenPatches || state.seenPatches.has(key)))) {
     return { status: 'duplicate', state };
   }
 
+  const seenPatches = new Set(delta.seq === state.lastSeq ? state.seenPatches : []);
+  seenPatches.add(key);
   const gap = delta.seq > state.lastSeq + 1;
   const turnsById = new Map(state.turnsById);
 
@@ -95,7 +105,7 @@ export function applyDelta(state: TurnReducerState, delta: TurnDelta): ApplyDelt
     }
   }
 
-  const nextState = { turnsById, lastSeq: delta.seq };
+  const nextState = { turnsById, lastSeq: delta.seq, seenPatches };
   return { status: gap ? 'gap' : 'applied', state: nextState };
 }
 

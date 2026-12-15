@@ -27,6 +27,7 @@ import { PlanDocumentService } from '../planning/plan-document-service.js';
 import { TaskMiddleware } from '../middleware/builtin/task-middleware';
 import { createPlanRuntimeProfile } from './plan-profile.js';
 import { promises as fs } from 'node:fs';
+import { dirname } from 'node:path';
 import { createSessionMemoryBridge } from '../core/session-memory-bridge.js';
 
 class SharedTokenBudget {
@@ -63,7 +64,7 @@ export class PlanModeHandler implements ModeHandler {
   ): Promise<TaskResult> {
     const startedAt = new Date().toISOString();
     const startMs = Date.now();
-    const sessionManager = new SessionManager(config.workingDir);
+    const sessionManager = new SessionManager(config.sessionStorageDir ?? config.workingDir);
     const sessionId = config.sessionId || `session-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     const planContext = config.mode?.context as PlanContext | undefined;
     const complexity = planContext?.complexity || 'medium';
@@ -156,6 +157,7 @@ export class PlanModeHandler implements ModeHandler {
           {
             ...config,
             mode: undefined,
+            eagerToolNames: undefined,
             maxIterations: request.maxIterations ?? Math.min(15, Math.max(5, Math.floor(effectiveMaxIterations * 0.25))),
             workingDir: request.workingDir ?? config.workingDir,
             tokenBudget: {
@@ -232,6 +234,7 @@ export class PlanModeHandler implements ModeHandler {
           ...config,
           sessionId,
           mode: undefined,
+          eagerToolNames: ['plan_write', 'plan_validate'],
           maxIterations: effectiveMaxIterations,
           tokenBudget: {
             ...config.tokenBudget,
@@ -330,6 +333,16 @@ export class PlanModeHandler implements ModeHandler {
           plan,
         };
       }
+
+      // A newly generated plan always requires a fresh approval.
+      plan.status = 'draft';
+      plan.updatedAt = new Date().toISOString();
+      delete plan.approvedAt;
+      delete plan.approvalRevision;
+      delete plan.approvalComment;
+      await fs.mkdir(dirname(planPath), { recursive: true });
+      await fs.writeFile(planPath + '.tmp', JSON.stringify(plan, null, 2), 'utf8');
+      await fs.rename(planPath + '.tmp', planPath);
 
       this.emit(config, {
         type: 'status:change',
@@ -620,8 +633,6 @@ function buildPlanAllowedTools(enableDelegation: boolean): Set<string> {
     'find_definition',
     'code_stats',
     'memory_get',
-    'memory_finding',
-    'memory_blocker',
     'archive_recall',
     'ask_user',
     'report',

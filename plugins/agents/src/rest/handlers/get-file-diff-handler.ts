@@ -5,6 +5,7 @@
 import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
 import { SessionManager } from '../../core/index.js';
 import { ChangeStore, generateUnifiedDiff, countDiffLines } from '../../history/index.js';
+import { validSessionId } from './session-organization-handler.js';
 
 interface GetFileDiffResponse {
   changeId: string;
@@ -23,14 +24,23 @@ export default defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput): Promise<GetFileDiffResponse> {
     try {
       const params = input.params as Record<string, string> | undefined;
-      const sessionId = params?.sessionId;
+      const sessionId = validSessionId(params?.sessionId);
       const changeId = params?.changeId;
       if (!sessionId) {throw new Error('Session ID is required');}
       if (!changeId) {throw new Error('Change ID is required');}
 
       const sessionManager = new SessionManager(ctx.cwd);
       const session = await sessionManager.loadSession(sessionId);
-      const workingDir = session?.workingDir || ctx.cwd;
+      if (!session) { throw new Error('Session not found'); }
+      const turnId = (input.query as { turnId?: string } | undefined)?.turnId;
+      if (turnId) {
+        const turns = await sessionManager.getTurns(sessionId);
+        const turn = turns.find(item => item.id === turnId);
+        if (!turn?.metadata.fileChanges?.some(item => item.changeId === changeId)) {
+          throw new Error('Change not found in turn');
+        }
+      }
+      const workingDir = session.workingDir || ctx.cwd;
 
       const store = new ChangeStore(workingDir);
       const change = await store.get(sessionId, changeId);

@@ -129,11 +129,20 @@ export class ObservabilityMiddleware {
     this._startedAt = Date.now();
 
     // Subscribe to bus — translate infrastructure events to UI AgentEvent stream
+    ctx.eventBus.on('llm:stream', (d) => {
+      this._emit({
+        ...makeBase('llm:stream', this.agentId, this.parentAgentId, this.sessionId),
+        data: { chunk: d.chunk },
+      } as AgentEvent);
+    });
     ctx.eventBus.on('llm:end', (d) => {
       this._totalTokens += d.promptTokens + d.completionTokens;
       this._emit({
         ...makeBase('llm:end', this.agentId, this.parentAgentId, this.sessionId),
         data: {
+          model: d.model,
+          cachedTokens: d.cachedTokens,
+          costUsd: d.costUsd,
           tokensUsed: d.promptTokens + d.completionTokens,
           promptTokens: d.promptTokens,
           completionTokens: d.completionTokens,
@@ -141,7 +150,7 @@ export class ObservabilityMiddleware {
           hasToolCalls: d.hasToolCalls,
           toolCallCount: d.toolCallCount ?? 0,
           stopReason: d.stopReason,
-          content: typeof d.content === 'string' ? d.content.slice(0, 500) : undefined,
+          content: typeof d.content === 'string' ? d.content : undefined,
         },
       } as AgentEvent);
     });
@@ -282,6 +291,9 @@ export class ObservabilityMiddleware {
   afterLLMCall(ctx: LLMCtx, result: LLMCallResult): void {
     const durationMs = Date.now() - this._llmStartedAt;
     ctx.run.eventBus.emit('llm:end', {
+      model: result.model,
+      cachedTokens: result.usage?.cachedTokens,
+      costUsd: result.usage?.costUsd,
       iteration: ctx.run.iteration,
       promptTokens: result.usage?.promptTokens ?? 0,
       completionTokens: result.usage?.completionTokens ?? 0,

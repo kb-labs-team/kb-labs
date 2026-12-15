@@ -12,6 +12,7 @@ import { studioConfig } from '../config/studio.config';
 
 interface RegistryV2ContextValue {
   registry: StudioRegistryV2;
+  registryUrl: string;
   loading: boolean;
   error: Error | null;
 }
@@ -25,6 +26,7 @@ const EMPTY_REGISTRY: StudioRegistryV2 = {
 
 const RegistryV2Context = React.createContext<RegistryV2ContextValue>({
   registry: EMPTY_REGISTRY,
+  registryUrl: '',
   loading: true,
   error: null,
 });
@@ -89,10 +91,11 @@ export function RegistryV2Provider({
   const value = React.useMemo<RegistryV2ContextValue>(
     () => ({
       registry: data ?? EMPTY_REGISTRY,
+      registryUrl: url,
       loading: isLoading || Boolean(data?.plugins.length && !federationReady),
       error: error instanceof Error ? error : null,
     }),
-    [data, isLoading, error, federationReady],
+    [data, url, isLoading, error, federationReady],
   );
 
   return (

@@ -107,6 +107,41 @@ describe('Log Routes Integration Tests', () => {
       );
     });
 
+    it('filters plugin history by plugin ID and exposes it to Studio', async () => {
+      const pluginLog = createMockLog('plugin-log', 'error', 'Plugin handler failed');
+      pluginLog.fields = {
+        pluginId: '@kb-labs/journey-workflow-command',
+        runId: 'workflow-run-270',
+        executionId: 'step-execution-270',
+      };
+      mockLogService.query = vi.fn().mockResolvedValue({
+        logs: [pluginLog], total: 1, hasMore: false, source: 'persistence',
+      });
+      mockLogService.getStats = vi.fn().mockResolvedValue({});
+
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/logs?plugin=%40kb-labs%2Fjourney-workflow-command&runId=workflow-run-270&executionId=step-execution-270&level=error',
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json().data.logs[0]).toMatchObject({
+        plugin: '@kb-labs/journey-workflow-command',
+        runId: 'workflow-run-270',
+        executionId: 'step-execution-270',
+        level: 'error',
+      });
+      expect(mockLogService.query).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pluginId: '@kb-labs/journey-workflow-command',
+          runId: 'workflow-run-270',
+          executionId: 'step-execution-270',
+          level: 'error',
+        }),
+        expect.anything(),
+      );
+    });
+
     // case: S-122.3
     it('should apply run and execution filters before paginating history', async () => {
       const matchingLog = createMockLog('log-run', 'error', 'RUN_DIAGNOSTIC_MARKER');

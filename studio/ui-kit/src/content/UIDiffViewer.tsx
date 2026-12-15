@@ -4,6 +4,7 @@
  * @demoArgs {"diff":"- const enabled = false;\n+ const enabled = true;","showLineNumbers":true,"maxHeight":320}
  */
 
+import { theme } from 'antd';
 import { UITypographyText } from '../primitives';
 
 export interface UIDiffViewerProps {
@@ -28,13 +29,6 @@ function getLineType(line: string): LineType {
   return 'context';
 }
 
-const LINE_STYLES: Record<LineType, { bg: string; border: string; color: string }> = {
-  add: { bg: 'rgba(22, 163, 74, 0.12)', border: 'var(--success, #16a34a)', color: 'var(--success, #16a34a)' },
-  remove: { bg: 'rgba(220, 38, 38, 0.12)', border: 'var(--error, #dc2626)', color: 'var(--error, #dc2626)' },
-  header: { bg: 'var(--bg-tertiary, rgba(0,0,0,0.04))', border: 'transparent', color: 'var(--text-secondary, #6b7280)' },
-  context: { bg: 'transparent', border: 'transparent', color: 'inherit' },
-};
-
 export function UIDiffViewer({
   diff,
   showLineNumbers = true,
@@ -42,6 +36,13 @@ export function UIDiffViewer({
   className,
   style,
 }: UIDiffViewerProps) {
+  const { token } = theme.useToken();
+  const lineStyles: Record<LineType, { bg: string; border: string; color: string }> = {
+    add: { bg: token.colorSuccessBg, border: token.colorSuccessBorder, color: token.colorSuccessText },
+    remove: { bg: token.colorErrorBg, border: token.colorErrorBorder, color: token.colorErrorText },
+    header: { bg: token.colorFillTertiary, border: 'transparent', color: token.colorTextSecondary },
+    context: { bg: 'transparent', border: 'transparent', color: token.colorText },
+  };
   if (!diff || diff.trim() === '') {
     return (
       <div style={{ padding: 16, textAlign: 'center' }}>
@@ -56,10 +57,10 @@ export function UIDiffViewer({
     <div
       className={className}
       style={{
-        background: 'var(--bg-tertiary, rgba(0,0,0,0.02))',
-        border: '1px solid var(--border-primary, rgba(0,0,0,0.1))',
-        borderRadius: 'var(--radius-md, 6px)',
-        fontFamily: 'Monaco, Menlo, "Courier New", monospace',
+        background: token.colorBgContainer,
+        border: `1px solid ${token.colorBorderSecondary}`,
+        borderRadius: 6,
+        fontFamily: token.fontFamilyCode,
         fontSize: 13,
         lineHeight: 1.5,
         maxHeight,
@@ -69,7 +70,7 @@ export function UIDiffViewer({
     >
       {lines.map((line, i) => {
         const type = getLineType(line);
-        const s = LINE_STYLES[type];
+        const s = lineStyles[type];
         const hasLeftBorder = type === 'add' || type === 'remove';
 
         return (
@@ -89,7 +90,7 @@ export function UIDiffViewer({
                   textAlign: 'right',
                   paddingRight: 12,
                   userSelect: 'none',
-                  color: 'var(--text-secondary, #6c757d)',
+                  color: token.colorTextSecondary,
                   fontSize: 12,
                 }}
               >

@@ -22,4 +22,4 @@ Understand that analytics stats from the in-memory fallback describe only the cu
 
 | # | Action | Expected |
 |---|--------|----------|
-| S-275.1 | Open `/analytics/overview` while the in-memory analytics adapter supplies stats | Studio displays real aggregate stats, states plainly that analytics are kept in memory and reset on restart, and shows catalog-owned hint `KB_ANALYTICS_PERSISTENCE_VOLATILE`. It does not present in-memory data as persistent history. |
+| S-275.1 | Open `/p/analytics/overview` while the in-memory analytics adapter supplies stats | Studio displays real aggregate stats, states plainly that analytics are kept in memory and reset on restart, and shows catalog-owned hint `KB_ANALYTICS_PERSISTENCE_VOLATILE`. It does not present in-memory data as persistent history. |

@@ -17,6 +17,7 @@ import type {
   TaskPlan,
 } from '../../contracts/index.js';
 import { promises as fs } from 'node:fs';
+import { publishSession } from '../session-transport.js';
 import { RunManager } from '../run-manager.js';
 import { agentSessionNotFound } from './session-errors.js';
 
@@ -107,7 +108,7 @@ export default defineHandler({
             sessionId,
             runId,
           } as unknown as AgentEvent).then((deltas) => {
-            RunManager.broadcastSessionDeltas(sessionId, deltas);
+            return publishSession(ctx, sessionId, { kind: 'deltas', deltas });
           });
         };
 
@@ -128,7 +129,8 @@ export default defineHandler({
             error: result.success ? undefined : result.summary,
           });
           const seq = await sessionManager.getCurrentSessionSeq(sessionId);
-          RunManager.broadcastRunCompleted(sessionId, {
+          await publishSession(ctx, sessionId, {
+            kind: 'run:completed',
             runId,
             success: result.success,
             summary: result.summary,
@@ -144,7 +146,8 @@ export default defineHandler({
             error: message,
           });
           const seq = await sessionManager.getCurrentSessionSeq(sessionId);
-          RunManager.broadcastRunCompleted(sessionId, {
+          await publishSession(ctx, sessionId, {
+            kind: 'run:completed',
             runId,
             success: false,
             summary: message,

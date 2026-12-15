@@ -123,7 +123,7 @@ export default defineConfig({
       // Gateway own auth routes live at /auth/* — rewrite /api/auth/* → /auth/*
       { context: ['/api/auth'], target: proxyTarget, changeOrigin: true, pathRewrite: { '^/api': '' }, on: { proxyReq: rewriteGatewayOrigin } },
       { context: ['/api'], target: proxyTarget, changeOrigin: true, ws: true, on: { proxyReq: rewriteGatewayOrigin, proxyReqWs: rewriteGatewayOrigin } },
-      { context: ['/plugins'], target: proxyTarget, changeOrigin: true, on: { proxyReq: rewriteGatewayOrigin } },
+      { context: ['/plugins/'], target: proxyTarget, changeOrigin: true, on: { proxyReq: rewriteGatewayOrigin } },
     ],
   },
   builtins: {

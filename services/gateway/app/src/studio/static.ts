@@ -212,6 +212,9 @@ export async function createStudioStatic(
   const runtimeConfig: Record<string, string> = {
     KB_API_BASE_URL: studio.apiBaseUrl ?? "/api/v1",
   };
+  if (studio.components !== undefined) {
+    runtimeConfig.KB_PLATFORM_COMPONENTS = JSON.stringify(studio.components);
+  }
   if (studio.eventsBaseUrl) {
     runtimeConfig.KB_EVENTS_BASE_URL = studio.eventsBaseUrl;
   }

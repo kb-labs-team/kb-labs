@@ -6,15 +6,11 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type {
   ClaimVerificationResult,
-  EvidenceRequirements,
-  EvidenceRecord,
   KernelState,
 } from '../../../contracts/index.js';
-import { useLLM } from '@kb-labs/sdk/hooks';
 import type { Tool, ToolContext, ToolResponseRequirements } from '../../types.js';
 
-async function hasPendingCorrectionCommit(context: ToolContext): Promise<boolean> {
-  const kernel = await context.sessionMemory?.loadKernelState();
+function hasPendingCorrectionCommit(kernel: KernelState | null | undefined): boolean {
   if (!kernel) {
     return false;
   }
@@ -22,44 +18,6 @@ async function hasPendingCorrectionCommit(context: ToolContext): Promise<boolean
     action.status !== 'done'
     && action.content.startsWith('Persist user correction via memory_correction:')
   );
-}
-
-const VERIFY_REPORT_CLAIMS_PROMPT = [
-  'Evaluate whether the proposed final agent answer is sufficiently supported by the provided session evidence.',
-  'Prefer blocking only when the answer makes unsupported code, file, architecture, or behavioral claims.',
-  'Allow simple session recall when kernel evidence is enough.',
-  'If evidence is partial, prefer warn instead of block unless the answer states unsupported details as facts.',
-  'Return strict JSON only.',
-].join(' ');
-
-async function verifyReportClaims(
-  context: ToolContext,
-  answer: string,
-): Promise<ClaimVerificationResult> {
-  const kernel = await context.sessionMemory?.loadKernelState();
-  const requirements = await resolveResponseRequirements(context, answer, kernel);
-  const evidence = kernel?.memory.evidence ?? [];
-  const recallFastPath = verifyEvidenceBackedRecall(answer, kernel, requirements);
-  if (recallFastPath) {
-    return recallFastPath;
-  }
-  const fallback = deterministicVerification(answer, kernel, requirements);
-  const llm = useLLM({ tier: 'small' });
-
-  if (!llm?.complete) {
-    return fallback;
-  }
-
-  try {
-    const response = await llm.complete(buildClaimVerificationPrompt(answer, kernel, context), {
-      systemPrompt: VERIFY_REPORT_CLAIMS_PROMPT,
-      temperature: 0,
-      maxTokens: 350,
-    });
-    return normalizeClaimVerification(response.content, fallback, evidence);
-  } catch {
-    return fallback;
-  }
 }
 
 async function resolveResponseRequirements(
@@ -79,91 +37,6 @@ async function resolveResponseRequirements(
   } catch {
     return null;
   }
-}
-
-function buildClaimVerificationPrompt(
-  answer: string,
-  kernel: KernelState | null | undefined,
-  context: ToolContext,
-): string {
-  const recentEvidence = (kernel?.memory.evidence ?? [])
-    .slice(-6)
-    .map((item) => ({
-      toolName: item.toolName ?? item.source,
-      toolInputSummary: item.toolInputSummary,
-      summary: item.summary,
-    }));
-  const archiveEvidence = (kernel?.memory.evidence ?? [])
-    .slice(-4)
-    .flatMap((item) => {
-      if (!item.toolInputSummary || !context.archiveMemory?.hasFile(item.toolInputSummary)) {
-        return [];
-      }
-      const archived = context.archiveMemory.recallByFilePath(item.toolInputSummary);
-      if (!archived) {
-        return [];
-      }
-      return [{
-        filePath: item.toolInputSummary,
-        toolName: archived.toolName,
-        excerpt: truncateText(archived.fullOutput, 1200),
-      }];
-    });
-
-  return JSON.stringify({
-    answer,
-    objective: kernel?.objective ?? kernel?.currentTask ?? '',
-    constraints: kernel?.constraints ?? [],
-    recentCorrections: kernel?.memory.corrections.slice(-3).map((item) => item.content) ?? [],
-    recentEvidence,
-    archiveEvidence,
-    schema: {
-      verdict: 'allow | warn | block',
-      rationale: 'short explanation',
-      requirements: {
-        allowsMemoryOnlyRecall: 'boolean',
-        needsDirectToolEvidence: 'boolean',
-        needsFileBackedClaims: 'boolean',
-        allowsInference: 'boolean',
-        maxUnsupportedClaims: 'number',
-      },
-      supportedClaims: ['string'],
-      unsupportedClaims: ['string'],
-    },
-  }, null, 2);
-}
-
-function normalizeClaimVerification(
-  content: string,
-  fallback: ClaimVerificationResult,
-  evidence: EvidenceRecord[],
-): ClaimVerificationResult {
-  const parsed = extractJsonObject(content);
-  if (!parsed) {
-    return fallback;
-  }
-
-  const requirements = normalizeEvidenceRequirements(parsed.requirements, fallback.requirements);
-  const verdict = parsed.verdict === 'allow' || parsed.verdict === 'warn' || parsed.verdict === 'block'
-    ? parsed.verdict
-    : fallback.verdict;
-  const supportedClaims = normalizeStringArray(parsed.supportedClaims);
-  const unsupportedClaims = normalizeStringArray(parsed.unsupportedClaims);
-  const rationale = typeof parsed.rationale === 'string' && parsed.rationale.trim()
-    ? parsed.rationale.trim()
-    : fallback.rationale;
-
-  if (verdict === 'block' && unsupportedClaims.length === 0 && evidence.length > 0) {
-    return fallback;
-  }
-
-  return {
-    verdict,
-    rationale,
-    requirements,
-    supportedClaims,
-    unsupportedClaims,
-  };
 }
 
 function deterministicVerification(
@@ -258,61 +131,6 @@ function extractMentionedFilePaths(answer: string): string[] {
   return [...new Set(matches)];
 }
 
-function normalizeEvidenceRequirements(
-  value: unknown,
-  fallback: EvidenceRequirements,
-): EvidenceRequirements {
-  if (!value || typeof value !== 'object') {
-    return fallback;
-  }
-  const input = value as Record<string, unknown>;
-  return {
-    allowsMemoryOnlyRecall: typeof input.allowsMemoryOnlyRecall === 'boolean'
-      ? input.allowsMemoryOnlyRecall
-      : fallback.allowsMemoryOnlyRecall,
-    needsDirectToolEvidence: typeof input.needsDirectToolEvidence === 'boolean'
-      ? input.needsDirectToolEvidence
-      : fallback.needsDirectToolEvidence,
-    needsFileBackedClaims: typeof input.needsFileBackedClaims === 'boolean'
-      ? input.needsFileBackedClaims
-      : fallback.needsFileBackedClaims,
-    allowsInference: typeof input.allowsInference === 'boolean'
-      ? input.allowsInference
-      : fallback.allowsInference,
-    maxUnsupportedClaims: typeof input.maxUnsupportedClaims === 'number'
-      ? input.maxUnsupportedClaims
-      : fallback.maxUnsupportedClaims,
-  };
-}
-
-function normalizeStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
-}
-
-function extractJsonObject(content: string): Record<string, unknown> | null {
-  const start = content.indexOf('{');
-  const end = content.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) {
-    return null;
-  }
-  try {
-    return JSON.parse(content.slice(start, end + 1)) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-function truncateText(value: string, maxChars: number): string {
-  const normalized = value.trim();
-  if (normalized.length <= maxChars) {
-    return normalized;
-  }
-  return `${normalized.slice(0, maxChars - 1).trimEnd()}…`;
-}
-
 /**
  * Ask parent agent for help when stuck or uncertain.
  * Sub-agents use this to escalate to the main agent for guidance.
@@ -387,13 +205,13 @@ export function createReportTool(context: ToolContext): Tool {
               description: 'How confident you are in this answer (0.0-1.0). Use 0.8+ if you found concrete evidence, 0.5-0.7 if partial, <0.5 if uncertain.',
             },
           },
-          required: ['answer', 'confidence'],
+          required: ['answer'],
         },
       },
     },
     executor: async (input: Record<string, unknown>) => {
       const answer = input.answer as string;
-      const confidence = input.confidence as number;
+      const confidence = typeof input.confidence === 'number' ? input.confidence : undefined;
 
       // In plan mode (plan_validate is in the allowed tool set), prefer
       // plan_validate before report — but don't hard-block if budget is exhausted.
@@ -415,7 +233,8 @@ export function createReportTool(context: ToolContext): Tool {
         // Plan file exists — allow report even without validation (budget fallback)
       }
 
-      if (await hasPendingCorrectionCommit(context)) {
+      const kernel = await context.sessionMemory?.loadKernelState();
+      if (hasPendingCorrectionCommit(kernel)) {
         return {
           success: false,
           output: 'BLOCKED: You must call memory_correction before report because this session has an unpersisted user correction or active instruction. Persist it first, then report.',
@@ -425,15 +244,24 @@ export function createReportTool(context: ToolContext): Tool {
         };
       }
 
-      const verification = await verifyReportClaims(context, answer);
+      const requirements = await resolveResponseRequirements(context, answer, kernel);
+      const required = requirements?.requirements;
+      const evidence = kernel?.memory.evidence ?? [];
+      if (required && ((required.needsDirectToolEvidence && evidence.length === 0)
+        || (required.needsFileBackedClaims && !evidence.some(item => item.toolName === 'fs_read')))) {
+        return {
+          success: false,
+          output: 'BLOCKED: Required tool or file evidence is missing. Read the relevant sources before reporting.',
+          metadata: { code: 'INSUFFICIENT_EVIDENCE' },
+        };
+      }
+      const verification = verifyEvidenceBackedRecall(answer, kernel, requirements)
+        ?? deterministicVerification(answer, kernel, requirements);
       if (verification.verdict === 'block') {
         return {
           success: false,
           output: `BLOCKED: Report claims are not sufficiently supported by session evidence. ${verification.rationale}`,
-          metadata: {
-            code: 'INSUFFICIENT_EVIDENCE',
-            verification,
-          },
+          metadata: { code: 'INSUFFICIENT_EVIDENCE', verification },
         };
       }
 

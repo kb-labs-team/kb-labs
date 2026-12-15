@@ -41,6 +41,7 @@ vi.mock('@kb-labs/plugin-execution/http', () => ({
 vi.mock('@kb-labs/core-runtime', () => ({
   platform: {
     executionBackend: { type: 'mock-backend' },
+    config: { getConfig: vi.fn().mockResolvedValue(undefined) },
     shutdown: vi.fn().mockResolvedValue(undefined),
     logger: {
       trace: vi.fn(),

@@ -4,6 +4,7 @@
  */
 
 import { useMemo, useRef, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { UIDrawer, UIButton, UITabs, UIJsonViewer, UITypographyText } from '@kb-labs/studio-ui-kit';
 import type { UITabItem } from '@kb-labs/studio-ui-kit';
 import type { StepRun } from '@kb-labs/workflow-contracts'
@@ -117,21 +118,17 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
 
   const lines = sseLines.length > 0 ? sseLines : pollingLines
 
-  const dataOutputs = useMemo(() => {
-    if (!step?.outputs) {return null}
-    const filtered: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(step.outputs)) {
-      if (!LOG_SKIP_KEYS.has(k)) {filtered[k] = v}
-    }
-    return Object.keys(filtered).length > 0 ? filtered : null
-  }, [step?.outputs])
+  const dataOutputs = step?.outputs && Object.keys(step.outputs).length > 0 ? step.outputs : null
 
   const hasInputs = step?.spec?.with != null && Object.keys(step.spec.with).length > 0
   const hasError = step?.error != null
   const hasData = dataOutputs !== null
 
   const logContent = (
-    <div style={{ fontFamily: 'monospace', fontSize: 12 }}>
+    <details open style={{ fontFamily: 'monospace', fontSize: 12 }}>
+      <summary style={{ cursor: 'pointer', color: 'var(--text-secondary)', fontFamily: 'var(--font-body)', fontSize: 13, marginBottom: 8 }}>
+        Captured output {lines.length > 0 ? `(${lines.length} lines)` : ''}
+      </summary>
       {lines.length > 0 ? (
         <pre ref={logRef} style={{
           margin: 0,
@@ -160,7 +157,7 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
            'No output'}
         </Text>
       )}
-    </div>
+    </details>
   )
 
   const tabItems: UITabItem[] = [
@@ -172,6 +169,7 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
 
   const statusColor = STATUS_COLOR[step?.status ?? 'queued']
   const duration = formatDuration(step?.durationMs)
+  const command = step?.resolvedInputs?.command ?? step?.spec?.with?.command
 
   return (
     <UIDrawer
@@ -190,6 +188,7 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
               </span>
             )}
           </div>
+          {step && <span style={{ color: 'var(--text-tertiary)', fontSize: 11, fontFamily: 'monospace' }}>{step.id}</span>}
         </div>
       }
       placement="right"
@@ -205,9 +204,19 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
       }
     >
       {step && (
-        tabItems.length > 1
-          ? <UITabs items={tabItems} size="small" defaultActiveKey="log" />
-          : logContent
+        <>
+          {step.activityId && <p><Link to={'/p/activity?record=' + encodeURIComponent(step.activityId)} onClick={onClose}>Open activity</Link></p>}
+          {(step.startedAt || step.finishedAt || typeof command === 'string') && (
+            <dl style={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: '4px 12px', margin: '0 0 16px', fontSize: 12 }}>
+              {step.startedAt && <><dt style={{ color: 'var(--text-tertiary)' }}>Started</dt><dd style={{ margin: 0 }}>{new Date(step.startedAt).toLocaleString()}</dd></>}
+              {step.finishedAt && <><dt style={{ color: 'var(--text-tertiary)' }}>Finished</dt><dd style={{ margin: 0 }}>{new Date(step.finishedAt).toLocaleString()}</dd></>}
+              {typeof command === 'string' && <><dt style={{ color: 'var(--text-tertiary)' }}>Command</dt><dd style={{ margin: 0, overflowWrap: 'anywhere', fontFamily: 'monospace' }}>{command}</dd></>}
+            </dl>
+          )}
+          {tabItems.length > 1
+            ? <UITabs items={tabItems} size="small" defaultActiveKey="log" />
+            : logContent}
+        </>
       )}
     </UIDrawer>
   )

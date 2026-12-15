@@ -190,6 +190,7 @@ export interface ResolveApprovalParams {
 }
 
 export interface WorkflowDataSource {
+  readonly projectId?: string;
   // ✅ Existing methods
   listRuns(filters?: WorkflowRunsFilters): Promise<WorkflowRunsListResponse>;
   getRun(runId: string): Promise<WorkflowRun | null>;

@@ -1,0 +1,282 @@
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 0 4px;
+}
+
+.searchControl {
+  width: min(360px, 100%);
+}
+
+.sourceControl {
+  min-width: 140px;
+}
+
+.sourceControl > * {
+  width: 100%;
+}
+
+.section {
+  margin: 8px 0 20px;
+}
+
+.section h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.scope,
+.meta,
+.description,
+.notice,
+.empty {
+  color: var(--text-secondary);
+}
+
+.scope {
+  margin: 2px 0 12px;
+  font-size: 13px;
+}
+
+.rows {
+  container-type: inline-size;
+  border-top: 1px solid var(--border-primary);
+}
+
+.cardHeader,
+.cardFooter,
+.actions,
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 120px 184px;
+  align-items: center;
+  column-gap: 12px;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--border-primary);
+  transition: background-color 120ms ease;
+}
+
+.row:hover {
+  background: var(--bg-hover);
+}
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rowIdentity {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.name:hover {
+  text-decoration: underline;
+}
+
+.rowIdentity code,
+.meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.meta {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions {
+  flex-shrink: 0;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
+  gap: 12px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.cardHeader {
+  align-items: flex-start;
+}
+
+.description {
+  margin: 2px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.card .description {
+  flex: 1;
+}
+
+.cardFooter {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.notice,
+.empty {
+  font-size: 13px;
+  margin: 12px 0;
+}
+
+.section > .notice {
+  margin-bottom: 12px;
+}
+
+@media (max-width: 600px) {
+  .row {
+    flex-wrap: wrap;
+  }
+
+  .actions {
+    margin-left: 48px;
+  }
+
+  .searchControl {
+    width: 100%;
+  }
+}
+
+.rowTitle {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.version,
+.rowMeta {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.rowMeta {
+  color: var(--text-secondary);
+  line-height: 18px;
+}
+
+.rowSource::before {
+  content: " · ";
+  white-space: pre;
+}
+
+.rowActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: 12px;
+}
+
+.row .description {
+  margin: 0;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+
+@container (max-width: 700px) {
+  .row {
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    row-gap: 6px;
+  }
+
+  .rowMeta {
+    grid-column: 2;
+  }
+
+  .rowActions {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+    margin-left: 12px;
+  }
+}
+
+@container (max-width: 460px) {
+  .row {
+    grid-template-columns: 36px minmax(0, 1fr);
+  }
+
+  .rowActions {
+    grid-column: 2;
+    grid-row: auto;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row {
+    transition: none;
+  }
+}
+
+.sourceError {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  padding: 4px 0;
+}
+
+.directInstall {
+  display: inline-block;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.cardFooter {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.cardFooter .meta,
+.cardFooter .actions {
+  gap: 5px;
+  font-size: 12px;
+}
+
+@media (max-width: 420px) {
+  .cardFooter {
+    flex-wrap: wrap;
+  }
+}

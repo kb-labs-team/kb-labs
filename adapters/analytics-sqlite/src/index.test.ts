@@ -31,6 +31,28 @@ describe('SQLiteAnalytics', () => {
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  // case: S-370.4
+  it("isolates agent run categories and counts known usage", async () => {
+    await db.track('llm.completion.completed', { runId: 'run-a', usageCategory: 'main', totalTokens: 10 });
+    await db.track('llm.completion.completed', { runId: 'run-a', usageCategory: 'safety' });
+    await db.track('llm.completion.completed', { runId: 'run-b', usageCategory: 'child', totalTokens: 100 });
+    const rows = await db.getDailyStats!({ type: 'llm.completion.completed', payloadRunId: 'run-a',
+      groupBy: 'day', breakdownBy: 'payload.usageCategory', metrics: ['totalTokens', 'usageCount'] });
+    expect(rows.reduce((count, row) => count + row.count, 0)).toBe(2);
+    expect(rows.find(row => row.breakdown === 'main')?.metrics).toMatchObject({ totalTokens: 10, usageCount: 1 });
+    expect(rows.find(row => row.breakdown === 'safety')?.metrics?.usageCount).toBe(0);
+  });
+
+  // case: S-121.9
+  it('counts explicit pricing separately from missing and legacy estimates', async () => {
+    await db.track('llm.completion.completed', { model: 'A', pricedCount: 1, pricedCostUsd: 0.125 });
+    await db.track('llm.completion.completed', { model: 'A', estimatedCost: 9 });
+    await db.track('llm.stream.completed', { model: 'A' });
+    const rows = await db.getDailyStats({ type: ['llm.completion.completed', 'llm.stream.completed'],
+      groupBy: 'day', breakdownBy: 'payload.model', metrics: ['pricedCount', 'pricedCostUsd', 'totalTokens'] });
+    expect(rows).toMatchObject([{ breakdown: 'A', count: 3, metrics: { pricedCount: 1, pricedCostUsd: 0.125 } }]);
+  });
+
   // case: S-191.7
   it('maps a non-positive retentionDays value to KB_CONFIG_INVALID', () => {
     let failure: unknown;

@@ -3,7 +3,7 @@
  * QueuedEmbeddings - IEmbeddings wrapper that routes requests through ResourceBroker.
  */
 
-import type { IEmbeddings } from '@kb-labs/core-platform';
+import type { IEmbeddings, EmbeddingUsageResult } from '@kb-labs/core-platform';
 import type { IResourceBroker, ResourcePriority } from '../types.js';
 import { estimateTokens, estimateBatchTokens } from '../rate-limit/presets.js';
 
@@ -108,6 +108,24 @@ export class QueuedEmbeddings implements IEmbeddings {
       throw response.error ?? new Error('Embeddings batch request failed');
     }
 
+    return response.data!;
+  }
+
+  async embedWithUsage(text: string): Promise<EmbeddingUsageResult> {
+    const response = await this.broker.enqueue<EmbeddingUsageResult>({
+      resource: 'embeddings', operation: 'embedWithUsage', args: [text],
+      priority: this._priority, estimatedTokens: estimateTokens(text),
+    });
+    if (!response.success) { throw response.error ?? new Error('Embeddings request failed'); }
+    return response.data!;
+  }
+
+  async embedBatchWithUsage(texts: string[]): Promise<EmbeddingUsageResult> {
+    const response = await this.broker.enqueue<EmbeddingUsageResult>({
+      resource: 'embeddings', operation: 'embedBatchWithUsage', args: [texts],
+      priority: this._priority, estimatedTokens: estimateBatchTokens(texts),
+    });
+    if (!response.success) { throw response.error ?? new Error('Embeddings batch request failed'); }
     return response.data!;
   }
 

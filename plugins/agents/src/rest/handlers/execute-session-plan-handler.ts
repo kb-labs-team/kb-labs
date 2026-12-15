@@ -16,6 +16,7 @@ import type {
 import { promises as fs } from 'node:fs';
 import runHandler from './run-handler.js';
 import { agentSessionNotFound } from './session-errors.js';
+import { approvedExecutionTask, readPlanSpec, withPlanLock } from '../plan-revision.js';
 
 interface ExecutePlanRouteParams {
   sessionId?: string;
@@ -24,56 +25,6 @@ interface ExecutePlanRouteParams {
 async function loadPlan(planPath: string): Promise<TaskPlan> {
   const content = await fs.readFile(planPath, 'utf-8');
   return JSON.parse(content) as TaskPlan;
-}
-
-function buildExecutionTask(plan: TaskPlan): string {
-  const phaseLines = plan.phases.map((phase, idx) => {
-    const steps = phase.steps
-      .map((step, stepIdx) => {
-        const tool = step.tool || 'n/a';
-        return `    ${stepIdx + 1}. ${step.action} [tool: ${tool}]`;
-      })
-      .join('\n');
-    return `${idx + 1}. ${phase.name}\n${steps || '    (no steps)'}`;
-  }).join('\n');
-
-  return [
-    `Execute the approved implementation plan for task: ${plan.task}`,
-    '',
-    'Follow phase order and dependencies. Update progress with concrete results.',
-    '',
-    `Plan ID: ${plan.id}`,
-    `Complexity: ${plan.complexity}`,
-    `Estimated Duration: ${plan.estimatedDuration || 'Unknown'}`,
-    '',
-    'Phases:',
-    phaseLines,
-    '',
-    'Requirements:',
-    '- Execute plan steps pragmatically; adapt only when blocked.',
-    '- Keep outputs concrete: changed files, commands run, verification results.',
-  ].join('\n');
-}
-
-function buildExecutionTaskWithSpec(plan: TaskPlan, spec: TaskSpec): string {
-  return [
-    `Execute the approved implementation plan for task: ${plan.task}`,
-    '',
-    `Plan ID: ${plan.id}`,
-    `Complexity: ${plan.complexity}`,
-    '',
-    '## DETAILED SPECIFICATION (exact changes)',
-    '',
-    'A detailed spec was generated and verified. Apply these exact changes:',
-    '',
-    spec.markdown || '(no spec markdown available)',
-    '',
-    'Requirements:',
-    '- Apply the before/after diffs from the spec as precisely as possible.',
-    '- Verify each change after applying it.',
-    '- If the spec code doesn\'t match the current file (file was modified since spec), adapt minimally.',
-    '- Keep outputs concrete: changed files, commands run, verification results.',
-  ].join('\n');
 }
 
 export default defineHandler({
@@ -100,6 +51,7 @@ export default defineHandler({
       const sessionManager = new SessionManager(workingDir);
       const planPath = sessionManager.getSessionPlanPath(sessionId);
 
+      return await withPlanLock(planPath, async () => {
       let plan: TaskPlan;
       try {
         plan = await loadPlan(planPath);
@@ -107,29 +59,27 @@ export default defineHandler({
         throw new Error(`Plan not found for session ${sessionId}`);
       }
 
-      if (plan.status !== 'approved' && plan.status !== 'spec_ready') {
-        throw new Error(`Plan must be approved before execution (current status: ${plan.status})`);
-      }
-
       // Load spec if available — provides exact diffs for the execution agent
-      let spec: TaskSpec | null = null;
-      try {
-        const specPath = sessionManager.getSessionSpecPath(sessionId);
-        const specContent = await fs.readFile(specPath, 'utf-8');
-        spec = JSON.parse(specContent) as TaskSpec;
-      } catch {
-        // No spec — execute from plan only
-      }
+      const spec = await readPlanSpec(sessionManager.getSessionSpecPath(sessionId)) as TaskSpec | undefined;
 
-      const executionTask = spec?.markdown
-        ? buildExecutionTaskWithSpec(plan, spec)
-        : buildExecutionTask(plan);
+      const executionTask = approvedExecutionTask(plan, body.revision, spec);
+      const selectedWorkspace = body.workspace ?? plan.executionOptions?.workspace;
+      if (plan.executionOptions?.workspace && selectedWorkspace?.sourceRef &&
+          selectedWorkspace.sourceRef !== plan.executionOptions.workspace.sourceRef) {
+        throw new Error('Workspace base changed. Revise and approve the plan for the selected workspace.');
+      }
+      const workspace = plan.executionOptions?.workspace ?? selectedWorkspace;
+
       const runInput: RestInput<unknown, RunRequest> = {
         body: {
           task: executionTask,
           sessionId,
-          workingDir,
-          tier: body.tier,
+          workingDir: workspace ? undefined : plan.executionOptions?.workingDir ?? workingDir,
+          workspace,
+          toolPolicy: body.toolPolicy ?? plan.executionOptions?.toolPolicy,
+          effort: body.effort ?? plan.executionOptions?.effort,
+          mode: 'execute',
+          tier: body.tier ?? plan.executionOptions?.tier,
           responseMode: body.responseMode,
           verbose: body.verbose,
           enableEscalation: body.enableEscalation,
@@ -162,6 +112,7 @@ export default defineHandler({
         status: runResponse.status,
         startedAt: runResponse.startedAt,
       };
+      });
     } catch (err) {
       rethrowForRest(err);
     }

@@ -27,7 +27,9 @@ test('tenant admin manages users, roles, and invites @S-106.1 @S-106.2 @S-106.3 
 
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await signIn(page, adminEmail!, adminPassword!)
-  await page.goto(`${GATEWAY}/admin/users`)
+  await page.getByRole('menuitem', { name: /Administration$/ }).click()
+  await page.getByRole('menuitem', { name: 'Users', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/users$/)
   await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible()
   const memberRole = page.getByLabel(`Role for ${memberEmail}`)
   await expect(memberRole).toHaveValue('member')

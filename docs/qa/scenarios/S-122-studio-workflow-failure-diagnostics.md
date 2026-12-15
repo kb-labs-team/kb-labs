@@ -5,7 +5,7 @@ persona: solo-developer
 area: studio
 priority: P1
 status: planned
-release: true
+release: false
 modes: [local, secured]
 surfaces: [studio]
 ---
@@ -28,3 +28,5 @@ When a workflow fails or a runtime is unhealthy, use Studio to identify the affe
 | S-122.3 | Follow the run's log action | Studio opens History for the selected project filtered to that run, without sending requests to a previously selected project or applying an implicit time window. History loads successfully and shows the unique diagnostic marker from the run without entries from other runs, including when the run is older than 15 minutes. An AI summary requested from this view stays scoped to the same run and does not add a time window. |
 | S-122.4 | Open Observability Metrics or service health from the same project context | The unhealthy service/runtime is named with its reported health state and recent error; the project/run context remains identifiable. |
 | S-122.5 | Request the same diagnostics when the observability service is unavailable | Studio shows a visible error naming the unavailable diagnostics source and the next command `kb-create doctor --platform-root <platform-root>`; the workflow failure detail remains available. |
+| S-122.6 | In Workflow Runs, select a job and open a step using the keyboard | The selected job and step are announced, and the step details remain available for the selected run. |
+| S-122.7 | Switch between Workflow Runs, Jobs and Crons tables in light and dark themes | Tables use the shared Studio appearance, with readable secondary headers, horizontal row dividers and consistent hover. Bordered and fixed columns retain their boundaries when used. |

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ProjectEntry } from '@kb-labs/core-contracts';
 import { qk } from '../query-keys';
-import type { AddProjectParams, CreateProjectParams, ProjectsDataSource } from '../sources/projects-source';
+import type { AddProjectParams, CreateProjectParams, ProjectManagementAction, ProjectsDataSource } from '../sources/projects-source';
 
 export function useProjects(source: ProjectsDataSource) {
   return useQuery({
@@ -53,6 +53,25 @@ export function useRemoveProject(source: ProjectsDataSource) {
   return useMutation({
     mutationFn: (id: string) => source.removeProject(id),
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.projects.all });
+    },
+  });
+}
+
+export function useManageProject(source: ProjectsDataSource) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: ProjectManagementAction }) => source.manageProject(id, action),
+    onSuccess: (project) => {
+      queryClient.setQueryData<ProjectEntry[]>(qk.projects.list(), (current) => {
+        const entries = current ?? [];
+        return entries.some((entry) => entry.id === project.id)
+          ? entries.map((entry) => entry.id === project.id ? project : entry)
+          : [...entries, project];
+      });
+      queryClient.setQueryData(qk.projects.byId(project.id), project);
+    },
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: qk.projects.all });
     },
   });

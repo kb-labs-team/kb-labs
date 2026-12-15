@@ -1,18 +1,21 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-export const cases = ['S-298.1', 'S-261.2'];
+// Supplemental install evidence is not an installed Journey claim owner.
+export const cases = [];
 
-export function nativeCaseReport(status, failure = '') {
+export function nativeCaseReport(status, failure = '', releaseCandidate = null) {
   return {
     case_run: {
       schema: 'kb.qa-case-run/v2',
       runId: `native-macos-${randomUUID()}`,
-      mode: 'local',
+      mode: 'supplemental',
+      profile: { os: 'darwin', surface: 'native-installed-cli' },
+      ...(releaseCandidate ? { releaseCandidate } : {}),
       claims: cases.map(claimId => ({ claimId, kind: 'journey', status })),
     },
     steps: [{
@@ -26,8 +29,36 @@ export function nativeCaseReport(status, failure = '') {
   };
 }
 
-export function nativeInstallCommands({ workspace = workspaceRoot, tempRoot, platformRoot, registryUrl }) {
+export function verifyNativeReleaseCandidateIdentity({ expectedSourceCommit, actualSourceCommit,
+  expectedReleaseIndexSha256, releaseIndexBytes }) {
+  const fullCommit = /^[0-9a-f]{40}$/i;
+  const fullDigest = /^[0-9a-f]{64}$/i;
+  if (!fullCommit.test(expectedSourceCommit) || !fullCommit.test(actualSourceCommit)) {
+    throw new Error('release candidate source commit must be a full 40-character SHA');
+  }
+  if (actualSourceCommit.toLowerCase() !== expectedSourceCommit.toLowerCase()) {
+    throw new Error('release candidate source commit does not match the expected source commit');
+  }
+  if (!fullDigest.test(expectedReleaseIndexSha256)) {
+    throw new Error('expected release index identity must be a SHA-256 digest');
+  }
+  if (!Buffer.isBuffer(releaseIndexBytes) || releaseIndexBytes.length === 0) {
+    throw new Error('release candidate release index is missing or empty');
+  }
+  const actualDigest = createHash('sha256').update(releaseIndexBytes).digest('hex');
+  if (actualDigest.toLowerCase() !== expectedReleaseIndexSha256.toLowerCase()) {
+    throw new Error('release candidate release index does not match the expected release index');
+  }
+  return {
+    sourceCommit: actualSourceCommit.toLowerCase(),
+    releaseIndexSha256: actualDigest,
+  };
+}
+
+export function nativeInstallCommands({ workspace = workspaceRoot, tempRoot, platformRoot, registryUrl,
+  binarySource }) {
   if (!registryUrl) throw new Error('Registry URL is required; run e2e/journey/native-macos-smoke.sh.');
+  if (!binarySource) throw new Error('Binary source is required; run e2e/journey/native-macos-smoke.sh.');
   const createPath = path.join(tempRoot, 'kb-create');
   const createModule = path.join(workspace, 'tools/kb-create');
   const indexPath = path.join(workspace, '.journey/release/journey-candidate/release-index.json');
@@ -39,7 +70,7 @@ export function nativeInstallCommands({ workspace = workspaceRoot, tempRoot, pla
       args: [
         'install', '--json', '--index', indexPath, '--platform-root', platformRoot,
         '--project-root', workspace, '--scenario', 'explore', '--scenario-answers', '{"access.mode":"local"}',
-        '--registry', registryUrl,
+        '--registry', registryUrl, '--binary-source', binarySource,
       ],
       cwd: workspace,
     },
@@ -69,14 +100,34 @@ function run() {
   if (!tempRoot) throw new Error('KB_JOURNEY_NATIVE_ROOT is required; run e2e/journey/native-macos-smoke.sh.');
   const registryUrl = process.env.KB_JOURNEY_REGISTRY_URL;
   if (!registryUrl) throw new Error('KB_JOURNEY_REGISTRY_URL is required; run e2e/journey/native-macos-smoke.sh.');
+  const binarySource = process.env.KB_CREATE_DOWNLOAD_BASE_URL;
+  if (!binarySource) throw new Error('KB_CREATE_DOWNLOAD_BASE_URL is required; run e2e/journey/native-macos-smoke.sh.');
   const platformRoot = path.join(tempRoot, 'platform');
   const reportPath = process.env.KB_JOURNEY_CASE_REPORT;
   let status = 'PASS';
   let caseStatus = 'FAIL';
   let failure = '';
+  let releaseCandidate = null;
   const logRoot = path.join(workspaceRoot, '.journey/reports/invocations/native-macos');
   mkdirSync(logRoot, { recursive: true });
-  for (const [index, step] of nativeInstallCommands({ tempRoot, platformRoot, registryUrl }).entries()) {
+  try {
+    const checkout = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: workspaceRoot, encoding: 'utf8' });
+    if (checkout.error || checkout.status !== 0) {
+      throw new Error(`Could not identify native Journey checkout: ${checkout.error?.message ?? checkout.stderr}`);
+    }
+    const releaseIndexPath = path.join(workspaceRoot, '.journey/release/journey-candidate/release-index.json');
+    releaseCandidate = verifyNativeReleaseCandidateIdentity({
+      expectedSourceCommit: process.env.KB_JOURNEY_EXPECTED_SOURCE_COMMIT ?? '',
+      actualSourceCommit: checkout.stdout.trim(),
+      expectedReleaseIndexSha256: process.env.KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256 ?? '',
+      releaseIndexBytes: readFileSync(releaseIndexPath),
+    });
+  } catch (error) {
+    status = 'FAIL';
+    failure = error instanceof Error ? error.message : String(error);
+  }
+  for (const [index, step] of (status === 'PASS'
+    ? nativeInstallCommands({ tempRoot, platformRoot, registryUrl, binarySource }).entries() : [])) {
     const result = spawnSync(step.command, step.args, { cwd: step.cwd, encoding: 'utf8' });
     const label = `${String(index + 1).padStart(2, '0')}-${path.basename(step.command)}`;
     const stdout = redactCommandOutput(result.stdout ?? '');
@@ -111,7 +162,7 @@ function run() {
   if (reportPath) {
     const resolvedReport = path.resolve(workspaceRoot, reportPath);
     mkdirSync(path.dirname(resolvedReport), { recursive: true });
-    writeFileSync(resolvedReport, `${JSON.stringify(nativeCaseReport(caseStatus, failure), null, 2)}\n`);
+    writeFileSync(resolvedReport, `${JSON.stringify(nativeCaseReport(caseStatus, failure, releaseCandidate), null, 2)}\n`);
   }
   if (status !== 'PASS') throw new Error(failure || 'Native macOS Marketplace install did not pass.');
 }

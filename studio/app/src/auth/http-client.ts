@@ -20,6 +20,8 @@
  * jsdom.
  */
 
+import { readGatewaySuccess } from './gateway-client.js';
+
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const CSRF_COOKIE = 'kb_csrf';
 const CSRF_HEADER = 'X-CSRF-Token';
@@ -204,7 +206,7 @@ export function createAuthHttpClient(opts: AuthHttpClientOptions = {}): AuthHttp
         const body = await res.json().catch(() => ({}));
         throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status, body });
       }
-      return res.json() as Promise<T>;
+      return readGatewaySuccess<T>(res);
     }
 
     // ── 401 handling ───────────────────────────────────────────────────────
@@ -246,7 +248,7 @@ export function createAuthHttpClient(opts: AuthHttpClientOptions = {}): AuthHttp
           body,
         });
       }
-      return retried.json() as Promise<T>;
+      return readGatewaySuccess<T>(retried);
     } finally {
       ch?.close();
     }

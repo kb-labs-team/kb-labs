@@ -8,6 +8,7 @@ export {
   registry,
   createRegistry,
   TrieBackedRegistry,
+  runWithPlatformComponentContext,
 } from "./registry/service";
 export type {
   SystemCommand,

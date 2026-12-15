@@ -178,7 +178,10 @@ describe('installed project plugin routes at CLI bootstrap', () => {
     });
 
     expect(exitCode).toBe(0);
-    expect(mocks.resolveProjectConfig).toHaveBeenCalledExactlyOnceWith(projectRoot, undefined);
+    expect(mocks.resolveProjectConfig).toHaveBeenCalledExactlyOnceWith(projectRoot, undefined, expect.objectContaining({
+      projectId: expect.any(String),
+      env,
+    }));
     expect(registry.resolve(['commit']).type).toBe('group');
     const commandPaths = packageManifest.cli?.commands?.map(({ path: commandPath }) => commandPath) ?? [];
     expect(commandPaths.length).toBeGreaterThan(0);

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { ManifestV3, CliCommandDecl } from '@kb-labs/plugin-contracts';
 import type { RegistrySnapshotManifestEntry } from '@kb-labs/plugin-contracts';
-import { buildServiceTools, filterTools, mcpToolName, validateManifests, validateServiceOperations } from '../mcp/tool-builder.js';
+import { canUseAnalyticsTool, buildServiceTools, filterTools, mcpToolName, validateManifests, validateServiceOperations } from '../mcp/tool-builder.js';
 import type { Permits } from '../mcp/authz.js';
 
 const allow: Permits = () => true;
@@ -39,6 +39,14 @@ function entry(pluginId: string, commands: CliCommandDecl[], version = '1.2.3'):
 }
 
 describe('filterTools', () => {
+  it('requires the caller analytics grant for tools declaring aggregate reads', () => {
+    const tool = { permissions: { platform: { analyticsRead: { types: ['llm.completion.completed'] } } } };
+    expect(canUseAnalyticsTool(tool, [])).toBe(false);
+    expect(canUseAnalyticsTool(tool, ['analytics:read'])).toBe(true);
+    expect(canUseAnalyticsTool(tool, ['*'])).toBe(true);
+    expect(canUseAnalyticsTool({ permissions: { platform: { analytics: true } } }, [])).toBe(true);
+  });
+
   it('returns empty for an empty snapshot', () => {
     expect(filterTools({ manifests: [] }, allow)).toEqual([]);
   });

@@ -483,4 +483,44 @@ describe("createProjectsRoutes", () => {
     expect(res.statusCode).toBe(404);
     expect((res.json() as ErrorBody).error.code).toBe("KB_PROJECT_UNKNOWN");
   });
+
+  // case: S-124.16
+  it("renames a registration without changing its identity or runtime", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "kb-proj-"));
+    const other = await mkdtemp(join(tmpdir(), "kb-proj-"));
+    const { project } = await registry.add(dir, { name: "original" });
+    await registry.add(other, { name: "taken" });
+    const instance = await setup();
+    const url = `/api/v1/project-management/${project.id}/rename`;
+    for (const name of ["", "taken"]) {
+      const response = await instance.inject({ method: "POST", url, payload: { name } });
+      expect(response.statusCode).toBeGreaterThanOrEqual(400);
+    }
+    const response = await instance.inject({ method: "POST", url, payload: { name: "renamed" } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ ok: true, data: {
+      id: project.id, path: project.path, name: "renamed", runtime: { state: "stopped" },
+    } });
+    expect((await registry.getById(project.id)).project.name).toBe("renamed");
+  });
+
+  // case: S-124.17
+  it("starts and restarts only a registered project and returns its runtime", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "kb-proj-"));
+    const { project } = await registry.add(dir);
+    const startProject = vi.fn().mockResolvedValue(undefined);
+    const restartProject = vi.fn().mockResolvedValue(undefined);
+    const manager = { status: () => EMPTY_SNAPSHOT, startProject, restartProject } as unknown as ProjectRuntimeManager;
+    const instance = await setup(manager);
+    for (const action of ["start", "restart"]) {
+      const missing = await instance.inject({ method: "POST", url: `/api/v1/project-management/prj_missing/${action}` });
+      expect(missing.statusCode).toBe(404);
+      const response = await instance.inject({ method: "POST", url: `/api/v1/project-management/${project.id}/${action}` });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ ok: true, data: { id: project.id } });
+    }
+    expect(startProject).toHaveBeenCalledOnce();
+    expect(restartProject).toHaveBeenCalledOnce();
+    expect(restartProject).toHaveBeenCalledWith({ id: project.id, root: project.path });
+  });
 });

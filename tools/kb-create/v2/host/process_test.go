@@ -411,7 +411,9 @@ func TestSeparateGatewayResourcesCanRunConcurrently(t *testing.T) {
 	}
 }
 
+// case: PC-001.16, PC-001.20
 func TestPortInUse(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	f := newRunner(t, 10, 5)
 	f.runner.Operation = "apply"
 	blocker, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", f.port))
@@ -458,6 +460,33 @@ func TestPortInUse(t *testing.T) {
 	}
 	if _, statErr := os.Stat(f.runner.State.HostPID()); !os.IsNotExist(statErr) {
 		t.Fatal("no process should have been spawned")
+	}
+}
+
+// case: PC-001.16, PC-001.20
+func TestCheckPortsIgnoresBusyHistoricalWorkflowPort(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	listener, err := net.Listen("tcp", "127.0.0.1:7778")
+	if err != nil {
+		// A pre-existing listener already provides the occupied-port condition.
+		connection, dialErr := net.DialTimeout("tcp", "127.0.0.1:7778", 100*time.Millisecond)
+		if dialErr != nil {
+			t.Skipf("could not establish occupied historical Workflow port: %v", err)
+		}
+		_ = connection.Close()
+	} else {
+		defer listener.Close()
+	}
+	f := newRunner(t, 10, 5)
+	plan := contracts.ResolvedInstallPlan{
+		Request: contracts.InstallRequest{PlatformRoot: f.runner.PlatformRoot},
+		Host:    &contracts.HostSpec{HealthURL: fmt.Sprintf("http://127.0.0.1:%d/health", f.port)},
+		ServiceGraph: contracts.ServiceGraph{Services: []contracts.Service{
+			{ID: "gateway", Port: f.port}, {ID: "workflow", Port: 7778}, {ID: "mcp-daemon", Port: 7779},
+		}},
+	}
+	if err := CheckPorts(plan, "plan"); err != nil {
+		t.Fatalf("occupied historical Workflow port blocked a free Gateway: %v", err)
 	}
 }
 

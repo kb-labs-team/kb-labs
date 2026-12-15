@@ -73,8 +73,8 @@ export function UIHeader({
         </UIBox>
       )}
 
-      <UIFlex justify="between" align="start" gap={4}>
-        <UIBox style={{ flex: 1 }}>
+      <UIFlex justify="between" align="start" gap={4} wrap="wrap">
+        <UIBox style={{ flex: '1 1 240px', minWidth: 0 }}>
           <UITitle level={1} style={{ marginBottom: subtitle ? spacing[2] : 0 }}>
             {title}
           </UITitle>
@@ -86,7 +86,7 @@ export function UIHeader({
         </UIBox>
 
         {actions && (
-          <UIBox style={{ flexShrink: 0 }}>
+          <UIBox style={{ flex: '0 1 auto', maxWidth: '100%' }}>
             {actions}
           </UIBox>
         )}

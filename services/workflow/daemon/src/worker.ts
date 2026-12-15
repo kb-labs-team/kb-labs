@@ -111,6 +111,8 @@ export function buildWorkflowStepEnvironment(input: {
 export interface WorkflowWorker {
   start(): Promise<void>;
   stop(): Promise<void>;
+  /** Wait until all work accepted before stop has actually settled. */
+  waitForDrain(): Promise<void>;
 }
 
 /**
@@ -172,9 +174,14 @@ export async function createWorkflowWorker(
 
   let isRunning = false;
   let stopRequested = false;
+  let dequeueController = new AbortController();
+  let stopping: Promise<void> | undefined;
+  let drain: Promise<PromiseSettledResult<unknown>[]> | undefined;
 
   // Track running jobs for graceful shutdown
   const runningJobs = new Map<string, Promise<void>>();
+  // Includes pending dequeues and setup before a job enters runningJobs.
+  const processingJobs = new Set<Promise<boolean>>();
 
   // In-process guard against double-processing the same (runId, jobId) job
   // when the queue happens to hold more than one entry for it at once (e.g.
@@ -233,6 +240,8 @@ export async function createWorkflowWorker(
     }
 
     const child = await engine.runFromSpec(spec, {
+      ...(input.parentRun.activityTenantId ? { activityTenantId: input.parentRun.activityTenantId } : {}),
+      ...(input.parentStep.activityId ? { activityParentId: input.parentStep.activityId } : {}),
       trigger: {
         type: 'workflow',
         actor: input.parentRun.trigger.actor,
@@ -273,11 +282,10 @@ export async function createWorkflowWorker(
    * Process a single job from the queue.
    */
   async function processJob(): Promise<boolean> {
-    const entry = await engine.nextJob();
+    const entry = await engine.nextJob(dequeueController.signal);
     if (!entry) {
       return false; // No job available
     }
-
     // Get run and job from state store using IDs from queue entry
     const run = await engine.getRun(entry.runId);
     if (!run) {
@@ -306,7 +314,19 @@ export async function createWorkflowWorker(
       return true; // Another loop already claimed this job
     }
     claimedJobs.add(jobKey);
+    try {
+      return await processClaimedJob(run, job, jobKey);
+    } finally {
+      claimedJobs.delete(jobKey);
+    }
+  }
 
+  type ClaimedRun = NonNullable<Awaited<ReturnType<typeof engine.getRun>>>;
+  async function processClaimedJob(
+    run: ClaimedRun,
+    job: ClaimedRun["jobs"][number],
+    jobKey: string,
+  ): Promise<boolean> {
     const waitMs = job.queuedAt
       ? Date.now() - new Date(job.queuedAt).getTime()
       : undefined;
@@ -349,6 +369,10 @@ export async function createWorkflowWorker(
       jobName: job.jobName,
     });
 
+    // A dequeued job may have been paused while it was waiting in the queue.
+    if (await engine.parkAtActivityBoundary(run.id, job.id)) { return true; }
+    const currentJob = (await engine.getRun(run.id))?.jobs.find(candidate => candidate.id === job.id);
+    if (!currentJob || currentJob.status !== "queued") { return true; }
     // Mark job as started (sets startedAt timestamp)
     await engine.markJobStarted(run.id, job.id);
 
@@ -405,14 +429,12 @@ export async function createWorkflowWorker(
           new Error('The configured workspace provider does not support Git source refs.'),
           { code: 'KB_WORKSPACE_SOURCE_REF_UNSUPPORTED' },
         ));
-        claimedJobs.delete(jobKey);
         return true;
       }
       try {
         sourceRefCommit = await resolveSourceRef.call(wsProvider, sourceRef, projectRoot);
       } catch (error) {
         await engine.markJobFailed(run.id, job.id, error instanceof Error ? error : new Error(String(error)));
-        claimedJobs.delete(jobKey);
         return true;
       }
     }
@@ -430,7 +452,6 @@ export async function createWorkflowWorker(
       );
       if (refMismatch) {
         await engine.markJobFailed(run.id, job.id, refMismatch);
-        claimedJobs.delete(jobKey);
         return true;
       }
       runWorkspace = workspaceMetadata.rootPath;
@@ -506,7 +527,6 @@ export async function createWorkflowWorker(
         });
         const provisionErr = new Error(`Workspace provisioning failed: ${msg}`);
         await engine.markJobFailed(run.id, job.id, provisionErr);
-        claimedJobs.delete(jobKey);
         return true;
       }
     }
@@ -549,6 +569,8 @@ export async function createWorkflowWorker(
             wasCancelled = true;
             break;
           }
+
+          if (await engine.parkAtActivityBoundary(run.id, job.id)) { return; }
 
           // A job marked terminal by something else (another daemon instance's
           // cleanupStaleRuns, a concurrent markJobFailed) must stop this loop
@@ -902,7 +924,10 @@ export async function createWorkflowWorker(
           // --- Regular step execution ---
           // Mark step as started (sets startedAt timestamp)
           const stepStartTime = Date.now();
-          await engine.markStepStarted(run.id, job.id, step.id);
+          if (!(await engine.markStepStarted(run.id, job.id, step.id))) {
+            await engine.parkAtActivityBoundary(run.id, job.id);
+            return;
+          }
 
           // Build spec with interpolated `with`, `run`, and `summary`.
           // Normalize `run: cmd` → `uses: builtin:shell, with: { command: cmd }`
@@ -1074,15 +1099,21 @@ export async function createWorkflowWorker(
             && (!target?.type || target.type === "platform");
           const execution = localShell ? await engine.trackLocalShellExecution(run.id) : undefined;
           try {
+            const activityRun = await engine.getRun(run.id);
+            const activityTenantId = activityRun?.activityTenantId ?? run.activityTenantId;
+            const activityStepId = activityRun?.jobs.find(item => item.id === job.id)?.steps.find(item => item.id === step.id)?.activityId;
             result = await runner.execute({
               signal: execution?.signal,
               spec: interpolatedSpec as StepSpec,
               context: {
+                projectId,
+                ...(activityTenantId ? { tenantId: activityTenantId } : {}),
+                ...(activityStepId ? { activityId: activityStepId } : {}),
                 runId: run.id,
                 jobId: job.id,
                 stepId: step.id,
                 attempt: 1,
-                env: stepEnvironment,
+                env: { ...stepEnvironment, ...(activityStepId ? { KB_ACTIVITY_ID: activityStepId } : {}) },
                 secrets: stepSecrets,
                 logger: {
                   debug: (message: string, meta?: Record<string, unknown>) =>
@@ -1304,7 +1335,6 @@ export async function createWorkflowWorker(
       } finally {
         // Remove from tracking
         runningJobs.delete(jobKey);
-        claimedJobs.delete(jobKey);
       }
     })();
 
@@ -1320,12 +1350,19 @@ export async function createWorkflowWorker(
   /**
    * Worker loop - continuously processes jobs from the queue.
    */
-  async function workerLoop(): Promise<void> {
+  async function workerLoop(signal: AbortSignal): Promise<void> {
     // IMPORTANT: This is a polling loop, must run sequentially
 
-    while (isRunning && !stopRequested) {
+    while (isRunning && !signal.aborted && !stopRequested) {
       try {
-        const processed = await processJob();
+        const processing = processJob();
+        processingJobs.add(processing);
+        let processed: boolean;
+        try {
+          processed = await processing;
+        } finally {
+          processingJobs.delete(processing);
+        }
 
         if (!processed) {
           // No job available, wait before polling again
@@ -1347,7 +1384,7 @@ export async function createWorkflowWorker(
             errorStack: error instanceof Error ? error.stack : undefined,
           },
         });
-        await sleep(5000); // Wait longer on error
+        if (!signal.aborted) { await sleep(5000); }
       }
     }
 
@@ -1355,15 +1392,26 @@ export async function createWorkflowWorker(
   }
 
   return {
+    async waitForDrain() {
+      if (isRunning) {
+        throw new Error("Stop the workflow worker before waiting for its drain");
+      }
+      await drain;
+    },
+
     async start() {
       if (isRunning) {
         logger.warn("Worker already running");
         return;
       }
+      if (stopping || drain || processingJobs.size > 0 || runningJobs.size > 0) {
+        throw new Error("Cannot start workflow worker while shutdown is pending");
+      }
 
       logger.info("Starting workflow worker", { concurrency });
       isRunning = true;
       stopRequested = false;
+      dequeueController = new AbortController();
 
       // Track worker start
       analytics
@@ -1375,85 +1423,85 @@ export async function createWorkflowWorker(
       // Start multiple worker loops for concurrency
       const promises: Promise<void>[] = [];
       for (let i = 0; i < concurrency; i++) {
-        promises.push(workerLoop());
+        promises.push(workerLoop(dequeueController.signal));
       }
 
       await Promise.all(promises);
     },
 
-    async stop() {
-      if (!isRunning) {
-        return;
+    stop(): Promise<void> {
+      if (stopping) {
+        return stopping;
+      }
+      if (!isRunning && !drain) {
+        return Promise.resolve();
       }
 
-      logger.info("Stopping workflow worker", {
-        runningJobsCount: runningJobs.size,
-      });
-
-      // Signal stop
-      stopRequested = true;
-      isRunning = false;
-
-      // Wait for in-flight jobs to complete (graceful shutdown)
-      if (runningJobs.size > 0) {
-        logger.info("Waiting for in-flight jobs to complete", {
-          count: runningJobs.size,
+      if (isRunning) {
+        logger.info("Stopping workflow worker", {
+          runningJobsCount: runningJobs.size,
         });
-
-        const shutdownTimeoutMs = parseInt(
-          process.env.WORKFLOW_SHUTDOWN_TIMEOUT_MS || "120000",
-          10,
-        );
-
-        try {
-          // Wait for all running jobs with timeout
-          await Promise.race([
-            Promise.all(Array.from(runningJobs.values())),
-            sleep(shutdownTimeoutMs),
-          ]);
-
-          if (runningJobs.size > 0) {
-            logger.warn(
-              "Shutdown timeout reached, marking jobs as interrupted",
-              {
-                count: runningJobs.size,
-              },
-            );
-
-            // Mark unfinished jobs as interrupted (parallel for speed)
-            await Promise.all(
-              Array.from(runningJobs.keys()).map(async (jobKey) => {
-                const [runId, jobId] = jobKey.split(":");
-                if (runId && jobId) {
-                  await engine.markJobInterrupted(runId, jobId);
-                }
-              }),
-            );
-          } else {
-            logger.info("All in-flight jobs completed gracefully");
-          }
-        } catch (error) {
-          logger.error(
-            "Error during graceful shutdown",
-            error instanceof Error ? error : undefined,
-            {
-              runningJobsCount: runningJobs.size,
-            },
-          );
-        }
+        stopRequested = true;
+        isRunning = false;
+        dequeueController.abort();
+        // Keep the same settled results across timeout and subsequent stop calls.
+        drain = Promise.allSettled([...processingJobs, ...runningJobs.values()]);
       }
 
-      logger.info("Workflow worker stopped");
-
-      // Track worker stop
-      analytics
-        ?.track("workflow.worker.stopped", {
-          gracefulShutdown: runningJobs.size === 0,
-          interruptedJobs: runningJobs.size,
-        })
-        .catch(() => {});
+      stopping = finishStop().finally(() => {
+        stopping = undefined;
+      });
+      return stopping;
     },
   };
+
+  async function finishStop(): Promise<void> {
+    const shutdownDrain = drain;
+    if (!shutdownDrain) { return; }
+    const shutdownTimeoutMs = parseInt(
+      process.env.WORKFLOW_SHUTDOWN_TIMEOUT_MS || "120000",
+      10,
+    );
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const results = await Promise.race([
+        shutdownDrain,
+        new Promise<undefined>((resolve) => {
+          timeout = setTimeout(() => resolve(undefined), shutdownTimeoutMs);
+        }),
+      ]);
+      if (!results) {
+        throw new Error("Workflow worker shutdown timed out with pending work");
+      }
+      const failures = [...new Set(results.flatMap((result) =>
+        result.status === "rejected" ? [result.reason as unknown] : [],
+      ))];
+      if (failures.length === 1) { throw failures[0]; }
+      if (failures.length > 1) {
+        throw new AggregateError(failures, "Workflow worker shutdown failed");
+      }
+      drain = undefined;
+    } catch (error) {
+      // Retain the drain and its errors for subsequent stop calls. Work may
+      // still be executing, so it must never be marked resumable here.
+      logger.error(
+        "Error during graceful shutdown",
+        error instanceof Error ? error : undefined,
+        { runningJobsCount: runningJobs.size },
+      );
+      throw error;
+    } finally {
+      if (timeout) { clearTimeout(timeout); }
+    }
+
+    logger.info("Workflow worker stopped");
+    analytics
+      ?.track("workflow.worker.stopped", {
+        gracefulShutdown: true,
+        interruptedJobs: 0,
+      })
+      .catch(() => {});
+  }
 }
 
 function sleep(ms: number): Promise<void> {

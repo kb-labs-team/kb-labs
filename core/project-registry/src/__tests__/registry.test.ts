@@ -51,6 +51,53 @@ describe('resolveKbHome', () => {
 });
 
 describe('add / list / get / remove', () => {
+  // case: S-124.16
+  it('renames a project without changing its identity, folder or state', async () => {
+    const dir = makeProject('original', true);
+    const registry = createProjectRegistry({ root });
+    const { project } = await registry.add(dir);
+    const before = await registry.getById(project.id);
+
+    const renamed = await registry.rename(project.id, ' renamed ');
+
+    expect(renamed).toEqual({ ...before, project: { ...project, name: 'renamed' } });
+    expect(await registry.getById(project.id)).toEqual(renamed);
+    expect((await registry.list()).projects).toEqual([renamed]);
+    await expect(registry.get('original')).rejects.toMatchObject({ code: 'KB_PROJECT_UNKNOWN' });
+  });
+
+  // case: S-124.16
+  it('rejects invalid and taken names without changing the registry', async () => {
+    const registry = createProjectRegistry({ root });
+    const { project } = await registry.add(makeProject('first'));
+    await registry.add(makeProject('second'));
+    const before = readFileSync(registry.filePath, 'utf8');
+
+    for (const name of ['', '  ', '../invalid', 'a'.repeat(65)]) {
+      await expect(registry.rename(project.id, name)).rejects.toMatchObject({ code: 'KB_RUNTIME_INPUT_INVALID' });
+    }
+    await expect(registry.rename(project.id, 'second')).rejects.toMatchObject({ code: 'KB_PROJECT_NAME_TAKEN' });
+    expect(readFileSync(registry.filePath, 'utf8')).toBe(before);
+    expect((await registry.rename(project.id, 'first')).project).toEqual(project);
+  });
+
+  // case: S-124.16
+  it('serializes competing renames to the same name', async () => {
+    const registry = createProjectRegistry({ root });
+    const first = await registry.add(makeProject('first'));
+    const second = await registry.add(makeProject('second'));
+    const results = await Promise.allSettled([
+      registry.rename(first.project.id, 'shared'),
+      registry.rename(second.project.id, 'shared'),
+    ]);
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toMatchObject([
+      { reason: { code: 'KB_PROJECT_NAME_TAKEN' } },
+    ]);
+    expect((await registry.list()).projects.filter((entry) => entry.project.name === 'shared')).toHaveLength(1);
+  });
+
   // case: S-204.7
   it('resolves the deepest registered project containing cwd', async () => {
     const outer = makeProject('outer');

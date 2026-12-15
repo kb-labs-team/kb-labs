@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from analytics_steps import run_analytics_steps
+from analytics_steps import _total_events_preserved, run_analytics_steps
 from service_steps import Journey
 
 
@@ -46,6 +46,12 @@ class JsonResponse:
 
 
 class AnalyticsStepTests(unittest.TestCase):
+    def test_restart_total_may_increase_but_must_not_decrease_or_be_missing(self):
+        self.assertTrue(_total_events_preserved(4, 4))
+        self.assertTrue(_total_events_preserved(4, 5))
+        self.assertFalse(_total_events_preserved(5, 4))
+        self.assertFalse(_total_events_preserved(4, None))
+
     def test_fixture_plugin_emission_query_and_restart_are_green_with_real_outputs(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
             "KB_JOURNEY_INVOCATIONS": directory,
@@ -55,11 +61,13 @@ class AnalyticsStepTests(unittest.TestCase):
             "KB_JOURNEY_PROJECT_B_ROOT": "/fixture/project-b",
             "KB_JOURNEY_PROJECT_ID": "project-a",
             "KB_JOURNEY_PROJECT_B_ID": "project-b",
+            "KB_JOURNEY_RUNNER_SELECTOR": "service-local:explore",
             "KB_JOURNEY_STUDIO_FIXTURE_FILE": str(Path(directory) / "studio-fixtures.json"),
             "HOME": directory,
         }, clear=False):
             events = []
             paths = []
+            stats_calls = 0
 
             def runner(command, **_kwargs):
                 if command[:3] == ["kb", "journey", "analytics"]:
@@ -72,12 +80,17 @@ class AnalyticsStepTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, '{"ok":true,"data":{}}', "")
 
             def opener(request, **_kwargs):
+                nonlocal stats_calls
                 path = urlparse(request.full_url).path
                 paths.append(path)
                 if path == "/api/v1/projects/project-a/rest/analytics/events":
                     payload = {"ok": True, "data": {"events": [event for event in events if event["projectId"] == "project-a"]}}
                 elif path == "/api/v1/projects/project-b/rest/analytics/events":
                     payload = {"ok": True, "data": {"events": [event for event in events if event["projectId"] == "project-b"]}}
+                elif path == "/api/v1/projects/project-a/rest/analytics/stats":
+                    total = (1, 2)[min(stats_calls, 1)]
+                    stats_calls += 1
+                    payload = {"ok": True, "data": {"totalEvents": total}}
                 elif path == "/api/v1/projects/project-a/workflow/runs" or path == "/api/v1/projects/project-b/workflow/runs":
                     payload = {"ok": True, "data": {"runs": []}}
                 else:
@@ -97,6 +110,7 @@ class AnalyticsStepTests(unittest.TestCase):
         claims = {item["claimId"]: item["status"] for item in journey.result().case_run["claims"]}
         self.assertEqual(claims, {
             "S-191.1": "PASS", "S-191.2": "PASS", "S-191.3": "PASS", "S-201.3": "PASS",
+            "S-347.2": "PASS",
         })
         fixture = json.loads(fixture_body)
         self.assertEqual(fixture["eventId"], "event-analytics-green:project-a")
@@ -108,6 +122,7 @@ class AnalyticsStepTests(unittest.TestCase):
             "KB_PLATFORM_ROOT": directory,
             "KB_JOURNEY_PROJECT_ID": "project-a",
             "KB_JOURNEY_PROJECT_B_ID": "project-b",
+            "KB_JOURNEY_RUNNER_SELECTOR": "service-local:explore",
         }, clear=False):
             failed = lambda command, **_kwargs: subprocess.CompletedProcess(command, 1, json.dumps({
                 "ok": False, "error": {"code": "KB_RUNTIME_UNEXPECTED", "message": "fixture failed"},
@@ -121,6 +136,7 @@ class AnalyticsStepTests(unittest.TestCase):
         statuses = {item["claimId"]: item["status"] for item in journey.result().case_run["claims"]}
         self.assertEqual(statuses, {
             "S-191.1": "FAIL", "S-191.2": "FAIL", "S-191.3": "FAIL", "S-201.3": "FAIL",
+            "S-347.2": "FAIL",
         })
 
 

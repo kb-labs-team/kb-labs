@@ -27,4 +27,16 @@ describe('UITag', () => {
     rerender(<UITag onClick={vi.fn()}>Clickable</UITag>);
     expect(screen.getByText('Clickable').className).toContain('kb-ui-tag--clickable');
   });
+
+  it('maps legacy green, orange, and red presets to semantic tones and preserves custom colors', () => {
+    const { rerender } = render(<UITag color="green">Healthy</UITag>);
+    expect(screen.getByText('Healthy').className).toContain('ant-tag-success');
+    rerender(<UITag color="orange">Pending</UITag>);
+    expect(screen.getByText('Pending').className).toContain('ant-tag-warning');
+    rerender(<UITag color="red">Failed</UITag>);
+    expect(screen.getByText('Failed').className).toContain('ant-tag-error');
+
+    rerender(<UITag color="#123456">Custom</UITag>);
+    expect(screen.getByText('Custom')).toHaveStyle({ backgroundColor: 'rgb(18, 52, 86)' });
+  });
 });

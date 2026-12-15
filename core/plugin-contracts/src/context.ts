@@ -45,6 +45,9 @@ export interface PluginContextV3<TConfig = unknown> {
    */
   readonly pluginVersion: string;
 
+  /** Resolved project identity bound by the invoking surface for this call. */
+  readonly projectId?: string;
+
   /**
    * Tenant ID for multi-tenancy
    */

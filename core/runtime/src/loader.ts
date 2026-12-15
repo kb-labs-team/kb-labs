@@ -451,6 +451,16 @@ function initializeResourceBroker(
       maxRetries: embeddingsConfig.maxRetries ?? 3,
       timeout: embeddingsConfig.timeout ?? 60000,
       executor: async (operation: string, args: unknown[]) => {
+        if (operation === 'embedWithUsage') {
+          return realEmbeddings.embedWithUsage
+            ? realEmbeddings.embedWithUsage(args[0] as string)
+            : { vectors: [await realEmbeddings.embed(args[0] as string)] };
+        }
+        if (operation === 'embedBatchWithUsage') {
+          return realEmbeddings.embedBatchWithUsage
+            ? realEmbeddings.embedBatchWithUsage(args[0] as string[])
+            : { vectors: await realEmbeddings.embedBatch(args[0] as string[]) };
+        }
         if (operation === 'embed') {
           return realEmbeddings.embed(args[0] as string);
         }
@@ -1333,7 +1343,7 @@ export async function initPlatform(
           const analytics = platform.analytics;
           const withAnalytics =
             analytics && analytics.constructor.name !== 'NoOpAnalytics'
-              ? new AnalyticsLLM(rawLoaded, analytics)
+              ? new AnalyticsLLM(rawLoaded, analytics, core.pricing)
               : rawLoaded;
           return createDefaultExecutionPolicyLLM(withAnalytics, executionDefaults);
         } catch (error) {
@@ -1346,8 +1356,10 @@ export async function initPlatform(
 
       // Build per-adapter config passed to assemblePlatform via hook.
       const platformAssemblyConfig: Partial<Record<string, unknown>> = {};
+      platformAssemblyConfig.embeddings = { _pricing: core.pricing };
       if (platform.isReal('llm')) {
         platformAssemblyConfig.llm = {
+          _pricing: core.pricing,
           defaultTier: llmOptions.defaultTier ?? llmOptions.tier ?? 'small',
           tierMapping: llmOptions.tierMapping,
           capabilities: llmOptions.capabilities,

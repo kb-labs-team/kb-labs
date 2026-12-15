@@ -63,30 +63,17 @@ export function SessionSelector({
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
       <UIDropdown menu={{ items }} trigger={['click']} placement="bottomRight">
-        <button
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '5px 10px',
-            border: `1px solid ${token.colorBorderSecondary}`,
-            borderRadius: 999,
-            background: token.colorBgContainer,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            fontSize: 13,
-            color: token.colorText,
-            maxWidth: 220,
-          }}
-        >
+        <UIButton variant="default" size="small" shape="round"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 220 }}>
           <UIIcon name="HistoryOutlined" style={{ fontSize: 12, color: token.colorTextTertiary, flexShrink: 0 }} />
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
           <UIIcon name="DownOutlined" style={{ fontSize: 9, color: token.colorTextTertiary, flexShrink: 0 }} />
-        </button>
+        </UIButton>
       </UIDropdown>
 
       <UITooltip title="New chat">
         <UIButton
+          aria-label="New chat"
           shape="circle"
           size="small"
           variant="primary"

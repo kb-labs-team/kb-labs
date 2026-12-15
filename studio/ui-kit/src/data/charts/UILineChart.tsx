@@ -1,30 +1,9 @@
 import * as React from 'react';
 import { Line } from '@ant-design/charts';
-import { theme } from 'antd';
 import type { LineConfig } from '@ant-design/charts';
 import { useChartColors } from './useChartColors';
 
-const { useToken } = theme;
-
-/**
- * Get chart theme from Ant Design tokens
- */
-function useChartTheme() {
-  const { token } = useToken();
-
-  return React.useMemo(
-    () => ({
-      defaultColor: token.colorPrimary,
-      styleSheet: {
-        backgroundColor: token.colorBgContainer,
-        fontFamily: token.fontFamily,
-        fontSize: token.fontSize,
-        color: token.colorText,
-      },
-    }),
-    [token],
-  );
-}
+import { useCartesianChartTheme, withChartTooltipTheme } from './useCartesianChartTheme';
 
 export interface UILineChartProps extends Omit<LineConfig, 'theme'> {
   /**
@@ -81,7 +60,7 @@ export interface UILineChartProps extends Omit<LineConfig, 'theme'> {
  * ```
  */
 export function UILineChart({ colors, disableAutoColors, ...props }: UILineChartProps) {
-  const chartTheme = useChartTheme();
+  const { theme: chartTheme, tooltipCss } = useCartesianChartTheme();
   const palette = useChartColors();
 
   // Auto-map colors if colorField or seriesField is provided and auto-colors are not disabled
@@ -128,5 +107,5 @@ export function UILineChart({ colors, disableAutoColors, ...props }: UILineChart
     };
   }, [props, colors, palette.colors, disableAutoColors]);
 
-  return <Line {...enhancedProps} theme={chartTheme} />;
+  return <Line {...withChartTooltipTheme(enhancedProps, tooltipCss)} theme={chartTheme} />;
 }

@@ -21,6 +21,12 @@
     "kb-labs-explore": {},
     "kb-labs-quickstart": {},
     "kb-labs-service-diagnostics": {},
+    "kb-labs-studio-visual": {
+      "paths": [
+        "studio/**",
+        "plugins/**/studio/**"
+      ]
+    },
     "kb-labs-troubleshoot": {},
     "kb-labs-update": {}
   },

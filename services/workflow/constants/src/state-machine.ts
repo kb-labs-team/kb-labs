@@ -47,7 +47,7 @@ export const JOB_TRANSITIONS: Record<JobState, readonly JobState[]> = {
   // without ever passing through 'running' (see engine.ts `skipJob`).
   // 'failed': `cleanupStaleRuns` force-fails abandoned jobs that never even
   // started (daemon restarted before they were dequeued).
-  queued: ['running', 'cancelled', 'skipped', 'success', 'failed'],
+  queued: ['running', 'cancelled', 'skipped', 'success', 'failed', 'interrupted'],
   // 'queued': a running job can be re-parked back to queued mid-execution
   // when its current step legitimately pauses (waiting_child reconciliation
   // resume, gate restart) — not a hard requirement that 'running' only ever

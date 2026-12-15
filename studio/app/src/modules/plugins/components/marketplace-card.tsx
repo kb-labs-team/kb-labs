@@ -76,8 +76,6 @@ export function MarketplaceCard({ plugin, onClick }: MarketplaceCardProps) {
       hoverable
       status={hasError ? 'error' : 'default'}
       onClick={onClick}
-      style={{ height: '100%', cursor: 'pointer' }}
-      styles={{ body: { display: 'flex', flexDirection: 'column', gap: 14, height: 'calc(100% - 56px)' } }}
     >
       <div style={{
         fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55,
@@ -91,7 +89,7 @@ export function MarketplaceCard({ plugin, onClick }: MarketplaceCardProps) {
         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
           {surfaces.map(s => (
             <UITooltip key={s.key} title={`${s.getCount(manifest)} ${s.label}`}>
-              <UITag variant="neutral" icon={s.icon} style={{ fontSize: 11, lineHeight: '18px', margin: 0 }}>
+              <UITag variant="neutral" icon={s.icon}>
                 {s.label}
               </UITag>
             </UITooltip>
@@ -106,7 +104,6 @@ export function MarketplaceCard({ plugin, onClick }: MarketplaceCardProps) {
           )}
           <UIButton
             size="small"
-            style={{ fontSize: 12, height: 26, padding: '0 10px' }}
             onClick={e => { e.stopPropagation(); onClick(); }}
           >
             Open

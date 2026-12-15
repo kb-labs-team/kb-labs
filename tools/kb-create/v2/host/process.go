@@ -1128,11 +1128,6 @@ func CheckPorts(plan contracts.ResolvedInstallPlan, operation string) error {
 			}
 		}
 	}
-	for _, service := range plan.ServiceGraph.Services {
-		if service.Port > 0 {
-			ports[strconv.Itoa(service.Port)] = service.ID
-		}
-	}
 	var active ActiveHostRecord
 	if rootState, rootErr := StateForRoot(plan.Request.PlatformRoot); rootErr == nil {
 		active, _ = ActiveHost(rootState)

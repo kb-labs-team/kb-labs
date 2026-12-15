@@ -89,7 +89,10 @@ export interface ITransport {
    * return deserialize(response.result);
    * ```
    */
-  send(call: AdapterCall): Promise<AdapterResponse>;
+  send(call: AdapterCall, signal?: AbortSignal): Promise<AdapterResponse>;
+
+  /** Subscribe to messages pushed by the host, when supported. */
+  onPushMessage?(handler: (message: unknown) => void): () => void;
 
   /**
    * Close transport and cleanup resources.

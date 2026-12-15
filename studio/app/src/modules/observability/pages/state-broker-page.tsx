@@ -10,7 +10,7 @@ import { useStateBrokerStats } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import type { NamespaceStats } from '@kb-labs/studio-data-client';
 import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
-import { AnalyticsSummaryStrip } from '../../analytics/components/analytics-summary-strip';
+import { AnalyticsSummaryStrip } from '../components/analytics-summary-strip';
 
 /**
  * Format uptime in milliseconds to human-readable string

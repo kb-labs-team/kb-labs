@@ -1,0 +1,32 @@
+---
+id: S-365
+title: Agents — Control and recover a conversation
+persona: solo-developer
+area: agents
+priority: P1
+status: planned
+release: false
+modes: [local]
+surfaces: [studio, api]
+---
+
+## User value
+
+As a developer I can redirect or stop an active run and recover my conversation
+without accidentally executing a request twice.
+
+## Prerequisites
+
+Select Agents and Studio with a deterministic provider. Use a task with a
+controllable tool call and a second client connected to the same project.
+
+## Steps
+
+| # | Action | Expected |
+|---|---|---|
+| S-365.1 | Send a correction during a running task. Inspect the response and next iteration. | The client can distinguish routing from application. An applied correction reaches the intended run once. A completed or unknown run reports that it cannot apply the correction. |
+| S-365.2 | Submit a second message while the first run is active. Edit and then delete a pending message before it starts. | Pending messages are distinguishable from running work. Editing changes only the pending message; deleting prevents its execution. Submit another pending message and let the first finish. The next message dispatches once. A race with dispatch reports the actual outcome. |
+| S-365.3 | Stop during a tool call, then repeat the stop request. | The client sees the stop outcome and any in-flight work settling. No new iteration starts after the stop boundary. Repeated stop does not start work. |
+| S-365.4 | Disconnect the client during a run and reconnect after more output arrives. | The persisted conversation and live state reconcile without duplicate turns or a second execution. |
+| S-365.5 | Restart the agent host during a run and reconnect. | The client can inspect persisted history and distinguish interrupted work from a live run. Recovery does not silently rerun side effects. |
+| S-365.6 | Reload the page with F5 during a running tool call, then stop the recovered run. | The recovered client identifies the active run and can stop it. A missing or already finished run is reported explicitly. |

@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installPlatformResolveHook } from "@kb-labs/plugin-runtime";
+import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   canBind,
@@ -107,6 +108,33 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
         "utf8",
       );
       expect(journal).toContain("greeting");
+    } finally {
+      const subject = running;
+      running = undefined;
+      try {
+        await subject?.stop();
+      } finally {
+        await rm(studioDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  // case: S-348.4
+  it("does not serve Studio when the platform selects no optional components", async () => {
+    const studioDir = await mkdtemp(join(tmpdir(), "kb-unselected-studio-"));
+    await writeFile(join(studioDir, "index.html"), "unselected studio shell");
+    const listProjects = vi.fn(async () => ({ projects: [], diagnostics: [] }));
+    try {
+      running = await startTestHost({
+        platform: { components: [] },
+        gateway: { studio: { enabled: true, dir: studioDir } },
+      }, {
+        projectRegistry: { list: listProjects } as unknown as IProjectRegistry,
+      });
+      const response = await running.fetchGateway("/");
+      expect(response.status).not.toBe(200);
+      expect(await response.text()).not.toContain("unselected studio shell");
+      expect(listProjects).not.toHaveBeenCalled();
     } finally {
       const subject = running;
       running = undefined;

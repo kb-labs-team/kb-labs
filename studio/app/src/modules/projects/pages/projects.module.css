@@ -1,0 +1,19 @@
+.meta, .path {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+.identity { display: flex; align-items: center; gap: 12px; }
+.identity > svg { flex: none; color: var(--text-secondary); }
+.identity > div { min-width: 0; }
+.name { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; margin-bottom: 4px; }
+.path { font-family: var(--font-code, ui-monospace), monospace; overflow-wrap: anywhere; }
+.status, .actions, .current { display: flex; align-items: center; gap: 8px; }
+.actions { justify-content: flex-end; }
+.current { gap: 4px; font-weight: 500; }
+.status + .meta { margin-top: 4px; }
+.error { color: var(--error); overflow-wrap: anywhere; }
+.body { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.body label { font-weight: 500; }
+
+.declaration { color: var(--text-secondary); font-size: 12px; text-transform: capitalize; }

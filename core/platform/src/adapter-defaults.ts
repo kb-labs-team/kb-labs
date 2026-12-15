@@ -35,7 +35,8 @@ import type { IPluginAdapters } from './platform-adapters.js';
  * are intentionally excluded: they have no inmemory/noop fallback and are never
  * managed by the plugin runtime.
  */
-export type AdapterSlot = keyof IPluginAdapters;
+ /** Activity is bound per execution and has no configurable adapter fallback. */
+export type AdapterSlot = Exclude<keyof IPluginAdapters, 'activity'>;
 
 /**
  * Default fallback choice when neither config nor installed manifests provide a slot.

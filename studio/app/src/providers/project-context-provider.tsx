@@ -1,10 +1,12 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 
 const STORAGE_KEY = 'kb-studio-active-project';
 
 interface ProjectContextValue {
   projectId: string | null;
+  isSwitchingProject: boolean;
   setProjectId: (projectId: string | null) => void;
+  finishProjectSwitch: () => void;
 }
 
 const ProjectContext = createContext<ProjectContextValue | null>(null);
@@ -19,9 +21,14 @@ function readProjectId(): string | null {
 
 export function ProjectContextProvider({ children }: { children: ReactNode }) {
   const [projectId, updateProjectId] = useState<string | null>(readProjectId);
+  const [isSwitchingProject, setIsSwitchingProject] = useState(false);
+  const finishProjectSwitch = useCallback(() => setIsSwitchingProject(false), []);
   const value = useMemo<ProjectContextValue>(() => ({
     projectId,
+    isSwitchingProject,
     setProjectId: (nextProjectId) => {
+      if (nextProjectId === projectId) { return; }
+      setIsSwitchingProject(projectId !== null && nextProjectId !== null);
       updateProjectId(nextProjectId);
       try {
         if (nextProjectId === null) {
@@ -33,7 +40,8 @@ export function ProjectContextProvider({ children }: { children: ReactNode }) {
         // The in-memory selection still works when browser storage is disabled.
       }
     },
-  }), [projectId]);
+    finishProjectSwitch,
+  }), [projectId, isSwitchingProject, finishProjectSwitch]);
 
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;
 }

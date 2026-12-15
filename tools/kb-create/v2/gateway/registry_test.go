@@ -173,7 +173,8 @@ func TestAllocateUsesNextHundredPortOffsetAndKeepsRootAddress(t *testing.T) {
 	}
 }
 
-func TestAllocateRejectsNextOffsetWhoseServicePortEntersEphemeralRange(t *testing.T) {
+// case: PC-001.16, PC-001.20
+func TestAllocateIgnoresUnboundServiceGraphPorts(t *testing.T) {
 	base := t.TempDir()
 	rootA, _, _ := installedRootSpellings(t, filepath.Join(base, "a"))
 	rootB, _, _ := installedRootSpellings(t, filepath.Join(base, "b"))
@@ -182,12 +183,30 @@ func TestAllocateRejectsNextOffsetWhoseServicePortEntersEphemeralRange(t *testin
 		{ID: "gateway", Port: 4000},
 		{ID: "mcp-daemon", Port: 30000},
 	}}
-	if err := registry.Writer(Apply).Register(rootA, "http://127.0.0.1:6700"); err != nil {
+	if err := registry.Writer(Apply).Register(rootA, "http://127.0.0.1:4000"); err != nil {
 		t.Fatal(err)
 	}
-	allocated, err := registry.Allocate(rootB, "http://127.0.0.1:6700", "", graph)
-	if err == nil {
-		t.Fatalf("allocated unsafe next Gateway %q; derived mcp-daemon port would be %d", allocated, 30000+(portFromOrigin(t, allocated)-4000))
+	allocated, err := registry.Allocate(rootB, "http://127.0.0.1:4000", "", graph)
+	if err != nil || allocated != "http://127.0.0.1:4100" {
+		t.Fatalf("allocated = %q, error = %v; unbound graph ports must not constrain Gateway allocation", allocated, err)
+	}
+}
+
+// case: PC-001.16, PC-001.20
+func TestAllocateDoesNotRejectGatewayDueToDerivedPortRange(t *testing.T) {
+	base := t.TempDir()
+	rootA, _, _ := installedRootSpellings(t, filepath.Join(base, "a"))
+	rootB, _, _ := installedRootSpellings(t, filepath.Join(base, "b"))
+	registry := Registry{Path: filepath.Join(t.TempDir(), "launcher", "gateways.json")}
+	graph := contracts.ServiceGraph{Services: []contracts.Service{
+		{ID: "gateway", Port: 4000}, {ID: "mcp-daemon", Port: 40000},
+	}}
+	if err := registry.Writer(Apply).Register(rootA, "http://127.0.0.1:4000"); err != nil {
+		t.Fatal(err)
+	}
+	allocated, err := registry.Allocate(rootB, "http://127.0.0.1:4000", "", graph)
+	if err != nil || allocated != "http://127.0.0.1:4100" {
+		t.Fatalf("allocated = %q, error = %v; workflow metadata must not constrain automatic Gateway allocation", allocated, err)
 	}
 }
 

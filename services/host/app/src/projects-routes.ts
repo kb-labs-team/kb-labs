@@ -42,6 +42,7 @@ import type { HostRoutes } from "@kb-labs/gateway-app";
 import { invalidBody, sendData, sendEnvelope } from "./envelope.js";
 import { pickNativeFolder } from "./native-folder-picker.js";
 import type { ProjectRuntimeManager } from "./project-runtime/manager.js";
+import { ProjectRuntimeError } from "./project-runtime/errors.js";
 
 export interface ProjectsRoutesOptions {
   registry: IProjectRegistry;
@@ -192,6 +193,54 @@ export function createProjectsRoutes(
         }
       },
     );
+
+    app.post<{ Params: { id: string }; Body: { name?: unknown } }>(
+      "/api/v1/project-management/:id/rename",
+      async (request, reply) => {
+        const { name } = request.body ?? {};
+        if (typeof name !== "string") {
+          return sendEnvelope(reply, invalidBody("name", "must be a string"));
+        }
+        try {
+          await registry.getById(request.params.id);
+          await registry.rename(request.params.id, name);
+          const summary = await showProject(registry, request.params.id);
+          return sendData(reply, toEntry(manager, summary));
+        } catch (error) {
+          if (isProjectRegistryError(error)) {
+            return sendEnvelope(reply, projectErrorEnvelope(error));
+          }
+          throw error;
+        }
+      },
+    );
+
+    for (const action of ["start", "restart"] as const) {
+      app.post<{ Params: { id: string } }>(
+        `/api/v1/project-management/:id/${action}`,
+        async (request, reply) => {
+          try {
+            const { project } = await registry.getById(request.params.id);
+            const runtimeProject = { id: project.id, root: project.path };
+            if (action === "start") {
+              await manager.startProject(runtimeProject);
+            } else {
+              await manager.restartProject(runtimeProject);
+            }
+            const summary = await showProject(registry, project.id);
+            return sendData(reply, toEntry(manager, summary));
+          } catch (error) {
+            if (isProjectRegistryError(error)) {
+              return sendEnvelope(reply, projectErrorEnvelope(error));
+            }
+            if (error instanceof ProjectRuntimeError) {
+              return sendEnvelope(reply, error.envelope);
+            }
+            throw error;
+          }
+        },
+      );
+    }
 
     app.post<{ Body: CreateProjectBody }>(
       "/api/v1/projects/create",

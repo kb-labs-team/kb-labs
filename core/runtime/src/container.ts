@@ -3,6 +3,7 @@
  * Platform DI container.
  */
 
+import { withTransientEventBus } from '@kb-labs/core-platform';
 import type {
   IAnalytics,
   IVectorStore,
@@ -25,6 +26,7 @@ import type {
   RawMiddlewareDecl,
 } from '@kb-labs/core-platform';
 import type { ExecutionBackend } from '@kb-labs/plugin-execution-factory';
+import type { IAnalyticsReadHost, IActivityHost } from '@kb-labs/core-platform';
 import type { IDocumentDatabase, IKVStore, IProcessExecutor, IWebSocketHostOperations } from '@kb-labs/core-platform/adapters';
 
 import type { IResourceBroker } from '@kb-labs/core-resource-broker';
@@ -178,7 +180,7 @@ export class PlatformContainer {
   setAdapter<K extends keyof CoreAdapterTypes>(key: K, instance: CoreAdapterTypes[K]): void;
   setAdapter<T = unknown>(key: string, instance: T): void;
   setAdapter(key: string, instance: unknown): void {
-    this.adapters.set(key, instance);
+    this.adapters.set(key, key === 'eventBus' && instance ? withTransientEventBus(instance as IEventBus) : instance);
   }
 
   /**
@@ -501,6 +503,15 @@ export class PlatformContainer {
   /** Inter-plugin invocation adapter. */
   get invoke(): IInvoke {
     return this.adapters.get('invoke') as IInvoke;
+  }
+
+  /** Host-owned Activity RPC endpoint. */
+  get analyticsReadHost(): IAnalyticsReadHost | undefined {
+    return this.adapters.get('analyticsReadHost') as IAnalyticsReadHost | undefined;
+  }
+
+  get activityHost(): IActivityHost | undefined {
+    return this.adapters.get('activityHost') as IActivityHost | undefined;
   }
 
   /** Document database adapter. */

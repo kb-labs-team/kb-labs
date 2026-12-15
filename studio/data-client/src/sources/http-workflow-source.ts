@@ -42,7 +42,7 @@ function buildQuery(params?: WorkflowRunsFilters): string {
 // No longer needed with axios (handles JSON automatically)
 
 export class HttpWorkflowSource implements WorkflowDataSource {
-  constructor(private readonly client: HttpClient, private readonly projectId?: string) {}
+  constructor(private readonly client: HttpClient, readonly projectId?: string) {}
 
   private projectRoute(serviceId: 'rest' | 'workflow', path: string): string {
     if (!this.projectId) {

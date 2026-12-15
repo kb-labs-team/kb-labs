@@ -23,6 +23,8 @@ import type {
 export interface ToolManagerOptions {
   /** Called before each tool execution when pack has auditTrail: true */
   onAudit?: (toolName: string, packId: string, input: Record<string, unknown>) => void;
+  /** Enforce execution authority after pack restrictions and before the tool runs. */
+  authorize?: (tool: ResolvedTool, input: Record<string, unknown>) => Promise<{ allowed: boolean; reason: string }>;
   /** Called on registration errors (for logging) */
   onError?: (message: string) => void;
 }
@@ -52,9 +54,15 @@ export class ToolManager {
     }
 
     this.packs.set(pack.id, pack);
+    this.registerTools(pack);
+  }
 
+  private registerTools(pack: ToolPack): void {
     for (const tool of pack.tools) {
       const shortName = tool.definition.function.name;
+      if ([...this.resolvedTools.values()].some(existing => existing.packId === pack.id && existing.shortName === shortName)) {
+        continue;
+      }
       const qualifiedName = `${pack.namespace}.${shortName}`;
 
       const existing = this.resolvedTools.get(shortName);
@@ -141,6 +149,7 @@ export class ToolManager {
       qualifiedName,
       shortName,
       packId: pack.id,
+      source: pack.source,
       namespace: pack.namespace,
       definition,
       readOnly: tool.readOnly ?? false,
@@ -236,6 +245,13 @@ export class ToolManager {
     const permissionError = this.checkPermissions(pack, name, input);
     if (permissionError) {
       return permissionError;
+    }
+
+    if (this.options.authorize) {
+      const decision = await this.options.authorize(tool, input);
+      if (!decision.allowed) { return { success: false, error: 'Tool policy: ' + decision.reason }; }
+      const recheck = this.checkPermissions(pack, name, input);
+      if (recheck) { return recheck; }
     }
 
     // Audit trail
@@ -337,6 +353,8 @@ export class ToolManager {
     for (const pack of this.packs.values()) {
       if (pack.initialize) {
         await pack.initialize();
+        // MCP and other dynamic packs discover their tools during initialization.
+        this.registerTools(pack);
       }
     }
   }

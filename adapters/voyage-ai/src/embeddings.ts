@@ -3,7 +3,7 @@
  * Voyage AI implementation of IEmbeddings interface.
  */
 
-import type { IEmbeddings } from "@kb-labs/sdk/adapters";
+import type { IEmbeddings, EmbeddingUsageResult } from "@kb-labs/sdk/adapters";
 
 export const EMBEDDING_MODELS = {
   "voyage-3": 1024,
@@ -32,6 +32,8 @@ const API_URL = "https://api.voyageai.com/v1/embeddings";
 
 interface VoyageResponse {
   data: Array<{ embedding: number[]; index: number }>;
+  model?: string;
+  usage?: { total_tokens?: number };
 }
 
 export class VoyageAIEmbeddings implements IEmbeddings {
@@ -53,7 +55,7 @@ export class VoyageAIEmbeddings implements IEmbeddings {
     this.dimensions = EMBEDDING_MODELS[this.model];
   }
 
-  private async request(input: string | string[]): Promise<number[][]> {
+  private async request(input: string | string[]): Promise<EmbeddingUsageResult> {
     const body: Record<string, unknown> = {
       model: this.model,
       input,
@@ -77,20 +79,27 @@ export class VoyageAIEmbeddings implements IEmbeddings {
     }
 
     const json = (await res.json()) as VoyageResponse;
-    return json.data.sort((a, b) => a.index - b.index).map((d) => d.embedding);
+    return { vectors: json.data.sort((a, b) => a.index - b.index).map(d => d.embedding),
+      model: json.model ?? this.model, totalTokens: json.usage?.total_tokens };
+  }
+
+  async embedWithUsage(text: string): Promise<EmbeddingUsageResult> {
+    const result = await this.request(text);
+    if (!result.vectors[0]) { throw new Error("Voyage AI embeddings API returned empty response"); }
+    return result;
+  }
+
+  async embedBatchWithUsage(texts: string[]): Promise<EmbeddingUsageResult> {
+    if (texts.length === 0) { return { vectors: [], model: this.model, totalTokens: 0 }; }
+    return this.request(texts);
   }
 
   async embed(text: string): Promise<number[]> {
-    const [embedding] = await this.request(text);
-    if (!embedding) {
-      throw new Error("Voyage AI embeddings API returned empty response");
-    }
-    return embedding;
+    return (await this.embedWithUsage(text)).vectors[0]!;
   }
 
   async embedBatch(texts: string[]): Promise<number[][]> {
-    if (texts.length === 0) {return [];}
-    return this.request(texts);
+    return (await this.embedBatchWithUsage(texts)).vectors;
   }
 
   async getDimensions(): Promise<number> {

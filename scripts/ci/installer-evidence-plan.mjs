@@ -20,9 +20,10 @@ export function evidencePlan(indexBytes, nodePolicyBytes) {
 }
 
 export function selectLocalInstallerEvidence(reportDirectory) {
-  const candidates = readdirSync(reportDirectory, { withFileTypes: true })
+  const scopes = reportScopes(reportDirectory);
+  const candidates = scopes.flatMap((scope) => readdirSync(scope, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.startsWith('installer-case-local-') && entry.name.endsWith('.json'))
-    .map((entry) => join(reportDirectory, entry.name));
+    .map((entry) => join(scope, entry.name)));
   const records = [];
   const invalid = [];
   for (const path of candidates) {
@@ -50,19 +51,26 @@ export function selectLocalInstallerEvidence(reportDirectory) {
         invalid.push({ path, reason: error instanceof Error ? error.message : String(error) });
       }
   }
-  const orphanedEvidence = records.length === 0 ? findUnboundPC001Evidence(reportDirectory) : [];
+  const orphanedEvidence = records.length === 0 ? findUnboundPC001Evidence(reportDirectory, scopes) : [];
   return { records, invalid, orphanedEvidence };
 }
 
-function findUnboundPC001Evidence(reportDirectory) {
-  const evidenceRoot = join(reportDirectory, 'qa-evidence');
+function reportScopes(reportDirectory) {
+  const artifactScopes = readdirSync(reportDirectory, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith('service-journey-results-'))
+    .map((entry) => join(reportDirectory, entry.name))
+    .sort();
+  return artifactScopes.length > 0 ? artifactScopes : [reportDirectory];
+}
+
+function findUnboundPC001Evidence(reportDirectory, scopes) {
   const found = [];
-  const visit = (directory) => {
+  const visit = (scope, directory) => {
     let entries;
     try { entries = readdirSync(directory, { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
       const path = join(directory, entry.name);
-      if (entry.isDirectory()) visit(path);
+      if (entry.isDirectory()) visit(scope, path);
       else if (entry.isFile() && (entry.name === 'step-PC-001.2.log'
         || entry.name === 'redacted-platform-config.jsonc'
         || entry.name === 'redacted-config.jsonc')) {
@@ -70,7 +78,7 @@ function findUnboundPC001Evidence(reportDirectory) {
       }
     }
   };
-  visit(evidenceRoot);
+  for (const scope of scopes) visit(scope, join(scope, 'qa-evidence'));
   return found.sort();
 }
 

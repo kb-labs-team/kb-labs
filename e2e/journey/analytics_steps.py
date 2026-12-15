@@ -54,6 +54,16 @@ def _event_list(body: object) -> list[dict]:
     return [event for event in events if isinstance(event, dict)]
 
 
+def _total_events(body: object) -> int | None:
+    data = body.get("data", body) if isinstance(body, dict) else None
+    total = data.get("totalEvents") if isinstance(data, dict) else None
+    return total if isinstance(total, int) and not isinstance(total, bool) else None
+
+
+def _total_events_preserved(before: int | None, after: int | None) -> bool:
+    return before is not None and after is not None and after >= before
+
+
 def _run_fixture_command(command: list[str], *, step_id: str, runner, cwd: str) -> CompletedProcess[str]:
     with invocation_context(step_id=step_id):
         return run_with_runner(runner, command, cwd=cwd, env=os.environ.copy(), timeout=180,
@@ -119,6 +129,12 @@ def run_analytics_steps(journey: Journey, *, token: str, project_id: str, projec
         else f"analytics query returned HTTP {status} or omitted {event_type}"
     ), cases=["S-191.2"])
 
+    with invocation_context(step_id="S-347.2"):
+        before_stats_status, before_stats_body = _request(
+            "GET", project_service_path(project_id, "rest", "analytics/stats"),
+            token=token, opener=opener)
+    before_total = _total_events(before_stats_body) if before_stats_status == 200 else None
+
     with invocation_context(step_id="S-191.3"):
         restarted = runner(["kb-create", "restart", "--platform-root",
                             os.environ.get("KB_PLATFORM_ROOT", str(Path.home() / "kb-platform")), "--json"],
@@ -127,11 +143,23 @@ def run_analytics_steps(journey: Journey, *, token: str, project_id: str, projec
     with invocation_context(step_id="S-191.3"):
         after_status, after_body = _request("GET", query_path, token=token, opener=opener)
     after_events = _event_list(after_body) if after_status == 200 else []
+    with invocation_context(step_id="S-347.2"):
+        after_stats_status, after_stats_body = _request(
+            "GET", project_service_path(project_id, "rest", "analytics/stats"),
+            token=token, opener=opener)
+    after_total = _total_events(after_stats_body) if after_stats_status == 200 else None
     journey.step("analytics event survives restart", "analytics", lambda: (
         None if restarted.returncode == 0 and after_status == 200
         and _marker_event(after_events, marker_a) is not None
         else f"restart exited {restarted.returncode}; post-restart analytics query returned HTTP {after_status}"
     ), cases=["S-191.3"])
+    journey.step("analytics overview totals survive restart", "analytics", lambda: (
+        None if restarted.returncode == 0 and before_stats_status == 200
+        and after_stats_status == 200 and _total_events_preserved(before_total, after_total)
+        and event_a is not None
+        else (f"overview stats were not stable across restart: before HTTP {before_stats_status} total {before_total}, "
+              f"after HTTP {after_stats_status} total {after_total}")
+    ), cases=["S-347.2"], runners=("service-local:explore",))
 
     fixture_file = journey_value("KB_JOURNEY_STUDIO_FIXTURE_FILE", "")
     if fixture_file and event_a:

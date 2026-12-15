@@ -14,6 +14,10 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from mcp_tool_names import DEFAULT_ENABLED_SERVICES, commit_tool, service_tool_names
 from mcp_project_steps import (apply_commit_plan, cli_mcp_read_parity, commit_tool_schema, invalid_arguments, local_auth,
+                               project_catalog_isolation_with_unknown,
+                               machine_token_mcp_catalog,
+                               inactive_and_revoked_user_mcp,
+                               project_runtime_mcp_without_workflow,
                                mcp_ux_result_contract, project_isolation, project_plugin_catalog_isolation,
                                project_readonly_tool_isolation,
                                run_agent_session_steps,
@@ -143,6 +147,145 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         self.assertEqual(gateway_request.call_args_list[2].kwargs["method"], "DELETE")
         self.assertEqual(mcp_request.call_args.kwargs["token"], "opaque-host-token")
 
+    # case: S-045.8
+    def test_machine_access_token_lists_project_catalog_and_revokes_refresh(self):
+        host_id = "host-fixture-machine-mcp"
+        with patch("mcp_project_steps._isolated_journey_auth_store", return_value=True), \
+             patch("service_runner.request", side_effect=[
+            (200, {"tenantId": "tenant-fixture"}, {}),
+            (200, {"hostId": host_id, "clientId": "client-fixture", "clientSecret": "secret-fixture"}, {}),
+            (200, {"accessToken": "machine-access-token", "refreshToken": "fixture-refresh-token"}, {}),
+            (200, {"ok": True}, {}),
+        ]) as gateway_request, patch("service_runner.request_mcp", return_value=(
+            200, {"result": {"tools": [{"name": "review__review_run"}]}}, {},
+        )) as mcp_request:
+            result = machine_token_mcp_catalog("prj_a", "user-admin-token")
+
+        self.assertIsNone(result)
+        self.assertEqual(mcp_request.call_args.kwargs["token"], "machine-access-token")
+        self.assertEqual([item.args[0] for item in gateway_request.call_args_list], [
+            "/auth/me", "/auth/register", "/auth/token", "/auth/logout/cli",
+        ])
+        self.assertEqual(gateway_request.call_args.kwargs["payload"], {"refreshToken": "fixture-refresh-token"})
+
+    # case: S-045.7
+    def test_inactive_and_revoked_disposable_user_tokens_are_rejected_by_project_mcp(self):
+        admin_token = "isolated-journey-admin-token"
+        member_email = ""
+        login_count = 0
+
+        def fake_gateway(path, *, method="GET", payload=None, token="", **_kwargs):
+            nonlocal member_email, login_count
+            if path == "/auth/invites":
+                member_email = payload["email"]
+                return 201, {"inviteId": "invite-1", "activationUrl": "https://gateway.test/activate/invite-credential"}, {}
+            if path == "/auth/activate":
+                return 200, {"ok": True}, {}
+            if path == "/auth/login/cli":
+                login_count += 1
+                return 200, {"accessToken": f"member-token-{login_count}"}, {}
+            if path == "/auth/users":
+                return 200, {"users": [{"userId": "member-1", "email": member_email}]}, {}
+            if path == "/auth/users/member-1/disable" and token == admin_token:
+                return 200, {"ok": True}, {}
+            if path == "/auth/users/member-1/enable" and token == admin_token:
+                return 200, {"ok": True}, {}
+            self.fail(f"unexpected Gateway request {method} {path}")
+
+        mcp_results = [
+            (401, {"ok": False, "error": {"code": "KB_AUTH_USER_INACTIVE"}}, {}),
+            (401, {"ok": False, "error": {"code": "KB_AUTH_SESSION_REVOKED"}}, {}),
+        ]
+        with patch("mcp_project_steps._isolated_journey_auth_store", return_value=True), \
+             patch("service_runner.request", side_effect=fake_gateway) as gateway_request, \
+             patch("service_runner.request_mcp", side_effect=mcp_results) as mcp_request:
+            result = inactive_and_revoked_user_mcp("prj_a", admin_token)
+
+        self.assertIsNone(result)
+        self.assertEqual([call.kwargs["token"] for call in mcp_request.call_args_list], [
+            "member-token-1", "member-token-2",
+        ])
+        self.assertEqual(gateway_request.call_args.args[0], "/auth/users/member-1/disable")
+
+    # case: S-045.7
+    def test_disposable_member_is_disabled_when_mcp_check_raises(self):
+        gateway_responses = [(201, {"activationUrl": "https://gateway.test/activate/invite-credential"}, {}),
+                             (200, {"ok": True}, {}),
+                             (200, {"accessToken": "member-token-1"}, {}),
+                             (200, {"accessToken": "member-token-2"}, {})]
+        email = None
+
+        def fake_gateway(path, **kwargs):
+            nonlocal email
+            if path == "/auth/invites":
+                email = kwargs["payload"]["email"]
+            if path == "/auth/users":
+                return 200, {"users": [{"userId": "member-1", "email": email}]}, {}
+            if path == "/auth/users/member-1/disable":
+                return 200, {"ok": True}, {}
+            return gateway_responses.pop(0)
+
+        with patch("mcp_project_steps._isolated_journey_auth_store", return_value=True), \
+             patch("service_runner.request", side_effect=fake_gateway) as gateway_request, \
+             patch("service_runner.request_mcp", side_effect=RuntimeError("fixture transport failed")):
+            result = inactive_and_revoked_user_mcp("prj_a", "admin-token")
+        self.assertIn("fixture transport failed", result or "")
+        self.assertEqual(gateway_request.call_args.args[0], "/auth/users/member-1/disable")
+
+    # case: S-045.11
+    def test_installed_runtime_resolves_from_real_pnpm_host_package(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            modules = root / "node_modules"
+            host = modules / ".pnpm/host/node_modules/@kb-labs/host-app"
+            runtime = modules / ".pnpm/runtime/node_modules/@kb-labs/project-runtime-app"
+            host.mkdir(parents=True)
+            runtime.mkdir(parents=True)
+            (host / "package.json").write_text(json.dumps({"name": "@kb-labs/host-app"}))
+            (runtime / "package.json").write_text(json.dumps({
+                "name": "@kb-labs/project-runtime-app", "exports": {"./bin": "./bin.js"},
+            }))
+            (runtime / "bin.js").touch()
+            (modules / "@kb-labs").mkdir()
+            (modules / "@kb-labs/host-app").symlink_to(host, target_is_directory=True)
+            (host.parent / "project-runtime-app").symlink_to(runtime, target_is_directory=True)
+            helper = Path(__file__).with_name("installed_project_runtime.mjs").resolve().as_uri()
+            script = (
+                "const {installedProjectRuntimeEntry}=await import(process.argv[1]);"
+                "process.stdout.write(await installedProjectRuntimeEntry(process.argv[2]));"
+            )
+            result = subprocess.run(["node", "--input-type=module", "-e", script, helper, str(root)],
+                                    capture_output=True, text=True, check=True)
+            self.assertEqual(Path(result.stdout), (runtime / "bin.js").resolve())
+
+    @patch("mcp_project_steps.journey_value", return_value="/fixture/platform")
+    @patch("installed_fixture.active_platform_root", return_value=Path("/fixture/platform/current"))
+    # case: S-045.11
+    def test_project_runtime_without_workflow_requires_generated_service_catalog_match(self, _root, _value):
+        successful = subprocess.CompletedProcess(
+            ["node"], 0, json.dumps({"ok": True, "serviceTools": 0, "expectedServiceTools": 0,
+                                     "omittedWorkflowTools": 7, "workflowTools": 0}), "",
+        )
+        with patch("mcp_project_steps.run_command", return_value=successful) as run:
+            self.assertIsNone(project_runtime_mcp_without_workflow())
+        self.assertIn("project_runtime_mcp_without_workflow.mjs", run.call_args.args[0][1])
+
+        invalid = subprocess.CompletedProcess(
+            ["node"], 0, json.dumps({"ok": True, "serviceTools": 0, "expectedServiceTools": 0,
+                                     "omittedWorkflowTools": 7, "workflowTools": 1}), "",
+        )
+        with patch("mcp_project_steps.run_command", return_value=invalid):
+            self.assertIn("workflow", project_runtime_mcp_without_workflow() or "")
+
+        for evidence in (
+            {"ok": True, "serviceTools": 0, "expectedServiceTools": 1, "omittedWorkflowTools": 7, "workflowTools": 0},
+            {"ok": True, "serviceTools": 0, "expectedServiceTools": 0, "omittedWorkflowTools": 0, "workflowTools": 0},
+        ):
+            with patch("mcp_project_steps.run_command", return_value=subprocess.CompletedProcess(
+                ["node"], 0, json.dumps(evidence), "",
+            )):
+                self.assertIsNotNone(project_runtime_mcp_without_workflow())
+
     # case: S-141.1, S-141.2, S-141.3, S-141.4, S-141.5, S-141.6
     def test_agent_session_steps_reject_fake_failures_then_claim_full_lifecycle(self):
         journey = Journey("local", "agent-session")
@@ -221,6 +364,89 @@ class ProjectMcpJourneyTests(unittest.TestCase):
                          lambda: project_plugin_catalog_isolation("prj_a", "prj_b", "token"),
                          cases=["S-199.3"])
         self.assertEqual(journey.result().status, "PASS", journey.result().first_failure)
+
+    # case: S-045.13
+    def test_project_catalog_isolation_rejects_unregistered_project_without_catalog(self):
+        from invocations import catalogued_error_hint
+
+        unknown = {"ok": False, "error": {
+            "code": "KB_PROJECT_UNKNOWN", "message": "Project is not registered.",
+            "hint": catalogued_error_hint("KB_PROJECT_UNKNOWN", path="/tmp/unregistered"),
+            "correlationId": "corr-unknown-project",
+        }}
+        responses = [
+            (200, {"result": {"tools": [{"name": "kb-labs-review__review_run"},
+                                        {"name": commit_tool("commit plan show")},
+                                        {"name": next(iter(service_tool_names(DEFAULT_ENABLED_SERVICES)))}]}}, {}),
+            (200, {"result": {"tools": [{"name": "kb-labs-agents__agent_run"},
+                                        {"name": commit_tool("commit plan show")},
+                                        {"name": next(iter(service_tool_names(DEFAULT_ENABLED_SERVICES)))}]}}, {}),
+            (404, unknown, {}),
+        ]
+        health = {"projectRuntimes": {"active": 2, "runtimes": [
+            {"projectId": "prj_a"}, {"projectId": "prj_b"},
+        ]}}
+        journey = Journey("local", "project-catalog-isolation")
+        with patch("mcp_project_steps.project_service_path", side_effect=lambda project, service: f"/{project}/{service}"), \
+             patch("service_runner.request_mcp", side_effect=responses), \
+             patch("service_runner.request_ux_success", return_value=(200, health, {})):
+            journey.step("project MCP catalogs and unknown project", "mcp",
+                         lambda: project_catalog_isolation_with_unknown("prj_a", "prj_b", "token"),
+                         cases=["S-045.13"])
+
+        self.assertEqual(journey.result().status, "PASS", journey.result().first_failure)
+
+    # case: S-045.13
+    def test_unknown_project_must_not_start_runtime(self):
+        shared_tool = min(service_tool_names(DEFAULT_ENABLED_SERVICES))
+        catalogs = [
+            (200, {"result": {"tools": [{"name": "kb-labs-review__review_run"},
+                                        {"name": min(service_tool_names(DEFAULT_ENABLED_SERVICES))}]}}, {}),
+            (200, {"result": {"tools": [{"name": "kb-labs-agents__agent_run"},
+                                        {"name": min(service_tool_names(DEFAULT_ENABLED_SERVICES))}]}}, {}),
+            (404, {"ok": False, "error": {"code": "KB_PROJECT_UNKNOWN"}}, {}),
+        ]
+        snapshots = [
+            (200, {"projectRuntimes": {"active": 2, "runtimes": [{"projectId": "prj_a"}, {"projectId": "prj_b"}]}}, {}),
+            (200, {"projectRuntimes": {"active": 3, "runtimes": [{"projectId": "prj_a"}, {"projectId": "prj_b"}]}}, {}),
+        ]
+        with patch("mcp_project_steps.project_service_path", side_effect=lambda project, service: f"/{project}/{service}"), \
+             patch("service_runner.request_mcp", side_effect=catalogs), \
+             patch("service_runner.request_ux_success", side_effect=snapshots):
+            result = project_catalog_isolation_with_unknown("prj_a", "prj_b", "token")
+        self.assertIn("runtime set", result or "")
+
+    # case: S-045.13
+    def test_project_catalogs_must_expose_distinct_plugin_tools(self):
+        catalogs = [
+            (200, {"result": {"tools": [{"name": "kb-labs-review__review_run"},
+                                        {"name": "kb-labs-agents__agent_run"}]}}, {}),
+            (200, {"result": {"tools": []}}, {}),
+        ]
+        with patch("mcp_project_steps.project_service_path", side_effect=lambda project, service: f"/{project}/{service}"), \
+             patch("service_runner.request_mcp", side_effect=catalogs):
+            result = project_catalog_isolation_with_unknown("prj_a", "prj_b", "token")
+        self.assertIn("omitted its installed fixture plugin tool", result or "")
+
+    # case: S-045.13
+    def test_project_catalogs_reject_cross_project_tools_and_missing_shared_services(self):
+        review = "kb-labs-review__review_run"
+        agents = "kb-labs-agents__agent_run"
+        shared = min(service_tool_names(DEFAULT_ENABLED_SERVICES))
+        for a_names, b_names, expected in [
+            ([review, shared], [agents, review, shared], "Project B's MCP catalog included"),
+            ([review, agents, shared], [agents, shared], "Project A's MCP catalog included"),
+            ([review], [agents], "shared platform service tools"),
+        ]:
+            with self.subTest(expected=expected):
+                responses = [
+                    (200, {"result": {"tools": [{"name": name} for name in names]}}, {})
+                    for names in (a_names, b_names)
+                ]
+                with patch("mcp_project_steps.project_service_path", side_effect=lambda project, service: f"/{project}/{service}"), \
+                     patch("service_runner.request_mcp", side_effect=responses):
+                    result = project_catalog_isolation_with_unknown("prj_a", "prj_b", "token")
+                self.assertIn(expected, result or "")
 
     # case: S-199.5
     def test_secured_project_catalog_claim_rejects_fake_failure_then_checks_auth_and_scope(self):

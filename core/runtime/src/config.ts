@@ -9,6 +9,7 @@ import type {
   LLMCapability,
   LLMExecutionPolicy,
   PIIRedactionConfig,
+  UsagePricingConfig,
 } from "@kb-labs/core-platform";
 import type { AdapterSlot } from "@kb-labs/core-platform";
 import type { ResolvedExecutionMode } from "@kb-labs/core-contracts";
@@ -289,6 +290,8 @@ export interface ResourceBrokerConfig {
  * Core features configuration.
  */
 export interface CoreFeaturesConfig {
+  /** Model rates in USD per million tokens. */
+  pricing?: UsagePricingConfig;
   /** Resource manager configuration */
   resources?: ResourcesConfig;
   /** Job scheduler configuration */

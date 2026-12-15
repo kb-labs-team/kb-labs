@@ -12,7 +12,7 @@ surfaces: [cli]
 
 ## Goal
 
-When a workflow step fails, the user can identify the failed step, error, and relevant logs.
+A local user can run a workflow, see that it failed, identify the failed step and useful error, and open its logs.
 
 ## Prerequisites
 

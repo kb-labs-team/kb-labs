@@ -1,0 +1,35 @@
+---
+id: S-362
+title: Studio — separate personal preferences, project work and administration
+persona: solo-developer
+area: studio
+priority: P1
+status: planned
+release: true
+modes: [local]
+surfaces: [studio]
+---
+
+## Goal
+
+I can change my preferences, work in my selected project and inspect the
+installation without losing my place or being sent to a login screen.
+
+## Prerequisites
+
+Open local Studio with one registered project selected. Monitor browser requests.
+
+## Steps
+
+| # | Action | Expected |
+|---|---|---|
+| S-362.1 | Open Settings from the bottom of the sidebar and inspect the profile menu. | Settings contains personal appearance, navigation, data and privacy, and experimental preferences. The profile leads to Settings. Local menus omit account actions requiring a signed-in human. |
+| S-362.2 | Open Administration from above Settings, open State Broker and System Events in its panel, then return to the workspace. | The first project selection does not block unrelated pages. Both diagnostics are reachable from Administration and keep it highlighted in the sidebar. Users and Invites are absent. The selected project is unchanged. The workspace retains Dashboard, Activity, Projects, Marketplace, Workflows, Analytics and Observability with Logs and Metrics. |
+| S-362.3 | Search Studio commands for Logs and Metrics, then Users and Invites. Open /admin/users and /admin/invites directly. | Logs and Metrics link to their workspace pages. Users and Invites are absent. Each direct link explains that user management requires secured mode and offers a way back. Studio sends no user-list, invite-list or token-refresh requests and stays out of /login. |
+| S-362.4 | Open Administration → Platform overview and switch between Platform overview, Adapters and Configuration in the panel. Reload each page. | The selected page survives reload. Overview reports execution mode, configured binding count and individual Gateway health checks when available. Adapters lists the configured bindings. Configuration shows only safe, read-only options and indicates withheld values. Empty, loading and failed requests are distinguishable. Settings remains personal. |
+| S-362.5 | Open Administration → API routes. Filter by method and path, switch between list and tree, then clear the filters. | Both views show the same documented API routes for this installation. A query with no matches shows an empty state. Clearing it restores the results. No operation is executed by the viewer. |
+| S-362.6 | Open Marketplace in a short desktop window. Collapse and restore its panel. Open Workflows, then Apps and select a contributed page. | The icon rail keeps the project switcher, Search, named destinations, notifications, permitted Administration, Settings and profile available. Hover or keyboard focus identifies icons. Collapse preserves the current page. Each section opens its own page and highlights the corresponding destination. Long lists scroll independently. Help opens from the panel. The sidebar fills the viewport without a footer strip. |
+| S-362.7 | In the Marketplace sidebar choose Discover and Installed, then filter the list by Plugins and Adapters. Visit two package pages and revisit the first. Switch projects. | The panel shows the active catalog and the page holds the kind filter. Recent shows visited packages once, newest first, links to their details and never mixes projects. |
+| S-362.8 | Open Activity under Home, switch to Workflows → Jobs, return to Home, then go back in the browser. Reload and collapse the panel. | Home restores Activity. Back restores Jobs with Workflows selected. The rail, panel and URL agree. The rail retains the last valid page per user and project during the session. A missing page falls back to the first accessible destination. Only Apps lists contributed pages, once each, including user categories. |
+| S-362.9 | Open Settings from the rail. Choose Dark, Light and automatic appearance with the pointer and keyboard, change font size, then open Navigation, Data & Privacy and Experimental from the panel. Reload a preference page and return to Appearance. | The panel identifies the current page with no duplicate tabs in the content. Theme choices have equally sized previews and aligned labels. The selected theme is immediately visible and keyboard focus remains visible. Automatic tracks system appearance changes. Saved preferences survive reload. Personal categories, import, export, confirmed clearing and feature switches remain accessible. Long labels and controls fit narrow windows. |
+| S-362.10 | In Settings → Navigation, pin an available contributed App to the rail, assign another App to a personal category, then open the pinned App and reload. Unpin it and revisit Apps. | The pinned App has a named rail destination and opens its pages, including when the rail is collapsed. The choice survives reload. Apps and personal categories list each accessible App once, excluding pinned Apps. Unpinning returns the App to its category or the default Apps list. Unavailable Apps never appear in the rail, and navigation falls back to an accessible destination. |

@@ -28,7 +28,7 @@ export function UIMarkdownViewer({ content, className, style: customStyle }: UIM
     .kb-md h2 { font-size:1.25em; padding-bottom:0.2em; border-bottom:1px solid ${token.colorBorderSecondary}; }
     .kb-md h3 { font-size:1.1em; }
     .kb-md h4 { font-size:1em; }
-    .kb-md p { margin:0.6em 0; }
+    .kb-md p { margin:0.6em 0; color:inherit; }
     .kb-md a { color:${token.colorPrimary}; text-decoration:none; }
     .kb-md a:hover { text-decoration:underline; }
     .kb-md code { font-family:${token.fontFamilyCode}; font-size:0.875em; background:${token.colorFillTertiary}; color:${token.colorTextSecondary}; padding:0.15em 0.4em; border-radius:${token.borderRadiusSM}px; }

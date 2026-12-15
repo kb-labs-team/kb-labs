@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 import re
 import select
 import socket
@@ -79,12 +81,15 @@ def commit_tool_completion(request: dict) -> dict | None:
     changed_files = re.findall(r"^-\s+(.+?)\s+\([^\n]*IsNewFile:", messages_text, re.MULTILINE)
     changed_files = list(dict.fromkeys(changed_files)) or ["journey-fixture.ts"]
     diff_phase = "Diff content for requested files:" in messages_text
+    s350_first_use = any("journey-s350" in path for path in changed_files) or "journey-s350" in messages_text
     plan = {
         "needsMoreContext": not diff_phase,
         "requestedFiles": changed_files[:1] if not diff_phase else [],
         "commits": [{
-            "id": "c1", "type": "test", "scope": "journey",
-            "message": "verify deterministic commit fixture response",
+            "id": "c1",
+            "type": "chore" if s350_first_use else "test",
+            "scope": "e2e" if s350_first_use else "journey",
+            "message": "use deterministic journey plan" if s350_first_use else "verify deterministic commit fixture response",
             "body": "Generated from the installed journey fixture.",
             "files": changed_files,
             "releaseHint": "none", "breaking": False,
@@ -242,5 +247,25 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8317)
+    parser.add_argument("--port-file")
+    args = parser.parse_args(argv)
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    if args.port_file:
+        port_file = Path(args.port_file)
+        port_file.parent.mkdir(parents=True, exist_ok=True)
+        port_file.write_text(f"{server.server_port}\n", encoding="ascii")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", 8317), Handler).serve_forever()
+    raise SystemExit(main())

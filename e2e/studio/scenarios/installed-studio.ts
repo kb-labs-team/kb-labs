@@ -51,7 +51,6 @@ export async function openInstalledStudio(page: Page, path: string): Promise<voi
   if (projectId) {
     await page.addInitScript(id => {
       localStorage.setItem('kb-studio-active-project', id)
-      localStorage.setItem('kb.workflow.projectId', id)
     }, projectId)
   }
   await page.goto(`${GATEWAY}${path}`)

@@ -26,6 +26,10 @@ function formatBytes(bytes: number): string {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
 }
 
+function available(value: number | undefined, format: (value: number) => string = String): string {
+  return value !== undefined && Number.isFinite(value) ? format(value) : 'Unavailable';
+}
+
 function formatUptime(seconds: number): string {
   const days = Math.floor(seconds / 86400);
   const hours = Math.floor((seconds % 86400) / 3600);
@@ -49,18 +53,18 @@ export function SystemResourcesWidget() {
   const resources = snapshot?.snapshot;
   const topOperations = snapshot?.topOperations ?? [];
   const state = snapshot?.state ?? 'insufficient_data';
-  const cpuPercent = resources?.cpuPercent ?? 0;
-  const rssBytes = resources?.rssBytes ?? 0;
-  const heapUsedBytes = resources?.heapUsedBytes ?? 0;
-  const eventLoopLagMs = resources?.eventLoopLagMs ?? 0;
-  const activeOperations = resources?.activeOperations ?? 0;
+  const cpuPercent = resources?.cpuPercent;
+  const rssBytes = resources?.rssBytes;
+  const heapUsedBytes = resources?.heapUsedBytes;
+  const eventLoopLagMs = resources?.eventLoopLagMs;
+  const activeOperations = resources?.activeOperations;
 
   return (
     <UICard
       title={
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <CloudServerOutlined />
-          <span>Runtime Resources</span>
+          <span>Gateway Process Resources</span>
           {snapshot && (
             <UITag color={state === 'active' ? 'green' : state === 'partial_observability' ? 'orange' : 'red'}>
               {state}
@@ -75,14 +79,14 @@ export function SystemResourcesWidget() {
       ) : !snapshot || !resources ? (
         <UIEmptyState
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
-          description="No runtime snapshot available"
+          description="Gateway process resource metrics are unavailable"
           style={{ marginTop: 40 }}
         />
       ) : (
         <>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
             <CloudServerOutlined style={{ fontSize: 18, color: 'var(--info)' }} />
-            <span style={{ fontSize: 14, fontWeight: 500 }}>{snapshot.instanceId}</span>
+            <span style={{ fontSize: 14, fontWeight: 500 }}>Gateway process · {snapshot.instanceId}</span>
             <UITag color={snapshot.status === 'healthy' ? 'green' : snapshot.status === 'degraded' ? 'orange' : 'red'}>
               {snapshot.status}
             </UITag>
@@ -92,15 +96,17 @@ export function SystemResourcesWidget() {
             <UICol span={12}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-                  <ThunderboltOutlined style={{ color: getMetricColor(cpuPercent, 70, 90) }} />
+                  <ThunderboltOutlined style={{ color: cpuPercent === undefined ? 'var(--text-tertiary)' : getMetricColor(cpuPercent, 70, 90) }} />
                   <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>CPU Usage</span>
                 </div>
-                <UIProgress
-                  percent={parseFloat(cpuPercent.toFixed(1))}
-                  strokeColor={getMetricColor(cpuPercent, 70, 90)}
-                  size="small"
-                  format={(percent) => `${percent}%`}
-                />
+                {cpuPercent !== undefined && Number.isFinite(cpuPercent) ? (
+                  <UIProgress
+                    percent={parseFloat(cpuPercent.toFixed(1))}
+                    strokeColor={getMetricColor(cpuPercent, 70, 90)}
+                    size="small"
+                    format={(percent) => `${percent}%`}
+                  />
+                ) : <span>Unavailable</span>}
               </div>
             </UICol>
 
@@ -112,7 +118,7 @@ export function SystemResourcesWidget() {
                     RSS
                   </span>
                 }
-                value={formatBytes(rssBytes)}
+                value={available(rssBytes, formatBytes)}
                 valueStyle={{ fontSize: 14 }}
               />
             </UICol>
@@ -125,7 +131,7 @@ export function SystemResourcesWidget() {
                     Heap Used
                   </span>
                 }
-                value={formatBytes(heapUsedBytes)}
+                value={available(heapUsedBytes, formatBytes)}
                 valueStyle={{ fontSize: 14 }}
               />
             </UICol>
@@ -138,7 +144,7 @@ export function SystemResourcesWidget() {
                     Uptime
                   </span>
                 }
-                value={formatUptime(snapshot.uptimeSec)}
+                value={available(snapshot.uptimeSec, formatUptime)}
                 valueStyle={{ fontSize: 14 }}
               />
             </UICol>
@@ -146,11 +152,11 @@ export function SystemResourcesWidget() {
             <UICol span={12}>
               <UIStatistic
                 title="Event Loop Lag"
-                value={eventLoopLagMs.toFixed(1)}
+                value={available(eventLoopLagMs, (value) => value.toFixed(1))}
                 suffix="ms"
                 valueStyle={{
                   fontSize: 20,
-                  color: getMetricColor(eventLoopLagMs, 100, 200),
+                  color: eventLoopLagMs === undefined ? 'var(--text-tertiary)' : getMetricColor(eventLoopLagMs, 100, 200),
                 }}
               />
             </UICol>
@@ -158,7 +164,7 @@ export function SystemResourcesWidget() {
             <UICol span={12}>
               <UIStatistic
                 title="Active Operations"
-                value={activeOperations}
+                value={available(activeOperations)}
                 valueStyle={{ fontSize: 20 }}
               />
             </UICol>
@@ -181,7 +187,7 @@ export function SystemResourcesWidget() {
                 >
                   <span style={{ color: 'var(--text-primary)' }}>{operation.operation.replace(/^http\./, '')}</span>
                   <span style={{ color: 'var(--text-secondary)' }}>
-                    {operation.count ?? 0} req · {(operation.avgDurationMs ?? 0).toFixed(1)}ms avg
+                    {available(operation.count, (value) => `${value} req`)} · {available(operation.avgDurationMs, (value) => `${value.toFixed(1)}ms avg`)}
                   </span>
                 </div>
               ))

@@ -114,6 +114,8 @@ export type AdapterType =
   | 'eventBus'
   | 'invoke'
   | 'artifacts'
+  | 'analyticsReadHost'
+  | 'activityHost'
   | 'database.document'
   | 'database.kv'
   | 'processExecutor'

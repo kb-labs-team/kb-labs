@@ -1226,6 +1226,30 @@ describe("kb-host project routing", () => {
     expect(health.projectRuntimes.runtimes).toEqual([]);
   });
 
+  // case: S-045.13
+  it("rejects an unregistered MCP project before invoking the runtime launcher", async () => {
+    let launches = 0;
+    const launcher: RuntimeLauncher = {
+      async launch() {
+        launches += 1;
+        throw new Error("An unregistered project must never launch a runtime");
+      },
+      probe: async () => false,
+    };
+    const subject = await host({}, { launcher });
+    const response = await subject.fetchGateway("/api/v1/projects/prj_0000000000000000/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+
+    expect(response.status).toBe(404);
+    const body = await response.json() as ErrorBody;
+    expect(body.error.code).toBe("KB_PROJECT_UNKNOWN");
+    expect(body).not.toHaveProperty("result");
+    expect(launches).toBe(0);
+  });
+
   it("addresses projects by id only, not by registered name or path", async () => {
     const a = await registered();
     const subject = await host();

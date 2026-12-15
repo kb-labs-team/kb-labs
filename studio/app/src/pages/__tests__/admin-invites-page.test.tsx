@@ -11,13 +11,22 @@
  *   - Revoke button: POST /api/auth/invites/:id/revoke
  */
 
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthContext } from '../../auth/guards.js';
 import type { AuthState } from '../../auth/auth-provider.js';
 import { AdminInvitesPage } from '../admin-invites-page.js';
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
+    matches: false, media: query, onchange: null,
+    addListener: vi.fn(), removeListener: vi.fn(),
+    addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+  })));
+});
+afterEach(() => vi.unstubAllGlobals());
 
 const INVITES = [
   { inviteId: 'inv-1', email: 'newuser@test.com', groupId: 'tenant-member', status: 'active', expiresAt: Date.now() + 86400000 },
@@ -35,10 +44,13 @@ function makeAuth(permissions: string[] = ['invites:read', 'invites:write']): Au
 
 function mockFetch(responses: Record<string, { status: number; body: unknown }>) {
   return vi.fn((url: string) => {
-    const match = Object.entries(responses).find(([k]) => String(url).includes(k));
+    const match = Object.entries(responses).find(([path]) => String(url) === path);
     if (!match) return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
     const [, { status, body }] = match;
-    return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
+    return Promise.resolve({
+      ok: status < 400, status,
+      json: () => Promise.resolve(status < 400 ? { ok: true, data: body } : body),
+    });
   });
 }
 
@@ -65,6 +77,17 @@ describe('AdminInvitesPage', () => {
     await waitFor(() => expect(screen.getByText(/newuser@test\.com/i)).toBeDefined());
   });
 
+  // case: S-106.2
+  it('shows invite role, expiry and revoke action in the matching table row', async () => {
+    vi.stubGlobal('fetch', mockFetch({ '/api/auth/invites': { status: 200, body: { invites: INVITES } } }));
+    renderPage();
+    const email = await screen.findByRole('cell', { name: 'newuser@test.com' });
+    const row = email.closest('tr')!;
+    expect(within(row).getByRole('cell', { name: 'Member · active' })).toBeDefined();
+    expect(within(row).getByRole('cell', { name: new Date(INVITES[0]!.expiresAt).toLocaleDateString() })).toBeDefined();
+    expect(within(row).getByRole('button', { name: 'Revoke' })).toBeDefined();
+  });
+
   it('sends POST /api/auth/invites and shows clipboard toast on success', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
@@ -79,7 +102,7 @@ describe('AdminInvitesPage', () => {
         return Promise.resolve({
           ok: true,
           status: 201,
-          json: () => Promise.resolve({ activationUrl: 'https://kb-cloud.kblabs.ru/activate/tok-xyz' }),
+          json: () => Promise.resolve({ ok: true, data: { activationUrl: 'https://kb-cloud.kblabs.ru/activate/tok-xyz' } }),
         });
       }
       return mockF(url);

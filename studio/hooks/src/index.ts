@@ -5,7 +5,7 @@ export { ProjectScopeProvider, useProjectScope } from './project-scope-context.j
 // Hooks
 export { usePage } from './use-page.js';
 export { useEventBus, type UseEventBusReturn } from './use-event-bus.js';
-export { useData, useMutateData, type UseDataOptions, type UseDataReturn, type UseMutateDataReturn, type MutateDataOptions } from './use-data.js';
+export { useData, useMutateData, fetchStudioPluginData, type UseDataOptions, type UseDataReturn, type UseMutateDataReturn, type MutateDataOptions } from './use-data.js';
 export { useSSE, type UseSSEOptions, type UseSSEReturn, type SSEConnectionStatus } from './use-sse.js';
 export { useElapsedTimer } from './use-elapsed-timer.js';
 export { useInfiniteData, type UseInfiniteDataOptions, type UseInfiniteDataReturn } from './use-infinite-data.js';
@@ -16,4 +16,4 @@ export { useNotification, type UseNotificationReturn, type NotificationType } fr
 export { useTheme, type UseThemeReturn, type SemanticTokens } from './use-theme.js';
 
 // Ant Design theme adapter — for wrapping plugin pages with studio theme
-export { getAntDesignTokens, getAntDesignComponents } from './theme-adapter.js';
+export { createStudioTheme, getAntDesignTokens, getAntDesignComponents, getThemeAlgorithm } from './theme-adapter.js';

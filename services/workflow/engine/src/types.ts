@@ -27,6 +27,9 @@ export interface RunContext {
 }
 
 export interface CreateRunInput {
+  /** Trusted tenant scope supplied by the workflow entry point. */
+  activityTenantId?: string
+  activityParentId?: string
   spec: WorkflowSpec
   trigger: RunTrigger
   idempotencyKey?: IdempotencyKey

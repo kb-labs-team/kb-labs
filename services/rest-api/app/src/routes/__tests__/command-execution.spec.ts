@@ -1,16 +1,19 @@
 import Fastify from 'fastify';
-import { mkdtemp, mkdir, symlink, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, symlink, writeFile, rm, realpath } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IEntityRegistry, ManifestV3 } from '@kb-labs/plugin-contracts';
 import { createProjectCommandExecutionProof, PROJECT_COMMAND_EXECUTION_PROOF_HEADER, PROJECT_RUNTIME_TOKEN_ENV } from '@kb-labs/shared-daemon';
+import { createProjectRegistry } from '@kb-labs/core-project-registry';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { registerProjectCommandExecutionRoute } from '../command-execution.js';
 
 const { execute } = vi.hoisted(() => ({ execute: vi.fn() }));
 vi.mock('@kb-labs/core-runtime', () => ({
-  platform: { executionBackend: { executionMode: 'worker-pool', execute } },
+  platform: { config: { getConfig: async () => undefined }, executionBackend: { executionMode: 'worker-pool', execute } },
 }));
 
 const roots: string[] = [];
@@ -72,12 +75,55 @@ describe('project runtime command execution', () => {
       metadata: { result: { output: 'preview' }, executionOwner: 'project-runtime', projectId: 'prj_fixture', executionMode: 'worker-pool' },
     });
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({
-      descriptor: expect.objectContaining({ pluginId: '@kb-labs/fixture', hostType: 'cli', configSection: 'commit', permissions: { quotas: { timeoutMs: 2000 } } }),
+      descriptor: expect.objectContaining({ pluginId: '@kb-labs/fixture', projectId: 'prj_fixture', hostType: 'cli', configSection: 'commit', permissions: { quotas: { timeoutMs: 2000 } } }),
       pluginRoot: await import('node:fs/promises').then(({ realpath }) => realpath(pluginRoot)),
       handlerRef: 'dist/commands/run.js',
       input: { argv: [], flags: { 'dry-run': true, json: true } },
       workspace: { cwd: pluginRoot },
     }), expect.objectContaining({ signal: expect.any(AbortSignal), onLog: expect.any(Function) }));
+  });
+
+  // case: S-198.5
+  it('executes in a verified worktree and rejects another project or a symlink escape', async () => {
+    await setup();
+    const temporary = await mkdtemp(path.join(os.tmpdir(), 'project-command-owner-'));
+    roots.push(temporary);
+    const home = path.join(temporary, 'home');
+    const project = path.join(temporary, 'project');
+    const other = path.join(temporary, 'other');
+    const worktree = path.join(temporary, 'worktree');
+    await Promise.all([mkdir(home), mkdir(project), mkdir(other)]);
+    const git = promisify(execFile);
+    await git('git', ['init', '-b', 'main'], { cwd: project });
+    await git('git', ['-c', 'user.name=Journey', '-c', 'user.email=journey@example.test', 'commit', '--allow-empty', '-m', 'fixture'], { cwd: project });
+    await git('git', ['worktree', 'add', '--detach', worktree, 'main'], { cwd: project });
+    await symlink(other, path.join(worktree, 'escape'), 'dir');
+    const forged = path.join(temporary, 'forged');
+    await mkdir(forged);
+    await writeFile(path.join(forged, '.git'), `gitdir: ${path.join(project, '.git')}\n`);
+    const registry = createProjectRegistry({ root: home });
+    const owner = await registry.add(project);
+    await registry.add(other);
+    vi.stubEnv('KB_HOME', home);
+    try {
+      await app.close();
+      app = Fastify();
+      const snapshot = { snapshot: () => ({ partial: false, stale: false, manifests: [{ pluginId: '@kb-labs/fixture', manifest, pluginRoot }] }) } as unknown as IEntityRegistry;
+      await registerProjectCommandExecutionRoute(app, { registry: snapshot, projectId: owner.project.id, projectRoot: project, platformRoot: pluginRoot, runtimeToken });
+      await app.ready();
+      const send = (cwd: string) => app.inject({
+        method: 'POST', url: '/api/v1/commands/execute', headers: trustedHeaders(owner.project.id),
+        payload: { requestId: 'request-worktree', pluginId: '@kb-labs/fixture', commandPath: 'commit preview', cwd, input: { argv: [], flags: {} } },
+      });
+      const accepted = await send(worktree);
+      expect(accepted.statusCode).toBe(200);
+      expect(execute).toHaveBeenCalledWith(expect.objectContaining({ workspace: { cwd: await realpath(worktree) } }), expect.anything());
+      execute.mockClear();
+      for (const cwd of [other, path.join(worktree, 'escape'), forged]) {
+        expect((await send(cwd)).statusCode).toBe(403);
+      }
+      expect(execute).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('rejects direct listener access without proof from the runtime guard', async () => {

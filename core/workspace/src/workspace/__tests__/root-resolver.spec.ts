@@ -72,7 +72,7 @@ describe('resolveProjectRoot', () => {
     await createProjectRegistry({ root: home }).add(project)
 
     const result = await resolveProjectRoot({ startDir: nested, env: { KB_HOME: home } })
-    expect(result).toEqual({ rootDir: realpathSync(project), source: 'registry', cwdDir: path.resolve(nested) })
+    expect(result).toEqual({ projectId: expect.stringMatching(/^prj_[0-9a-f]{16}$/), rootDir: realpathSync(project), source: 'registry', cwdDir: path.resolve(nested) })
   })
 
   // case: S-198.7
@@ -93,7 +93,7 @@ describe('resolveProjectRoot', () => {
     await createProjectRegistry({ root: home }).add(realpathSync(project))
 
     const result = await resolveProjectRoot({ startDir: worktree, env: { KB_HOME: home } })
-    expect(result).toEqual({ rootDir: realpathSync(project), source: 'worktree', cwdDir: path.resolve(worktree) })
+    expect(result).toEqual({ projectId: expect.stringMatching(/^prj_[0-9a-f]{16}$/), rootDir: realpathSync(project), source: 'worktree', cwdDir: path.resolve(worktree) })
     const gitCalls: string[][] = []
     const injectedExec = async (file: string, args: string[], options: { cwd: string; timeout: number }) => {
       gitCalls.push([file, ...args])

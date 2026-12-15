@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 import urllib.request
 
 from gateway_sessions import SavedGatewaySession, gateway_session
+from installed_fixture import saved_release_index
 from invocations import (decode_ux_error_result, decode_ux_success_result, invocation_context,
                          open_http, read_ux_cli_result, read_ux_http_result,
                          store_report_secret, run_command)
@@ -335,7 +336,7 @@ def register_secured_connection_steps(journey: Journey, env: dict[str, str]) -> 
     def apply_isolated_platform():
         home = _journey_home(env)
         root = home / ".kb/s005-client"
-        index = home / ".local/share/kb-create/release-index.json"
+        index = saved_release_index(home, env)
         sealed_index = json.loads(index.read_text(encoding="utf-8"))
         result = run_command([env.get("KB_JOURNEY_KB_CREATE_PATH", str(home / ".local/bin/kb-create")),
                               "apply", "--index", str(index), "--platform-root", str(root),

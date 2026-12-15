@@ -43,6 +43,21 @@ export const AGENTS_ROUTES = {
 
   /** POST /sessions - Create new session */
   SESSION_CREATE: '/sessions',
+  SESSION_UNREAD_COUNT: '/sessions/unread-count',
+  MODEL_CAPABILITIES: '/models/capabilities',
+  SESSION_SETTINGS: '/sessions/:sessionId/settings',
+  SESSION_CONTEXT: '/sessions/:sessionId/context',
+  SESSION_CONTEXT_SETTINGS: '/sessions/:sessionId/context-settings',
+  SESSION_COMPACTION: '/sessions/:sessionId/compaction',
+  SESSION_COMPACTION_DECISION: '/sessions/:sessionId/compaction/:proposalId',
+  SESSION_BRANCH: '/sessions/:sessionId/branch',
+  SESSION_USAGE: '/sessions/:sessionId/usage',
+  SESSION_ORGANIZATION: '/sessions/:sessionId/organization',
+  SESSION_READ: '/sessions/:sessionId/read',
+  SESSION_RUNS: '/sessions/:sessionId/runs',
+  SESSION_RUN: '/sessions/:sessionId/runs/:agentId',
+  SESSION_QUEUE: '/sessions/:sessionId/queue',
+  SESSION_QUEUE_ITEM: '/sessions/:sessionId/queue/:id',
 
   /** GET /sessions/:sessionId/turns - Get session turns (turn-based UI) */
   SESSION_TURNS: '/sessions/:sessionId/turns',
@@ -64,6 +79,7 @@ export const AGENTS_ROUTES = {
 
   /** POST /sessions/:sessionId/plan/approve - Approve current session plan */
   SESSION_PLAN_APPROVE: '/sessions/:sessionId/plan/approve',
+  SESSION_PLAN_DECLINE: '/sessions/:sessionId/plan/decline',
 
   /** POST /sessions/:sessionId/plan/execute - Execute approved session plan */
   SESSION_PLAN_EXECUTE: '/sessions/:sessionId/plan/execute',

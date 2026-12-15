@@ -7,13 +7,36 @@
  */
 
 import { homedir } from 'node:os';
+import { realpathSync } from 'node:fs';
 import { createCatalogErrorEnvelope, toErrorEnvelope, type ErrorEnvelope } from '@kb-labs/core-platform';
 import { isProjectRegistryError } from './errors.js';
 
+const HOME_PATH_BOUNDARIES = new Set([':', ',', ';', '.', '!', '?', '(', ')', '[', ']', '{', '}', '<', '>', '"', "'", '`']);
+
 /** Replaces the active process HOME prefix with `~` so envelopes never carry fixture or user home paths. */
 function redactHome(value: string): string {
-  const home = process.env.HOME?.trim() || homedir();
-  return home.length > 1 ? value.split(home).join('~') : value;
+  const configuredHome = process.env.HOME?.trim() || homedir();
+  const homePaths = new Set([configuredHome, homedir()]);
+  for (const home of [...homePaths]) {
+    try {
+      homePaths.add(realpathSync.native(home));
+    } catch {
+      // HOME may point at a path that does not exist yet; its lexical form still redacts.
+    }
+  }
+
+  let redacted = value;
+  for (const home of [...homePaths].sort((left, right) => right.length - left.length)) {
+    if (home.length <= 1) { continue; }
+    const escaped = home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const prefix = new RegExp(escaped, 'g');
+    redacted = redacted.replace(prefix, (match, offset: number, source: string) => {
+      const next = source[offset + match.length];
+      return next === undefined || next === '/' || next === '\\' || /\s/.test(next)
+        || HOME_PATH_BOUNDARIES.has(next) ? '~' : match;
+    });
+  }
+  return redacted;
 }
 
 /** A registry failure keeps its catalog code; anything else becomes the generic unexpected-error envelope. */

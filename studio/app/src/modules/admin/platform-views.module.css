@@ -1,0 +1,140 @@
+.section {
+  margin-top: 20px;
+}
+
+.section h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.details {
+  margin: 0;
+  border-top: 1px solid var(--border-primary);
+}
+
+.details > div {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 3fr);
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.details dt {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.back {
+  display: inline-block;
+  margin: 12px 0;
+  color: var(--text-secondary);
+}
+
+.filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.filters {
+  margin-bottom: 16px;
+}
+
+.filters > :first-child {
+  max-width: 280px;
+}
+
+.routeList {
+  border-top: 1px solid var(--border-primary);
+}
+
+.routeRow {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-primary);
+  overflow-wrap: anywhere;
+}
+
+.method {
+  min-width: 64px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.groups summary {
+  cursor: pointer;
+  padding: 5px 0;
+}
+
+.groupContent {
+  padding-left: 16px;
+  border-left: 1px solid var(--border-primary);
+}
+
+@media (max-width: 600px) {
+  .details > div {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
+
+.section .checkHeading {
+  margin-top: 24px;
+}
+
+.checks {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-top: 1px solid var(--border-primary);
+}
+
+.checks li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.checkName {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.checkStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+
+.checkStatus[data-status="ok"] {
+  color: var(--success);
+}
+
+.checkStatus[data-status="warn"] {
+  color: var(--warning);
+}
+
+.checkStatus[data-status="error"] {
+  color: var(--error);
+}
+
+.latency {
+  min-width: 64px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}

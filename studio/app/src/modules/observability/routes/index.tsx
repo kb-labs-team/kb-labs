@@ -12,15 +12,9 @@ import { LogDetailPage } from '../pages/log-detail-page';
 import { ErrorBoundary } from '../../../components/error-boundary';
 import { renderIcon } from '../../../routes/helpers';
 import type { NavigationItem } from '@/components/ui';
+import { RequirePermission } from '../../../auth/guards';
 
-// Route paths
-const PATHS = {
-  STATE_BROKER: '/observability/state-broker',
-  PROMETHEUS: '/observability/prometheus-metrics',
-  EVENTS: '/observability/system-events',
-  LOGS: '/observability/logs',
-  LOG_DETAIL: '/observability/logs/:id',
-} as const;
+import { OBSERVABILITY_PATHS as PATHS } from '../paths';
 
 // Route keys
 const KEYS = {
@@ -37,7 +31,7 @@ const KEYS = {
 export const observabilityRoutes: RouteObject[] = [
   {
     path: PATHS.STATE_BROKER,
-    element: <StateBrokerPage />,
+    element: <RequirePermission permission="platform-settings:read"><StateBrokerPage /></RequirePermission>,
     errorElement: <ErrorBoundary />,
   },
   {
@@ -47,7 +41,7 @@ export const observabilityRoutes: RouteObject[] = [
   },
   {
     path: PATHS.EVENTS,
-    element: <SystemEventsPage />,
+    element: <RequirePermission permission="platform-settings:read"><SystemEventsPage /></RequirePermission>,
     errorElement: <ErrorBoundary />,
   },
   {
@@ -71,22 +65,10 @@ export const observabilityNavigation: NavigationItem = {
   icon: renderIcon('EyeOutlined'),
   children: [
     {
-      key: KEYS.STATE_BROKER,
-      label: 'State Broker',
-      path: PATHS.STATE_BROKER,
-      icon: renderIcon('ApiOutlined'),
-    },
-    {
       key: KEYS.PROMETHEUS,
       label: 'Metrics',
       path: PATHS.PROMETHEUS,
       icon: renderIcon('LineChartOutlined'),
-    },
-    {
-      key: KEYS.EVENTS,
-      label: 'System Events',
-      path: PATHS.EVENTS,
-      icon: renderIcon('BellOutlined'),
     },
     {
       key: KEYS.LOGS,

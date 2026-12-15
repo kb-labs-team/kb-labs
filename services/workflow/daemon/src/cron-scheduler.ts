@@ -44,6 +44,8 @@ export class CronScheduler {
   private readonly registeredJobs = new Map<string, RegisteredCronJob>();
   private readonly scheduledTasks = new Map<string, cron.ScheduledTask>();
   private isRunning = false;
+  private accepting = true;
+  private readonly submissions = new Set<Promise<void>>();
 
   constructor(options: CronSchedulerOptions) {
     this.jobBroker = options.jobBroker;
@@ -92,6 +94,7 @@ export class CronScheduler {
     const registered: RegisteredCronJob = {
       id: cronJobId,
       source: 'user',
+      ...(job.name ? { name: job.name } : {}),
       schedule: job.schedule,
       timezone: job.timezone ?? this.defaultTimezone,
       priority: 'normal',
@@ -128,6 +131,8 @@ export class CronScheduler {
       this.logger.warn('CronScheduler already running');
       return;
     }
+    if (this.submissions.size > 0) { throw new Error('Cron scheduler is still stopping'); }
+    this.accepting = true;
 
     this.logger.info('Starting CronScheduler', {
       totalJobs: this.registeredJobs.size,
@@ -184,7 +189,9 @@ export class CronScheduler {
    * Called during graceful shutdown.
    */
   async stop(): Promise<void> {
+    this.accepting = false;
     if (!this.isRunning) {
+      await Promise.allSettled(this.submissions);
       return;
     }
 
@@ -207,12 +214,24 @@ export class CronScheduler {
     this.analytics?.track('workflow.cron.scheduler.stopped', {
       stoppedJobs: stoppedCount,
     }).catch(() => {});
+    await Promise.allSettled(this.submissions);
   }
 
   /**
    * Execute cron job by submitting it to JobBroker.
    */
-  private async executeCronJob(
+  private executeCronJob(cronJobId: string, job: RegisteredCronJob): Promise<void> {
+    if (!this.accepting) { return Promise.resolve(); }
+    const execution = Promise.resolve().then(() => this.runCronJob(cronJobId, job));
+    this.submissions.add(execution);
+    void execution.then(
+      () => { this.submissions.delete(execution); },
+      () => { this.submissions.delete(execution); },
+    );
+    return execution;
+  }
+
+  private async runCronJob(
     cronJobId: string,
     job: RegisteredCronJob
   ): Promise<void> {
@@ -432,6 +451,7 @@ export class CronScheduler {
    * Trigger cron job immediately (manual execution).
    */
   async triggerNow(cronJobId: string): Promise<void> {
+    if (!this.accepting) { throw new Error('Cron scheduler is stopping'); }
     const job = this.registeredJobs.get(cronJobId);
     if (!job) {
       throw new Error(`Cron job not found: ${cronJobId}`);

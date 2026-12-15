@@ -88,12 +88,12 @@ describe('HttpSseGatewayTransport project runtime execution', () => {
 
     const requestId = 'req-transport';
     for await (const item of transport.executeProject!('prj_fixture', {
-      requestId, pluginId: '@kb-labs/fixture', commandPath: 'commit preview', input: { argv: ['--'], flags: { json: true } },
+      requestId, pluginId: '@kb-labs/fixture', commandPath: 'commit preview', cwd: '/external/worktree', input: { argv: ['--'], flags: { json: true } },
     })) { received.push(item); }
 
     expect(fetch).toHaveBeenCalledWith('https://gateway.test/api/v1/projects/prj_fixture/rest/commands/execute', expect.objectContaining({
       method: 'POST', headers: expect.objectContaining({ Authorization: 'Bearer session-token', Accept: 'application/x-ndjson' }),
-      body: JSON.stringify({ requestId, pluginId: '@kb-labs/fixture', commandPath: 'commit preview', input: { argv: ['--'], flags: { json: true } } }),
+      body: JSON.stringify({ requestId, pluginId: '@kb-labs/fixture', commandPath: 'commit preview', cwd: '/external/worktree', input: { argv: ['--'], flags: { json: true } } }),
       signal: expect.any(AbortSignal),
     }));
     expect(received).toEqual([event]);

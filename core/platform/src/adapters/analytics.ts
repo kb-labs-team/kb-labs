@@ -89,6 +89,8 @@ export interface DailyStats {
  * Adapters implement what they can; unsupported fields are silently ignored (graceful degradation).
  */
 export interface StatsQuery extends EventsQuery {
+  /** Match the agent run identity carried in the event payload. */
+  payloadRunId?: string;
   /**
    * Time bucket granularity. Default: 'day'.
    * Controls the format of DailyStats.date in the response.
@@ -108,6 +110,28 @@ export interface StatsQuery extends EventsQuery {
    * When omitted, adapters aggregate all metrics they know about for the given event type.
    */
   metrics?: string[];
+}
+
+/** The aggregate query available to plugins with an analytics read grant. */
+export interface PluginAnalyticsDailyQuery {
+  type: string | string[];
+  from: string;
+  to: string;
+  groupBy: 'day';
+  breakdownBy: 'payload.model' | 'payload.usageCategory';
+  payloadRunId?: string;
+  metrics: string[];
+}
+
+/** Plugin-facing analytics surface. Raw events and global stats remain host-only. */
+export interface IPluginAnalytics {
+  track: IAnalytics['track'];
+  identify: IAnalytics['identify'];
+  flush: IAnalytics['flush'];
+  getDailyStats?(query: PluginAnalyticsDailyQuery): Promise<DailyStats[]>;
+  getEvents?(query: EventsQuery): Promise<EventsResponse>;
+  getStats?(): Promise<EventsStats>;
+  getEventTypeStats?(query: { from: string; to: string }): Promise<DailyStats[]>;
 }
 
 /**

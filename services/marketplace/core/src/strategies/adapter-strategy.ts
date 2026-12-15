@@ -66,8 +66,9 @@ export class AdapterStrategy implements EntityKindStrategy {
     // so we query the same scope we were invoked with.
     const installed = await service.list(ctx, { kind: 'adapter' });
     const installedManifests = await Promise.all(installed.map(async (entry) => {
-      if (!entry.resolvedPath) {return null;}
-      return loadManifest({ packageRoot: path.resolve(this.platformRoot, entry.resolvedPath) });
+      const packagePath = entry.source === 'local' ? entry.link : entry.resolvedPath;
+      if (!packagePath) {return null;}
+      return loadManifest({ packageRoot: path.resolve(this.platformRoot, packagePath) });
     }));
 
     for (const dep of result.manifest.requires.adapters) {

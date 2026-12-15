@@ -21,6 +21,7 @@ export {
   useLogger,
   useLoggerWithContext,
   useStorage,
+  useActivity,
   useCache,
   isCacheAvailable,
   useDocumentDatabase,

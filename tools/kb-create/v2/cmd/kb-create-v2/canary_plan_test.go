@@ -3,6 +3,7 @@ package v2cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,7 +57,7 @@ func TestMarketplaceScenarioPlanDoesNotRequirePluginInReleaseIndex(t *testing.T)
 		t.Fatal(err)
 	}
 
-	args := []string{"plan", "--index", indexPath, "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--scenario", "commit", "--json"}
+	args := []string{"plan", "--index", indexPath, "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--scenario", "commit", "--gateway-url", fmt.Sprintf("http://127.0.0.1:%d", freeLoopbackPort(t)), "--json"}
 	var out, stderr bytes.Buffer
 	code := clikitcommand.Execute(newRootCommand(), args, &out, &stderr)
 	if code.Code() != 0 {
@@ -78,7 +79,7 @@ func TestMarketplaceScenarioPlanDoesNotRequirePluginInReleaseIndex(t *testing.T)
 // case: S-285.1
 func TestCanarySavedIndexPlanCommand(t *testing.T) {
 	home := installCanaryIndex(t)
-	args := []string{"plan", "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--registry", "http://127.0.0.1:4873", "--json"}
+	args := []string{"plan", "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--registry", "http://127.0.0.1:4873", "--gateway-url", fmt.Sprintf("http://127.0.0.1:%d", freeLoopbackPort(t)), "--json"}
 	var out, stderr bytes.Buffer
 	code := clikitcommand.Execute(newRootCommand(), args, &out, &stderr)
 	var payload map[string]any

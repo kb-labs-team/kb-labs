@@ -21,7 +21,7 @@ export default defineCommand<unknown, CLIInput<DefsViewFlags>, unknown>({
       }
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
         const workflow = await client.getWorkflow(id);
 
         if (outputJson) {

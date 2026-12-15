@@ -76,6 +76,11 @@ function checkWorkspacePermission(
       `Workspace path '${materializeRequest?.basePath}' denied: not in allowed paths scope`
     );
     checkScope(
+      materializeRequest?.projectRoot,
+      workspacePerms.paths,
+      `Workspace project root '${materializeRequest?.projectRoot}' denied: not in allowed paths scope`
+    );
+    checkScope(
       materializeRequest?.namespace,
       workspacePerms.namespaces,
       `Workspace namespace '${materializeRequest?.namespace}' denied: not in allowed namespaces scope`

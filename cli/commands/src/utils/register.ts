@@ -17,6 +17,7 @@ import {
   scaffoldGroup,
 } from "../commands/system/groups";
 import { workflowGroup } from "../commands/system/workflow";
+import { activityGroup } from "../commands/system/activity";
 import { hello } from "../commands/system/hello";
 import { createCompletionCommand, autoUpdateCompletion } from "../commands/system/completion";
 import { diag } from "../commands/system/diag";
@@ -159,6 +160,7 @@ export function registerBuiltinSystemCommands(): void {
   registry.registerGroup(marketplaceGroup);
   registry.registerGroup(scaffoldGroup);
   registry.registerGroup(workflowGroup);
+  registry.registerGroup(activityGroup);
   // The documented `kb hello` route is also available at the root. Keeping it
   // registered statically lets bootstrap read its declared scope before init.
   registry.register(hello);

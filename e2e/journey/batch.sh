@@ -215,7 +215,10 @@ run_mode() {
     if [ -n "$selected_area" ]; then
       selected_cases=$(printf '%s' "$selection_plan" | "${BATCH_PYTHON:-python3}" -c 'import json,sys; print(",".join(json.load(sys.stdin)["steps"]))')
     fi
-    runner_selectors=$(printf '%s' "$selection_plan" | "${BATCH_PYTHON:-python3}" -c 'import json,sys; print(",".join(json.load(sys.stdin)["runners"]))')
+    runner_selectors=$(printf '%s' "$selection_plan" | "${BATCH_PYTHON:-python3}" -c 'import json,sys; print(",".join(json.load(sys.stdin)["runners"]))') || {
+      echo "journey $mode mode received an invalid claim selection plan" >&2
+      return 1
+    }
     if [ -z "$runner_selectors" ]; then
       printf 'no selected claims in this mode\n'
       printf 'no selected claims in this mode\nexit=0\n' > "$mode_dir/batch.log"

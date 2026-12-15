@@ -11,7 +11,7 @@
  */
 
 import * as React from 'react';
-import { UISkeleton } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UIInput, UIPage, UIPageHeader, UISelect, UISkeleton, UITable } from '@kb-labs/studio-ui-kit';
 import { RequirePermission } from '@/auth/guards';
 import { authClient } from '../auth/shared-client.js';
 
@@ -83,139 +83,86 @@ function InvitesList() {
   };
 
   return (
-    <div style={{ maxWidth: '720px', margin: '2rem auto', padding: '0 1rem' }}>
-      <h1 style={{ fontSize: '1.5rem', fontWeight: 600, marginBottom: '1.5rem' }}>Invites</h1>
+    <>
+      <UIPageHeader title="Invites" />
 
       {/* Create invite form */}
       <form
         aria-label="create invite form"
         onSubmit={(e) => { void handleCreate(e); }}
-        style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem' }}
+        style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1.5rem' }}
         noValidate
       >
-        <label htmlFor="invite-email" style={{ position: 'absolute', clip: 'rect(0 0 0 0)' }}>
-          Invite email
-        </label>
-        <input
+        <UIInput
           id="invite-email"
           type="email"
           placeholder="Email address"
           required
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={setEmail}
           aria-label="Invite email"
-          style={{
-            flex: 1,
-            padding: '0.5rem 0.75rem',
-            borderRadius: '6px',
-            border: '1px solid var(--border-primary, #d9d9d9)',
-            fontSize: '0.9rem',
-          }}
+          style={{ flex: '1 1 180px' }}
         />
-        <label htmlFor="invite-role" style={{ position: 'absolute', clip: 'rect(0 0 0 0)' }}>
-          Invite role
-        </label>
-        <select
+        <UISelect
           id="invite-role"
           aria-label="Invite role"
           value={role}
-          onChange={(e) => setRole(e.target.value as 'member' | 'admin')}
-          style={{ padding: '0.5rem 0.75rem', borderRadius: '6px', border: '1px solid var(--border-primary, #d9d9d9)' }}
-        >
-          <option value="member">Member</option>
-          <option value="admin">Admin</option>
-        </select>
-        <button
-          type="submit"
-          disabled={creating}
-          style={{
-            padding: '0.5rem 1rem',
-            borderRadius: '6px',
-            background: 'var(--color-primary, #667eea)',
-            color: '#fff',
-            fontWeight: 600,
-            border: 'none',
-            cursor: creating ? 'not-allowed' : 'pointer',
-          }}
-        >
+          options={[{ value: 'member', label: 'Member' }, { value: 'admin', label: 'Admin' }]}
+          onChange={value => { if (value === 'member' || value === 'admin') { setRole(value); } }}
+          style={{ minWidth: 100 }}
+        />
+        <UIButton htmlType="submit" variant="primary" loading={creating} disabled={creating}>
           {creating ? 'Inviting…' : 'Invite'}
-        </button>
+        </UIButton>
       </form>
 
       {copyMessage && (
-        <p style={{ color: 'var(--color-success, #52c41a)', marginBottom: '1rem', fontSize: '0.9rem' }}>
-          {copyMessage}
-        </p>
+        <div role="status"><UIAlert variant="success" message={copyMessage} showIcon /></div>
       )}
-      {error && <p role="alert" style={{ color: 'red', marginBottom: '1rem' }}>{error}</p>}
+      {error && <UIAlert variant="error" message={error} showIcon />}
 
       {loading && <UISkeleton active lines={4} />}
 
       {!loading && invites.length > 0 && (
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead>
-            <tr>
-              <th style={thStyle}>Email</th>
-              <th style={thStyle}>Status</th>
-              <th style={thStyle}>Expires</th>
-              <th style={thStyle}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {invites.map((invite) => (
-              <tr key={invite.inviteId}>
-                <td style={tdStyle}>{invite.email}</td>
-                <td style={tdStyle}>{invite.groupId === 'tenant-admin' ? 'Admin' : 'Member'} · {invite.status}</td>
-                <td style={tdStyle}>{new Date(invite.expiresAt).toLocaleDateString()}</td>
-                <td style={tdStyle}>
-                  {invite.status === 'active' && (
-                    <button
-                      onClick={() => void handleRevoke(invite.inviteId)}
-                      style={dangerButtonStyle}
-                    >
-                      Revoke
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <UITable<InviteRecord>
+          ariaLabel="Tenant invites"
+          dataSource={invites}
+          rowKey="inviteId"
+          pagination={false}
+          columns={[
+            { key: 'email', title: 'Email', dataIndex: 'email' },
+            {
+              key: 'status',
+              title: 'Status',
+              render: (_value, invite) => `${invite.groupId === 'tenant-admin' ? 'Admin' : 'Member'} · ${invite.status}`,
+            },
+            {
+              key: 'expiresAt',
+              title: 'Expires',
+              render: (_value, invite) => new Date(invite.expiresAt).toLocaleDateString(),
+            },
+            {
+              key: 'actions',
+              title: 'Actions',
+              render: (_value, invite) => invite.status === 'active' ? (
+                <UIButton size="small" danger onClick={() => void handleRevoke(invite.inviteId)}>Revoke</UIButton>
+              ) : null,
+            },
+          ]}
+        />
       )}
 
       {!loading && invites.length === 0 && (
-        <p style={{ color: 'var(--text-secondary, #888)' }}>No pending invites.</p>
+        <p>No pending invites.</p>
       )}
-    </div>
+    </>
   );
 }
 
-export function AdminInvitesPage() {
+export function AdminInvitesPage({ embedded = false }: { embedded?: boolean }) {
   return (
     <RequirePermission permission="invites:read">
-      <InvitesList />
+      {embedded ? <section aria-label="Invites"><InvitesList /></section> : <UIPage><InvitesList /></UIPage>}
     </RequirePermission>
   );
 }
-
-const thStyle: React.CSSProperties = {
-  textAlign: 'left',
-  padding: '0.5rem 0.75rem',
-  borderBottom: '2px solid var(--border-primary, #e0e0e0)',
-  fontWeight: 600,
-};
-
-const tdStyle: React.CSSProperties = {
-  padding: '0.5rem 0.75rem',
-  borderBottom: '1px solid var(--border-primary, #e0e0e0)',
-};
-
-const dangerButtonStyle: React.CSSProperties = {
-  padding: '0.25rem 0.6rem',
-  borderRadius: '4px',
-  border: '1px solid var(--color-error, #ff4d4f)',
-  background: 'transparent',
-  color: 'var(--color-error, #ff4d4f)',
-  cursor: 'pointer',
-  fontSize: '0.8rem',
-};

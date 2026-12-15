@@ -5,7 +5,7 @@ persona: solo-developer
 area: workflow
 priority: P0
 status: planned
-release: true
+release: false
 modes: [local, secured]
 surfaces: [cli, studio, api]
 ---

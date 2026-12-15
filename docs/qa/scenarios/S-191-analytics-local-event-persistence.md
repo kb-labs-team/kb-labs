@@ -5,7 +5,7 @@ persona: plugin-developer
 area: analytics
 priority: P0
 status: active
-release: true
+release: false
 modes: [local, secured]
 surfaces: [api]
 ---

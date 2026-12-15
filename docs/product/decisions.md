@@ -1,6 +1,145 @@
 # Product decisions log
 
+## 2026-12-15
+
+### Agent tool discovery
+
+Agent runs start with a small set of common tools and a compact catalog.
+Plan tools are available in Plan mode. The agent can discover permitted
+tools by name or group for subsequent requests in the same run. Each run
+and thread starts independently. Existing authorization applies to discovery
+and execution. Small MCP catalogs remain directly available and large
+catalogs retain their search and call interface. Context inspection
+separates base, loaded and MCP definitions. Cases S-370.9–10 and S-374.6.
+
+### Project Agent settings
+
+Studio exposes project skills, MCP servers and applicable instructions in one
+settings page. Skills can be enabled per project and referenced with $ in chat.
+MCP changes proposed by an agent require a human decision in the originating
+chat. Starting a connection or enabling a server requires confirmation.
+Credentials use platform secret references. See [S-374](../qa/scenarios/S-374-agent-project-settings.md).
+
+
+### Agents conversations and execution policy
+
+The first migration uses one conversation per view and project-scoped nested
+runs. Studio uses UI Kit and renders plugin controls through SDK panels.
+Agents exposes run controls, model and reasoning selection, bounded automatic
+escalation, plan approval, tool access modes and confirmations. Context
+inspection, guided and automatic compaction, branching and usage attribution
+are visible through the relevant views and Analytics. Ephemeral workers are
+sufficient for this migration.
+
+The follow-up considers durable domain heads and leads with ephemeral workers
+and explicit recovery boundaries. See [S-363 through S-371](../plans/2026-12-15-agent-migration.md)
+for sequencing and [ADR-0058](../adr/0058-agent-execution-policy.md) for the
+proposed execution policy. These decisions do not add a release commitment.
+
+The Studio transcript prioritizes message content. Effective model and routing
+information is available through Response details. Users can copy message text
+and inspect tool activity and failures through compact controls. Chat header
+actions retain accessible labels and tooltips. See [S-364](../qa/scenarios/S-364-studio-agent-chats.md).
+
+
+### Workflow reports progress and accepts controls through Activity
+
+Workflow owns execution and confirms actions after applying them. Pause
+stops new work at safe boundaries. Retry preserves the failed run and links
+one new attempt. Schedule changes publish project events. Plugin sessions
+remain reachable through generic references. See [S-361](../qa/scenarios/S-361-workflow-activity.md).
+
+### Project Activity is available to people and external agents
+
+The target release includes project activity, standalone events and requests
+for user input. CLI users can publish and inspect work without Studio. When
+selected, MCP and Studio use the same project permissions and work identities.
+Publishers link work through the platform. Studio requires no knowledge of
+individual publishers. Notification read state is independent of task state
+and pending decisions. Test publishers demonstrate these contracts without
+adding marketplace plugins to the install.
+
+Studio exposes a dedicated Activity section. Owners can offer pause, resume,
+cancel and retry where supported. Requests cover confirmation, choice, text,
+forms and acknowledgement. Clients can subscribe to important changes.
+Keep unfinished work visible and mark stale updates. A machine may respond
+only within its authority. Human-only actions require verified human identity
+even before full RBAC is available.
+
+History retention is configurable and defaults to 14 days.
+
+Each producer decides what to publish and when. Workflow, Marketplace,
+plugins and external clients use the same Activity contract and authorization
+rules. Source labels confer no privileges. The host can propagate an existing
+activity context without creating a record. Publication is explicit.
+
+Plugin handlers use `useActivity()` or `ctx.platform.activity`. The host
+supplies the project, publisher identity and any parent activity. The standard
+plugin manifest grants publication, updates and reading separately. Reading
+other publishers requires an explicit source allowlist or project wildcard.
+Handlers need no separate Gateway credentials. The Agents plugin publishes run and
+child progress without copying prompts or replies into Activity. Losing
+telemetry must never cause the agent to execute a task twice.
+
+Cases: S-353 through S-359 and optional Agents case S-360. [ADR-0056](../adr/0056-activity-and-interactions.md)
+describes the architecture. Release verification remains outstanding.
+
 ## 2026-12-11
+
+### Release 1: a selectable local platform for one developer
+
+Release 1 is for a developer working locally on macOS or Linux without a human
+login. The installer always provides the CLI and lets the user choose Workflow,
+MCP, and Studio. It resolves the dependencies of each selection and starts the
+selected components; CLI-only use remains possible. Each selected component
+must work in its supported combination. The first release requires local runs
+on both supported operating systems; secured runs are supplemental, not a
+release gate.
+
+The release promises a usable install and health diagnostics; multiple local
+projects with isolated project state and an unambiguous current project; and
+installation, use, removal, and a local authoring loop for plugins. Platform
+adapters can be installed and selected, and an author can build, link, select,
+and exercise an adapter locally. Adapter bindings are platform-wide. The Commit
+plugin remains a representative separately installed product example.
+
+When selected, Workflow supports a manual run with inputs, visible outcome,
+history, and failure details; MCP exposes and runs a tool for the chosen
+project; Studio opens locally and supports project selection and the selected
+capabilities. Basic local logs let users find a failure by time, level, or
+execution/correlation ID without exposing secrets. Basic analytics means run
+status, time, duration and failure, plus token usage when available; it does
+not require a general analytics platform.
+
+Secured access and teams, remote workspaces, public publishing of authored
+extensions, workflow schedules and webhooks, platform updates and rollback,
+advanced plugin version management, an exhaustive execution-backend matrix,
+and advanced analytics are outside the Release 1 gate. Existing cases and
+implementations may remain available without being promised by this release.
+Safe uninstall and actionable failures remain in scope. This decision narrows
+and supersedes the release-scope list in the 2026-10-22 decision below; other
+decisions remain in force unless they conflict with this scope.
+
+Case applicability describes where a case applies, not which optional
+components every installation contains. A selected component's release cases
+must be verified using a profile that includes it, while the CLI-only profile
+must also work. Every applicable `release: true` case is a release obligation
+regardless of whether it is active or planned; each step needs a passing
+journey/e2e result and the case must be active before the coverage verdict can
+pass. Planned release cases are outstanding product obligations, not evidence
+of implementation or a passing release. Mark a case active only after installed
+journey evidence verifies its user-visible behavior. Coverage continues to rely
+on explicitly selected component profiles; it does not infer a selected
+component matrix from case frontmatter.
+
+Cases: S-003, S-010, S-043, S-196, S-270, S-292, S-346, S-347,
+S-348, S-349. The case frontmatter and steps define the complete current set;
+this list highlights the new or central obligations rather than replacing it.
+
+Safe uninstall remains covered by S-050, including confirmation, preservation
+of project files and foreign entries, and ownership of the CLI shim. PC-001
+and PC-002 retain the broader installer and host lifecycle contracts outside
+the release gate.
 
 ### Filesystem storage publishes durable file replacements atomically
 
@@ -1209,9 +1348,11 @@ Cases: PC-001.10–PC-001.11, S-025.9.
 
 When a machine installs another host profile without `--gateway-url`, kb-create
 reuses the release Gateway address if no installed root claims it. Otherwise it
-allocates the next free 100-port offset. The allocated origin is stored in the
-resolved plan and receipt; every declared service port and transport URL uses
-that same offset. A stopped root retains its claim; only uninstall releases it.
+allocates the next free 100-port Gateway origin. The allocated origin is stored
+in the resolved plan and receipt; host-managed and project-runtime modules use
+ephemeral loopback addresses and their catalog port metadata does not reserve
+or shift listener ports. Explicit service transport URLs for declared external
+services remain unchanged. A stopped root retains its Gateway claim; only uninstall releases it.
 Update, rollback, and restart preserve the allocation. The
 shim identifies only its current owner, and the host PID record identifies
 only a currently running root; neither enumerates installed roots. Project
@@ -1222,16 +1363,27 @@ planning with `KB_INSTALL_PORT_IN_USE` and a `--gateway-url` hint. An explicit
 `--gateway-url` remains the operator override. Cases:
 PC-001.10, PC-001.12, PC-001.16.
 
-### 2026-10-30: automatic Gateway allocations stay within the local port domain
+### 2026-10-30: automatic Gateway allocations stay within the local port domain (superseded 2026-12-11)
 
 When kb-create selects a Gateway address automatically, it uses 100-port
-boundaries from 4000 through 9900 and accounts for the selected service graph.
-Every nonzero derived service port must remain below the conventional
-ephemeral-port boundary shared by supported Linux and macOS environments. If
-the remaining registered addresses cannot satisfy that constraint, planning
-fails with no allocation instead of choosing an ephemeral service port.
-Explicit `--gateway-url` remains the operator override. Cases: PC-001.10,
-PC-001.16.
+boundaries from 4000 through 9900 and accounts only for installed Gateway
+origins and the actual Gateway listener. This historical decision was
+superseded on 2026-12-11: internal runtime modules bind ephemeral loopback
+addresses, and explicit external service transport URLs are preserved without
+being derived from the Gateway port. Explicit `--gateway-url` remains the
+operator override. Cases: PC-001.10, PC-001.16.
+
+### 2026-12-11: installed runtimes expose only the Gateway listener
+
+The host Gateway is the platform's only externally reachable listener.
+Host-owned modules and project runtimes bind ephemeral loopback addresses and
+publish their actual addresses through service transport at runtime. Installer
+port preflight, automatic allocation, and Gateway URL configuration operate on
+the Gateway only; manifest service port fields remain catalog metadata and do
+not reserve or shift ports. An explicit `serviceTransportURLs` value for a
+declared external service is preserved exactly and is not offset from the
+Gateway address. Explicit Gateway URLs are accepted when they are valid loopback
+origins with a bindable TCP port. Cases: PC-001.16, PC-001.20, S-348.4.
 
 ### Destructive confirmation without a TTY is invalid usage
 
@@ -1375,3 +1527,124 @@ selects the alternate location before any file is created. Ordinary projects
 continue to use `.kb/marketplace.lock`, and same-root project operations retain
 the established platform-owned behavior. `kb-create` continues to manage only
 the canonical platform lock. Cases: S-179.36, S-179.50–S-179.51.
+
+## 2026-12-15
+
+### Resolve project context at the entry boundary
+
+The target is one project identity and registry across Studio, CLI and MCP.
+Studio uses its shared project selector, the CLI resolves the registered project
+from its working directory, and an MCP connection identifies its project in the
+project-scoped endpoint. The platform validates the identity and access and
+passes project context to execution; services, plugins and asynchronous work
+retain that context rather than independently choosing another project.
+Platform-scoped operations do not require a project. A project-scoped operation
+must fail clearly if the project cannot be resolved. This is a target contract;
+existing paths still need migration and verification. The interaction diagram,
+scope and migration notes are in [project context flow](../architecture/project-context-flow.md).
+Cases: S-021, S-043, S-045, S-124, S-196, S-198, S-337.
+
+The owner requires the project-context migration cases to gate the release,
+including Studio workflows, Marketplace, CLI/MCP, background work, analytics
+and Agents. Case implementation status and release evidence are tracked
+separately; planned or failing behavior is not treated as verified.
+Cases: S-021, S-045, S-182, S-196, S-198, S-201, S-337.
+
+### Studio separates personal, project and installation scope (2026-12-15)
+
+Settings belongs to the current user. A project maintainer sets project rules
+and plugin overrides in the selected project's context. Developers use plugin
+features in the workspace alongside dashboards, Activity, logs and metrics.
+Administration owns platform configuration, including adapter bindings,
+installation diagnostics and secured tenant user management. Use existing
+permissions for each capability. These responsibilities introduce no new roles.
+
+Local Studio offers platform diagnostics. Its local identity cannot manage
+human accounts. Hide unsupported links and explain the limitation on direct
+entry before fetching records. Preserve existing diagnostic URLs. Only expose
+tools that are available. Project rule editors and platform configuration
+forms have their own delivery schedules.
+
+Platform overview, adapter bindings, configuration and the Gateway API
+catalog require `platform-settings:read` in both Studio and the Gateway.
+The installation supplies these read-only views. The selected project cannot
+override their contents. The Gateway returns only approved display options
+and withholds other values before sending the response. The catalog displays
+documented methods and paths without running them.
+
+Cases: S-106, S-108, S-120, S-183, S-196, S-362.
+
+### Marketplace separates discovery from installation scope (2026-12-15)
+
+Installed and Discover replace the separate browse entry points. Keep source
+identity and trust checks when presenting one search across catalogs. Package
+kind determines the target, available actions and detail fields. A plugin
+belongs to the selected project. An adapter installs on the platform and
+requires separate configuration. Unsupported kinds have no install action.
+Add future kinds through the same model when their delivery contracts exist.
+Preserve existing links and selection across detail navigation.
+
+Cases: S-120.9, S-182, S-342. This supersedes the December 10 browse controls.
+
+For the shared development root in S-179.36, the plugin inventory reads
+the platform-owned lock and retains platform scope on every entry. This
+read projection grants no mutation rights. Distinct project roots keep
+their independent lock rules. Case: S-182.13.
+
+### Studio uses a section rail and a contextual panel (2026-12-15)
+
+The project switcher and global destinations stay on the rail when the
+panel closes. The panel groups related destinations and plugin pages.
+Selecting a section opens its last available destination for the current
+user and project, or its first accessible page. The URL determines the active
+section and panel, including after reload and browser navigation.
+
+Home contains Dashboard, Activity and Projects. Workflows, Observability
+and Analytics keep their own pages. System Events remain under Administration.
+Only Apps groups the pages contributed by manifests. Saved custom categories
+apply inside Apps. Marketplace keeps catalog destinations and recent packages
+in its panel and type filters in the page.
+
+Settings contains personal preferences. Platform configuration belongs to
+Administration. Both use the same section navigation. Tabs within an object
+can switch views of that object. Help lives in the panel. Studio has no global
+status bar. Gateway issues remain visible in the health banner.
+
+See S-362.1–9, S-120.1–4 and S-182.1.
+
+### 2026-12-15 · Project reports and pinned apps
+
+The Analytics plugin owns spend comparisons and presents the same report
+through Studio, CLI, REST and MCP. Publishing telemetry grants no read
+permission. A plugin can request bounded aggregates for declared event types.
+The project plugin owns the Analytics pages and replaces the former Studio routes once their cases are covered. S-121.1–10.
+
+Users can pin accessible manifest applications to the rail through Navigation
+settings. Unpinned applications retain their saved categories in Apps.
+A pin never grants access or creates a second destination. S-362.10.
+
+### 2026-12-15 · Analytics belongs to the project plugin
+
+The Analytics plugin contributes Overview, Events, LLM and Embeddings to the project Apps navigation. Its pages use the selected project and shared Studio controls. The former /analytics routes are retired. Event type trends compare the last seven UTC days against the preceding seven days. Durable and volatile persistence notices retain their existing meaning. Cases: S-121.1–8, S-275.1.
+
+### 2026-12-15 · Project thread tools
+
+[ADR-0060](../adr/0060-agent-thread-tools.md) defines ordinary agent tools
+for authorized session inspection, messaging and reviewed compaction. Studio
+and the tools share a project-scoped context projection. Inspection never
+starts work. The project-shared pilot uses platform project scope and existing tool policy
+in all modes. Per-thread access control and multi-user ownership are outside
+the pilot.
+Cases: S-373.1–6, S-370.7.
+
+### 2026-12-15 · Agent report completion
+
+Ordinary agent reports complete without a separate model judgment of answer claims. Required reads, corrections and plans remain enforced deterministically. Studio shows working feedback during execution. Cases: S-364.22, S-364.24.
+
+### 2026-12-15 · Sparse public agent updates
+
+For complex tasks, agents may share up to two short, distinct public findings
+and next directions in their existing model responses. Simple answers need no
+update. Private reasoning stays hidden. Updates require no additional model
+requests and the final answer remains available for copying.
+Cases: S-364.27.

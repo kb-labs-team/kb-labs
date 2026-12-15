@@ -56,7 +56,7 @@ export interface IAgentRunner {
   readonly agentId: string;
   execute(task: string): Promise<TaskResult>;
   requestStop(): void;
-  injectUserContext(message: string): void;
+  injectUserContext(message: string, onApplied?: () => void): void;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

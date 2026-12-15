@@ -23,7 +23,8 @@ export interface AgentEvents {
   'iteration:start':  { iteration: number; maxIterations: number };
   'iteration:end':    { iteration: number };
   'llm:start':        { iteration: number; messageCount: number; toolCount: number; systemPromptChars: number };
-  'llm:end':          { iteration: number; promptTokens: number; completionTokens: number;
+  'llm:stream':       { iteration: number; chunk: string };
+  'llm:end':          { model?: string; cachedTokens?: number; costUsd?: number; iteration: number; promptTokens: number; completionTokens: number;
                         stopReason: string; hasToolCalls: boolean; toolCallCount: number;
                         durationMs: number; content?: string };
   'tool:start':       { iteration: number; toolName: string; input: Record<string, unknown> };

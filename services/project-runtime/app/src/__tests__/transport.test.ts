@@ -46,3 +46,20 @@ describe("RuntimeServiceTransport", () => {
     expect(transport.connectionInfo("workflow")).toBeUndefined();
   });
 });
+
+describe('project-scoped Activity reference transport', () => {
+  it('resolves only generated services belonging to the selected project', async () => {
+    const generated = {
+      connectionInfo: (id: string) => id === 'workflow' ? { baseUrl: 'http://127.0.0.1:1234' } : undefined,
+    } as unknown as HttpServiceTransport;
+    const configured = {
+      resolveProjectService: async () => ({ baseUrl: 'http://other-project' }),
+    } as unknown as IServiceTransport;
+    const transport = new RuntimeServiceTransport(generated, configured, 'project-a');
+    expect(await transport.resolveProjectService('project-a', 'workflow')).toEqual({
+      baseUrl: 'http://127.0.0.1:1234', socketPath: undefined,
+    });
+    expect(await transport.resolveProjectService('project-b', 'workflow')).toBeUndefined();
+    expect(await transport.resolveProjectService('project-a', 'missing')).toBeUndefined();
+  });
+});

@@ -106,6 +106,7 @@ describe('workflow worker lifecycle', () => {
 
     let queueDrained = false;
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) {return null;}
         queueDrained = true;
@@ -134,7 +135,7 @@ describe('workflow worker lifecycle', () => {
         completion.reject(error);
         return { ancillaryFailures: [] };
       },
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markStepCompleted() {},
       async markStepFailed() {},
       async markJobInterrupted() {},
@@ -214,6 +215,7 @@ describe('workflow worker lifecycle', () => {
     let queueDrained = false;
     const engine = {
       async trackLocalShellExecution() { return { signal: new AbortController().signal, finish() {} }; },
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) {return null;}
         queueDrained = true;
@@ -235,7 +237,7 @@ describe('workflow worker lifecycle', () => {
         completion.reject(error);
         return { ancillaryFailures: [] };
       },
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markStepCompleted() { order.push('step completed'); },
       async markStepFailed() {},
       async markJobInterrupted() {},
@@ -364,6 +366,7 @@ describe('workflow worker lifecycle', () => {
     const stateStore = { updateStep: vi.fn(async () => null) } satisfies Partial<StateStore>;
     const engine = {
       async trackLocalShellExecution() { return { signal: new AbortController().signal, finish() {} }; },
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) {return null;}
         queueDrained = true;
@@ -381,7 +384,7 @@ describe('workflow worker lifecycle', () => {
       async markJobStarted() {},
       async markJobCompleted(): Promise<WorkflowOperationResult> { completion.resolve(); return { ancillaryFailures: [] }; },
       async markJobFailed(_runId: string, _jobId: string, error: Error): Promise<WorkflowOperationResult> { completion.reject(error); return { ancillaryFailures: [] }; },
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markStepCompleted() {},
       async markStepFailed() {},
       async markJobInterrupted() {},
@@ -465,6 +468,7 @@ describe('workflow worker lifecycle', () => {
     let queueDrained = false;
     const engine = {
       maxWorkflowDepth: 4,
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) {return null;}
         queueDrained = true;
@@ -475,7 +479,7 @@ describe('workflow worker lifecycle', () => {
       async markStepWaitingChild(...args: unknown[]) { finished.resolve(); return args; },
       async reconcileChildInvocation() {},
       async markJobStarted() {},
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markJobFailed(_runId: string, _jobId: string, error: Error) { finished.reject(error); },
       getStateStore: vi.fn(() => ({ updateStep: vi.fn(async () => {}) })),
     };
@@ -552,6 +556,7 @@ describe('workflow worker lifecycle', () => {
     });
     const engine = {
       maxWorkflowDepth: 4,
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) { return null; }
         queueDrained = true;
@@ -564,7 +569,7 @@ describe('workflow worker lifecycle', () => {
       async markStepWaitingChild() { completion.resolve(); },
       async reconcileChildInvocation() {},
       async markJobStarted() {},
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markStepCompleted() {},
       async markJobFailed(_requestedRunId: string, _jobId: string, error: Error) { completion.reject(error); },
       getStateStore: vi.fn(() => ({
@@ -648,6 +653,7 @@ describe('workflow worker lifecycle', () => {
 
     let queueDrained = false;
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) {return null;}
         queueDrained = true;
@@ -660,7 +666,7 @@ describe('workflow worker lifecycle', () => {
         completion.resolve();
       },
       async markJobFailed(_r: string, _j: string, error: Error) { completion.reject(error); },
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markStepCompleted() {},
       async markStepFailed() {},
       async markJobInterrupted() {},
@@ -724,6 +730,7 @@ describe('workflow worker lifecycle', () => {
 
     let queueDrained = false;
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) {return null;}
         queueDrained = true;
@@ -733,7 +740,7 @@ describe('workflow worker lifecycle', () => {
       async markJobStarted() { run.jobs[0]!.status = 'running'; },
       async markJobCompleted() { run.jobs[0]!.status = 'success'; completion.resolve(); },
       async markJobFailed(_r: string, _j: string, error: Error) { completion.reject(error); },
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markStepCompleted() {},
       async markStepFailed() {},
       async markJobInterrupted() {},
@@ -799,6 +806,7 @@ describe('workflow worker lifecycle', () => {
     const completion = createDeferred<void>();
     let queueDrained = false;
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) {return null;}
         queueDrained = true;
@@ -808,7 +816,7 @@ describe('workflow worker lifecycle', () => {
       async markJobStarted() { run.jobs[0]!.status = 'running'; },
       async markJobCompleted() { completion.resolve(); },
       async markJobFailed() { run.jobs[0]!.status = 'failed'; completion.resolve(); },
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markStepCompleted() {},
       async markStepFailed() {},
       async markJobInterrupted() {},
@@ -893,6 +901,7 @@ describe('workflow worker lifecycle', () => {
     const completion = createDeferred<void>();
     let queueDrained = false;
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) { return null; }
         queueDrained = true;
@@ -902,7 +911,7 @@ describe('workflow worker lifecycle', () => {
       async markJobStarted() { run.jobs[0]!.status = 'running'; },
       async markJobCompleted() { run.jobs[0]!.status = 'success'; completion.resolve(); },
       async markJobFailed(_r: string, _j: string, error: Error) { completion.reject(error); },
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async trackLocalShellExecution() { return { signal: new AbortController().signal, finish() {} }; },
       async markStepCompleted() {},
       async markStepFailed() {},
@@ -987,6 +996,7 @@ describe('workflow worker lifecycle', () => {
     const completion = createDeferred<void>();
     let queueDrained = false;
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) { return null; }
         queueDrained = true;
@@ -996,7 +1006,7 @@ describe('workflow worker lifecycle', () => {
       async markJobStarted() { run.jobs[0]!.status = 'running'; },
       async markJobCompleted() { run.jobs[0]!.status = 'success'; completion.resolve(); },
       async markJobFailed(_r: string, _j: string, error: Error) { completion.reject(error); },
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async trackLocalShellExecution() { return { signal: new AbortController().signal, finish() {} }; },
       async markStepCompleted() {},
       async markStepFailed() {},
@@ -1065,6 +1075,7 @@ describe('workflow worker lifecycle', () => {
     const completion = createDeferred<void>();
     let queueDrained = false;
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) { return null; }
         queueDrained = true;
@@ -1074,7 +1085,7 @@ describe('workflow worker lifecycle', () => {
       async markJobStarted() { run.jobs[0]!.status = 'running'; },
       async markJobCompleted() { run.jobs[0]!.status = 'success'; completion.resolve(); },
       async markJobFailed(_r: string, _j: string, error: Error) { completion.reject(error); },
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markStepCompleted() {},
       async markStepFailed() {},
       async markJobInterrupted() {},
@@ -1169,6 +1180,7 @@ describe('workflow worker lifecycle', () => {
 
     let queueDrained = false;
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) { return null; }
         queueDrained = true;
@@ -1197,7 +1209,7 @@ describe('workflow worker lifecycle', () => {
       async markJobFailed(_r: string, _j: string, err: Error) {
         completion.reject(err);
       },
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markStepCompleted() {},
       async markStepFailed() {},
       async markJobInterrupted() {},
@@ -1288,6 +1300,7 @@ describe('workflow worker lifecycle', () => {
     let markJobCompletedCalled = false;
     let markJobFailedCalled = false;
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) { return null; }
         queueDrained = true;
@@ -1300,6 +1313,7 @@ describe('workflow worker lifecycle', () => {
       async markStepStarted(_r: string, _j: string, stepId: string) {
         const s = run.jobs[0]!.steps.find((x) => x.id === stepId);
         if (s) { s.status = 'running'; }
+        return true;
       },
       async markStepCompleted(_r: string, _j: string, stepId: string) {
         const s = run.jobs[0]!.steps.find((x) => x.id === stepId);
@@ -1398,6 +1412,7 @@ describe('workflow worker lifecycle', () => {
 
     let queueDrained = false;
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) { return null; }
         queueDrained = true;
@@ -1415,7 +1430,7 @@ describe('workflow worker lifecycle', () => {
       async markJobFailed(_r: string, _j: string, err: Error) {
         completion.reject(err);
       },
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markStepCompleted() {},
       async markStepFailed() {},
       async markJobInterrupted() {
@@ -1502,6 +1517,7 @@ describe('workflow worker lifecycle', () => {
     const release = provider.release.bind(provider);
     vi.spyOn(provider, 'release').mockImplementation(async (id) => { await release(id); releaseDone.resolve(); });
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) {
           return null;
@@ -1513,7 +1529,7 @@ describe('workflow worker lifecycle', () => {
       async markJobStarted() { run.jobs[0]!.status = 'running'; },
       async markJobCompleted() { run.jobs[0]!.status = 'success'; completion.resolve(); return { ancillaryFailures: [] }; },
       async markJobFailed(_r: string, _j: string, error: Error) { completion.reject(error); return { ancillaryFailures: [] }; },
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markStepCompleted(_r: string, _j: string, _s: string, stepOutputs?: Record<string, unknown>) {
         if (stepOutputs) {
           outputs.push(stepOutputs);
@@ -1621,6 +1637,7 @@ describe('workflow worker lifecycle', () => {
     const provider = new WorktreeWorkspaceAdapter(config);
     const release = vi.spyOn(provider, 'release');
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if ((run as { dequeued?: boolean }).dequeued) {
           return null;
@@ -1637,6 +1654,7 @@ describe('workflow worker lifecycle', () => {
         if (step) {
           step.status = 'running';
         }
+        return true;
       },
       async markStepCompleted(_r: string, _j: string, stepId: string, stepOutputs?: Record<string, unknown>) {
         const step = run.jobs[0]!.steps.find((candidate) => candidate.id === stepId);
@@ -1740,6 +1758,7 @@ describe('workflow worker lifecycle', () => {
       release,
     };
     const engine = {
+      async parkAtActivityBoundary() { return false; },
       async nextJob() {
         if (queueDrained) {
           return null;
@@ -1751,7 +1770,7 @@ describe('workflow worker lifecycle', () => {
       async markJobStarted() { run.jobs[0]!.status = 'running'; },
       async markJobCompleted() { completion.resolve(); return { ancillaryFailures: [] }; },
       markJobFailed,
-      async markStepStarted() {},
+      async markStepStarted() { return true; },
       async markStepCompleted() {},
       async markStepFailed(_r: string, _j: string, _s: string, error: Error) {
         expect(error.message).toBe('The task worktree patch could not be exported or stored.');

@@ -46,7 +46,7 @@ export type IPCDef<T> =
  */
 export interface AdapterDescriptor<T> {
   /** Platform-level: wrap with analytics tracking (applied before router). */
-  readonly analyticsFactory?: (raw: T, analytics: IAnalytics) => T;
+  readonly analyticsFactory?: (raw: T, analytics: IAnalytics, config: unknown) => T;
   /** Platform-level: route to concrete backend (LLMRouter, NotifierRouter, etc.). */
   readonly routerFactory?: (raw: T, config: unknown) => T;
   /** Platform-level: wrap with rate limiting / queuing. */

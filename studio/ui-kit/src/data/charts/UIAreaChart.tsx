@@ -1,30 +1,9 @@
 import * as React from 'react';
 import { Area } from '@ant-design/charts';
-import { theme } from 'antd';
 import type { AreaConfig } from '@ant-design/charts';
 import { useChartColors } from './useChartColors';
 
-const { useToken } = theme;
-
-/**
- * Get chart theme from Ant Design tokens
- */
-function useChartTheme() {
-  const { token } = useToken();
-
-  return React.useMemo(
-    () => ({
-      defaultColor: token.colorPrimary,
-      styleSheet: {
-        backgroundColor: token.colorBgContainer,
-        fontFamily: token.fontFamily,
-        fontSize: token.fontSize,
-        color: token.colorText,
-      },
-    }),
-    [token],
-  );
-}
+import { useCartesianChartTheme, withChartTooltipTheme } from './useCartesianChartTheme';
 
 export interface UIAreaChartProps extends Omit<AreaConfig, 'theme'> {
   /**
@@ -80,7 +59,7 @@ export interface UIAreaChartProps extends Omit<AreaConfig, 'theme'> {
  * ```
  */
 export function UIAreaChart({ colors, disableAutoColors, ...props }: UIAreaChartProps) {
-  const chartTheme = useChartTheme();
+  const { theme: chartTheme, tooltipCss } = useCartesianChartTheme();
   const palette = useChartColors();
 
   // Auto-map colors if colorField is provided and auto-colors are not disabled
@@ -103,5 +82,5 @@ export function UIAreaChart({ colors, disableAutoColors, ...props }: UIAreaChart
     };
   }, [props, colors, palette.colors, disableAutoColors]);
 
-  return <Area {...enhancedProps} theme={chartTheme} />;
+  return <Area {...withChartTooltipTheme(enhancedProps, tooltipCss)} theme={chartTheme} />;
 }

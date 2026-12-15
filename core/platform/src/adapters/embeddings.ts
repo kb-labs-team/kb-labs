@@ -7,7 +7,18 @@
  * Embeddings adapter interface.
  * Implementations: @kb-labs/shared-openai (production), MockEmbeddings (noop)
  */
+export interface EmbeddingUsageResult {
+  vectors: number[][];
+  model?: string;
+  totalTokens?: number;
+  /** Provider-reported charge in USD, when available. */
+  costUsd?: number;
+}
+
 export interface IEmbeddings {
+  /** Optional atomic result with provider-reported usage. */
+  embedWithUsage?(text: string): Promise<EmbeddingUsageResult>;
+  embedBatchWithUsage?(texts: string[]): Promise<EmbeddingUsageResult>;
   /**
    * Generate embedding vector for a single text.
    * @param text - Input text

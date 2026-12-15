@@ -8,6 +8,9 @@
  * Passed through the chain from LLMRouter to AnalyticsLLM.
  */
 export interface LLMRequestMetadata {
+  usageCategory?: 'main' | 'child' | 'safety' | 'compaction';
+  runId?: string;
+  sessionId?: string;
   /** Tier used for this request */
   tier?: import("./llm-types.js").LLMTier;
   /** Provider identifier (e.g., 'openai', 'anthropic') */
@@ -84,12 +87,24 @@ export interface LLMStreamCapability {
   supported: boolean;
 }
 
+/** Vendor-neutral reasoning depth requested for a generation. */
+export type LLMReasoningEffort = 'low' | 'medium' | 'high';
+
+/** Selects the model whose protocol capabilities should be inspected. */
+export interface LLMCapabilityOptions {
+  model?: string;
+}
+
 /**
  * Adapter protocol capabilities.
  */
 export interface LLMProtocolCapabilities {
   cache: LLMCacheCapability;
   stream: LLMStreamCapability;
+  /** Maximum model context window when the adapter knows it. */
+  contextWindowTokens?: number;
+  /** Supported levels for the selected model. Omission means no advertised support. */
+  reasoningEfforts?: LLMReasoningEffort[];
 }
 
 /**
@@ -110,6 +125,8 @@ export interface LLMCacheDecisionTrace {
  * Options for LLM completion.
  */
 export interface LLMOptions {
+  /** Omit to use the provider's default behavior. */
+  reasoningEffort?: LLMReasoningEffort;
   /** Model identifier (e.g., 'gpt-4', 'claude-3-opus') */
   model?: string;
   /** Sampling temperature (0-2) */
@@ -132,6 +149,8 @@ export interface LLMOptions {
  * LLM completion response.
  */
 export interface LLMResponse {
+  /** Provider-reported charge in USD, when available. */
+  costUsd?: number;
   /** Generated text content */
   content: string;
   /** Token usage statistics */
@@ -206,6 +225,10 @@ export interface LLMMessage {
  * Options for native tool calling.
  */
 export interface LLMToolCallOptions extends LLMOptions {
+  /** Optional public answer deltas. Providers without streaming may return a normal response. */
+  onTextDelta?: (chunk: string) => void;
+  /** Project a string field from a named tool call into public text deltas. */
+  streamToolText?: { toolName: string; field: string };
   /** Available tools */
   tools: LLMTool[];
   /**
@@ -261,7 +284,7 @@ export interface ILLM {
    * Optional protocol capability handshake.
    * When omitted, callers should assume: stream=true, cache=false.
    */
-  getProtocolCapabilities?(): LLMProtocolCapabilities | Promise<LLMProtocolCapabilities>;
+  getProtocolCapabilities?(options?: LLMCapabilityOptions): LLMProtocolCapabilities | Promise<LLMProtocolCapabilities>;
 
   /**
    * Chat with native tool calling support (optional).
@@ -277,4 +300,16 @@ export interface ILLM {
     messages: LLMMessage[],
     options: LLMToolCallOptions,
   ): Promise<LLMToolCallResponse>;
+}
+
+/** Reject an explicit unsupported effort before invoking a legacy or model-specific adapter. */
+export async function assertLLMReasoningEffort(
+  llm: ILLM,
+  options?: LLMOptions,
+): Promise<void> {
+  if (!options?.reasoningEffort) return;
+  const capabilities = await llm.getProtocolCapabilities?.({ model: options.model });
+  if (!capabilities?.reasoningEfforts?.includes(options.reasoningEffort)) {
+    throw new Error(`Requested reasoning effort "${options.reasoningEffort}" is unsupported for the selected model`);
+  }
 }

@@ -49,6 +49,19 @@ const SECRET_PATTERNS: SecretPattern[] = [
   },
 ];
 
+export function redactToolSecrets(output: string): string {
+  let result = output;
+
+  for (const { pattern, replacement } of SECRET_PATTERNS) {
+    if (typeof replacement === 'string') {
+    result = result.replace(pattern, replacement);
+    } else {
+    result = result.replace(pattern, replacement as (match: string, ...args: string[]) => string);
+    }
+  }
+  return result;
+}
+
 export class SecretRedactionGuard implements ToolGuard {
   readonly name = 'secret-redaction';
 
@@ -57,20 +70,8 @@ export class SecretRedactionGuard implements ToolGuard {
     output: string,
     _ctx: ToolExecCtx,
   ): ValidationResult {
-    let result = output;
-    let redacted = false;
-
-    for (const { pattern, replacement } of SECRET_PATTERNS) {
-      const before = result;
-      if (typeof replacement === 'string') {
-        result = result.replace(pattern, replacement);
-      } else {
-        result = result.replace(pattern, replacement as (match: string, ...args: string[]) => string);
-      }
-      if (result !== before) {redacted = true;}
-    }
-
-    if (redacted) {
+    const result = redactToolSecrets(output);
+    if (result !== output) {
       return { ok: false, reason: 'secrets redacted from output', action: 'sanitize', sanitized: result };
     }
     return { ok: true };

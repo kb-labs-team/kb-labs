@@ -48,6 +48,8 @@ export interface RestHostContext {
  */
 export interface WorkflowHostContext {
   readonly host: 'workflow';
+  /** Parent activity for explicit publication by the invoked command. */
+  readonly activityId?: string;
   /** Workflow definition ID */
   readonly workflowId: string;
   /** Workflow run ID */

@@ -1,0 +1,18 @@
+name: studio-activity-approval
+version: 1.0.0
+description: Manual Activity approval demonstration. The only follow-up prints a message.
+on:
+  manual: true
+
+jobs:
+  demo:
+    runsOn: local
+    steps:
+      - id: approve
+        name: Approve demo message
+        uses: builtin:approval
+        with:
+          message: Approve printing the demo message?
+      - id: print
+        name: Print demo message
+        run: printf 'Activity approval demo complete\n'

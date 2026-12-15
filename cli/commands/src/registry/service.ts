@@ -7,6 +7,7 @@
  * Plugin namespace ownership: 1 manifest = 1 namespace (ADR-0018).
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ILogger } from '@kb-labs/core-platform';
 import type { RegisteredCommand } from './types';
 import {
@@ -17,6 +18,7 @@ import {
 import type { Command as SystemCommand, CommandGroup as SystemGroup } from '@kb-labs/shared-command-kit';
 import { getArchetypeFlags, schemaFlag } from './archetype-flags.js';
 import { checkReservedNamespace } from '@kb-labs/cli-contracts';
+import { platformHasComponent, resolvePlatformComponents, type PlatformComponent } from '@kb-labs/core-contracts';
 
 // ─── Validation ───────────────────────────────────────────────────────────────
 // Reserved namespaces (incl. `_`-prefixed platform names) live in
@@ -44,6 +46,14 @@ const noopLogger: ILogger = {
   child: () => noopLogger,
 };
 
+type PlatformComponentSelections = Map<TrieBackedRegistry, readonly PlatformComponent[] | undefined>;
+const platformComponentContext = new AsyncLocalStorage<PlatformComponentSelections>();
+
+/** Run one CLI invocation with isolated optional-component visibility state. */
+export function runWithPlatformComponentContext<T>(callback: () => T): T {
+  return platformComponentContext.run(new Map(), callback);
+}
+
 // ─── Registry ─────────────────────────────────────────────────────────────────
 
 export class TrieBackedRegistry {
@@ -51,6 +61,37 @@ export class TrieBackedRegistry {
   private readonly pluginRouter = new TrieRouter();
   private partial = false;
   private logger: ILogger = noopLogger;
+  private defaultPlatformComponents: readonly PlatformComponent[] | undefined;
+
+  /**
+   * Set the platform-owned optional capability selection for this invocation.
+   * Omitted/null selection leaves a development workspace unrestricted.
+   */
+  setPlatformComponents(value: unknown): void {
+    const components = resolvePlatformComponents(value);
+    const context = platformComponentContext.getStore();
+    if (context) {
+      context.set(this, components);
+    } else {
+      this.defaultPlatformComponents = components;
+    }
+  }
+
+  private currentPlatformComponents(): readonly PlatformComponent[] | undefined {
+    const context = platformComponentContext.getStore();
+    return context?.has(this) ? context.get(this) : this.defaultPlatformComponents;
+  }
+
+  private isComponentPathVisible(path: readonly string[]): boolean {
+    const component = path[0];
+    if (component === 'workflow') {
+      return platformHasComponent(this.currentPlatformComponents(), 'workflow');
+    }
+    if (component === 'mcp') {
+      return platformHasComponent(this.currentPlatformComponents(), 'mcp');
+    }
+    return true;
+  }
 
   // ─── Logger ────────────────────────────────────────────────────────────────
 
@@ -176,6 +217,11 @@ export class TrieBackedRegistry {
   // ─── Resolution ────────────────────────────────────────────────────────────
 
   resolve(tokens: string[]): RouteResult {
+    // Keep an unselected system namespace closed even if a plugin manifest
+    // happens to declare a command under the same prefix.
+    if (!this.isComponentPathVisible(tokens)) {
+      return { type: 'not-found', input: tokens, suggestions: [] };
+    }
     if (tokens.length > 0) {
       const sysResult = this.systemRouter.resolve(tokens);
       if (sysResult.type !== 'not-found') {
@@ -190,32 +236,43 @@ export class TrieBackedRegistry {
   complete(tokens: string[]): string[] {
     const sysCompletions = this.systemRouter.complete(tokens);
     const pluginCompletions = this.pluginRouter.complete(tokens);
-    return [...new Set([...sysCompletions, ...pluginCompletions])];
+    return [...new Set([...sysCompletions, ...pluginCompletions])]
+      .filter((completion) => this.isComponentPathVisible(completion.split(' ')));
   }
 
   // ─── Query ──────────────────────────────────────────────────────────────────
 
   listSystemTopLevel(): Array<{ name: string; describe: string; isGroup: boolean }> {
-    return this.systemRouter.listSystemTopLevel();
+    return this.systemRouter.listSystemTopLevel().filter(({ name }) => this.isComponentPathVisible([name]));
   }
 
   listSystemCommands(): SystemCommand[] {
-    return this.systemRouter.listSystemCommands();
+    const seen = new Set<SystemCommand>();
+    const commands: SystemCommand[] = [];
+    for (const { command, path } of this.systemRouter.listSystemCommandEntries()) {
+      if (!this.isComponentPathVisible(path) || seen.has(command)) { continue; }
+      seen.add(command);
+      commands.push(command);
+    }
+    return commands;
   }
 
   getPluginGroupDescribe(segments: string[]): string | undefined {
+    if (!this.isComponentPathVisible(segments)) { return undefined; }
     return this.pluginRouter.getGroupDescribe(segments);
   }
 
   listCommands(): RegisteredCommand[] {
-    return this.pluginRouter.listAll();
+    return this.pluginRouter.listAll().filter((command) => this.isComponentPathVisible(command.manifest.segments));
   }
 
   listCommandsUnder(segments: string[]): RegisteredCommand[] {
-    return this.pluginRouter.listUnder(segments);
+    if (!this.isComponentPathVisible(segments)) { return []; }
+    return this.pluginRouter.listUnder(segments).filter((command) => this.isComponentPathVisible(command.manifest.segments));
   }
 
   getCommandAt(segments: string[]): RegisteredCommand | null {
+    if (!this.isComponentPathVisible(segments)) { return null; }
     return this.pluginRouter.getAt(segments);
   }
 
@@ -232,11 +289,11 @@ export class TrieBackedRegistry {
   }
 
   listProtectionCommands(): Array<{ path: string[]; protectionClass: string; requiresSession: boolean; available: boolean }> {
-    const systemCommands = this.systemRouter.listSystemCommandEntries().map(({ command, path }) => {
+    const systemCommands = this.systemRouter.listSystemCommandEntries().filter(({ path }) => this.isComponentPathVisible(path)).map(({ command, path }) => {
       const protection = this.protectionFor({ type: 'system-cmd', cmd: command, rest: [] });
       return { path, ...protection, available: true };
     });
-    const pluginCommands = this.pluginRouter.listAll().map((command) => {
+    const pluginCommands = this.pluginRouter.listAll().filter((command) => this.isComponentPathVisible(command.manifest.segments)).map((command) => {
       const protection = this.protectionFor({ type: 'command', command, rest: [] });
       return {
         path: [...command.manifest.segments],

@@ -399,6 +399,10 @@ describe("JSON envelope coverage for the live CLI registry", () => {
           const commandCwd = command.segments.join(" ") === "workflow create"
             ? await mkdtemp(path.join(isolatedHome, "workflow-create-"))
             : workspaceRoot;
+          const projects = createProjectRegistry({ env: process.env });
+          const temporaryProjectId = commandCwd !== workspaceRoot
+            ? (await projects.add(commandCwd)).project.id
+            : undefined;
           let valid: Awaited<ReturnType<typeof runAndCapture>>;
           try {
             valid = await runAndCapture(
@@ -406,6 +410,7 @@ describe("JSON envelope coverage for the live CLI registry", () => {
               commandCwd,
             );
           } finally {
+            if (temporaryProjectId) {await projects.remove(temporaryProjectId);}
             if (commandCwd !== workspaceRoot) {
               await rm(commandCwd, { recursive: true, force: true });
             }

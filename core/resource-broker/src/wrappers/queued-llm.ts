@@ -11,6 +11,7 @@ import type {
   LLMToolCallOptions,
   LLMToolCallResponse,
   LLMProtocolCapabilities,
+  LLMCapabilityOptions,
 } from '@kb-labs/core-platform';
 import type { IResourceBroker, ResourcePriority } from '../types.js';
 import { estimateTokens } from '../rate-limit/presets.js';
@@ -69,7 +70,8 @@ export class QueuedLLM implements ILLM {
     const estimatedTokens = estimateTokens(prompt);
 
     // Use resource from metadata if provided (set by LLMRouter), fallback to 'llm'
-    const resource = options?.metadata?.resource ?? 'llm';
+    const routedResource = options?.metadata?.resource;
+    const resource = !routedResource || routedResource === 'llm:default' ? 'llm' : routedResource;
 
     const response = await this.broker.enqueue<LLMResponse>({
       resource,
@@ -86,14 +88,14 @@ export class QueuedLLM implements ILLM {
     return response.data!;
   }
 
-  async getProtocolCapabilities(): Promise<LLMProtocolCapabilities> {
+  async getProtocolCapabilities(options?: LLMCapabilityOptions): Promise<LLMProtocolCapabilities> {
     if (!this.realLLM.getProtocolCapabilities) {
       return {
         cache: { supported: false },
         stream: { supported: true },
       };
     }
-    return this.realLLM.getProtocolCapabilities();
+    return this.realLLM.getProtocolCapabilities(options);
   }
 
   /**

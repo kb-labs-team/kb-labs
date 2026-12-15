@@ -14,12 +14,16 @@ import { UISkeleton } from '@kb-labs/studio-ui-kit';
 import { useRegistryV2 } from '../providers/registry-v2-provider';
 import { NotFoundPage } from '../pages/not-found-page';
 import { useProjectContext } from '../providers/project-context-provider';
+import { useAuth } from '../auth/auth-provider';
+import { ForbiddenPage } from '../auth/guards';
+import { canOpenPluginPage } from '../utils/plugin-access';
 
 const P_PREFIX = /^\/p\//;
 
 export function PluginPageV2() {
   const { registry, loading } = useRegistryV2();
   const { projectId } = useProjectContext();
+  const auth = useAuth();
 
   if (loading) {
     return <div style={{ padding: 24 }}><UISkeleton active lines={6} /></div>;
@@ -39,7 +43,7 @@ export function PluginPageV2() {
             key={`${plugin.remoteName}::${page.entry}`}
             path={relativePath}
             element={
-              <PageContainer
+              !canOpenPluginPage(plugin, page.id, auth.permissions) ? <ForbiddenPage /> : <PageContainer
                 remoteName={plugin.remoteName}
                 entry={page.entry}
                 remoteEntryUrl={plugin.remoteEntryUrl}

@@ -391,6 +391,34 @@ export function createProjectRegistry(options: ProjectRegistryOptions = {}): IPr
       return view(record);
     },
 
+    async getById(id: ProjectId): Promise<ProjectView> {
+      const snapshot = await readFile();
+      const identityMismatch = snapshot.identityMismatches.find(({ record }) => record.id === id);
+      if (identityMismatch) {throw identityMismatch.error;}
+      const record = snapshot.file.projects.find((project) => project.id === id);
+      if (!record) {throw unknown(id);}
+      return view(record);
+    },
+
+    async rename(id: ProjectId, name: string): Promise<ProjectView> {
+      const requestedName = name.trim();
+      if (!NAME_PATTERN.test(requestedName)) {
+        throw new ProjectRegistryError({ code: 'KB_RUNTIME_INPUT_INVALID', details: { field: 'name' } }, `Invalid project name "${requestedName}": use letters, digits, ".", "_" or "-" (max 64, starting with a letter or digit).`);
+      }
+      const record = await mutate((file) => {
+        const project = file.projects.find((entry) => entry.id === id);
+        if (!project) {
+          throw unknown(id);
+        }
+        if (file.projects.some((entry) => entry.id !== id && entry.name === requestedName)) {
+          throw new ProjectRegistryError({ code: 'KB_PROJECT_NAME_TAKEN', details: { name: requestedName } }, `Project name "${requestedName}" is taken.`);
+        }
+        project.name = requestedName;
+        return { ...project };
+      });
+      return view(record);
+    },
+
     async remove(ref: string): Promise<ProjectRecord> {
       const alias = await aliasId(ref);
       return mutate((file) => {

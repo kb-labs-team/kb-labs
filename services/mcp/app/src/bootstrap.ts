@@ -38,6 +38,7 @@ export async function setupProjectMcp(
     platform: ctx.platform,
     resolvePlatform: () => ctx.platform,
     projectRoot: requireProjectContext(ctx.projectRoot),
+    projectId: ctx.projectId,
     platformRoot: ctx.platformRoot,
     policy,
     endpointPath: "/",
@@ -83,6 +84,7 @@ export async function bootstrap(): Promise<void> {
       port,
       host,
       projectRoot,
+      projectId,
       platformRoot,
       publishListenAddress,
     }) {
@@ -103,6 +105,7 @@ export async function bootstrap(): Promise<void> {
         platform,
         resolvePlatform: () => platform,
         projectRoot: requireProjectContext(projectRoot),
+        projectId,
         platformRoot,
         policy,
       });

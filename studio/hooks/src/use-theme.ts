@@ -137,6 +137,8 @@ export function useTheme(): UseThemeReturn {
       attributes: true,
       attributeFilter: ['class'],
     });
+    // The host applies its class in a layout effect before this subscription.
+    setMode(getResolvedTheme());
     return () => observer.disconnect();
   }, []);
 

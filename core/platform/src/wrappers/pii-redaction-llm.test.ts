@@ -3,6 +3,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
+import type { LLMToolCallOptions } from '../adapters/llm.js';
 import { PIIRedactionLLM, createPIIRedactionLLM } from './pii-redaction-llm.js';
 import type { ILLM, LLMResponse, LLMToolCallResponse, LLMMessage } from '../adapters/llm.js';
 
@@ -75,6 +76,23 @@ describe('PIIRedactionLLM', () => {
       // In one-way mode, placeholders stay
       expect(response.content).toBe('Email sent to [REDACTED_001]');
     });
+  });
+
+  // case: S-364.18
+  it('restores placeholders split across public tool-text deltas', async () => {
+    const mock = {
+      ...createMockLLM(),
+      chatWithTools: vi.fn(async (_messages: LLMMessage[], options: LLMToolCallOptions) => {
+        options.onTextDelta?.('Hello [PI');
+        options.onTextDelta?.('I_001]');
+        return { content: 'Hello [PII_001]', model: 'test', usage: { promptTokens: 1, completionTokens: 1 } };
+      }),
+    };
+    const chunks: string[] = [];
+    await new PIIRedactionLLM(mock).chatWithTools([{ role: 'user', content: 'Email me at alice@example.com' }], {
+      tools: [], onTextDelta: chunk => chunks.push(chunk),
+    });
+    expect(chunks.join('')).toBe('Hello alice@example.com');
   });
 
   describe('chatWithTools()', () => {

@@ -9,7 +9,7 @@ import tempfile
 
 from invocations import (decode_ux_success_result, invocation_context, read_ux_cli_result,
                          run_command, store_report_secret)
-from installed_fixture import inject_existing_version_fault, installed_fixture
+from installed_fixture import inject_existing_version_fault, installed_fixture, saved_release_index
 from service_steps import Journey
 
 
@@ -47,7 +47,7 @@ def run_project_plugin_availability_steps(journey: Journey, cli: str, project_a:
             fixture_root = Path(temp) / "platform"
             home = Path(env["HOME"])
             launcher = str(home / ".local/bin/kb-create")
-            index = home / ".local/share/kb-create/release-index.json"
+            index = saved_release_index(home, env)
             installer_secret = env.get("KB_JOURNEY_ADMIN_PASSWORD")
             if not installer_secret:
                 return "plugin isolation fixture install requires KB_JOURNEY_ADMIN_PASSWORD from the installed journey"

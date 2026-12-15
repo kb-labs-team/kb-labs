@@ -9,6 +9,7 @@ import type { IAgentRunner } from '../sdk/index.js';
 import type { SessionManager } from '../core/index.js';
 import type { Turn, TurnDelta } from '../contracts/index.js';
 import { useCache } from '@kb-labs/sdk';
+import { resolve } from 'node:path';
 
 const CACHE_PREFIX = 'agent:run:';
 const CACHE_TTL = 3600000; // 1 hour
@@ -16,7 +17,7 @@ const CACHE_TTL = 3600000; // 1 hour
 /**
  * Run status
  */
-export type RunStatus = 'pending' | 'running' | 'completed' | 'failed' | 'stopped';
+export type RunStatus = 'pending' | 'running' | 'stopping' | 'completed' | 'failed' | 'stopped';
 
 /**
  * Serializable run state (stored in cache)
@@ -38,6 +39,8 @@ export interface RunState {
 export interface ActiveRun extends RunState {
   agent?: IAgentRunner;
   sessionManager: SessionManager;
+  sessionId?: string;
+  projectRoot?: string;
 }
 
 /**
@@ -47,17 +50,21 @@ export interface ActiveRun extends RunState {
  * carrying the finished run's outcome and, when available, the final
  * state of the assistant turn it produced.
  */
-export type SessionBroadcastPayload =
+export type SessionBroadcastPayload = (
   | { kind: 'deltas'; deltas: TurnDelta[] }
+  | { kind: 'queue'; pendingMessages: import('../contracts/index.js').PendingMessage[]; queueRevision: number }
+  | { kind: 'started'; runId: string; userTurn: Turn }
+  | { kind: 'correction'; correctionId: string; runId: string; sessionId: string; routedTo: string[]; applied: boolean; reason: string }
   | {
       kind: 'run:completed';
       runId: string;
       success: boolean;
+      stopped?: boolean;
       summary: string;
       durationMs: number;
       seq: number;
       turn?: Turn;
-    };
+    }) & { projectRoot?: string };
 
 type SessionListenerCallback = (payload: SessionBroadcastPayload) => void;
 
@@ -65,6 +72,8 @@ type SessionListenerCallback = (payload: SessionBroadcastPayload) => void;
  * Run Manager implementation
  */
 class RunManagerImpl {
+  private reservations = new Set<string>();
+  private corrections = new Map<string, Map<string, () => void>>();
   /** Live agents (not cacheable) */
   private activeRuns: Map<string, ActiveRun> = new Map();
 
@@ -86,6 +95,8 @@ class RunManagerImpl {
     task: string,
     agent: IAgentRunner | undefined,
     sessionManager: SessionManager,
+    sessionId?: string,
+    projectRoot?: string,
   ): Promise<ActiveRun> {
     const now = new Date().toISOString();
 
@@ -95,6 +106,8 @@ class RunManagerImpl {
       status: 'pending',
       agent,
       sessionManager,
+      sessionId,
+      projectRoot,
       startedAt: now,
     };
 
@@ -112,6 +125,31 @@ class RunManagerImpl {
    */
   get(runId: string): ActiveRun | undefined {
     return this.activeRuns.get(runId);
+  }
+
+  reserveSession(projectRoot: string, sessionId: string): boolean {
+    const key = JSON.stringify([resolve(projectRoot), sessionId]);
+    if (this.reservations.has(key) || this.getActiveRunId(sessionId, projectRoot)) { return false; }
+    this.reservations.add(key);
+    return true;
+  }
+
+  releaseSession(projectRoot: string, sessionId: string): void {
+    this.reservations.delete(JSON.stringify([resolve(projectRoot), sessionId]));
+  }
+
+  /** Resolve the live, stoppable run for this session in this project. */
+  getActiveRunId(sessionId: string, workingDir: string): string | undefined {
+    const root = resolve(workingDir);
+    let found: string | undefined;
+    for (const run of this.activeRuns.values()) {
+      if (run.sessionId === sessionId && (run.status === 'running' || run.status === 'stopping') && run.agent &&
+          run.projectRoot && resolve(run.projectRoot) === root) {
+        if (found) { return undefined; }
+        found = run.runId;
+      }
+    }
+    return found;
   }
 
   /**
@@ -144,11 +182,47 @@ class RunManagerImpl {
     const run = this.activeRuns.get(runId);
     if (run) {
       run.status = status;
+      if (status === 'completed' || status === 'failed' || status === 'stopped') {
+        const pending = this.corrections.get(runId);
+        if (pending) {
+          for (const reject of pending.values()) { reject(); }
+          this.corrections.delete(runId);
+        }
+      }
       if (extra) {
         Object.assign(run, extra);
       }
       await this.saveToCache(run);
     }
+  }
+
+  routeCorrection(runId: string, correctionId: string, message: string, publish?: (payload: SessionBroadcastPayload) => void): boolean {
+    const run = this.activeRuns.get(runId);
+    if (!run?.agent || !run.sessionId || run.status !== 'running') { return false; }
+    const sessionId = run.sessionId;
+    const routedTo = [run.agent.agentId];
+    const pending = this.corrections.get(runId) ?? new Map<string, () => void>();
+    this.corrections.set(runId, pending);
+    const acknowledge = (applied: boolean) => {
+      if (!pending.delete(correctionId)) { return; }
+      const payload: SessionBroadcastPayload = {
+        kind: 'correction', correctionId, runId, sessionId, routedTo, applied,
+        projectRoot: run.projectRoot,
+        reason: applied ? 'Applied to the next iteration' : 'Run ended before correction was applied',
+      };
+      if (publish) { publish(payload); } else { this.notifySessionListeners(sessionId, payload); }
+    };
+    pending.set(correctionId, () => acknowledge(false));
+    run.agent.injectUserContext(message, () => acknowledge(true));
+    return true;
+  }
+
+  broadcastQueue(sessionId: string, pendingMessages: import('../contracts/index.js').PendingMessage[], queueRevision: number, projectRoot: string): void {
+    this.notifySessionListeners(sessionId, { kind: 'queue', pendingMessages, queueRevision, projectRoot });
+  }
+
+  broadcastStarted(sessionId: string, runId: string, userTurn: Turn, projectRoot: string): void {
+    this.notifySessionListeners(sessionId, { kind: 'started', runId, userTurn, projectRoot });
   }
 
   /**
@@ -178,9 +252,9 @@ class RunManagerImpl {
    * never observe a delta whose underlying turn state isn't on disk yet —
    * that ordering is what makes gap-recovery / reconnect resume correct.
    */
-  broadcastSessionDeltas(sessionId: string, deltas: TurnDelta[]): void {
+  broadcastSessionDeltas(sessionId: string, deltas: TurnDelta[], projectRoot?: string): void {
     if (deltas.length === 0) { return; }
-    this.notifySessionListeners(sessionId, { kind: 'deltas', deltas });
+    this.notifySessionListeners(sessionId, { kind: 'deltas', deltas, projectRoot });
   }
 
   /**

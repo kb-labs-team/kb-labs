@@ -60,6 +60,7 @@ export type UserCron = z.infer<typeof UserCronSchema>
  */
 export interface RegisteredCronJob {
   id: string
+  name?: string
   source: 'plugin' | 'user'
   schedule: string
   timezone?: string

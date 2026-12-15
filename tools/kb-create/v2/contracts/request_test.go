@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -8,6 +9,121 @@ import (
 	"strings"
 	"testing"
 )
+
+// case: S-348.1
+func TestInstallRequestNormalizesOptionalComponents(t *testing.T) {
+	cases := []struct {
+		name  string
+		input []string
+		want  []string
+	}{
+		{name: "empty selection", input: []string{}, want: []string{}},
+		{name: "workflow", input: []string{"workflow"}, want: []string{"workflow"}},
+		{name: "mcp", input: []string{"mcp"}, want: []string{"mcp"}},
+		{name: "studio", input: []string{"studio"}, want: []string{"studio"}},
+		{name: "workflow and mcp", input: []string{"workflow", "mcp"}, want: []string{"mcp", "workflow"}},
+		{name: "workflow and studio", input: []string{"workflow", "studio"}, want: []string{"studio", "workflow"}},
+		{name: "mcp and studio", input: []string{"mcp", "studio"}, want: []string{"mcp", "studio"}},
+		{name: "all selections normalized", input: []string{" studio ", "workflow", "mcp", "workflow"}, want: []string{"mcp", "studio", "workflow"}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			input := append([]string{}, test.input...)
+			request, err := (InstallRequest{PlatformRoot: t.TempDir(), Components: &input}).Normalize()
+			if err != nil {
+				t.Fatalf("Normalize() error = %v", err)
+			}
+			if request.Components == nil || !reflect.DeepEqual(*request.Components, test.want) {
+				t.Fatalf("normalized components = %#v, want %#v", request.Components, test.want)
+			}
+		})
+	}
+}
+
+// case: S-348.1
+func TestInstallRequestComponentsJSONRoundTripPreservesOmissionAndEmptySelection(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		in   *([]string)
+	}{
+		{name: "omitted", in: nil},
+		{name: "explicit empty", in: func() *[]string { values := []string{}; return &values }()},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			encoded, err := json.Marshal(InstallRequest{Schema: RequestSchema, Components: test.in})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(encoded, &fields); err != nil {
+				t.Fatal(err)
+			}
+			componentsJSON, included := fields["components"]
+			if included != (test.in != nil) {
+				t.Fatalf("components included = %t, input nil = %t; JSON = %s", included, test.in == nil, encoded)
+			}
+			if included && string(componentsJSON) != "[]" {
+				t.Fatalf("components JSON = %s, want []", componentsJSON)
+			}
+			var decoded InstallRequest
+			if err := json.Unmarshal(encoded, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if (decoded.Components == nil) != (test.in == nil) {
+				t.Fatalf("round-trip components nil = %t, input nil = %t", decoded.Components == nil, test.in == nil)
+			}
+			if decoded.Components != nil && len(*decoded.Components) != 0 {
+				t.Fatalf("round-trip components = %#v, want explicit empty selection", *decoded.Components)
+			}
+		})
+	}
+}
+
+// case: S-348.7
+func TestInstallRequestNormalizesOmittedComponentsToEmptyExceptClientProfile(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		profile string
+		wantNil bool
+	}{
+		{name: "local default has no optional components"},
+		{name: "remote client remains distinct", profile: "client", wantNil: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request, err := (InstallRequest{PlatformRoot: t.TempDir(), ServiceProfile: test.profile}).Normalize()
+			if err != nil {
+				t.Fatalf("Normalize() error = %v", err)
+			}
+			if (request.Components == nil) != test.wantNil {
+				t.Fatalf("normalized components nil = %t, want %t", request.Components == nil, test.wantNil)
+			}
+			if request.Components != nil && len(*request.Components) != 0 {
+				t.Fatalf("normalized components = %#v, want explicit empty selection", *request.Components)
+			}
+			encoded, err := json.Marshal(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded InstallRequest
+			if err := json.Unmarshal(encoded, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if (decoded.Components == nil) != test.wantNil {
+				t.Fatalf("normalized round-trip components nil = %t, want %t; JSON = %s", decoded.Components == nil, test.wantNil, encoded)
+			}
+		})
+	}
+}
+
+// case: S-348.1
+func TestInstallRequestRejectsUnknownOptionalComponent(t *testing.T) {
+	input := []string{"workflow-daemon"}
+	_, err := (InstallRequest{PlatformRoot: t.TempDir(), Components: &input}).Normalize()
+	var validation *RequestValidationError
+	if !errors.As(err, &validation) || validation.Field != "components" {
+		t.Fatalf("Normalize() error = %T %v, want components RequestValidationError", err, err)
+	}
+}
 
 // case: S-039.4
 func TestInstallRequestNormalizeReportsFieldAndCorrection(t *testing.T) {

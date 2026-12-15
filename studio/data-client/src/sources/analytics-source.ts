@@ -15,6 +15,7 @@ import type {
  * Analytics data source interface
  */
 export interface AnalyticsDataSource {
+  readonly projectId?: string;
   /**
    * Get analytics events
    */

@@ -21,7 +21,7 @@ from pathlib import PurePosixPath
 from typing import Callable
 
 from journey_resources import active_platform_root, workspace_resource
-from installed_fixture import layout_value
+from installed_fixture import layout_value, saved_release_index
 from platform_snapshot import _platform_snapshot
 from journey_selection import read_journey_selection
 from hermetic_cli import run_hermetic_cli
@@ -1256,7 +1256,7 @@ def run_ordered_source_journey_steps(journey: Journey, project_root: str | Path,
 
     def assert_update_persists_and_reports_sources() -> None:
         platform_root = Path(env["KB_JOURNEY_PLATFORM_ROOT"]).resolve()
-        index = Path(env["HOME"]) / ".local" / "share" / "kb-create" / "release-index.json"
+        index = saved_release_index(env["HOME"], env)
         key = env.get("KB_JOURNEY_MARKETPLACE_PUBLIC_KEY", "")
         args = ["kb-create", "update", "--json", "--index", str(index), "--platform-root", str(platform_root),
                 "--registry", env.get("KB_JOURNEY_REGISTRY", "")]

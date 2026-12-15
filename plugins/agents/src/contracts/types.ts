@@ -3,6 +3,8 @@
  */
 
 /* eslint-disable @typescript-eslint/consistent-type-imports */
+
+import type { LLMReasoningEffort } from '@kb-labs/sdk/adapters';
 // Using import() in type signatures to avoid circular dependencies
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -301,10 +303,17 @@ export interface TwoTierMemoryConfig {
  */
 export interface AgentConfig {
   workingDir: string;
+  sessionStorageDir?: string;
   maxIterations: number;
   temperature: number;
   sessionId?: string;
+  runId?: string;
   tier?: LLMTier;
+  maxTier?: LLMTier;
+  modelRoutingReason?: string;
+  enableEscalation?: boolean;
+  responseMode?: AgentResponseMode;
+  reasoningEffort?: LLMReasoningEffort;
   /** Optional analytics adapter from CLI host context. */
   analytics?: { track(event: string, payload: unknown): Promise<void> } | null;
   /** Token budget policy (usually loaded from kb.config.json -> agents.tokenBudget). */
@@ -326,8 +335,15 @@ export interface AgentConfig {
   parentAgentId?: string;
   /** Abort signal from parent — when aborted, this agent stops between iterations */
   abortSignal?: AbortSignal;
+  /** Tool authority is inherited by delegated agents. */
+  toolPolicy?: {
+    mode: import('../core/tools/tool-authority.js').ToolPolicyMode;
+    confirm?: import('../core/tools/tool-authority.js').ToolAuthorityServices['confirm'];
+  };
   /** Tool filter for sub-agents: only these tools will be registered in child's ToolContext. */
   allowedTools?: string[];
+  /** Additional permitted tools to expose on the first model request. */
+  eagerToolNames?: readonly string[];
 }
 
 /**
@@ -913,6 +929,14 @@ export interface TaskPlan {
   approvedAt?: string;
   /** Optional approval comment */
   approvalComment?: string;
+  approvalRevision?: string;
+  executionOptions?: {
+    workspace?: { mode: 'worktree'; sourceRef?: string };
+    workingDir?: string;
+    toolPolicy?: { mode: 'ask' | 'auto' | 'full' };
+    tier?: ModelSettings['tier'];
+    effort?: ModelSettings['effort'];
+  };
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -1036,6 +1060,7 @@ export interface Step {
 export interface AgentSession {
   /** Unique session identifier */
   id: string;
+  branchSource?: { sessionId: string; turnId: string };
   /** Mode for this session */
   mode: AgentMode;
   /** Task description */
@@ -1092,6 +1117,11 @@ export interface AgentSessionInfo extends AgentSession {
   agentId: string;
   /** Human-readable session name (auto-generated or user-provided) */
   name?: string;
+  pinned?: boolean;
+  archived?: boolean;
+  unread?: boolean;
+  runStatus?: 'running' | 'stopping' | 'interrupted' | 'completed' | 'failed' | 'stopped';
+  modelSettings?: ModelSettings;
   /** Number of runs in this session */
   runCount: number;
   /** Last message preview (truncated) */
@@ -1099,6 +1129,39 @@ export interface AgentSessionInfo extends AgentSession {
   /** Last activity timestamp */
   lastActivityAt: string;
 }
+
+export interface ModelSettings {
+  tier: 'auto' | 'small' | 'medium' | 'large';
+  effort: 'default' | LLMReasoningEffort;
+}
+
+export interface ModelCapabilities {
+  tiers: ModelSettings['tier'][];
+  efforts: ModelSettings['effort'][];
+  effortsByTier: Partial<Record<Exclude<ModelSettings['tier'], 'auto'>, ModelSettings['effort'][]>>;
+}
+
+export interface TurnModelInfo {
+  tier: 'small' | 'medium' | 'large';
+  effort: ModelSettings['effort'];
+  model?: string;
+  reason: string;
+}
+
+export interface RunTreeNode {
+  id: string;
+  parentId?: string;
+  runId?: string;
+  task: string;
+  status: 'running' | 'completed' | 'failed' | 'interrupted';
+  startedAt: string;
+  completedAt?: string;
+  summary?: string;
+  children: RunTreeNode[];
+}
+
+export interface SessionRunsResponse { runs: RunTreeNode[] }
+export interface SessionRunDetailResponse { run: RunTreeNode; events: import('./events.js').AgentEvent[] }
 
 /**
  * Request to list sessions
@@ -1166,6 +1229,9 @@ export interface CreateSessionResponse {
  * Response with session plan details
  */
 export interface GetSessionPlanResponse {
+  revision?: string;
+  /** Exact saved specification included in the reviewed revision, when present. */
+  specMarkdown?: string;
   /** Session ID */
   sessionId: string;
   /** Current plan (if generated) */
@@ -1178,6 +1244,7 @@ export interface GetSessionPlanResponse {
  * Request to approve current session plan
  */
 export interface ApproveSessionPlanRequest {
+  revision: string;
   /** Optional approval comment */
   comment?: string;
 }
@@ -1186,6 +1253,7 @@ export interface ApproveSessionPlanRequest {
  * Response after approving session plan
  */
 export interface ApproveSessionPlanResponse {
+  revision: string;
   /** Session ID */
   sessionId: string;
   /** Approved plan */
@@ -1198,6 +1266,10 @@ export interface ApproveSessionPlanResponse {
  * Request to execute an approved session plan
  */
 export interface ExecuteSessionPlanRequest {
+  revision: string;
+  effort?: ModelSettings['effort'];
+  workspace?: { mode: 'worktree'; sourceRef?: string };
+  toolPolicy?: { mode: 'ask' | 'auto' | 'full' };
   /** Optional LLM tier override */
   tier?: 'small' | 'medium' | 'large';
   /** Optional response mode override */

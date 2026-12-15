@@ -25,6 +25,8 @@ export {
   CacheProxy,
   VectorStoreProxy,
   AnalyticsProxy,
+  ActivityClient,
+  ActivityRequestError,
 } from '@kb-labs/platform-client';
 
 export type {
@@ -34,4 +36,10 @@ export type {
   LLMResponse,
   LLMToolCallResponse,
   TelemetryEvent,
+} from '@kb-labs/platform-client';
+
+export type {
+  ActivityCreateInput, ActivityUpdateInput, ActivityOpenInput, ActivityPageInput, ActivityAnswerInput, ActivityControlInput,
+  ActivityRecord, ActivityEvent, ActivityInteraction, ActivityAction, ActivityActionDescriptor, ActivityFilters,
+  ActivityReference, ActivitySnapshot, ActivityReadResult, ActivityChangesResult, ActivityNotification, ActivityReceipt,
 } from '@kb-labs/platform-client';

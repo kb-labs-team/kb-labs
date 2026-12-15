@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { LinearExecutionLoop } from '../../src/core/execution/linear-execution-loop.js';
-import type { LoopContext, LLMCallResult, ToolOutput, LoopResult, ToolCallInput } from '@kb-labs/agents/sdk';
-import type { RunContext, ControlAction } from '@kb-labs/agents/sdk';
+import type { LoopContext, LLMCallResult, ToolOutput, LoopResult, ToolCallInput } from '../../src/sdk/index.js';
+import type { RunContext, ControlAction } from '../../src/sdk/index.js';
 import type { RunEvaluation } from '@kb-labs/agents/contracts';
 
 /** Narrow LoopResult to the 'complete' variant for easy field access in tests. */
@@ -121,62 +121,22 @@ describe('LinearExecutionLoop', () => {
       expect(asComplete(result).result.success).toBe(true);
     });
 
-    it('does not complete when forced report after nudge is blocked', async () => {
-      const run = makeRunCtx({ maxIterations: 3 });
-      const executeTools = vi.fn(async (calls: ToolCallInput[]): Promise<ToolOutput[]> => {
-        const reportCall = calls.find((call) => call.name === 'report');
-        if (reportCall) {
-          return [{
-            toolCallId: reportCall.id,
-            output: 'BLOCKED: persist correction first',
-            success: false,
-            error: 'PENDING_MEMORY_COMMIT',
-          }];
-        }
-        return [];
-      });
-      const ctx: LoopContext = {
-        run,
-        beforeIteration: vi.fn(async (): Promise<ControlAction> => 'continue'),
-        afterIteration: vi.fn(async (): Promise<void> => {}),
-        appendMessage: vi.fn(),
-        callLLM: vi.fn(async () => {
-          const callCount = (ctx.callLLM as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
-          if (callCount === 1) {
-            return makeLLMResponse({ content: 'Plain text answer', toolCalls: [] });
-          }
-          if (callCount === 2) {
-            return makeLLMResponse({
-              toolCalls: [{ id: 'tc-report-blocked', name: 'report', input: { answer: 'Plain text answer' } }],
-            });
-          }
-          return makeLLMResponse({
-            toolCalls: [{ id: 'tc-report-final', name: 'report', input: { answer: 'Committed and done' } }],
-          });
-        }),
-        executeTools,
-        evaluateRun: vi.fn(async () => null),
-      };
-
-      executeTools.mockImplementationOnce(async (): Promise<ToolOutput[]> => [{
-        toolCallId: 'tc-report-blocked',
-        output: 'BLOCKED: persist correction first',
-        success: false,
-        error: 'PENDING_MEMORY_COMMIT',
+    it('does not complete when validation of a direct answer is blocked', async () => {
+      const run = makeRunCtx({ maxIterations: 3, tools: [{ name: 'report', description: 'Report', inputSchema: {} }] });
+      const ctx = makeCtx(run, [
+        makeLLMResponse({ content: 'Plain text answer' }),
+        makeLLMResponse({ toolCalls: [{ id: 'tc-report-final', name: 'report', input: { answer: 'Committed and done' } }] }),
+      ]);
+      const executeTools = vi.mocked(ctx.executeTools);
+      executeTools.mockImplementationOnce(async (calls) => [{
+        toolCallId: calls[0]!.id, output: 'BLOCKED: persist correction first', success: false, error: 'PENDING_MEMORY_COMMIT',
       }]);
-      executeTools.mockImplementationOnce(async (): Promise<ToolOutput[]> => [{
-        toolCallId: 'tc-report-final',
-        output: '',
-        success: true,
+      executeTools.mockImplementationOnce(async (calls) => [{
+        toolCallId: calls[0]!.id, output: '', success: true,
       }]);
-
       const result = await loop.run(ctx);
-
-      expect(result.outcome).toBe('complete');
-      expect(asComplete(result).result.reasonCode).toBe('report_complete');
-      expect(asComplete(result).result.answer).toBe('Committed and done');
-      expect(ctx.callLLM).toHaveBeenCalledTimes(3);
-      expect(ctx.appendMessage).toHaveBeenCalledTimes(1);
+      expect(asComplete(result).result).toMatchObject({ reasonCode: 'report_complete', answer: 'Committed and done' });
+      expect(ctx.callLLM).toHaveBeenCalledTimes(2);
       expect(executeTools).toHaveBeenCalledTimes(2);
     });
   });

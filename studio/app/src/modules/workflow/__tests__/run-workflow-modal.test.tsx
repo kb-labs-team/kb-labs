@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { DynamicField, runWithRequiredInputs } from '../components/RunWorkflowModal.js';
+import { render, screen } from '@testing-library/react';
+import { DynamicField, runWithRequiredInputs, RunWorkflowModal } from '../components/RunWorkflowModal.js';
 
 describe('RunWorkflowModal input validation', () => {
   // case: S-022.4
@@ -57,5 +59,22 @@ describe('RunWorkflowModal input validation', () => {
       role: 'alert',
       children: 'name is required',
     });
+  });
+});
+
+describe('RunWorkflowModal visual semantics', () => {
+  it('uses a plain accessible title, labels the full-width picker, and keeps Run disabled until selection', () => {
+    const onRun = vi.fn();
+    render(<RunWorkflowModal open workflows={[]} onClose={vi.fn()} onRun={onRun} />);
+
+    const heading = screen.getByRole('heading', { name: 'Run Workflow', level: 2 });
+    expect(heading.style.margin).toBe('0px');
+    expect(heading.closest('.ant-modal-title')?.querySelector('svg')).toBeNull();
+    expect(screen.getByText('Select Workflow').getAttribute('for')).toBe('workflow-select');
+    const picker = screen.getByRole('combobox', { name: 'Select Workflow' });
+    expect(picker).toBeTruthy();
+    expect(picker.closest('.ant-select')?.getAttribute('style')).toContain('width: 100%');
+    expect((screen.getByRole('button', { name: 'Run' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(onRun).not.toHaveBeenCalled();
   });
 });

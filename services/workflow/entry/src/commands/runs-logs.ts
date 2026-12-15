@@ -53,7 +53,7 @@ export default defineCommand<unknown, CLIInput<RunsLogsFlags>, unknown>({
       }
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
         const logs = await client.getRunLogs(runId, {
           stepId: flags?.step,
           failedOnly: flags?.['log-failed'],

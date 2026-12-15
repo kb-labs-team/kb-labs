@@ -1,7 +1,18 @@
 import { createServer, type Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import OpenAI from "openai";
-import { createAdapter, KBLabsGatewayError, normalizeLLMError } from "./llm.js";
+import { createAdapter, KBLabsGatewayLLM, KBLabsGatewayError, normalizeLLMError } from "./llm.js";
+
+describe('gateway reasoning capability', () => {
+  // case: S-368.1
+  it('rejects explicit effort before any gateway request when unsupported', async () => {
+    const adapter = new KBLabsGatewayLLM({ apiKey: 'fixture' });
+    expect(adapter.getProtocolCapabilities({ model: 'small' }).reasoningEfforts ?? []).toEqual([]);
+    await expect(adapter.complete('test', { reasoningEffort: 'high' })).rejects.toThrow(/reasoning effort/i);
+    await expect(adapter.chatWithTools([], { tools: [], reasoningEffort: 'high' })).rejects.toThrow(/reasoning effort/i);
+    await expect(adapter.stream('test', { reasoningEffort: 'high' })[Symbol.asyncIterator]().next()).rejects.toThrow(/reasoning effort/i);
+  });
+});
 
 /**
  * Regression coverage for the gateway-502-shows-raw-HTML bug: `kb review run`

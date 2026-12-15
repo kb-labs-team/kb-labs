@@ -13,6 +13,9 @@ vi.mock("@kb-labs/workflow-engine", () => ({
       mocks.engineOptions = options;
     }
     getStateStore() { return {}; }
+    async recoverActivityApprovals() {}
+    async deliverActivityApprovals() {}
+    async dispose() {}
     async cleanupStaleRuns() {}
     async resumeInterruptedJobs() {}
     async reconcileChildInvocations() { return 0; }
@@ -33,7 +36,7 @@ vi.mock("@kb-labs/shared-http", () => ({
 }));
 vi.mock("@kb-labs/shared-daemon", () => ({ runService: vi.fn() }));
 vi.mock("../worker.js", () => ({
-  createWorkflowWorker: async () => ({ start: async () => {}, stop: async () => {} }),
+  createWorkflowWorker: async () => ({ start: async () => {}, stop: async () => {}, waitForDrain: async () => {} }),
 }));
 vi.mock("../job-broker.js", () => ({ JobBroker: class {} }));
 vi.mock("../cron-scheduler.js", () => ({

@@ -1,20 +1,26 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { cases, nativeInstallCommands, redactCommandOutput, verifyMarketplaceInstall } from './native-macos-install.mjs';
+import {
+  cases, nativeInstallCommands, nativeCaseReport, redactCommandOutput,
+  verifyMarketplaceInstall, verifyNativeReleaseCandidateIdentity,
+} from './native-macos-install.mjs';
 
 test('native Marketplace journey uses the kb-create managed launcher for the installed platform', () => {
-  assert.deepEqual(cases, ['S-298.1', 'S-261.2']);
+  assert.deepEqual(cases, []);
   const commands = nativeInstallCommands({
     workspace: '/workspace',
     tempRoot: '/tmp/native',
     platformRoot: '/tmp/platform',
     registryUrl: 'http://127.0.0.1:49183',
+    binarySource: 'http://127.0.0.1:49184',
   });
   const install = commands[1];
   assert.equal(install.args[install.args.indexOf('--platform-root') + 1], '/tmp/platform');
+  assert.equal(install.args[install.args.indexOf('--binary-source') + 1], 'http://127.0.0.1:49184');
   assert.equal(commands[2].command, '/tmp/native/kb');
   assert.equal(commands[2].cwd, '/tmp/native');
   assert.ok(commands.slice(2).every(command => command.cwd === '/tmp/native'));
@@ -56,4 +62,49 @@ test('native Marketplace check accepts the kb-create receipt contract and pinned
   } finally {
     rmSync(installRoot, { recursive: true, force: true });
   }
+});
+
+test('native macOS smoke binds the candidate but does not publish product Journey claims', () => {
+  const indexBytes = Buffer.from('{"schema":"kb.create.release-index/v1"}\n');
+  const indexSha256 = createHash('sha256').update(indexBytes).digest('hex');
+  const identity = verifyNativeReleaseCandidateIdentity({
+    expectedSourceCommit: 'a'.repeat(40),
+    actualSourceCommit: 'a'.repeat(40),
+    expectedReleaseIndexSha256: indexSha256,
+    releaseIndexBytes: indexBytes,
+  });
+  const report = nativeCaseReport('FAIL', 'fixture failure', identity);
+  assert.equal(report.case_run.mode, 'supplemental');
+  assert.deepEqual(report.case_run.claims, []);
+
+  assert.deepEqual(report.case_run.profile, { os: 'darwin', surface: 'native-installed-cli' });
+  assert.deepEqual(report.case_run.releaseCandidate, identity);
+  assert.deepEqual(report.case_run.claims, []);
+});
+
+test('native macOS candidate identity rejects source or sealed index mismatch', () => {
+  const indexBytes = Buffer.from('{"schema":"kb.create.release-index/v1"}\n');
+  const indexSha256 = createHash('sha256').update(indexBytes).digest('hex');
+  assert.throws(() => verifyNativeReleaseCandidateIdentity({
+    expectedSourceCommit: 'a'.repeat(40),
+    actualSourceCommit: 'b'.repeat(40),
+    expectedReleaseIndexSha256: indexSha256,
+    releaseIndexBytes: indexBytes,
+  }), /source commit/);
+  assert.throws(() => verifyNativeReleaseCandidateIdentity({
+    expectedSourceCommit: 'a'.repeat(40),
+    actualSourceCommit: 'a'.repeat(40),
+    expectedReleaseIndexSha256: 'c'.repeat(64),
+    releaseIndexBytes: indexBytes,
+  }), /release index/);
+});
+
+// case: S-285.7
+test('native install sends configured loopback binary source alongside the npm registry', () => {
+  const install = nativeInstallCommands({
+    workspace: '/workspace', tempRoot: '/tmp/native', platformRoot: '/tmp/platform',
+    registryUrl: 'http://127.0.0.1:49183', binarySource: 'http://127.0.0.1:49184',
+  })[1];
+  assert.equal(install.args[install.args.indexOf('--registry') + 1], 'http://127.0.0.1:49183');
+  assert.equal(install.args[install.args.indexOf('--binary-source') + 1], 'http://127.0.0.1:49184');
 });

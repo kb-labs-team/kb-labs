@@ -84,6 +84,8 @@ export function createProxyPlatform(
   // Return strict IPlatformAdapters — compile error if field missing
   return {
     logger,
+    activityHost: platformAdapterTransportPolicy.activityHost.proxy(transport),
+    analyticsReadHost: platformAdapterTransportPolicy.analyticsReadHost.proxy(transport),
     websocket,
     llm,
     embeddings,

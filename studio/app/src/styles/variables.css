@@ -28,6 +28,12 @@
   --accent-subtle: #dbeafe;
 
   /* Status */
+  --action-hover: #262C37;
+  --action-active: #394251;
+  --success-text: #166534;
+  --warning-text: #854D0E;
+  --error-text: #B91C1C;
+  --info-text: #075985;
   --success: #16A34A;
   --warning: #F59E0B;
   --error: #DC2626;
@@ -78,6 +84,12 @@
   --accent-subtle: rgba(58, 130, 246, 0.15);
 
   /* Status */
+  --action-hover: #FFFFFF;
+  --action-active: #C4CAD8;
+  --success-text: #86D9A5;
+  --warning-text: #FCD373;
+  --error-text: #FDA4A4;
+  --info-text: #88CCF8;
   --success: #22C55E;
   --warning: #EAB308;
   --error: #EF4444;

@@ -52,7 +52,7 @@ export default defineCommand<unknown, CLIInput<RunsListFlags>, unknown>({
       const limit = flags?.limit ?? 20;
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
         const runs = await client.listRuns({
           status: flags?.status,
           limit: Number(limit) || 20,

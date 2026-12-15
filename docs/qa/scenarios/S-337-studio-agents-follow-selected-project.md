@@ -5,7 +5,7 @@ persona: solo-developer
 area: agents
 priority: P1
 status: planned
-release: false
+release: true
 modes: [local, secured]
 surfaces: [studio]
 ---
@@ -31,6 +31,7 @@ plugin request follows the project selected in Studio.
 | S-337.3 | Switch back to project A and open its session again. | Studio closes the B connection and receives an A snapshot through A's project route. A session history is available only in A. |
 | S-337.4 | In secured mode, attempt the project WebSocket upgrade without a valid session, then with a valid session cookie and an untrusted `Origin`. | The Gateway rejects the first handshake with HTTP 401 and the second with HTTP 403 before resolving or starting a project runtime; neither request receives a `101 Switching Protocols` response. A same-origin authenticated upgrade succeeds. |
 | S-337.5 | In project A, start a new Agents task without selecting a specialized agent. | Studio requests the registered `orchestrator` agent, and the task/session is created in project A. |
+| S-337.6 | Keep A's session open, start a message or approval action, then switch the shared Studio selector to B while the request or live event is pending | A's connection closes and its page state clears. The submitted action remains bound to A; late A events cannot change B's view. B displays only its own session state. |
 
 ## Dependencies
 

@@ -4,7 +4,7 @@
 
 ## Purpose
 
-This package contains **only interfaces** - no implementations with external dependencies.
+This package contains interfaces and dependency-free helpers.
 All plugins and adapters depend on these interfaces.
 
 ## Structure
@@ -106,3 +106,46 @@ const llm = new MockLLM();
 ## ADR
 
 See [ADR-0040: Platform Core Adapter Architecture](../../docs/adr/0040-platform-core-adapter-architecture.md)
+
+## LLM adapter reasoning effort
+
+Adapters may advertise the reasoning levels supported by each model through
+`getProtocolCapabilities`. The caller passes the selected model to the probe
+and sends `reasoningEffort` on generation requests. Map that value to the
+provider's native option in each supported generation method. Omitting effort
+keeps the provider default. An adapter that does not advertise any levels
+remains usable for requests without an explicit effort.
+
+The following minimal adapter illustrates a model-dependent capability probe.
+The injected transport supplies the provider-specific request mapping.
+
+```ts
+import type {
+  ILLM, LLMOptions, LLMReasoningEffort, LLMResponse,
+} from '@kb-labs/sdk/adapters';
+
+type Generate = (prompt: string, options?: LLMOptions) => Promise<LLMResponse>;
+
+export function createReasoningAdapter(generate: Generate): ILLM {
+  const levels: Record<string, LLMReasoningEffort[]> = {
+    'fast-model': ['low'],
+    'deep-model': ['low', 'medium', 'high'],
+  };
+  return {
+    getProtocolCapabilities: ({ model } = {}) => ({
+      cache: { supported: false },
+      stream: { supported: false },
+      reasoningEfforts: model ? levels[model] ?? [] : [],
+    }),
+    complete: generate,
+    async *stream(prompt, options) {
+      yield (await generate(prompt, options)).content;
+    },
+  };
+}
+```
+
+The transport should validate and translate the requested level for its model.
+Adapters implementing native tool calls also forward the effort in
+`chatWithTools`. A streaming fallback that uses completion should report
+`stream.supported: false`, as shown above.

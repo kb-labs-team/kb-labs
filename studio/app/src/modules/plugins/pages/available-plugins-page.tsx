@@ -115,7 +115,6 @@ export function AvailablePluginsPage() {
                 key={chip.key}
                 variant={active ? 'info' : 'neutral'}
                 onClick={() => setSurfaceFilter(active ? 'all' : chip.key)}
-                style={{ margin: 0, fontSize: 12, padding: '3px 10px' }}
               >
                 {chip.label} <span style={{ opacity: 0.7 }}>{chip.count}</span>
               </UITag>

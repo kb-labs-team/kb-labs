@@ -45,6 +45,34 @@ export function readReleaseFlowConfig(path, flowName) {
   if (!Array.isArray(additionalRequirements) || additionalRequirements.some(slot => typeof slot !== 'string' || slot.length === 0)) {
     throw new Error(`release.flows.${flowName}.platformRequires must be an array of adapter capability names`);
   }
+  const serviceSelection = flow.serviceSelection;
+  if (serviceSelection !== undefined) {
+    if (!serviceSelection || typeof serviceSelection !== 'object' || Array.isArray(serviceSelection)) {
+      throw new Error(`release.flows.${flowName}.serviceSelection must be an object`);
+    }
+    if (!Array.isArray(serviceSelection.baselineServices) || serviceSelection.baselineServices.length === 0 || serviceSelection.baselineServices.some(id => typeof id !== 'string' || id.length === 0)) {
+      throw new Error(`release.flows.${flowName}.serviceSelection.baselineServices must be a non-empty array of service IDs`);
+    }
+    const optionalComponents = serviceSelection.optionalComponents;
+    const expectedComponents = ['mcp', 'studio', 'workflow'];
+    if (!optionalComponents || typeof optionalComponents !== 'object' || Array.isArray(optionalComponents) ||
+      Object.keys(optionalComponents).sort().join(',') !== expectedComponents.join(',')) {
+      throw new Error(`release.flows.${flowName}.serviceSelection.optionalComponents must declare workflow, mcp, and studio`);
+    }
+    for (const componentID of expectedComponents) {
+      const roots = optionalComponents[componentID];
+      if (!Array.isArray(roots) || roots.length === 0 || roots.some(id => typeof id !== 'string' || id.length === 0)) {
+        throw new Error(`release.flows.${flowName}.serviceSelection.optionalComponents.${componentID} must be a non-empty array of service IDs`);
+      }
+    }
+    const declaredRoots = [
+      ...serviceSelection.baselineServices,
+      ...expectedComponents.flatMap(componentID => optionalComponents[componentID]),
+    ];
+    if (new Set(declaredRoots).size !== declaredRoots.length) {
+      throw new Error(`release.flows.${flowName}.serviceSelection service roots must be unique and disjoint`);
+    }
+  }
   return {
     platformMembers: flow.platformMembers,
     platformRequires: [...new Set([
@@ -54,6 +82,7 @@ export function readReleaseFlowConfig(path, flowName) {
     adapters,
     adapterOptions: config.platform.adapterOptions ?? {},
     marketplaceSources,
+    ...(serviceSelection !== undefined ? { serviceSelection } : {}),
   };
 }
 

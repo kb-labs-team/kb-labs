@@ -4,7 +4,10 @@
  * Used by IPC servers to access adapters for proxying.
  */
 
-import type { IAnalytics } from './adapters/analytics.js';
+import type { IAnalyticsReadHost } from './analytics-read-host.js';
+import type { IActivityHost } from './activity-host.js';
+import type { IPluginActivity } from './plugin-activity.js';
+import type { IAnalytics, IPluginAnalytics } from './adapters/analytics.js';
 import type { IVectorStore } from './adapters/vector-store.js';
 import type { ILLM } from './adapters/llm.js';
 import type { IEmbeddings } from './adapters/embeddings.js';
@@ -33,11 +36,14 @@ import type { IWebSocketHostOperations } from './adapters/websocket.js';
  * but are intentionally absent here so they never reach plugin context.
  */
 export interface IPluginAdapters {
+  /** Governed Activity operations, bound to the current execution. */
+  readonly activity?: IPluginActivity;
+
   /** Logger adapter */
   readonly logger: ILogger;
 
   /** Analytics adapter (telemetry, events) */
-  readonly analytics: IAnalytics;
+  readonly analytics: IPluginAnalytics;
 
   /** Vector store adapter (Qdrant, Pinecone, etc.) */
   readonly vectorStore: IVectorStore;
@@ -90,6 +96,12 @@ export interface IPluginAdapters {
  * this type at bootstrap. Plugin governance always returns IPluginAdapters.
  */
 export interface IPlatformAdapters extends IPluginAdapters {
+  /** Full host analytics adapter. */
+  readonly analytics: IAnalytics;
+  /** Host-only governed analytics aggregate endpoint. */
+  readonly analyticsReadHost?: IAnalyticsReadHost;
+  /** Host-only Activity RPC endpoint. */
+  readonly activityHost?: IActivityHost;
   /** Host-owned WebSocket operations used to rehydrate WS handler senders. */
   readonly websocket?: IWebSocketHostOperations;
   /** Platform-internal governed process executor. */

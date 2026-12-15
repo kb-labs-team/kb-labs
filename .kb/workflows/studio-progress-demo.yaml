@@ -1,0 +1,35 @@
+name: studio-progress-demo
+version: 1.0.0
+description: Manual, read-only demonstration of live Studio workflow progress.
+
+on:
+  manual: true
+
+jobs:
+  progress:
+    runsOn: local
+    steps:
+      - id: prepare
+        name: Prepare report
+        run: |
+          printf 'Preparing the demo report\n'
+          sleep 4
+          printf 'Report preparation complete\n'
+      - id: collect
+        name: Collect sample observations
+        run: |
+          printf 'Collecting sample observations\n'
+          sleep 4
+          printf 'Collected three sample observations\n'
+      - id: summarize
+        name: Summarize observations
+        run: |
+          printf 'Summarizing sample observations\n'
+          sleep 4
+          printf 'Summary contains three observations\n'
+      - id: finish
+        name: Finish report
+        run: |
+          printf 'Finishing the demo report\n'
+          sleep 4
+          printf 'Studio progress demo complete\n'

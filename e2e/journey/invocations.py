@@ -1034,10 +1034,17 @@ def run_pty_command(argv: list[str], *, cwd: str | Path | None = None,
                     monitor_process: Callable[[int], None] | None = None,
                     start_new_session: bool = False,
                     raise_on_timeout: bool = True) -> tuple[subprocess.CompletedProcess[str], float]:
-    """Run a command on a PTY and record its complete transcript and case step."""
-    if on_read_ready and not sys.platform.startswith("linux"):
+    """Run a command on a PTY and record its complete transcript and case step.
+
+    Linux uses procfs to confirm the child is blocked in a terminal read before
+    answering. Other supported POSIX hosts answer only after the complete prompt
+    is visible in the PTY transcript.
+    """
+    linux_readiness = bool(on_read_ready and sys.platform.startswith("linux"))
+    portable_prompt_check = getattr(on_read_ready, "prompt_is_visible", None) if on_read_ready else None
+    if on_read_ready and not linux_readiness and not callable(portable_prompt_check):
         raise PtyReadinessUnsupported(
-            f"PTY read readiness is not supported on {platform.system()}; the journey requires Linux procfs"
+            "non-Linux PTY readiness requires a callback with prompt_is_visible(transcript)"
         )
     if on_read_ready and not start_new_session:
         raise ValueError("PTY read readiness requires a new session with a controlling terminal")
@@ -1055,7 +1062,7 @@ def run_pty_command(argv: list[str], *, cwd: str | Path | None = None,
                                    stdin=slave, stdout=slave, stderr=slave,
                                    close_fds=True, start_new_session=start_new_session,
                                    preexec_fn=(lambda: _acquire_controlling_terminal(slave))
-                                   if on_read_ready else None)
+                                   if linux_readiness else None)
         if not on_read_ready:
             os.close(slave)
             slave = -1
@@ -1063,6 +1070,10 @@ def run_pty_command(argv: list[str], *, cwd: str | Path | None = None,
         while process.poll() is None and time.monotonic() < deadline:
             if monitor_process:
                 monitor_process(process.pid)
+            # A select timeout has not observed output in this iteration. Reset
+            # this flag before select so portable readiness cannot reuse a stale
+            # result or reference an unassigned local when the first prompt is delayed.
+            output_changed = False
             readable, _, _ = select.select([master], [], [], 0.05)
             if readable:
                 if on_read_ready:
@@ -1083,7 +1094,7 @@ def run_pty_command(argv: list[str], *, cwd: str | Path | None = None,
                     answer = on_output(transcript.decode(errors="replace"))
                     if answer:
                         os.write(master, answer.encode() if isinstance(answer, str) else answer)
-            if on_read_ready:
+            if on_read_ready and linux_readiness:
                 # Readiness is one invariant: the same child task is still
                 # blocked in terminal read(0), all output queued before that
                 # read has been drained into the transcript, and the PTY has
@@ -1101,6 +1112,13 @@ def run_pty_command(argv: list[str], *, cwd: str | Path | None = None,
                         answer = on_read_ready(transcript.decode(errors="replace"))
                         if answer:
                             os.write(master, answer.encode() if isinstance(answer, str) else answer)
+            elif on_read_ready and output_changed and portable_prompt_check(transcript.decode(errors="replace")):
+                # Darwin does not expose Linux procfs task/syscall state. The
+                # prompt responder itself requires the complete expected prompt
+                # and rejects unexpected prompts before sending input.
+                answer = on_read_ready(transcript.decode(errors="replace"))
+                if answer:
+                    os.write(master, answer.encode() if isinstance(answer, str) else answer)
         if process.poll() is None and time.monotonic() >= deadline:
             timed_out = True
         if timed_out:

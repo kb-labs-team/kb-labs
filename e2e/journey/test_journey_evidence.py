@@ -6,13 +6,510 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from io import BytesIO
 from unittest.mock import patch
 
 import invocations
 from journey_evidence import (apply_clean_install_case_evidence, capture_clean_install_artifacts,
-                              clean_install_evidence_profile)
+                              bind_release_candidate_to_report, clean_install_evidence_profile,
+                              fetch_verified_release_candidate_identity,
+                              release_candidate_matrix_problems, verify_release_candidate_identity)
 from scoreboard import build_scoreboard
 from service_steps import Journey
+
+
+class ReleaseCandidateMatrixTests(unittest.TestCase):
+    source_commit = "a" * 40
+    source_tree = "e" * 40
+    index_digest = "b" * 64
+    release_digest = "f" * 64
+    inventory_digest = "c" * 64
+    claims = ("S-292.1", "S-348.4")
+
+    def report(self, os_name: str, claims: tuple[str, ...] | None = None,
+               *, source_commit: str | None = None, index_digest: str | None = None,
+               status: str = "PASS", runner_selector: str = "agent:commit",
+               schema: str = "kb.service-journey/v1") -> dict:
+        claim_rows = [{"claimId": claim, "kind": "journey", "status": "PASS"}
+                      for claim in (claims or self.claims)]
+        return {"schema": schema, "status": status,
+                "steps": [{"cases": [row["claimId"]], "status": "PASS"} for row in claim_rows], "case_run": {
+            "mode": "local",
+            "schema": "kb.qa-case-run/v2",
+            "runId": f"{os_name}-fixture-run",
+            "runId": f"{os_name}-fixture-run",
+            "runnerSelector": runner_selector,
+            "profile": {"os": os_name, "surface": "cli", "runtime": "node-24"},
+            "releaseCandidate": {
+                "sourceCommit": source_commit or self.source_commit,
+                "sourceTree": self.source_tree,
+                "releaseIndexSha256": index_digest or self.index_digest,
+                "releaseDigest": self.release_digest,
+                "inventorySha256": self.inventory_digest,
+            },
+            "installedReleaseDigest": self.release_digest,
+            "claims": claim_rows,
+        }, "execution": {"runnerSelector": runner_selector, "exitCode": 0},
+            **({"nativeExecution": {"runnerSelector": runner_selector, "exitCode": 0, "runId": "unit-run"}}
+               if os_name == "darwin" else {})}
+
+    def expected(self):
+        return {"expected_source_tree": self.source_tree,
+                "expected_release_digest": self.release_digest,
+                "expected_inventory_sha256": self.inventory_digest}
+
+    def test_same_candidate_must_pass_required_claims_on_both_supported_systems(self):
+        problems = release_candidate_matrix_problems(
+            [self.report("linux"), self.report("darwin")], required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertEqual(problems, [])
+
+    def test_matrix_fails_closed_when_macos_evidence_is_missing(self):
+        problems = release_candidate_matrix_problems(
+            [self.report("linux")], required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertTrue(any("darwin" in problem.lower() for problem in problems), problems)
+
+    def test_matrix_rejects_candidate_source_or_index_mismatch(self):
+        reports = [self.report("linux", source_commit="c" * 40),
+                   self.report("darwin", index_digest="d" * 64)]
+        problems = release_candidate_matrix_problems(
+            reports, required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertTrue(any("source commit" in problem.lower() for problem in problems), problems)
+        self.assertTrue(any("release index" in problem.lower() for problem in problems), problems)
+
+    def test_matrix_rejects_missing_os_profile_or_case_claim(self):
+        reports = [self.report("linux"), self.report("darwin", claims=("S-292.1",))]
+        reports[0]["case_run"].pop("profile")
+        problems = release_candidate_matrix_problems(
+            reports, required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertTrue(any("profile" in problem.lower() for problem in problems), problems)
+        self.assertTrue(any("S-348.4" in problem for problem in problems), problems)
+
+    def test_matrix_rejects_local_report_without_candidate_identity(self):
+        report = self.report("linux")
+        report["case_run"].pop("releaseCandidate")
+        problems = release_candidate_matrix_problems(
+            [report, self.report("darwin")], required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertTrue(any("candidate identity" in problem.lower() for problem in problems), problems)
+
+    def test_matrix_rejects_fail_report_even_when_claim_rows_say_pass_on_either_os(self):
+        for os_name in ("linux", "darwin"):
+            with self.subTest(os=os_name):
+                problems = release_candidate_matrix_problems(
+                    [self.report(os_name, status="FAIL"), self.report(
+                        "darwin" if os_name == "linux" else "linux")],
+                    required_claims=self.claims,
+                    expected_source_commit=self.source_commit,
+                    expected_release_index_sha256=self.index_digest,
+                    **self.expected(),
+                )
+                self.assertTrue(any("did not complete with PASS" in problem for problem in problems), problems)
+
+    def test_matrix_requires_supported_schema_and_registered_local_runner(self):
+        reports = [self.report("linux", schema="kb.service-journey/v0"),
+                   self.report("darwin", runner_selector="agent-secured:commit")]
+        problems = release_candidate_matrix_problems(
+            reports, required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertTrue(any("unsupported Journey report schema" in problem for problem in problems), problems)
+        self.assertTrue(any("registered local runner identity" in problem for problem in problems), problems)
+
+    def test_matrix_does_not_accept_claim_pass_without_passing_step_evidence(self):
+        report = self.report("linux")
+        report["steps"][0]["status"] = "FAIL"
+        problems = release_candidate_matrix_problems(
+            [report, self.report("darwin")], required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertTrue(any("malformed, unknown, or failing Journey steps" in problem for problem in problems), problems)
+
+        report = self.report("linux")
+        report["steps"] = []
+        problems = release_candidate_matrix_problems(
+            [report, self.report("darwin")], required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertTrue(any("no exclusively passing Journey step evidence" in problem for problem in problems), problems)
+
+    def test_matrix_rejects_native_outer_runner_failure_even_when_inner_report_passes(self):
+        reports = [self.report("linux"), self.report("darwin")]
+        reports[1]["nativeExecution"]["exitCode"] = 1
+        problems = release_candidate_matrix_problems(
+            reports, required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertTrue(any("native runner execution" in problem.lower() for problem in problems), problems)
+        reports = [self.report("linux"), self.report("darwin")]
+        reports[0]["execution"]["exitCode"] = False
+        problems = release_candidate_matrix_problems(
+            reports, required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertTrue(any("matching runner execution" in problem.lower() for problem in problems), problems)
+    def test_matrix_accepts_known_v3_case_run_and_rejects_mismatched_candidate_id(self):
+        reports = [self.report("linux"), self.report("darwin")]
+        reports[0]["case_run"]["schema"] = "kb.qa-case-run/v3"
+        problems = release_candidate_matrix_problems(
+            reports, required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertEqual(problems, [])
+        reports[0]["case_run"]["candidateId"] = "sha256:" + "1" * 64
+        problems = release_candidate_matrix_problems(
+            reports, required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertTrue(any("candidateId" in problem for problem in problems), problems)
+
+    def test_only_registered_noninstalling_runner_may_omit_receipt_digest(self):
+        report = self.report("linux")
+        report["case_run"]["runnerSelector"] = "devkit:agent-guidance"
+        report["case_run"].pop("installedReleaseDigest")
+        report["execution"]["runnerSelector"] = "devkit:agent-guidance"
+        problems = release_candidate_matrix_problems(
+            [report], required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            required_os=("linux",), **self.expected(),
+        )
+        self.assertEqual(problems, [])
+
+        report = self.report("linux")
+        report["case_run"].pop("installedReleaseDigest")
+        problems = release_candidate_matrix_problems(
+            [report], required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            required_os=("linux",), **self.expected(),
+        )
+        self.assertTrue(any("installed receipt digest" in problem for problem in problems), problems)
+
+    def test_matrix_accepts_known_v3_case_run_and_rejects_mismatched_candidate_id(self):
+        reports = [self.report("linux"), self.report("darwin")]
+        reports[0]["case_run"]["schema"] = "kb.qa-case-run/v3"
+        problems = release_candidate_matrix_problems(
+            reports, required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertEqual(problems, [])
+        reports[0]["case_run"]["candidateId"] = "sha256:" + "1" * 64
+        problems = release_candidate_matrix_problems(
+            reports, required_claims=self.claims,
+            expected_source_commit=self.source_commit, expected_release_index_sha256=self.index_digest,
+            **self.expected(),
+        )
+        self.assertTrue(any("candidateId" in problem for problem in problems), problems)
+
+
+class ReleaseCandidateIdentityTests(unittest.TestCase):
+    def test_candidate_identity_requires_exact_source_and_index_bytes(self):
+        index_bytes = b'{"schema":"kb.release-index/v1"}\n'
+        index_sha = hashlib.sha256(index_bytes).hexdigest()
+        identity = verify_release_candidate_identity(
+            expected_source_commit="a" * 40, actual_source_commit="a" * 40,
+            expected_release_index_sha256=index_sha, release_index_bytes=index_bytes,
+        )
+        self.assertEqual(identity, {
+            "sourceCommit": "a" * 40,
+            "releaseIndexSha256": index_sha,
+        })
+
+    def test_candidate_identity_rejects_wrong_checkout_and_modified_index(self):
+        index_bytes = b'{"schema":"kb.release-index/v1"}\n'
+        digest = hashlib.sha256(index_bytes).hexdigest()
+        with self.assertRaisesRegex(ValueError, "source commit"):
+            verify_release_candidate_identity(
+                expected_source_commit="a" * 40, actual_source_commit="b" * 40,
+                expected_release_index_sha256=digest, release_index_bytes=index_bytes,
+            )
+        with self.assertRaisesRegex(ValueError, "release index"):
+            verify_release_candidate_identity(
+                expected_source_commit="a" * 40, actual_source_commit="a" * 40,
+                expected_release_index_sha256="c" * 64, release_index_bytes=index_bytes,
+            )
+
+    def test_candidate_identity_is_attached_without_promoting_claim_status(self):
+        report = {"case_run": {"mode": "local", "claims": [
+            {"claimId": "S-292.1", "kind": "journey", "status": "FAIL"},
+        ], "installedReleaseDigest": "f" * 64}}
+        identity = {"sourceCommit": "a" * 40, "sourceTree": "e" * 40,
+                    "releaseIndexSha256": "b" * 64, "releaseDigest": "f" * 64,
+                    "inventorySha256": "c" * 64}
+        result = bind_release_candidate_to_report(report, identity, os_name="darwin")
+        self.assertEqual(result["case_run"]["releaseCandidate"], identity)
+        self.assertEqual(result["case_run"]["profile"]["os"], "darwin")
+        self.assertEqual(result["case_run"]["claims"][0]["status"], "FAIL")
+
+    def test_candidate_preflight_fetches_exact_candidate_index_from_configured_origin(self):
+        index_bytes = b'{"schema":"kb.release-index/v1"}\n'
+        digest = hashlib.sha256(index_bytes).hexdigest()
+        response = BytesIO(index_bytes)
+        response.__enter__ = lambda: response
+        response.__exit__ = lambda *_args: None
+        with patch("journey_evidence.urllib.request.Request") as request, \
+             patch("journey_evidence.urllib.request.urlopen", return_value=response) as opener:
+            identity = fetch_verified_release_candidate_identity(
+                expected_source_commit="a" * 40, actual_source_commit="a" * 40,
+                expected_release_index_sha256=digest, download_base_url="http://origin:8080/",
+                opener=opener,
+            )
+        self.assertEqual(identity["releaseIndexSha256"], digest)
+        request.assert_called_once()
+        self.assertEqual(request.call_args.args[0],
+                         "http://origin:8080/journey-candidate/release-index.json")
+        opener.assert_called_once_with(request.return_value, timeout=10)
+
+    def test_candidate_preflight_fails_closed_when_origin_serves_another_index(self):
+        response = BytesIO(b'{"schema":"kb.release-index/v1"}\n')
+        response.__enter__ = lambda: response
+        response.__exit__ = lambda *_args: None
+        with self.assertRaisesRegex(ValueError, "does not match the expected release index"):
+            fetch_verified_release_candidate_identity(
+                expected_source_commit="a" * 40, actual_source_commit="a" * 40,
+                expected_release_index_sha256="c" * 64, download_base_url="http://origin:8080",
+                opener=lambda *_args, **_kwargs: response,
+            )
+
+
+class ReleaseCandidateReportBindingTests(unittest.TestCase):
+    def test_only_reports_written_by_current_runner_are_bound(self):
+        import entrypoint
+
+        identity = {"sourceCommit": "a" * 40, "sourceTree": "e" * 40,
+                    "releaseIndexSha256": "b" * 64, "releaseDigest": "f" * 64,
+                    "inventorySha256": "c" * 64}
+        with tempfile.TemporaryDirectory() as temporary:
+            report_dir = Path(temporary)
+            current = report_dir / "service-local.json"
+            current.write_text(json.dumps({"case_run": {"mode": "local",
+                                                          "runnerSelector": "agent:commit", "claims": []}}))
+            before = entrypoint._report_file_state(report_dir)
+            stale = report_dir / "service-old.json"
+            stale.write_text(json.dumps({"case_run": {"mode": "local", "claims": []}}))
+            before[stale] = entrypoint._report_file_state(report_dir)[stale]
+            current.write_text(json.dumps({"case_run": {"mode": "local", "runnerSelector": "agent:commit",
+                                                         "claims": [
+                {"claimId": "S-292.1", "kind": "journey", "status": "FAIL"},
+            ]}}))
+
+            entrypoint._bind_release_candidate_reports(report_dir, before, identity,
+                                                       runner_exit_code=0, runner_selector="agent:commit",
+                                                       installed_release_digest="f" * 64)
+
+            bound = json.loads(current.read_text())
+            self.assertEqual(bound["case_run"]["releaseCandidate"], identity)
+            self.assertEqual(bound["case_run"]["claims"][0]["status"], "FAIL")
+            self.assertEqual(bound["execution"], {"runnerSelector": "agent:commit", "exitCode": 0})
+            self.assertEqual(bound["case_run"]["installedReleaseDigest"], "f" * 64)
+            self.assertNotIn("releaseCandidate", json.loads(stale.read_text())["case_run"])
+
+    def test_only_registered_noninstalling_runner_can_bind_candidate_without_receipt(self):
+        import entrypoint
+
+        identity = {"sourceCommit": "a" * 40, "sourceTree": "e" * 40,
+                    "releaseIndexSha256": "b" * 64, "releaseDigest": "f" * 64,
+                    "inventorySha256": "c" * 64}
+        with tempfile.TemporaryDirectory() as temporary:
+            report_dir = Path(temporary)
+            current = report_dir / "service-local.json"
+            current.write_text(json.dumps({"case_run": {"mode": "local",
+                                                          "runnerSelector": "devkit:agent-guidance",
+                                                          "claims": []}}))
+            before = entrypoint._report_file_state(report_dir)
+            current.write_text(json.dumps({"case_run": {"mode": "local",
+                                                          "runnerSelector": "devkit:agent-guidance",
+                                                          "claims": []}}) + " ")
+            entrypoint._bind_release_candidate_reports(
+                report_dir, before, identity, runner_exit_code=0,
+                runner_selector="devkit:agent-guidance", installed_release_digest=None)
+            bound = json.loads(current.read_text())
+            self.assertEqual(bound["case_run"]["releaseCandidate"], identity)
+            self.assertNotIn("installedReleaseDigest", bound["case_run"])
+
+            before = entrypoint._report_file_state(report_dir)
+            current.write_text(json.dumps({"case_run": {"mode": "local", "runnerSelector": "agent:commit",
+                                                          "claims": []}}) + "  ")
+            with self.assertRaisesRegex(ValueError, "did not snapshot the installed receipt"):
+                entrypoint._bind_release_candidate_reports(
+                    report_dir, before, identity, runner_exit_code=0,
+                    runner_selector="agent:commit", installed_release_digest=None)
+
+
+class ReleaseCandidateMatrixCommandTests(unittest.TestCase):
+    @staticmethod
+    def candidate(root: Path):
+        from candidate_provenance import create_manifest, INDEX_RELATIVE, MANIFEST_RELATIVE
+
+        candidate_root = root / "candidate"
+        index = candidate_root / INDEX_RELATIVE
+        index.parent.mkdir(parents=True)
+        index.write_text(json.dumps({"digest": "f" * 64}), encoding="utf-8")
+        (candidate_root / "e2e/packages").mkdir(parents=True)
+        (candidate_root / "e2e/packages/candidate.tgz").write_bytes(b"package")
+        (candidate_root / "tools/kb-devkit").mkdir(parents=True)
+        (candidate_root / "tools/kb-devkit/kb-devkit").write_bytes(b"devkit")
+        source_commit, source_tree = "a" * 40, "e" * 40
+        manifest = create_manifest(candidate_root, source_commit, source_tree)
+        (candidate_root / MANIFEST_RELATIVE).write_text(json.dumps(manifest), encoding="utf-8")
+        return candidate_root, index, manifest, source_commit, source_tree
+
+    @staticmethod
+    def report(os_name: str, manifest: dict) -> dict:
+        selector = "agent:commit"
+        report = {
+            "schema": "kb.service-journey/v1", "status": "PASS",
+            "steps": [{"cases": ["S-999.1"], "status": "PASS"}],
+            "execution": {"runnerSelector": selector, "exitCode": 0},
+            "case_run": {
+                "mode": "local", "schema": "kb.qa-case-run/v2", "runnerSelector": selector,
+                "runId": f"{os_name}-fixture-run",
+                "profile": {"os": os_name},
+                "releaseCandidate": {
+                    "sourceCommit": manifest["sourceCommit"], "sourceTree": manifest["sourceTree"],
+                    "releaseIndexSha256": manifest["releaseIndexSha256"],
+                    "releaseDigest": manifest["releaseDigest"],
+                    "inventorySha256": manifest["inventorySha256"],
+                },
+                "installedReleaseDigest": manifest["releaseDigest"],
+                "claims": [{"claimId": "S-999.1", "kind": "journey", "status": "PASS"}],
+            },
+        }
+        if os_name == "darwin":
+            report["nativeExecution"] = {
+                "runnerSelector": selector, "exitCode": 0, "runId": "fixture-run",
+            }
+        return report
+
+    def test_release_matrix_command_uses_case_catalog_and_exact_candidate_digest(self):
+        from validate_release_candidate_matrix import validate
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            catalog = root / "cases"
+            reports = root / "reports"
+            catalog.mkdir()
+            reports.mkdir()
+            (catalog / "S-999-release.md").write_text(
+                "---\nid: S-999\ntitle: Release fixture\nstatus: active\nrelease: true\nmodes: [local]\n---\n"
+                "| S-999.1 | Installed Journey | PASS |\n"
+            )
+            (catalog / "S-998-secured.md").write_text(
+                "---\nid: S-998\ntitle: Secured fixture\nstatus: active\nrelease: true\nmodes: [secured]\n---\n"
+                "| S-998.1 | Secured Journey | PASS |\n"
+            )
+            candidate_root, index, manifest, source_commit, source_tree = self.candidate(root)
+            for os_name in ("linux", "darwin"):
+                name = ("service-linux.json" if os_name == "linux"
+                        else "service-local-native-macos-agent-commit-fixture-run.json")
+                (reports / name).write_text(json.dumps(self.report(os_name, manifest)))
+            native_report = reports / "service-local-native-macos-agent-commit-fixture-run.json"
+            execution_dir = reports / "native/macos/fixture"
+            execution_dir.mkdir(parents=True)
+            execution_path = execution_dir / "native-execution.json"
+            execution_path.write_text(json.dumps({
+                "schema": "kb.journey-native-execution/v1", "runId": "fixture-run", "status": "PASS",
+                "sourceCommit": source_commit, "sourceTree": source_tree,
+                "releaseIndexSha256": manifest["releaseIndexSha256"],
+                "releaseDigest": manifest["releaseDigest"],
+                "inventorySha256": manifest["inventorySha256"],
+                "runners": [{"runnerSelector": "agent:commit", "exitCode": 0, "reports": [{
+                    "path": native_report.relative_to(reports).as_posix(),
+                    "sha256": hashlib.sha256(native_report.read_bytes()).hexdigest(),
+                }]}],
+            }))
+
+            self.assertEqual(validate(
+                report_dir=reports, catalog=catalog, release_index=index,
+                source_commit=source_commit, source_tree=source_tree, candidate_root=candidate_root,
+            ), [])
+            execution = json.loads(execution_path.read_text())
+            execution["runners"][0]["exitCode"] = False
+            execution_path.write_text(json.dumps(execution))
+            problems = validate(
+                report_dir=reports, catalog=catalog, release_index=index,
+                source_commit=source_commit, source_tree=source_tree, candidate_root=candidate_root,
+            )
+            self.assertTrue(any("exited False" in problem for problem in problems), problems)
+
+    def test_release_matrix_collects_same_named_selector_reports_from_linux_and_macos_scopes(self):
+        from validate_release_candidate_matrix import load_reports
+
+        with tempfile.TemporaryDirectory() as temporary:
+            reports = Path(temporary)
+            linux_agent = reports / "service-journey-results-ubuntu-agent-explore"
+            linux_service = reports / "service-journey-results-ubuntu-service-local-explore"
+            macos = reports / "native/macos/commit/index/run"
+            for directory in (linux_agent, linux_service, macos):
+                directory.mkdir(parents=True)
+            duplicate_name = "installer-case-local-agent-explore-default.json"
+            agent = self.report("linux", {"sourceCommit": "a" * 40, "sourceTree": "e" * 40,
+                                           "releaseIndexSha256": "1" * 64,
+                                           "releaseDigest": "2" * 64, "inventorySha256": "3" * 64})
+            agent["case_run"]["runnerSelector"] = "agent:explore"
+            agent["execution"]["runnerSelector"] = "agent:explore"
+            service = json.loads(json.dumps(agent))
+            service["case_run"]["runnerSelector"] = "service-local:explore"
+            service["execution"]["runnerSelector"] = "service-local:explore"
+            darwin = json.loads(json.dumps(agent))
+            darwin["case_run"]["profile"]["os"] = "darwin"
+            (linux_agent / duplicate_name).write_text(json.dumps(agent), encoding="utf-8")
+            (linux_service / duplicate_name).write_text(json.dumps(service), encoding="utf-8")
+            (macos / "installer-case-local-native-macos-agent-explore-run.json").write_text(
+                json.dumps(darwin), encoding="utf-8")
+
+            collected, problems = load_reports(reports)
+
+            self.assertEqual(problems, [])
+            self.assertEqual(len(collected), 3)
+            identities = {(item["case_run"]["runnerSelector"], item["case_run"]["profile"]["os"])
+                          for item in collected}
+            self.assertEqual(identities, {
+                ("agent:explore", "linux"), ("service-local:explore", "linux"),
+                ("agent:explore", "darwin"),
+            })
+
+    def test_release_matrix_command_rejects_missing_os_claim_evidence(self):
+        from validate_release_candidate_matrix import validate
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            catalog = root / "cases"
+            reports = root / "reports"
+            catalog.mkdir()
+            reports.mkdir()
+            (catalog / "S-999-release.md").write_text(
+                "---\nid: S-999\ntitle: Release fixture\nstatus: active\nrelease: true\nmodes: [local]\n---\n"
+                "| S-999.1 | Installed Journey | PASS |\n"
+            )
+            candidate_root, index, manifest, source_commit, source_tree = self.candidate(root)
+            (reports / "service-linux.json").write_text(
+                json.dumps(self.report("linux", manifest)))
+            problems = validate(report_dir=reports, catalog=catalog, release_index=index,
+                                source_commit=source_commit, source_tree=source_tree,
+                                candidate_root=candidate_root)
+            self.assertTrue(any("darwin" in problem.lower() for problem in problems), problems)
+            self.assertTrue(any("S-999.1" in problem for problem in problems), problems)
 
 
 class CleanInstallCaseEvidenceTests(unittest.TestCase):

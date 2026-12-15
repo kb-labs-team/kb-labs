@@ -86,6 +86,8 @@
     "vitest": "^4.1.11"
   },
   "devDependencies": {
+    "@kb-labs/adapters-workspace-worktree": "workspace:*",
+    "@kb-labs/core-platform": "workspace:*",
     "@kb-labs/devkit": "workspace:*",
     "@types/node": "^24.3.3",
     "rimraf": "^6.0.1",

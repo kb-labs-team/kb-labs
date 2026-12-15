@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto';
 export interface GatewayExecutionOptions {
   commandId: string;
   projectId?: string;
+  cwd?: string;
   argv: string[];
   flags: Record<string, unknown>;
   manifestCmd: RegisteredCommand | undefined;
@@ -80,6 +81,7 @@ export async function executeViaGateway(
     requestId: randomUUID(),
     pluginId,
     commandPath,
+    ...(options.cwd ? { cwd: options.cwd } : {}),
     input: { argv, flags },
   };
 

@@ -250,6 +250,7 @@ function oneLine(text: string, max = 400): string {
 
 export class ProjectRuntimeManager {
   private readonly entries = new Map<string, Entry>();
+  private readonly controls = new Map<string, { kind: "start" | "restart"; task: Promise<void> }>();
   private readonly failures = new Map<string, FailureRecord>();
   private readonly options: ProjectRuntimeManagerOptions;
   private readonly restartPolicy: RestartPolicy;
@@ -452,6 +453,41 @@ export class ProjectRuntimeManager {
     if (entry) {
       await this.stopEntry(entry, "requested");
     }
+  }
+
+  /** Start a project and wait for its runtime to become ready. */
+  startProject(project: RuntimeProject): Promise<void> {
+    return this.controlProject(project, "start");
+  }
+
+  /** Restart a project and wait for its replacement runtime to become ready. */
+  restartProject(project: RuntimeProject): Promise<void> {
+    return this.controlProject(project, "restart");
+  }
+
+  private controlProject(project: RuntimeProject, kind: "start" | "restart"): Promise<void> {
+    const pending = this.controls.get(project.id);
+    if (pending) {
+      if (pending.kind === kind || kind === "start") {
+        return pending.task;
+      }
+      return pending.task.catch(() => undefined).then(() => this.controlProject(project, kind));
+    }
+    const task = Promise.resolve().then(async () => {
+      const current = this.entries.get(project.id);
+      const scheduled = project.keptRunningSchedules ?? current?.project.keptRunningSchedules;
+      if (kind === "restart") {
+        await this.stopProject(project.id);
+      }
+      const lease = await this.acquire({ ...project, keptRunningSchedules: scheduled });
+      lease.release();
+    }).finally(() => {
+      if (this.controls.get(project.id)?.task === task) {
+        this.controls.delete(project.id);
+      }
+    });
+    this.controls.set(project.id, { kind, task });
+    return task;
   }
 
   /** Stops every runtime and waits until all processes are gone. */

@@ -127,6 +127,11 @@ func Validate(source Catalog) error {
 		if len(platform.Profiles) == 0 {
 			return fmt.Errorf("platform bundle %q has no service profile", key)
 		}
+		if platform.ServiceSelection != nil {
+			if err := validateServiceSelection(platform); err != nil {
+				return fmt.Errorf("platform bundle %q has invalid service selection metadata: %w", key, err)
+			}
+		}
 		if platform.Host == nil {
 			return fmt.Errorf("platform bundle %q declares no host", key)
 		}
@@ -161,6 +166,130 @@ func Validate(source Catalog) error {
 		}
 		if err := validateComponentRanges(adapter.Component); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// ValidateReleaseSelection enforces the v1 release-export contract. Generic
+// catalogs used by focused package tests may omit this metadata, but an
+// installable release index must declare the sealed baseline and all optional
+// capability roots for every published platform bundle.
+func ValidateReleaseSelection(source Catalog) error {
+	if len(source.Platforms) == 0 {
+		return fmt.Errorf("release index contains no platform bundles")
+	}
+	for _, platform := range source.Platforms {
+		if platform.ServiceSelection == nil {
+			return fmt.Errorf("platform bundle %q has no release-owned service selection metadata", platform.ID+"@"+platform.Version)
+		}
+	}
+	return Validate(source)
+}
+
+func validateServiceSelection(platform PlatformBundle) error {
+	metadata := platform.ServiceSelection
+	defaultGraph, ok := platform.Profiles["default"]
+	if !ok {
+		return fmt.Errorf("exactly one default service graph is required")
+	}
+	services := make(map[string]contracts.Service, len(defaultGraph.Services))
+	serviceIDs := make([]string, 0, len(defaultGraph.Services))
+	for _, service := range defaultGraph.Services {
+		if service.ID == "" {
+			return fmt.Errorf("default graph contains a service with an empty ID")
+		}
+		if _, exists := services[service.ID]; exists {
+			return fmt.Errorf("default graph contains duplicate service %q", service.ID)
+		}
+		services[service.ID] = service
+		serviceIDs = append(serviceIDs, service.ID)
+	}
+	sort.Strings(serviceIDs)
+	for _, id := range serviceIDs {
+		seenDependencies := map[string]bool{}
+		for _, dependency := range services[id].DependsOn {
+			if dependency == id {
+				return fmt.Errorf("service %q depends on itself", id)
+			}
+			if seenDependencies[dependency] {
+				return fmt.Errorf("service %q declares duplicate dependency %q", id, dependency)
+			}
+			seenDependencies[dependency] = true
+			if _, exists := services[dependency]; !exists {
+				return fmt.Errorf("service %q depends on unknown service %q", id, dependency)
+			}
+		}
+	}
+	states := map[string]uint8{}
+	var visit func(string) error
+	visit = func(id string) error {
+		switch states[id] {
+		case 1:
+			return fmt.Errorf("service dependency graph contains a cycle at %q", id)
+		case 2:
+			return nil
+		}
+		states[id] = 1
+		dependencies := append([]string(nil), services[id].DependsOn...)
+		sort.Strings(dependencies)
+		for _, dependency := range dependencies {
+			if err := visit(dependency); err != nil {
+				return err
+			}
+		}
+		states[id] = 2
+		return nil
+	}
+	for _, id := range serviceIDs {
+		if err := visit(id); err != nil {
+			return err
+		}
+	}
+
+	if len(metadata.BaselineServices) == 0 {
+		return fmt.Errorf("baselineServices must not be empty")
+	}
+	roots := map[string]string{}
+	for _, root := range metadata.BaselineServices {
+		if _, exists := services[root]; !exists {
+			return fmt.Errorf("baseline service %q is absent from the default graph", root)
+		}
+		if previous, exists := roots[root]; exists {
+			return fmt.Errorf("service root %q is declared by both %s and baselineServices", root, previous)
+		}
+		roots[root] = "baselineServices"
+	}
+	const expectedCount = 3
+	if len(metadata.OptionalComponents) != expectedCount {
+		return fmt.Errorf("optionalComponents must declare exactly workflow, mcp, and studio")
+	}
+	componentIDs := make([]string, 0, len(metadata.OptionalComponents))
+	for id := range metadata.OptionalComponents {
+		componentIDs = append(componentIDs, id)
+	}
+	sort.Strings(componentIDs)
+	for _, componentID := range componentIDs {
+		if componentID != "workflow" && componentID != "mcp" && componentID != "studio" {
+			return fmt.Errorf("optionalComponents contains unknown capability %q", componentID)
+		}
+		componentRoots := metadata.OptionalComponents[componentID]
+		if len(componentRoots) == 0 {
+			return fmt.Errorf("optional component %q must declare at least one service root", componentID)
+		}
+		for _, root := range componentRoots {
+			if _, exists := services[root]; !exists {
+				return fmt.Errorf("optional component %q references service %q absent from the default graph", componentID, root)
+			}
+			if previous, exists := roots[root]; exists {
+				return fmt.Errorf("service root %q is declared by both %s and optional component %q", root, previous, componentID)
+			}
+			roots[root] = "optional component " + componentID
+		}
+	}
+	for _, required := range []string{"workflow", "mcp", "studio"} {
+		if _, exists := metadata.OptionalComponents[required]; !exists {
+			return fmt.Errorf("optionalComponents is missing capability %q", required)
 		}
 	}
 	return nil
@@ -448,6 +577,9 @@ type PlatformBundle struct {
 	// this platform. Empty means no constraint.
 	MinLauncherVersion string                            `json:"minLauncherVersion,omitempty"`
 	Profiles           map[string]contracts.ServiceGraph `json:"profiles"`
+	// ServiceSelection describes the sealed roots used to derive a minimal
+	// graph for explicit optional-component requests. Nil marks a legacy index.
+	ServiceSelection *ServiceSelectionMetadata `json:"serviceSelection,omitempty"`
 	// Host is how the launcher runs this platform: the one supervised host
 	// process. Every platform bundle declares it; there is no other runner.
 	Host     *contracts.HostSpec `json:"host,omitempty"`
@@ -455,6 +587,14 @@ type PlatformBundle struct {
 	Config   []ConfigRequirement `json:"config,omitempty"`
 	Binaries []Binary            `json:"binaries,omitempty"`
 	Members  []Component         `json:"members,omitempty"`
+}
+
+// ServiceSelectionMetadata is release-owned topology metadata. Baseline
+// services are always retained; selected optional components contribute roots
+// whose declared DependsOn dependencies are closed transitively.
+type ServiceSelectionMetadata struct {
+	BaselineServices   []string            `json:"baselineServices"`
+	OptionalComponents map[string][]string `json:"optionalComponents"`
 }
 
 // Binary is release-owned tooling required by a platform bundle. URLs and

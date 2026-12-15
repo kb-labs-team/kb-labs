@@ -8,6 +8,7 @@ from project_service_path import project_service_path
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -32,6 +33,37 @@ def _cli_success(result: CompletedProcess[str]):
 
 def _cli_error(result: CompletedProcess[str]):
     return decode_ux_error_result(read_ux_cli_result(result))
+
+
+def project_add_identity_problem(payload: object, project: Path) -> str | None:
+    """Validate the public project identity returned by `kb project add`."""
+    row = payload.get("project", {}) if isinstance(payload, dict) else {}
+    if not isinstance(row, dict):
+        return f"project add omitted the identity for {project.name}"
+    identifier = row.get("id")
+    path = row.get("path")
+    name = row.get("name")
+    if not isinstance(identifier, str) or not identifier:
+        return f"project add omitted the ID for {project.name}"
+    if path != str(project.resolve()):
+        return f"project add omitted the canonical path for {project.name}"
+    if name != project.name:
+        return f"project add returned the wrong project name for {project.name}"
+    return None
+
+
+def has_unknown_project_recovery_action(hint: object) -> bool:
+    """Accept only the concrete recovery actions promised by S-196.4."""
+    if not isinstance(hint, str):
+        return False
+    normalized = " ".join(hint.replace("`", "").replace('"', "").split())
+    add_action = re.search(r"\bkb\s+project\s+add\s+(?:<[^>]+>|[^\s\"'`]+)", normalized, re.IGNORECASE)
+    cd_action = re.search(
+        r"\bcd\s+(?:into|to)\s+(?:(?:an?|the)\s+)?registered\s+project\b",
+        normalized,
+        re.IGNORECASE,
+    )
+    return add_action is not None or cd_action is not None
 
 
 def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], registry: str,
@@ -75,19 +107,20 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
             if len(projects) != len(step_ids):
                 raise RuntimeError("project registry fixture step mapping is incomplete")
             for project, step_id in zip(projects, step_ids):
-                result = run(project, "project", "add", str(project), "--json", step_id=step_id)
+                result = run(fixture_root, "project", "add", str(project), "--json", step_id=step_id)
                 if result.returncode != 0:
                     return f"kb project add failed for {project.name}: {(result.stderr or result.stdout).strip()}"
                 try:
                     payload = _cli_success(result)
                 except ValueError as error:
                     return f"kb project add returned an invalid UX result for {project.name}: {error}"
-                row = payload.get("project", {}) if isinstance(payload, dict) else {}
-                identifier = row.get("id") if isinstance(row, dict) else None
-                path = row.get("path") if isinstance(row, dict) else None
-                if not isinstance(identifier, str) or not identifier or path != str(project.resolve()):
-                    return f"kb project add omitted the canonical ID or path for {project.name}"
-                ids[project] = identifier
+                identity_problem = project_add_identity_problem(payload, project)
+                if identity_problem:
+                    return identity_problem
+                row = payload["project"]
+                ids[project] = row["id"]
+            if any(not project.is_dir() or not (project / ".git").is_dir() for project in projects):
+                return "project registration did not preserve both initialized repository directories"
             if ids[projects[0]] == ids[projects[1]] or (projects[1] / ".kb").exists():
                 return "project registrations were not distinct or project B was modified"
             return None
@@ -381,7 +414,7 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
             if result.returncode == 0 or error.get("code") != "KB_PROJECT_UNKNOWN":
                 return "project-scoped config show outside registered roots did not return KB_PROJECT_UNKNOWN"
             hint = error.get("hint", "")
-            if "kb project add" not in hint and "cd" not in hint:
+            if not has_unknown_project_recovery_action(hint):
                 return "KB_PROJECT_UNKNOWN did not explain the project registration or cd recovery"
             local = run(fixture_root, "--version", step_id="S-196.4")
             if local.returncode != 0:
@@ -681,7 +714,7 @@ def run_project_registry_corruption_case_step(
                                 redacted_record_path = str(record.get("path", "")).replace(
                                     str(Path(env["HOME"]).resolve()), "~", 1)
                                 reason = f"projects[{record_index}].id {corrupt_id} does not match registered path {redacted_record_path}"
-                                redacted_registry_file = str(registry_file).replace(
+                                redacted_registry_file = str(registry_file.resolve()).replace(
                                     str(Path(env["HOME"]).resolve()), "~", 1)
                                 expected_diagnostic_message = catalogued_error_message(
                                     "KB_PROJECT_REGISTRY_CORRUPT").format(
@@ -871,4 +904,90 @@ def run_project_identity_steps(journey: Journey, repo_root: Path) -> None:
         "project",
         project_show_outside_registry,
         cases=["S-204.7"],
+    )
+
+
+def run_mcp_project_identity_step(journey: Journey, repo_root: Path) -> None:
+    """Verify MCP client configuration keeps the registered owner from nested and worktree cwd."""
+    import subprocess
+
+    cli = repo_root / "cli/bin/dist/bin.js"
+
+    def verify() -> str | None:
+        with tempfile.TemporaryDirectory(prefix="kb-mcp-project-owner-") as temp:
+            root = Path(temp)
+            home = root / "home"
+            project = root / "project-a"
+            nested = project / "packages" / "nested"
+            worktree = root / "worktrees" / "project-a-feature"
+            nested.mkdir(parents=True)
+            worktree.parent.mkdir(parents=True)
+            (project / "README.md").write_text("project A fixture\n", encoding="utf-8")
+            env = configure_hermetic_cli_fixture(
+                home,
+                env=os.environ,
+                source_config=repo_root / ".kb" / "kb.config.jsonc",
+            )
+
+            def git(*args: str, cwd: Path) -> str | None:
+                result = subprocess.run(
+                    ["git", *args], cwd=cwd, env=env,
+                    capture_output=True, text=True, check=False, timeout=30,
+                )
+                if result.returncode != 0:
+                    return f"git {' '.join(args)} failed: {(result.stderr or result.stdout).strip()}"
+                return None
+
+            for args in (("init", "-b", "main"),
+                         ("config", "user.email", "journey@example.test"),
+                         ("config", "user.name", "Journey")):
+                error = git(*args, cwd=project)
+                if error:
+                    return error
+            error = git("add", "README.md", cwd=project)
+            if error:
+                return error
+            error = git("commit", "-m", "fixture", cwd=project)
+            if error:
+                return error
+
+            registered = run_command(
+                ["node", str(cli), "project", "add", str(project), "--json"],
+                cwd=project, env=env, capture_output=True, text=True,
+                check=False, timeout=120,
+            )
+            try:
+                registered_data = _cli_success(registered)
+                project_id = registered_data["project"]["id"]
+            except (ValueError, KeyError, TypeError) as error:
+                return f"project add did not return its registered identity: {error}"
+            if registered.returncode != 0 or not isinstance(project_id, str):
+                return f"project add failed: {(registered.stderr or registered.stdout).strip()}"
+
+            error = git("worktree", "add", "--detach", str(worktree), "main", cwd=project)
+            if error:
+                return error
+
+            for label, cwd in (("nested directory", nested), ("registered worktree", worktree)):
+                result = run_command(
+                    ["node", str(cli), "mcp", "config", "codex", "--json"],
+                    cwd=cwd, env=env, capture_output=True, text=True,
+                    check=False, timeout=120,
+                )
+                try:
+                    payload = _cli_success(result)
+                except ValueError as error:
+                    return f"MCP config failed from {label}: {error}; {(result.stderr or result.stdout).strip()}"
+                if result.returncode != 0 or payload.get("projectId") != project_id:
+                    return f"MCP config from {label} did not retain the owning project ID"
+                expected = f"/api/v1/projects/{project_id}/mcp"
+                if not isinstance(payload.get("url"), str) or expected not in payload["url"]:
+                    return f"MCP config from {label} did not target the owning project's endpoint"
+        return None
+
+    journey.step(
+        "resolve MCP endpoint from nested directory and owning worktree",
+        "mcp",
+        verify,
+        cases=["S-196.7"],
     )

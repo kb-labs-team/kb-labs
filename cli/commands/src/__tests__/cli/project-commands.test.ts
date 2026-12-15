@@ -7,6 +7,7 @@
 
 import { mkdirSync, mkdtempSync, existsSync, readdirSync, realpathSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { noopUI, noopTraceContext } from '@kb-labs/plugin-contracts';
@@ -62,7 +63,7 @@ function makeCtx(): { ctx: PluginContextV3; json: Payload[]; text: string[] } {
       },
     },
     platform: { logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn().mockReturnThis() } } as never,
-    runtime: { fs: {} as never, fetch: vi.fn(), env: vi.fn() },
+    runtime: { fs: {} as never, fetch: vi.fn(), env: vi.fn((key: string) => process.env[key]) },
     api: {} as never,
     hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
     trace: noopTraceContext,
@@ -287,6 +288,26 @@ describe('project add / list', () => {
 });
 
 describe('project show', () => {
+  // case: S-198.6
+  it('resolves the worktree owner despite a conflicting project ID', async () => {
+    const a = makeProject('worktree-owner', true);
+    const b = makeProject('other-owner', true);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: a, stdio: 'ignore' });
+    git('init', '-b', 'main');
+    git('-c', 'user.name=Journey', '-c', 'user.email=journey@example.test', 'commit', '--allow-empty', '-m', 'fixture');
+    const worktree = join(sandbox, 'external-worktree');
+    git('worktree', 'add', '--detach', worktree, 'main');
+    const addedA = await run(projectAdd, [a]);
+    const addedB = await run(projectAdd, [b]);
+    const aId = dataOf(addedA.json[0])?.project?.id;
+    const bId = dataOf(addedB.json[0])?.project?.id;
+    vi.stubEnv('KB_PROJECT_ID', bId);
+    cwd = worktree;
+    const shown = await run(projectShow, []);
+    expect(shown.code).toBe(0);
+    expect(dataOf(shown.json[0])?.project?.id).toBe(aId);
+  });
+
   it('does not print human text beside project show JSON output', async () => {
     const project = makeProject('show-json', true);
     const added = await run(projectAdd, [project]);

@@ -29,6 +29,7 @@
  */
 
 import { usePlatform } from './use-platform.js';
+import { assertLLMReasoningEffort } from '@kb-labs/core-platform';
 import type {
   ILLM,
   LLMTier,
@@ -42,6 +43,7 @@ import type {
   LLMAdapterBinding,
   LLMExecutionPolicy,
   LLMProtocolCapabilities,
+  LLMCapabilityOptions,
   LLMCacheDecisionTrace,
 } from '@kb-labs/core-platform';
 
@@ -94,7 +96,43 @@ export function useLLM(options?: UseLLMOptions): ILLM | undefined {
     return new LazyBoundLLM(llm, options);
   }
 
-  return llm;
+  // The router already checks explicit effort against its selected adapter.
+  if (isLLMRouter(llm)) return llm;
+
+  return new GuardedLLM(llm);
+}
+
+/** Preserve legacy adapter defaults while rejecting unsupported explicit effort. */
+class GuardedLLM implements ILLM {
+  readonly chatWithTools?: ILLM['chatWithTools'];
+
+  constructor(private readonly adapter: ILLM) {
+    if (adapter.chatWithTools) {
+      this.chatWithTools = async (messages, options) => {
+        await this.checkEffort(options);
+        return adapter.chatWithTools!(messages, options);
+      };
+    }
+  }
+
+  private async checkEffort(options?: LLMOptions): Promise<void> {
+    await assertLLMReasoningEffort(this.adapter, options);
+  }
+
+  async getProtocolCapabilities(options?: LLMCapabilityOptions): Promise<LLMProtocolCapabilities> {
+    return await this.adapter.getProtocolCapabilities?.(options)
+      ?? { cache: { supported: false }, stream: { supported: true } };
+  }
+
+  async complete(prompt: string, options?: LLMOptions): Promise<LLMResponse> {
+    await this.checkEffort(options);
+    return this.adapter.complete(prompt, options);
+  }
+
+  async *stream(prompt: string, options?: LLMOptions): AsyncIterable<string> {
+    await this.checkEffort(options);
+    yield* this.adapter.stream(prompt, options);
+  }
 }
 
 /**
@@ -132,14 +170,25 @@ class LazyBoundLLM implements ILLM {
     };
   }
 
-  private async resolveProtocolCapabilities(adapter: ILLM): Promise<LLMProtocolCapabilities> {
+  private async resolveProtocolCapabilities(adapter: ILLM, model?: string): Promise<LLMProtocolCapabilities> {
     if (!adapter.getProtocolCapabilities) {
       return {
         cache: { supported: false },
         stream: { supported: true },
       };
     }
-    return adapter.getProtocolCapabilities();
+    return adapter.getProtocolCapabilities({ model });
+  }
+
+  async getProtocolCapabilities(options?: LLMCapabilityOptions): Promise<LLMProtocolCapabilities> {
+    const { adapter, model } = await this.resolve();
+    return this.resolveProtocolCapabilities(adapter, options?.model ?? model);
+  }
+
+  private enforceReasoningEffort(caps: LLMProtocolCapabilities, options?: LLMOptions): void {
+    if (options?.reasoningEffort && !caps.reasoningEfforts?.includes(options.reasoningEffort)) {
+      throw new Error(`Requested reasoning effort "${options.reasoningEffort}" is unsupported for the selected model`);
+    }
   }
 
   private enforceCachePolicy(caps: LLMProtocolCapabilities, execution?: LLMExecutionPolicy): void {
@@ -194,18 +243,22 @@ class LazyBoundLLM implements ILLM {
 
   async complete(prompt: string, options?: LLMOptions): Promise<LLMResponse> {
     const { adapter, model } = await this.resolve();
+    const selectedModel = options?.model ?? model;
     const execution = this.mergeExecutionPolicy(options);
-    const caps = await this.resolveProtocolCapabilities(adapter);
+    const caps = await this.resolveProtocolCapabilities(adapter, selectedModel);
+    this.enforceReasoningEffort(caps, options);
     this.enforceCachePolicy(caps, execution);
     const trace = this.buildDecisionTrace(caps, execution, 'off');
     const optionsWithTrace = this.withDecisionMetadata(options, trace);
-    return adapter.complete(prompt, { ...optionsWithTrace, model, execution });
+    return adapter.complete(prompt, { ...optionsWithTrace, model: selectedModel, execution });
   }
 
   async *stream(prompt: string, options?: LLMOptions): AsyncIterable<string> {
     const { adapter, model } = await this.resolve();
+    const selectedModel = options?.model ?? model;
     const execution = this.mergeExecutionPolicy(options);
-    const caps = await this.resolveProtocolCapabilities(adapter);
+    const caps = await this.resolveProtocolCapabilities(adapter, selectedModel);
+    this.enforceReasoningEffort(caps, options);
     this.enforceCachePolicy(caps, execution);
 
     const streamMode = execution?.stream?.mode ?? 'prefer';
@@ -219,7 +272,7 @@ class LazyBoundLLM implements ILLM {
           : 'STREAM_UNSUPPORTED_FALLBACK_TO_COMPLETE';
       const trace = this.buildDecisionTrace(caps, execution, 'off', 'complete', fallbackReason);
       const optionsWithTrace = this.withDecisionMetadata(options, trace);
-      const response = await adapter.complete(prompt, { ...optionsWithTrace, model, execution });
+      const response = await adapter.complete(prompt, { ...optionsWithTrace, model: selectedModel, execution });
       if (response.content) {
         yield response.content;
       }
@@ -232,7 +285,7 @@ class LazyBoundLLM implements ILLM {
 
     const trace = this.buildDecisionTrace(caps, execution, streamMode);
     const optionsWithTrace = this.withDecisionMetadata(options, trace);
-    yield* adapter.stream(prompt, { ...optionsWithTrace, model, execution });
+    yield* adapter.stream(prompt, { ...optionsWithTrace, model: selectedModel, execution });
   }
 
   async chatWithTools(
@@ -240,8 +293,10 @@ class LazyBoundLLM implements ILLM {
     options: LLMToolCallOptions,
   ): Promise<LLMToolCallResponse> {
     const { adapter, model, tier } = await this.resolve();
+    const selectedModel = options.model ?? model;
     const execution = this.mergeExecutionPolicy(options);
-    const caps = await this.resolveProtocolCapabilities(adapter);
+    const caps = await this.resolveProtocolCapabilities(adapter, selectedModel);
+    this.enforceReasoningEffort(caps, options);
     this.enforceCachePolicy(caps, execution);
     if (!adapter.chatWithTools) {
       throw new Error('Current adapter does not support chatWithTools');
@@ -250,7 +305,7 @@ class LazyBoundLLM implements ILLM {
     const optionsWithTrace = this.withDecisionMetadata(options, trace) as LLMToolCallOptions;
     return adapter.chatWithTools(messages, {
       ...optionsWithTrace,
-      model,
+      model: selectedModel,
       execution,
       metadata: { ...optionsWithTrace.metadata, tier },
     });

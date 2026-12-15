@@ -5,7 +5,7 @@
 
 import OpenAI from "openai";
 import { AdapterCredentialsMissingError } from "@kb-labs/sdk";
-import type { IEmbeddings } from "@kb-labs/sdk/adapters";
+import type { IEmbeddings, EmbeddingUsageResult } from "@kb-labs/sdk/adapters";
 
 /**
  * Supported OpenAI embedding models and their dimensions.
@@ -53,35 +53,27 @@ export class OpenAIEmbeddings implements IEmbeddings {
     this.dimensions = EMBEDDING_MODELS[this.model];
   }
 
-  async embed(text: string): Promise<number[]> {
+  async embedWithUsage(text: string): Promise<EmbeddingUsageResult> {
     this.assertCredentials();
-    const response = await this.client.embeddings.create({
-      model: this.model,
-      input: text,
-    });
+    const response = await this.client.embeddings.create({ model: this.model, input: text });
+    if (!response.data[0]) { throw new Error("OpenAI embeddings API returned empty response"); }
+    return { vectors: [response.data[0].embedding], model: response.model, totalTokens: response.usage?.total_tokens };
+  }
 
-    const first = response.data[0];
-    if (!first) {
-      throw new Error("OpenAI embeddings API returned empty response");
-    }
-    return first.embedding;
+  async embedBatchWithUsage(texts: string[]): Promise<EmbeddingUsageResult> {
+    if (texts.length === 0) { return { vectors: [], model: this.model, totalTokens: 0 }; }
+    this.assertCredentials();
+    const response = await this.client.embeddings.create({ model: this.model, input: texts });
+    return { vectors: response.data.sort((a, b) => a.index - b.index).map(item => item.embedding),
+      model: response.model, totalTokens: response.usage?.total_tokens };
+  }
+
+  async embed(text: string): Promise<number[]> {
+    return (await this.embedWithUsage(text)).vectors[0]!;
   }
 
   async embedBatch(texts: string[]): Promise<number[][]> {
-    if (texts.length === 0) {
-      return [];
-    }
-    this.assertCredentials();
-
-    // OpenAI supports batching natively
-    const response = await this.client.embeddings.create({
-      model: this.model,
-      input: texts,
-    });
-
-    // Sort by index to maintain order
-    const sorted = response.data.sort((a, b) => a.index - b.index);
-    return sorted.map((item) => item.embedding);
+    return (await this.embedBatchWithUsage(texts)).vectors;
   }
 
   /**

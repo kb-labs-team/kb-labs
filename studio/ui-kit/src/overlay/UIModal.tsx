@@ -132,7 +132,13 @@ export function UIModal({
       confirmLoading={confirmLoading}
       onOk={onOk}
       onCancel={onCancel || onClose}
-      className={clsx(styles.modal, className)}
+      className={clsx(
+        styles.modal,
+        !title && !description && styles.titleless,
+        !title && !description && closable && styles.titlelessClosable,
+        footer === null && styles.footerless,
+        className,
+      )}
       style={style}
     >
       {children}

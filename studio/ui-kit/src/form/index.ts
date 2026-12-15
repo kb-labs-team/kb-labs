@@ -13,5 +13,7 @@ export * from './UISwitch';
 export * from './UIDatePicker';
 export * from './UIInputNumber';
 export * from './UIRadio';
+export * from './UIChoiceGroup';
 export * from './UIUpload';
+export * from './UIDropzone';
 export * from './UISlider';

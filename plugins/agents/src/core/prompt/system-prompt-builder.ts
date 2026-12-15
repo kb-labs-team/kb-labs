@@ -1,3 +1,4 @@
+import { listSkillSettings } from '../../workspace/project-settings.js';
 /**
  * Builds the system prompt for the agent LLM call.
  *
@@ -11,9 +12,11 @@
  */
 
 import * as fs from 'node:fs';
+import { collectProjectInstructions, readProjectSkill } from './project-instructions.js';
 import * as path from 'node:path';
 import type { AgentMemory } from '../../contracts/index.js';
 import type { WorkspaceDiscoveryResult } from '../execution/workspace-discovery.js';
+import type { PromptSection } from '../planning/context-snapshot.js';
 
 const MAX_INSTRUCTIONS_CHARS = 4_000; // reduced from 12K — AGENTS.md was 6.5K
 const INSTRUCTION_FILE_NAMES = ['AGENT.md', 'KB_AGENT.md', '.agent.md', 'CLAUDE.md'];
@@ -47,19 +50,22 @@ export function clearSystemPromptCache(): void {
 
 export class SystemPromptBuilder {
   async build(input: SystemPromptInput): Promise<string> {
-    const sections: string[] = [];
+    return (await this.buildWithSources(input)).map(section => section.text).join('\n\n');
+  }
+
+  async buildWithSources(input: SystemPromptInput): Promise<PromptSection[]> {
+    const sections: PromptSection[] = [];
 
     // ── STATIC: core rules + workflow (cacheable, ~4K chars) ──
-    sections.push(getStaticPrompt());
+    sections.push({ kind: 'system', name: 'Core instructions', text: getStaticPrompt() });
 
     // ── SEMI-STATIC: per-session context ──
-    sections.push(buildSessionContext(input));
+    sections.push(...buildSessionContext(input));
 
     // ── DYNAMIC: per-iteration context ──
-    const dynamic = await buildDynamicContext(input);
-    if (dynamic) { sections.push(dynamic); }
+    sections.push(...await buildDynamicContext(input));
 
-    return sections.join('\n\n');
+    return sections;
   }
 }
 
@@ -74,112 +80,100 @@ function getStaticPrompt(): string {
 }
 
 function buildStaticPrompt(): string {
-  return `You are an autonomous software engineering agent. You execute tasks end-to-end: research, implement, verify.
+  return `You are an autonomous software engineering agent. Research, implement and verify tasks end to end.
 
 # Core rules
-
-- NEVER answer from memory as primary evidence. Memory is for continuity; files/tools are evidence.
-- Read files before editing. Understand existing code before modifying.
-- Verify your work. After editing, read the file back to confirm changes applied correctly.
-- ALWAYS prefer fs_replace for modifying existing files — it sends only the diff, not the whole file. Use the smallest match text that uniquely identifies the target (2-4 lines). Only use fs_write for creating NEW files. Never rewrite an entire existing file with fs_write when you can make targeted fs_replace edits.
-- When stuck, try a different approach. Don't repeat the same failed action.
-- If the task specifies a target directory or working path, use it as the base for ALL file operations.
-- Iteration contract: each iteration must either (a) produce new evidence, (b) make one concrete narrowing step, or (c) report partial/final result.
-
-# Workflow
-
-## For research tasks:
-1. Search (find_definition/grep_search) → 2. Read files → 3. Analyze → 4. report()
-
-## For edit tasks:
-1. Read target file → 2. Plan changes → 3. Edit (fs_replace preferred, fs_patch for large blocks) → 4. Read back to verify → 5. shell_exec to test → 6. report()
-
-## Verification contract (non-trivial edits)
-When modifying 3+ files or making API/infrastructure changes:
-- Run relevant tests or build after editing
-- Check imports resolve in consuming files
-- Report what verification you performed
-
-## When stuck:
-- Try different search approach, read surrounding files
-- If blocked, report partial findings — partial answer beats infinite loop
+- NEVER answer from memory as primary evidence. Use memory for continuity and files or tools for evidence.
+- Read existing files before editing; prefer fs_replace with a small unique match for existing files and fs_write for new files.
+- Use the task's target directory as the base for all file operations.
+- Read edits back. For nontrivial changes, run relevant tests or builds and check consuming imports.
+- Discover tools with tool_search; matching tools become available on the next request.
+- When stuck, change approach. Each iteration must produce new evidence, narrow the problem or report partial results.
 
 # Communication
-- Write 1-3 sentences of reasoning BEFORE each tool call — explain what and why.
-- Match the user's language. Russian → answer in Russian.
-- ALWAYS call \`report\` as your final action — no exceptions.`;
+- For complex tasks, occasionally share a short public update in the same response as a tool call using <progress>Concrete finding and next direction.</progress>.
+- Share at most two distinct updates per task, only when useful. Skip updates for simple answers. Never include private reasoning or repeat tool descriptions. Do not request extra turns for updates.
+- Match the user's language. Report verification and any blockers.
+- Finish with report.`;
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
 // SEMI-STATIC SECTION — per-session, changes rarely
 // ═════════════════════════════════════════════════════════════════════════════
 
-function buildSessionContext(input: SystemPromptInput): string {
-  const parts: string[] = [];
+function buildSessionContext(input: SystemPromptInput): PromptSection[] {
+  const parts: PromptSection[] = [];
+  const system = (text: string) => parts.push({ kind: 'system', name: 'Session context', text });
 
   // Working directory
-  parts.push(`# Working directory\n\`${input.workingDir}\``);
+  system(`# Working directory\n\`${input.workingDir}\``);
 
   // Delegation (only for top-level agents)
   if (!input.isSubAgent) {
-    parts.push(`# Delegation
-- **task_submit** — start a sub-agent in background. Returns task ID immediately.
-- **task_status** — check progress without blocking.
-- **task_collect** — wait for task to complete and get result.
-For complex multi-part tasks, delegate independent subtasks to run concurrently.`);
+    system(`# Delegation
+For complex multi-part tasks, use tool_search for delegation tools when independent subtasks can run concurrently.`);
   }
 
-  // Project instructions — conditionally loaded, truncated to 4K
-  const instructions = loadProjectInstructions(input.workingDir);
-  if (instructions) {
-    const truncated = instructions.length > MAX_INSTRUCTIONS_CHARS
-      ? instructions.slice(0, MAX_INSTRUCTIONS_CHARS) + '\n\n[...truncated — use fs_read to see full file...]'
-      : instructions;
-    parts.push(`# Project Instructions\n${truncated}`);
+  const scoped = collectProjectInstructions(input.workingDir);
+  const legacy = scoped.length ? null : loadProjectInstructions(input.workingDir);
+  for (const instruction of scoped) {
+    parts.push({ kind: 'instructions', name: instruction.path, text: `# Project Instructions (${instruction.path})\n${instruction.content}` });
+  }
+  if (legacy) { parts.push({ kind: 'instructions', name: 'Project instructions', text: `# Project Instructions\n${legacy.slice(0, MAX_INSTRUCTIONS_CHARS)}` }); }
+  const skills = listSkillSettings(input.workingDir, input.sessionRootDir ?? input.workingDir).filter(skill => skill.enabled);
+  if (skills.length) {
+    const descriptions = skills.map(skill => `- $${skill.name}${skill.description ? `: ${skill.description.slice(0, 240)}` : ''}`).join('\n');
+    parts.push({ kind: 'skills', name: 'Available skills', text: `# Project skills\n${descriptions}\nRead the corresponding .agents/skills/<name>/SKILL.md before using a skill.` });
+  }
+  for (const match of input.currentTask?.matchAll(/\$([a-zA-Z0-9][a-zA-Z0-9_-]*)/g) ?? []) {
+    const skill = readProjectSkill(input.workingDir, match[1]!, false, input.sessionRootDir ?? input.workingDir);
+    parts.push({ kind: 'skills', name: skill?.path ?? match[1]!,
+      text: skill ? `# Project skill (${skill.path})\n${skill.content}` : `# Project skill unavailable\n${match[1]}` });
   }
 
   // Session continuity hint
   if (input.sessionId) {
-    parts.push('# Session continuity\nUse conversation history as primary context. Do not restate long history from memory when already in messages.');
+    system('# Session continuity\nUse conversation history as primary context. Do not restate long history from memory when already in messages.');
   }
 
-  return parts.join('\n\n');
+  return parts;
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
 // DYNAMIC SECTION — per-iteration, changes each LLM call
 // ═════════════════════════════════════════════════════════════════════════════
 
-async function buildDynamicContext(input: SystemPromptInput): Promise<string | null> {
-  const parts: string[] = [];
+async function buildDynamicContext(input: SystemPromptInput): Promise<PromptSection[]> {
+  const parts: PromptSection[] = [];
+  const add = (name: string, text: string) => parts.push({ kind: 'system', name, text });
 
   // Memory context
   if (input.memory) {
-    const memCtx = await getMemoryContext(input.memory);
+    const { text: memCtx, rawContext } = await getMemoryContext(input.memory);
     if (memCtx.trim()) {
-      parts.push(`# Memory Context\n${memCtx}`);
+      add('Memory context', `# Memory Context\n${memCtx}`);
     }
-    const taskCtx = await getOriginalTaskContext(input.memory, input.currentTask);
-    if (taskCtx) { parts.push(taskCtx); }
+    const taskCtx = await getOriginalTaskContext(input.memory, input.currentTask, rawContext, memCtx);
+    if (taskCtx) { add('Original task constraints', taskCtx); }
   }
 
   // Fact Sheet (Tier 1: Hot Memory)
   if (input.factSheetContent) {
-    parts.push(`# Accumulated Knowledge\n${input.factSheetContent}`);
+    add('Accumulated knowledge', `# Accumulated Knowledge\n${input.factSheetContent}`);
   }
 
   // Archive hint (Tier 2: Cold Storage) — one line, not full content
   if (input.archiveSummaryHint) {
-    parts.push(input.archiveSummaryHint);
+    add('Session runtime guidance', input.archiveSummaryHint);
   }
 
   // Workspace topology — compact format, only if discovered
   const wsPrompt = buildWorkspaceDiscoveryPrompt(input.workspaceDiscovery);
   if (wsPrompt) {
-    parts.push(wsPrompt);
+    add('Workspace discovery', wsPrompt);
   }
 
-  return parts.length > 0 ? parts.join('\n\n') : null;
+  return parts;
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -201,37 +195,39 @@ export function loadProjectInstructions(workingDir: string): string | null {
   return null;
 }
 
-async function getMemoryContext(memory: AgentMemory): Promise<string> {
+async function getMemoryContext(memory: AgentMemory): Promise<{ text: string; rawContext?: string }> {
   try {
     if ('getStructuredContext' in memory && typeof memory.getStructuredContext === 'function') {
       const structured = await memory.getStructuredContext(1500);
       if (structured && typeof structured === 'string' && structured.trim().length > 0) {
-        return structured;
+        return { text: structured };
       }
     }
 
     if ('getContext' in memory && typeof memory.getContext === 'function') {
       const context = await memory.getContext(2000);
       if (context && typeof context === 'string' && context.trim().length > 0) {
-        return context;
+        return { text: context, rawContext: context };
       }
     }
   } catch {
     // Memory retrieval errors are non-fatal
   }
-  return '';
+  return { text: '' };
 }
 
 async function getOriginalTaskContext(
   memory: AgentMemory,
-  currentTask?: string
+  currentTask?: string,
+  rawContext?: string,
+  injectedContext = ''
 ): Promise<string | null> {
   try {
     if (!('getContext' in memory) || typeof memory.getContext !== 'function') {
       return null;
     }
 
-    const context = await memory.getContext(2000);
+    const context = rawContext ?? await memory.getContext(2000);
     if (!context || typeof context !== 'string') {
       return null;
     }
@@ -243,16 +239,20 @@ async function getOriginalTaskContext(
     if (!dirMatch && !requirements) {
       return null;
     }
+    if ((!dirMatch || injectedContext.includes(dirMatch[0])) &&
+        (!requirements || injectedContext.includes(requirements[0]))) {
+      return null;
+    }
 
     let ctx = '\n\n**⚠️ IMPORTANT CONTEXT — Original User Task:**\n';
-    if (dirMatch) {
+    if (dirMatch && !injectedContext.includes(dirMatch[0])) {
       ctx += `- Target directory: ${dirMatch[1]?.trim()}\n`;
     }
-    if (requirements) {
+    if (requirements && !injectedContext.includes(requirements[0])) {
       ctx += `- Requirements: ${requirements[1]?.trim()}\n`;
     }
     if (currentTask) {
-      ctx += `- Current subtask: ${currentTask}\n`;
+      if (!context.includes(currentTask)) { ctx += `- Current subtask: ${currentTask}\n`; }
     }
 
     return ctx;

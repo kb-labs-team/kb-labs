@@ -129,6 +129,7 @@ export {
   useLogger,
   useLoggerWithContext,
   useStorage,
+  useActivity,
   useCache,
   isCacheAvailable,
   useDocumentDatabase,
@@ -190,6 +191,9 @@ export type { HostServiceEnvironment, HostServiceId } from '@kb-labs/core-platfo
 export type {
   ILLM,
   LLMOptions,
+  LLMReasoningEffort,
+  LLMCapabilityOptions,
+  LLMProtocolCapabilities,
   LLMResponse,
   LLMTool,
   LLMToolCall,

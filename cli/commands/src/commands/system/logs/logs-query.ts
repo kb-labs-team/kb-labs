@@ -29,6 +29,7 @@ type Flags = {
   "request-id": { type: "string"; description?: string };
   "trace-id": { type: "string"; description?: string };
   "execution-id": { type: "string"; description?: string };
+  "run-id": { type: "string"; description?: string };
   from: { type: "string"; description?: string };
   to: { type: "string"; description?: string };
   limit: { type: "number"; description?: string };
@@ -72,6 +73,7 @@ export const logsQuery = defineSystemCommand<Flags, LogQueryResult>({
     "request-id": { type: "string", description: "Filter by request ID" },
     "trace-id": { type: "string", description: "Filter by trace ID" },
     "execution-id": { type: "string", description: "Filter by execution ID" },
+    "run-id": { type: "string", description: "Filter by workflow run ID" },
     from: {
       type: "string",
       description: "Start time (relative: 1h, 30m, 2d or ISO date)",
@@ -120,6 +122,9 @@ export const logsQuery = defineSystemCommand<Flags, LogQueryResult>({
     }
     if (flags["execution-id"]) {
       query.executionId = flags["execution-id"];
+    }
+    if (flags["run-id"]) {
+      query.runId = flags["run-id"];
     }
     if (flags.from) {
       query.from = parseRelativeTime(flags.from);

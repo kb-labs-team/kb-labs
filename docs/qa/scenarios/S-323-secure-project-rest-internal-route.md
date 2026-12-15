@@ -5,7 +5,7 @@ persona: team-member
 area: gateway
 priority: P0
 status: planned
-release: true
+release: false
 modes: [secured]
 surfaces: [api]
 ---

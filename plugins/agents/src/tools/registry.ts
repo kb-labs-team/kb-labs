@@ -7,6 +7,11 @@ import type { Tool, ToolContext } from './types.js';
 export class ToolRegistry {
   private tools = new Map<string, Tool>();
   private context: ToolContext;
+  private authorizer?: (name: string, input: Record<string, unknown>) => Promise<{ allowed: boolean; reason: string }>;
+
+  setAuthorizer(authorizer: NonNullable<ToolRegistry['authorizer']>): void {
+    this.authorizer = authorizer;
+  }
 
   constructor(context: ToolContext) {
     this.context = context;
@@ -69,6 +74,10 @@ export class ToolRegistry {
       };
     }
 
+    if (this.authorizer) {
+      const decision = await this.authorizer(name, input);
+      if (!decision.allowed) { return { success: false, output: 'Tool policy: ' + decision.reason }; }
+    }
     return tool.executor(input);
   }
 

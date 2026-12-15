@@ -1,0 +1,18 @@
+.wrapLabels:global(.ant-select-single) {
+  height: auto;
+  min-height: 32px;
+}
+
+.wrapLabels:global(.ant-select-single) :global(.ant-select-selector) {
+  height: auto;
+  min-height: 32px;
+}
+
+.wrapLabels :global(.ant-select-selection-item),
+.wrapPopup :global(.ant-select-item-option-content) {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
+}

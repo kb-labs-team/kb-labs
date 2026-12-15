@@ -16,7 +16,7 @@ import {
   type WorkflowEventName,
   type TerminalRunState,
 } from '@kb-labs/workflow-constants'
-import type { ICache, IStorage, IEventBus, ILogger, IAnalytics, ISnapshotManager, Unsubscribe } from '@kb-labs/core-platform'
+import type { ActivityService, ActivityContext, ActivityStatus, ICache, IStorage, IEventBus, ILogger, IAnalytics, ISnapshotManager, Unsubscribe } from '@kb-labs/core-platform'
 import type { ClassifiedFailure, RetryPolicyConfig } from '@kb-labs/core-contracts'
 import { isProcessIdentityAlive } from '@kb-labs/plugin-contracts'
 import { classifyFailure, decideRetry } from '@kb-labs/core-retry'
@@ -56,6 +56,10 @@ interface ActiveShellExecution {
 }
 
 export interface WorkflowEngineOptions {
+  /** Explicit publisher owned by Workflow. Omit to disable Activity publication. */
+  activityService?: ActivityService
+  /** Tenant for internally scheduled runs in a local installation. */
+  activityTenantId?: string
   /** Registered project identity supplied by the project runtime. */
   projectId: string
   scheduler?: SchedulerOptions
@@ -106,6 +110,11 @@ export class WorkflowEngine {
   private readonly options: WorkflowEngineOptions
   private readonly localShellExecutions = new Map<string, Set<ActiveShellExecution>>()
   private readonly cancellations = new Map<string, Promise<WorkflowOperationResult>>()
+  private readonly pendingActivityApprovals = new Set<string>()
+  private readonly retryTasks = new Set<Promise<void>>()
+  private readonly activityProgressUpdates = new Map<string, Promise<void>>()
+  private disposing = false
+  private activityDeliveryRunning = false
 
   constructor(options: WorkflowEngineOptions) {
     const projectCache = new ProjectScopedCache(options.cache, options.projectId)
@@ -137,7 +146,26 @@ export class WorkflowEngine {
   }
 
   async dispose(): Promise<void> {
-    // Cleanup if needed
+    this.disposing = true
+    // A retry is a producer from timer registration through its final enqueue.
+    // Preserve its backoff and await it before releasing engine resources.
+    await Promise.allSettled(this.retryTasks)
+    this.pendingActivityApprovals.clear()
+  }
+
+  private scheduleRetry(delayMs: number, operation: () => Promise<void>): void {
+    if (this.disposing) { throw new Error('Workflow engine is stopping') }
+    const task = new Promise<void>((resolve, reject) => {
+      setTimeout(() => { void operation().then(resolve, reject) }, delayMs)
+    })
+    this.retryTasks.add(task)
+    void task.then(
+      () => { this.retryTasks.delete(task) },
+      (error: unknown) => {
+        this.retryTasks.delete(task)
+        this.logger.error('Workflow retry failed', error instanceof Error ? error : undefined)
+      },
+    )
   }
 
   private async runAncillaryOperation(
@@ -184,6 +212,7 @@ export class WorkflowEngine {
     }
     const updated = await this.stateStore.transitionRun(runId, status, mutate)
     if (updated) {
+      await this.tryActivity(() => this.finishRunActivity(updated, status === 'success' ? 'completed' : status === 'cancelled' ? 'cancelled' : 'failed'))
       this.logger.info('Workflow run terminal state persisted', { runId, status })
     }
     return updated
@@ -219,7 +248,11 @@ export class WorkflowEngine {
   }
 
   async createRun(input: CreateRunInput): Promise<WorkflowRun> {
-    const run = await this.runCoordinator.ensureRun(input)
+    let run = await this.runCoordinator.ensureRun(input)
+    if (this.options.activityService) {
+      try { run = await this.publishRunActivity(run) }
+      catch (error) { this.logActivityFailure(error) }
+    }
 
     // Track workflow run creation
     this.analytics?.track('workflow.run.created', {
@@ -242,6 +275,390 @@ export class WorkflowEngine {
     await this.scheduler.scheduleRun(run)
 
     return run
+  }
+
+  private logActivityFailure(error: unknown): void {
+    this.logger.warn('Workflow Activity publication failed', { error: error instanceof Error ? error.message : String(error) })
+  }
+
+  private async tryActivity(operation: () => Promise<void>): Promise<void> {
+    try { await operation() } catch (error) { this.logActivityFailure(error) }
+  }
+
+  /** Publish a successful schedule change in the requesting project's namespace. */
+  async publishCronChange(id: string, name: string, enabled: boolean, tenantId?: string): Promise<void> {
+    const service = this.options.activityService;
+    const namespace = tenantId ?? this.options.activityTenantId;
+    if (!service || !namespace) { return; }
+    await this.tryActivity(async () => {
+      await service.execute({
+        tenantId: namespace, projectId: this.options.projectId, actorId: 'workflow:' + this.options.projectId,
+        actorType: 'machine', permissions: ['activity.publish'],
+      }, 'activity.event.publish', {
+        source: 'workflow', type: enabled ? 'workflow.cron.enabled' : 'workflow.cron.disabled',
+        summary: 'Schedule ' + name + (enabled ? ' enabled' : ' disabled'),
+        references: [{ label: name, entityRef: { kind: 'workflow-cron', id } }],
+        requestKey: 'workflow:cron:' + randomUUID(),
+      });
+    });
+  }
+
+  private async finishRunActivity(run: WorkflowRun, status: ActivityStatus): Promise<void> {
+    const context = this.activityContext(run)
+    const service = this.options.activityService
+    if (!context || !service || !run.activityId) { return }
+    if (status === 'cancelled') {
+      for (const job of run.jobs) {
+        for (const step of job.steps) {
+          if (step.status === 'cancelled' && step.activityId) {
+            await this.tryActivity(() => this.publishStepActivity(run.id, job.id, step.id, 'cancelled'))
+          }
+        }
+      }
+    }
+    const current = await service.execute(context, 'activity.read', { id: run.activityId })
+    if (current.record.recordType !== 'activity' || current.record.status === status) { return }
+    await service.execute(context, 'activity.update', {
+      id: run.activityId, expectedVersion: current.record.version, patch: { status, progress: this.activityProgress(run), actions: status === 'failed' ? ['retry'] : [] },
+      requestKey: 'workflow:run:' + run.id + ':' + status,
+    })
+  }
+
+  /** Route the legacy approval endpoint through the same durable decision as other clients. */
+  async answerActivityApproval(
+    context: ActivityContext, runId: string, jobId: string, stepId: string, action: 'approve' | 'reject',
+    data?: Record<string, unknown>, comment?: string,
+  ): Promise<boolean> {
+    const service = this.options.activityService
+    const run = await this.stateStore.getRun(runId)
+    const step = run?.jobs.find(job => job.id === jobId)?.steps.find(item => item.id === stepId)
+    if (!service || !step?.approvalInteractionId) { return false }
+    const ownerContext = run && this.activityContext(run)
+    if (!ownerContext || context.projectId !== ownerContext.projectId || context.tenantId !== ownerContext.tenantId) {
+      throw new Error('Workflow approval is unavailable in this project.')
+    }
+    await service.execute(context, 'activity.interaction.answer', {
+      id: step.approvalInteractionId, expectedVersion: 1,
+      answer: { action, ...(data ? { data } : {}), ...(comment ? { comment } : {}) },
+      requestKey: 'workflow:legacy-approval:' + stepId,
+    })
+    await this.deliverActivityApprovals(runId)
+    return true
+  }
+
+  /** Recover parked requests once when the daemon starts. */
+  async recoverActivityApprovals(): Promise<void> {
+    if (!this.options.activityService) { return }
+    for (const id of await this.stateStore.getAllRunIds()) {
+      const run = await this.stateStore.getRun(id)
+      if (run?.activityId) {
+        const context = this.activityContext(run)
+        if (context) { this.activityRunIndex.set(run.activityId, { runId: run.id, tenantId: context.tenantId }) }
+      }
+      if (run?.jobs.some(job => job.steps.some(step => step.status === 'waiting_approval' || !!step.activityReceiptId))) {
+        this.pendingActivityApprovals.add(id)
+      }
+    }
+    this.activityIndexReady = true
+  }
+
+  /** Pull only this owner's decisions. An ambiguous delivery is never executed again. */
+  async deliverActivityApprovals(runId?: string): Promise<void> {
+    const service = this.options.activityService
+    if (!service || this.activityDeliveryRunning) { return }
+    this.activityDeliveryRunning = true
+    try {
+    for (const id of runId ? [runId] : [...this.pendingActivityApprovals]) {
+      const run = await this.stateStore.getRun(id)
+      if (!run) { this.pendingActivityApprovals.delete(id); continue }
+      let pending = false
+      const context = this.activityContext(run)
+      if (!context) { this.pendingActivityApprovals.delete(id); continue }
+      for (const job of run.jobs) {
+        for (const step of job.steps) {
+          if (!step.approvalInteractionId) { continue }
+          if (step.status === 'waiting_approval') { pending = true }
+          await this.tryActivity(async () => {
+            const requestId = step.approvalInteractionId!
+            const pulled = await service.execute(context, 'activity.interaction.pull', { id: requestId })
+            const item = pulled.records[0]
+            if (!item) { return }
+            pending = true
+            const current = await this.stateStore.getRun(id)
+            const actual = current?.jobs.find(j => j.id === job.id)?.steps.find(s => s.id === step.id)
+            if (!actual) { return }
+            const answer = item.answer && typeof item.answer === 'object' && !Array.isArray(item.answer)
+              ? item.answer as Record<string, unknown> : { action: item.answer }
+            const decision = answer.action
+            if (decision !== 'approve' && decision !== 'reject') { return }
+            const proven = actual.activityReceiptId === item.id &&
+              ((decision === 'approve' && actual.status === 'success' && actual.outputs?.approved === true) ||
+               (decision === 'reject' && actual.status === 'failed' && actual.outputs?.approved === false))
+            if (proven) {
+              await service.execute(context, 'activity.interaction.acknowledge', {
+                id: requestId, outcome: 'acknowledged', requestKey: 'workflow:ack:' + item.id,
+              })
+              return
+            }
+            if (item.status !== 'pending' || actual.activityReceiptId || actual.status !== 'waiting_approval') {
+              await service.execute(context, 'activity.interaction.acknowledge', {
+                id: requestId, outcome: 'uncertain', requestKey: 'workflow:uncertain:' + item.id,
+              })
+              return
+            }
+            // Persist the execution identity before performing the workflow transition.
+            await this.stateStore.updateStep(id, job.id, step.id, draft => { draft.activityReceiptId = item.id })
+            await this.resolveApproval(id, job.id, step.id, decision,
+              answer.data && typeof answer.data === 'object' && !Array.isArray(answer.data) ? answer.data as Record<string, unknown> : undefined,
+              typeof answer.comment === 'string' ? answer.comment : undefined)
+            await service.execute(context, 'activity.interaction.acknowledge', {
+              id: requestId, outcome: 'acknowledged', requestKey: 'workflow:ack:' + item.id,
+            })
+          })
+        }
+      }
+      if (!pending) { this.pendingActivityApprovals.delete(id) }
+    }
+    } finally { this.activityDeliveryRunning = false }
+  }
+
+  private controlsRunning = false
+  private activityIndexReady = false
+  private readonly activityRunIndex = new Map<string, { runId: string; tenantId: string }>()
+
+  private async publishControlState(run: WorkflowRun, status: ActivityStatus, receiptId: string): Promise<void> {
+    const context = this.activityContext(run)
+    const service = this.options.activityService
+    if (!context || !service || !run.activityId) { throw new Error('Workflow Activity is unavailable') }
+    const current = await service.execute(context, 'activity.read', { id: run.activityId })
+    if (current.record.recordType !== 'activity') { throw new Error('Workflow Activity is unavailable') }
+    if (current.record.status === status) { return }
+    await service.execute(context, 'activity.update', {
+      id: run.activityId, expectedVersion: current.record.version,
+      patch: { status, actions: status === 'paused' ? ['resume', 'cancel'] : status === 'running' ? ['pause', 'cancel'] : [] },
+      requestKey: 'workflow:control-state:' + receiptId,
+    })
+  }
+
+  /** Park at the next step boundary. The completed step remains persisted. */
+  async parkAtActivityBoundary(runId: string, jobId: string): Promise<boolean> {
+    let parked = false
+    await this.stateStore.updateRun(runId, run => {
+      if (!run.activityControlState || isTerminal(run.status, 'run')) { return }
+      const job = run.jobs.find(candidate => candidate.id === jobId)
+      if (!job || !['queued', 'running'].includes(job.status)) { return }
+      assertTransition('job', job.status, 'interrupted')
+      job.status = 'interrupted'
+      job.finishedAt = new Date().toISOString()
+      parked = true
+    })
+    return parked
+  }
+
+  /** Reconcile commands against persisted execution before acknowledging them. */
+  async deliverActivityControls(): Promise<void> {
+    const service = this.options.activityService
+    if (!service || this.controlsRunning) { return }
+    this.controlsRunning = true
+    try {
+      if (!this.activityIndexReady) { await this.recoverActivityApprovals() }
+      const contexts = new Map<string, ActivityContext>()
+      for (const entry of this.activityRunIndex.values()) {
+        const context = this.activityContext({ activityTenantId: entry.tenantId } as WorkflowRun)
+        if (context) { contexts.set(context.tenantId, context) }
+      }
+      for (const context of contexts.values()) {
+        let pageToken: string | undefined
+        do {
+          const page = await service.execute(context, 'activity.control.pull', { ...(pageToken ? { pageToken } : {}) })
+          pageToken = page.nextPageToken
+          for (const receipt of page.records) {
+            const indexed = this.activityRunIndex.get(receipt.activityId)
+            if (!indexed || indexed.tenantId !== context.tenantId) { continue }
+            const run = { id: indexed.runId }
+            try {
+              const current = await this.getRun(run.id)
+              if (!current) { continue }
+              let attemptId: string | undefined
+              const action = receipt.action
+              if (action === 'pause') {
+                if (isTerminal(current.status, 'run')) { throw new Error('Run already finished') }
+                await this.stateStore.updateRun(run.id, draft => {
+                  draft.activityControlState = 'paused'
+                  draft.activityControlReceiptId = receipt.id
+                })
+                const paused = await this.getRun(run.id)
+                if (!paused || paused.jobs.some(job => job.status === 'running')) { continue }
+                await this.publishControlState(paused, 'paused', receipt.id)
+              } else if (action === 'resume') {
+                if (isTerminal(current.status, 'run')) { throw new Error('Run already finished') }
+                if (!current.activityControlState && current.activityControlReceiptId !== receipt.id) { throw new Error('Run is not paused') }
+                await this.stateStore.updateRun(run.id, draft => {
+                  draft.activityControlState = undefined
+                  draft.activityControlReceiptId = receipt.id
+                })
+                const resumed = await this.getRun(run.id)
+                if (!resumed) { throw new Error('Run missing') }
+                for (const job of resumed.jobs.filter(job => job.status === 'interrupted')) { await this.resumeJob(run.id, job.id) }
+                await this.publishControlState(resumed, 'running', receipt.id)
+              } else if (action === 'cancel') {
+                if (!isTerminal(current.status, 'run')) {
+                  await this.stateStore.updateRun(run.id, draft => { draft.activityControlReceiptId = receipt.id })
+                  await this.cancelRun(run.id)
+                } else if (current.status !== 'cancelled' || current.activityControlReceiptId !== receipt.id) {
+                  throw new Error('Run already finished')
+                }
+                const cancelled = await this.getRun(run.id)
+                if (cancelled?.status !== 'cancelled') { continue }
+                await this.publishControlState(cancelled, 'cancelled', receipt.id)
+              } else if (action === 'retry') {
+                if (current.status !== 'failed') { throw new Error('Run has not failed') }
+                const failedStep = current.jobs.flatMap(job => job.steps).find(step => step.status === 'failed')
+                const attempt = await this.replayRun(run.id, {
+                  controlReceiptId: receipt.id, ...(failedStep ? { fromStepId: failedStep.id } : {}),
+                })
+                if (!attempt) {
+                  await service.execute(context, 'activity.control.acknowledge', {
+                    id: receipt.id, outcome: 'rejected', requestKey: 'workflow:control-reject:' + receipt.id,
+                  })
+                  continue
+                }
+                const linked = await this.publishRunActivity(attempt)
+                if (!linked.activityId) { throw new Error('Retry Activity is unavailable') }
+                attemptId = linked.activityId
+              } else { throw new Error('Unsupported control') }
+              await service.execute(context, 'activity.control.acknowledge', {
+                id: receipt.id, outcome: 'acknowledged', requestKey: 'workflow:control-ack:' + receipt.id,
+                ...(attemptId ? { attemptId } : {}),
+              })
+            } catch (error) {
+              this.logActivityFailure(error)
+              const latest = await this.getRun(run.id)
+              if (latest && isTerminal(latest.status, 'run') && latest.activityControlReceiptId !== receipt.id && receipt.action !== 'retry') {
+                await service.execute(context, 'activity.control.acknowledge', {
+                  id: receipt.id, outcome: 'rejected', requestKey: 'workflow:control-reject:' + receipt.id,
+                }).catch(failure => this.logActivityFailure(failure))
+              }
+            }
+          }
+        } while (pageToken)
+      }
+    } finally { this.controlsRunning = false }
+  }
+
+  private activityContext(run: WorkflowRun): ActivityContext | undefined {
+    const tenantId = run.activityTenantId ?? this.options.activityTenantId;
+    if (!tenantId || !this.options.activityService) { return undefined; }
+    return {
+      tenantId, projectId: this.options.projectId, actorId: 'workflow:' + this.options.projectId,
+      actorType: 'machine', permissions: ['activity.read', 'activity.publish', 'activity.update'],
+    };
+  }
+
+  private async publishRunActivity(run: WorkflowRun): Promise<WorkflowRun> {
+    const context = this.activityContext(run);
+    const service = this.options.activityService;
+    if (!context || !service) { return run; }
+    if (run.activityId) {
+      this.activityRunIndex.set(run.activityId, { runId: run.id, tenantId: context.tenantId })
+      return run
+    }
+    const activity = await service.execute(context, 'activity.create', {
+      source: 'workflow', title: run.name, requestKey: 'workflow:run:' + run.id, actions: ['pause', 'cancel'],
+      ...(run.activityParentId ? { parentId: run.activityParentId } : {}),
+      references: [{ label: run.name, entityRef: { kind: 'workflow-run', id: run.id } }],
+    });
+    this.activityRunIndex.set(activity.id, { runId: run.id, tenantId: context.tenantId })
+    const updated = await this.stateStore.updateRun(run.id, draft => {
+      draft.activityId = activity.id;
+      draft.activityTenantId = context.tenantId;
+    }) ?? { ...run, activityId: activity.id, activityTenantId: context.tenantId };
+    await this.updateRunActivityProgress(updated);
+    return updated;
+  }
+
+  private activityProgress(run: WorkflowRun) {
+    const steps = run.jobs.flatMap(job => job.steps);
+    const completed = steps.filter(step => ['success', 'failed', 'skipped'].includes(step.status)).length;
+    return { completed, ...(steps.length ? { total: steps.length } : {}), unit: 'steps' };
+  }
+
+  private async updateRunActivityProgress(run: WorkflowRun): Promise<void> {
+    const previous = this.activityProgressUpdates.get(run.id) ?? Promise.resolve()
+    const update = previous.catch(() => {}).then(async () => {
+      const current = await this.stateStore.getRun(run.id)
+      if (current) { await this.writeRunActivityProgress(current) }
+    })
+    this.activityProgressUpdates.set(run.id, update)
+    try { await update } finally {
+      if (this.activityProgressUpdates.get(run.id) === update) { this.activityProgressUpdates.delete(run.id) }
+    }
+  }
+
+  private async writeRunActivityProgress(run: WorkflowRun): Promise<void> {
+    const context = this.activityContext(run);
+    const service = this.options.activityService;
+    if (!context || !service || !run.activityId) { return; }
+    const current = await service.execute(context, 'activity.read', { id: run.activityId });
+    if (current.record.recordType !== 'activity' || ['completed', 'failed', 'cancelled'].includes(current.record.status)) { return; }
+    const steps = run.jobs.flatMap(job => job.steps);
+    const waiting = steps.find(step => step.status === 'waiting_approval' || step.status === 'waiting_child');
+    const active = steps.find(step => step.status === 'running');
+    const status = current.record.status === 'paused' ? 'paused' : waiting && !active ? 'waiting' : 'running';
+    const progress = { ...this.activityProgress(run), message: active?.name ?? waiting?.name ?? 'Preparing next step' };
+    if (current.record.status === status && JSON.stringify(current.record.progress) === JSON.stringify(progress)) { return; }
+    await service.execute(context, 'activity.update', {
+      id: run.activityId, expectedVersion: current.record.version, patch: { status, progress },
+      requestKey: 'workflow:progress:' + run.id + ':' + run.eventSequence,
+    });
+  }
+
+  private async publishStepActivity(runId: string, jobId: string, stepId: string, status: ActivityStatus): Promise<void> {
+    const service = this.options.activityService;
+    let run = await this.stateStore.getRun(runId);
+    if (!service || !run) { return; }
+    const context = this.activityContext(run);
+    if (!context) { return; }
+    if (!run.activityId) { run = await this.publishRunActivity(run); }
+    const step = run.jobs.find(job => job.id === jobId)?.steps.find(item => item.id === stepId);
+    if (!step || !run.activityId) { return; }
+    if (!step.activityId) {
+      const activity = await service.execute(context, 'activity.create', {
+        source: 'workflow', title: step.name, parentId: run.activityId, requestKey: 'workflow:step:' + step.id,
+        references: [{ label: step.name, entityRef: { kind: 'workflow-step', id: step.id } }],
+      });
+      step.activityId = activity.id;
+      await this.stateStore.updateStep(runId, jobId, stepId, draft => { draft.activityId = activity.id; });
+    }
+    const current = await service.execute(context, 'activity.read', { id: step.activityId });
+    if (current.record.recordType !== 'activity' || current.record.status === status) { return; }
+    await service.execute(context, 'activity.update', {
+      id: step.activityId, expectedVersion: current.record.version, patch: { status },
+      requestKey: 'workflow:step:' + step.id + ':' + status + ':' + step.eventSequence,
+    });
+  }
+
+  private async publishStepProgress(runId: string, jobId: string, stepId: string, status: ActivityStatus): Promise<void> {
+    await this.tryActivity(() => this.publishStepActivity(runId, jobId, stepId, status));
+    const run = await this.stateStore.getRun(runId);
+    if (run) { await this.updateRunActivityProgress(run); }
+  }
+
+  private async openActivityApproval(runId: string, jobId: string, stepId: string): Promise<void> {
+    const service = this.options.activityService;
+    const run = await this.stateStore.getRun(runId);
+    if (!service || !run) { return; }
+    const context = this.activityContext(run);
+    const step = run.jobs.find(job => job.id === jobId)?.steps.find(item => item.id === stepId);
+    if (!context || !step?.activityId || step.approvalInteractionId) { return; }
+    const request = await service.execute(context, 'activity.interaction.open', {
+      activityId: step.activityId, kind: 'form',
+      prompt: typeof step.spec.with?.message === 'string' ? step.spec.with.message : step.name,
+      inputSchema: { type: 'object', required: ['action'], properties: {
+        action: { type: 'string', enum: ['approve', 'reject'] }, comment: { type: 'string' }, data: { type: 'object' },
+      } }, ...(step.spec.with?.humanOnly === true ? { humanOnly: true } : {}), requestKey: 'workflow:approval:' + step.id,
+    });
+    await this.stateStore.updateStep(runId, jobId, stepId, draft => { draft.approvalInteractionId = request.id; });
   }
 
   async runFromSpec(
@@ -335,7 +752,20 @@ export class WorkflowEngine {
 
     try {
       await this.transitionRunTerminal(runId, 'cancelled', (draft) => {
-        draft.finishedAt = new Date().toISOString()
+        const now = new Date().toISOString()
+        draft.finishedAt = now
+        for (const job of draft.jobs) {
+          if (!['success', 'failed', 'skipped', 'cancelled'].includes(job.status)) {
+            job.status = 'cancelled'
+            job.finishedAt = now
+          }
+          for (const step of job.steps) {
+            if (!['success', 'failed', 'skipped', 'cancelled', 'dlq'].includes(step.status)) {
+              step.status = 'cancelled'
+              step.finishedAt = now
+            }
+          }
+        }
       })
     } catch (error) {
       // A concurrent completion may have already finalized this run.
@@ -547,7 +977,7 @@ export class WorkflowEngine {
     if (retryDecision.retry) {
       const backoffMs = retryDecision.delayMs
       // Re-queue job after backoff
-      setTimeout(async () => {
+      this.scheduleRetry(backoffMs, async () => {
         await this.runAncillaryOperation(runId, jobId, 'scheduler.retry', async () => {
           try {
             await this.stateStore.transitionJob(runId, jobId, 'queued', (draft) => {
@@ -570,7 +1000,7 @@ export class WorkflowEngine {
           }
           this.logger.info('Job re-queued for retry', { runId, jobId })
         }, ancillaryFailures)
-      }, backoffMs)
+      })
 
       this.logger.error('Job failed', error, { runId, jobId, attempt: (job.attempt || 0) + 1 })
       await this.runAncillaryOperation(runId, jobId, 'analytics.job.failed', async () => {
@@ -881,11 +1311,21 @@ export class WorkflowEngine {
   /**
    * Mark step as started (running).
    */
-  async markStepStarted(runId: string, jobId: string, stepId: string): Promise<void> {
-    const step = await this.stateStore.transitionStep(runId, jobId, stepId, 'running', (draft) => {
-      draft.startedAt = new Date().toISOString()
+  async markStepStarted(runId: string, jobId: string, stepId: string): Promise<boolean> {
+    let started = false
+    const run = await this.stateStore.updateRun(runId, draft => {
+      if (draft.activityControlState || isTerminal(draft.status, 'run')) { return }
+      const step = draft.jobs.find(job => job.id === jobId)?.steps.find(candidate => candidate.id === stepId)
+      if (!step) { return }
+      assertTransition('step', step.status, 'running')
+      step.status = 'running'
+      step.startedAt = new Date().toISOString()
+      started = true
     })
+    if (!started) { return false }
+    const step = run?.jobs.find(job => job.id === jobId)?.steps.find(candidate => candidate.id === stepId)
 
+    await this.tryActivity(() => this.publishStepProgress(runId, jobId, stepId, 'running'))
     this.logger.debug('Step started', { runId, jobId, stepId })
 
     await this.publishEvent({
@@ -893,7 +1333,8 @@ export class WorkflowEngine {
       runId,
       jobId,
       stepId,
-    }, step?.eventSequence)
+    }, run?.eventSequence)
+    return true
   }
 
   /**
@@ -912,6 +1353,7 @@ export class WorkflowEngine {
       }
     })
 
+    await this.tryActivity(() => this.publishStepProgress(runId, jobId, stepId, 'completed'))
     this.logger.debug('Step completed', { runId, jobId, stepId })
 
     await this.publishEvent({
@@ -946,6 +1388,7 @@ export class WorkflowEngine {
       if (outputs) {draft.outputs = outputs}
     })
 
+    await this.tryActivity(() => this.publishStepProgress(runId, jobId, stepId, 'failed'))
     this.logger.debug('Step failed', { runId, jobId, stepId, error: error.message })
 
     await this.publishEvent({
@@ -995,6 +1438,11 @@ export class WorkflowEngine {
       payload: { jobId, stepId },
     })
 
+    await this.tryActivity(async () => {
+      await this.publishStepProgress(runId, jobId, stepId, 'waiting')
+      await this.openActivityApproval(runId, jobId, stepId)
+      this.pendingActivityApprovals.add(runId)
+    })
     this.logger.info('Step waiting for approval', { runId, jobId, stepId })
   }
 
@@ -1020,6 +1468,8 @@ export class WorkflowEngine {
       step.startedAt ??= new Date().toISOString()
       step.metadata = { ...(step.metadata ?? {}), childRunId }
     })
+
+    await this.tryActivity(() => this.publishStepProgress(runId, jobId, stepId, 'waiting'))
 
     await this.publishEvent({
       type: EVENT_NAMES.step.waitingChild,
@@ -1104,6 +1554,7 @@ export class WorkflowEngine {
       jobDraft.finishedAt = undefined
     })
 
+    await this.tryActivity(() => this.publishStepProgress(runId, jobId, stepId, action === 'approve' ? 'completed' : 'failed'))
     this.logger.info(action === 'approve' ? 'Approval granted' : 'Approval rejected', { runId, jobId, stepId, comment })
 
     await this.publishEvent({
@@ -1365,6 +1816,7 @@ export class WorkflowEngine {
         const run = await this.stateStore.getRun(runId)
         if (!run) {return 0}
 
+        if (run.activityControlState === 'paused') { return 0 }
         const interruptedJobs = run.jobs.filter(job => job.status === 'interrupted')
 
         // Process all interrupted jobs in this run in parallel
@@ -1497,8 +1949,8 @@ export class WorkflowEngine {
     await this.snapshotStorage.createSnapshot(run, stepOutputs, run.env ?? {})
   }
 
-  async nextJob(): Promise<JobQueueEntry | null> {
-    return this.scheduler.dequeueJob()
+  async nextJob(signal?: AbortSignal): Promise<JobQueueEntry | null> {
+    return this.scheduler.dequeueJob(signal)
   }
 
   async rescheduleJob(entry: JobQueueEntry, delayMs: number): Promise<void> {
@@ -1564,6 +2016,16 @@ export class WorkflowEngine {
     return this.snapshotStorage.getSnapshot(runId)
   }
 
+  /** Recover an attempt saved before its queue delivery completed. */
+  private async scheduleActivityRetry(run: WorkflowRun): Promise<void> {
+    const published = await this.publishRunActivity(run)
+    await this.scheduler.scheduleRun({
+      ...published,
+      jobs: published.jobs.filter(job => job.status === 'queued'),
+    })
+    await this.stateStore.updateRun(run.id, draft => { draft.activityRetryNeedsSchedule = undefined })
+  }
+
   /**
    * Replay a run from a snapshot, optionally starting from a specific step
    */
@@ -1572,10 +2034,18 @@ export class WorkflowEngine {
     runId: string,
     options: {
       fromStepId?: string
+      controlReceiptId?: string
       stepOutputs?: Record<string, Record<string, unknown>>
       env?: Record<string, string>
     } = {},
   ): Promise<WorkflowRun | null> {
+    if (options.controlReceiptId) {
+      const existing = await this.getRun(options.controlReceiptId.replace(/^command-/, ''))
+      if (existing) {
+        if (existing.activityRetryNeedsSchedule) { await this.scheduleActivityRetry(existing) }
+        return await this.getRun(existing.id) ?? existing
+      }
+    }
     // Load snapshot
     const snapshot = await this.snapshotStorage.getSnapshot(runId)
     if (!snapshot) {
@@ -1671,7 +2141,7 @@ export class WorkflowEngine {
     }
 
     // Create a new run identity before rebuilding its nested job and step IDs.
-    const newRunId = randomUUID()
+    const newRunId = options.controlReceiptId ? options.controlReceiptId.replace(/^command-/, '') : randomUUID()
     const newNow = new Date().toISOString()
 
     // A replay is a new run with new identities. Keep completed work before a
@@ -1682,6 +2152,7 @@ export class WorkflowEngine {
         const completed = step.status === 'success' || step.status === 'skipped'
         return {
           ...step,
+          activityId: undefined, activityReceiptId: undefined, approvalInteractionId: undefined,
           id: `${jobId}:${step.index}`,
           runId: newRunId,
           jobId,
@@ -1736,6 +2207,11 @@ export class WorkflowEngine {
     // original run's worker is still live (race condition).
     const newRun: WorkflowRun = {
       ...restoredRun,
+      activityId: undefined,
+      activityParentId: options.controlReceiptId ? restoredRun.activityId : restoredRun.activityParentId,
+      activityControlState: undefined,
+      activityControlReceiptId: undefined,
+      activityRetryNeedsSchedule: options.controlReceiptId ? true : undefined,
       id: newRunId,
       jobs: replayJobs,
       status: 'queued',
@@ -1749,9 +2225,12 @@ export class WorkflowEngine {
 
     // Save the new run (original run at its own ID is untouched)
     await this.stateStore.saveRun(newRun)
-
-    // Schedule the new run
-    await this.scheduler.scheduleRun(newRun)
+    if (options.controlReceiptId) {
+      await this.scheduleActivityRetry(newRun)
+    } else {
+      if (this.options.activityService) { await this.publishRunActivity(newRun) }
+      await this.scheduler.scheduleRun(newRun)
+    }
 
     this.logger.info('Run replayed as new run from snapshot', {
       originalRunId: runId,
@@ -1759,7 +2238,7 @@ export class WorkflowEngine {
       fromStepId: options.fromStepId,
     })
 
-    return newRun
+    return options.controlReceiptId ? await this.getRun(newRun.id) ?? newRun : newRun
   }
 
   /**

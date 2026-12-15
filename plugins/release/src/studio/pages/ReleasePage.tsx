@@ -15,7 +15,6 @@ const DEFAULT_TAB = 'overview';
 function ReleasePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedScope = searchParams.get('scope') ?? '';
-  const activeTab = searchParams.get('tab') ?? DEFAULT_TAB;
 
   const setSelectedScope = (scope: string) => {
     setSearchParams((prev) => {
@@ -26,10 +25,6 @@ function ReleasePage() {
     });
   };
 
-  // UITabs' own syncUrl="search" mode replaces the whole query string on
-  // change, dropping ?scope= (and ?step=) along with it — driving it in
-  // controlled mode here instead so tab switches merge into the existing
-  // params rather than clobbering them.
   const setActiveTab = (tab: string) => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -76,8 +71,7 @@ function ReleasePage() {
 
   const tabs = (
     <UITabs
-      activeKey={activeTab}
-      onChange={setActiveTab}
+      syncUrl="search"
       items={[
         {
           key: 'overview',

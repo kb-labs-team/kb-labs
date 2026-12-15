@@ -16,3 +16,4 @@ export {
   createProjectCommandExecutionProof,
   matchesProjectCommandExecutionProof,
 } from "./project-command-proof.js";
+export * from './activity.js';

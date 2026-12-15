@@ -4,9 +4,8 @@ import { defineSystemCommand, throwSystemCommandError,
 import { getContextCwd } from "@kb-labs/shared-cli-ui";
 import {
   projectErrorEnvelope,
-  showProject,
-  createProjectRegistry,
 } from "@kb-labs/core-project-registry";
+import { resolveProjectRoot } from "@kb-labs/core-workspace";
 import { failWithEnvelope } from "../project/project-support";
 import { resolveActiveGateway } from '@kb-labs/cli-runtime/gateway';
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path';
@@ -87,10 +86,7 @@ export const mcpConfig = defineSystemCommand<ConfigFlags, CommandResult>({
     }
     try {
       const cwd = getContextCwd(ctx);
-      const project = await showProject(
-        createProjectRegistry({ env: process.env }),
-        cwd,
-      );
+      const { projectId } = await resolveProjectRoot({ cwd, env: process.env });
       const effective = effectiveConfig();
       const config = (
         effective.data && typeof effective.data === "object"
@@ -103,10 +99,10 @@ export const mcpConfig = defineSystemCommand<ConfigFlags, CommandResult>({
       const local = access?.mode === "local" || host?.auth === "off";
       const gatewayTarget = await resolveActiveGateway({ cwd, env: process.env, configuredGatewayPort: gateway?.port !== undefined ? String(gateway.port) : undefined });
       const origin = gatewayTarget.gatewayUrl;
-      const url = `${origin}${projectServicePath(project.id, "mcp")}`;
+      const url = `${origin}${projectServicePath(projectId, "mcp")}`;
       const body = {
         client,
-        projectId: project.id,
+        projectId,
         url,
         auth: local ? "none" : "Bearer ${KB_MCP_TOKEN}",
         config: renderMcpClientConfig(client, url, !local),

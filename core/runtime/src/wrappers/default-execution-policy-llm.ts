@@ -12,6 +12,7 @@ import type {
   LLMToolCallResponse,
   LLMExecutionPolicy,
   LLMProtocolCapabilities,
+  LLMCapabilityOptions,
 } from '@kb-labs/core-platform';
 
 function mergeExecutionPolicy(
@@ -54,14 +55,14 @@ export class DefaultExecutionPolicyLLM implements ILLM {
     return this.realLLM.stream(prompt, withExecutionDefaults(options, this.defaults));
   }
 
-  async getProtocolCapabilities(): Promise<LLMProtocolCapabilities> {
+  async getProtocolCapabilities(options?: LLMCapabilityOptions): Promise<LLMProtocolCapabilities> {
     if (!this.realLLM.getProtocolCapabilities) {
       return {
         cache: { supported: false },
         stream: { supported: true },
       };
     }
-    return this.realLLM.getProtocolCapabilities();
+    return this.realLLM.getProtocolCapabilities(options);
   }
 
   async chatWithTools(

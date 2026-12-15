@@ -39,6 +39,8 @@ export interface PublicUser {
   userId: string;
   email: string;
   tenantId: string;
+  /** Present on machine identities returned by /auth/me, absent for human sessions. */
+  namespaceId?: string;
 }
 
 // ── Auth state ────────────────────────────────────────────────────────────────

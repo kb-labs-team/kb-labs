@@ -35,6 +35,8 @@ export type ProjectRootSource =
   | 'worktree'
 
 export interface ProjectRootResolution {
+  /** Stable ID of the registered project that owns the discovered path. */
+  projectId: string
   rootDir: string
   source: ProjectRootSource
   /** Canonical directory used for discovery; may be a worktree of rootDir. */

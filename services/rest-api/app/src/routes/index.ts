@@ -6,7 +6,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { RestApiConfig } from '@kb-labs/rest-api-core';
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
-import type { ICronManager } from '@kb-labs/core-platform';
+import type { ICronManager, IServiceTransport } from '@kb-labs/core-platform';
 
 type RedisStatus = {
   enabled: boolean;
@@ -21,6 +21,7 @@ import { registerOpenAPIRoutes } from './openapi';
 import { registerMetricsRoutes } from './metrics';
 import { registerPluginRoutes, registerPluginSnapshotRoutes } from './plugins';
 import { registerProjectCommandExecutionRoute } from './command-execution.js';
+import { registerProjectActivityRoutes } from './activity.js';
 import { registerWorkflowRoutes } from './workflows';
 import { registerJobsRoutes } from './jobs';
 import { registerCacheRoutes } from './cache';
@@ -51,7 +52,7 @@ export async function registerRoutes(
   config: RestApiConfig,
   repoRoot: string,
   registry: IEntityRegistry,
-  projectExecution?: { projectId?: string; projectRoot: string; platformRoot: string; runtimeToken?: string },
+  projectExecution?: { projectId?: string; projectRoot: string; platformRoot: string; runtimeToken?: string; serviceManifests?: readonly import('@kb-labs/plugin-contracts').ServiceManifest[] },
 ): Promise<void> {
   // Register route collector hook FIRST, before any routes are registered
   // This allows us to collect all routes for the /routes endpoint
@@ -59,6 +60,8 @@ export async function registerRoutes(
 
   if (projectExecution) {
     await registerProjectCommandExecutionRoute(server, { registry, ...projectExecution });
+    await registerProjectActivityRoutes(server, { projectId: projectExecution.projectId, documentDatabase: platform.documentDatabase, config: platform.config,
+      transport: platform.getAdapter<IServiceTransport>('serviceTransport'), manifests: projectExecution.serviceManifests });
   }
 
   const initialSnapshot = registry.snapshot();
@@ -191,7 +194,7 @@ export async function registerRoutes(
 
   const runMount = async (): Promise<void> => {
     try {
-      await registerPluginRoutes(server, config, repoRoot, registry, readiness);
+      await registerPluginRoutes(server, config, repoRoot, registry, readiness, projectExecution?.projectId);
     } finally {
       await broadcastState();
     }

@@ -19,6 +19,10 @@ export interface WorkspaceMountInfo {
 }
 
 export interface WorkspaceMaterializeRequest {
+  /** Registered project root owning this workspace. */
+  projectRoot?: string;
+  /** Owning run identifier for providers supporting ownership checks. */
+  ownerRunId?: string;
   workspaceId?: string;
   tenantId?: string;
   namespace?: string;

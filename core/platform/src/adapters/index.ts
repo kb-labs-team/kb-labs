@@ -20,6 +20,8 @@ export type { AdapterManifestLoadResult, AdapterManifestSource } from "./adapter
 // Analytics
 export type {
   IAnalytics,
+  IPluginAnalytics,
+  PluginAnalyticsDailyQuery,
   AnalyticsContext,
   AnalyticsEvent,
   EventsQuery,
@@ -52,6 +54,8 @@ export type {
   LLMCacheScope,
   LLMStreamMode,
   LLMProtocolCapabilities,
+  LLMReasoningEffort,
+  LLMCapabilityOptions,
   LLMCacheCapability,
   LLMStreamCapability,
   LLMCacheDecisionTrace,
@@ -74,7 +78,7 @@ export type {
 export { TIER_ORDER, isTierHigher, isTierLower } from "./llm-types.js";
 
 // Embeddings
-export type { IEmbeddings } from "./embeddings.js";
+export type { IEmbeddings, EmbeddingUsageResult } from "./embeddings.js";
 
 // Cache
 export type { ICache } from "./cache.js";

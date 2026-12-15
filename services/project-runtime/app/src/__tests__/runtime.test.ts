@@ -22,6 +22,7 @@ import { buildServiceTools, mcpToolName } from "@kb-labs/mcp-app/project-module"
 import {
   createProjectRuntimeConfig,
   DEFAULT_PROJECT_MODULES,
+  selectProjectServiceDeclarations,
   type ProjectRuntimeModule,
 } from "../runtime.js";
 import {
@@ -64,6 +65,33 @@ describe("project MCP service tools", () => {
     const disabledNames = buildServiceTools(disabledManifests).map((tool) => tool.name);
     expect(disabledNames).not.toContain(mcpToolName("workflow", "workflow run"));
     expect(disabledNames.some((name) => name.startsWith("workflow__"))).toBe(false);
+  });
+
+  // case: S-348.4
+  it("selects only the requested optional project modules while keeping REST available", async () => {
+    const config = async (components: readonly ("workflow" | "mcp" | "studio")[]) =>
+      createProjectRuntimeConfig({
+        projectRoot: launcherFixtureRoot,
+        projectId: "prj_test",
+        listen: { host: "127.0.0.1", port: 0 },
+        token: TOKEN,
+        moduleUrl: launcherModuleUrl,
+        components,
+      });
+
+    for (const [components, expected] of [
+      [[], ["rest"]],
+      [["workflow"], ["rest", "workflow"]],
+      [["mcp"], ["rest", "mcp"]],
+      [["studio"], ["rest"]],
+      [["workflow", "mcp", "studio"], ["rest", "workflow", "mcp"]],
+    ] as const) {
+      const runtime = await config(components);
+      expect(runtime.modules.map((module) => module.id).filter((id) => id !== "guard").sort())
+        .toEqual([...expected].sort());
+      expect(selectProjectServiceDeclarations(components).map((service) => service.serviceId).sort())
+        .toEqual([...expected].sort());
+    }
   });
 
   // case: S-045.11

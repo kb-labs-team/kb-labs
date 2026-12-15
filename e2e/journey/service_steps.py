@@ -456,6 +456,7 @@ class Journey:
             "schema": "kb.qa-case-run/v2",
             "runId": self.run_id,
             "mode": self.mode,
+            "runnerSelector": self.runner_selector,
             "claims": [{"claimId": case_id, "kind": "journey", "status": result} for case_id, result in sorted(claims.items())],
         }
         if self.selection:

@@ -76,6 +76,25 @@ describe('ProjectsPage', () => {
     expect(screen.getByText('Running')).toBeDefined();
   });
 
+  // case: S-196.5
+  it('restores a registered active project and replaces stale IDs with the first registered project', async () => {
+    const projectA = makeEntry({ id: 'prj_a', name: 'Project A' });
+    const projectB = makeEntry({ id: 'prj_b', name: 'Project B' });
+    const listProjects = vi.fn().mockResolvedValue([projectA, projectB]);
+    const sources = { projects: { listProjects } as never };
+
+    window.localStorage.setItem('kb-studio-active-project', projectB.id);
+    const savedSelection = renderPage(sources, true);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Active project/ }).textContent).toContain(projectB.name));
+    expect(window.localStorage.getItem('kb-studio-active-project')).toBe(projectB.id);
+    savedSelection.unmount();
+
+    window.localStorage.setItem('kb-studio-active-project', 'stale-project-id');
+    renderPage(sources, true);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Active project/ }).textContent).toContain(projectA.name));
+    expect(window.localStorage.getItem('kb-studio-active-project')).toBe(projectA.id);
+  });
+
   it('shows the schedule lease keeping a project runtime warm', async () => {
     const listProjects = vi.fn().mockResolvedValue([
       makeEntry({ runtime: { state: 'ready', restarts: 0, keptRunningSchedules: 2 } }),
@@ -112,7 +131,7 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(screen.getByText(/no projects registered/i)).toBeDefined());
 
     fireEvent.click(screen.getAllByRole('button', { name: /add project/i })[0]!);
-    fireEvent.click(screen.getByRole('button', { name: /connect existing/i }));
+    fireEvent.click(screen.getByText('Connect existing', { exact: true }));
     await waitFor(() => expect(screen.getByLabelText(/project folder/i)).toBeDefined());
 
     fireEvent.change(screen.getByLabelText(/project folder/i), { target: { value: '/workspace/demo' } });
@@ -166,7 +185,7 @@ describe('ProjectsPage', () => {
 
     await waitFor(() => expect(screen.getByText(/no projects registered/i)).toBeDefined());
     fireEvent.click(screen.getAllByRole('button', { name: /add project/i })[0]!);
-    fireEvent.click(screen.getByRole('button', { name: /connect existing/i }));
+    fireEvent.click(screen.getByText('Connect existing', { exact: true }));
     fireEvent.change(screen.getByLabelText(/project name/i), { target: { value: 'existing-app' } });
     fireEvent.change(screen.getByLabelText(/project folder/i), { target: { value: '/workspace/existing-app' } });
 
@@ -231,7 +250,8 @@ describe('ProjectsPage', () => {
     expect((screen.getByLabelText(/parent folder/i) as HTMLInputElement).value).toBe('/workspace/manual-parent');
     expect(screen.getByLabelText(/parent folder/i).hasAttribute('disabled')).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Connect existing' }));
+    fireEvent.click(screen.getByText('Connect existing', { exact: true }));
+    expect((screen.getByRole('radio', { name: 'Connect existing' }) as HTMLInputElement).checked).toBe(true);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Choose project folder' })));
     expect((screen.getByLabelText(/project folder/i) as HTMLInputElement).value).toBe('/workspace/existing-project');
     expect(pickFolder).toHaveBeenCalledTimes(4);
@@ -257,14 +277,14 @@ describe('ProjectsPage', () => {
     fireEvent.change(screen.getByLabelText(/parent folder/i), { target: { value: '/workspace' } });
     fireEvent.change(screen.getByLabelText(/new folder name/i), { target: { value: 'created' } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: /^create project$/i })));
-    await waitFor(() => expect(screen.getByText('created-project', { selector: '.ant-select-selection-item' })).toBeDefined());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Active project/ }).textContent).toContain('created-project'));
 
     fireEvent.click(screen.getAllByRole('button', { name: /add project/i })[0]!);
-    fireEvent.click(screen.getByRole('button', { name: /connect existing/i }));
+    fireEvent.click(screen.getByText('Connect existing', { exact: true }));
     fireEvent.change(screen.getByLabelText(/project folder/i), { target: { value: '/workspace/connected' } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: /^connect project$/i })));
 
-    await waitFor(() => expect(screen.getByText('connected-project', { selector: '.ant-select-selection-item' })).toBeDefined());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Active project/ }).textContent).toContain('connected-project'));
     expect(window.localStorage.getItem('kb-studio-active-project')).toBe(connected.id);
   });
 });

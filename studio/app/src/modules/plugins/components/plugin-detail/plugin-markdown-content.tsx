@@ -5,6 +5,7 @@ export interface PluginMarkdownContentProps {
   loading: boolean;
   error: string | null;
   emptyText?: string;
+  plain?: boolean;
 }
 
 export function PluginMarkdownContent({
@@ -12,6 +13,7 @@ export function PluginMarkdownContent({
   loading,
   error,
   emptyText = 'No content available',
+  plain = false,
 }: PluginMarkdownContentProps) {
   if (loading) {
     return (
@@ -24,6 +26,7 @@ export function PluginMarkdownContent({
   if (content === null) {
     return <UIEmptyState description={emptyText} />;
   }
+  if (plain) return <UIMarkdownViewer content={content} style={{ padding: 0 }} />;
   return (
     <UICard>
       <UIMarkdownViewer content={content} />

@@ -855,7 +855,7 @@ func TestRealExtensionStorePassesContainerValidator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(filepath.Join(workspace, "node_modules/.bin/vitest"), "run", "tools/kb-create/v2/versionroot/testdata/store-seam.test.ts")
+	cmd := exec.Command(filepath.Join(workspace, "node_modules/.bin/vitest"), "run", "tools/kb-create/v2/versionroot/testdata/store-seam.test.ts", "--exclude", "**/.worktrees/**")
 	cmd.Dir = workspace
 	for _, value := range os.Environ() {
 		if !strings.HasPrefix(value, contracts.KBHomeEnv+"=") && !strings.HasPrefix(value, "HOME=") {

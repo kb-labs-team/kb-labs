@@ -1,3 +1,5 @@
+import type { LLMReasoningEffort } from '@kb-labs/sdk/adapters';
+
 /**
  * Sub-agent spawn types — shared between agent-core and agent-tools.
  *
@@ -28,6 +30,8 @@ export type SubAgentPreset = 'research' | 'execute' | 'review';
 export interface SpawnAgentRequest {
   /** Clear task description — the sub-agent has no context about parent's work. */
   task: string;
+  tier?: 'small' | 'medium' | 'large';
+  reasoningEffort?: LLMReasoningEffort;
   /** Preset determines which tools the child gets. Default: 'research'. */
   preset?: SubAgentPreset;
   /**

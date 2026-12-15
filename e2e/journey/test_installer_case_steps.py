@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import socket
 from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
@@ -23,6 +24,7 @@ from unittest.mock import patch
 import jsonl
 import installer_case_steps
 import journey_resources
+from journey_selection import read_journey_selection
 from test_catalog_exit_status import catalogued_exit
 from installer_case_steps import (_add_installed_manifest_requirement, _data, _seed_installed_fixture,
                                   cleanup_installer_fixture_root,
@@ -40,6 +42,8 @@ from installer_case_steps import (_add_installed_manifest_requirement, _data, _s
                                   assert_root_offset, run_json_install_project_step,
                                   installer_primary_host_guard, run_fixture_group,
                                   run_uninstall_decline_step, run_missing_project_request_steps, _service_ids_match,
+                                  start_historical_workflow_port_holder,
+                                  stop_historical_workflow_port_holder,
                                   _snapshot_installation_owned_tree, shim_owner_matches,
                                   assert_foreign_shim_diagnosis, assert_other_shim_diagnosis,
                                   assert_gateway_index_diagnosis, verify_installation_spellings,
@@ -54,6 +58,188 @@ from installer_case_steps import (assert_immutable_publish_conflict,
                                   assert_provenance_mismatch_refusal)
 from invocations import PtyCommandTimeout, decode_ux_error_result, read_kb_create_cli_result
 from journey_resources import active_platform_root, case_catalog_root
+
+
+class OptionalComponentPromptTests(unittest.TestCase):
+    def test_native_s348_home_is_preserved_when_installed_root_needs_recovery(self):
+        with tempfile.TemporaryDirectory(prefix="s348-preserve-parent-") as temporary:
+            parent = Path(temporary)
+            native_root = parent / "native"
+            native_root.mkdir()
+            with patch.dict(os.environ, {"KB_JOURNEY_NATIVE_ROOT": str(native_root)}):
+                with self.assertRaisesRegex(RuntimeError, "injected stop failure"):
+                    with installer_case_steps._temporary_installed_component_home("s348-recovery-", parent) as home:
+                        home_path = Path(home)
+                        platform = home_path / "platform"
+                        version = platform / "versions" / "1"
+                        receipt = version / ".kb" / "v2" / "receipt.json"
+                        receipt.parent.mkdir(parents=True)
+                        receipt.write_text("{}")
+                        (platform / "current").symlink_to(version.relative_to(platform), target_is_directory=True)
+                        raise RuntimeError("injected stop failure")
+                self.assertTrue(home_path.exists())
+                self.assertIn(home_path.resolve(), journey_resources.preserved_fixture_roots())
+                shutil.rmtree(home_path)
+                journey_resources.PRESERVED_FIXTURE_ROOTS.discard(home_path.resolve())
+
+    def test_s348_profile_environment_discards_inherited_project_and_platform_overrides(self):
+        with tempfile.TemporaryDirectory(prefix="s348-env-") as directory:
+            home = Path(directory) / "home"
+            project = home / "project"
+            project.mkdir(parents=True)
+            inherited = {
+                "HOME": "/shared/home",
+                "KB_HOME": "/shared/kb",
+                "KB_PLATFORM_ROOT": "/shared/platform",
+                "KB_PROJECT_ROOT": "/shared/project",
+                "KB_PROJECT_ID": "prj_shared",
+                "KB_NET_OFFSET": "200",
+                "OPENAI_API_KEY": "inherited-key",
+                "PATH": "/usr/bin",
+            }
+            child = installer_case_steps.component_profile_environment(
+                inherited, home, project, "s348-isolated")
+            self.assertEqual(child["HOME"], str(home.resolve()))
+            self.assertEqual(child["KB_PROJECT_ROOT"], str(project.resolve()))
+            self.assertNotIn("KB_PROJECT_ID", child)
+            for key in ("KB_HOME", "KB_PLATFORM_ROOT", "KB_NET_OFFSET", "OPENAI_API_KEY"):
+                self.assertNotIn(key, child)
+
+    def test_installed_matrix_covers_each_public_optional_selection_once(self):
+        self.assertEqual(installer_case_steps.optional_component_selection_matrix(), (
+            (), ("workflow",), ("mcp",), ("studio",),
+            ("workflow", "mcp"), ("workflow", "studio"),
+            ("mcp", "studio"), ("workflow", "mcp", "studio"),
+        ))
+
+    def test_s348_studio_browser_profiles_match_only_the_case_profiles(self):
+        profiles = {
+            selection: installer_case_steps.studio_component_browser_profile(selection)
+            for selection in installer_case_steps.optional_component_selection_matrix()
+        }
+        self.assertEqual(profiles[()], None)
+        self.assertEqual(profiles[("studio",)], "studio-only")
+        self.assertEqual(profiles[("workflow", "studio")], "workflow-studio")
+        self.assertEqual(profiles[("workflow", "mcp", "studio")], "all")
+        for selection in (("workflow",), ("mcp",), ("mcp", "studio"), ("workflow", "mcp")):
+            self.assertIsNone(profiles[selection], selection)
+
+    def test_s348_health_url_must_be_a_loopback_http_origin(self):
+        for health_url in ("http://127.0.0.1:45000/health", "http://[::1]:45000/health",
+                           "http://localhost:45000/health"):
+            with self.subTest(health_url=health_url):
+                self.assertEqual(installer_case_steps.loopback_gateway_origin(health_url),
+                                 health_url.split("/health")[0])
+        for health_url in ("http://example.test:45000/health", "http://0.0.0.0:45000/health",
+                           "file:///tmp/health", "http://user:pass@127.0.0.1:45000/health",
+                           "http://127.0.0.1:not-a-port/health", None, {"url": "http://127.0.0.1"}):
+            with self.subTest(health_url=health_url), self.assertRaises(ValueError):
+                installer_case_steps.loopback_gateway_origin(health_url)
+
+    def test_selected_service_graph_includes_transitive_dependencies(self):
+        bundle = {
+            "serviceSelection": {
+                "baselineServices": ["gateway"],
+                "optionalComponents": {"workflow": ["workflow"]},
+            },
+            "profiles": {"default": {"services": [
+                {"id": "gateway", "dependsOn": ["rest"]},
+                {"id": "workflow", "dependsOn": ["queue"]},
+                {"id": "rest", "dependsOn": []},
+                {"id": "queue", "dependsOn": ["state"]},
+                {"id": "state", "dependsOn": []},
+            ]}},
+        }
+        self.assertEqual(installer_case_steps.selected_component_service_ids(bundle, ("workflow",)),
+                         {"gateway", "workflow", "rest", "queue", "state"})
+
+    def test_unselected_project_routes_require_typed_not_found_in_local_scope(self):
+        missing_service = json.dumps({"ok": False, "error": {
+            "code": "KB_PROJECT_SERVICE_NOT_FOUND", "message": "Project service was not found.",
+        }}).encode()
+        installer_case_steps.assert_unselected_capability_absent(
+            404, missing_service, "workflow", expected_error_code="KB_PROJECT_SERVICE_NOT_FOUND")
+        with self.assertRaisesRegex(RuntimeError, "expected 404"):
+            installer_case_steps.assert_unselected_capability_absent(
+                401, missing_service, "MCP", expected_error_code="KB_PROJECT_SERVICE_NOT_FOUND")
+        with self.assertRaisesRegex(RuntimeError, "expected KB_PROJECT_SERVICE_NOT_FOUND"):
+            installer_case_steps.assert_unselected_capability_absent(
+                404, missing_service, "MCP", expected_error_code="KB_PROJECT_SERVICE_NOT_FOUND_WRONG")
+        # Studio's static route is not an envelope; absence is its ordinary 404.
+        installer_case_steps.assert_unselected_capability_absent(
+            404, b'{"statusCode":404,"error":"Not Found"}', "Studio")
+
+    def test_historical_workflow_port_holder_preserves_an_existing_listener(self):
+        with socket.socket() as existing:
+            existing.bind(("127.0.0.1", 0))
+            existing.listen(1)
+            port = existing.getsockname()[1]
+            self.assertIsNone(start_historical_workflow_port_holder(port))
+            self.assertGreaterEqual(existing.fileno(), 0)
+            with socket.socket() as probe:
+                self.assertEqual(probe.connect_ex(("127.0.0.1", port)), 0)
+
+    def test_historical_workflow_port_holder_stops_only_its_child_process(self):
+        process = start_historical_workflow_port_holder(0)
+        self.assertIsNotNone(process)
+        self.assertIsNone(process.poll())
+        stop_historical_workflow_port_holder(process)
+        self.assertIsNotNone(process.poll())
+
+    def test_installed_matrix_claims_the_installed_case_steps(self):
+        journey = installer_case_steps.run_installed_component_selection_matrix_step(
+            launcher="must-not-run", stable_index=Path("unused"), platform_root=Path("/tmp"),
+            selection=read_journey_selection({"KB_JOURNEY_CASES": "S-351.1",
+                                              "KB_JOURNEY_SELECTED_STEPS": "S-351.1"}),
+            env=None, registry="http://registry.invalid")
+        self.assertEqual(journey.steps[0].cases,
+                         ["S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5"])
+        self.assertEqual(journey.steps[0].status, "SKIPPED")
+
+    def test_machine_selection_journey_claims_installed_request_to_restart_path(self):
+        journey = installer_case_steps.run_machine_component_selection_step(
+            launcher="must-not-run", stable_index=Path("unused"), platform_root=Path("/tmp"),
+            selection=read_journey_selection({"KB_JOURNEY_CASES": "S-348.4",
+                                              "KB_JOURNEY_SELECTED_STEPS": "S-348.4"}),
+            env=None, registry="http://registry.invalid")
+        self.assertEqual(journey.steps[0].cases, ["S-348.7"])
+        self.assertEqual(journey.steps[0].status, "SKIPPED")
+
+    def test_extracts_component_choices_and_cli_only_option_from_tty_prompts(self):
+        transcript = (
+            "Set up KB Labs\n"
+            "Studio access [local, secured] (default local): \n"
+            "Optional components [Workflow, project MCP, Studio] (choose comma-separated IDs: workflow, mcp, studio; blank for none): \n"
+            "Plan: platform 2.0.0\n"
+        )
+        prompts = installer_case_steps.optional_component_selection_prompts(transcript)
+        self.assertEqual(prompts, ["Optional components [Workflow, project MCP, Studio] (choose comma-separated IDs: workflow, mcp, studio; blank for none):"])
+
+    def test_studio_access_mode_is_not_mistaken_for_optional_studio(self):
+        transcript = "Studio access [local, secured] (default local): \nPlan: platform 2.0.0\n"
+        self.assertEqual(installer_case_steps.optional_component_selection_prompts(transcript), [])
+
+    def test_s348_prompt_step_is_skipped_when_running_only_s351(self):
+        selection = read_journey_selection({
+            "KB_JOURNEY_CASES": "S-351.1",
+            "KB_JOURNEY_SELECTED_STEPS": "S-351.1",
+        })
+        journey = installer_case_steps.run_local_component_selection_prompt_step(
+            launcher="must-not-run", stable_index=Path("unused"), platform_root=Path("/tmp"),
+            selection=selection, env=None)
+        self.assertEqual(journey.steps[0].status, "SKIPPED")
+
+    def test_s348_prompt_step_runs_only_when_s348_is_selected(self):
+        selection = read_journey_selection({
+            "KB_JOURNEY_CASES": "S-348.6",
+            "KB_JOURNEY_SELECTED_STEPS": "S-348.6",
+        })
+        journey = installer_case_steps.Journey("local", "selection-test", selection=selection)
+        invoked = []
+        result = journey.step("component selection prompt", "platform.install",
+                              lambda: invoked.append(True), cases=["S-348.6"])
+        self.assertEqual(result.status, "PASS")
+        self.assertEqual(invoked, [True])
 
 
 class RequestPlanConfigRoundTripTests(unittest.TestCase):
@@ -1325,31 +1511,31 @@ class InstallerCaseStepsTest(unittest.TestCase):
             '{"ok":true,"data":{"operation":"apply","receipt":{},"logPath":"/tmp/apply.log"}}', "")
         self.assertEqual(_data(result, "apply")['operation'], "apply")
 
-    def test_root_offset_assertion_checks_services_and_transport_urls(self):
+    def test_gateway_offset_assertion_checks_only_gateway_and_preserves_service_metadata(self):
         plan = {"serviceGraph": {"services": [{"id": "gateway", "port": 4100},
-                                               {"id": "marketplace", "port": 5170}]},
+                                               {"id": "marketplace", "port": 5070}]},
                 "configPatches": [{"path": "/platform/adapterOptions", "json": json.dumps({
                     "serviceTransport": {"services": {
                         "gateway": {"url": "http://127.0.0.1:4100"},
-                        "marketplace": {"url": "http://127.0.0.1:5170"},
+                        "marketplace": {"url": "http://127.0.0.1:5070"},
                     }},
                 })}]}
         assert_root_offset(plan, {"gateway": 4000, "marketplace": 5070},
                            {"gateway": "http://127.0.0.1:4000",
                             "marketplace": "http://127.0.0.1:5070"}, 100, "secondary root")
         plan["serviceGraph"]["services"][1]["port"] = 5270
-        with self.assertRaisesRegex(RuntimeError, "service ports"):
+        with self.assertRaisesRegex(RuntimeError, "service graph metadata"):
             assert_root_offset(plan, {"gateway": 4000, "marketplace": 5070},
                                {"gateway": "http://127.0.0.1:4000",
                                 "marketplace": "http://127.0.0.1:5070"}, 100, "secondary root")
 
     def test_root_offset_preserves_external_transport_urls(self):
         plan = {"serviceGraph": {"services": [{"id": "gateway", "port": 4100},
-                                               {"id": "marketplace", "port": 5170}]},
+                                               {"id": "marketplace", "port": 5070}]},
                 "configPatches": [{"path": "/platform/adapterOptions", "json": json.dumps({
                     "serviceTransport": {"services": {
                         "gateway": {"url": "http://127.0.0.1:4100"},
-                        "marketplace": {"url": "http://127.0.0.1:5170"},
+                        "marketplace": {"url": "http://127.0.0.1:5070"},
                         "marketplace-registry": {"url": "http://127.0.0.1:5071"},
                     }},
                 })}]}
@@ -1360,7 +1546,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
 
         plan["configPatches"][0]["json"] = json.dumps({"serviceTransport": {"services": {
             "gateway": {"url": "http://127.0.0.1:4100"},
-            "marketplace": {"url": "http://127.0.0.1:5170"},
+            "marketplace": {"url": "http://127.0.0.1:5070"},
             "marketplace-registry": {"url": "https://registry.example.test:5071/api"},
         }}})
 
@@ -1370,7 +1556,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             "path": "/platform/adapterOptions/serviceTransport/services/marketplace-registry/url",
             "json": '"https://changed.example.test:5071/api"',
         })
-        with self.assertRaisesRegex(RuntimeError, "external service transport"):
+        with self.assertRaisesRegex(RuntimeError, "service transport URLs changed"):
             assert_root_offset(plan, base_ports, base_transport, 100, "secondary root")
 
     def test_service_transport_urls_include_nested_plan_overrides(self):
@@ -2134,7 +2320,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             primary, automatic, explicit = parent / "root-a", parent / "root-b", parent / "root-c"
             index = parent / "release-index.json"
             index.write_text("{}")
-            for root, port, service_port in ((primary, 4000, 5070), (automatic, 4100, 5170)):
+            for root, port, service_port in ((primary, 4000, 5070), (automatic, 4100, 5070)):
                 (root / ".kb/v2").mkdir(parents=True)
                 (root / ".kb/v2/receipt.json").write_text(json.dumps({
                     "verification": {"hostHealthUrl": f"http://127.0.0.1:{port}/health"},
@@ -2173,14 +2359,14 @@ class InstallerCaseStepsTest(unittest.TestCase):
                     port = int(args[args.index("--gateway-url") + 1].rsplit(":", 1)[1]) if "--gateway-url" in args else (
                         4300 if root.name == "root-d" else 4100)
                     plan_request = {"platformRoot": str(root), "gatewayUrl": f"http://127.0.0.1:{port}"}
-                    external_url = None
+                    external_url = "http://127.0.0.1:5071"
                     if "--config" in args:
                         config = json.loads(Path(args[args.index("--config") + 1]).read_text())
                         plan_request["serviceTransportURLs"] = config.get("serviceTransportURLs", {})
                         external_url = plan_request["serviceTransportURLs"].get("marketplace-registry")
                     services = {
                         "gateway": {"url": f"http://127.0.0.1:{port}"},
-                        "marketplace": {"url": f"http://127.0.0.1:{port + 1070}"},
+                        "marketplace": {"url": "http://127.0.0.1:5070"},
                     }
                     if external_url:
                         services["marketplace-registry"] = {"url": external_url}
@@ -2188,7 +2374,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                                         "host": {"healthUrl": f"http://127.0.0.1:{port}/health"},
                                         "serviceGraph": {"services": [
                                             {"id": "gateway", "port": port},
-                                            {"id": "marketplace", "port": port + 1070},
+                                            {"id": "marketplace", "port": 5070},
                                         ]}, "configPatches": [{"path": "/platform/adapterOptions", "json": json.dumps({
                                             "serviceTransport": {"services": services},
                                         })}]}}
@@ -2201,7 +2387,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 (active / ".kb/v2").mkdir(parents=True)
                 services = {
                     "gateway": {"url": f"http://127.0.0.1:{port}"},
-                    "marketplace": {"url": f"http://127.0.0.1:{int(port) + 1070}"},
+                    "marketplace": {"url": "http://127.0.0.1:5070"},
                 }
                 for service_id, url in request.get("serviceTransportURLs", {}).items():
                     services[service_id] = {"url": url}
@@ -2209,7 +2395,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                            "plan": {"request": request,
                              "serviceGraph": {"services": [
                                {"id": "gateway", "port": int(port)},
-                               {"id": "marketplace", "port": int(port) + 1070},
+                               {"id": "marketplace", "port": 5070},
                            ]}, "configPatches": [{"path": "/platform/adapterOptions", "json": json.dumps({
                                "serviceTransport": {"services": services},
                            })}]}}
@@ -2234,7 +2420,8 @@ class InstallerCaseStepsTest(unittest.TestCase):
                          str(explicit.parent / "pc001-explicit-gateway-project"))
         self.assertEqual(install_requests[0]["gatewayUrl"], "http://127.0.0.1:4200")
         self.assertEqual(install_requests[0]["serviceTransportURLs"],
-                         {"marketplace-registry": "http://127.0.0.1:5071"})
+                         {"marketplace": "http://127.0.0.1:5070",
+                          "marketplace-registry": "http://127.0.0.1:5071"})
         self.assertEqual(calls[3][calls[3].index("--platform-root") + 1], str(explicit.parent / "root-d"))
 
     def test_port_conflict_claim_binds_the_gateway_port_from_the_plan(self):
@@ -2863,7 +3050,8 @@ class InstallerCaseStepsTest(unittest.TestCase):
                         "S-181.3", "S-181.4", "S-181.5", "S-181.6", "S-181.7", "S-025.1", "S-025.2", "S-054.23",
                         "S-025.3", "S-025.4", "S-025.5", "S-025.6", "S-191.7",
                         "S-053.2", "S-053.3", "S-053.4", "S-053.5", "S-053.6", "S-053.7", "S-053.8",
-                        "S-187.4", "S-187.5", "S-187.6", "S-187.9", "S-187.11", "S-187.12", "S-124.14"}
+                        "S-187.4", "S-187.5", "S-187.6", "S-187.9", "S-187.11", "S-187.12", "S-124.14",
+                        "S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5", "S-348.6", "S-348.7"}
             self.assertEqual(set(claims), expected)
             self.assertEqual(owners["S-023.17"], "install, update twice, restart, and uninstall inside a fresh container")
             blocked = {"PC-001.5", "S-023.16", "S-223.3", "S-181.6"}

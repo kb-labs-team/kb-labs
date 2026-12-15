@@ -7,7 +7,9 @@
 import { defineHandler, rethrowForRest, useAnalytics, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
 import type { CorrectionRequest, CorrectionResponse } from '../../contracts/index.js';
 import { AGENT_ANALYTICS_EVENTS } from '../../contracts/index.js';
+import { publishSession } from '../session-transport.js';
 import { RunManager } from '../run-manager.js';
+import { resolve } from 'node:path';
 
 export default defineHandler({
   async execute(
@@ -26,7 +28,7 @@ export default defineHandler({
 
       const run = RunManager.get(runId);
 
-      if (!run) {
+      if (!run || (run.projectRoot && resolve(run.projectRoot) !== resolve(ctx.cwd))) {
         return {
           correctionId: '',
           routedTo: [],
@@ -44,20 +46,26 @@ export default defineHandler({
         };
       }
 
-      // Inject correction into the running agent via the public IAgentRunner API
+      if (body.targetAgentId && body.targetAgentId !== run.agent?.agentId) {
+        return { correctionId: '', routedTo: [], reason: 'Target agent is unavailable', applied: false };
+      }
+
+      // Application is acknowledged when the runner consumes the correction.
       const correctionId = `corr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      run.agent?.injectUserContext(body.message);
+      const routed = RunManager.routeCorrection(runId, correctionId, body.message, payload => {
+        if (run.sessionId) { void publishSession(ctx, run.sessionId, payload); }
+      });
       const result: CorrectionResponse = {
-        correctionId,
-        routedTo: [run.agent?.agentId ?? runId],
-        reason: 'Injected via injectUserContext',
-        applied: !!run.agent,
+        correctionId: routed ? correctionId : '',
+        routedTo: routed && run.agent ? [run.agent.agentId] : [],
+        reason: routed ? 'Routed to the running agent' : 'No live agent is available',
+        applied: false,
       };
 
       // Track correction
       const analytics = useAnalytics();
-      await analytics?.track(
-        result.applied ? AGENT_ANALYTICS_EVENTS.CORRECTION_APPLIED : AGENT_ANALYTICS_EVENTS.CORRECTION_REJECTED,
+      if (!routed) { await analytics?.track(
+        AGENT_ANALYTICS_EVENTS.CORRECTION_REJECTED,
         {
           runId,
           correctionId: result.correctionId,
@@ -65,7 +73,7 @@ export default defineHandler({
           messageLength: body.message.length,
           targetAgentId: body.targetAgentId,
         }
-      );
+      ); }
 
       ctx.platform.logger.info(
         `[correct-handler] Correction ${result.correctionId} routed to: ${result.routedTo.join(', ')}`

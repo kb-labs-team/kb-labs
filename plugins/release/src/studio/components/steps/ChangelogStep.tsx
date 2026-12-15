@@ -10,16 +10,14 @@ import {
   UISpin,
   UISpace,
   UIMessage,
-  UIInputTextArea,
-  UIRow,
-  UICol,
+  UIMarkdownEditor,
   UITypographyText,
   UICheckbox,
   UITag,
   UIIcon,
   UIMarkdownViewer,
 } from '@kb-labs/sdk/studio';
-import { useData, useMutateData, useTheme } from '@kb-labs/sdk/studio';
+import { useData, useMutateData } from '@kb-labs/sdk/studio';
 import type {
   ChangelogResponse,
   GenerateChangelogRequest,
@@ -34,7 +32,6 @@ interface ChangelogStepProps {
 }
 
 export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStepProps) {
-  const { antdToken: token } = useTheme();
   const [editMode, setEditMode] = React.useState(true);
   const [markdown, setMarkdown] = React.useState('');
   const [hasUnsavedChanges, setHasUnsavedChanges] = React.useState(false);
@@ -93,8 +90,8 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
     }
   };
 
-  const handleMarkdownChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setMarkdown(e.target.value);
+  const handleMarkdownChange = (value: string) => {
+    setMarkdown(value);
     setHasUnsavedChanges(true);
   };
 
@@ -176,40 +173,20 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
         </UISpace>
       }
     >
-      <UIRow gutter={16}>
-        <UICol span={editMode ? 12 : 24}>
-          {editMode ? (
-            <UIInputTextArea
-              value={markdown}
-              onChange={handleMarkdownChange}
-              rows={20}
-              style={{ fontFamily: 'monospace', fontSize: 13, height: 450 }}
-              placeholder="Write your changelog in Markdown..."
-            />
-          ) : (
-            <div style={{ maxHeight: 500, overflow: 'auto' }}>
-              <UIMarkdownViewer content={markdown} />
-            </div>
-          )}
-        </UICol>
-        {editMode && (
-          <UICol span={12}>
-            <div style={{
-              border: `1px solid ${token.colorBorder}`,
-              borderRadius: token.borderRadius,
-              height: 450,
-              overflow: 'auto',
-              padding: 12,
-              background: token.colorFillTertiary,
-            }}>
-              <UITypographyText type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 8 }}>
-                Preview
-              </UITypographyText>
-              <UIMarkdownViewer content={markdown} />
-            </div>
-          </UICol>
-        )}
-      </UIRow>
+      {editMode ? (
+        <UIMarkdownEditor
+          value={markdown}
+          onChange={handleMarkdownChange}
+          preview="split"
+          rows={20}
+          aria-label="Changelog Markdown"
+          placeholder="Write your changelog in Markdown..."
+        />
+      ) : (
+        <div style={{ maxHeight: 500, overflow: 'auto' }}>
+          <UIMarkdownViewer content={markdown} />
+        </div>
+      )}
 
       {hasUnsavedChanges && (
         <div style={{ marginTop: 16, textAlign: 'center' }}>

@@ -24,6 +24,7 @@ import type {
  * Observability data source interface
  */
 export interface ObservabilityDataSource {
+  readonly projectId?: string;
   /**
    * Get State Broker statistics
    */

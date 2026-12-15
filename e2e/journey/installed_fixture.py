@@ -97,6 +97,13 @@ def layout_relative(identity: str, suffix: str) -> str:
     return str(base / child)
 
 
+def saved_release_index(home: str | Path, environment: Mapping[str, str] | None = None) -> Path:
+    """Resolve install.sh's release-index path from the same XDG data root it uses."""
+    env = os.environ if environment is None else environment
+    data_root = Path(env.get("XDG_DATA_HOME") or (Path(home) / ".local" / "share"))
+    return data_root / "kb-create" / "release-index.json"
+
+
 def unused_loopback_gateway_url() -> str:
     """Select a currently unused loopback port for an isolated product fixture."""
     with socket.socket() as probe:
@@ -488,12 +495,21 @@ def stop_fixture_host(root: Path, launcher: str, run_command: Callable[..., Comp
     from platform_update_steps import _json_command
 
     receipt_path = installed_path(root, "currentLink", ".kb/v2/receipt.json")
-    if receipt_path.is_file():
-        status = _json_command(run_command, [launcher, "status", "--platform-root", str(root), "--json"],
-                               f"host lifecycle status for {root}")
-        if status.get("host", {}).get("state") == "running":
-            _json_command(run_command, [launcher, "stop", "--platform-root", str(root), "--json"],
-                          f"stop fixture host for {root}")
+    if not receipt_path.is_file():
+        return
+    status_args = [launcher, "status", "--platform-root", str(root), "--json"]
+    stop_args = [launcher, "stop", "--platform-root", str(root), "--json"]
+    status = _json_command(run_command, status_args, f"host lifecycle status for {root}")
+    initial_host = status.get("host")
+    if (status.get("running") is True
+            or isinstance(initial_host, dict) and initial_host.get("state") == "running"):
+        _json_command(run_command, stop_args, f"stop fixture host for {root}")
+        status = _json_command(run_command, status_args, f"verify stopped fixture host for {root}")
+    pid_record = root / layout_value("hostStateDirectory") / "host.pid"
+    host = status.get("host")
+    if (status.get("running") is not False or not isinstance(host, dict)
+            or host.get("state") != "stopped" or pid_record.exists()):
+        raise RuntimeError(f"host status did not confirm stopped fixture at {root}")
 
 
 def cleanup_fixture_root(root: Path, launcher: str, run_command: Callable[..., CompletedProcess]) -> None:

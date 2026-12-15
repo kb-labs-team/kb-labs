@@ -14,9 +14,11 @@ import type {
   LLMTool,
   LLMToolCall,
   LLMProtocolCapabilities,
+  LLMCapabilityOptions,
   LLMExecutionPolicy,
 } from "@kb-labs/sdk/adapters";
 import { createErrorEnvelope } from "@kb-labs/sdk/errors";
+import { partialToolText } from './tool-text-stream.js';
 import { VIBEPROXY_MODEL_CONFIG_KEY } from './manifest.js';
 
 /**
@@ -33,6 +35,8 @@ export interface VibeProxyLLMConfig {
   timeout?: number;
   /** Default max output tokens when caller does not specify. Overrides the hardcoded 4096. */
   defaultMaxTokens?: number;
+  /** Enable only when the proxy and all models routed through it support Messages output_config.effort. */
+  reasoningEffortSupported?: boolean;
 }
 
 /** Default max output tokens — avoids hitting the 4096 hardcoded limit mid-response. */
@@ -57,6 +61,7 @@ interface VibeProxyMessagesRequest {
   }>;
   system?: string;
   temperature?: number;
+  output_config?: { effort: 'low' | 'medium' | 'high' };
   stop_sequences?: string[];
   tools?: Array<{
     name: string;
@@ -108,6 +113,7 @@ export class VibeProxyLLM implements ILLM {
   private configuredModel: string;
   private timeout: number;
   private defaultMaxTokens: number;
+  private reasoningEffortSupported: boolean;
 
   constructor(config: VibeProxyLLMConfig = {}) {
     this.baseURL =
@@ -128,9 +134,10 @@ export class VibeProxyLLM implements ILLM {
     this.configuredModel = config.model;
     this.timeout = config.timeout ?? 120000;
     this.defaultMaxTokens = config.defaultMaxTokens ?? DEFAULT_MAX_TOKENS;
+    this.reasoningEffortSupported = config.reasoningEffortSupported === true;
   }
 
-  getProtocolCapabilities(): LLMProtocolCapabilities {
+  getProtocolCapabilities(options?: LLMCapabilityOptions): LLMProtocolCapabilities {
     return {
       cache: {
         supported: true,
@@ -138,7 +145,16 @@ export class VibeProxyLLM implements ILLM {
         scopes: ["prefix", "segments", "full_request"],
       },
       stream: { supported: true },
+      reasoningEfforts: this.reasoningEffortSupported && (!options?.model || options.model === this.configuredModel) ? ['low', 'medium', 'high'] : [],
     };
+  }
+
+  private applyReasoningEffort(body: VibeProxyMessagesRequest, options?: LLMOptions): void {
+    if (!options?.reasoningEffort) return;
+    if (!this.getProtocolCapabilities({ model: options.model }).reasoningEfforts?.includes(options.reasoningEffort)) {
+      throw new Error('Configured VibeProxy model does not support reasoning effort');
+    }
+    body.output_config = { effort: options.reasoningEffort };
   }
 
   /**
@@ -357,6 +373,7 @@ export class VibeProxyLLM implements ILLM {
     if (options?.stop) {
       requestBody.stop_sequences = options.stop;
     }
+    this.applyReasoningEffort(requestBody, options);
 
     const response = await this.request<VibeProxyMessagesResponse>(
       "/v1/messages",
@@ -373,7 +390,7 @@ export class VibeProxyLLM implements ILLM {
       usage: {
         promptTokens: response.usage.input_tokens,
         completionTokens: response.usage.output_tokens,
-        cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
+        cacheReadTokens: response.usage.cache_read_input_tokens ?? undefined,
         cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
         providerUsage: {
           stopReason: response.stop_reason,
@@ -393,6 +410,7 @@ export class VibeProxyLLM implements ILLM {
     if (options?.systemPrompt) requestBody.system = options.systemPrompt;
     if (options?.temperature !== undefined) requestBody.temperature = options.temperature;
     if (options?.stop) requestBody.stop_sequences = options.stop;
+    this.applyReasoningEffort(requestBody, options);
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeout);
@@ -453,6 +471,105 @@ export class VibeProxyLLM implements ILLM {
     }
   }
 
+  private async requestToolStream(body: VibeProxyMessagesRequest, options: LLMToolCallOptions): Promise<VibeProxyMessagesResponse> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.timeout);
+    const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      const response = await fetch(`${this.baseURL}/v1/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': this.apiKey,
+          ...this.buildExecutionHeaders(options.execution), ...this.buildTraceHeaders(options) },
+        body: JSON.stringify({ ...body, stream: true }), signal,
+      });
+      if (!response.ok) { throw await this.providerHttpError(response); }
+      if (response.headers.get('content-type')?.includes('application/json')) {
+        return await response.json() as VibeProxyMessagesResponse;
+      }
+      if (!response.body) { throw new Error('VibeProxy stream response did not contain a body.'); }
+      const result: VibeProxyMessagesResponse = {
+        id: '', type: 'message', role: 'assistant', model: body.model, content: [],
+        stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 },
+      };
+      let stopped = false;
+      const blocks = new Map<number, { type: 'text' | 'tool_use'; text: string; id: string; name: string; json: string; emitted: string; input: unknown }>();
+      const accept = (data: string) => {
+        const event = JSON.parse(data) as {
+          type: string; index?: number;
+          message?: { id?: string; model?: string; usage?: Partial<VibeProxyMessagesResponse['usage']> };
+          content_block?: { type: string; text?: string; id?: string; name?: string; input?: unknown };
+          delta?: { type?: string; text?: string; partial_json?: string; stop_reason?: VibeProxyMessagesResponse['stop_reason'] };
+          usage?: Partial<VibeProxyMessagesResponse['usage']>;
+          error?: { message?: string };
+        };
+        if (event.type === 'error') { throw new Error(event.error?.message ?? 'VibeProxy stream failed.'); }
+        if (event.type === 'message_stop') { stopped = true; }
+        if (event.type === 'message_start') {
+          result.id = event.message?.id ?? result.id;
+          result.model = event.message?.model ?? result.model;
+          Object.assign(result.usage, event.message?.usage);
+        }
+        if (event.type === 'message_delta') {
+          result.stop_reason = event.delta?.stop_reason ?? result.stop_reason;
+          Object.assign(result.usage, event.usage);
+        }
+        const index = event.index ?? 0;
+        if (event.type === 'content_block_start' && event.content_block) {
+          const block = event.content_block;
+          if (block.type !== 'text' && block.type !== 'tool_use') { return; }
+          blocks.set(index, { type: block.type, text: block.text ?? '', id: block.id ?? '',
+            name: block.name ?? '', json: '', emitted: '', input: block.input ?? {} });
+          if (block.type === 'text' && block.text) { options.onTextDelta?.(block.text); }
+        }
+        const block = blocks.get(index);
+        if (!block) { return; }
+        if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta' && block.type === 'text') {
+          const text = event.delta.text ?? '';
+          block.text += text;
+          if (text) { options.onTextDelta?.(text); }
+        }
+        if (event.type === 'content_block_delta' && event.delta?.type === 'input_json_delta' && block.type === 'tool_use') {
+          block.json += event.delta.partial_json ?? '';
+          if (options.streamToolText && block.name === options.streamToolText.toolName) {
+            const answer = partialToolText(block.json, options.streamToolText.field);
+            if (answer.startsWith(block.emitted) && answer.length > block.emitted.length) {
+              options.onTextDelta?.(answer.slice(block.emitted.length));
+              block.emitted = answer;
+            }
+          }
+        }
+      };
+      reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let pending = '';
+      for (;;) {
+        const read = await reader.read();
+        pending += decoder.decode(read.value, { stream: !read.done });
+        let boundary = /\r?\n\r?\n/.exec(pending);
+        while (boundary) {
+          const frame = pending.slice(0, boundary.index).replace(/\r\n/g, '\n');
+          pending = pending.slice(boundary.index + boundary[0].length);
+          const data = frame.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+          if (data) { accept(data); }
+          boundary = /\r?\n\r?\n/.exec(pending);
+        }
+        if (read.done) { break; }
+      }
+      if (!stopped) { throw new Error('VibeProxy stream ended before message_stop.'); }
+      for (const block of blocks.values()) {
+        if (block.type === 'text') { result.content.push({ type: 'text', text: block.text }); }
+        else { result.content.push({ type: 'tool_use', id: block.id, name: block.name,
+          input: block.json ? JSON.parse(block.json) : block.input }); }
+      }
+      return result;
+    } finally {
+      reader?.releaseLock();
+      controller.abort();
+      clearTimeout(timeout);
+    }
+  }
+
   /**
    * Chat with native tool calling support.
    */
@@ -490,8 +607,11 @@ export class VibeProxyLLM implements ILLM {
     if (options?.stop) {
       requestBody.stop_sequences = options.stop;
     }
+    this.applyReasoningEffort(requestBody, options);
 
-    const response = await this.request<VibeProxyMessagesResponse>(
+    const response = options.onTextDelta
+      ? await this.requestToolStream(requestBody, options)
+      : await this.request<VibeProxyMessagesResponse>(
       "/v1/messages",
       requestBody,
       {
@@ -508,7 +628,7 @@ export class VibeProxyLLM implements ILLM {
       usage: {
         promptTokens: response.usage.input_tokens,
         completionTokens: response.usage.output_tokens,
-        cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
+        cacheReadTokens: response.usage.cache_read_input_tokens ?? undefined,
         cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
         providerUsage: {
           stopReason: response.stop_reason,

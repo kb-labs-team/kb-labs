@@ -42,7 +42,7 @@ import type {
   PluginContextDescriptor,
   RestHostContext,
 } from "@kb-labs/plugin-contracts";
-import { DEFAULT_PERMISSIONS } from "@kb-labs/plugin-contracts";
+import { DEFAULT_PERMISSIONS, getHandlerPermissions, restrictActivityPermissions, restrictAnalyticsReadPermissions } from "@kb-labs/plugin-contracts";
 import { toErrorEnvelope } from "@kb-labs/core-platform";
 import {
   createUxFailureResult,
@@ -60,6 +60,11 @@ import { createExecutionId, normalizeHeaders } from "../utils.js";
 export interface MountRoutesOptions {
   /** Execution backend */
   backend: ExecutionBackend;
+
+  /** Resolve identity from the host authentication boundary. */
+  resolveIdentity?: (request: FastifyRequest) => {
+    projectId: string; tenantId: string; permissions: readonly string[];
+  } | undefined;
 
   /** Plugin root directory */
   pluginRoot: string;
@@ -136,7 +141,11 @@ export async function mountRoutes(
           (req.headers["x-request-id"] as string) || createExecutionId();
         const traceId =
           (req.headers["x-trace-id"] as string) || createExecutionId();
-        const tenantId = req.headers["x-tenant-id"] as string | undefined;
+        const identity = options.resolveIdentity?.(req);
+        const tenantId = identity?.tenantId;
+        const handlerPermissions = getHandlerPermissions(manifest, 'rest', `${route.method} ${route.path}`);
+        const declared = manifest.permissions ? handlerPermissions : { ...DEFAULT_PERMISSIONS, ...handlerPermissions };
+        const permissions = restrictAnalyticsReadPermissions(restrictActivityPermissions(declared, identity?.permissions), identity?.permissions);
         const executionId = createExecutionId();
 
         try {
@@ -151,7 +160,7 @@ export async function mountRoutes(
             body: req.body,
             requestId,
             traceId,
-            tenantId,
+            ...(tenantId ? { tenantId } : {}),
           };
 
           const descriptor: PluginContextDescriptor = {
@@ -159,7 +168,8 @@ export async function mountRoutes(
             pluginId: manifest.id,
             pluginVersion: manifest.version,
             requestId,
-            permissions: manifest.permissions ?? DEFAULT_PERMISSIONS,
+            ...(identity ? { projectId: identity.projectId, tenantId: identity.tenantId } : {}),
+            permissions,
             hostContext,
             configSection: manifest.configSection,
           };

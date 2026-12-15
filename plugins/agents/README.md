@@ -29,6 +29,20 @@ editing, and post-mortem debugging from a trace file.
 - Real-time event streaming over WebSocket
 - Studio UI for visual session management
 
+### Tool discovery
+
+An agent starts with a small set of tools for reading files, searching,
+running commands, asking the user and reporting results. Plan mode also
+includes plan tools. The agent can call `tool_search` with a name or group,
+such as `filesystem` or `memory`. Matching permitted tools become available
+on the next model request for that run. Other runs start with their own
+tool sets. Existing tool permissions still apply.
+
+Small MCP catalogs remain directly available. Large catalogs use their
+server's search and call tools to inspect and invoke allowed operations.
+The Studio context inspector separates base and dynamically loaded
+definitions and shows MCP definitions separately.
+
 ---
 
 ## Requirements
@@ -189,6 +203,14 @@ Access via **Studio → Agent** in the sidebar.
 - Trace toolchain: stats, filter, iteration, context, diagnose
 - File change history with rollback
 - Quality reporting
+
+## Context sources
+
+The context inspector estimates input from the latest model request. Expand
+Source breakdown to inspect core instructions, project guidance, skills and
+runtime context by name. Counts use a character estimate and can differ from
+provider billing. Identical handoff and working summaries are included once;
+distinct summaries remain available to the agent.
 
 ---
 

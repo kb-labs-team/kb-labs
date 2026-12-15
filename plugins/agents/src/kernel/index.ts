@@ -474,7 +474,9 @@ function renderPromptSections(state: KernelState, selection: PromptContextSelect
   if (selection.includePreviousRunHandoff && state.handoff?.summary) {
     lines.push('', '# Previous Run Handoff', state.handoff.summary);
   }
-  if (selection.includeWorkingSummary && state.memory.latestSummary) {
+  const handoffSummary = selection.includePreviousRunHandoff ? state.handoff?.summary.trim() : undefined;
+  if (selection.includeWorkingSummary && state.memory.latestSummary &&
+      state.memory.latestSummary.trim() !== handoffSummary) {
     lines.push('', '# Working Summary', state.memory.latestSummary);
   }
   const relevantPendingActions = state.memory.pendingActions

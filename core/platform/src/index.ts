@@ -73,6 +73,7 @@ export type { EntityManifestKind } from "./entity-manifest-kind.js";
 export type { AdapterManifestLoadResult, AdapterManifestSource } from "./adapters/adapter-manifest-loader.js";
 
 export type { IAnalytics } from "./adapters/analytics.js";
+export { assertLLMReasoningEffort } from "./adapters/llm.js";
 
 export type {
   IVectorStore,
@@ -92,6 +93,8 @@ export type {
   LLMCacheScope,
   LLMStreamMode,
   LLMProtocolCapabilities,
+  LLMReasoningEffort,
+  LLMCapabilityOptions,
   LLMCacheCapability,
   LLMStreamCapability,
   LLMCacheDecisionTrace,
@@ -134,7 +137,7 @@ export {
   unwrapScopedAnalytics,
 } from "./wrappers/scoped-analytics.js";
 
-export type { IEmbeddings } from "./adapters/embeddings.js";
+export type { IEmbeddings, EmbeddingUsageResult } from "./adapters/embeddings.js";
 
 export type { ICache } from "./adapters/cache.js";
 
@@ -402,3 +405,19 @@ export type {
 } from "./adapters/service-transport.js";
 
 export { resolveKbHome, credentialsFilePath, sessionFilePath, agentConfigPath, agentSocketPath, completionCachePath, projectSettingsFilePath, projectOverlaysDirPath } from './kb-home.js';
+
+export * from './activity-error-envelope.js';
+export * from './activity.js';
+export * from './activity-runtime.js';
+
+export * from './activity-host.js';
+
+export * from './plugin-activity.js';
+
+export * from './analytics-read-host.js';
+
+export type { UsagePricingConfig, LLMTokenRates, EmbeddingTokenRates, PricingSource } from './usage-pricing.js';
+
+export type { IPluginAnalytics } from './adapters/analytics.js';
+
+export { isTransientEventTopic, withTransientEventBus } from './transient-event-bus.js';

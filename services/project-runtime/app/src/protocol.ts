@@ -37,6 +37,7 @@ export const RUNTIME_ARGS = {
   projectId: "--project-id",
   listen: "--listen",
   parentPid: "--parent-pid",
+  components: "--components",
 } as const;
 
 /** Authenticated runtime aggregate endpoint used only by the supervising host. */

@@ -35,6 +35,8 @@ import { HttpProjectPluginsSource } from './sources/http-project-plugins-source'
 import { HttpMarketplaceRegistrySource } from './sources/http-marketplace-registry-source';
 import { HttpMarketplaceInventorySource } from './sources/http-marketplace-inventory-source';
 import { HttpClient } from './client/http-client';
+import { HttpActivitySource, type ActivitySource } from './sources/activity-source';
+import { MockActivitySource } from './mocks/mock-activity-source';
 
 export interface DataSourcesConfig {
   mode: 'mock' | 'http';
@@ -46,6 +48,7 @@ export interface DataSourcesConfig {
 }
 
 export interface DataSources {
+  activity: ActivitySource;
   system: SystemDataSource;
   workflow: WorkflowDataSource;
   cache: CacheDataSource;
@@ -63,6 +66,7 @@ export interface DataSources {
 export function createDataSources(config: DataSourcesConfig): DataSources {
   if (config.mode === 'mock') {
     return {
+      activity: new MockActivitySource(),
       system: new MockSystemSource(),
       workflow: new MockWorkflowSource(),
       cache: new MockCacheSource(),
@@ -82,9 +86,10 @@ export function createDataSources(config: DataSourcesConfig): DataSources {
   const client = new HttpClient(baseUrl, config.token);
 
   return {
+    activity: new HttpActivitySource(client, config.projectId),
     system: new HttpSystemSource(client),
     workflow: new HttpWorkflowSource(client, config.projectId),
-    cache: new HttpCacheSource(client),
+    cache: new HttpCacheSource(client, config.projectId),
     observability: new HttpObservabilitySource(client, config.projectId),
     analytics: new HttpAnalyticsSource(client, config.projectId),
     adapters: new HttpAdaptersSource(client, config.projectId),

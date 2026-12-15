@@ -5,6 +5,7 @@
  */
 
 export * from './UIModal';
+export * from './UICommandPalette';
 export * from './UITooltip';
 export * from './UIDrawer';
 export * from './UIPopconfirm';

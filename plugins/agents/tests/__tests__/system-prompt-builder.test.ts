@@ -28,13 +28,13 @@ describe('SystemPromptBuilder', () => {
 
   it('includes delegation section for main agents', async () => {
     const prompt = await builder.build(makeInput({ isSubAgent: false }));
-    expect(prompt).toContain('task_submit');
+    expect(prompt).toContain('tool_search for delegation');
     expect(prompt).toContain('Delegation');
   });
 
   it('excludes delegation section for sub-agents', async () => {
     const prompt = await builder.build(makeInput({ isSubAgent: true }));
-    expect(prompt).not.toContain('task_submit');
+    expect(prompt).not.toContain('# Delegation');
   });
 
   it('includes session continuity note when session present', async () => {

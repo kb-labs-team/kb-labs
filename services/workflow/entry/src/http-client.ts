@@ -16,12 +16,12 @@ import type {
   WorkflowHealthResponse,
 } from '@kb-labs/workflow-contracts';
 import type { ServiceCommandRequestCapability } from '@kb-labs/plugin-contracts';
-import { deriveProjectId, getHostServiceAddress, useEnv } from '@kb-labs/sdk';
+import { getHostServiceAddress, useEnv } from '@kb-labs/sdk';
 import { gatewayApiFetch } from '@kb-labs/sdk/gateway';
 import { projectWorkflowRoute } from '@kb-labs/workflow-contracts/routes';
 import { workflowServiceCommands } from '@kb-labs/workflow-contracts/service-commands';
 import { isUxResult } from '@kb-labs/core-platform/ux-result';
-import type { ErrorCode } from '@kb-labs/core-platform/error-envelope';
+import { createErrorEnvelope, type ErrorCode } from '@kb-labs/core-platform/error-envelope';
 
 function responseErrorMessage(payload: unknown): string {
   if (payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string') {
@@ -158,10 +158,14 @@ export interface DaemonClientOptions {
 
 /** Build the only installed workflow API address: through the project gateway route. */
 export function getWorkflowDaemonUrl(
-  projectId = useEnv('KB_PROJECT_ID') ?? deriveProjectId(process.cwd()),
+  projectId?: string,
 ): string {
   if (!projectId) {
-    throw new Error('Workflow needs a registered project. Run `kb project add` from the project directory, then retry.');
+    const message = 'Workflow needs an explicit trusted project context. No project ID was sent to the selected Gateway.';
+    const hint = 'Use the configured local or verified installed Gateway without the override, then retry.';
+    throw Object.assign(new Error(message), {
+      envelope: createErrorEnvelope('KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED', { message, hint }),
+    });
   }
   const gatewayUrl = getHostServiceAddress('gateway', {
     KB_GATEWAY_URL: useEnv('KB_GATEWAY_URL'),
@@ -173,8 +177,7 @@ export class WorkflowDaemonClient {
   private readonly baseUrl: string;
 
   constructor(options: DaemonClientOptions = {}) {
-    const projectId = options.projectId ?? useEnv('KB_PROJECT_ID') ?? deriveProjectId(process.cwd());
-    this.baseUrl = options.url ?? getWorkflowDaemonUrl(projectId);
+    this.baseUrl = options.url ?? getWorkflowDaemonUrl(options.projectId);
   }
 
   private async authorizedFetch(url: string, init?: RequestInit): Promise<Response> {

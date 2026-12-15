@@ -38,14 +38,15 @@ const READ_ONLY_TOOLS = new Set([
   'find_definition',
   'code_stats',
   'memory_get',
-  'memory_preference',
-  'memory_constraint',
-  'memory_finding',
-  'memory_blocker',
   'archive_recall',
   'todo_get',
   'ask_user',
   'ask_parent',
+  'mcp_list',
+  'mcp_tools',
+  'thread_list',
+  'thread_info',
+  'thread_read',
 ]);
 
 /**
@@ -63,10 +64,24 @@ const CONCURRENT_SAFE_TOOLS = new Set([
   'memory_get',
   'archive_recall',
   'todo_get',
+  'thread_list',
+  'thread_info',
+  'thread_read',
 ]);
 
 /** Tool capability categories */
 const TOOL_CAPABILITIES: Record<string, string> = {
+  mcp_list: 'mcp_settings',
+  mcp_add: 'mcp_settings',
+  mcp_test: 'mcp_settings',
+  mcp_tools: 'mcp_settings',
+  mcp_update: 'mcp_settings',
+  mcp_remove: 'mcp_settings',
+  thread_list: 'threads',
+  thread_info: 'threads',
+  thread_read: 'threads',
+  thread_send: 'threads',
+  thread_compact: 'threads',
   fs_read: 'filesystem',
   fs_write: 'filesystem',
   fs_patch: 'filesystem',
@@ -88,6 +103,8 @@ const TOOL_CAPABILITIES: Record<string, string> = {
   ask_user: 'interaction',
   ask_parent: 'interaction',
   report: 'interaction',
+  plan_write: 'planning',
+  plan_validate: 'planning',
   task_submit: 'delegation',
   task_status: 'delegation',
   task_collect: 'delegation',
@@ -121,7 +138,7 @@ export function createCoreToolPack(registry: LegacyToolRegistry): ToolPack {
     priority: 100,
     conflictPolicy: 'override' as ToolConflictPolicy,
     tools,
-    capabilities: ['filesystem', 'search', 'shell', 'memory', 'interaction', 'delegation', 'organization'],
+    capabilities: ['filesystem', 'search', 'shell', 'memory', 'interaction', 'delegation', 'organization', 'threads'],
     permissions: {
       networkAllowed: true,
       auditTrail: false,

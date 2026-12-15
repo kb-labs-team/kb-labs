@@ -19,6 +19,9 @@ import type {
   IWebSocketHostOperations,
 } from '@kb-labs/core-platform/adapters';
 import type { ITransport } from '../transport/transport.js';
+import type { IAnalyticsReadHost, IActivityHost } from '@kb-labs/core-platform';
+import { AnalyticsReadHostProxy } from '../proxy/analytics-read-host-proxy.js';
+import { ActivityHostProxy } from '../proxy/activity-host-proxy.js';
 import { createDocumentDatabaseProxy } from '../proxy/document-database-proxy.js';
 import { createKVStoreProxy } from '../proxy/kv-store-proxy.js';
 import { createCacheProxy } from '../proxy/cache-proxy.js';
@@ -185,6 +188,21 @@ type PlatformAdapterTransportPolicy = {
  * that predate this registry; future slots cannot use it as an escape hatch.
  */
 export const platformAdapterTransportPolicy = {
+  activity: {
+    mode: 'local-only',
+    reason: 'Activity is bound to the execution scope by the plugin runtime.',
+  },
+  analyticsReadHost: {
+    mode: 'ipc', adapter: 'analyticsReadHost',
+    operations: defineIPCOperations<IAnalyticsReadHost>()({ getDailyStats: 'unary', getEvents: 'unary', getStats: 'unary', getEventTypeStats: 'unary' }),
+    proxy: (transport) => new AnalyticsReadHostProxy(transport),
+  },
+  activityHost: {
+    mode: 'ipc',
+    adapter: 'activityHost',
+    operations: defineIPCOperations<IActivityHost>()({ call: 'unary' }),
+    proxy: (transport) => new ActivityHostProxy(transport),
+  },
   logger: {
     mode: 'migration',
     adapter: 'logger',

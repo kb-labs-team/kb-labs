@@ -8,7 +8,7 @@
  */
 
 import * as React from 'react';
-import { UISkeleton } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UIPage, UIPageHeader, UISelect, UISkeleton, UISpace, UITable } from '@kb-labs/studio-ui-kit';
 import { RequirePermission } from '@/auth/guards';
 import { authClient } from '../auth/shared-client.js';
 import { AdminInvitesPage } from './admin-invites-page.js';
@@ -80,60 +80,54 @@ function UsersList() {
   };
 
   return (
-    <div style={{ maxWidth: '720px', margin: '2rem auto', padding: '0 1rem' }}>
-      <h1 style={{ fontSize: '1.5rem', fontWeight: 600, marginBottom: '1.5rem' }}>Users</h1>
+    <UIPage>
+      <UIPageHeader title="Users" />
 
       {loading && <UISkeleton active lines={4} />}
-      {error && <p role="alert" style={{ color: 'red' }}>{error}</p>}
+      {error && <UIAlert variant="error" message={error} showIcon />}
       {resetMessage && <p role="status">{resetMessage}</p>}
 
       {!loading && (
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead>
-            <tr>
-              <th style={thStyle}>Email</th>
-              <th style={thStyle}>Role</th>
-              <th style={thStyle}>Status</th>
-              <th style={thStyle}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.map((user) => (
-              <tr key={user.userId}>
-                <td style={tdStyle}>{user.email}</td>
-                <td style={tdStyle}>
-                  <label htmlFor={`role-${user.userId}`} style={{ position: 'absolute', clip: 'rect(0 0 0 0)' }}>
-                    Role for {user.email}
-                  </label>
-                  <select id={`role-${user.userId}`} aria-label={`Role for ${user.email}`} value={user.role}
-                    onChange={(event) => void handleRoleChange(user, event.target.value as UserRecord['role'])}>
-                    <option value="admin">Admin</option>
-                    <option value="member">Member</option>
-                  </select>
-                </td>
-                <td style={tdStyle}>{user.status}</td>
-                <td style={tdStyle}>
-                  {user.status === 'active' ? (
-                    <>
-                      <button onClick={() => void handleToggle(user)} style={dangerButtonStyle}>Disable</button>
-                      <button onClick={() => void handleResetLink(user)} style={successButtonStyle}>Copy reset link</button>
-                    </>
-                  ) : (
-                    <>
-                      <button onClick={() => void handleToggle(user)} style={successButtonStyle}>Enable</button>
-                      <button onClick={() => void handleResetLink(user)} style={successButtonStyle}>Copy reset link</button>
-                    </>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <UITable<UserRecord>
+          ariaLabel="Tenant users"
+          dataSource={users}
+          rowKey="userId"
+          pagination={false}
+          columns={[
+            { key: 'email', title: 'Email', dataIndex: 'email' },
+            {
+              key: 'role',
+              title: 'Role',
+              dataIndex: 'role',
+              render: (_value, user) => (
+                <UISelect
+                  aria-label={`Role for ${user.email}`}
+                  value={user.role}
+                  options={[{ value: 'admin', label: 'Admin' }, { value: 'member', label: 'Member' }]}
+                  onChange={value => {
+                    if (value === 'admin' || value === 'member') { void handleRoleChange(user, value); }
+                  }}
+                />
+              ),
+            },
+            { key: 'status', title: 'Status', dataIndex: 'status' },
+            {
+              key: 'actions',
+              title: 'Actions',
+              render: (_value, user) => (
+                <UISpace size="small" wrap>
+                  <UIButton size="small" danger={user.status === 'active'} onClick={() => void handleToggle(user)}>
+                    {user.status === 'active' ? 'Disable' : 'Enable'}
+                  </UIButton>
+                  <UIButton size="small" onClick={() => void handleResetLink(user)}>Copy reset link</UIButton>
+                </UISpace>
+              ),
+            },
+          ]}
+        />
       )}
-      <section aria-label="Invites" style={{ marginTop: '2rem' }}>
-        <AdminInvitesPage />
-      </section>
-    </div>
+      <AdminInvitesPage embedded />
+    </UIPage>
   );
 }
 
@@ -144,35 +138,3 @@ export function AdminUsersPage() {
     </RequirePermission>
   );
 }
-
-const thStyle: React.CSSProperties = {
-  textAlign: 'left',
-  padding: '0.5rem 0.75rem',
-  borderBottom: '2px solid var(--border-primary, #e0e0e0)',
-  fontWeight: 600,
-};
-
-const tdStyle: React.CSSProperties = {
-  padding: '0.5rem 0.75rem',
-  borderBottom: '1px solid var(--border-primary, #e0e0e0)',
-};
-
-const dangerButtonStyle: React.CSSProperties = {
-  padding: '0.25rem 0.6rem',
-  borderRadius: '4px',
-  border: '1px solid var(--color-error, #ff4d4f)',
-  background: 'transparent',
-  color: 'var(--color-error, #ff4d4f)',
-  cursor: 'pointer',
-  fontSize: '0.8rem',
-};
-
-const successButtonStyle: React.CSSProperties = {
-  padding: '0.25rem 0.6rem',
-  borderRadius: '4px',
-  border: '1px solid var(--color-success, #52c41a)',
-  background: 'transparent',
-  color: 'var(--color-success, #52c41a)',
-  cursor: 'pointer',
-  fontSize: '0.8rem',
-};

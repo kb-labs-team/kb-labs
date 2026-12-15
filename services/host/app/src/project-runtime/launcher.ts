@@ -18,6 +18,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { LOOPBACK_HOST } from "@kb-labs/shared-daemon";
+import type { PlatformComponent } from "@kb-labs/core-contracts";
 import { hasValidRuntimeAddress } from "./address.js";
 import {
   RUNTIME_ARGS,
@@ -56,6 +57,8 @@ export interface ChildProcessLauncherOptions {
   entry: string;
   /** Extra environment for the runtime, e.g. `KB_PLATFORM_ROOT`. */
   env?: NodeJS.ProcessEnv;
+  /** Platform-wide optional component snapshot; omission preserves legacy behavior. */
+  components?: readonly PlatformComponent[];
   /** Base environment; defaults to the host's. */
   baseEnv?: NodeJS.ProcessEnv;
   execPath?: string;
@@ -305,6 +308,9 @@ export function createChildProcessLauncher(
           `${LOOPBACK_HOST}:0`,
           RUNTIME_ARGS.parentPid,
           String(options.hostPid ?? process.pid),
+          ...(options.components !== undefined
+            ? [RUNTIME_ARGS.components, JSON.stringify(options.components)]
+            : []),
         ],
         {
           cwd: project.root,

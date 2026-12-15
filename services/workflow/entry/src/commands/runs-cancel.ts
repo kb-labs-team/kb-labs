@@ -29,7 +29,7 @@ export default defineCommand<unknown, CLIInput<RunsCancelFlags>, unknown>({
       }
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
         await client.cancelRun(runId);
 
         if (outputJson) {

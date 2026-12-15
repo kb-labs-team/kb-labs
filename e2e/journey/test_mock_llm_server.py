@@ -2,6 +2,9 @@ import json
 import sys
 import unittest
 import threading
+import subprocess
+import tempfile
+import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -47,6 +50,18 @@ class CommitFixtureResponseTests(unittest.TestCase):
         self.assertEqual(plan["commits"][0]["scope"], "journey")
         self.assertEqual(plan["commits"][0]["message"], "verify deterministic commit fixture response")
         self.assertEqual(plan["commits"][0]["files"], ["journey-fixture.ts"])
+
+    def test_s350_fixture_returns_its_case_specific_deterministic_commit(self):
+        request = self.request(
+            "Staged changes:\n- journey-s350/change.ts (IsNewFile: false)\n"
+            "Diff content for requested files:\njourney-s350/change.ts\n+export const firstUse = true"
+        )
+        plan = self.plan(commit_tool_completion(request))
+        commit = plan["commits"][0]
+        self.assertEqual(commit["type"], "chore")
+        self.assertEqual(commit["scope"], "e2e")
+        self.assertEqual(commit["message"], "use deterministic journey plan")
+        self.assertEqual(commit["files"], ["journey-s350/change.ts"])
 
 
 class OpenAIStreamFixtureTests(unittest.TestCase):
@@ -126,6 +141,8 @@ class OpenAIStreamFixtureTests(unittest.TestCase):
                     else:
                         self.assertEqual(response_body["type"], "error")
                         self.assertEqual(response_body["error"]["type"], "authentication_error")
+
+
                 else:
                     with urllib.request.urlopen(request) as response:
                         body = response.read().decode()
@@ -161,6 +178,30 @@ class OpenAIStreamFixtureTests(unittest.TestCase):
         self.assertIn('"content": "OPENAI_MOCK_RESPONSE"', body)
         self.assertIn("data: {malformed provider stream frame\n\n", body)
         self.assertNotIn("[DONE]", body)
+
+
+class NativeMockServerTests(unittest.TestCase):
+    def test_native_server_binds_loopback_ephemeral_port_and_reports_it(self):
+        source = Path(__file__).with_name("mock_llm_server.py")
+        with tempfile.TemporaryDirectory(prefix="journey-mock-native-") as temporary:
+            port_file = Path(temporary) / "server.port"
+            process = subprocess.Popen([
+                sys.executable, str(source), "--host", "127.0.0.1", "--port", "0",
+                "--port-file", str(port_file),
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            try:
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and process.poll() is None and not port_file.exists():
+                    time.sleep(0.02)
+                self.assertIsNone(process.poll(), "native mock server exited before readiness")
+                port = int(port_file.read_text(encoding="ascii"))
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2) as response:
+                    self.assertEqual(response.status, 200)
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
+                if process.stderr is not None:
+                    process.stderr.close()
 
 
 if __name__ == "__main__":

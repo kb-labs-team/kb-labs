@@ -1,172 +1,79 @@
-import * as React from 'react';
-import {
-  UIRadio,
-  UIRadioGroup,
-  UISpace,
-  UICard,
-  UITypographyText,
-  UITypographyParagraph,
-} from '@kb-labs/studio-ui-kit';
-import { Sun, Moon, Monitor } from 'lucide-react';
+import { UIChoiceGroup } from '@kb-labs/studio-ui-kit';
 import { useSettings } from '@/providers/settings-provider';
-import { useKBTheme } from '@/components/ui';
+import { useStudioTheme } from '@/hooks/use-studio-theme';
+import styles from '../pages/settings.module.css';
 
-const FONT_SIZES = [
-  { value: 'small' as const, label: 'Small', description: '13px - Compact view' },
-  { value: 'medium' as const, label: 'Medium', description: '14px - Default' },
-  { value: 'large' as const, label: 'Large', description: '16px - Better readability' },
-];
+const themes = [
+  { value: 'dark', label: 'Dark' },
+  { value: 'light', label: 'Light' },
+  { value: 'auto', label: 'Automatic' },
+] as const;
+
+const fontSizes = [
+  { value: 'small', label: 'Small', description: '13px' },
+  { value: 'medium', label: 'Medium', description: '14px · Default' },
+  { value: 'large', label: 'Large', description: '16px' },
+] as const;
+
+function ThemePreview({ theme }: { theme: 'dark' | 'light' | 'auto' }) {
+  return (
+    <span className={styles.preview} aria-hidden="true">
+      <span className={styles.previewCanvas} data-theme={theme === 'auto' ? 'light' : theme}>
+        <span className={styles.previewRail}>
+          <i /><i /><i /><i />
+        </span>
+        <span className={styles.previewPanel}>
+          <i /><i /><i />
+        </span>
+        <span className={styles.previewContent}>
+          <i /><i /><i />
+        </span>
+      </span>
+      {theme === 'auto' && (
+        <span className={styles.previewDark}>
+          <span className={styles.previewRail}><i /><i /><i /><i /></span>
+          <span className={styles.previewPanel}><i /><i /><i /></span>
+          <span className={styles.previewContent}><i /><i /><i /></span>
+        </span>
+      )}
+    </span>
+  );
+}
 
 export function AppearanceSettings() {
-  const { theme, setTheme } = useKBTheme();
+  const { theme, setTheme } = useStudioTheme();
   const { settings, updateSettings } = useSettings();
 
-  const handleThemeChange = (newTheme: 'light' | 'dark' | 'auto') => {
-    setTheme(newTheme);
-    updateSettings({
-      appearance: {
-        ...settings.appearance,
-        theme: newTheme,
-      },
-    });
-  };
-
-  const handleFontSizeChange = (e: any) => {
-    updateSettings({
-      appearance: {
-        ...settings.appearance,
-        fontSize: e.target.value,
-      },
-    });
-  };
-
   return (
-    <UISpace direction="vertical" size="large" style={{ width: '100%' }}>
-      {/* Theme Selection */}
-      <div>
-        <UITypographyText strong className="typo-label" style={{ display: 'block', marginBottom: 12 }}>
-          Theme
-        </UITypographyText>
-        <UITypographyParagraph type="secondary" style={{ marginBottom: 16 }}>
-          Choose how KB Studio looks to you. Select a single theme, or sync with your system.
-        </UITypographyParagraph>
-
-        <UISpace direction="horizontal" size="middle" style={{ width: '100%' }}>
-          <UICard
-            hoverable
-            onClick={() => handleThemeChange('light')}
-            style={{
-              width: 200,
-              border: theme === 'light' ? '2px solid var(--link)' : '1px solid var(--border-primary)',
-              cursor: 'pointer',
-            }}
-            styles={{ body: { padding: 16 } }}
-          >
-            <div style={{ textAlign: 'center' }}>
-              <Sun size={32} style={{ marginBottom: 8, color: '#F59E0B' }} />
-              <div style={{ fontWeight: 600, marginBottom: 4 }}>Light</div>
-              <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-                Bright and clean
-              </UITypographyText>
-            </div>
-            <div
-              style={{
-                marginTop: 12,
-                height: 40,
-                background: 'linear-gradient(to right, #F9FAFB, #FFFFFF)',
-                border: '1px solid #E5E7EB',
-                borderRadius: 4,
-              }}
-            />
-          </UICard>
-
-          <UICard
-            hoverable
-            onClick={() => handleThemeChange('dark')}
-            style={{
-              width: 200,
-              border: theme === 'dark' ? '2px solid var(--link)' : '1px solid var(--border-primary)',
-              cursor: 'pointer',
-            }}
-            styles={{ body: { padding: 16 } }}
-          >
-            <div style={{ textAlign: 'center' }}>
-              <Moon size={32} style={{ marginBottom: 8, color: '#6366F1' }} />
-              <div style={{ fontWeight: 600, marginBottom: 4 }}>Dark</div>
-              <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-                Easy on the eyes
-              </UITypographyText>
-            </div>
-            <div
-              style={{
-                marginTop: 12,
-                height: 40,
-                background: 'linear-gradient(to right, #0D0D0F, #1A1A1C)',
-                border: '1px solid #3F3F46',
-                borderRadius: 4,
-              }}
-            />
-          </UICard>
-
-          <UICard
-            hoverable
-            onClick={() => handleThemeChange('auto')}
-            style={{
-              width: 200,
-              border: theme === 'auto' ? '2px solid var(--link)' : '1px solid var(--border-primary)',
-              cursor: 'pointer',
-            }}
-            styles={{ body: { padding: 16 } }}
-          >
-            <div style={{ textAlign: 'center' }}>
-              <Monitor size={32} style={{ marginBottom: 8, color: '#8B5CF6' }} />
-              <div style={{ fontWeight: 600, marginBottom: 4 }}>Auto</div>
-              <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-                Sync with system
-              </UITypographyText>
-            </div>
-            <div
-              style={{
-                marginTop: 12,
-                height: 40,
-                background: 'linear-gradient(to right, #F9FAFB 50%, #1A1A1C 50%)',
-                border: '1px solid var(--border-primary)',
-                borderRadius: 4,
-              }}
-            />
-          </UICard>
-        </UISpace>
-      </div>
-
-      {/* Font Size */}
-      <div>
-        <UITypographyText strong className="typo-label" style={{ display: 'block', marginBottom: 12 }}>
-          Font Size
-        </UITypographyText>
-        <UITypographyParagraph type="secondary" style={{ marginBottom: 16 }}>
-          Adjust the base font size across the application
-        </UITypographyParagraph>
-
-        <UIRadioGroup
+    <>
+      <section className={styles.section}>
+        <h2>Theme</h2>
+        <p>Choose a color theme or follow your system appearance.</p>
+        <UIChoiceGroup label="Theme" value={theme}
+          options={themes.map(option => ({
+            ...option, preview: <ThemePreview theme={option.value} />,
+          }))}
+          onChange={value => {
+            if (value === 'dark' || value === 'light' || value === 'auto') {
+              setTheme(value);
+            }
+          }} />
+      </section>
+      <section className={styles.section}>
+        <h2>Font size</h2>
+        <p>Adjust the base text size across Studio.</p>
+        <UIChoiceGroup
+          label="Font size"
+          layout="compact"
           value={settings.appearance.fontSize}
-          onChange={handleFontSizeChange}
-          style={{ width: '100%' }}
-        >
-          <UISpace direction="vertical" style={{ width: '100%' }}>
-            {FONT_SIZES.map((size) => (
-              <UIRadio key={size.value} value={size.value} style={{ display: 'flex', alignItems: 'center' }}>
-                <div>
-                  <UITypographyText strong>{size.label}</UITypographyText>
-                  <br />
-                  <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-                    {size.description}
-                  </UITypographyText>
-                </div>
-              </UIRadio>
-            ))}
-          </UISpace>
-        </UIRadioGroup>
-      </div>
-    </UISpace>
+          options={[...fontSizes]}
+          onChange={value => {
+            if (value === 'small' || value === 'medium' || value === 'large') {
+              updateSettings({ appearance: { ...settings.appearance, fontSize: value } });
+            }
+          }}
+        />
+      </section>
+    </>
   );
 }

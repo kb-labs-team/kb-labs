@@ -1,154 +1,72 @@
 /**
  * @module @kb-labs/studio-app/modules/workflows/pages/workflows-definitions-page
- * Workflow definitions list - standalone page
+ * Workflow definitions catalog.
  */
 
 import * as React from 'react';
-import { useMutateData } from '@kb-labs/studio-hooks';
-import { useNavigate } from 'react-router-dom';
+import { useData, useMutateData } from '@kb-labs/studio-hooks';
+import { Link, useNavigate } from 'react-router-dom';
 import {
-  UITable, UITag, UISpace, UITypographyText, UIButton, UIIcon, useUIMessage } from '@kb-labs/studio-ui-kit';
-import { useData } from '@kb-labs/studio-hooks';
+  UITable, UISpace, UITypographyText, UIButton, UIIcon, UIInput,
+  UIPage, UIPageHeader,
+} from '@kb-labs/studio-ui-kit';
 import type { WorkflowInfo } from '@kb-labs/workflow-contracts';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
-import { UICard } from '@kb-labs/studio-ui-kit';
 import { RunWorkflowModal } from '../components/RunWorkflowModal';
-import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
-import { useWorkflowProject } from '../components/shared/WorkflowProjectPicker';
+import { useProjectContext } from '@/providers/project-context-provider';
+import styles from './workflow-collections.module.css';
 
 export default function WorkflowsDefinitions() {
   const navigate = useNavigate();
-  const [messageApi, contextHolder] = useUIMessage();
   const [runModalWorkflow, setRunModalWorkflow] = React.useState<WorkflowInfo | null>(null);
-  const { projectId, picker, hasProjects } = useWorkflowProject();
-
+  const [query, setQuery] = React.useState('');
+  const { projectId: selectedProjectId } = useProjectContext();
+  const projectId = selectedProjectId ?? '';
+  const hasProjects = Boolean(selectedProjectId);
   const { data: workflowsData, isLoading } = useData<{ workflows: WorkflowInfo[] }>(projectWorkflowEndpoint(projectId, 'workflows'), {
-    params: { limit: 100 },
-    enabled: hasProjects,
+    params: { limit: 100 }, enabled: hasProjects,
   });
-
-  const runWorkflowMutation = useMutateData<
-    { workflowId: string; input: Record<string, unknown> },
-    { runId: string; status: string }
-  >(
-    (p) => projectWorkflowEndpoint(projectId, `workflows/${encodeURIComponent(p.workflowId)}/runs`),
-    { mapBody: (p) => ({ inputs: p.input }) },
+  const runWorkflowMutation = useMutateData<{ workflowId: string; input: Record<string, unknown> }, { runId: string }>(
+    (params) => projectWorkflowEndpoint(projectId, `workflows/${encodeURIComponent(params.workflowId)}/runs`),
+    { mapBody: (params) => ({ inputs: params.input }) },
   );
+  const workflows = workflowsData?.workflows ?? [];
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleWorkflows = workflows.filter((workflow) =>
+    `${workflow.name} ${workflow.id} ${workflow.description ?? ''} ${workflow.pluginId ?? ''}`.toLowerCase().includes(normalizedQuery));
 
   const columns = [
     {
-      title: 'Workflow',
-      dataIndex: 'name',
-      key: 'name',
-      width: 280,
-      render: (name: string, record: WorkflowInfo) => (
-        <div style={{ width: '100%', overflow: 'hidden' }}>
-          <UITypographyText className="typo-body" strong style={{ display: 'block' }}>{name}</UITypographyText>
-          {record.description && (
-            <UITypographyText
-              className="typo-description text-secondary"
-              ellipsis={{ tooltip: record.description }}
-              style={{ display: 'block' }}
-            >
-              {record.description}
-            </UITypographyText>
-          )}
+      title: 'Workflow', dataIndex: 'name', key: 'name', width: 390,
+      render: (name: string, workflow: WorkflowInfo) => (
+        <div>
+          <Link className={styles.workflowNameLink} to={`/p/workflows/definitions/${encodeURIComponent(workflow.id)}`} onClick={(event) => event.stopPropagation()}>{name}</Link>
+          {workflow.description && workflow.description.trim() !== name.trim() && <UITypographyText className="typo-caption text-secondary" style={{ display: 'block' }}>{workflow.description}</UITypographyText>}
+          <UITypographyText className="typo-caption text-tertiary" code title={workflow.id} style={{ display: 'block', overflowWrap: 'anywhere' }}>{workflow.id}</UITypographyText>
         </div>
       ),
     },
     {
-      title: 'ID',
-      dataIndex: 'id',
-      key: 'id',
-      width: 220,
-      render: (id: string) => (
-        <UITypographyText className="typo-caption text-tertiary" code ellipsis={{ tooltip: id }}>{id}</UITypographyText>
+      title: 'Source', dataIndex: 'source', key: 'source', width: 200,
+      render: (source: WorkflowInfo['source'], workflow: WorkflowInfo) => (
+        <UISpace direction="vertical" className="gap-tight">
+          <UITypographyText className="typo-caption text-secondary">{source === 'manifest' || source === 'plugin' ? 'Plugin' : 'Standalone'}</UITypographyText>
+          {workflow.pluginId && <UITypographyText className="typo-caption text-tertiary">{workflow.pluginId}</UITypographyText>}
+          {workflow.version && <UITypographyText className="typo-caption text-tertiary">v{workflow.version}</UITypographyText>}
+        </UISpace>
       ),
     },
     {
-      title: 'Source',
-      dataIndex: 'source',
-      key: 'source',
-      width: 120,
-      render: (source: 'manifest' | 'standalone') => (
-        <UITag color={source === 'manifest' ? 'blue' : 'green'}>
-          {source === 'manifest' ? 'Plugin' : 'Standalone'}
-        </UITag>
-      ),
+      title: 'Status', dataIndex: 'status', key: 'status', width: 110,
+      render: (status?: WorkflowInfo['status']) => status ? <UITypographyText className="typo-caption text-secondary">{status}</UITypographyText> : null,
     },
     {
-      title: 'Plugin',
-      dataIndex: 'pluginId',
-      key: 'pluginId',
-      width: 200,
-      render: (pluginId?: string) => (
-        pluginId ? (
-          <UITypographyText className="typo-caption">{pluginId}</UITypographyText>
-        ) : (
-          <UITypographyText className="typo-caption text-tertiary">-</UITypographyText>
-        )
-      ),
-    },
-    {
-      title: 'Version',
-      dataIndex: 'version',
-      key: 'version',
-      width: 100,
-      render: (version?: string, record?: WorkflowInfo) => {
-        if (!version) {return <UITypographyText className="typo-caption text-tertiary">-</UITypographyText>;}
-        const tooltip = record?.updatedAt
-          ? `Updated ${new Date(record.updatedAt).toLocaleString()}`
-          : undefined;
-        return (
-          <UITypographyText className="typo-caption" code title={tooltip}>
-            v{version}
-          </UITypographyText>
-        );
-      },
-    },
-    {
-      title: 'Status',
-      dataIndex: 'status',
-      key: 'status',
-      width: 100,
-      render: (status?: 'active' | 'inactive') => {
-        if (!status) {return <UITypographyText className="typo-caption text-tertiary">-</UITypographyText>;}
-        return (
-          <UITag color={status === 'active' ? 'success' : 'default'}>
-            {status.toUpperCase()}
-          </UITag>
-        );
-      },
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      width: 160,
-      fixed: 'right' as const,
-      render: (_: unknown, record: WorkflowInfo) => (
+      title: 'Actions', key: 'actions', width: 150,
+      render: (_: unknown, workflow: WorkflowInfo) => (
         <UISpace className="gap-tight">
-          <UIButton
-            variant="link"
-            size="small"
-            icon={<UIIcon name="EyeOutlined" />}
-            onClick={(e) => {
-              e.stopPropagation();
-              navigate(`/p/workflows/definitions/${encodeURIComponent(record.id)}`);
-            }}
-          >
-            View
-          </UIButton>
-          <UIButton
-            variant="link"
-            size="small"
-            icon={<UIIcon name="PlayCircleOutlined" />}
-            onClick={(e) => {
-              e.stopPropagation();
-              setRunModalWorkflow(record);
-            }}
-          >
-            Run
-          </UIButton>
+          <UIButton variant="link" size="small" icon={<UIIcon name="PlayCircleOutlined" />} onClick={(event) => {
+            event.stopPropagation(); setRunModalWorkflow(workflow);
+          }}>Run</UIButton>
         </UISpace>
       ),
     },
@@ -156,50 +74,19 @@ export default function WorkflowsDefinitions() {
 
   return (
     <UIPage width="full">
-      {contextHolder}
-      <UIPageHeader
-        title="Workflow Definitions"
-        description="All registered workflow definitions"
-        breadcrumbs={[
-          { title: 'Home', href: '/' },
-          { title: 'Workflows', href: '/workflows' },
-          { title: 'Definitions' },
-        ]}
-        actions={picker}
-      />
-
-      <UICard>
-        <UITable
-          dataSource={workflowsData?.workflows || []}
-          columns={columns}
-          loading={isLoading}
-          rowKey="id"
-          scroll={{ x: 1210 }}
-          pagination={{ pageSize: 20 }}
-          onRow={(record: WorkflowInfo) => ({
-            style: { cursor: 'pointer' },
-            onClick: () => navigate(`/p/workflows/definitions/${encodeURIComponent(record.id)}`),
-          })}
-        />
-      </UICard>
-
-      <RunWorkflowModal
-        open={!!runModalWorkflow}
-        workflow={runModalWorkflow}
-        loading={runWorkflowMutation.isLoading}
-        onClose={() => setRunModalWorkflow(null)}
-        onRun={(workflowId, input) => {
-          runWorkflowMutation.mutate({ workflowId, input }, {
-            onSuccess: (data) => {
-              setRunModalWorkflow(null);
-              navigate(`/p/workflows/runs/${data.runId}`);
-            },
-            onError: (err) => {
-              messageApi.error(`Failed to start workflow "${workflowId}": ${err.message}`);
-            },
-          });
-        }}
-      />
+      <UIPageHeader title="Workflow Definitions" description="Find a workflow, inspect its inputs and run it in this project."
+        breadcrumbs={[{ title: 'Home', href: '/' }, { title: 'Workflows', href: '/workflows' }, { title: 'Definitions' }]} />
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
+        <UIInput aria-label="Search workflows" placeholder="Search workflows" value={query} onChange={(value) => setQuery(value)} style={{ width: 320, maxWidth: '100%' }} />
+        <UITypographyText className="typo-caption text-secondary">{visibleWorkflows.length} workflows</UITypographyText>
+      </div>
+      <UITable dataSource={visibleWorkflows} columns={columns} loading={isLoading} rowKey="id" scroll={{ x: 820 }} pagination={false}
+        onRow={(workflow: WorkflowInfo) => ({ onClick: () => navigate(`/p/workflows/definitions/${encodeURIComponent(workflow.id)}`) })} />
+      <RunWorkflowModal open={!!runModalWorkflow} workflow={runModalWorkflow}
+        onClose={() => setRunModalWorkflow(null)} onRun={async (workflowId, input) => {
+          const result = await runWorkflowMutation.mutateAsync({ workflowId, input });
+          navigate(`/p/workflows/runs/${encodeURIComponent(result.runId)}`, { state: { workflowName: runModalWorkflow?.name ?? workflowId } });
+        }} />
     </UIPage>
   );
 }

@@ -1,11 +1,23 @@
 /**
  * @module @kb-labs/studio-app/utils/commands
- * Centralized command registry for Command Palette
+ * Command registry for the Studio command palette.
  */
 
-import { studioConfig } from '@/config/studio.config';
+import { createElement, type ReactNode } from 'react';
+import {
+  Activity, Boxes, CircleGauge, ClipboardList, FileJson, FileText, FlaskConical,
+  Folder, ListTree, Mail, PanelsTopLeft, Palette, Radio, RefreshCw, Shield,
+  Trash2, Users, ChartNoAxesCombined, Copy, Moon, Store, Sun,
+} from 'lucide-react';
+import type { StudioRegistryV2 } from '@kb-labs/studio-federation';
+import type { getStudioAccess } from '@/auth/studio-access';
+import { OBSERVABILITY_PATHS } from '@/modules/observability/paths';
+import { PLATFORM_ADMIN_PATHS } from '@/modules/admin/platform-paths';
+import { AVAILABLE_ICONS } from '@/components/ui/icons';
+import type { SearchableItem } from '@/components/ui';
+import { canOpenPluginPage } from './plugin-access';
 
-export type CommandCategory = 'recent' | 'navigation' | 'action' | 'plugin' | 'widget' | 'setting';
+export type CommandCategory = 'navigation' | 'action' | 'setting';
 
 export interface Command {
   id: string;
@@ -13,239 +25,137 @@ export interface Command {
   description?: string;
   category: CommandCategory;
   path: string;
-  /** Action to execute (alternative to path for navigation) */
   action?: () => void | Promise<void>;
-  /** Keyboard shortcut */
   shortcut?: string;
-  /** Tags for better search */
   tags?: string[];
-  /** Priority for sorting (higher = shown first) */
+  icon: ReactNode;
   priority?: number;
 }
 
 export interface CommandsConfig {
+  access: ReturnType<typeof getStudioAccess>;
   navigate: (path: string) => void;
+  resolvedTheme: 'light' | 'dark';
   toggleTheme: () => void;
   refreshRegistry: () => Promise<void>;
   invalidateCache: () => Promise<void>;
-  openQuickSearch: () => void;
+  canInvalidateCache?: boolean;
+  copyRegistryUrl?: () => Promise<void> | void;
 }
 
-/**
- * Get all available commands for Command Palette
- */
+const icon = (component: typeof PanelsTopLeft) => createElement(component, { size: 16, 'aria-hidden': true });
+
+/** Available shell destinations and actions. */
 export function getCommands(config: CommandsConfig): Command[] {
-  const { toggleTheme, refreshRegistry, invalidateCache, openQuickSearch } = config;
-
-  return [
-    // ============================================
-    // NAVIGATION COMMANDS
-    // ============================================
-    {
-      id: 'nav-dashboard',
-      title: 'Go to Dashboard',
-      description: 'View main dashboard',
-      category: 'navigation' as const,
-      path: '/',
-      tags: ['home', 'main', 'overview'],
-      priority: 100,
-    },
-    {
-      id: 'nav-observability',
-      title: 'Go to Observability',
-      description: 'View system observability',
-      category: 'navigation' as const,
-      path: '/observability',
-      tags: ['monitoring', 'metrics', 'logs'],
-      priority: 90,
-    },
-    {
-      id: 'nav-observability-events',
-      title: 'Go to System Events',
-      description: 'View system event log',
-      category: 'navigation' as const,
-      path: '/observability/system-events',
-      tags: ['events', 'logs', 'history'],
-      priority: 85,
-    },
-    {
-      id: 'nav-observability-registry',
-      title: 'Go to Registry Browser',
-      description: 'Browse plugin registry',
-      category: 'navigation' as const,
-      path: '/observability/registry',
-      tags: ['plugins', 'registry', 'browse'],
-      priority: 80,
-    },
-    {
-      id: 'nav-settings',
-      title: 'Go to Settings',
-      description: 'Configure application settings',
-      category: 'navigation' as const,
-      path: '/settings',
-      tags: ['preferences', 'config', 'configuration'],
-      shortcut: 'Cmd+,',
-      priority: 95,
-    },
-    {
-      id: 'nav-settings-appearance',
-      title: 'Go to Appearance Settings',
-      description: 'Change theme and appearance',
-      category: 'navigation' as const,
-      path: '/settings?tab=appearance',
-      tags: ['theme', 'dark mode', 'colors'],
-      priority: 70,
-    },
-    {
-      id: 'nav-settings-experimental',
-      title: 'Go to Experimental Features',
-      description: 'Enable experimental features',
-      category: 'navigation' as const,
-      path: '/settings?tab=experimental',
-      tags: ['features', 'flags', 'beta'],
-      priority: 65,
-    },
-    {
-      id: 'nav-settings-developer',
-      title: 'Go to Developer Tools',
-      description: 'Developer settings and tools',
-      category: 'navigation' as const,
-      path: '/settings?tab=developer',
-      tags: ['dev', 'debug', 'tools'],
-      priority: 60,
-    },
-
-    // ============================================
-    // ACTION COMMANDS
-    // ============================================
-    {
-      id: 'action-toggle-theme',
-      title: 'Toggle Dark Mode',
-      description: 'Switch between light and dark theme',
-      category: 'action' as const,
-      path: '',
-      action: toggleTheme,
-      tags: ['theme', 'dark', 'light', 'appearance'],
-      shortcut: 'Cmd+Shift+T',
-      priority: 90,
-    },
-    {
-      id: 'action-refresh-registry',
-      title: 'Refresh Registry',
-      description: 'Fetch latest registry data',
-      category: 'action' as const,
-      path: '',
-      action: refreshRegistry,
-      tags: ['refresh', 'reload', 'update'],
-      shortcut: 'Cmd+R',
-      priority: 85,
-    },
-    {
-      id: 'action-invalidate-cache',
-      title: 'Invalidate Cache & Re-discover',
-      description: 'Force full plugin re-discovery',
-      category: 'action' as const,
-      path: '',
-      action: invalidateCache,
-      tags: ['cache', 'clear', 'discover', 'plugins'],
-      priority: 80,
-    },
-    {
-      id: 'action-quick-search',
-      title: 'Open Quick Search',
-      description: 'Search pages and plugins',
-      category: 'action' as const,
-      path: '',
-      action: openQuickSearch,
-      tags: ['search', 'find'],
-      shortcut: 'Cmd+K',
-      priority: 100,
-    },
-    {
-      id: 'action-copy-registry-url',
-      title: 'Copy Registry URL',
-      description: 'Copy REST API registry endpoint',
-      category: 'action' as const,
-      path: '',
-      action: () => {
-        const apiBase = studioConfig.apiBaseUrl.replace(/\/+$/, '');
-        const url = `${apiBase}/studio/registry`;
-        navigator.clipboard.writeText(url);
-      },
-      tags: ['copy', 'url', 'api'],
-      priority: 50,
-    },
-
-    // ============================================
-    // SETTING COMMANDS
-    // ============================================
-    {
-      id: 'setting-appearance',
-      title: 'Appearance Settings',
-      description: 'Theme, colors, and visual preferences',
-      category: 'setting' as const,
-      path: '/settings?tab=appearance',
-      tags: ['theme', 'dark mode', 'colors', 'visual'],
-      priority: 70,
-    },
-    {
-      id: 'setting-privacy',
-      title: 'Data & Privacy Settings',
-      description: 'Privacy and data management',
-      category: 'setting' as const,
-      path: '/settings?tab=privacy',
-      tags: ['privacy', 'data', 'security'],
-      priority: 65,
-    },
-    {
-      id: 'setting-system',
-      title: 'System Information',
-      description: 'View system health and status',
-      category: 'setting' as const,
-      path: '/settings?tab=system',
-      tags: ['health', 'status', 'info'],
-      priority: 60,
-    },
-    {
-      id: 'setting-developer',
-      title: 'Developer Settings',
-      description: 'Development tools and debugging',
-      category: 'setting' as const,
-      path: '/settings?tab=developer',
-      tags: ['dev', 'debug', 'tools'],
-      priority: 55,
-    },
+  const { access, resolvedTheme, toggleTheme, refreshRegistry, invalidateCache } = config;
+  const commands: Command[] = [
+    { id: 'nav-dashboard', title: 'Dashboard', description: 'Main overview', category: 'navigation',
+      path: '/', icon: icon(PanelsTopLeft), tags: ['home', 'main', 'overview'], priority: 100 },
+    { id: 'nav-activity', title: 'Activity', category: 'navigation', path: '/p/activity',
+      icon: icon(Activity), tags: ['tasks', 'events', 'notifications'], priority: 95 },
+    { id: 'nav-projects', title: 'Projects', category: 'navigation', path: '/projects',
+      icon: icon(Folder), priority: 90 },
+    { id: 'nav-marketplace', title: 'Marketplace', category: 'navigation', path: '/marketplace',
+      icon: icon(Store), tags: ['plugins', 'install', 'discover'], priority: 85 },
+    { id: 'nav-administration', title: 'Administration', category: 'navigation', path: '/admin',
+      icon: icon(Shield), description: 'Manage the platform installation', priority: 80 },
+    { id: 'nav-platform-overview', title: 'Platform overview', category: 'navigation',
+      path: PLATFORM_ADMIN_PATHS.OVERVIEW, icon: icon(CircleGauge), priority: 70 },
+    { id: 'nav-platform-adapters', title: 'Adapters', category: 'navigation',
+      path: PLATFORM_ADMIN_PATHS.ADAPTERS, icon: icon(Boxes), priority: 70 },
+    { id: 'nav-platform-configuration', title: 'Platform configuration', category: 'navigation',
+      path: PLATFORM_ADMIN_PATHS.CONFIGURATION, icon: icon(FileJson), priority: 70 },
+    { id: 'nav-api-routes', title: 'API routes', category: 'navigation',
+      path: PLATFORM_ADMIN_PATHS.API_ROUTES, icon: icon(ListTree), priority: 70 },
+    { id: 'nav-users', title: 'Users', category: 'navigation', path: '/admin/users',
+      icon: icon(Users), priority: 70 },
+    { id: 'nav-invites', title: 'Invites', category: 'navigation', path: '/admin/invites',
+      icon: icon(Mail), priority: 70 },
+    { id: 'nav-state-broker', title: 'State Broker', category: 'navigation',
+      path: OBSERVABILITY_PATHS.STATE_BROKER, icon: icon(Radio), priority: 70 },
+    { id: 'nav-system-events', title: 'System Events', category: 'navigation',
+      path: OBSERVABILITY_PATHS.EVENTS, icon: icon(ClipboardList), priority: 70 },
+    { id: 'nav-logs', title: 'Logs', category: 'navigation', path: OBSERVABILITY_PATHS.LOGS,
+      icon: icon(FileText), tags: ['observability'], priority: 75 },
+    { id: 'nav-metrics', title: 'Metrics', category: 'navigation', path: OBSERVABILITY_PATHS.PROMETHEUS,
+      icon: icon(ChartNoAxesCombined), tags: ['observability', 'monitoring'], priority: 75 },
+    { id: 'nav-settings', title: 'Settings', category: 'navigation', path: '/settings',
+      icon: icon(Palette), tags: ['preferences', 'appearance', 'theme'], priority: 88 },
+    { id: 'nav-settings-navigation', title: 'Navigation settings', category: 'setting',
+      path: '/settings/navigation', icon: icon(ListTree), priority: 60 },
+    { id: 'setting-privacy', title: 'Data & Privacy', category: 'setting',
+      path: '/settings/privacy', icon: icon(Shield), tags: ['security'], priority: 60 },
+    { id: 'nav-settings-experimental', title: 'Experimental features', category: 'setting',
+      path: '/settings/experimental', icon: icon(FlaskConical), tags: ['features', 'flags', 'beta'], priority: 60 },
+    { id: 'action-toggle-theme', title: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} theme`,
+      description: 'Change the Studio appearance', category: 'action', path: '', action: toggleTheme,
+      icon: icon(resolvedTheme === 'dark' ? Sun : Moon),
+      tags: ['theme', 'dark', 'light', 'appearance', 'toggle dark mode'], priority: 90 },
+    { id: 'action-refresh-registry', title: 'Refresh Registry', description: 'Fetch latest registry data',
+      category: 'action', path: '', action: refreshRegistry, icon: icon(RefreshCw),
+      tags: ['refresh', 'reload', 'update'], priority: 85 },
+    { id: 'action-invalidate-cache', title: 'Invalidate Cache & Re-discover',
+      description: 'Force full plugin re-discovery', category: 'action', path: '', action: invalidateCache,
+      icon: icon(Trash2), tags: ['cache', 'clear', 'discover', 'plugins'], priority: 80 },
+    { id: 'action-copy-registry-url', title: 'Copy Registry URL',
+      description: 'Copy REST API registry endpoint', category: 'action', path: '', icon: icon(Copy),
+      action: config.copyRegistryUrl, tags: ['copy', 'url', 'api'], priority: 50 },
   ];
+
+  return commands.filter(command => {
+    switch (command.id) {
+      case 'nav-administration': return access.canAdminister;
+      case 'nav-users': return access.canViewUsers;
+      case 'nav-invites': return access.canViewInvites;
+      case 'action-invalidate-cache': return Boolean(config.canInvalidateCache);
+      case 'action-copy-registry-url': return Boolean(config.copyRegistryUrl);
+      case 'nav-platform-overview':
+      case 'nav-platform-adapters':
+      case 'nav-platform-configuration':
+      case 'nav-api-routes':
+      case 'nav-state-broker':
+      case 'nav-system-events': return access.canViewPlatform;
+      default: return true;
+    }
+  });
 }
 
-/**
- * Get recent commands from localStorage
- */
+/** Only destinations accessible to the current identity appear in search. */
+export function getPluginPaletteItems(registry: StudioRegistryV2, permissions: ReadonlySet<string>): SearchableItem[] {
+  const seenPaths = new Set<string>();
+  return registry.plugins.flatMap(plugin => plugin.pages.flatMap(page => {
+    if (/:[^/]+/.test(page.route) || seenPaths.has(page.route)
+      || !canOpenPluginPage(plugin, page.id, permissions)) { return []; }
+    seenPaths.add(page.route);
+    const Icon = (page.icon && AVAILABLE_ICONS[page.icon]) || FileText;
+    return [{
+      id: `plugin-${plugin.pluginId}-${page.id}`, title: page.title,
+      description: plugin.displayName ?? plugin.pluginId, category: 'plugin' as const,
+      path: page.route, icon: createElement(Icon, { style: { fontSize: 16 }, 'aria-hidden': true }),
+    }];
+  }));
+}
+
 export function getRecentCommands(): string[] {
   try {
     const stored = localStorage.getItem('kb-recent-commands');
-    return stored ? JSON.parse(stored) : [];
+    const parsed: unknown = stored ? JSON.parse(stored) : [];
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
   } catch {
     return [];
   }
 }
 
-/**
- * Save command to recent history
- */
 export function saveRecentCommand(commandId: string): void {
   try {
     const recent = getRecentCommands();
-    const updated = [commandId, ...recent.filter((id) => id !== commandId)].slice(0, 5);
+    const updated = [commandId, ...recent.filter(id => id !== commandId)].slice(0, 5);
     localStorage.setItem('kb-recent-commands', JSON.stringify(updated));
   } catch (error) {
     console.error('Failed to save recent command:', error);
   }
 }
 
-/**
- * Clear recent commands history
- */
 export function clearRecentCommands(): void {
   try {
     localStorage.removeItem('kb-recent-commands');

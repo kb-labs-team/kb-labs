@@ -36,10 +36,10 @@ function formatDuration(ms?: number): string | null {
   return `${Math.floor(s / 60)}m ${Math.floor(s % 60)}s`
 }
 
-const NODE_WIDTH = 220
+const NODE_WIDTH = 224
 
 export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
-  const { stepRun, nodeType, blockId, iterations, maxIterations, branchCount } = data
+  const { stepRun, nodeType, iterations, maxIterations, branchCount } = data
   const status = stepRun.status
   const color = S_COLOR[status] ?? 'var(--text-tertiary)'
   const isActive = status === 'running' || status === 'waiting_approval'
@@ -58,18 +58,13 @@ export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
       style={{
         cursor: hasBranches ? 'help' : undefined,
         width: NODE_WIDTH,
-        padding: '10px 12px',
-        borderRadius: 8,
+        padding: '8px 10px',
+        borderRadius: 6,
         background: 'var(--bg-secondary)',
-        border: `1.5px solid ${color}`,
+        border: '1px solid var(--border-primary)',
         borderStyle: isSkipped ? 'dashed' : 'solid',
-        // Conditional-block membership shown as a left accent, not a lane
-        // offset — keeps every node on one vertical spine.
-        borderLeft: blockId ? '4px solid var(--info)' : undefined,
         opacity: isSkipped ? 0.6 : 1,
-        boxShadow: isActive
-          ? '0 0 0 3px color-mix(in srgb, var(--link) 35%, transparent)'
-          : 'none',
+        boxShadow: isActive ? '0 0 0 1px var(--border-secondary)' : 'none',
       }}
     >
       <Handle type="target" position={Position.Top} style={{ opacity: 0 }} />
@@ -84,7 +79,7 @@ export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
       <Handle type="source" id="arc-source" position={Position.Right} style={{ opacity: 0, top: '50%' }} />
       <Handle type="target" id="arc-target" position={Position.Right} style={{ opacity: 0, top: '50%' }} />
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 4 }}>
         <span style={{
           display: 'inline-block', width: 7, height: 7, borderRadius: '50%',
           background: status === 'success' || status === 'failed' || status === 'waiting_approval' ? color : 'transparent',
@@ -115,7 +110,7 @@ export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-        <span style={{ fontSize: 11, color }}>
+        <span style={{ fontSize: 12, color, textTransform: 'capitalize' }}>
           {S_LABEL[status] ?? status}
         </span>
         {formatDuration(stepRun.durationMs) && (

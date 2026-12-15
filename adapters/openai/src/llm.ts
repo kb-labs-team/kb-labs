@@ -17,12 +17,15 @@ import type {
   LLMTool,
   LLMToolCall,
   LLMProtocolCapabilities,
+  LLMCapabilityOptions,
 } from "@kb-labs/sdk/adapters";
 
 /**
  * Configuration for OpenAI LLM adapter.
  */
 export interface OpenAILLMConfig {
+  /** Enable only for models that accept OpenAI reasoning effort. */
+  reasoningEffortSupported?: boolean;
   /** OpenAI API key (defaults to OPENAI_API_KEY env var) */
   apiKey?: string;
   /** Base URL for API (optional, for proxies or Azure) */
@@ -46,10 +49,12 @@ export class OpenAILLM implements ILLM {
   private model: string;
   private defaultMaxTokens: number;
   private hasApiKey: boolean;
+  private reasoningEffortSupported: boolean;
 
   constructor(config: OpenAILLMConfig = {}) {
     const apiKey = config.apiKey ?? process.env.OPENAI_API_KEY;
     this.hasApiKey = typeof apiKey === "string" && apiKey.length > 0;
+    this.reasoningEffortSupported = config.reasoningEffortSupported === true;
     this.client = new OpenAI({
       apiKey: apiKey ?? "missing-openai-api-key",
       baseURL: config.baseURL,
@@ -69,7 +74,7 @@ export class OpenAILLM implements ILLM {
     }
   }
 
-  getProtocolCapabilities(): LLMProtocolCapabilities {
+  getProtocolCapabilities(options?: LLMCapabilityOptions): LLMProtocolCapabilities {
     return {
       cache: {
         supported: true,
@@ -79,6 +84,7 @@ export class OpenAILLM implements ILLM {
       stream: {
         supported: true,
       },
+      reasoningEfforts: this.reasoningEffortSupported && (!options?.model || options.model === this.model) ? ['low', 'medium', 'high'] : [],
     };
   }
 
@@ -110,6 +116,14 @@ export class OpenAILLM implements ILLM {
     return patch;
   }
 
+  private reasoningPatch(options?: LLMOptions): { reasoning_effort?: 'low' | 'medium' | 'high' } {
+    if (!options?.reasoningEffort) { return {}; }
+    if (!this.getProtocolCapabilities({ model: options.model }).reasoningEfforts?.includes(options.reasoningEffort)) {
+      throw new Error('Configured OpenAI model does not support reasoning effort');
+    }
+    return { reasoning_effort: options.reasoningEffort };
+  }
+
   async complete(prompt: string, options?: LLMOptions): Promise<LLMResponse> {
     this.assertCredentials();
     const model = options?.model ?? this.model;
@@ -126,6 +140,7 @@ export class OpenAILLM implements ILLM {
     const response = await this.client.chat.completions.create({
       model,
       messages,
+      ...this.reasoningPatch(options),
       temperature: options?.temperature,
       max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
       stop: options?.stop,
@@ -142,7 +157,7 @@ export class OpenAILLM implements ILLM {
         completionTokens: response.usage?.completion_tokens ?? 0,
         cacheReadTokens:
           (response.usage as unknown as { prompt_tokens_details?: { cached_tokens?: number } })
-            ?.prompt_tokens_details?.cached_tokens ?? 0,
+            ?.prompt_tokens_details?.cached_tokens,
         providerUsage: response.usage as unknown as Record<string, unknown>,
       },
       model: response.model,
@@ -165,6 +180,7 @@ export class OpenAILLM implements ILLM {
     const stream = await this.client.chat.completions.create({
       model,
       messages,
+      ...this.reasoningPatch(options),
       temperature: options?.temperature,
       max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
       stop: options?.stop,
@@ -255,6 +271,7 @@ export class OpenAILLM implements ILLM {
     const response = await this.client.chat.completions.create({
       model,
       messages: openaiMessages,
+      ...this.reasoningPatch(options),
       tools,
       tool_choice,
       temperature: options?.temperature,
@@ -304,7 +321,7 @@ export class OpenAILLM implements ILLM {
         completionTokens: response.usage?.completion_tokens ?? 0,
         cacheReadTokens:
           (response.usage as unknown as { prompt_tokens_details?: { cached_tokens?: number } })
-            ?.prompt_tokens_details?.cached_tokens ?? 0,
+            ?.prompt_tokens_details?.cached_tokens,
         providerUsage: response.usage as unknown as Record<string, unknown>,
       },
       model: response.model,

@@ -50,6 +50,8 @@ jobs:
           cache-dependency-path: tools/kb-devkit/go.sum
       - name: Run journey static preflight
         run: bash e2e/journey/static-preflight.sh
+      - name: Reject dirty release source inputs before candidate build
+        run: python3 e2e/journey/native_source_clean.py --root "$GITHUB_WORKSPACE"
       - name: Build kb-devkit
         run: make build -C tools/kb-devkit
       - name: Install workspace dependencies
@@ -79,7 +81,6 @@ jobs:
           name: installer-journey-candidate
           path: |
             e2e/packages/*.tgz
-            tools/kb-devkit/kb-devkit
             .journey/release/**
             .journey/runner-inputs/**
           if-no-files-found: error
@@ -103,8 +104,26 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: installer-journey-candidate
-      - name: Make kb-devkit executable for the workspace journey
-        run: chmod +x tools/kb-devkit/kb-devkit
+      - name: Verify the builder candidate artifact identity
+        env:
+          EXPECTED_SOURCE_COMMIT: ${{ inputs.ref || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_COMMIT"
+          expected_tree="$(git rev-parse "$EXPECTED_SOURCE_COMMIT^{tree}")"
+          identity="$(python3 e2e/journey/candidate_provenance.py verify \
+            --root "$GITHUB_WORKSPACE" \
+            --expected-commit "$EXPECTED_SOURCE_COMMIT" \
+            --expected-tree "$expected_tree")"
+          python3 - "$identity" "$EXPECTED_SOURCE_COMMIT" "$expected_tree" >> "$GITHUB_ENV" <<'PY'
+          import json, sys
+          value = json.loads(sys.argv[1])
+          print("KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED=true")
+          print(f"KB_JOURNEY_EXPECTED_SOURCE_COMMIT={sys.argv[2]}")
+          print(f"KB_JOURNEY_EXPECTED_SOURCE_TREE={sys.argv[3]}")
+          print(f"KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256={value['releaseIndexSha256']}")
+          print(f"KB_JOURNEY_EXPECTED_RELEASE_DIGEST={value['releaseDigest']}")
+          print(f"KB_JOURNEY_EXPECTED_INVENTORY_SHA256={value['inventorySha256']}")
+          PY
       - name: Run journey in a fresh container
         env:
           KB_JOURNEY_SERVICE_PROFILE: ${{ startsWith(matrix.case, 'service-') && 'nightly' || '' }}
@@ -171,10 +190,10 @@ jobs:
           retention-days: 90
 
   native_macos:
-    name: Native macOS installer smoke
+    name: Native macOS installed Journey
     needs: prepare
     runs-on: macos-latest
-    timeout-minutes: 35
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -185,17 +204,55 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
+      - name: Reject dirty source inputs before native candidate build
+        run: python3 e2e/journey/native_source_clean.py --root "$GITHUB_WORKSPACE"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: installer-journey-candidate
-      - name: Install candidate natively and smoke the installed CLI
-        run: e2e/journey/native-macos-smoke.sh
+      - name: Verify the builder candidate artifact identity
+        env:
+          EXPECTED_SOURCE_COMMIT: ${{ inputs.ref || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_COMMIT"
+          expected_tree="$(git rev-parse "$EXPECTED_SOURCE_COMMIT^{tree}")"
+          identity="$(python3 e2e/journey/candidate_provenance.py verify \
+            --root "$GITHUB_WORKSPACE" \
+            --expected-commit "$EXPECTED_SOURCE_COMMIT" \
+            --expected-tree "$expected_tree")"
+          python3 - "$identity" "$EXPECTED_SOURCE_COMMIT" "$expected_tree" >> "$GITHUB_ENV" <<'PY'
+          import json, sys
+          value = json.loads(sys.argv[1])
+          print("KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED=true")
+          print(f"KB_JOURNEY_EXPECTED_SOURCE_COMMIT={sys.argv[2]}")
+          print(f"KB_JOURNEY_EXPECTED_SOURCE_TREE={sys.argv[3]}")
+          print(f"KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256={value['releaseIndexSha256']}")
+          print(f"KB_JOURNEY_EXPECTED_RELEASE_DIGEST={value['releaseDigest']}")
+          print(f"KB_JOURNEY_EXPECTED_INVENTORY_SHA256={value['inventorySha256']}")
+          PY
+      - name: Enable the Node Corepack shim
+        run: corepack enable
+      - name: Install workspace dependencies through native registry
+        run: e2e/journey/install-workspace-dependencies.sh --native
+      - name: Build native Journey runner inputs
+        run: |
+          make build -C tools/kb-devkit
+          ./tools/kb-devkit/kb-devkit run build --affected
+      - name: Install isolated Playwright browser
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
+        run: corepack pnpm exec playwright install chromium
+      - name: Run the registered release Journey natively
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
+          KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED: 'true'
+        run: e2e/journey/native-run.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
           name: service-journey-results-macos-native
           path: |
-            .journey/reports/service-native-macos.json
+            .journey/reports/*-native-macos-*.json
+            .journey/reports/native/macos/**
             .journey/reports/invocations/native-macos/**
           if-no-files-found: ignore
           retention-days: 90
@@ -226,7 +283,11 @@ jobs:
         with:
           pattern: service-journey-results-*
           path: .journey/reports
-          merge-multiple: true
+      - name: Restore the sealed candidate for cross-OS verification
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: installer-journey-candidate
+          path: .journey/candidate
       - name: Build the case coverage CLI
         run: |
           make build -C tools/kb-devkit
@@ -268,6 +329,20 @@ jobs:
             fi
           done
           exit "$coverage_status"
+      - name: Require one exact release candidate across Linux and macOS
+        env:
+          EXPECTED_SOURCE_COMMIT: ${{ inputs.ref || github.sha }}
+        run: |
+          index=.journey/candidate/.journey/release/journey-candidate/release-index.json
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_COMMIT"
+          source_tree="$(git rev-parse "$EXPECTED_SOURCE_COMMIT^{tree}")"
+          python3 e2e/journey/validate_release_candidate_matrix.py \
+            --reports .journey/reports \
+            --catalog docs/qa/scenarios \
+            --release-index "$index" \
+            --candidate-root .journey/candidate \
+            --source-commit "$EXPECTED_SOURCE_COMMIT" \
+            --source-tree "$source_tree"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -315,7 +390,6 @@ jobs:
         with:
           pattern: service-journey-results-*
           path: .journey/reports
-          merge-multiple: true
       - name: Restore candidate for diagnostics
         id: restore-candidate
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c

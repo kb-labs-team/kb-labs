@@ -17,7 +17,7 @@ export type UITagVariant = 'success' | 'warning' | 'error' | 'info' | 'default' 
 export interface UITagProps extends Omit<AntTagProps, 'color'> {
   /** Semantic variant */
   variant?: UITagVariant;
-  /** Direct color override (Ant Design color name or hex) */
+  /** Direct color override (legacy status presets map to semantic tones; custom colors are preserved) */
   color?: string;
   /** Tag content */
   children: React.ReactNode;
@@ -51,6 +51,11 @@ export function UITag({
   onClick,
   ...rest
 }: UITagProps) {
+  const legacyPresetMap: Record<string, string> = {
+    green: 'success',
+    orange: 'warning',
+    red: 'error',
+  };
   // Preset *status* names (not raw hex/CSS-var values) — Ant Design resolves these
   // through the Tag component's own theme tokens (see theme-adapter.ts `Tag: {...}`),
   // which are plain `var(--x)` strings. Passing a *computed* useToken() color instead
@@ -71,9 +76,14 @@ export function UITag({
     className,
   );
 
+  const normalizedColor = color?.trim().toLowerCase();
+  const resolvedColor = color
+    ? legacyPresetMap[normalizedColor ?? ''] ?? color
+    : colorMap[variant];
+
   return (
     <AntTag
-      color={color ?? colorMap[variant]}
+      color={resolvedColor}
       closable={closable}
       onClose={onClose}
       icon={icon}

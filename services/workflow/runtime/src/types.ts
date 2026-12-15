@@ -29,6 +29,11 @@ export interface RuntimeTrace {
 }
 
 export interface StepContext {
+  /** Trusted identity resolved by the project runtime. */
+  projectId?: string
+  tenantId?: string
+  /** Explicit owning workflow activity, propagated to the execution host. */
+  activityId?: string
   runId: string
   jobId: string
   stepId: string

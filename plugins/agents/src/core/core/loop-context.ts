@@ -25,11 +25,25 @@ import type {
   ControlAction,
 } from '../../sdk/index.js';
 import type { ILLM } from '@kb-labs/sdk';
+import type { LLMReasoningEffort } from '@kb-labs/sdk/adapters';
 import type { MiddlewarePipeline } from '../middleware/pipeline.js';
 import type { ToolExecutor } from './tool-executor.js';
+import type { RunToolLoading } from './run-tool-loading.js';
+import { randomUUID } from 'node:crypto';
+import { ContextHistory } from '../planning/context-history.js';
+import { estimateRequestContext, saveContextSnapshot, type ContextSnapshot, type PromptSection } from '../planning/context-snapshot.js';
+
+interface ContextCapture {
+  root: string;
+  sessionId: string;
+  systemSections: PromptSection[];
+  mcpToolNames: ReadonlySet<string>;
+  modelWindowTokens: number | null;
+}
 
 export class LoopContextImpl implements LoopContext {
   readonly run: RunContext;
+  private advertisedTools = new Set<string>();
 
   constructor(
     run: RunContext,
@@ -39,6 +53,16 @@ export class LoopContextImpl implements LoopContext {
     private readonly executor: ToolExecutor,
     private readonly onTokensConsumed: (delta: number) => void,
     private readonly runEvaluator: (run: RunContext, snapshot: IterationSnapshot) => Promise<RunEvaluation | null>,
+    private readonly beforeBoundary?: () => void,
+    private readonly reasoningEffort?: LLMReasoningEffort,
+    private readonly usageMetadata?: {
+      tier: 'small' | 'medium' | 'large';
+      usageCategory: 'main' | 'child';
+      runId?: string;
+      sessionId?: string;
+    },
+    private readonly contextCapture?: ContextCapture,
+    private readonly toolLoading?: RunToolLoading,
   ) {
     this.run = run;
   }
@@ -50,6 +74,7 @@ export class LoopContextImpl implements LoopContext {
   }
 
   async beforeIteration(): Promise<ControlAction> {
+    this.beforeBoundary?.();
     return this.pipeline.beforeIteration(this.run);
   }
 
@@ -58,6 +83,7 @@ export class LoopContextImpl implements LoopContext {
   }
 
   async callLLM(): Promise<LLMCallResult> {
+    if (this.toolLoading) { this.run.tools = this.toolLoading.getTools(); }
     const llmCtx: LLMCtx = {
       run: this.run,
       messages: [...this.messages],
@@ -69,23 +95,62 @@ export class LoopContextImpl implements LoopContext {
 
     const messages = patch.messages ?? llmCtx.messages;
     const tools = patch.tools ?? llmCtx.tools;
+    this.advertisedTools = new Set(tools.map(tool => tool.name));
     const temperature = patch.temperature;
     const toolChoice = patch.toolChoice;
+
+    let snapshot: ContextSnapshot | undefined;
+    if (this.contextCapture) {
+      try {
+        const capture = this.contextCapture;
+        const state = await ContextHistory.read(capture.root, capture.sessionId);
+        snapshot = {
+          ...estimateRequestContext({ messages, tools, systemSections: capture.systemSections, mcpToolNames: capture.mcpToolNames,
+            ...(this.toolLoading ? { dynamicToolNames: this.toolLoading.dynamicNames(tools) } : {}) }),
+          id: randomUUID(), runId: this.usageMetadata?.runId, iteration: this.run.iteration,
+          timestamp: new Date().toISOString(), modelWindowTokens: capture.modelWindowTokens,
+          summaryThroughSequence: state.summary?.throughSequence ?? 0, cache: { status: 'unknown' },
+        };
+      } catch { /* Context reporting must not prevent generation. */ }
+    }
+    const saveSnapshot = async () => {
+      if (!snapshot || !this.contextCapture) { return; }
+      try { await saveContextSnapshot(this.contextCapture.root, this.contextCapture.sessionId, snapshot); }
+      catch { /* Context reporting is best effort. */ }
+    };
 
     // Call LLM
     let rawResponse: Awaited<ReturnType<NonNullable<ILLM['chatWithTools']>>>;
     try {
       rawResponse = await this.llm.chatWithTools!(messages, {
         tools,
+        signal: this.run.abortSignal,
+        onTextDelta: chunk => {
+          if (!this.run.abortSignal.aborted && !this.run.aborted) {
+            this.run.eventBus.emit('llm:stream', { iteration: this.run.iteration, chunk });
+          }
+        },
+        streamToolText: { toolName: 'report', field: 'answer' },
+        ...(this.usageMetadata ? { metadata: this.usageMetadata } : {}),
+        ...(this.reasoningEffort ? { reasoningEffort: this.reasoningEffort } : {}),
         ...(temperature !== undefined ? { temperature } : {}),
         ...(toolChoice !== undefined ? { toolChoice } : {}),
       });
     } catch (err) {
+      await saveSnapshot();
       throw err;
     }
+    if (snapshot && typeof rawResponse.usage?.cacheReadTokens === 'number'
+      && Number.isFinite(rawResponse.usage.cacheReadTokens) && rawResponse.usage.cacheReadTokens >= 0) {
+      snapshot.cache = { status: 'reported', cachedTokens: rawResponse.usage.cacheReadTokens,
+        ...(Number.isFinite(rawResponse.usage.promptTokens) && rawResponse.usage.promptTokens >= rawResponse.usage.cacheReadTokens
+          ? { inputTokens: rawResponse.usage.promptTokens } : {}) };
+    }
+    await saveSnapshot();
 
     // Convert to LLMCallResult (SDK shape)
     const result: LLMCallResult = {
+      model: rawResponse.model,
       content: rawResponse.content,
       toolCalls: (rawResponse.toolCalls ?? []).map((tc) => ({
         id: tc.id,
@@ -96,6 +161,8 @@ export class LoopContextImpl implements LoopContext {
         ? {
             promptTokens: rawResponse.usage.promptTokens,
             completionTokens: rawResponse.usage.completionTokens,
+            cachedTokens: rawResponse.usage.cacheReadTokens,
+            costUsd: rawResponse.costUsd,
           }
         : undefined,
       // stopReason: top-level field (if adapter exposes it) OR from providerUsage
@@ -145,11 +212,12 @@ export class LoopContextImpl implements LoopContext {
 
     // Execute concurrent-safe tools in parallel
     if (concurrentCalls.length > 0) {
-      const concurrentResults = await Promise.all(
+      const concurrentResults = await Promise.allSettled(
         concurrentCalls.map(call => this._executeSingleTool(call)),
       );
-      for (const output of concurrentResults) {
-        outputMap.set(output.toolCallId, output);
+      for (const result of concurrentResults) {
+        if (result.status === 'rejected') { throw result.reason; }
+        outputMap.set(result.value.toolCallId, result.value);
       }
     }
 
@@ -173,6 +241,7 @@ export class LoopContextImpl implements LoopContext {
         role: 'tool',
         content: this._maybePersistOutput(out),
         toolCallId: out.toolCallId,
+        ...(out.metadata?.instructionSections ? { metadata: { instructionSections: out.metadata.instructionSections } } : {}),
       });
     }
 
@@ -181,6 +250,9 @@ export class LoopContextImpl implements LoopContext {
 
   /** Execute a single tool call with middleware hooks. */
   private async _executeSingleTool(call: ToolCallInput): Promise<ToolOutput> {
+    if (this.toolLoading && !this.advertisedTools.has(call.name)) {
+      return { toolCallId: call.id, success: false, output: 'Tool is unavailable for this request. Use tool_search first.', error: 'Tool not advertised' };
+    }
     const toolCtx: ToolExecCtx = {
       run: this.run,
       toolName: call.name,
@@ -191,7 +263,10 @@ export class LoopContextImpl implements LoopContext {
     };
 
     // Check if middleware wants to skip this tool call
-    const decision = await this.pipeline.beforeToolExec(toolCtx);
+    const decision = this.run.abortSignal.aborted ? 'skip' : await this.pipeline.beforeToolExec(toolCtx);
+    if (this.run.abortSignal.aborted) {
+      return { toolCallId: call.id, output: '[cancelled]', success: false };
+    }
     if (decision === 'skip') {
       return {
         toolCallId: call.id,

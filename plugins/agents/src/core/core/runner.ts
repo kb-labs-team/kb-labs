@@ -43,9 +43,8 @@ import {
   useAnalytics,
   useLogger,
   type LLMMessage,
-  type LLMTool,
 } from '@kb-labs/sdk';
-import { AGENT_ANALYTICS_EVENTS } from '../../contracts/index.js';
+import { AGENT_ANALYTICS_EVENTS, publicAssistantText } from '../../contracts/index.js';
 import type { AgentConfig, AgentEvent, LLMTier, TaskResult, SpawnAgentRequest, SpawnAgentResult, SubAgentPreset } from '../../contracts/index.js';
 import type { Turn } from '../../contracts/index.js';
 import type { AgentSDK, IAgentRunner } from '../../sdk/index.js';
@@ -55,10 +54,16 @@ import { LinearExecutionLoop } from '../execution/linear-execution-loop.js';
 import { createDefaultRunEvaluator } from '../execution/default-run-evaluator.js';
 import { MiddlewarePipeline } from '../middleware/pipeline.js';
 import { ToolManager } from '../tools/tool-manager.js';
+import { createCoreToolPack } from '../tools/core-tool-pack.js';
+import { authorizeTool, hasGrantedToolScope } from '../tools/tool-authority.js';
+import { assessToolRisk } from '../tools/tool-policy-runtime.js';
+import { collectProjectInstructions, listProjectSkills } from '../prompt/project-instructions.js';
+import { SUB_AGENT_PRESETS } from '../../tools/config.js';
 import { SystemPromptBuilder } from '../prompt/system-prompt-builder.js';
 
 import { createRunContext } from './run-context.js';
 import { ToolExecutor } from './tool-executor.js';
+import { RunToolLoading } from './run-tool-loading.js';
 import { LoopContextImpl } from './loop-context.js';
 import { ObservabilityMiddleware } from '../middleware/builtin/observability-middleware.js';
 import { ContextFilterMiddleware } from '../middleware/builtin/context-filter-middleware.js';
@@ -72,6 +77,8 @@ import { discoverWorkspace } from '../execution/workspace-discovery.js';
 import { ToolInputNormalizer } from '../tools/tool-input-normalizer.js';
 import { createAsyncTaskToolPack } from '../tools/async-task-pack.js';
 import { SessionManager } from '../planning/session-manager.js';
+import { ContextHistory, DEFAULT_CONTEXT_SETTINGS, shouldAutoCompact } from '../planning/context-history.js';
+import { summarizeContext } from '../planning/context-summary.js';
 import { RunMetricsEmitter, getKpiBaselineKey } from '../analytics/index.js';
 import type { RunKpiPayload } from '../analytics/index.js';
 import { createSessionMemoryBridge } from './session-memory-bridge.js';
@@ -114,21 +121,25 @@ export class SDKAgentRunner implements IAgentRunner {
   readonly agentId: string;
 
   private readonly abortController: AbortController;
-  private readonly injectedMessages: LLMMessage[] = [];
+  private readonly injectedMessages: Array<{ message: LLMMessage; onApplied?: () => void }> = [];
   private readonly runMetricsEmitter = new RunMetricsEmitter();
   /** Accumulated token count for the current execution. Promoted to class field for budget cap access by spawnChildAgent. */
   private totalTokens = 0;
+  private priorTierTokens = 0;
+  private priorTierIterations = 0;
 
   constructor(
     private readonly config: AgentConfig,
     private readonly sdk: AgentSDK,
+    private readonly delegationDepth = 0,
   ) {
     this.agentId = config.agentId ?? randomUUID();
     this.abortController = new AbortController();
 
     // Honor parent abort signal
     if (config.abortSignal) {
-      config.abortSignal.addEventListener('abort', () => this.abortController.abort());
+      if (config.abortSignal.aborted) { this.abortController.abort(); }
+      else { config.abortSignal.addEventListener('abort', () => this.abortController.abort(), { once: true }); }
     }
   }
 
@@ -142,24 +153,6 @@ export class SDKAgentRunner implements IAgentRunner {
       return this.runWithModeHandler(task);
     }
 
-    // Execute mode: if there's an approved plan for this session, route through
-    // ExecuteModeHandler so it can inject the plan and track lifecycle status.
-    if (this.config.sessionId && this.config.workingDir) {
-      const { SessionManager } = await import('../planning/session-manager.js');
-      const { promises: fs } = await import('node:fs');
-      try {
-        const sessionManager = new SessionManager(this.config.workingDir);
-        const planPath = sessionManager.getSessionPlanPath(this.config.sessionId);
-        const raw = await fs.readFile(planPath, 'utf-8');
-        const plan = JSON.parse(raw);
-        if (plan.status === 'approved' || plan.status === 'draft') {
-          return this.runWithModeHandler(task);
-        }
-      } catch {
-        // No plan found — proceed with direct execution
-      }
-    }
-
     return this.runExecuteMode(task);
   }
 
@@ -167,13 +160,15 @@ export class SDKAgentRunner implements IAgentRunner {
     this.abortController.abort();
   }
 
-  injectUserContext(message: string): void {
-    this.injectedMessages.push({ role: 'user', content: message });
+  injectUserContext(message: string, onApplied?: () => void): void {
+    this.injectedMessages.push({ message: { role: 'user', content: message }, onApplied });
   }
 
   // ── Execute mode: tier escalation loop ─────────────────────────────────────
 
   private async runExecuteMode(task: string): Promise<TaskResult> {
+    this.priorTierTokens = 0;
+    this.priorTierIterations = 0;
     this.runMetricsEmitter.reset();
     const startTier: LLMTier = this.config.tier ?? 'medium';
     let currentTier = startTier;
@@ -201,8 +196,14 @@ export class SDKAgentRunner implements IAgentRunner {
       for (const path of result.filesModified) {filesModified.add(path);}
       for (const path of result.filesCreated) {filesCreated.add(path);}
 
-      if (result._escalated) {
-        const next = nextTier(currentTier);
+      const withinIterations = aggregateIterations < this.config.maxIterations;
+      const budget = this.config.tokenBudget;
+      const maxTokens = budget?.maxTokens ?? 0;
+      const withinTokens = !budget?.enabled || maxTokens <= 0 ||
+        aggregateTokens < maxTokens * (budget.hardLimitRatio ?? 1);
+      if (result._escalated && this.config.enableEscalation !== false && withinIterations && withinTokens) {
+        const candidate = nextTier(currentTier);
+        const next = candidate && TIER_ORDER.indexOf(candidate) <= TIER_ORDER.indexOf(this.config.maxTier ?? 'large') ? candidate : undefined;
         if (next) {
           const logger = useLogger();
           logger.info(`[SDKAgentRunner] Escalating: ${currentTier} → ${next}`);
@@ -217,9 +218,13 @@ export class SDKAgentRunner implements IAgentRunner {
             type: 'status:change',
             timestamp: new Date().toISOString(),
             agentId: this.agentId,
-            data: { status: 'escalating', message: `Tier escalation: ${currentTier} → ${next}` },
-          } as unknown as AgentEvent);
+            parentAgentId: this.config.parentAgentId,
+            data: { status: 'analyzing', message: `Tier escalation: ${currentTier} → ${next}. ${result._escalationReason ?? result.summary}` },
+            metadata: { modelRouting: { tier: next, effort: this.config.reasoningEffort ?? 'default', reason: result._escalationReason ?? result.summary } },
+          });
           currentTier = next;
+          this.priorTierTokens = aggregateTokens;
+          this.priorTierIterations = aggregateIterations;
           continue;
         }
         // Already at highest tier — return whatever we got
@@ -273,7 +278,7 @@ export class SDKAgentRunner implements IAgentRunner {
     let toolCallsTotal = 0;
     let runDurationMs = 0;
     const runtimeStore = this.config.sessionId
-      ? new SessionArtifactStore(this.config.workingDir)
+      ? new SessionArtifactStore(this.config.sessionStorageDir ?? this.config.workingDir)
       : null;
     const runtimeEngine = this.config.sessionId && runtimeStore
       ? new RuntimeEngine(this.sdk, runtimeStore)
@@ -287,9 +292,22 @@ export class SDKAgentRunner implements IAgentRunner {
         { durationMs: Date.now() - tierStartedAt, toolCallsTotal: 0, toolSuccessCount: 0, toolErrorCount: 0 },
       );
     }
+    if (this.config.reasoningEffort) {
+      const capabilities = await llm.getProtocolCapabilities?.();
+      if (!capabilities?.reasoningEfforts?.includes(this.config.reasoningEffort)) {
+        return this.withMetrics(
+          this.failResult(`Reasoning effort "${this.config.reasoningEffort}" is unavailable for tier "${tier}"`, 0),
+          { durationMs: Date.now() - tierStartedAt, toolCallsTotal: 0, toolSuccessCount: 0, toolErrorCount: 0 },
+        );
+      }
+    }
 
     // ── 2. ToolManager ───────────────────────────────────────────────────────
     const toolManager = new ToolManager({
+      authorize: async (tool, input) => {
+        if (tool.shortName === 'report') { await runtimeEngine?.waitForEvidence(); }
+        return this.authorizeToolCall(tool.shortName, tool.readOnly, tool.capability, input, false, tool.source === 'mcp');
+      },
       onAudit: (toolName, packId, input) => {
         logger?.debug?.(`[audit] pack=${packId} tool=${toolName} input=${JSON.stringify(input)}`);
       },
@@ -300,16 +318,38 @@ export class SDKAgentRunner implements IAgentRunner {
     }
 
     // Register async task tools (only for parent agents that can spawn sub-agents)
-    const taskMw = new TaskMiddleware({ maxConcurrent: 5 });
-    if (!this.config.parentAgentId) {
-      taskMw.setSpawnFn((req) => this.spawnChildAgent(req));
-      toolManager.register(createAsyncTaskToolPack(taskMw));
-    }
+    const taskMw = new TaskMiddleware({
+      maxConcurrent: 5,
+      maxQueueSize: 20,
+      depth: this.delegationDepth,
+      maxDepth: 3,
+      signal: this.abortController.signal,
+      onStart: (id, index) => {
+        try {
+          this.config.onEvent?.({
+            type: 'subtask:start', timestamp: new Date().toISOString(),
+            agentId: this.agentId, parentAgentId: this.config.parentAgentId,
+            data: { subtaskId: id, description: 'Delegated task', index, total: index },
+          });
+        } catch { /* Observability must not affect execution. */ }
+      },
+      onEnd: (id, success, cancelled) => {
+        try {
+          this.config.onEvent?.({
+            type: 'subtask:end', timestamp: new Date().toISOString(),
+            agentId: this.agentId, parentAgentId: this.config.parentAgentId,
+            data: { subtaskId: id, success, cancelled },
+          });
+        } catch { /* Observability must not affect execution. */ }
+      },
+    });
+    taskMw.setSpawnFn((req, signal, id) => this.spawnChildAgent(req, signal, id));
+    toolManager.register(createAsyncTaskToolPack(taskMw));
 
     await toolManager.initializeAll();
 
     // Apply tool allowlist for sub-agents (preset-based filtering)
-    if (this.config.allowedTools && this.config.allowedTools.length > 0) {
+    if (this.config.allowedTools) {
       toolManager.applyAllowlist(this.config.allowedTools);
     }
 
@@ -322,6 +362,7 @@ export class SDKAgentRunner implements IAgentRunner {
       this.sdk.guards,
       this.sdk.outputProcessors,
       [coreNormalizer, ...this.sdk.inputNormalizers],
+      this.config.workingDir,
     );
 
     // ── 4. Core middlewares ───────────────────────────────────────────────────
@@ -331,6 +372,12 @@ export class SDKAgentRunner implements IAgentRunner {
 
     // ObservabilityMiddleware — events + file tracking (order=5)
     const runtimeAwareOnEvent: AgentConfig['onEvent'] = (event) => {
+      if (this.config.parentAgentId && !event.metadata?.modelRouting) {
+        event = { ...event, metadata: { ...event.metadata, modelRouting: {
+          tier, effort: this.config.reasoningEffort ?? 'default',
+          reason: this.config.modelRoutingReason ?? 'Inherited from parent',
+        } } };
+      }
       if (runtimeEngine && this.config.sessionId) {
         void runtimeEngine.recordEvent({ ...event, sessionId: event.sessionId || this.config.sessionId });
       }
@@ -358,7 +405,7 @@ export class SDKAgentRunner implements IAgentRunner {
         hardStop: budgetCfg?.hardStop ?? false,
         forceSynthesisOnHardLimit: budgetCfg?.forceSynthesisOnHardLimit ?? true,
       },
-      () => this.totalTokens,
+      () => this.totalTokens + this.priorTierTokens,
     );
 
     // ContextFilterMiddleware — sliding window + output truncation + compaction (order=15)
@@ -371,7 +418,7 @@ export class SDKAgentRunner implements IAgentRunner {
     // FactSheetMiddleware — structured working memory (order=20)
     const factSheetMw = new FactSheetMiddleware({
       persistDir: this.config.sessionId
-        ? `${this.config.workingDir}/.kb/memory/sessions/${this.config.sessionId}`
+        ? `${this.config.sessionStorageDir ?? this.config.workingDir}/.kb/memory/sessions/${this.config.sessionId}`
         : undefined,
       summarizationInterval: 5,
     });
@@ -425,7 +472,7 @@ export class SDKAgentRunner implements IAgentRunner {
     const featureFlags = {
       twoTierMemory: true, todoSync: true, searchSignal: true,
       reflection: true, taskClassifier: true, smartSummarizer: true,
-      tierEscalation: true,
+      tierEscalation: this.config.enableEscalation !== false,
     };
     const pipeline = new MiddlewarePipeline(
       [observabilityMw, changeTrackingMw, budgetMw, contextFilterMw, factSheetMw, taskMw, progressMw, analyticsMw, ...this.sdk.middlewares],
@@ -440,10 +487,13 @@ export class SDKAgentRunner implements IAgentRunner {
 
     // ── 8. RunContext ──────────────────────────────────────────────────────
     const requestId = randomUUID();
-    const tools = this.buildLLMTools(toolManager);
+    const toolLoading = new RunToolLoading(toolManager, [
+      ...(this.config.eagerToolNames ?? []), ...(this.config.parentAgentId ? ['ask_parent'] : []),
+    ]);
+    const tools = toolLoading.getTools();
 
     const { run, messages } = createRunContext({
-      config: this.config,
+      config: { ...this.config, maxIterations: Math.max(1, this.config.maxIterations - this.priorTierIterations) },
       tier,
       tools,
       abortController: this.abortController,
@@ -454,7 +504,7 @@ export class SDKAgentRunner implements IAgentRunner {
     // ── 10. System prompt (memory + workspace discovery) ──────────────────────
     const workspaceDiscovery = await discoverWorkspace(this.config.workingDir).catch(() => null);
     const sessionManager = this.config.sessionId
-      ? new SessionManager(this.config.workingDir)
+      ? new SessionManager(this.config.sessionStorageDir ?? this.config.workingDir)
       : null;
     if (runtimeEngine && this.config.sessionId) {
       await runtimeEngine.loadOrCreateKernel({
@@ -503,9 +553,22 @@ export class SDKAgentRunner implements IAgentRunner {
       : '';
 
     const promptBuilder = new SystemPromptBuilder();
-    const systemPrompt = await promptBuilder.build({
+    try {
+      this.config.onEvent?.({
+        type: 'status:change', timestamp: new Date().toISOString(), agentId: this.agentId,
+        parentAgentId: this.config.parentAgentId,
+        data: { status: 'analyzing', message: 'Project instructions and skills discovered' },
+        metadata: { projectInstructions: {
+          paths: collectProjectInstructions(this.config.workingDir).map(item => item.path),
+          skills: listProjectSkills(this.config.workingDir, false, this.config.sessionStorageDir ?? this.config.workingDir),
+        } },
+      });
+    } catch { /* Observability is best effort. */ }
+
+    const systemSections = await promptBuilder.buildWithSources({
       workingDir: this.config.workingDir,
-      responseMode: 'auto',
+      sessionRootDir: this.config.sessionStorageDir,
+      responseMode: this.config.responseMode ?? 'auto',
       isSubAgent: !!this.config.parentAgentId,
       sessionId: this.config.sessionId,
       currentTask: task,
@@ -514,6 +577,11 @@ export class SDKAgentRunner implements IAgentRunner {
         .filter(Boolean)
         .join('\n\n') || undefined,
     });
+    const groups = toolLoading.groups();
+    if (groups.length) {
+      systemSections.push({ kind: 'system', name: 'Available tool groups', text: `Available tool groups for tool_search: ${groups.join(', ')}.` });
+    }
+    const systemPrompt = systemSections.map(section => section.text).join('\n\n');
 
     // ── 11. Initial messages: system + task ──────────────────────────────────
     messages.push({ role: 'system', content: systemPrompt });
@@ -522,11 +590,6 @@ export class SDKAgentRunner implements IAgentRunner {
     messages.push(...historyMessages);
 
     messages.push({ role: 'user', content: task });
-
-    // Inject any queued user context (from injectUserContext() calls)
-    for (const msg of this.injectedMessages) {
-      messages.push(msg);
-    }
 
     // ── 12. Loop ──────────────────────────────────────────────────────────────
     const loop = this.sdk.loop ?? new LinearExecutionLoop();
@@ -557,6 +620,31 @@ export class SDKAgentRunner implements IAgentRunner {
         }
         return best;
       },
+      () => {
+        for (const item of this.injectedMessages.splice(0)) {
+          messages.push(item.message);
+          try { item.onApplied?.(); } catch { /* Notification must not interrupt execution. */ }
+        }
+      },
+      this.config.reasoningEffort,
+      {
+        tier,
+        usageCategory: this.config.parentAgentId ? 'child' : 'main',
+        runId: this.config.runId,
+        sessionId: this.config.sessionId,
+      },
+      this.config.sessionId && !this.config.parentAgentId ? {
+        root: this.config.sessionStorageDir ?? this.config.workingDir,
+        sessionId: this.config.sessionId,
+        systemSections,
+        mcpToolNames: new Set(toolManager.getTools().filter(tool => tool.source === 'mcp').map(tool => tool.qualifiedName)),
+        modelWindowTokens: await Promise.resolve().then(() => llm.getProtocolCapabilities?.())
+          .then(capabilities => {
+            const window = capabilities?.contextWindowTokens;
+            return typeof window === 'number' && Number.isFinite(window) && window > 0 ? window : null;
+          }).catch(() => null),
+      } : undefined,
+      toolLoading,
     );
 
     // Enrich observability with budget + workspace for agent:start trace event
@@ -724,6 +812,7 @@ export class SDKAgentRunner implements IAgentRunner {
   // ── Helpers ────────────────────────────────────────────────────────────────
 
   private extractTurnText(turn: Turn, role: 'user' | 'assistant'): string | undefined {
+    if (role === 'assistant') { return publicAssistantText(turn); }
     const parts = turn.steps
       .filter((step): step is Extract<Turn['steps'][number], { type: 'text' }> =>
         step.type === 'text' && step.role === role
@@ -741,10 +830,36 @@ export class SDKAgentRunner implements IAgentRunner {
       return [];
     }
     try {
-      const manager = new SessionManager(this.config.workingDir);
+      const manager = new SessionManager(this.config.sessionStorageDir ?? this.config.workingDir);
       const turns = await manager.getTurns(this.config.sessionId);
-      const sorted = [...turns].sort((a, b) => a.sequence - b.sequence).slice(-16);
+      const root = this.config.sessionStorageDir ?? this.config.workingDir;
+      let context = await ContextHistory.read(root, this.config.sessionId).catch(error => {
+        useLogger()?.warn?.(`Could not read conversation summary: ${String(error)}`);
+        return {} as Awaited<ReturnType<typeof ContextHistory.read>>;
+      });
+      const settings = context.settings ?? DEFAULT_CONTEXT_SETTINGS;
+      if (shouldAutoCompact(turns, context.summary, settings)) {
+        const eligible = [...turns].sort((a, b) => a.sequence - b.sequence).slice(0, -4);
+        const last = eligible[eligible.length - 1];
+        if (last && last.sequence > (context.summary?.throughSequence ?? 0)) {
+          try {
+            const proposal = await ContextHistory.propose(root, this.config.sessionId, eligible, 'Automatic compaction',
+              (items, instructions, previous) => summarizeContext(root, this.config.sessionId!, items, instructions, this.config.runId, previous?.text));
+            await ContextHistory.decide(root, this.config.sessionId, proposal.proposalId, true, turns);
+            context = await ContextHistory.read(root, this.config.sessionId);
+            this.config.onEvent?.({
+              type: 'status:change', timestamp: new Date().toISOString(), agentId: this.agentId,
+              data: { status: 'thinking', message: 'Conversation compacted automatically' },
+            });
+          } catch (error) {
+            useLogger()?.warn?.(`Automatic compaction failed: ${String(error)}`);
+          }
+        }
+      }
+      const sorted = [...turns].filter(turn => turn.sequence > (context.summary?.throughSequence ?? 0))
+        .sort((a, b) => a.sequence - b.sequence);
       const messages: LLMMessage[] = [];
+      if (context.summary) { messages.push({ role: 'system', content: 'Conversation summary:\n' + context.summary.text }); }
 
       for (const turn of sorted) {
         if (turn.type === 'user') {
@@ -778,14 +893,6 @@ export class SDKAgentRunner implements IAgentRunner {
     }
   }
 
-  private buildLLMTools(toolManager: ToolManager): LLMTool[] {
-    return toolManager.getDefinitions().map((def) => ({
-      name: def.function.name,
-      description: def.function.description,
-      inputSchema: def.function.parameters,
-    }));
-  }
-
   /**
    * Spawn a child agent with budget cap, tool filtering, and structured results.
    *
@@ -795,24 +902,33 @@ export class SDKAgentRunner implements IAgentRunner {
    * Tool filtering: request.allowedTools → childConfig.allowedTools → child's
    * ToolContext.allowedTools, which gates tool registration in createToolRegistry().
    */
-  private async spawnChildAgent(request: SpawnAgentRequest): Promise<SpawnAgentResult> {
+  private async spawnChildAgent(request: SpawnAgentRequest, signal: AbortSignal, id: string): Promise<SpawnAgentResult> {
     const startedAt = Date.now();
 
     // Budget cap: compute child token budget from parent's remaining budget
     const parentBudget = this.config.tokenBudget;
     const parentMaxTokens = parentBudget?.maxTokens ?? 0;
-    const parentRemaining = parentMaxTokens > 0 ? Math.max(0, parentMaxTokens - this.totalTokens) : 0;
+    const parentRemaining = parentMaxTokens > 0 ? Math.max(0, parentMaxTokens - this.totalTokens - this.priorTierTokens) : 0;
     const budgetFraction = request.budgetFraction ?? 0.5;
     const childMaxTokens = parentMaxTokens > 0 ? Math.floor(parentRemaining * budgetFraction) : 0;
+    const childTier = request.tier ?? this.config.tier ?? 'medium';
+    if (!TIER_ORDER.includes(childTier) || TIER_ORDER.indexOf(childTier) > TIER_ORDER.indexOf(this.config.maxTier ?? 'large')) {
+      throw new Error('Requested child model tier exceeds the run limit');
+    }
 
     const childConfig: AgentConfig = {
       ...this.config,
-      agentId: randomUUID(),
+      eagerToolNames: undefined,
+      agentId: id,
       parentAgentId: this.agentId,
-      maxIterations: request.maxIterations ?? 100,
+      maxIterations: Math.min(request.maxIterations ?? this.config.maxIterations, this.config.maxIterations),
+      tier: childTier,
+      reasoningEffort: request.reasoningEffort ?? this.config.reasoningEffort,
+      modelRoutingReason: request.tier ? 'Selected by the parent agent' : 'Inherited from parent',
       workingDir: request.workingDir ?? this.config.workingDir,
-      abortSignal: this.abortController.signal,
-      allowedTools: request.allowedTools,
+      abortSignal: signal,
+      allowedTools: (request.allowedTools ?? [...SUB_AGENT_PRESETS[request.preset ?? 'research'].tools])
+        .filter(name => !this.config.allowedTools || this.config.allowedTools.includes(name)),
       // Child budget: capped at fraction of parent's remaining budget
       tokenBudget: childMaxTokens > 0
         ? {
@@ -827,7 +943,7 @@ export class SDKAgentRunner implements IAgentRunner {
     };
 
     const childSDK = this.sdk.extend();
-    const childRunner = new SDKAgentRunner(childConfig, childSDK);
+    const childRunner = new SDKAgentRunner(childConfig, childSDK, this.delegationDepth + 1);
     const preset: SubAgentPreset = request.preset ?? 'research';
 
     try {
@@ -860,6 +976,42 @@ export class SDKAgentRunner implements IAgentRunner {
     }
   }
 
+  private async authorizeToolCall(
+    name: string, readOnly: boolean, capability: string | undefined, input: Record<string, unknown>, hardDenied = false,
+    approvedMcpScope = false,
+  ) {
+    const decision = await authorizeTool({ name, readOnly, capability, input, hardDenied,
+      withinGrantedScope: approvedMcpScope || hasGrantedToolScope(name, capability),
+      signal: this.abortController.signal,
+    }, this.config.toolPolicy?.mode ?? 'auto', {
+      classify: async request => {
+        const assessment = await assessToolRisk(request, { runId: this.config.runId, sessionId: this.config.sessionId });
+        if (assessment && this.config.sessionId) {
+          try {
+            await ContextHistory.recordUsage(this.config.sessionStorageDir ?? this.config.workingDir, this.config.sessionId, {
+              category: 'safety', runId: this.config.runId,
+              inputTokens: assessment.inputTokens ?? null, outputTokens: assessment.outputTokens ?? null,
+              cachedTokens: assessment.cachedTokens ?? null, costUsd: assessment.costUsd ?? null,
+            });
+          } catch { /* Usage recording cannot grant authority. */ }
+        }
+        return assessment;
+      },
+      confirm: this.config.toolPolicy?.confirm,
+    });
+    try {
+      this.config.onEvent?.({
+        type: 'status:change', timestamp: new Date().toISOString(), agentId: this.agentId,
+        sessionId: this.config.sessionId, runId: this.config.runId, parentAgentId: this.config.parentAgentId,
+        data: { status: decision.allowed ? 'executing' : 'waiting', toolName: name, message: decision.reason },
+        metadata: { toolPolicy: { allowed: decision.allowed, reason: decision.reason, assessment: decision.assessment },
+          ...(decision.assessment ? { usageCategory: 'safety', runId: this.config.runId,
+            sessionId: this.config.sessionId, usage: decision.assessment } : {}) },
+      });
+    } catch { /* Observability cannot grant or deny authority. */ }
+    return decision;
+  }
+
   private async runWithModeHandler(task: string): Promise<TaskResult> {
     const { getModeHandler } = await import('../modes/mode-handler.js');
     const { createToolRegistry } = await import('../../tools/index.js');
@@ -868,7 +1020,15 @@ export class SDKAgentRunner implements IAgentRunner {
       workingDir: this.config.workingDir,
       sessionId: this.config.sessionId,
       verbose: false,
-      sessionMemory: createSessionMemoryBridge(this.config.workingDir, this.config.sessionId),
+      sessionMemory: createSessionMemoryBridge(this.config.sessionStorageDir ?? this.config.workingDir, this.config.sessionId),
+    });
+
+    const pack = createCoreToolPack(toolRegistry);
+    toolRegistry.setAuthorizer(async (name, input) => {
+      const tool = pack.tools.find(item => item.definition.function.name === name);
+      const planDenied = this.config.mode?.mode === 'plan' && !tool?.readOnly &&
+        !['report', 'plan_write', 'plan_validate', 'ask_user', 'ask_parent'].includes(name);
+      return this.authorizeToolCall(name, tool?.readOnly ?? false, tool?.capability, input, !tool || planDenied);
     });
 
     const handler = await getModeHandler(this.config.mode);
@@ -900,7 +1060,7 @@ export class SDKAgentRunner implements IAgentRunner {
       };
     }
 
-    const sessionManager = new SessionManager(this.config.workingDir);
+    const sessionManager = new SessionManager(this.config.sessionStorageDir ?? this.config.workingDir);
     return {
       analytics,
       sessionId,
@@ -951,7 +1111,7 @@ export class SDKAgentRunner implements IAgentRunner {
     result: TaskResult,
     aggregate: TierMetrics,
   ): Promise<void> {
-    const iterationBudget = Math.max(1, (this.config.maxIterations || 0) * Math.max(1, tiersUsed));
+    const iterationBudget = Math.max(1, this.config.maxIterations || 0);
     const tokenBudget = this.config.tokenBudget?.enabled ? this.config.tokenBudget.maxTokens : undefined;
     const driftDomains = this.deriveDriftDomains(result);
     const qualityGate = this.evaluateQualityGate(result, aggregate, driftDomains.length);

@@ -1,0 +1,22 @@
+.overview { display: grid; grid-template-columns: minmax(210px, 0.75fr) minmax(0, 2fr); gap: 24px; align-items: start; }
+.timeline { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.timelineStep { width: 100%; display: flex; gap: 10px; align-items: center; padding: 8px; border: 0; border-left: 2px solid var(--border-primary); background: transparent; color: var(--text-primary); text-align: left; cursor: pointer; }
+.timelineStep:hover { background: var(--bg-hover); }
+.timelineStep:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+.selected { border-left-color: var(--link); background: var(--bg-secondary); }
+.failed .stepMarker { color: var(--error); }
+.stepMarker { width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid var(--border-primary); border-radius: 50%; font-size: 11px; flex: 0 0 auto; }
+.stepCopy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.stepName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.stepMeta { font-size: 11px; color: var(--text-tertiary); text-transform: capitalize; }
+.result { min-width: 0; padding: 16px; background: var(--bg-secondary); border-radius: 8px; }
+.resultFailed { border-left: 3px solid var(--error); }
+.resultWaiting { border-left: 3px solid var(--warning); }
+.resultHeader { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 12px; }
+.resultHeader h2 { margin: 3px 0 0; font-size: 16px; font-weight: 600; }
+.failureMessage { margin: 8px 0 16px; color: var(--error); white-space: pre-wrap; overflow-wrap: anywhere; }
+.outputBlock { margin-top: 16px; }
+.outputText { margin: 8px 0 0; padding: 12px; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 6px; background: var(--bg-primary); font: 12px/1.6 var(--font-mono, monospace); }
+@media (max-width: 720px) { .overview { grid-template-columns: minmax(0, 1fr); gap: 16px; } .timeline { max-height: 240px; overflow-y: auto; } }
+.stepResult + .stepResult { border-top: 1px solid var(--border-primary); margin-top: 18px; padding-top: 18px; }
+.timelineHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }

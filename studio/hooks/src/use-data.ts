@@ -11,6 +11,8 @@ export interface UseDataOptions<T> {
   enabled?: boolean;
   /** Stale time override in ms */
   staleTime?: number;
+  /** Override query retries for this read. */
+  retry?: boolean | number;
   /** Transform response before returning */
   select?: (data: unknown) => T;
   /** Additional query params appended to endpoint */
@@ -49,6 +51,7 @@ export function useData<T = unknown>(
     queryFn: () => fetchJson(url),
     enabled: options?.enabled,
     staleTime: options?.staleTime,
+    ...(options?.retry !== undefined ? { retry: options.retry } : {}),
     refetchInterval: options?.pollingMs || undefined,
     select: options?.select as UseQueryOptions<unknown, Error, T>['select'],
   });
@@ -120,6 +123,13 @@ export function useMutateData<TInput = unknown, TOutput = unknown>(
         body: hasBody ? JSON.stringify(payload) : undefined,
       });
       if (!res.ok) {
+        const body: unknown = await res.json().catch(() => undefined);
+        if (body && typeof body === 'object' && 'ok' in body && body.ok === false && 'error' in body) {
+          const error = body.error;
+          if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' && error.message.trim()) {
+            throw new Error(error.message);
+          }
+        }
         throw new Error(`${method} ${url} failed: ${res.status} ${res.statusText}`);
       }
       const json = await res.json() as Record<string, unknown>;
@@ -173,9 +183,31 @@ function buildUrl(
   return `${endpoint}${sep}${searchParams.toString()}`;
 }
 
-async function fetchJson(endpoint: string): Promise<unknown> {
-  const res = await fetch(`${getApiOrigin()}/api${endpoint}`);
+/** Read plugin data in an explicitly selected project, outside React hooks. */
+export async function fetchStudioPluginData<T = unknown>(
+  projectId: string,
+  endpoint: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (!projectId || !endpoint.startsWith('/v1/plugins/') || endpoint.includes('..') || endpoint.includes('\\')) {
+    throw new Error('A project and plugin endpoint are required');
+  }
+  return await fetchJson(resolvePluginApiPath(endpoint, projectId), signal) as T;
+}
+
+async function fetchJson(endpoint: string, signal?: AbortSignal): Promise<unknown> {
+  const url = `${getApiOrigin()}/api${endpoint}`;
+  const res = signal ? await fetch(url, { signal }) : await fetch(url);
   if (!res.ok) {
+    const body: unknown = await res.json().catch(() => undefined);
+    if (body && typeof body === 'object' && 'ok' in body && body.ok === false && 'error' in body) {
+      const error = body.error;
+      if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
+        const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+        const hint = 'hint' in error && typeof error.hint === 'string' ? error.hint : undefined;
+        throw new Error([code, error.message, hint].filter(Boolean).join(' · '));
+      }
+    }
     throw new Error(`GET ${endpoint} failed: ${res.status} ${res.statusText}`);
   }
   const json = await res.json() as Record<string, unknown>;

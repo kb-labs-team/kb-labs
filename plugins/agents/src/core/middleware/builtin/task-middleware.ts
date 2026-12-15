@@ -23,9 +23,15 @@ import { randomUUID } from 'node:crypto';
 export interface TaskMiddlewareConfig {
   /** Max concurrent async tasks (default: 3) */
   maxConcurrent?: number;
+  maxQueueSize?: number;
+  depth?: number;
+  maxDepth?: number;
+  signal?: AbortSignal;
+  onStart?: (id: string, index: number) => void;
+  onEnd?: (id: string, success: boolean, cancelled: boolean) => void;
 }
 
-export type SpawnFn = (request: SpawnAgentRequest) => Promise<SpawnAgentResult>;
+export type SpawnFn = (request: SpawnAgentRequest, signal: AbortSignal, id: string) => Promise<SpawnAgentResult>;
 
 export class TaskMiddleware {
   readonly name = 'task-manager';
@@ -36,9 +42,17 @@ export class TaskMiddleware {
   private readonly promises = new Map<string, Promise<SpawnAgentResult>>();
   private readonly maxConcurrent: number;
   private spawnFn: SpawnFn | null = null;
+  private readonly options: TaskMiddlewareConfig;
+  private readonly pending: Array<() => void> = [];
+  private readonly controllers = new Map<string, AbortController>();
+  private running = 0;
+  private stopped = false;
 
   constructor(config: TaskMiddlewareConfig = {}) {
-    this.maxConcurrent = config.maxConcurrent ?? 3;
+    this.options = config;
+    this.maxConcurrent = Math.max(1, config.maxConcurrent ?? 3);
+    if (config.signal?.aborted) { this.stopped = true; }
+    else { config.signal?.addEventListener('abort', () => { void this.onStop(); }, { once: true }); }
   }
 
   /** Set the spawn function (called by runner during setup) */
@@ -56,47 +70,73 @@ export class TaskMiddleware {
       throw new Error('TaskMiddleware: spawnFn not set — sub-agents not available');
     }
 
-    const runningTasks = [...this.tasks.values()].filter(t => t.status === 'running');
-    if (runningTasks.length >= this.maxConcurrent) {
-      const ids = runningTasks.map(t => t.id).join('", "');
-      throw new Error(
-        `Max concurrent tasks (${this.maxConcurrent}) reached. ` +
-        `Call task_collect("${runningTasks[0]!.id}") to wait for a result before submitting more. ` +
-        `Running tasks: ["${ids}"]`
-      );
+    if ((this.options.depth ?? 0) >= (this.options.maxDepth ?? 3)) {
+      throw new Error('Maximum delegation depth reached');
+    }
+    if (this.stopped || this.options.signal?.aborted) {
+      throw new Error('Parent agent stopped');
+    }
+    if (this.running >= this.maxConcurrent && this.pending.length >= (this.options.maxQueueSize ?? 20)) {
+      throw new Error('Task queue is full');
     }
 
-    const id = randomUUID().slice(0, 8);
+    const id = randomUUID();
     const now = new Date().toISOString();
-
     const task: AsyncTask = {
-      id,
-      description,
-      status: 'running',
-      submittedAt: now,
-      startedAt: now,
-      preset: request.preset ?? 'research',
+      id, description, status: 'pending', submittedAt: now, preset: request.preset ?? 'research',
     };
     this.tasks.set(id, task);
-
-    // Fire-and-forget: spawn sub-agent, update task on completion
-    const promise = this.spawnFn(request).then(
-      (result) => {
-        task.status = 'completed';
-        task.completedAt = new Date().toISOString();
-        task.result = result.summary;
-        task.tokensUsed = result.tokensUsed;
-        task.filesRead = result.filesRead;
-        task.filesModified = result.filesModified;
-        return result;
-      },
-      (err) => {
-        task.status = 'failed';
-        task.completedAt = new Date().toISOString();
-        task.error = err instanceof Error ? err.message : String(err);
-        throw err;
-      },
-    );
+    const controller = new AbortController();
+    this.controllers.set(id, controller);
+    const promise = new Promise<SpawnAgentResult>((resolve, reject) => {
+      const start = () => {
+        if (this.stopped || this.options.signal?.aborted || controller.signal.aborted) {
+          task.status = 'failed';
+          task.error = 'Parent agent stopped before task started';
+          task.completedAt = new Date().toISOString();
+          this.controllers.delete(id);
+          reject(new Error(task.error));
+          return;
+        }
+        this.running++;
+        task.status = 'running';
+        task.startedAt = new Date().toISOString();
+        try { this.options.onStart?.(id, this.tasks.size); } catch { /* Observability is best effort. */ }
+        const settle = () => {
+          task.completedAt = new Date().toISOString();
+          try { this.options.onEnd?.(id, task.status === 'completed', controller.signal.aborted); }
+          catch { /* Observability is best effort. */ }
+          this.controllers.delete(id);
+          this.running--;
+          this.pending.shift()?.();
+        };
+        Promise.resolve().then(() => {
+          if (controller.signal.aborted) { throw new Error('Parent agent stopped'); }
+          return this.spawnFn!(request, controller.signal, id);
+        }).then(result => {
+          const outcome = controller.signal.aborted
+            ? { ...result, success: false, error: 'Parent agent stopped' }
+            : result;
+          task.status = outcome.success ? 'completed' : 'failed';
+          task.result = outcome.summary;
+          task.error = outcome.success ? undefined : (outcome.error ?? 'Child task failed');
+          task.tokensUsed = outcome.tokensUsed;
+          task.filesRead = outcome.filesRead;
+          task.filesModified = outcome.filesModified;
+          settle();
+          resolve(outcome);
+        }, error => {
+          task.status = 'failed';
+          task.error = error instanceof Error ? error.message : String(error);
+          settle();
+          reject(error);
+        });
+      };
+      if (this.running < this.maxConcurrent) { start(); }
+      else { this.pending.push(start); }
+    });
+    // Tasks may be polled without ever being collected.
+    void promise.catch(() => undefined);
     this.promises.set(id, promise);
 
     return task;
@@ -170,8 +210,10 @@ export class TaskMiddleware {
   /**
    * On stop: no cleanup needed — promises resolve/reject on their own.
    */
-  onStop(): void {
-    // Tasks will complete in the background. We don't cancel sub-agents
-    // because they're already running and should finish gracefully.
+  async onStop(): Promise<void> {
+    this.stopped = true;
+    for (const controller of this.controllers.values()) { controller.abort(); }
+    for (const start of this.pending.splice(0)) { start(); }
+    await Promise.allSettled(this.promises.values());
   }
 }

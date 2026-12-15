@@ -37,6 +37,7 @@ var flagCatalog = map[string]flagDefinition{
 	"gateway-url":                         {Name: "gateway-url", Usage: "Gateway origin for this installation, for example http://127.0.0.1:4100", URL: true},
 	"sdk-version":                         {Name: "sdk-version", Usage: "exact SDK version"},
 	"service-profile":                     {Name: "service-profile", Usage: "platform-owned service profile"},
+	"components":                          {Name: "components", Usage: "comma-separated optional platform components: workflow, mcp, studio"},
 	"plugins":                             {Name: "plugins", Usage: "comma-separated plugin IDs or id@version pins"},
 	"adapters":                            {Name: "adapters", Usage: "comma-separated adapter IDs or id@version pins"},
 	"provider":                            {Name: "provider", Usage: "provider preference capability=adapter (repeatable)", Kind: repeatedStringFlag},

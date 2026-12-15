@@ -50,7 +50,8 @@ test('workspace dev stand serves Studio, runs a project workflow, and preserves 
     await expect(page.getByTestId('project-onboarding')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Set up your first project', exact: true })).toBeVisible()
     await expect(page.getByRole('menuitem')).toHaveCount(0)
-    await page.getByRole('button', { name: 'Connect existing', exact: true }).click()
+    await page.getByText('Connect existing', { exact: true }).click()
+    await expect(page.getByRole('radio', { name: 'Connect existing', exact: true })).toBeChecked()
     // The stand E2E doesn't open a native OS dialog; register its known fixture path.
     await page.route('**/api/v1/projects/pick-folder', route => route.fulfill({
       status: 200,
@@ -60,7 +61,7 @@ test('workspace dev stand serves Studio, runs a project workflow, and preserves 
     await page.getByRole('button', { name: 'Choose project folder', exact: true }).click()
     await expect(page.getByLabel('Project folder')).toHaveValue(fixturePath)
     await page.getByRole('button', { name: 'Connect project', exact: true }).click()
-    await expect(page.getByRole('combobox', { name: 'Active project' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Active project:/ })).toBeVisible()
     await page.goto(`${STUDIO}/projects`)
     await expect(page.getByRole('row').filter({ hasText: fixturePath })).toBeVisible()
     expect(await readFile(join(workflowDir, 'journey-hello.yml'), 'utf8')).toBe(workflowContent)
@@ -86,12 +87,12 @@ test('workspace dev stand serves Studio, runs a project workflow, and preserves 
     expect(projectShow.data?.project).toMatchObject({ id: registered!.id, path: fixturePath })
 
     await page.goto(`${STUDIO}/`)
-    const selector = page.getByRole('combobox', { name: 'Active project' })
-    await selector.press('ArrowDown')
-    await page.locator('.ant-select-dropdown:visible').getByText(fixturePath.split('/').at(-1)!, { exact: true }).click()
-    await expect(page.locator('.ant-select-selection-item').filter({ hasText: fixturePath.split('/').at(-1)! }).first()).toBeVisible()
+    const selector = page.getByRole('button', { name: /Active project:/ })
+    await selector.click()
+    await page.getByRole('menuitem', { name: fixturePath.split('/').at(-1)!, exact: true }).click()
+    await expect(page.getByRole('button', { name: `Active project: ${fixturePath.split('/').at(-1)!}` })).toBeVisible()
 
-    await page.evaluate((id) => localStorage.setItem('kb.workflow.projectId', id), registered!.id)
+    await page.evaluate((id) => localStorage.setItem('kb-studio-active-project', id), registered!.id)
     await page.goto(`${STUDIO}/p/workflows/definitions`)
     await expect(page.getByRole('heading', { name: 'Workflow Definitions', exact: true })).toBeVisible()
     await expect(page.getByText('journey-hello', { exact: true }).first()).toBeVisible()

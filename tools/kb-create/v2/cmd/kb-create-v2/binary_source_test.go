@@ -81,7 +81,7 @@ func TestCanaryBinarySourcePlan(t *testing.T) {
 			if mode == "flag" {
 				t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", "http://environment.invalid")
 			}
-			args := []string{"plan", "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--registry", "http://127.0.0.1:4873", "--json"}
+			args := []string{"plan", "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--registry", "http://127.0.0.1:4873", "--gateway-url", fmt.Sprintf("http://127.0.0.1:%d", freeLoopbackPort(t)), "--json"}
 			switch mode {
 			case "flag":
 				args = append(args, "--binary-source", mirror.URL)
@@ -305,7 +305,8 @@ func TestCanaryBinaryMirrorApplyCommand(t *testing.T) {
 func TestCanaryBinarySourceDefaultsToIndexAndRejectsCredentials(t *testing.T) {
 	home := installCanaryIndex(t)
 	t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", "")
-	args := []string{"plan", "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--json"}
+	gatewayURL := fmt.Sprintf("http://127.0.0.1:%d", freeAllocatedGatewayPortWithOffsets(t, 0))
+	args := []string{"plan", "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--gateway-url", gatewayURL, "--json"}
 	var out, errout bytes.Buffer
 	status := clikitcommand.Execute(newRootCommand(), args, &out, &errout)
 	if status.Code() != 0 {
@@ -338,7 +339,8 @@ func TestCanaryPlanUsesRegistryForEverySelectedPackage(t *testing.T) {
 	t.Setenv("npm_config_registry", "http://environment.invalid")
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
-	args := []string{"plan", "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--registry", server.URL, "--binary-source", server.URL, "--json"}
+	gatewayURL := fmt.Sprintf("http://127.0.0.1:%d", freeAllocatedGatewayPortWithOffsets(t, 0))
+	args := []string{"plan", "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--gateway-url", gatewayURL, "--registry", server.URL, "--binary-source", server.URL, "--json"}
 	var out, errout bytes.Buffer
 	result := clikitcommand.Execute(newRootCommand(), args, &out, &errout)
 	if result.Code() != 0 {
@@ -527,7 +529,8 @@ func TestCanaryRegistryEnvironmentDefault(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
 	t.Setenv("npm_config_registry", server.URL)
-	args := []string{"plan", "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--json"}
+	gatewayURL := fmt.Sprintf("http://127.0.0.1:%d", freeAllocatedGatewayPortWithOffsets(t, 0))
+	args := []string{"plan", "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--gateway-url", gatewayURL, "--json"}
 	var out, errout bytes.Buffer
 	code := clikitcommand.Execute(newRootCommand(), args, &out, &errout)
 	if code.Code() != 0 {
@@ -557,7 +560,8 @@ func TestCanaryRegistryDefaultsToRecordedReceipt(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
 	root := filepath.Join(home, "platform")
-	args := []string{"plan", "--platform-root", root, "--platform-version", "2.121.0-canary.cec6dacc6", "--registry", server.URL, "--json"}
+	gatewayURL := fmt.Sprintf("http://127.0.0.1:%d", freeAllocatedGatewayPortWithOffsets(t, 0))
+	args := []string{"plan", "--platform-root", root, "--platform-version", "2.121.0-canary.cec6dacc6", "--gateway-url", gatewayURL, "--registry", server.URL, "--json"}
 	var out, errout bytes.Buffer
 	if code := clikitcommand.Execute(newRootCommand(), args, &out, &errout); code.Code() != 0 {
 		t.Fatalf("first plan: %s %s", out.String(), errout.String())

@@ -42,7 +42,7 @@ export function BoardView({ runs, onRunClick }: BoardViewProps) {
       {activeCols.map((col) => (
         <div
           key={col.status}
-          style={{ minWidth: 280, maxWidth: 320, flexShrink: 0 }}
+          style={{ width: 280, minWidth: 0, flex: '0 0 280px' }}
         >
           {/* Column header */}
           <div style={{
@@ -61,7 +61,7 @@ export function BoardView({ runs, onRunClick }: BoardViewProps) {
           {/* Cards */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {byStatus[col.status]!.map((run) => (
-              <RunCard key={run.id} run={run} onClick={() => onRunClick(run.id)} />
+              <RunCard key={run.id} run={run} variant="board" onClick={() => onRunClick(run.id)} />
             ))}
           </div>
         </div>

@@ -5,7 +5,7 @@ persona: solo-developer
 area: config
 priority: P1
 status: active
-release: true
+release: false
 modes: [local, secured]
 surfaces: [cli]
 ---

@@ -8,6 +8,7 @@ import { SessionManager } from '../../core/index.js';
 import type { ApproveSessionPlanRequest, ApproveSessionPlanResponse, TaskPlan } from '../../contracts/index.js';
 import { promises as fs } from 'node:fs';
 import { agentSessionNotFound } from './session-errors.js';
+import { approvePlan, planRevision, readPlanSpec, withPlanLock } from '../plan-revision.js';
 
 interface ApprovePlanRouteParams {
   sessionId?: string;
@@ -42,6 +43,7 @@ export default defineHandler({
       const sessionManager = new SessionManager(workingDir);
       const planPath = sessionManager.getSessionPlanPath(sessionId);
 
+      return await withPlanLock(planPath, async () => {
       let plan: TaskPlan;
       try {
         plan = await loadPlan(planPath);
@@ -49,14 +51,16 @@ export default defineHandler({
         throw new Error(`Plan not found for session ${sessionId}`);
       }
 
-      const approvedAt = new Date().toISOString();
-      const approvedPlan = {
-        ...plan,
-        status: 'approved' as const,
-        updatedAt: approvedAt,
-        approvalComment: body.comment?.trim() || undefined,
-        approvedAt,
-      } as TaskPlan;
+      const spec = await readPlanSpec(sessionManager.getSessionSpecPath(sessionId));
+      const revision = planRevision(plan, spec);
+      if (!body.revision || body.revision !== revision) {
+        throw new Error('Plan changed. Reload the current plan before approving.');
+      }
+      if (plan.status === 'in_progress' || plan.status === 'completed') {
+        throw new Error('This plan has already been executed.');
+      }
+      const approvedPlan = approvePlan(plan, spec, body.comment?.trim() || 'Approved via API');
+      const approvedAt = approvedPlan.approvedAt!;
 
       await fs.writeFile(planPath, JSON.stringify(approvedPlan, null, 2), 'utf-8');
 
@@ -66,7 +70,9 @@ export default defineHandler({
         sessionId,
         plan: approvedPlan,
         approvedAt,
+        revision,
       };
+      });
     } catch (err) {
       rethrowForRest(err);
     }

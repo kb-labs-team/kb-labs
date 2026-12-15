@@ -18,7 +18,7 @@ export default defineCommand<unknown, HealthInput, unknown>({
       const outputJson = flags.json ?? false;
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
         const health = await client.health();
 
         if (outputJson) {

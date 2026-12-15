@@ -4,7 +4,39 @@ import { OpenAILLM, type OpenAILLMConfig } from './llm.js';
 import { OpenAIEmbeddings } from './embeddings.js';
 
 describe('OpenAILLM credentials', () => {
+  // case: S-370.1
+  it('distinguishes missing cache statistics from reported zero', async () => {
+    const adapter = new OpenAILLM({ apiKey: 'test-key' });
+    const client = Reflect.get(adapter, 'client') as { chat: { completions: { create: (...args: unknown[]) => Promise<unknown> } } };
+    const create = vi.spyOn(client.chat.completions, 'create');
+    create.mockResolvedValueOnce({ model: 'test', choices: [{ message: { content: 'ok' } }], usage: { prompt_tokens: 4, completion_tokens: 1 } });
+    create.mockResolvedValueOnce({ model: 'test', choices: [{ message: { content: 'ok' } }], usage: { prompt_tokens: 4, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 0 } } });
+    expect((await adapter.complete('test')).usage.cacheReadTokens).toBeUndefined();
+    expect((await adapter.complete('test')).usage.cacheReadTokens).toBe(0);
+  });
+  // case: S-368.1
+  it('advertises and forwards reasoning effort only when explicitly enabled', async () => {
+    const disabled = new OpenAILLM({ apiKey: 'test-key' });
+    expect(disabled.getProtocolCapabilities().reasoningEfforts).toEqual([]);
+    await expect(disabled.complete('test', { reasoningEffort: 'high' })).rejects.toThrow(/reasoning effort/i);
+    const enabled = new OpenAILLM({ apiKey: 'test-key', reasoningEffortSupported: true });
+    expect(enabled.getProtocolCapabilities().reasoningEfforts).toEqual(['low', 'medium', 'high']);
+    const client = Reflect.get(enabled, 'client') as { chat: { completions: { create: (...args: unknown[]) => Promise<unknown> } } };
+    const create = vi.spyOn(client.chat.completions, 'create').mockRejectedValue(new Error('mock transport'));
+    await expect(enabled.chatWithTools([{ role: 'user', content: 'test' }], {
+      tools: [], reasoningEffort: 'high',
+    })).rejects.toThrow('mock transport');
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ reasoning_effort: 'high' }), expect.any(Object));
+  });
   afterEach(() => vi.unstubAllEnvs());
+
+  // case: S-368.1
+  it('does not advertise or send effort for an unconfigured model override', async () => {
+    const adapter = new OpenAILLM({ apiKey: 'test-key', model: 'configured', reasoningEffortSupported: true });
+    expect(adapter.getProtocolCapabilities({ model: 'configured' }).reasoningEfforts).toEqual(['low', 'medium', 'high']);
+    expect(adapter.getProtocolCapabilities({ model: 'other' }).reasoningEfforts).toEqual([]);
+    await expect(adapter.complete('test', { model: 'other', reasoningEffort: 'high' })).rejects.toThrow(/reasoning effort/i);
+  });
 
   it('exports the adapter manifest from the configured llm subpath', async () => {
     const llm = await import('./llm.js');

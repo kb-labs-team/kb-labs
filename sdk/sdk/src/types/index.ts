@@ -9,6 +9,9 @@ export type * from '../contracts/index.js';
 export type {
   ILLM,
   LLMOptions,
+  LLMReasoningEffort,
+  LLMCapabilityOptions,
+  LLMProtocolCapabilities,
   LLMResponse,
   LLMTool,
   LLMToolCall,

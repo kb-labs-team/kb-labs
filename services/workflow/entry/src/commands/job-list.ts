@@ -20,7 +20,7 @@ export default defineCommand<unknown, CLIInput<JobListFlags>, unknown>({
       const statusFilter = input.flags?.status;
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
         const jobs = await client.getExecutions();
         const filteredJobs = statusFilter ? jobs.filter((job) => job.status === statusFilter) : jobs;
 

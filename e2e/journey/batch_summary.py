@@ -417,6 +417,8 @@ def assemble(output: Path, producer: Path, local: Path, secured: Path,
         raise ValueError("batch mode metadata has an invalid requestedSelection")
     if any(len(selection) != len(set(selection)) for selection in requested_selections.values()):
         raise ValueError("batch mode metadata requestedSelection contains duplicate IDs")
+    if selected and all(mode_without_selection.values()):
+        raise ValueError("requested cases have no selected claims in either journey mode")
     requested_areas = {mode: metadata.get("requestedArea") for mode, metadata in mode_metadata.items()}
     uncovered_area_steps = {
         mode: requested_selection(",".join(metadata.get("requestedAreaUncoveredSteps", [])))

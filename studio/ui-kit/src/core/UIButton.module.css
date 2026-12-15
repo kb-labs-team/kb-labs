@@ -9,10 +9,6 @@
  * from under the real selectors.
  */
 
-.uiButton {
-  /* Button inherits theme colors from Ant Design tokens */
-}
-
 /*
  * Inherit the button color through currentColor without overriding authored
  * SVG fills and strokes. This supports both outline and filled icon sets.
@@ -72,30 +68,7 @@
  * All buttons — base transition and press feedback
  */
 .uiButton {
-  transition: transform 100ms ease, box-shadow 150ms ease, opacity 100ms ease;
-}
-
-.uiButton:active:not(:disabled):not(:global(.ant-btn-disabled)) {
-  transform: scale(0.96);
-  transition: transform 60ms ease;
-}
-
-/*
- * Primary button — subtle lift on hover, snap back on press
- */
-.uiButton:global(.ant-btn-primary) {
-  transition: transform 150ms ease, box-shadow 150ms ease;
-}
-
-.uiButton:global(.ant-btn-primary):hover:not(:disabled):not(:global(.ant-btn-disabled)) {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(12, 102, 255, 0.3);
-}
-
-.uiButton:global(.ant-btn-primary):active:not(:disabled):not(:global(.ant-btn-disabled)) {
-  transform: scale(0.97);
-  box-shadow: none;
-  transition: transform 60ms ease;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
 }
 
 /*
@@ -112,7 +85,10 @@
 .uiButton:global(.ant-btn-text):active:not(:disabled):not(:global(.ant-btn-disabled)),
 .uiButton:global(.ant-btn-link):active:not(:disabled):not(:global(.ant-btn-disabled)) {
   background: rgba(0, 0, 0, 0.06) !important;
-  transform: scale(0.95);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uiButton { transition: none; }
 }
 
 /*

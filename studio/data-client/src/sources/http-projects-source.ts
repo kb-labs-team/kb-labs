@@ -5,7 +5,7 @@
 
 import type { HttpClient } from '../client/http-client';
 import type { ProjectEntry } from '@kb-labs/core-contracts';
-import type { AddProjectParams, CreateProjectParams, ProjectsDataSource } from './projects-source';
+import type { AddProjectParams, CreateProjectParams, ProjectManagementAction, ProjectsDataSource } from './projects-source';
 
 export class HttpProjectsSource implements ProjectsDataSource {
   constructor(private readonly client: HttpClient) {}
@@ -36,6 +36,13 @@ export class HttpProjectsSource implements ProjectsDataSource {
     return this.client.fetch<ProjectEntry>('/projects', {
       method: 'POST',
       data: params,
+    });
+  }
+
+  async manageProject(id: string, action: ProjectManagementAction): Promise<ProjectEntry> {
+    return this.client.fetch<ProjectEntry>(`/project-management/${encodeURIComponent(id)}/${action.type}`, {
+      method: 'POST',
+      ...(action.type === 'rename' ? { data: { name: action.name } } : {}),
     });
   }
 

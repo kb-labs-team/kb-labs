@@ -211,6 +211,20 @@ if (( ! no_build )); then
   e2e/journey/prepare-candidate.sh
 fi
 
+if [[ -z "$compose_action" ]]; then
+  candidate_index="$ROOT/.journey/release/journey-candidate/release-index.json"
+  if [[ ! -s "$candidate_index" ]]; then
+    echo "Journey release candidate index is missing: $candidate_index" >&2
+    exit 1
+  fi
+  export KB_JOURNEY_EXPECTED_SOURCE_COMMIT="$KB_JOURNEY_GIT_REVISION"
+  if command -v sha256sum >/dev/null 2>&1; then
+    export KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256="$(sha256sum "$candidate_index" | awk '{print $1}')"
+  else
+    export KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256="$(shasum -a 256 "$candidate_index" | awk '{print $1}')"
+  fi
+fi
+
 start_container_monitor() {
   python3 e2e/journey/container_outcomes.py --monitor "$1" --report-dir .journey/reports &
   ACTIVE_MONITORS+=("$!")

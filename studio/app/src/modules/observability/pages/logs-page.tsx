@@ -26,8 +26,8 @@ import {
   UIIcon,
 } from '@kb-labs/studio-ui-kit';
 import { UIRangePicker, UICheckbox } from '@kb-labs/studio-ui-kit';
-import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useState, useMemo, useEffect } from 'react';
+import { LogRow } from '../components/LogRow';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useLogStream } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
@@ -36,17 +36,8 @@ import type { LogRecord, LogSummarizeResponse } from '@kb-labs/studio-data-clien
 import type { Dayjs } from 'dayjs';
 import dayjs from 'dayjs';
 import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
-import { AnalyticsSummaryStrip } from '../../analytics/components/analytics-summary-strip';
+import { AnalyticsSummaryStrip } from '../components/analytics-summary-strip';
 import { resolveLogTimeRange, TIME_RANGES } from '../log-time-range';
-
-const LEVEL_COLORS: Record<string, string> = {
-  error: 'var(--error)',
-  warn: 'var(--warning)',
-  info: 'var(--info)',
-  debug: 'var(--text-tertiary)',
-  trace: 'var(--text-tertiary)',
-};
-
 
 /**
  * Time range presets for quick filtering
@@ -62,13 +53,6 @@ const QUESTION_TEMPLATES = [
   { label: 'Timeline', value: 'Give me a timeline of key events' },
   { label: 'Root cause', value: 'What is the root cause of the errors?' },
 ];
-
-/**
- * Format timestamp to time string
- */
-function formatTime(timestamp: string): string {
-  return new Date(timestamp).toLocaleTimeString();
-}
 
 /**
  * Group logs by a field
@@ -125,99 +109,6 @@ function calculateLogStats(logs: LogRecord[]) {
 }
 
 /**
- * Compact, single-line log row — click to expand raw JSON.
- * Replaces the old UIAccordion-per-row rendering (huge padding, generic chevron).
- */
-function LogRow({ log }: { log: LogRecord }) {
-  const [expanded, setExpanded] = useState(false);
-  const levelColor = LEVEL_COLORS[log.level] ?? 'var(--text-tertiary)';
-
-  const jsonString = useMemo(() => {
-    try {
-      return JSON.stringify(log, null, 2);
-    } catch {
-      return JSON.stringify(
-        {
-          ...log,
-          err: log.err
-            ? {
-                name: String(log.err.name || 'Error'),
-                message: String(log.err.message || ''),
-                stack: String(log.err.stack || '').split('\n').slice(0, 10).join('\n'),
-              }
-            : undefined,
-        },
-        null,
-        2
-      );
-    }
-  }, [log]);
-
-  return (
-    <div style={{ borderBottom: '1px solid var(--border-primary)' }}>
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          width: '100%',
-          padding: '6px 10px',
-          background: 'transparent',
-          border: 'none',
-          cursor: 'pointer',
-          textAlign: 'left',
-          fontFamily: 'ui-monospace, monospace',
-          fontSize: 12,
-        }}
-      >
-        {expanded ? (
-          <ChevronDown size={12} style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
-        ) : (
-          <ChevronRight size={12} style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
-        )}
-        <span style={{ width: 3, height: 14, borderRadius: 2, background: levelColor, flexShrink: 0 }} />
-        <span style={{ color: 'var(--text-tertiary)', flexShrink: 0 }}>{formatTime(log.time)}</span>
-        <span style={{ color: levelColor, fontWeight: 600, flexShrink: 0, minWidth: 44 }}>
-          {log.level.toUpperCase()}
-        </span>
-        {log.plugin && <span style={{ color: 'var(--info)', flexShrink: 0 }}>[{log.plugin}]</span>}
-        <span
-          style={{
-            color: 'var(--text-primary)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            flex: 1,
-          }}
-        >
-          {String(log.msg || '(no message)')}
-          {log.err ? ` (${String(log.err.name || 'Error')})` : ''}
-        </span>
-      </button>
-      {expanded && (
-        <div style={{ background: 'var(--bg-tertiary)', padding: 12 }}>
-          <UITypographyParagraph
-            copyable={{ text: jsonString }}
-            style={{
-              marginBottom: 0,
-              fontSize: 12,
-              fontFamily: 'ui-monospace, monospace',
-              whiteSpace: 'pre-wrap',
-              maxHeight: 400,
-              overflow: 'auto',
-            }}
-          >
-            {jsonString}
-          </UITypographyParagraph>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
  * Live Logs Page with AI Summarization support
  *
  * Features:
@@ -232,9 +123,9 @@ export function LogsPage() {
   const [searchParams] = useSearchParams();
   const { projectId: selectedProjectId, setProjectId } = useProjectContext();
   const requestedProjectId = searchParams.get('projectId');
-  const requestedProjectSelected = !requestedProjectId || selectedProjectId === requestedProjectId;
   const requestedRunId = searchParams.get('runId');
   const requestedExecutionId = searchParams.get('executionId');
+  const appliedRequestedProjectId = useRef<string | null>(null);
   const [runIdFilter, setRunIdFilter] = useState<string | null>(requestedRunId);
   const [executionIdFilter, setExecutionIdFilter] = useState<string | null>(requestedExecutionId);
   const sources = useDataSources();
@@ -247,7 +138,7 @@ export function LogsPage() {
   const { logs: streamLogs, isConnected, error, clearLogs } = useLogStream(
     sources.observability,
     streamFilters,
-    requestedProjectSelected,
+    Boolean(selectedProjectId),
   );
   const [viewMode, setViewMode] = useState<'live' | 'history'>(
     searchParams.get('mode') === 'history' ? 'history' : 'live',
@@ -257,6 +148,7 @@ export function LogsPage() {
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(50);
   const [historyLogs, setHistoryLogs] = useState<LogRecord[]>([]);
+  const [historyProjectId, setHistoryProjectId] = useState<string | null>(null);
   const [historyTotal, setHistoryTotal] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<Error | null>(null);
@@ -282,7 +174,12 @@ export function LogsPage() {
   const [groupBy, setGroupBy] = useState<'none' | 'trace' | 'execution' | 'plugin'>('none');
 
   useEffect(() => {
-    if (requestedProjectId) {setProjectId(requestedProjectId);}
+    if (requestedProjectId && appliedRequestedProjectId.current !== requestedProjectId) {
+      appliedRequestedProjectId.current = requestedProjectId;
+      setProjectId(requestedProjectId);
+    } else if (!requestedProjectId) {
+      appliedRequestedProjectId.current = null;
+    }
     setRunIdFilter(requestedRunId);
     setExecutionIdFilter(requestedExecutionId);
   }, [requestedProjectId, requestedRunId, requestedExecutionId, setProjectId]);
@@ -301,15 +198,16 @@ export function LogsPage() {
   const [summaryResult, setSummaryResult] = useState<LogSummarizeResponse | null>(null);
 
   useEffect(() => {
-    if (viewMode !== 'history' || !requestedProjectSelected) {return;}
+    if (viewMode !== 'history' || !selectedProjectId) {return;}
     setHistoryPage(1);
-  }, [viewMode, levelFilter, pluginFilter, timeRange, customTimeRange, searchQuery, requestedProjectSelected]);
+  }, [viewMode, levelFilter, pluginFilter, timeRange, customTimeRange, searchQuery, selectedProjectId]);
 
   // Query logs history from backend with server-side filtering/pagination/search
   useEffect(() => {
-    if (viewMode !== 'history' || !requestedProjectSelected) {return;}
+    if (viewMode !== 'history' || !selectedProjectId) {return;}
 
     let cancelled = false;
+    const requestProjectId = selectedProjectId;
 
     const fetchHistory = async () => {
       setHistoryLoading(true);
@@ -349,6 +247,7 @@ export function LogsPage() {
         if (cancelled) {return;}
 
         const logs = Array.isArray(data.logs) ? data.logs : [];
+        setHistoryProjectId(requestProjectId);
         setHistoryLogs(logs);
         setHistoryTotal(typeof data.total === 'number' ? data.total : logs.length);
         setHistorySource(typeof data.source === 'string' ? data.source : undefined);
@@ -383,11 +282,13 @@ export function LogsPage() {
     searchQuery,
     historyRefreshToken,
     sources.observability,
-    requestedProjectSelected,
+    selectedProjectId,
   ]);
 
   // Calculate filtered logs
-  const logs = viewMode === 'history' ? historyLogs : (isPaused ? frozenLogs : streamLogs);
+  const logs = viewMode === 'history'
+    ? (historyProjectId === selectedProjectId ? historyLogs : [])
+    : (isPaused ? frozenLogs : streamLogs);
 
   const filteredLogs = useMemo(() => {
     let filtered = [...logs];

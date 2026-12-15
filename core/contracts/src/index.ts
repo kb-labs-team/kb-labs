@@ -39,3 +39,6 @@ export * from "./policy.js";
 
 // Project registry (ADR-0044)
 export * from "./project-registry.js";
+
+// Optional platform capabilities (local component selection).
+export * from "./platform-components.js";

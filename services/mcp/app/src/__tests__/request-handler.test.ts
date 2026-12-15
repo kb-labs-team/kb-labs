@@ -181,6 +181,29 @@ describe('resolveVisibleTools', () => {
     expect(tools.map((t) => t.name)).toEqual(['mind__mind_search']);
   });
 
+  // case: S-121.11
+  it('filters cached analytics tools using the current caller grant', async () => {
+    const registry = makeRegistry([cmd('mind search', 'read')]);
+    const restricted: McpTool = { ...tool, permissions: { platform: { analyticsRead: { types: ['llm.completion.completed'] } } } };
+    cache.store.set(toolsCacheKey('Bearer t'), [restricted]);
+    const args = { permits: allow, authHeader: 'Bearer t', registry, cache };
+    expect(await resolveVisibleTools({ ...args, callerPermissions: [] })).toEqual([]);
+    expect(await resolveVisibleTools({ ...args, callerPermissions: ['analytics:read'] })).toEqual([restricted]);
+    expect(await resolveVisibleTools({ ...args, callerPermissions: ['*'] })).toEqual([restricted]);
+    expect(registry.snapshot).not.toHaveBeenCalled();
+  });
+
+  // case: S-121.11
+  it('rejects a cached analytics tool at invocation without the current caller grant', async () => {
+    const restricted: McpTool = { ...tool, permissions: { platform: { analyticsRead: { types: ['llm.completion.completed'] } } } };
+    const result = await executeToolCall({
+      name: tool.name, args: {}, visibleTools: [restricted], permits: allow, tenantId: 'tenant',
+      callerPermissions: [], resolvePlatform, logger: requestLogger,
+    });
+    expect(result).toMatchObject({ isError: true, structuredContent: { error: { code: 'KB_AUTH_FORBIDDEN' } } });
+    expect(executeCommandV3).not.toHaveBeenCalled();
+  });
+
   it('returns the cached list on a hit without re-reading the registry', async () => {
     const registry = makeRegistry([cmd('mind search', 'read')]);
     const key = toolsCacheKey('Bearer t');

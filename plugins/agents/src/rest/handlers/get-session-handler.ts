@@ -6,6 +6,8 @@ import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } f
 import { SessionManager } from '../../core/index.js';
 import type { GetSessionResponse } from '../../contracts/index.js';
 import { agentSessionNotFound } from './session-errors.js';
+import { describeSession } from '../session-organization.js';
+import { validSessionId } from './session-organization-handler.js';
 
 interface GetSessionRequest {
   sessionId?: string;
@@ -25,13 +27,13 @@ export default defineHandler({
       }
 
       const sessionManager = new SessionManager(ctx.cwd);
-      const session = await sessionManager.getSessionInfo(sessionId);
+      const session = await sessionManager.getSessionInfo(validSessionId(sessionId));
 
       if (!session) {
         throw agentSessionNotFound(sessionId);
       }
 
-      return { session };
+      return { session: await describeSession(ctx.cwd, session) };
     } catch (err) {
       rethrowForRest(err);
     }

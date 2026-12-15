@@ -33,7 +33,7 @@ export interface UITooltipProps {
   /** Show arrow */
   arrow?: boolean;
   /** Trigger mode */
-  trigger?: 'hover' | 'focus' | 'click';
+  trigger?: 'hover' | 'focus' | 'click' | Array<'hover' | 'focus' | 'click'>;
   /** Show/hide controlled */
   open?: boolean;
   /** Additional CSS class */
@@ -58,7 +58,8 @@ export interface UITooltipProps {
  * </UITooltip>
  * ```
  */
-export function UITooltip({
+export const UITooltip = React.forwardRef<HTMLElement, UITooltipProps &
+  Omit<React.HTMLAttributes<HTMLElement>, 'title' | 'children' | 'className'>>(function UITooltip({
   title,
   children,
   placement = 'top',
@@ -66,7 +67,11 @@ export function UITooltip({
   trigger = 'hover',
   open,
   className,
-}: UITooltipProps) {
+  ...triggerProps
+}, ref) {
+  const triggerChild = React.isValidElement<React.HTMLAttributes<HTMLElement> & React.RefAttributes<HTMLElement>>(children)
+    ? React.cloneElement(children, { ...triggerProps, ...(ref ? { ref } : {}) })
+    : children;
   return (
     <AntTooltip
       title={title}
@@ -76,7 +81,7 @@ export function UITooltip({
       open={open}
       className={className}
     >
-      {children}
+      {triggerChild}
     </AntTooltip>
   );
-}
+});

@@ -7,6 +7,7 @@
  * - Resolving (approve/reject) a pending approval step
  */
 
+import { localActivityIdentity, activityIdentity, readForwardedIdentity } from '@kb-labs/gateway-contracts';
 import type { FastifyInstance } from 'fastify';
 import type { ILogger } from '@kb-labs/core-platform';
 import type { WorkflowEngine } from '@kb-labs/workflow-engine';
@@ -20,6 +21,7 @@ export interface ApprovalsAPIOptions {
   engine: WorkflowEngine;
   logger: ILogger;
   observability: OperationObserver;
+  projectId?: string;
 }
 
 /**
@@ -117,9 +119,21 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
         return fail(reply, { code: 'KB_RUNTIME_APPROVAL_NOT_PENDING', message: `Step is not waiting for approval (current status: ${step.status})` });
       }
 
-      await observability.observeOperation('workflow.approval.resolve', () =>
-        engine.resolveApproval(run.id, jobId, stepId, action, data, comment),
+      const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
+      if (process.env.GATEWAY_INTERNAL_SECRET && identity.kind !== 'identity') {
+        return reply.code(401).send({ error: 'Authenticated project identity is required.' });
+      }
+      const context = options.projectId
+        ? identity.kind === 'identity' ? activityIdentity(identity.auth, options.projectId) : localActivityIdentity(options.projectId)
+        : undefined;
+      const handled = context && await observability.observeOperation('workflow.approval.answer', () =>
+        engine.answerActivityApproval(context, run.id, jobId, stepId, action, data, comment),
       );
+      if (!handled) {
+        await observability.observeOperation('workflow.approval.resolve', () =>
+          engine.resolveApproval(run.id, jobId, stepId, action, data, comment),
+        );
+      }
 
       logger.info('[approvals-api] Approval resolved', {
         runId: run.id,

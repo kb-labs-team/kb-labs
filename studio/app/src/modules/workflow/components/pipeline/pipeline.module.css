@@ -1,0 +1,49 @@
+.stepRow:focus-visible,
+.phaseHeader:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+.phaseHeader { width: 100%; }
+
+.inlineDetail {
+  margin: 0 0 6px 38px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  max-width: 860px;
+}
+
+.inlineMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-bottom: 8px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.inlineMeta span:first-child { color: var(--text-primary); font-weight: 500; text-transform: capitalize; }
+.inlineError { margin: 0 0 8px; color: var(--error); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.inlineLog {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.noOutput { color: var(--text-tertiary); font-size: 12px; }
+
+@media (max-width: 600px) {
+  .inlineDetail { margin-left: 8px; }
+  .inlineMeta { display: grid; }
+}

@@ -260,6 +260,9 @@ export const StepRunErrorSchema = z.object({
 })
 
 export const StepRunSchema = z.object({
+  activityId: z.string().min(1).optional(),
+  approvalInteractionId: z.string().min(1).optional(),
+  activityReceiptId: z.string().min(1).optional(),
   id: z.string().min(1),
   runId: z.string().min(1),
   jobId: z.string().min(1),
@@ -391,6 +394,12 @@ export const ExecutionResultSchema = z.object({
 })
 
 export const RunSchema = z.object({
+  activityId: z.string().min(1).optional(),
+  activityTenantId: z.string().min(1).optional(),
+  activityParentId: z.string().min(1).optional(),
+  activityControlState: z.enum(['paused']).optional(),
+  activityControlReceiptId: z.string().optional(),
+  activityRetryNeedsSchedule: z.boolean().optional(),
   id: z.string().min(1),
   tenantId: TenantIdSchema, // ← Multi-tenancy support
   name: z.string().min(1),

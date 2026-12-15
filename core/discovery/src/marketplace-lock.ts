@@ -186,7 +186,11 @@ export async function writeMarketplaceLockAtPath(
           },
     ])),
     ...(lock.adapters && Object.keys(lock.adapters).length > 0 ? {
-      adapters: Object.fromEntries(Object.entries(lock.adapters).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([id, entry]) => [id, {
+      adapters: Object.fromEntries(Object.entries(lock.adapters).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([id, entry]) => [id, entry.source === 'local' ? {
+        link: entry.link,
+        enabled: entry.enabled ?? true,
+        source: entry.source,
+      } : {
         version: entry.version,
         integrity: entry.integrity,
         resolvedPath: entry.resolvedPath,
@@ -249,26 +253,33 @@ export async function addToMarketplaceLockAtPath(
   const diag = new DiagnosticCollector();
   const existing = await readMarketplaceLockAtPath(lockPath, diag, scope) ?? createEmptyLock();
   if (entry.primaryKind === 'adapter') {
-    if (!entry.resolvedPath) {
+    if (entry.source === 'local') {
+      const existingEntry = existing.adapters?.[packageId];
+      (existing.adapters ??= {})[packageId] = {
+        source: 'local', link: entry.link,
+        enabled: existingEntry?.enabled ?? entry.enabled ?? true,
+      };
+    } else if (!entry.resolvedPath) {
       throw new MarketplaceLockValidationError(`Marketplace adapter "${packageId}" requires a resolved installation path.`, packageId);
+    } else {
+      const existingEntry = existing.adapters?.[packageId];
+      const adapterEntry: MarketplaceAdapterEntry = entry.source === 'marketplace' ? {
+        source: 'marketplace',
+        version: entry.version,
+        integrity: entry.integrity,
+        resolvedPath: entry.resolvedPath,
+        enabled: existingEntry?.enabled ?? entry.enabled ?? true,
+        marketplaceSource: entry.marketplaceSource,
+        marketplaceSourceUrl: entry.marketplaceSourceUrl,
+        marketplaceSourceChannel: entry.marketplaceSourceChannel,
+        marketplaceSourceKeyFingerprint: entry.marketplaceSourceKeyFingerprint,
+        signatureStatus: entry.signatureStatus,
+      } : {
+        source: 'platform', version: entry.version, integrity: entry.integrity,
+        resolvedPath: entry.resolvedPath, enabled: existingEntry?.enabled ?? entry.enabled ?? true,
+      };
+      (existing.adapters ??= {})[packageId] = adapterEntry;
     }
-    const existingEntry = existing.adapters?.[packageId];
-    const adapterEntry: MarketplaceAdapterEntry = entry.source === 'marketplace' ? {
-      source: 'marketplace',
-      version: entry.version,
-      integrity: entry.integrity,
-      resolvedPath: entry.resolvedPath,
-      enabled: existingEntry?.enabled ?? entry.enabled ?? true,
-      marketplaceSource: entry.marketplaceSource,
-      marketplaceSourceUrl: entry.marketplaceSourceUrl,
-      marketplaceSourceChannel: entry.marketplaceSourceChannel,
-      marketplaceSourceKeyFingerprint: entry.marketplaceSourceKeyFingerprint,
-      signatureStatus: entry.signatureStatus,
-    } : {
-      source: 'platform', version: entry.version, integrity: entry.integrity,
-      resolvedPath: entry.resolvedPath, enabled: existingEntry?.enabled ?? entry.enabled ?? true,
-    };
-    (existing.adapters ??= {})[packageId] = adapterEntry;
   } else {
     const existingEntry = existing.plugins[packageId];
     existing.plugins[packageId] = {
@@ -475,12 +486,18 @@ function adapterEntryError(id: string, raw: unknown): LockValidationFailure | un
   if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(id)) {return invalidLock('entry ID must be a package name');}
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {return invalidLock('entry must be an object');}
   const entry = raw as Record<string, unknown>;
+  if (entry.source === 'local') {
+    const unknownKey = Object.keys(entry).find((key) => !['link', 'enabled', 'source'].includes(key));
+    if (unknownKey) {return invalidLock(`field "${unknownKey}" is not allowed for adapter entries`);}
+    if (typeof entry.enabled !== 'boolean') {return invalidLock('enabled must be a boolean');}
+    return isUserOwnedLinkPath(entry.link) ? undefined : invalidLock('link must be a non-empty path');
+  }
   const allowed = entry.source === 'marketplace'
     ? ['version', 'integrity', 'resolvedPath', 'enabled', 'source', 'marketplaceSource', 'marketplaceSourceUrl', 'marketplaceSourceChannel', 'marketplaceSourceKeyFingerprint', 'signatureStatus']
     : ['version', 'integrity', 'resolvedPath', 'enabled', 'source'];
   const unknownKey = Object.keys(entry).find((key) => !allowed.includes(key));
   if (unknownKey) {return invalidLock(`field "${unknownKey}" is not allowed for adapter entries`);}
-  if (!['platform', 'marketplace'].includes(String(entry.source))) {return invalidLock('source must be platform or marketplace');}
+  if (!['platform', 'marketplace'].includes(String(entry.source))) {return invalidLock('source must be local, platform, or marketplace');}
   if (entry.source === 'marketplace' && entry.marketplaceSource === undefined) {return missingProvenance('marketplaceSource is required');}
   if (entry.source === 'marketplace' && !['registry', 'npm'].includes(String(entry.marketplaceSource))) {return invalidLock('marketplaceSource must be registry or npm');}
   if (entry.source === 'marketplace' && entry.signatureStatus === undefined) {return missingProvenance('signatureStatus is required');}
