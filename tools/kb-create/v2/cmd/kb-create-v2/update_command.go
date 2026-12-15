@@ -265,6 +265,11 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	if err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeInstallLayoutUnsupported, "The install root cannot use the required atomic layout.", "Run `"+contracts.ShellCommand("kb-create", "install", "--platform-root", "NEW_ROOT")+"` on Linux or macOS.", err)
 	}
+	// A missing receipt is a read-only failure. Check before acquiring the
+	// persistent lifecycle lock, then read again under the lock below.
+	if _, err := receipt.Read(layout.PlatformRoot()); err != nil {
+		return updateCommandResult{}, contracts.NewDiag(contracts.CodeReceiptUnavailable, "active V2 receipt could not be read", "run apply first or restore a named V2 snapshot", err)
+	}
 	release, err := state.AcquireOperation("update")
 	if err != nil {
 		return updateCommandResult{}, asDiag(err)

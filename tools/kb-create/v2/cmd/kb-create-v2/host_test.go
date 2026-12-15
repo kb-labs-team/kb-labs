@@ -1189,6 +1189,13 @@ func TestDetachedStartReadinessFailureCleansUpChildProcesses(t *testing.T) {
 }
 
 func TestDetachedStartHostIdentityTimeoutCleansUpChildProcesses(t *testing.T) {
+	// Keep Go's read-only module cache outside the temporary HOME installed
+	// by newInstallation, where TempDir cleanup cannot remove its contents.
+	cache, err := exec.Command("go", "env", "GOMODCACHE").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOMODCACHE", strings.TrimSpace(string(cache)))
 	inst := newInstallation(t, "-stderr-line=API_TOKEN=fake-secret-token")
 	runner, err := host.NewRunner(inst.root)
 	if err != nil {

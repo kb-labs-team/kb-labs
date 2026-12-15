@@ -181,7 +181,16 @@ func TestRunRoutesCandidateTransitivePackagesToTheirOwningRegistries(t *testing.
 		}},
 		Platforms: []catalog.PlatformBundle{{
 			ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://publisher.invalid/platform.tgz", SHA256: platformHash,
-			Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: map[string]contracts.ServiceGraph{"default": {}},
+			Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"},
+			Profiles: map[string]contracts.ServiceGraph{"default": {Services: []contracts.Service{
+				{ID: "gateway"}, {ID: "workflow"}, {ID: "mcp-daemon"}, {ID: "studio"},
+			}}},
+			ServiceSelection: &catalog.ServiceSelectionMetadata{
+				BaselineServices: []string{"gateway"},
+				OptionalComponents: map[string][]string{
+					"workflow": {"workflow"}, "mcp": {"mcp-daemon"}, "studio": {"studio"},
+				},
+			},
 		}},
 		SDKs: []catalog.Component{{ID: "sdk", Version: "2.0.0", Package: "@kb/sdk", Tarball: "https://publisher.invalid/sdk.tgz", SHA256: sdkHash}},
 	})

@@ -368,10 +368,12 @@ test('reusable installer workflow runs a native macOS install from the candidate
   assert.equal(coverageNodeSetup.with['node-version-file'], 'package.json');
   const downloads = native.steps.find((step) => step.uses?.startsWith('actions/download-artifact@'));
   assert.equal(downloads.with.name, 'installer-journey-candidate');
-  const setup = native.steps.find((step) => step.name === 'Install candidate natively and smoke the installed CLI');
-  assert.equal(setup.run, 'e2e/journey/native-macos-smoke.sh');
+  const setup = native.steps.find((step) => step.name === 'Run the registered release Journey natively');
+  assert.equal(setup.run, 'e2e/journey/native-run.sh');
   assert.doesNotThrow(() => accessSync(path.join(root, setup.run), constants.X_OK));
-  assert.deepEqual(native.steps.filter((step) => step.run).map((step) => step.run), ['e2e/journey/native-macos-smoke.sh']);
+  assert.equal(setup.env.KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED, 'true');
+  assert.ok(native.steps.findIndex(step => step.name === 'Verify the builder candidate artifact identity')
+    < native.steps.indexOf(setup));
   const upload = native.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
   assert.equal(upload.with?.name, 'service-journey-results-macos-native');
   assert.match(upload.with?.path, /\.journey\/reports\/service-native-macos\.json/);
@@ -408,7 +410,7 @@ test('reusable installer workflow runs the dist-free journey preflight before pr
 
 // case: S-261.2
 test('native macOS smoke entry installs the candidate and runs the installed CLI', () => {
-  const commands = nativeInstallCommands({ workspace: '/workspace', tempRoot: '/tmp/native', platformRoot: '/tmp/platform', registryUrl: 'http://127.0.0.1:49183' });
+  const commands = nativeInstallCommands({ workspace: '/workspace', tempRoot: '/tmp/native', platformRoot: '/tmp/platform', registryUrl: 'http://127.0.0.1:49183', binarySource: 'http://127.0.0.1:49184' });
   const smokeScript = readFileSync(path.join(root, 'e2e/journey/native-macos-smoke.sh'), 'utf8');
   assert.match(smokeScript, /node_major=.*process\.versions\.node/);
   assert.match(smokeScript, /command -v corepack/);
@@ -419,6 +421,7 @@ test('native macOS smoke entry installs the candidate and runs the installed CLI
       'install', '--json', '--index', '/workspace/.journey/release/journey-candidate/release-index.json',
       '--platform-root', '/tmp/platform', '--project-root', '/workspace', '--scenario', 'explore',
       '--scenario-answers', '{"access.mode":"local"}', '--registry', 'http://127.0.0.1:49183',
+      '--binary-source', 'http://127.0.0.1:49184',
     ], '/workspace'],
     ['/tmp/native/kb', ['--version'], '/tmp/native'],
     ['/tmp/native/kb', ['commit', '--help'], '/tmp/native'],
@@ -432,12 +435,20 @@ test('native macOS smoke entry installs the candidate and runs the installed CLI
 // case: S-261.2
 test('shared candidate services start, publish, and clean up the native origin and registry', () => {
   const fixture = temporaryDirectory('journey-candidate-services-');
+  const workspace = path.join(fixture, 'workspace');
+  mkdirSync(path.join(workspace, 'e2e/journey'), { recursive: true });
+  mkdirSync(path.join(workspace, '.journey/release/journey-candidate'), { recursive: true });
+  for (const file of ['e2e/compose-owner.sh', 'e2e/journey/candidate-services.sh']) {
+    writeFileSync(path.join(workspace, file), readFileSync(path.join(root, file)));
+  }
+  writeFileSync(path.join(workspace, '.journey/release/journey-candidate/release-index.json'), '{}');
   const bin = path.join(fixture, 'bin');
   mkdirSync(bin);
   const pids = path.join(fixture, 'service-pids');
   const publish = path.join(fixture, 'publish-call');
   for (const command of ['python3']) {
-    writeFileSync(path.join(bin, command), '#!/bin/sh\nprintf "%s\\n" "$$" >> "$SERVICE_PIDS"\nexec sleep 3600\n', { mode: 0o755 });
+    writeFileSync(path.join(bin, command), '#!/bin/sh\nprintf "%s\\n" "$$" >> "$SERVICE_PIDS"\n'
+      + 'printf "49184\\n" > "$4"\nexec sleep 3600\n', { mode: 0o755 });
   }
   writeFileSync(path.join(bin, 'curl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   writeFileSync(path.join(bin, 'sudo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
@@ -450,8 +461,8 @@ test('shared candidate services start, publish, and clean up the native origin a
     + "  *' stop verdaccio') exit 0 ;;\n"
     + 'esac\nexit 97\n', { mode: 0o755 });
   writeFileSync(path.join(bin, 'sh'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PUBLISH_CALL"\nexit 0\n', { mode: 0o755 });
-  const result = spawnSync('/bin/bash', ['-e', '-c', 'source "$1"; source "$2"; journey_compose_init "$PWD"; trap "journey_stop_host_services" EXIT; journey_start_host_services; journey_stop_host_services; trap - EXIT', 'candidate-services-test', path.join(root, 'e2e/compose-owner.sh'), path.join(root, 'e2e/journey/candidate-services.sh')], {
-    cwd: root,
+  const result = spawnSync('/bin/bash', ['-e', '-c', 'source "$1"; source "$2"; journey_compose_init "$PWD"; trap "journey_stop_host_services" EXIT; journey_start_host_services; journey_stop_host_services; trap - EXIT', 'candidate-services-test', path.join(workspace, 'e2e/compose-owner.sh'), path.join(workspace, 'e2e/journey/candidate-services.sh')], {
+    cwd: workspace,
     encoding: 'utf8',
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: fixture, SERVICE_PIDS: pids, PUBLISH_CALL: publish },
   });
