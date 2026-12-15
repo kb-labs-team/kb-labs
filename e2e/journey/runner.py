@@ -1984,7 +1984,7 @@ def _main(*, update_variant_runner=None):
             port_problem = native_install_plan_problem(human_plan_args, env)
             if port_problem:
                 record_case("native Gateway plan uses the owned port", False, port_problem,
-                            cases=["PC-001.2"])
+                            cases=["PC-001.2"], runners=("human:default", "human:nondefault"))
                 return finalize_run(False)
         choice = "commit" if VARIANT == "human-nondefault" else ""
         access_mode = "secured" if VARIANT.endswith("secured") else "local"
@@ -2055,7 +2055,7 @@ def _main(*, update_variant_runner=None):
             port_problem = native_install_plan_problem(args, env)
             if port_problem:
                 record_case("native Gateway plan uses the owned port", False, port_problem,
-                            cases=["PC-001.2"])
+                            cases=["PC-001.2"], runners=("agent:commit", "agent-secured:commit", "service-local:explore", "service-secured:explore", "agent-input:commit", "agent-relative:commit"))
                 return finalize_run(False)
         if operation == "install" and env.get("KB_JOURNEY_MARKETPLACE_REGISTRY_URL"):
             # Ask the installer for the effective Gateway address instead of
@@ -2104,7 +2104,7 @@ def _main(*, update_variant_runner=None):
                 port_problem = native_gateway_port_problem(final_plan_data)
                 if port_problem:
                     record_case("native Gateway plan uses the owned port", False, port_problem,
-                                cases=["PC-001.2"])
+                                cases=["PC-001.2"], runners=("agent:commit", "agent-secured:commit", "service-local:explore", "service-secured:explore", "agent-input:commit", "agent-relative:commit"))
                     return finalize_run(False)
             plan_path.write_text(json.dumps(final_plan_envelope, indent=2) + "\n", encoding="utf-8")
             plan_path.chmod(0o600)
@@ -2247,7 +2247,7 @@ def _main(*, update_variant_runner=None):
                 port_problem = native_gateway_port_problem({"plan": plan_payload})
                 if port_problem:
                     record_case("native Gateway plan uses the owned port", False, port_problem,
-                                cases=["PC-001.2"])
+                                cases=["PC-001.2"], runners=("agent:commit", "agent-secured:commit", "service-local:explore", "service-secured:explore", "agent-input:commit", "agent-relative:commit"))
                     return finalize_run(False)
             plan_ok = (result.returncode == 0
                        and plan_payload.get("request", {}).get("platformRoot") == str(PLATFORM)
