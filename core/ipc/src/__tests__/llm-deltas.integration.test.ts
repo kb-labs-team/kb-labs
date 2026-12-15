@@ -1,4 +1,5 @@
 import { PassThrough } from 'node:stream';
+import type { EventEmitter as NodeEventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -68,7 +69,7 @@ it('forwards answer deltas over the worker-pool child IPC channel', async () => 
   const child = new EventEmitter();
   Object.defineProperty(child, 'connected', { value: true });
   const processSend = Object.getOwnPropertyDescriptor(process, 'send');
-  const processEmitter = process as unknown as EventEmitter;
+  const processEmitter = process as NodeEventEmitter;
   Object.assign(child, { send: (message: unknown) => { queueMicrotask(() => processEmitter.emit('message', message)); return true; } });
   Object.defineProperty(process, 'send', { configurable: true, value: (message: unknown) => { child.emit('message', message); return true; } });
   let release!: () => void;
