@@ -126,7 +126,7 @@ func TestOfflineJourneyUsesResolvedGraphAsSingleTruth(t *testing.T) {
 	if err != nil || loaded.Plan.PlanHash != plan.PlanHash {
 		t.Fatalf("receipt %#v, %v", loaded, err)
 	}
-	config, err := os.ReadFile(filepath.Join(layout.PlatformRoot(), ".kb", "kb.config.jsonc"))
+	config, err := os.ReadFile(filepath.Join(layout.PlatformRoot(), contracts.GeneratedRuntimeConfigPath()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestOfflineApplyCompletesPluginAndWorkflowReadyPath(t *testing.T) {
 	if !foundPlugin {
 		t.Fatalf("installed artifacts = %#v, plugin outcome is missing", artifacts.installed)
 	}
-	config, err := os.ReadFile(filepath.Join(layout.PlatformRoot(), ".kb", render.ConfigFilename))
+	config, err := os.ReadFile(filepath.Join(layout.PlatformRoot(), contracts.GeneratedRuntimeConfigPath()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,8 +273,8 @@ func TestTransportMatrixUsesOneResolvedPluginWorkflowPath(t *testing.T) {
 	source := catalog.Catalog{
 		Channels: map[contracts.Channel]string{contracts.ChannelStable: "2.0.0", contracts.ChannelCanary: "2.1.0"},
 		Platforms: []catalog.PlatformBundle{
-			{ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://example.test/platform-2.0.0.tgz", SHA256: "platform-stable", Host: testHost(), Profiles: map[string]contracts.ServiceGraph{"default": {PlatformVersion: "2.0.0", Profile: "default", Services: []contracts.Service{{ID: "workflow", Command: "kb-workflow", Port: 7778, Required: true}}}}},
-			{ID: "platform", Version: "2.1.0", Package: "@kb/platform", Tarball: "https://example.test/platform-2.1.0.tgz", SHA256: "platform-canary", Host: testHost(), Profiles: map[string]contracts.ServiceGraph{"default": {PlatformVersion: "2.1.0", Profile: "default", Services: []contracts.Service{{ID: "workflow", Command: "kb-workflow", Port: 7778, Required: true}}}}},
+			{ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://example.test/platform-2.0.0.tgz", SHA256: "platform-stable", Host: testHost(), Profiles: transportMatrixProfiles("2.0.0"), ServiceSelection: transportMatrixSelection()},
+			{ID: "platform", Version: "2.1.0", Package: "@kb/platform", Tarball: "https://example.test/platform-2.1.0.tgz", SHA256: "platform-canary", Host: testHost(), Profiles: transportMatrixProfiles("2.1.0"), ServiceSelection: transportMatrixSelection()},
 		},
 		Plugins: []catalog.Component{{ID: "user-plugin", Version: "1.0.0", Package: "@kb/user-plugin", Tarball: "https://example.test/user-plugin.tgz", SHA256: "user-plugin", PlatformRange: "^2.0.0"}},
 	}
@@ -289,12 +289,13 @@ func TestTransportMatrixUsesOneResolvedPluginWorkflowPath(t *testing.T) {
 	source = sealed
 
 	humanRoot := filepath.Join(t.TempDir(), "human")
-	human, err := wizard.Request(source, humanRoot, wizard.IO{In: strings.NewReader("stable\ndefault\nuser-plugin\n\n"), Out: io.Discard})
+	selectedComponents := []string{"workflow"}
+	human, err := wizard.Request(source, humanRoot, wizard.IO{In: strings.NewReader("stable\nworkflow\nuser-plugin\n\n"), Out: io.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}
 	agentRoot := filepath.Join(t.TempDir(), "agent")
-	agentRequest := contracts.InstallRequest{PlatformRoot: agentRoot, Platform: contracts.VersionSelector{Channel: contracts.ChannelStable}, ServiceProfile: "default", Plugins: []contracts.ComponentRequest{{ID: "user-plugin"}}, Policy: contracts.PolicyCompatible}
+	agentRequest := contracts.InstallRequest{PlatformRoot: agentRoot, Platform: contracts.VersionSelector{Channel: contracts.ChannelStable}, ServiceProfile: "default", Components: &selectedComponents, Plugins: []contracts.ComponentRequest{{ID: "user-plugin"}}, Policy: contracts.PolicyCompatible}
 	agentData, err := json.Marshal(agentRequest)
 	if err != nil {
 		t.Fatal(err)
@@ -304,7 +305,7 @@ func TestTransportMatrixUsesOneResolvedPluginWorkflowPath(t *testing.T) {
 		t.Fatalf("agent plan = %#v", agentResponse.Error)
 	}
 	ciRoot := filepath.Join(t.TempDir(), "ci")
-	ci, err := (contracts.InstallRequest{PlatformRoot: ciRoot, Platform: contracts.VersionSelector{Channel: contracts.ChannelStable}, ServiceProfile: "default", Plugins: []contracts.ComponentRequest{{ID: "user-plugin"}}, Policy: contracts.PolicyCompatible}).Normalize()
+	ci, err := (contracts.InstallRequest{PlatformRoot: ciRoot, Platform: contracts.VersionSelector{Channel: contracts.ChannelStable}, ServiceProfile: "default", Components: &selectedComponents, Plugins: []contracts.ComponentRequest{{ID: "user-plugin"}}, Policy: contracts.PolicyCompatible}).Normalize()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,6 +335,30 @@ func TestTransportMatrixUsesOneResolvedPluginWorkflowPath(t *testing.T) {
 		if _, err := receipt.Read(layout.PlatformRoot()); err != nil {
 			t.Fatalf("%s missing verified receipt: %v", layout.PlatformRoot(), err)
 		}
+	}
+}
+
+func transportMatrixProfiles(version string) map[string]contracts.ServiceGraph {
+	return map[string]contracts.ServiceGraph{"default": {
+		PlatformVersion: version,
+		Profile:         "default",
+		Services: []contracts.Service{
+			{ID: "gateway", Command: "kb-gateway", Port: 4000, Required: true},
+			{ID: "workflow", Command: "kb-workflow", Port: 7778, Required: true},
+			{ID: "mcp-daemon", Command: "kb-mcp", Port: 7779, Required: true},
+			{ID: "studio", Command: "kb-studio", Port: 3000, Required: true},
+		},
+	}}
+}
+
+func transportMatrixSelection() *catalog.ServiceSelectionMetadata {
+	return &catalog.ServiceSelectionMetadata{
+		BaselineServices: []string{"gateway"},
+		OptionalComponents: map[string][]string{
+			"workflow": {"workflow"},
+			"mcp":      {"mcp-daemon"},
+			"studio":   {"studio"},
+		},
 	}
 }
 

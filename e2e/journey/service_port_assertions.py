@@ -59,29 +59,29 @@ def _same_endpoint_with_port_offset(base_url: str, current_url: str, offset: int
 
 def assert_managed_root_offset(plan_or_receipt: dict, base_ports: dict[str, int],
                                base_transport: dict[str, str], offset: int, label: str) -> None:
-    """Assert the graph and its managed transport URLs use the same root offset."""
+    """Assert only the Gateway address moves; service graph metadata stays unchanged."""
     ports = service_ports(plan_or_receipt)
-    transport_ports = service_transport_ports(plan_or_receipt)
-    if (not ports or set(ports) != set(base_ports)
-            or any(port != base_ports[service_id] + offset for service_id, port in ports.items())):
-        raise RuntimeError(f"{label} service ports do not share the {offset}-port root offset")
-    base_urls = base_transport
+    if "gateway" not in ports or "gateway" not in base_ports:
+        raise RuntimeError(f"{label} plan omitted Gateway port metadata")
+    expected_ports = dict(base_ports)
+    expected_ports["gateway"] += offset
+    if ports != expected_ports:
+        raise RuntimeError(f"{label} service graph metadata changed: expected={expected_ports}, actual={ports}")
     current_urls = service_transport_urls(plan_or_receipt)
-    if not set(ports).issubset(transport_ports) or any(
-            not _same_endpoint_with_port_offset(base_urls.get(service_id, ""),
-                                                current_urls.get(service_id, ""), offset)
-            for service_id in ports):
-        raise RuntimeError(f"{label} managed service transport URLs do not share the {offset}-port root offset")
+    expected_urls = dict(base_transport)
+    gateway_url = expected_urls.get("gateway")
+    if not gateway_url or not _same_endpoint_with_port_offset(
+            gateway_url, current_urls.get("gateway", ""), offset):
+        raise RuntimeError(f"{label} Gateway transport URL does not match its allocated address")
+    expected_urls["gateway"] = current_urls["gateway"]
+    if current_urls != expected_urls:
+        raise RuntimeError(f"{label} service transport URLs changed: expected={expected_urls}, actual={current_urls}")
 
 
 def assert_root_offset(plan_or_receipt: dict, base_ports: dict[str, int],
                        base_transport: dict[str, str], offset: int, label: str) -> None:
-    """Assert managed service URLs shift with the root and external URLs stay fixed."""
+    """Assert the Gateway origin moves and declared service addresses remain stable."""
     assert_managed_root_offset(plan_or_receipt, base_ports, base_transport, offset, label)
-    expected_external = {service_id: url for service_id, url in base_transport.items()
-                         if service_id not in base_ports}
-    if external_transport_urls(plan_or_receipt) != expected_external:
-        raise RuntimeError(f"{label} external service transport URLs changed from their configured addresses")
 
 
 def assert_service_ports_preserved(before_plan: dict, after_plan: dict, label: str) -> None:

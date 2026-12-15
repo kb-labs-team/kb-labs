@@ -118,10 +118,16 @@ func recordedGatewayURL(recordPath string) string {
 
 func GatewayURLForState(state State) string { return recordedGatewayURL(state.HostPID()) }
 
-// WriteRecordFile atomically publishes a complete lifecycle record for all
-// readers, including records reached through the install container's links.
+// WriteRecordFile atomically publishes a complete lifecycle record.
 func WriteRecordFile(path string, data []byte) error {
-	return versionroot.AtomicWriteFile(path, data, 0o600)
+	info, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if info != nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("host state record is not a regular file: %s", path)
+	}
+	return versionroot.AtomicWriteRecord(path, data, 0o600)
 }
 
 // ActiveHostRecord identifies a live host process in the installation container.
@@ -173,6 +179,7 @@ type ProcessRunner struct {
 	TreeRoot       string
 	Identity       ProcessIdentity
 	Operation      string
+	pinnedVersion  bool
 	// HTTP and PollInterval exist for tests; zero values use sane defaults.
 	HTTP           *http.Client
 	PollInterval   time.Duration
@@ -426,15 +433,19 @@ func (r *ProcessRunner) Start(ctx context.Context) (Info, error) {
 	if err := r.waitReadyUntil(ctx, record.PID, exited, startupDeadline); err != nil {
 		return Info{}, err
 	}
-	layout, layoutErr := versionroot.New(r.InstallRoot)
-	if layoutErr == nil && layout.Validate() == nil {
-		if err := layout.RecordHealthy(); err != nil {
-			r.kill(record.PID)
-			return Info{}, err
-		}
-		if err := layout.Retain(record.TreeRoot); err != nil {
-			r.kill(record.PID)
-			return Info{}, err
+	// A recovered host can run from a retained tree while another version
+	// is still selected for restart. Its health cannot confirm that selection.
+	if !r.pinnedVersion {
+		layout, layoutErr := versionroot.New(r.InstallRoot)
+		if layoutErr == nil && layout.Validate() == nil {
+			if err := layout.RecordHealthy(); err != nil {
+				r.kill(record.PID)
+				return Info{}, err
+			}
+			if err := layout.Retain(record.TreeRoot); err != nil {
+				r.kill(record.PID)
+				return Info{}, err
+			}
 		}
 	}
 	return Info{Runner: r.Name(), PID: record.PID, HealthURL: r.Spec.HealthURL, ControlAddress: r.ControlAddress}, nil
@@ -559,7 +570,13 @@ func StartFailure(state State, cause error, evidence map[string]string) *diag.Di
 		if _, err := diag.ToEnvelope(typed); err != nil {
 			var violation *diag.Diag
 			if errors.As(err, &violation) {
-				return violation
+				fallbackCause := startup.Error.Cause
+				if fallbackCause == "" && cause != nil {
+					fallbackCause = cause.Error()
+				}
+				return diag.New("KB_HOST_START_FAILED", "The host process failed while starting.",
+					diag.WithHint("Read the reason in the log and report the correlationId if it is unclear."),
+					diag.WithCauseAndReason(fallbackCause), diag.WithMeta(meta))
 			}
 		}
 		return typed
@@ -1120,6 +1137,10 @@ func linuxListenerOwner(port string) portOwner {
 // CheckPorts reports conflicts in the resolved service graph before package
 // downloads or installation change the platform root.
 func CheckPorts(plan contracts.ResolvedInstallPlan, operation string) error {
+	installRoot := plan.Request.PlatformRoot
+	if layout, err := versionroot.ForPlatformPath(installRoot); err == nil {
+		installRoot = layout.InstallRoot()
+	}
 	ports := map[string]string{}
 	if plan.Host != nil {
 		if parsed, err := url.Parse(plan.Host.HealthURL); err == nil {
@@ -1128,13 +1149,8 @@ func CheckPorts(plan contracts.ResolvedInstallPlan, operation string) error {
 			}
 		}
 	}
-	for _, service := range plan.ServiceGraph.Services {
-		if service.Port > 0 {
-			ports[strconv.Itoa(service.Port)] = service.ID
-		}
-	}
 	var active ActiveHostRecord
-	if rootState, rootErr := StateForRoot(plan.Request.PlatformRoot); rootErr == nil {
+	if rootState, rootErr := StateForRoot(installRoot); rootErr == nil {
 		active, _ = ActiveHost(rootState)
 	}
 	for port, purpose := range ports {
@@ -1144,16 +1160,16 @@ func CheckPorts(plan contracts.ResolvedInstallPlan, operation string) error {
 			continue
 		}
 		owner := listenerOwner(port)
-		installationID, identityErr := versionroot.InstallationIDForPath(plan.Request.PlatformRoot)
+		installationID, identityErr := versionroot.InstallationIDForPath(installRoot)
 		if active.PID > 0 && identityErr == nil && active.InstallationID == installationID &&
 			owner.PID == strconv.Itoa(active.PID) {
 			continue
 		}
-		failure := portConflictError(port, "", purpose, owner, operation, plan.Request.PlatformRoot, err)
+		failure := portConflictError(port, "", purpose, owner, operation, installRoot, err)
 		if operation == "plan" || operation == "apply" {
 			if plan.Host != nil {
 				if gatewayURL, suggestionErr := nextGatewayURL(plan.Host.HealthURL); suggestionErr == nil {
-					failure.Hint += " Use `" + contracts.ShellCommand("kb-create", operation, "--platform-root", plan.Request.PlatformRoot, "--gateway-url", gatewayURL) + "`."
+					failure.Hint += " Use `" + contracts.ShellCommand("kb-create", operation, "--platform-root", installRoot, "--gateway-url", gatewayURL) + "`."
 				}
 			}
 		}
@@ -1447,9 +1463,12 @@ func (r *ProcessRunner) readPID() (pidRecord, bool) {
 
 // RunForeground starts the host, blocks until ctx is cancelled or the host
 // exits, then stops it. It is the direct-host mode of `kb-create start`.
-func RunForeground(ctx context.Context, runner *ProcessRunner) error {
+func RunForeground(ctx context.Context, runner *ProcessRunner, ready func()) error {
 	if _, err := runner.Start(ctx); err != nil {
 		return err
+	}
+	if ready != nil {
+		ready()
 	}
 	_ = runner.Wait(ctx)
 	if ctx.Err() == nil {

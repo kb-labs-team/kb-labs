@@ -316,6 +316,7 @@ func TestExecuteRejectsUndeclaredAndLifecycleSecretIDsBeforeWriting(t *testing.T
 			t.Setenv(passwordEnv, value)
 			source := testReleaseCatalog(t, "2.0.0")
 			source.Platforms[0].Config = []catalog.ConfigRequirement{
+				{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`},
 				{ID: "gateway.access.mode", Path: "/gateway/access/mode", Default: `"secured"`},
 				{ID: "gateway.bootstrap.adminEmail", Path: "/gateway/bootstrap/adminEmail", Default: `"admin@example.test"`},
 				{ID: secrets.BootstrapPassword, Path: "/gateway/bootstrap/password", Secret: true, Generate: true, Env: secrets.BootstrapPasswordEnvironment, Services: []string{"gateway"}},
@@ -361,7 +362,7 @@ func TestExecuteRejectsUndeclaredAndLifecycleSecretIDsBeforeWriting(t *testing.T
 			}
 			output := stdout.String() + stderr.String()
 			if !strings.Contains(output, contracts.CodeSecretInputInvalid) || !strings.Contains(output, test.id) {
-				t.Fatal("refusal did not include the catalogued code and offending requirement ID")
+				t.Fatalf("refusal did not include the catalogued code and offending requirement ID: %s", output)
 			}
 			if strings.Contains(output, value) || strings.Contains(output, envName) || strings.Contains(output, passwordEnv) {
 				t.Fatal("refusal output exposed a secret value or environment-variable name")
@@ -391,6 +392,7 @@ func TestExecuteInteractiveInstallDoesNotPersistPromptSecretsBeforeMappingValida
 	source := testReleaseCatalog(t, "2.0.0")
 	source.Plugins = []catalog.Component{{ID: "@kb-labs/commit", Version: "1.0.0", Package: "@kb/commit", Tarball: "https://example.test/commit.tgz", SHA256: "commit"}}
 	source.Platforms[0].Config = []catalog.ConfigRequirement{
+		{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`},
 		{ID: "gateway.access.mode", Path: "/gateway/access/mode", Default: `"local"`},
 		{ID: "gateway.bootstrap.adminEmail", Path: "/gateway/bootstrap/adminEmail"},
 		{ID: "gateway.bootstrap.tenantId", Path: "/gateway/bootstrap/tenantId"},
@@ -434,7 +436,7 @@ func TestExecuteInteractiveInstallDoesNotPersistPromptSecretsBeforeMappingValida
 				phases = append(phases, phrase)
 			}
 		}
-		t.Fatalf("interactive refusal omitted its catalogued code or offending requirement ID (code=%v id=%v phases=%v codes=%v output_bytes=%d)", strings.Contains(output, contracts.CodeSecretInputInvalid), strings.Contains(output, "gateway.bootstrap.generated"), phases, codes, len(output))
+		t.Fatalf("interactive refusal omitted its catalogued code or offending requirement ID (code=%v id=%v phases=%v codes=%v): %s", strings.Contains(output, contracts.CodeSecretInputInvalid), strings.Contains(output, "gateway.bootstrap.generated"), phases, codes, output)
 	}
 	for _, sensitive := range []string{value, passwordEnv, markerEnv} {
 		if strings.Contains(output, sensitive) {

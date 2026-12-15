@@ -349,8 +349,20 @@ export async function createWorkflowWorker(
       jobName: job.jobName,
     });
 
-    // Mark job as started (sets startedAt timestamp)
-    await engine.markJobStarted(run.id, job.id);
+    // Atomically checks the run/job state before starting. Cancellation can
+    // terminalize a dequeued job after the earlier read above; in that case
+    // discard this stale queue entry and release its in-process claim.
+    let started: boolean | void;
+    try {
+      started = await engine.markJobStarted(run.id, job.id);
+    } catch (error) {
+      claimedJobs.delete(jobKey);
+      throw error;
+    }
+    if (started === false) {
+      claimedJobs.delete(jobKey);
+      return true;
+    }
 
     // Track job processing started
     analytics
@@ -902,7 +914,7 @@ export async function createWorkflowWorker(
           // --- Regular step execution ---
           // Mark step as started (sets startedAt timestamp)
           const stepStartTime = Date.now();
-          await engine.markStepStarted(run.id, job.id, step.id);
+          if (await engine.markStepStarted(run.id, job.id, step.id) === false) { return; }
 
           // Build spec with interpolated `with`, `run`, and `summary`.
           // Normalize `run: cmd` → `uses: builtin:shell, with: { command: cmd }`
@@ -1103,9 +1115,17 @@ export async function createWorkflowWorker(
                 // See: services/workflow/docs/adr/0019-log-stream-separation.md
                 loggerOverride: safeStepLogger,
                 onProcessStarted: async (identity) => {
-                  await engine.getStateStore().updateStep(run.id, job.id, step.id, (draft) => {
+                  const updated = await engine.getStateStore().updateStep(run.id, job.id, step.id, (draft) => {
+                    if (execution?.signal?.aborted) {return;}
                     draft.processIdentity = identity;
                   });
+                  if (execution?.signal?.aborted) {
+                    throw new Error('Workflow step was cancelled before its shell identity could be registered.');
+                  }
+                  if (!updated || updated.processIdentity?.pid !== identity.pid
+                    || updated.processIdentity.startTime !== identity.startTime) {
+                    throw new Error('Failed to persist the workflow shell process identity.');
+                  }
                 },
                 // ui/shell log entries: persist to SQLite with workflow context + publish for SSE.
                 // See: services/workflow/docs/adr/0019-log-stream-separation.md

@@ -5,8 +5,9 @@
  * functions responsible for extracting structured outputs from shell stdout.
  */
 import { describe, it, expect, expectTypeOf, vi, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import * as processContracts from '@kb-labs/plugin-contracts'
+import type { ProcessIdentity } from '@kb-labs/plugin-contracts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createTestContext, type MockLoggerInstance } from '@kb-labs/sdk/testing'
@@ -398,7 +399,7 @@ describe('ShellOutput type shape', () => {
 describe('shellHandler — execution-boundary cancellation', () => {
   it.skipIf(process.platform !== 'linux')('runs a fast-exiting command after synchronously recording its process identity', async () => {
     const { ctx, cleanup } = makeShellTestContext()
-    const onProcessStarted = vi.fn(async () => undefined)
+    const onProcessStarted = vi.fn(async (_identity: ProcessIdentity) => undefined)
     Object.defineProperty(ctx, 'onProcessStarted', { value: onProcessStarted })
     try {
       const execution = shellModule.execute(ctx, { command: "printf 'fast-exit\\n'" })
@@ -413,6 +414,32 @@ describe('shellHandler — execution-boundary cancellation', () => {
       cleanup()
     }
   })
+
+  it('preserves the user shell TERM handler behind the identity gate', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'workflow-shell-term-handler-'))
+    const marker = join(directory, 'term-handled')
+    const ready = join(directory, 'handler-ready')
+    const { ctx, cleanup } = makeShellTestContext()
+    let pid: number | undefined
+    Object.defineProperty(ctx, 'onProcessStarted', { value: async (identity: ProcessIdentity) => { pid = identity.pid } })
+    const execution = shellModule.execute(ctx, {
+      command: `trap 'printf handled > \"${marker}\"; exit 0' TERM; printf ready > '${ready}'; while :; do sleep 0.05; done`,
+    })
+    try {
+      await vi.waitFor(async () => {
+        expect(pid).toBeGreaterThan(1)
+        expect(await readFile(ready, 'utf8')).toBe('ready')
+      }, { timeout: 2000 })
+      process.kill(-pid!, 'SIGTERM')
+      await expect(execution).resolves.toMatchObject({ ok: true, exitCode: 0 })
+      expect(await readFile(marker, 'utf8')).toBe('handled')
+    } finally {
+      if (pid) { try { process.kill(-pid, 'SIGKILL') } catch { /* process group already exited */ } }
+      await execution.catch(() => undefined)
+      cleanup()
+      await rm(directory, { recursive: true, force: true })
+    }
+  }, 5000)
 
   // case: S-243.5
   it('stops the child process group on boundary abort and flushes captured output', async () => {
@@ -460,6 +487,149 @@ describe('shellHandler — execution-boundary cancellation', () => {
     } finally { cleanup() }
   })
 
+  // case: S-008.5
+  it('does not start a fast shell command before its process identity is registered', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'workflow-shell-identity-gate-'))
+    const registeredMarker = join(directory, 'registered')
+    const { ctx, cleanup } = makeShellTestContext()
+    const register = vi.fn(async () => {
+      await new Promise<void>(resolve => { setTimeout(resolve, 50) })
+      await writeFile(registeredMarker, 'yes')
+    })
+    Object.defineProperty(ctx, 'onProcessStarted', { value: register })
+    try {
+      const result = await shellModule.execute(ctx, {
+        command: `test -f '${registeredMarker}' && printf 'fast-exit\\n'`,
+      })
+      expect(register).toHaveBeenCalledOnce()
+      expect(result).toMatchObject({ exitCode: 0, ok: true, stdout: 'fast-exit\n' })
+      expect(ctx.api.events.emit).toHaveBeenCalledWith('log.line', expect.objectContaining({
+        stream: 'stdout', line: 'fast-exit',
+      }))
+    } finally {
+      cleanup()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('never releases the command when durable identity registration fails', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'workflow-shell-registration-failure-'))
+    const marker = join(directory, 'command-started')
+    const { ctx, cleanup } = makeShellTestContext()
+    Object.defineProperty(ctx, 'onProcessStarted', { value: async () => { throw new Error('identity write failed') } })
+    try {
+      await expect(shellModule.execute(ctx, { command: `echo started > '${marker}'` })).rejects.toThrow('identity write failed')
+      expect(await readFile(marker, 'utf8').catch(() => undefined)).toBeUndefined()
+    } finally {
+      cleanup()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  // case: S-008.6
+  it('cancels while identity registration is pending and consumes a late rejection', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'workflow-shell-registration-abort-'))
+    const commandStarted = join(directory, 'command-started')
+    const { ctx, cleanup } = makeShellTestContext()
+    const controller = new AbortController()
+    Object.defineProperty(ctx, 'signal', { value: controller.signal })
+    let shellPid: number | undefined
+    let rejectRegistration: ((error: Error) => void) | undefined
+    let confirmRegistrationStarted: ((identity: { pid: number }) => void) | undefined
+    const registrationStarted = new Promise<{ pid: number }>((resolve) => {
+      confirmRegistrationStarted = resolve
+    })
+    Object.defineProperty(ctx, 'onProcessStarted', {
+      value: vi.fn((identity: { pid: number }) => {
+        shellPid = identity.pid
+        confirmRegistrationStarted?.(identity)
+        return new Promise<void>((_resolve, reject) => { rejectRegistration = reject })
+      }),
+    })
+    const execution = shellModule.execute(ctx, {
+      command: `echo started > '${commandStarted}'; sleep 30`,
+    })
+    try {
+      await registrationStarted
+      controller.abort()
+      await expect(execution).rejects.toThrow('Shell command execution aborted')
+      await vi.waitFor(() => expect(() => process.kill(shellPid!, 0)).toThrow())
+      expect(await readFile(commandStarted, 'utf8').catch(() => undefined)).toBeUndefined()
+      rejectRegistration?.(new Error('late registration failure'))
+      await new Promise<void>(resolve => { setTimeout(resolve, 0) })
+    } finally {
+      controller.abort()
+      if (shellPid) { try { process.kill(-shellPid, 'SIGKILL') } catch { /* already gone */ } }
+      await execution.catch(() => undefined)
+      cleanup()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  // case: S-029.2
+  it('returns a useful typed failure when a shell command exits non-zero', async () => {
+    const { ctx, cleanup } = makeShellTestContext()
+    try {
+      const result = await shellModule.execute(ctx, { command: "printf 'diagnostic\\n'; exit 23" })
+      expect(result).toMatchObject({
+        ok: false,
+        stdout: 'diagnostic\n',
+        stderr: '',
+        exitCode: 23,
+        error: {
+          code: 'WORKFLOW_SHELL_COMMAND_FAILED',
+          message: 'Shell command exited with code 23.',
+          hint: expect.stringContaining('shell step logs'),
+          details: { exitCode: '23' },
+        },
+      })
+      expect(ctx.platform.logger.warn).toHaveBeenCalledWith(
+        'Shell command failed', expect.objectContaining({ stdoutTail: expect.stringContaining('diagnostic') }),
+      )
+    } finally { cleanup() }
+  })
+
+  // case: S-029.5
+  it('does not report a signal-terminated shell process as successful', async () => {
+    const { ctx, cleanup } = makeShellTestContext()
+    try {
+      const result = await shellModule.execute(ctx, { command: 'kill -KILL $$' })
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          code: 'WORKFLOW_SHELL_PROCESS_TERMINATED',
+          message: 'Shell process was terminated by SIGKILL.',
+          details: { signal: 'SIGKILL' },
+        },
+      })
+    } finally { cleanup() }
+  })
+
+  // case: S-029.5
+  it('fails when the shell exits by signal before process identity registration releases it', async () => {
+    const { ctx, cleanup } = makeShellTestContext()
+    Object.defineProperty(ctx, 'onProcessStarted', {
+      value: vi.fn((identity: { pid: number }) => {
+        // Terminate only the child shell while it is still blocked on the
+        // registration gate. This exercises execa's failed:true / missing
+        // exitCode shape before user command execution begins.
+        process.kill(identity.pid, 'SIGKILL')
+      }),
+    })
+    try {
+      const result = await shellModule.execute(ctx, { command: "printf 'must-not-run\\n'" })
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          code: 'WORKFLOW_SHELL_PROCESS_TERMINATED',
+          message: 'Shell process was terminated by SIGKILL.',
+          details: { signal: 'SIGKILL' },
+        },
+      })
+      expect(ctx.api.events.emit).not.toHaveBeenCalledWith('log.line', expect.objectContaining({ line: 'must-not-run' }))
+    } finally { cleanup() }
+  })
+
   // case: S-008.1
   it('stops the shell when process identity capture fails', { skip: process.platform !== 'linux' }, async () => {
     const { ctx, cleanup } = makeShellTestContext()
@@ -481,29 +651,24 @@ describe('shellHandler — execution-boundary cancellation', () => {
     }
   })
 
-  // case: S-008.1
-  it('stops the shell group and waits for its child when registration fails', async () => {
+  // case: S-008.5
+  it('does not start the command and stops the shell when registration fails', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'workflow-shell-registration-'))
-    const pidFile = join(directory, 'child.pid')
+    const commandStarted = join(directory, 'command-started')
     const { ctx, cleanup } = makeShellTestContext()
     let shellPid: number | undefined
-    let childPid: number | undefined
     const register = vi.fn(async (identity: { pid: number }) => {
       shellPid = identity.pid
-      await vi.waitFor(async () => {
-        childPid = Number(await readFile(pidFile, 'utf8'))
-        expect(childPid).toBeGreaterThan(1)
-      })
       throw new Error('registration unavailable')
     })
     Object.defineProperty(ctx, 'onProcessStarted', { value: register })
     try {
       await expect(shellModule.execute(ctx, {
-        command: `sleep 30 & echo $! > '${pidFile}'; wait`,
+        command: `echo started > '${commandStarted}'; sleep 30`,
       })).rejects.toThrow('registration unavailable')
       expect(register).toHaveBeenCalledOnce()
       await vi.waitFor(() => expect(() => process.kill(shellPid!, 0)).toThrow())
-      await vi.waitFor(() => expect(() => process.kill(childPid!, 0)).toThrow())
+      expect(await readFile(commandStarted, 'utf8').catch(() => undefined)).toBeUndefined()
     } finally {
       if (shellPid) { try { process.kill(-shellPid, 'SIGKILL') } catch { /* already gone */ } }
       cleanup()

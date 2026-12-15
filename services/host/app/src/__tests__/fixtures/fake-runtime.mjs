@@ -18,6 +18,8 @@ const projectRoot = arg("--project-root");
 const projectId = arg("--project-id");
 const [host, portText] = arg("--listen").split(":");
 const token = readFileSync(3, "utf8").trim();
+const componentsArg = arg("--components");
+const components = componentsArg === undefined ? null : JSON.parse(componentsArg);
 
 let behavior = {};
 try {
@@ -102,6 +104,7 @@ const server = createServer((req, res) => {
           path: url.pathname,
           search: url.search,
           body,
+        components,
           received: {
             tokenHeader: req.headers["x-kb-runtime-token"] ?? null,
             projectHeader: req.headers["x-kb-project-id"] ?? null,

@@ -21,6 +21,7 @@ async function main(): Promise<void> {
       projectId: args.projectId,
       listen: args.listen,
       token: args.token,
+      components: args.components,
       moduleUrl: import.meta.url,
       onReady: (address) => {
         process.send?.({ type: "kb-project-runtime-ready", address });

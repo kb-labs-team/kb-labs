@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/versionroot"
 )
 
@@ -14,7 +15,7 @@ import (
 // generated config. JSON Pointer paths prevent component authors from
 // smuggling an ad-hoc mutation language into doctor.
 func ApplyDefaults(platformRoot string, plan RepairPlan) error {
-	path := filepath.Join(platformRoot, ".kb", "kb.config.jsonc")
+	path := filepath.Join(platformRoot, contracts.GeneratedRuntimeConfigPath())
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read generated config: %w", err)

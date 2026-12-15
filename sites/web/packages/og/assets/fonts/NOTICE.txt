@@ -1,0 +1,16 @@
+Open Graph font assets
+
+Source repository: google/fonts
+Pinned source revision: 97b86ff6f36da243cc5de16185f9e82eebec2970
+
+Inter-Medium.ttf
+  Source: ofl/inter/Inter[opsz,wght].ttf
+  Static instance axes: opsz=18, wght=500
+  License: Inter-OFL.txt (SIL Open Font License 1.1)
+  SHA-256: 5bac1ebd1cc6e2d42446a32c815eae9cfa7d118f877fdb81b937f1eb4646cb56
+
+PlusJakartaSans-ExtraBold.ttf
+  Source: ofl/plusjakartasans/PlusJakartaSans[wght].ttf
+  Static instance axes: wght=800
+  License: PlusJakartaSans-OFL.txt (SIL Open Font License 1.1)
+  SHA-256: 2fe8643040ae2424edb85d6f51b09a3e7a607da0c03feb748b6749085d44980a

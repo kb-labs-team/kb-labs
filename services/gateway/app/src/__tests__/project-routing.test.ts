@@ -110,6 +110,41 @@ describe("registerProjectRoutes", () => {
     expect(released).toBe(1);
   });
 
+  // case: S-323.2
+  it("rejects an empty project ID before resolving the project service", async () => {
+    let resolveCalls = 0;
+    const seen = await setup((port) => ({
+      resolveProjectService: async () => {
+        resolveCalls += 1;
+        return {
+          baseUrl: `http://127.0.0.1:${port}`,
+          pathPrefix: "/rest",
+          headers: {},
+          release: () => undefined,
+        };
+      },
+    }));
+
+    const response = await app!.inject({
+      method: "POST",
+      url: "/api/v1/projects//rest/internal/adapter-call",
+      headers: { "content-type": "application/json" },
+      payload: "{}",
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      ok: false,
+      error: {
+        code: "KB_RUNTIME_INPUT_INVALID",
+        hint: expect.stringContaining("project ID"),
+        correlationId: expect.any(String),
+      },
+    });
+    expect(resolveCalls).toBe(0);
+    expect(seen).toHaveLength(0);
+  });
+
   // case: S-323.1
   it("does not forward Gateway identity secret to the REST internal adapter-call route", async () => {
     const seen = await setup((port) => ({

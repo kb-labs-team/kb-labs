@@ -24,7 +24,7 @@ A plugin author scaffolds a plugin, builds it, links it into a project with the 
 | # | Action | Expected |
 |---|---|---|
 | S-003.1 | On an installed platform, run `kb scaffold run plugin demo --mode standalone --yes` | Scaffold creates exactly one package under `.kb/plugins/demo` in standalone mode, named `@kb-labs/demo`, and that package can import `@kb-labs/sdk`; the installed platform contains the SDK's runtime peer packages as shared platform artifacts, including `@kb-labs/shared-tool-kit`. |
-| S-003.2 | Build the generated plugin using its documented package build command | The root plugin package builds successfully and emits its manifest. |
+| S-003.2 | Build the generated plugin using its documented package build command | The root plugin package builds successfully, emits its manifest, and each declared CLI handler points to the built file under `dist/cli/commands`. |
 | S-003.3 | Run `kb marketplace plugins add --link .kb/plugins/demo` | `kb marketplace plugins list --json` shows the linked plugin as a local project plugin; `.kb/marketplace.lock` records the same plugin ID and its relative path. |
 | S-003.4 | Run `kb --help` and `kb demo hello` | The `demo` command group is listed and the command prints `Hello, World from demo!`. |
 | S-003.5 | Change the greeting in the generated plugin source under `src/core`, rebuild with `pnpm build`, and run `kb demo hello` again | The command prints the edited greeting, showing the author loop works without publishing. |

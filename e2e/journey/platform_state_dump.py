@@ -196,7 +196,7 @@ def _registered_project_state(project_root: Path, env: Mapping[str, str] | None)
 def _write_auth_state_probe(platform_root: Path, target: Path) -> int:
     """Write aggregate session health and database identity without credential material."""
     active = active_platform_root(platform_root)
-    config_path = active / layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')
+    config_path = active / layout_value("generatedRuntimeConfig")
     try:
         config = json.loads(config_path.read_text())
         filename = config["platform"]["adapterOptions"]["documentDatabase"]["filename"]
@@ -363,7 +363,9 @@ def dump_platform_state(platform_root: str | Path, reports_dir: str | Path, *, m
             elif written:
                 (destination / relative).unlink(missing_ok=True)
 
-        for relative in (Path(layout_value('versionStatePaths.kb_marketplace_lock')), Path(layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')),
+        for relative in (Path(layout_value('versionStatePaths.kb_marketplace_lock')),
+                         Path(layout_value('generatedRuntimeConfig')),
+                         Path(layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')),
                          Path('.kb/v2/receipt.json')):
             source = installed_path(root, 'currentLink', '.kb/v2/receipt.json') if relative == Path('.kb/v2/receipt.json') else active / relative
             add(source, relative)

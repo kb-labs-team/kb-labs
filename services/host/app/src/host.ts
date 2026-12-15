@@ -31,6 +31,7 @@ import {
   resolvePlatformDataRoot,
 } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
+import { resolvePlatformComponents, platformHasComponent, type PlatformComponent } from "@kb-labs/core-contracts";
 import type { PlatformAssemblyHook } from "@kb-labs/core-runtime";
 import {
   loadGatewayConfig,
@@ -57,7 +58,7 @@ import { MarketplaceClient } from "./marketplace-client.js";
 import { registerPluginRegistryRoutes } from "@kb-labs/shared-http";
 import { createChildProcessLauncher } from "./project-runtime/launcher.js";
 import { createProjectServiceTransport } from "./project-runtime/service-transport.js";
-import { PROJECT_SERVICE_DECLARATIONS } from "@kb-labs/project-runtime-app";
+import { selectProjectServiceDeclarations } from "@kb-labs/project-runtime-app";
 import {
   ProjectRuntimeManager,
   type ProjectRuntimeManagerOptions,
@@ -121,6 +122,7 @@ interface PreparedHost {
   upstreams: GatewayUpstreams;
   platformDataRoot: string;
   gatewayAddress?: string;
+  components?: readonly PlatformComponent[];
 }
 
 function isSelected(settings: HostSettings, id: HostModuleId): boolean {
@@ -408,6 +410,11 @@ export async function createHostConfig(
         const platformConfig = (
           effective?.data as { platform?: unknown } | undefined
         )?.platform;
+        const components = resolvePlatformComponents(
+          platformConfig && typeof platformConfig === "object" && !Array.isArray(platformConfig)
+            ? (platformConfig as Record<string, unknown>).components
+            : undefined,
+        );
         if (
           platformConfig &&
           typeof platformConfig === "object" &&
@@ -456,7 +463,7 @@ export async function createHostConfig(
         const platformDataRoot = await resolvePlatformDataRoot(
           ctx.platformRoot,
         );
-        return { settings, upstreams, platformDataRoot, gatewayAddress };
+        return { settings, upstreams, platformDataRoot, gatewayAddress, components };
       } catch (error) {
         releaseResolveHook();
         throw error;
@@ -532,7 +539,7 @@ export async function createHostConfig(
     ...GATEWAY_SERVICE_NETWORK,
     id: GATEWAY_SERVICE_NETWORK.serviceId,
     setup: async (ctx) => {
-      const { settings, upstreams, gatewayAddress } = await prepare(ctx);
+      const { settings, upstreams, gatewayAddress, components } = await prepare(ctx);
       if (!isSelected(settings, "gateway")) {
         ctx.logger.info("Module disabled by host.modules", {
           moduleId: "gateway",
@@ -554,6 +561,7 @@ export async function createHostConfig(
             KB_STATE_DAEMON_URL: stateDaemonUrl!,
             KB_GATEWAY_URL: gatewayAddress,
           },
+          ...(components !== undefined ? { components } : {}),
           ...(overrides.stopTimeoutMs !== undefined
             ? { stopTimeoutMs: overrides.stopTimeoutMs }
             : {}),
@@ -610,15 +618,19 @@ export async function createHostConfig(
         const scheduled = await findScheduledProjects(registry);
         await manager.syncScheduledProjects(scheduled);
       };
-      await refreshScheduledProjects();
-      const scheduleRefreshTimer = setInterval(() => {
-        void refreshScheduledProjects().catch((error: unknown) => {
-          logger.warn("Could not refresh scheduled workflow runtime leases", {
-            error: error instanceof Error ? error.message : String(error),
+      const workflowSelected = platformHasComponent(components, "workflow");
+      let scheduleRefreshTimer: NodeJS.Timeout | undefined;
+      if (workflowSelected) {
+        await refreshScheduledProjects();
+        scheduleRefreshTimer = setInterval(() => {
+          void refreshScheduledProjects().catch((error: unknown) => {
+            logger.warn("Could not refresh scheduled workflow runtime leases", {
+              error: error instanceof Error ? error.message : String(error),
+            });
           });
-        });
-      }, 30_000);
-      scheduleRefreshTimer.unref();
+        }, 30_000);
+        scheduleRefreshTimer.unref();
+      }
 
       // The marketplace module (if selected) already started listening above
       // (internal modules run before "gateway" in `modules`); reach it on its
@@ -660,11 +672,20 @@ export async function createHostConfig(
           configScope: GATEWAY_CONFIG_SCOPE,
           configure: (config) =>
             applyHostGatewayPolicy(
-              { ...config, studio: config.studio ?? { enabled: true } },
+              {
+                ...config,
+                studio: {
+                  ...(config.studio ?? {}),
+                  enabled:
+                    (config.studio?.enabled ?? true) &&
+                    platformHasComponent(components, "studio"),
+                  ...(components !== undefined ? { components: [...components] } : {}),
+                },
+              },
               { auth: settings.auth, upstreams },
             ),
           projectRouting,
-          projectServices: PROJECT_SERVICE_DECLARATIONS,
+          projectServices: selectProjectServiceDeclarations(components),
           projectServiceTransport:
             createProjectServiceTransport(projectRouting),
           hostRoutes: combineHostRoutes(
@@ -678,7 +699,9 @@ export async function createHostConfig(
         },
       );
       return releaseHookBeforeTeardown(async () => {
-        clearInterval(scheduleRefreshTimer);
+        if (scheduleRefreshTimer) {
+          clearInterval(scheduleRefreshTimer);
+        }
         // Stop taking requests first, then stop the runtimes they were for.
         try {
           await stopGateway();

@@ -109,6 +109,7 @@ type directRequest struct {
 	PlatformRoot, ProjectRoot, PlatformVersion, PlatformChannel, SDKVersion, ServiceProfile, GatewayURL, Plugins, Adapters, Policy string
 	MarketplaceRegistryURL, MarketplaceSigningKeyEnv, MarketplaceTokenEnv, MarketplaceNpmURL                                       string
 	Providers                                                                                                                      []string
+	Components                                                                                                                     *[]string
 	Offline                                                                                                                        bool
 }
 
@@ -139,11 +140,7 @@ func productionCommandDependencies(command *cobra.Command) commandDependencies {
 }
 
 func recordedGatewayURL(active contracts.InstallReceipt) string {
-	if active.Plan.Request.GatewayURL != "" {
-		return active.Plan.Request.GatewayURL
-	}
-	origin, _ := gateway.OriginFromHealthURL(active.Verification.HostHealthURL)
-	return origin
+	return gateway.RecordedOrigin(active)
 }
 
 func planHasGateway(plan contracts.ResolvedInstallPlan) bool {
@@ -299,6 +296,7 @@ func compileScenario(id, answers string, resume bool, base contracts.InstallRequ
 
 func (value directRequest) normalize() (contracts.InstallRequest, error) {
 	request := contracts.InstallRequest{Schema: contracts.RequestSchema, PlatformRoot: value.PlatformRoot, ProjectRoot: value.ProjectRoot, Platform: contracts.VersionSelector{Version: value.PlatformVersion, Channel: contracts.Channel(value.PlatformChannel)}, SDK: contracts.VersionSelector{Version: value.SDKVersion}, ServiceProfile: value.ServiceProfile, GatewayURL: value.GatewayURL, Policy: contracts.CompatibilityPolicy(value.Policy), Source: contracts.SourceRegistry, MarketplaceSources: value.marketplaceSources()}
+	request.Components = value.Components
 	if value.Offline {
 		request.Source = contracts.SourceOffline
 	}

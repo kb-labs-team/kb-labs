@@ -216,6 +216,10 @@ func run(input, output, manifestRoot string, historyIndexes ...string) error {
 			err:  err,
 		}
 	}
+	source.Schema = catalog.Schema
+	if err := catalog.ValidateReleaseSelection(source); err != nil {
+		return fmt.Errorf("release component-selection metadata: %w", err)
+	}
 	if err := scenario.ValidateCatalog(source); err != nil {
 		return fmt.Errorf("built-in scenario validation: %w", err)
 	}
@@ -229,9 +233,15 @@ func run(input, output, manifestRoot string, historyIndexes ...string) error {
 			return err
 		}
 	}
+	if err := catalog.ValidateReleaseSelection(source); err != nil {
+		return fmt.Errorf("release component-selection metadata: %w", err)
+	}
 	// Exports intentionally omit release-controlled fields. Schema and digest
 	// are assigned here, after all manifest data has been collected.
-	source.Schema, source.Digest = "", ""
+	source.Schema, source.Digest = catalog.Schema, ""
+	if err := catalog.ValidateReleaseSelection(source); err != nil {
+		return fmt.Errorf("release component-selection metadata: %w", err)
+	}
 	sealed, err := catalog.Seal(source)
 	if err != nil {
 		return err

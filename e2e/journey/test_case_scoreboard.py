@@ -411,7 +411,7 @@ class CaseScoreboardTests(unittest.TestCase):
         real_catalog = Path(__file__).resolve().parents[2] / "docs" / "qa" / "scenarios"
         cases = {case["id"]: case for case in load_cases(real_catalog)}
         self.assertEqual(cases["PC-001"]["status"], "active")
-        self.assertIs(cases["PC-001"]["release"], True)
+        self.assertIs(cases["PC-001"]["release"], False)
         self.assertEqual(cases["PC-005"]["status"], "historical")
         self.assertIs(cases["PC-005"]["release"], False)
         self.assertEqual(cases["S-034"]["status"], "planned")

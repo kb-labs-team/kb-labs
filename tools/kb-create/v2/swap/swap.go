@@ -41,6 +41,9 @@ type Operation struct {
 	// Restore puts the installation back to the recovery point. It is used
 	// only when Change succeeded but the resulting host does not start.
 	Restore func(ctx context.Context, recoveryPoint string) error
+	// ResumePrevious restarts the version that was running before the swap.
+	// When omitted, recovery starts the restored active version.
+	ResumePrevious func(context.Context) error
 	// KeepStopped leaves the host stopped after a successful Change
 	// (uninstall: there is no host left to run).
 	KeepStopped bool
@@ -67,12 +70,16 @@ func Run(ctx context.Context, host Host, op Operation) (Outcome, error) {
 	// Undoing a half-done swap must not be cancelled by the interrupt that
 	// stopped the operation: leaving the host down is the worse outcome.
 	recovery := context.WithoutCancel(ctx)
+	resumePrevious := op.ResumePrevious
+	if resumePrevious == nil {
+		resumePrevious = host.Resume
+	}
 	recoveryPoint, changeErr := op.Change(ctx, wasRunning)
 	outcome.RecoveryPoint = recoveryPoint
 	if changeErr != nil {
 		cause := changeErr
 		if wasRunning {
-			if resumeErr := host.Resume(recovery); resumeErr != nil {
+			if resumeErr := resumePrevious(recovery); resumeErr != nil {
 				cause = errors.Join(changeErr, fmt.Errorf("restart the previous host: %w", resumeErr))
 			}
 		}
@@ -94,7 +101,7 @@ func Run(ctx context.Context, host Host, op Operation) (Outcome, error) {
 	if restoreErr := op.Restore(recovery, recoveryPoint); restoreErr != nil {
 		return outcome, rollbackFailed(op, recoveryPoint, resumeErr, restoreErr)
 	}
-	if again := host.Resume(recovery); again != nil {
+	if again := resumePrevious(recovery); again != nil {
 		return outcome, rollbackFailed(op, recoveryPoint, resumeErr, fmt.Errorf("the restored version does not start either: %w", again))
 	}
 	failure := contracts.NewDiag(contracts.CodeUpdateHostNotHealthy,

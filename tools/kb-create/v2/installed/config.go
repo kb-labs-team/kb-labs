@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kb-labs/create/v2/contracts"
 )
 
 // ConfiguredPaths reports JSON-pointer presence from V2's generated runtime
 // config. It returns presence only: doctor never receives configuration values.
 func ConfiguredPaths(platformRoot string, paths []string) (map[string]bool, error) {
-	data, err := os.ReadFile(filepath.Join(platformRoot, ".kb", "kb.config.jsonc"))
+	data, err := os.ReadFile(filepath.Join(platformRoot, contracts.GeneratedRuntimeConfigPath()))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return map[string]bool{}, nil

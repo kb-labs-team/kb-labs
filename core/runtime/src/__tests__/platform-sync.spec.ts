@@ -127,6 +127,30 @@ describe('platformSync', () => {
     expect(result.mismatched).toEqual([]);
   });
 
+  // case: S-294.3
+  it('validates a local adapter from its link path', async () => {
+    const packageId = '@kb-labs/local-adapter';
+    await writePackage(tmpDir, 'packages/local-adapter', { name: packageId, version: '0.1.0' });
+    await writeLock(tmpDir, {
+      [packageId]: {
+        version: '0.1.0',
+        integrity: 'sha256-drift-is-ignored-for-local-links',
+        resolvedPath: './packages/local-adapter',
+        source: 'local',
+        primaryKind: 'adapter',
+        provides: ['adapter'],
+      },
+    });
+
+    const result = await platformSync({
+      root: tmpDir,
+      catalog: await openTestCatalog(tmpDir),
+      mode: 'validate',
+    });
+
+    expect(result).toMatchObject({ ok: true, checked: 1, missing: [], mismatched: [] });
+  });
+
   it('validate mode: reports missing local entry without installing', async () => {
     const installer = createMockInstaller();
     await writeLock(tmpDir, {

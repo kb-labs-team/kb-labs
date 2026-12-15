@@ -2,16 +2,16 @@ package preflight
 
 import (
 	"fmt"
-	"github.com/kb-labs/clikit/diag"
 	"strings"
 	"testing"
 
+	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/create/v2/contracts"
 )
 
 func TestValidateResourcesReportsAvailableMemoryAndMinimum(t *testing.T) {
 	available := MinimumAvailableMemory - 8*(1<<20)
-	err := validateResources(available, MinimumFreeDisk)
+	err := validateResources(t.TempDir(), available, MinimumFreeDisk)
 	failure, ok := err.(*diag.Diag)
 	if !ok || failure.Code != contracts.CodeMemoryInsufficient ||
 		failure.Meta["minimum"] != "1228.80 MiB (1288490188 bytes)" || failure.Meta["available"] != "1220.80 MiB (1280101580 bytes)" ||
@@ -25,23 +25,30 @@ func TestValidateResourcesReportsAvailableMemoryAndMinimum(t *testing.T) {
 }
 
 func TestValidateResourcesComparesAvailableMemoryAtBytePrecision(t *testing.T) {
-	err := validateResources(MinimumAvailableMemory-1, MinimumFreeDisk)
+	err := validateResources(t.TempDir(), MinimumAvailableMemory-1, MinimumFreeDisk)
 	failure, ok := err.(*diag.Diag)
 	if !ok || failure.Code != contracts.CodeMemoryInsufficient || failure.Meta["availableBytes"] != "1288490187" {
 		t.Fatalf("error = %#v", err)
 	}
 }
 
+// case: PC-001.21
 func TestValidateResourcesReportsFreeDiskAndMinimum(t *testing.T) {
-	err := validateResources(MinimumAvailableMemory, MinimumFreeDisk-1)
-	failure, ok := err.(*diag.Diag)
-	if !ok || failure.Code != "KB_INSTALL_NO_DISK_SPACE" || failure.Meta["minimum"] != "2.00 GiB" {
-		t.Fatalf("error = %#v", err)
+	root := t.TempDir()
+	failure := diag.FromError(validateResources(root, MinimumAvailableMemory, MinimumFreeDisk-(1<<29)))
+	result, err := diag.ToEnvelope(failure)
+	if err != nil {
+		t.Fatalf("serialize low disk diagnostic: %v", err)
+	}
+	if result.Code != "KB_INSTALL_NO_DISK_SPACE" || result.Details["path"] != root ||
+		result.Details["needed"] != "2.00 GiB" || result.Details["available"] != "1.50 GiB" ||
+		!strings.Contains(result.Hint, "--platform-root") {
+		t.Fatalf("unexpected low disk diagnostic: %#v", result)
 	}
 }
 
 func TestValidateResourcesAcceptsInstallBudget(t *testing.T) {
-	if err := validateResources(MinimumAvailableMemory, MinimumFreeDisk); err != nil {
+	if err := validateResources(t.TempDir(), MinimumAvailableMemory, MinimumFreeDisk); err != nil {
 		t.Fatalf("error = %v", err)
 	}
 }

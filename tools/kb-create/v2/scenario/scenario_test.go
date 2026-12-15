@@ -153,7 +153,7 @@ func TestScenarioValueRendersIntoManifestOwnedConfig(t *testing.T) {
 	if _, err := render.Write(plan); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(root, ".kb", "kb.config.jsonc"))
+	data, err := os.ReadFile(filepath.Join(root, contracts.GeneratedRuntimeConfigPath()))
 	if err != nil {
 		t.Fatal(err)
 	}

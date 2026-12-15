@@ -28,7 +28,10 @@ type IO struct {
 	Out             io.Writer
 	PlatformChannel string
 	ServiceProfile  string
-	Answers         map[string]json.RawMessage
+	// Components is nil when an interactive caller should ask; a non-nil empty
+	// slice is an explicit CLI-only selection from a machine caller.
+	Components *[]string
+	Answers    map[string]json.RawMessage
 	// PendingSecrets holds values in memory until the resolved plan accepts the
 	// requirements. The apply owner persists them after validating all sources.
 	PendingSecrets map[string]secrets.PendingSecret
@@ -74,16 +77,12 @@ func Request(source catalog.Catalog, platformRoot string, terminal IO) (contract
 		return contracts.InstallRequest{}, err
 	}
 	version := source.Channels[contracts.Channel(channel)]
-	platform, ok := findPlatform(source.Platforms, version)
+	_, ok := findPlatform(source.Platforms, version)
 	if !ok {
 		return contracts.InstallRequest{}, fmt.Errorf("channel %q does not resolve to a platform bundle", channel)
 	}
-	profiles := make([]string, 0, len(platform.Profiles))
-	for profile := range platform.Profiles {
-		profiles = append(profiles, profile)
-	}
-	sort.Strings(profiles)
-	profile, err := choose(reader, terminal.Out, "Service profile", profiles, "default")
+	profile := "default"
+	selectedComponents, err := readOptionalComponents(reader, terminal.Out, terminal.Components, true)
 	if err != nil {
 		return contracts.InstallRequest{}, err
 	}
@@ -95,7 +94,7 @@ func Request(source catalog.Catalog, platformRoot string, terminal IO) (contract
 	if err != nil {
 		return contracts.InstallRequest{}, err
 	}
-	request := contracts.InstallRequest{Schema: contracts.RequestSchema, Platform: contracts.VersionSelector{Channel: contracts.Channel(channel)}, ServiceProfile: profile, Plugins: components(plugins), Adapters: components(adapters), Policy: contracts.PolicyCompatible, Source: contracts.SourceRegistry, PlatformRoot: platformRoot}
+	request := contracts.InstallRequest{Schema: contracts.RequestSchema, Platform: contracts.VersionSelector{Channel: contracts.Channel(channel)}, ServiceProfile: profile, Components: selectedComponents, Plugins: components(plugins), Adapters: components(adapters), Policy: contracts.PolicyCompatible, Source: contracts.SourceRegistry, PlatformRoot: platformRoot}
 	return request.Normalize()
 }
 
@@ -174,26 +173,19 @@ func RequestScenario(source catalog.Catalog, platformRoot, scenarioID, projectRo
 		return contracts.InstallRequest{}, fmt.Errorf("platformChannel: required answer is missing")
 	}
 	version := source.Channels[contracts.Channel(channel)]
-	platform, ok := findPlatform(source.Platforms, version)
+	_, ok := findPlatform(source.Platforms, version)
 	if !ok {
 		return contracts.InstallRequest{}, fmt.Errorf("channel %q does not resolve to a platform bundle", channel)
 	}
-	profiles := make([]string, 0, len(platform.Profiles))
-	for profile := range platform.Profiles {
-		profiles = append(profiles, profile)
-	}
-	sort.Strings(profiles)
 	profile := terminal.ServiceProfile
 	if profile == "" {
 		profile = "default"
-		if interactive {
-			profile, err = choose(reader, terminal.Out, "Service profile", profiles, profile)
-			if err != nil {
-				return contracts.InstallRequest{}, err
-			}
-		}
 	}
-	base := contracts.InstallRequest{PlatformRoot: platformRoot, ProjectRoot: projectRoot, Platform: contracts.VersionSelector{Channel: contracts.Channel(channel)}, ServiceProfile: profile, Policy: contracts.PolicyCompatible, Source: contracts.SourceRegistry}
+	selectedComponents, err := readOptionalComponents(reader, terminal.Out, terminal.Components, interactive)
+	if err != nil {
+		return contracts.InstallRequest{}, err
+	}
+	base := contracts.InstallRequest{PlatformRoot: platformRoot, ProjectRoot: projectRoot, Platform: contracts.VersionSelector{Channel: contracts.Channel(channel)}, ServiceProfile: profile, Components: selectedComponents, Policy: contracts.PolicyCompatible, Source: contracts.SourceRegistry}
 	session, err := flow.New(definition, nil, nil)
 	if err != nil {
 		return contracts.InstallRequest{}, err
@@ -343,7 +335,7 @@ func RequestScenario(source catalog.Catalog, platformRoot, scenarioID, projectRo
 		}
 		terminal.PendingSecrets[id] = secrets.PendingSecret{Value: value, Origin: origin}
 	}
-	return request, nil
+	return request.Normalize()
 }
 
 func withoutRequirements(definition scenario.Scenario, requirements []string) scenario.Scenario {
@@ -519,6 +511,33 @@ func chooseMany(reader *bufio.Reader, output io.Writer, label string, options []
 	}
 	sort.Strings(result)
 	return result, nil
+}
+
+func readOptionalComponents(reader *bufio.Reader, output io.Writer, supplied *[]string, interactive bool) (*[]string, error) {
+	if supplied != nil {
+		selected := append([]string{}, (*supplied)...)
+		return &selected, nil
+	}
+	if !interactive {
+		selected := []string{}
+		return &selected, nil
+	}
+	if err := renderPrompt(output, "Optional components [Workflow, project MCP, Studio] (choose comma-separated IDs: workflow, mcp, studio; blank for none): "); err != nil {
+		return nil, err
+	}
+	value, err := reader.ReadString('\n')
+	if err != nil {
+		if err != io.EOF {
+			return nil, err
+		}
+		value = ""
+	}
+	selected := []string{}
+	if strings.TrimSpace(value) != "" {
+		selected = strings.Split(strings.TrimSpace(value), ",")
+	}
+	// An empty selection is the minimum install: CLI plus baseline services.
+	return &selected, nil
 }
 
 func availableChannels(source catalog.Catalog) []string {

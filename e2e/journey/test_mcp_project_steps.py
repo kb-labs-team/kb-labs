@@ -280,7 +280,7 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         self.assertEqual(local[step], ["S-203.2"])
         self.assertEqual(secured[step], ["S-203.2", "S-045.6", "S-140.7"])
 
-    def test_platform_readiness_claims_both_gateway_and_project_workflow_checks(self):
+    def test_platform_readiness_checks_baseline_and_only_selected_workflow(self):
         journey = Journey("local", "readiness-registered-project-state")
         graph = FlowGraph(journey, {name: spec["depends_on"] for name, spec in service_runner.SERVICE_GROUPS.items()},
                           groups=service_runner.SERVICE_GROUPS, states={
@@ -290,21 +290,28 @@ class ProjectMcpJourneyTests(unittest.TestCase):
                           value=lambda: {"id": "prj_registered", "root": "/tmp/project"})
         service_runner.prepare_service_api_session(graph, "local")
         name, capability, check, cases, requires, runners = next(
-            row for row in checks("local", graph) if row[0] == "platform readiness (gateway + project workflow)")
+            row for row in checks("local", graph) if row[0] == "platform readiness (gateway + baseline project and selected services)")
         self.assertEqual((name, capability, cases), (
-            "platform readiness (gateway + project workflow)", "gateway", ["PC-002.3"]))
+            "platform readiness (gateway + baseline project and selected services)", "gateway", ["PC-002.3"]))
         self.assertEqual(requires, ())
         self.assertEqual(runners, ())
-        with patch("service_runner.expect_json", return_value=None) as expect_json, \
+        with patch("service_runner.platform_components_for_journey", return_value=[]), \
+                patch("service_runner.expect_json", return_value=None) as expect_json, \
                 patch("service_runner.expect_project_service_health", return_value=None) as expect_health:
             self.assertIsNone(check())
 
         expect_json.assert_called_once_with("/ready", "gateway readiness")
-        expect_health.assert_called_once_with(
-            "/api/v1/projects/prj_registered/workflow/health",
-            "workflow",
-            token=None,
-        )
+        self.assertEqual(expect_health.call_args_list, [unittest.mock.call(
+            "/api/v1/projects/prj_registered/rest/health", "rest", token=None)])
+
+        with patch("service_runner.platform_components_for_journey", return_value=["workflow"]), \
+                patch("service_runner.expect_json", return_value=None), \
+                patch("service_runner.expect_project_service_health", return_value=None) as expect_health:
+            self.assertIsNone(check())
+        self.assertEqual(expect_health.call_args_list, [
+            unittest.mock.call("/api/v1/projects/prj_registered/rest/health", "rest", token=None),
+            unittest.mock.call("/api/v1/projects/prj_registered/workflow/health", "workflow", token=None),
+        ])
 
     def test_secured_platform_readiness_reads_the_probed_service_api_session(self):
         calls = []
@@ -323,23 +330,68 @@ class ProjectMcpJourneyTests(unittest.TestCase):
                           value=lambda: {"id": "prj_registered", "root": "/tmp/project"})
         with patch("service_runner.ADMIN_PASSWORD", "synthetic-admin-password"), \
                 patch("service_runner.ADMIN_EMAIL", "admin@example.test"), \
-                patch("service_runner.project_service_path", return_value="/api/v1/projects/prj_registered/workflow/health"), \
+                patch("service_runner.project_service_path",
+                      side_effect=lambda project_id, service, *parts:
+                      f"/api/v1/projects/{project_id}/{service}/{'/'.join(parts)}"), \
                 patch("service_runner.request", side_effect=request), \
                 patch("service_runner.expect_json", return_value=None) as expect_json, \
+                patch("service_runner.platform_components_for_journey", return_value=[]), \
                 patch("service_runner.expect_project_service_health", return_value=None) as expect_health:
             service_runner.prepare_service_api_session(graph, "secured")
             rows = list(checks("secured", graph))
             readiness_name, _, readiness_check, _, _, _ = next(
-                row for row in rows if row[0] == "platform readiness (gateway + project workflow)")
-            self.assertEqual(readiness_name, "platform readiness (gateway + project workflow)")
+                row for row in rows if row[0] == "platform readiness (gateway + baseline project and selected services)")
+            self.assertEqual(readiness_name, "platform readiness (gateway + baseline project and selected services)")
             self.assertIsNone(readiness_check())
 
         self.assertEqual(calls[0][0], "/auth/login/cli")
         self.assertEqual(calls[1], ("/auth/me", "session-token"))
         self.assertEqual(expect_json.call_count, 1)
-        self.assertEqual(expect_health.call_args_list[0].args,
-                         ("/api/v1/projects/prj_registered/workflow/health", "workflow"))
-        self.assertEqual(expect_health.call_args_list[0].kwargs["token"], "session-token")
+        self.assertEqual(expect_health.call_args_list, [unittest.mock.call(
+            "/api/v1/projects/prj_registered/rest/health", "rest", token="session-token")])
+
+    def test_platform_component_selection_reads_v1_receipt_and_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            receipt_path = root / ".kb" / "v2" / "receipt.json"
+            receipt_path.parent.mkdir(parents=True)
+
+            def save_selection(components, *, omitted=False, patch_json=None):
+                request = {} if omitted else {"components": components}
+                patch_value = json.dumps(components) if patch_json is None else patch_json
+                receipt_path.write_text(json.dumps({"plan": {
+                    "request": request,
+                    "configPatches": [{"path": "/platform/components", "json": patch_value}],
+                }}))
+
+            with patch.dict(os.environ, {"KB_JOURNEY_PLATFORM_ROOT": directory}, clear=False), \
+                    patch("service_runner.active_platform_root", return_value=root):
+                save_selection([], omitted=True)
+                self.assertEqual(service_runner.platform_components_for_journey(), [])
+                save_selection([])
+                self.assertEqual(service_runner.platform_components_for_journey(), [])
+                save_selection(["workflow"])
+                self.assertEqual(service_runner.platform_components_for_journey(), ["workflow"])
+                save_selection(["workflow", "mcp", "studio"])
+                self.assertEqual(service_runner.platform_components_for_journey(), ["workflow", "mcp", "studio"])
+                save_selection(["workflow"], patch_json='["not-a-component"]')
+                with self.assertRaisesRegex(RuntimeError, "unknown components"):
+                    service_runner.platform_components_for_journey()
+                save_selection(["workflow"], patch_json="[]")
+                with self.assertRaisesRegex(RuntimeError, "does not match"):
+                    service_runner.platform_components_for_journey()
+                save_selection(["workflow", "workflow"])
+                with self.assertRaisesRegex(RuntimeError, "duplicates"):
+                    service_runner.platform_components_for_journey()
+                save_selection(["workflow"], patch_json="not-json")
+                with self.assertRaisesRegex(RuntimeError, "invalid /platform/components patch"):
+                    service_runner.platform_components_for_journey()
+                save_selection(["workflow"])
+                receipt = json.loads(receipt_path.read_text())
+                receipt["plan"]["configPatches"].append(receipt["plan"]["configPatches"][0])
+                receipt_path.write_text(json.dumps(receipt))
+                with self.assertRaisesRegex(RuntimeError, "exactly one"):
+                    service_runner.platform_components_for_journey()
 
     def test_missing_project_id_blocks_readiness_before_building_a_request(self):
         journey = Journey("local", "missing-project-id")
@@ -352,7 +404,7 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         with patch("service_runner.expect_json", return_value=None), \
                 patch("service_runner.expect_project_service_health") as expect_health:
             name, capability, check, cases, _requires, _runners = next(
-                row for row in checks("local", graph) if row[0] == "platform readiness (gateway + project workflow)")
+                row for row in checks("local", graph) if row[0] == "platform readiness (gateway + baseline project and selected services)")
             graph.dispatch_step(name, "platform", capability, check, cases)
 
         blocked = next(step for step in journey.steps if step.status == "BLOCKED")
@@ -394,7 +446,6 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         responses = [
             (200, {"id": "prj_a", "path": canonical_root}, {}),
             (200, {"status": "healthy", "components": []}, {}),
-            (200, {"status": "healthy"}, {}),
             (200, {"projectRuntimes": {"runtimes": [{"projectId": "prj_a", "state": "ready"}]}}, {}),
         ]
         journey = Journey("local", "runtime-identity-registered-project-state")
@@ -409,18 +460,15 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         with patch("service_runner.project_service_path",
                    side_effect=lambda project_id, service, *parts:
                    f"/api/v1/projects/{project_id}/{service}/{'/'.join(parts)}"), \
-                patch("service_runner.request_mcp", return_value=(200, {
-                    "result": {"protocolVersion": "2025-03-26"},
-                }, {})) as request_mcp, \
+                patch("service_runner.request_mcp") as request_mcp, \
                 patch("service_runner.request_ux_success", side_effect=responses) as request:
             self.assertIsNone(checks_by_name["registered project runtime identity"]())
 
         self.assertEqual(
             [call.args[0] for call in request.call_args_list],
-            ["/api/v1/projects/prj_a", "/api/v1/projects/prj_a/rest/health",
-             "/api/v1/projects/prj_a/workflow/health", "/health"],
+            ["/api/v1/projects/prj_a", "/api/v1/projects/prj_a/rest/health", "/health"],
         )
-        self.assertEqual(request_mcp.call_args.args[0], "/api/v1/projects/prj_a/mcp/")
+        request_mcp.assert_not_called()
 
     def test_registered_runtime_identity_rejects_a_runtime_that_is_not_ready(self):
         project_root = "/tmp/journey-project"
@@ -428,7 +476,6 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         responses = [
             (200, {"id": "prj_a", "path": canonical_root}, {}),
             (200, {"status": "healthy", "components": []}, {}),
-            (200, {"status": "healthy"}, {}),
             (200, {"projectRuntimes": {"runtimes": [{"projectId": "prj_a", "state": "starting"}]}}, {}),
         ]
         journey = Journey("local", "runtime-identity-runtime-not-ready")
@@ -443,9 +490,6 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         with patch("service_runner.project_service_path",
                    side_effect=lambda project_id, service, *parts:
                    f"/api/v1/projects/{project_id}/{service}/{'/'.join(parts)}"), \
-                patch("service_runner.request_mcp", return_value=(200, {
-                    "result": {"protocolVersion": "2025-03-26"},
-                }, {})), \
                 patch("service_runner.request_ux_success", side_effect=responses):
             self.assertEqual(
                 checks_by_name["registered project runtime identity"](),

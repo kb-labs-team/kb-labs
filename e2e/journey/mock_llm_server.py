@@ -79,12 +79,15 @@ def commit_tool_completion(request: dict) -> dict | None:
     changed_files = re.findall(r"^-\s+(.+?)\s+\([^\n]*IsNewFile:", messages_text, re.MULTILINE)
     changed_files = list(dict.fromkeys(changed_files)) or ["journey-fixture.ts"]
     diff_phase = "Diff content for requested files:" in messages_text
+    s350_first_use = any("journey-s350" in path for path in changed_files) or "journey-s350" in messages_text
     plan = {
         "needsMoreContext": not diff_phase,
         "requestedFiles": changed_files[:1] if not diff_phase else [],
         "commits": [{
-            "id": "c1", "type": "test", "scope": "journey",
-            "message": "verify deterministic commit fixture response",
+            "id": "c1",
+            "type": "chore" if s350_first_use else "test",
+            "scope": "e2e" if s350_first_use else "journey",
+            "message": "use deterministic journey plan" if s350_first_use else "verify deterministic commit fixture response",
             "body": "Generated from the installed journey fixture.",
             "files": changed_files,
             "releaseHint": "none", "breaking": False,

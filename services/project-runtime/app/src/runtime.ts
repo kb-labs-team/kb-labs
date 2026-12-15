@@ -11,6 +11,7 @@
 import { realpath } from "node:fs/promises";
 import { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
 import type { IServiceTransport } from "@kb-labs/core-platform";
+import { platformHasComponent, type PlatformComponent } from "@kb-labs/core-contracts";
 import {
   collectProjectServiceDeclarations,
   type RegisteredServiceCommandOperation,
@@ -67,6 +68,29 @@ export const PROJECT_SERVICE_DECLARATIONS = collectProjectServiceDeclarations(
   DEFAULT_PROJECT_MODULES.map((module) => module.manifest),
 );
 
+/** Select project services from the host's platform-wide optional snapshot. */
+export function selectProjectRuntimeModules(
+  components: readonly PlatformComponent[] | undefined,
+): readonly ProjectRuntimeModule[] {
+  return DEFAULT_PROJECT_MODULES.filter((module) => {
+    if (module.manifest.projectApi?.serviceId === "workflow") {
+      return platformHasComponent(components, "workflow");
+    }
+    if (module.manifest.projectApi?.serviceId === "mcp") {
+      return platformHasComponent(components, "mcp");
+    }
+    return true;
+  });
+}
+
+export function selectProjectServiceDeclarations(
+  components: readonly PlatformComponent[] | undefined,
+) {
+  return collectProjectServiceDeclarations(
+    selectProjectRuntimeModules(components).map((module) => module.manifest),
+  );
+}
+
 function projectServiceId(module: ProjectRuntimeModule): string {
   const declaration = module.manifest.projectApi;
   if (!declaration) {
@@ -88,6 +112,8 @@ export interface ProjectRuntimeOptions
   onReady?: (address: { host: string; port: number }) => Promise<void> | void;
   /** Cause reported by the host supervisor for the previous process. */
   previousExitCause?: string;
+  /** Host snapshot of platform-wide optional components; omitted in an unrestricted development workspace. */
+  components?: readonly PlatformComponent[];
 }
 
 /**
@@ -136,7 +162,7 @@ export async function createProjectRuntimeConfig(
     );
   }
 
-  const modules = options.modules ?? DEFAULT_PROJECT_MODULES;
+  const modules = options.modules ?? selectProjectRuntimeModules(options.components);
   const serviceOperations = collectProjectServiceOperations(modules);
   const serviceDeclarations = collectProjectServiceDeclarations(
     modules.map((module) => module.manifest),

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -116,6 +117,15 @@ func writeVersionedReceipt(t *testing.T, root string, installed contracts.Instal
 	if err := receipt.Write(stage, installed); err != nil {
 		t.Fatal(err)
 	}
+	if installed.Plan.Host != nil {
+		config := filepath.Join(stage, contracts.GeneratedRuntimeConfigPath())
+		if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(config, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	version := installed.Plan.ServiceGraph.PlatformVersion
 	if version == "" {
 		version = "1.0.0"
@@ -143,6 +153,11 @@ var allocatedTestPorts = struct {
 
 func freeLoopbackPortWithOffset(t *testing.T, offset int) int {
 	return freeLoopbackPortWithOffsets(t, offset)
+}
+
+func freeTestGatewayURL(t *testing.T) string {
+	t.Helper()
+	return fmt.Sprintf("http://127.0.0.1:%d", freeLoopbackPortWithOffsets(t, 0))
 }
 
 func freeLoopbackPortWithOffsets(t *testing.T, offsets ...int) int {
@@ -258,18 +273,29 @@ func portOffsetsFit(port int, offsets []int) bool {
 	return true
 }
 
-func assertServicePortsAvoidDefaultGraph(t *testing.T, graph contracts.ServiceGraph, defaultServices []contracts.Service) {
+func assertOnlyGatewayPortIsAllocated(t *testing.T, graph contracts.ServiceGraph, defaultServices []contracts.Service) {
 	t.Helper()
-	defaultPorts := make(map[int]struct{}, len(defaultServices))
+	defaultPorts := make(map[string]int, len(defaultServices))
 	for _, service := range defaultServices {
-		if service.Port != 0 {
-			defaultPorts[service.Port] = struct{}{}
+		defaultPorts[service.ID] = service.Port
+	}
+	seenGateway := false
+	for _, service := range graph.Services {
+		if _, ok := defaultPorts[service.ID]; !ok {
+			t.Errorf("unexpected service %s in resolved graph", service.ID)
+			continue
+		}
+		if service.ID == "gateway" {
+			seenGateway = true
+			if service.Port == defaultPorts[service.ID] || service.Port <= 0 {
+				t.Errorf("Gateway retained its default port or is invalid: %d", service.Port)
+			}
+		} else if service.Port != defaultPorts[service.ID] {
+			t.Errorf("service %s metadata port changed from %d to %d", service.ID, defaultPorts[service.ID], service.Port)
 		}
 	}
-	for _, service := range graph.Services {
-		if _, isDefault := defaultPorts[service.Port]; isDefault {
-			t.Errorf("service %s retained a fixed default service port %d", service.ID, service.Port)
-		}
+	if !seenGateway {
+		t.Error("resolved graph omitted Gateway")
 	}
 }
 

@@ -84,7 +84,10 @@ func TestSnapshotRestoresManagedFilesWithoutTouchingProjectFiles(t *testing.T) {
 	if err := Write(root, contracts.InstallReceipt{Schema: contracts.ReceiptSchema, ID: "receipt-1", Plan: contracts.ResolvedInstallPlan{PlanHash: "plan"}, Verification: contracts.Verification{ConfigSHA256: "config"}}); err != nil {
 		t.Fatal(err)
 	}
-	config := filepath.Join(root, ".kb", "kb.config.jsonc")
+	config := filepath.Join(root, contracts.GeneratedRuntimeConfigPath())
+	if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(config, []byte("before"), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -229,7 +229,8 @@ class ProjectIdentityStepsTest(unittest.TestCase):
             self.assertEqual(diagnostics[0]["code"], "KB_PROJECT_REGISTRY_CORRUPT")
             self.assertIn(bad_record["id"], diagnostics[0]["message"])
             self.assertNotIn("id", diagnostics[0])
-            expected_registry_path = str(registry_file).replace(str(Path(env["HOME"]).resolve()), "~", 1)
+            expected_registry_path = str(registry_file.resolve()).replace(
+                str(Path(env["HOME"]).resolve()), "~", 1)
             self.assertEqual(diagnostics[0]["hint"], catalogued_error_hint(
                 "KB_PROJECT_REGISTRY_CORRUPT", file=expected_registry_path))
 
@@ -286,7 +287,7 @@ class ProjectIdentityStepsTest(unittest.TestCase):
             result = subprocess.run(
                 ["node", *kb_command(["project", "show"], executable=str(cli))],
                 cwd=project, env=env, capture_output=True, text=True, check=False)
-            redacted_path = str(project).replace(str(Path(home).resolve()), "~", 1)
+            redacted_path = str(project.resolve()).replace(str(Path(home).resolve()), "~", 1)
             expected_message = catalogued_error_message("KB_PROJECT_UNKNOWN").format(path=redacted_path)
             expected_hint = catalogued_error_hint("KB_PROJECT_UNKNOWN", path=redacted_path)
             output = result.stdout + result.stderr

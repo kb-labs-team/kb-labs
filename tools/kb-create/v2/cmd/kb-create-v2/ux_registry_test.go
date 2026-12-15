@@ -15,6 +15,7 @@ import (
 	clikitcommand "github.com/kb-labs/clikit/command"
 	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/clikit/result"
+	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/gateway"
 	"github.com/kb-labs/create/v2/runtime"
@@ -299,6 +300,7 @@ func TestJSONInstallProgressEndsWithTerminalRecord(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	index := filepath.Join(t.TempDir(), "release-index.json")
 	source := testReleaseCatalog(t, "2.0.0")
+	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`}}
 	source.Platforms[0].Host = testHostOnFreePort(t)
 	source.Platforms[0].Profiles = map[string]contracts.ServiceGraph{"default": {PlatformVersion: "2.0.0"}}
 	release, err := sealTestCatalog(t, source)
@@ -316,7 +318,7 @@ func TestJSONInstallProgressEndsWithTerminalRecord(t *testing.T) {
 	var stdout bytes.Buffer
 	cmd := &cobra.Command{Use: "kb-create install"}
 	cmd.SetOut(&stdout)
-	inv := operationTestSetup{Operation: "install", Index: index, JSON: true, Direct: directRequest{PlatformRoot: platformRoot}, RuntimeDeps: &runtime.Dependencies{Artifacts: installArtifacts{root: platformRoot, release: verifiedFixtureCatalog(t, release)}, Host: installHost{}}, NodePreflight: func() error { return nil }}
+	inv := operationTestSetup{Operation: "install", Index: index, JSON: true, Direct: directRequest{PlatformRoot: platformRoot, GatewayURL: freeTestGatewayURL(t)}, RuntimeDeps: &runtime.Dependencies{Artifacts: installArtifacts{root: platformRoot, release: verifiedFixtureCatalog(t, release)}, Host: installHost{}}, NodePreflight: func() error { return nil }}
 	descriptor, _ := lookupOperationDescriptor("install")
 	err = descriptorTestCall(cmd, descriptor, inv)
 	if code, ok := result.StreamExitCode(err); !ok || code != diag.SuccessStatus() {
@@ -358,6 +360,7 @@ func TestPlanRejectsExplicitEmptyProviderValuesAtExecuteBoundary(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	index := filepath.Join(t.TempDir(), "release-index.json")
 	source := testReleaseCatalog(t, "2.0.0")
+	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`}}
 	source.Platforms[0].Profiles = map[string]contracts.ServiceGraph{"default": {PlatformVersion: "2.0.0"}}
 	source.Platforms[0].Host = testHostOnFreePort(t)
 	release, err := sealTestCatalog(t, source)
@@ -373,7 +376,7 @@ func TestPlanRejectsExplicitEmptyProviderValuesAtExecuteBoundary(t *testing.T) {
 	}
 
 	root := newRootCommand()
-	base := []string{"plan", "--index", index, "--platform-root", filepath.Join(t.TempDir(), "platform"), "--platform-version", "2.0.0", "--policy", string(contracts.PolicyCompatible)}
+	base := []string{"plan", "--index", index, "--platform-root", filepath.Join(t.TempDir(), "platform"), "--platform-version", "2.0.0", "--policy", string(contracts.PolicyCompatible), "--gateway-url", freeTestGatewayURL(t)}
 	inputs := [][]string{{"--provider", ""}, {"--provider", "", "--provider", "x=y"}, {"--provider", "x=y", "--provider", ""}}
 	var diagnosticLine string
 	var humanLine string

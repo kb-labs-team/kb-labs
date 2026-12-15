@@ -3,6 +3,7 @@ package preflight
 import (
 	"fmt"
 
+	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/create/v2/contracts"
 )
 
@@ -23,10 +24,10 @@ func CheckInstallResources(platformRoot string) error {
 	if err != nil {
 		return fmt.Errorf("read free disk space for platform root: %w", err)
 	}
-	return validateResources(availableMemory, freeDisk)
+	return validateResources(platformRoot, availableMemory, freeDisk)
 }
 
-func validateResources(availableMemory, freeDisk uint64) error {
+func validateResources(platformRoot string, availableMemory, freeDisk uint64) error {
 	if availableMemory < MinimumAvailableMemory {
 		failure := contracts.NewDiag(contracts.CodeMemoryInsufficient,
 			fmt.Sprintf("The platform install needs at least %s of available memory; %s is available.", formatMemoryBytes(MinimumAvailableMemory), formatMemoryBytes(availableMemory)),
@@ -38,10 +39,12 @@ func validateResources(availableMemory, freeDisk uint64) error {
 		return failure
 	}
 	if freeDisk < MinimumFreeDisk {
-		failure := contracts.NewDiag("KB_INSTALL_NO_DISK_SPACE",
-			fmt.Sprintf("The platform install needs at least %s of free disk space; %s is available.", formatBytes(MinimumFreeDisk), formatBytes(freeDisk)),
-			"Free disk space or choose another directory with `--platform-root`, then run `kb-create install` again.", nil)
-		failure.Meta = map[string]any{"minimum": formatBytes(MinimumFreeDisk), "available": formatBytes(freeDisk)}
+		failure, err := diag.FromCatalog("KB_INSTALL_NO_DISK_SPACE", map[string]string{
+			"path": platformRoot, "needed": formatBytes(MinimumFreeDisk), "available": formatBytes(freeDisk),
+		})
+		if err != nil {
+			return err
+		}
 		return failure
 	}
 	return nil

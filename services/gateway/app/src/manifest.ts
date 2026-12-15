@@ -11,7 +11,7 @@ export const manifest: ServiceManifest = {
     port: 4000,
     healthCheck: '/health',
   },
-  dependsOn: ['rest', 'workflow'],
+  dependsOn: ['rest'],
   env: {
     PORT: { description: 'HTTP port', default: '4000' },
     NODE_ENV: { description: 'Environment mode', default: 'development' },

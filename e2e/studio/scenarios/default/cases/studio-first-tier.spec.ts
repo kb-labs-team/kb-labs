@@ -8,7 +8,8 @@ import { runKbCommand, runProcessSync } from '../../../kb-command'
 
 const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '')
 const enabled = process.env.KB_STUDIO_FIRST_TIER_JOURNEY === '1'
-const emptyProjectPhase = process.env.KB_STUDIO_EMPTY_PROJECT_PHASE === '1'
+const selectedProjectId = process.env.KB_STUDIO_PROJECT_ID ?? ''
+const selectedProjectName = process.env.KB_STUDIO_PROJECT_NAME ?? ''
 const accessMode = process.env.KB_ACCESS_MODE ?? 'local'
 
 async function signInIfSecured(page: import('@playwright/test').Page) {
@@ -25,15 +26,26 @@ async function signInIfSecured(page: import('@playwright/test').Page) {
   await expect(page).not.toHaveURL(/\/login$/)
 }
 
-test('dashboard opens on a fresh host with an empty project registry @S-120.1', async ({ page }) => {
-  test.skip(!enabled || !emptyProjectPhase || accessMode !== 'local',
-    'Runs only in the isolated local empty-project phase before project registration')
+test('dashboard opens with the registered selected project @S-120.1', async ({ page }) => {
+  test.skip(!enabled || !selectedProjectId || !selectedProjectName || accessMode !== 'local',
+    'Runs only with the selected registered project in local mode')
+  test.setTimeout(60_000)
+
+  await page.addInitScript((projectId) => {
+    localStorage.setItem('kb-studio-active-project', projectId)
+  }, selectedProjectId)
 
   const projectsResponse = await page.request.get(`${GATEWAY}/api/v1/projects`)
   expect(projectsResponse.status()).toBe(200)
-  const projects = await projectsResponse.json() as { ok?: boolean; data?: unknown[] }
+  const projects = await projectsResponse.json() as {
+    ok?: boolean
+    data?: Array<{ id?: string; name?: string }>
+  }
   expect(projects.ok).toBe(true)
-  expect(projects.data).toEqual([])
+  expect(projects.data).toContainEqual(expect.objectContaining({
+    id: selectedProjectId,
+    name: selectedProjectName,
+  }))
 
   const healthResponse = await page.request.get(`${GATEWAY}/api/observability/health`)
   expect(healthResponse.status()).toBe(200)
@@ -45,7 +57,7 @@ test('dashboard opens on a fresh host with an empty project registry @S-120.1', 
   expect(readyResponse.status()).toBe(200)
 
   await page.goto(`${GATEWAY}/`)
-  await expect(page.getByText('No registered project', { exact: true })).toBeVisible()
+  await expect(page.getByText(selectedProjectName, { exact: true })).toBeVisible()
   await expect(page.getByText('Intelligence Dashboard', { exact: true })).toBeVisible()
   await expect(page.getByText('Real-time platform observability and performance analytics', { exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
@@ -57,7 +69,7 @@ test('dashboard opens on a fresh host with an empty project registry @S-120.1', 
   await expect(page.getByText('local-admin', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Online', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Search ⌘K', exact: true })).toBeVisible()
-  for (const label of ['Dashboard', 'Projects', 'Plugins', 'Marketplace', 'Analytics',
+  for (const label of ['Dashboard', 'Projects', 'Marketplace', 'Analytics',
     'Observability', 'Settings']) {
     await expect(page.getByRole('menuitem', { name: new RegExp(`${label}$`, 'i') }).first()).toBeVisible()
   }
@@ -76,22 +88,56 @@ test('dashboard opens on a fresh host with an empty project registry @S-120.1', 
   expect(studioRegistry.data).toMatchObject({ schema: 'kb.studio/2', schemaVersion: 2 })
   expect(Array.isArray(studioRegistry.data?.plugins)).toBe(true)
 
-  const pluginRegistryResponse = await page.request.get(`${GATEWAY}/api/v1/plugins/registry`)
-  expect(pluginRegistryResponse.status()).toBe(200)
-  const pluginRegistry = await pluginRegistryResponse.json() as {
-    ok?: boolean
-    data?: { manifests?: unknown[] }
-  }
-  expect(pluginRegistry.ok).toBe(true)
-  expect(Array.isArray(pluginRegistry.data?.manifests)).toBe(true)
   const studioPluginCount = studioRegistry.data!.plugins!.length
   await expect(page.getByText(studioPluginCount > 0 ? 'Connected' : 'Disconnected', { exact: true })).toBeVisible()
   if (studioPluginCount > 0) {
     await expect(page.getByText(`${studioPluginCount} extension${studioPluginCount === 1 ? '' : 's'}`, { exact: true })).toBeVisible()
   }
-  if (pluginRegistry.data!.manifests!.length === 0) {
-    await page.getByRole('menuitem', { name: /Marketplace$/i }).click()
-    await expect(page.getByText('No extensions found', { exact: true })).toBeVisible()
+  await page.getByRole('menuitem', { name: /Marketplace$/i }).click()
+  await expect(page).toHaveURL(/\/marketplace$/)
+  await expect(page.getByRole('heading', { name: 'Marketplace', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Adapters', exact: true })).toBeVisible()
+
+  const installedPluginsResponse = await page.request.get(`${GATEWAY}/api/v1/plugins`, {
+    params: { projectId: selectedProjectId },
+  })
+  expect(installedPluginsResponse.status()).toBe(200)
+  const installedPlugins = await installedPluginsResponse.json() as {
+    ok?: boolean
+    data?: Array<{ id?: string; version?: string }>
+  }
+  expect(installedPlugins.ok).toBe(true)
+  expect(Array.isArray(installedPlugins.data)).toBe(true)
+  if (installedPlugins.data!.length === 0) {
+    await expect(page.getByText('No plugins installed', { exact: true })).toBeVisible()
+  } else {
+    for (const plugin of installedPlugins.data!) {
+      expect(plugin.id).toBeTruthy()
+      expect(plugin.version).toBeTruthy()
+      const row = page.getByRole('row').filter({ hasText: plugin.id! })
+      await expect(row).toContainText(plugin.version!)
+    }
+  }
+
+  const adaptersResponse = await page.request.get(`${GATEWAY}/api/v1/marketplace/packages`, {
+    params: { scope: 'platform', kind: 'adapter' },
+  })
+  expect(adaptersResponse.status()).toBe(200)
+  const adapters = await adaptersResponse.json() as {
+    entries?: Array<{ id?: string; version?: string }>
+    total?: number
+  }
+  expect(Array.isArray(adapters.entries)).toBe(true)
+  if (adapters.entries!.length === 0) {
+    await expect(page.getByText('No adapters installed', { exact: true })).toBeVisible()
+  } else {
+    for (const adapter of adapters.entries!) {
+      expect(adapter.id).toBeTruthy()
+      expect(adapter.version).toBeTruthy()
+      const row = page.getByRole('row').filter({ hasText: adapter.id! })
+      await expect(row).toContainText(adapter.version!)
+    }
   }
 })
 
@@ -170,9 +216,28 @@ test('Marketplace distinguishes an unavailable catalog from an empty one @S-120.
 
   await page.goto(`${GATEWAY}/`)
   await page.getByRole('menuitem', { name: /Marketplace$/ }).click()
+  await expect(page).toHaveURL(/\/marketplace$/)
+  const unavailableCatalogResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/v1/plugins/registry',
+  )
+  await page.getByRole('button', { name: 'Browse available plugins', exact: true }).click()
+  await expect(page).toHaveURL(/\/marketplace\/catalog$/)
+  const failedResponse = await unavailableCatalogResponse
+  expect(failedResponse.status()).toBe(503)
   await expect(page.getByText('Marketplace unavailable', { exact: true })).toBeVisible()
   await expect(page.getByText('No extensions found', { exact: true })).toHaveCount(0)
+  const recoveredCatalogResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/v1/plugins/registry',
+  )
   await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  const recoveredResponse = await recoveredCatalogResponse
+  expect(recoveredResponse.status()).toBe(200)
+  const recoveredCatalog = await recoveredResponse.json() as {
+    ok?: boolean
+    data?: { manifests?: unknown[] }
+  }
+  expect(recoveredCatalog.ok).toBe(true)
+  expect(Array.isArray(recoveredCatalog.data?.manifests)).toBe(true)
   await expect(page.getByText('No extensions found', { exact: true })).toBeVisible()
   expect(catalogAttempts).toBe(2)
 })

@@ -67,8 +67,7 @@ type Dependencies struct {
 	Artifacts                 ArtifactInstaller
 	Host                      HostStarter
 	Probe                     HostProbe
-	PreserveGeneratedConfig   bool
-	VerificationConfigRoot    string
+	SnapshotSourceRoot        string
 	MarketplaceLockSourceRoot string
 	Clock                     Clock
 	// CorrelationID is supplied by a frontend; it is persisted verbatim in the
@@ -159,7 +158,7 @@ func apply(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depende
 		_ = previousProjections.Restore()
 		return contracts.InstallReceipt{}, fmt.Errorf("write marketplace lock: %w", err)
 	}
-	if plan.Host != nil && !deps.PreserveGeneratedConfig {
+	if plan.Host != nil {
 		if err := emit("Render config", true); err != nil {
 			return contracts.InstallReceipt{}, errors.Join(fmt.Errorf("report apply progress: %w", err), previousProjections.Restore())
 		}
@@ -197,7 +196,7 @@ func apply(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depende
 	if err := emit("Verify installation", true); err != nil {
 		return contracts.InstallReceipt{}, stopFailedHost(stopHost, errors.Join(fmt.Errorf("report apply progress: %w", err), previousProjections.Restore()))
 	}
-	check, err := verify.RunWithConfigRoot(plan, now, verificationConfigRoot(plan, deps))
+	check, err := verify.Run(plan, now)
 	if err != nil {
 		progressErr := emit("Verify installation", false)
 		return contracts.InstallReceipt{}, stopFailedHost(stopHost, errors.Join(fmt.Errorf("verify installation: %w", errors.Join(err, progressErr)), previousProjections.Restore()))
@@ -217,13 +216,6 @@ func apply(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depende
 		return contracts.InstallReceipt{}, stopFailedHost(stopHost, errors.Join(fmt.Errorf("commit verified receipt: %w", err), previousProjections.Restore()))
 	}
 	return result, nil
-}
-
-func verificationConfigRoot(plan contracts.ResolvedInstallPlan, deps Dependencies) string {
-	if deps.VerificationConfigRoot != "" {
-		return deps.VerificationConfigRoot
-	}
-	return plan.Request.PlatformRoot
 }
 
 func installationID(platformRoot string, store *secrets.Store) (string, error) {
@@ -346,8 +338,8 @@ func Update(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depend
 		return contracts.InstallReceipt{}, contracts.Snapshot{}, err
 	}
 	snapshotSourceRoot := plan.Request.PlatformRoot
-	if deps.VerificationConfigRoot != "" {
-		snapshotSourceRoot = deps.VerificationConfigRoot
+	if deps.SnapshotSourceRoot != "" {
+		snapshotSourceRoot = deps.SnapshotSourceRoot
 	}
 	prepared, err := deps.Artifacts.Prepare(plan.Artifacts)
 	if err != nil {
@@ -437,6 +429,11 @@ func Rollback(platformRoot, snapshotID string, deps Dependencies) (contracts.Sna
 	if _, err := verify.RunWithConfigRoot(active.Plan, now(deps.Clock), platformRoot); err != nil {
 		return snapshot, fmt.Errorf("rollback: verify restored installation: %w", err)
 	}
+	if deps.MarketplaceLockSourceRoot != "" {
+		if err := marketplace.WriteLock(platformRoot, deps.MarketplaceLockSourceRoot, active.Plan.Artifacts, now(deps.Clock)); err != nil {
+			return snapshot, fmt.Errorf("rollback: write restored Marketplace lock: %w", err)
+		}
+	}
 	return snapshot, nil
 }
 
@@ -478,7 +475,7 @@ type projectionFile struct {
 type projectionState []projectionFile
 
 func captureProjections(platformRoot string) (projectionState, error) {
-	paths := []string{filepath.Join(platformRoot, ".kb", "kb.config.jsonc"), filepath.Join(platformRoot, ".kb", "marketplace.lock")}
+	paths := []string{filepath.Join(platformRoot, contracts.GeneratedRuntimeConfigPath()), filepath.Join(platformRoot, ".kb", "marketplace.lock")}
 	state := make(projectionState, 0, len(paths))
 	for _, path := range paths {
 		info, err := os.Stat(path)

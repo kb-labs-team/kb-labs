@@ -48,6 +48,18 @@ class CommitFixtureResponseTests(unittest.TestCase):
         self.assertEqual(plan["commits"][0]["message"], "verify deterministic commit fixture response")
         self.assertEqual(plan["commits"][0]["files"], ["journey-fixture.ts"])
 
+    def test_s350_fixture_returns_its_case_specific_deterministic_commit(self):
+        request = self.request(
+            "Staged changes:\n- journey-s350/change.ts (IsNewFile: false)\n"
+            "Diff content for requested files:\njourney-s350/change.ts\n+export const firstUse = true"
+        )
+        plan = self.plan(commit_tool_completion(request))
+        commit = plan["commits"][0]
+        self.assertEqual(commit["type"], "chore")
+        self.assertEqual(commit["scope"], "e2e")
+        self.assertEqual(commit["message"], "use deterministic journey plan")
+        self.assertEqual(commit["files"], ["journey-s350/change.ts"])
+
 
 class OpenAIStreamFixtureTests(unittest.TestCase):
     def setUp(self):

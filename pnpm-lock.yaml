@@ -4529,6 +4529,9 @@ importers:
       '@kb-labs/adapters-service-transport-http':
         specifier: workspace:*
         version: link:../../../adapters/service-transport-http
+      '@kb-labs/core-contracts':
+        specifier: workspace:*
+        version: link:../../../core/contracts
       '@kb-labs/core-platform':
         specifier: workspace:*
         version: link:../../../core/platform

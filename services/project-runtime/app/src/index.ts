@@ -7,6 +7,8 @@
 export {
   createProjectRuntimeConfig,
   DEFAULT_PROJECT_MODULES,
+  selectProjectRuntimeModules,
+  selectProjectServiceDeclarations,
   PROJECT_SERVICE_DECLARATIONS,
   PROJECT_RUNTIME_APP_ID,
   type ProjectRuntimeModule,

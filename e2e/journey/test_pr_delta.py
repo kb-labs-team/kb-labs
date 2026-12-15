@@ -568,7 +568,7 @@ class PullRequestDeltaTests(unittest.TestCase):
     # case: S-262.21
     def test_s120_owner_migration_requires_exact_non_owner_skip_and_owner_pass(self):
         claim = "S-120.1"
-        step = "Studio dashboard with empty project registry"
+        step = "Studio dashboard with selected project"
         owner = "service-local:explore"
         non_owner = "agent:commit"
         owner_report = "installer-case-local-agent-explore-default.json"

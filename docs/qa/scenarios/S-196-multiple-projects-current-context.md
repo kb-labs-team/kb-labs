@@ -5,7 +5,7 @@ persona: solo-developer
 area: config
 priority: P0
 status: planned
-release: false
+release: true
 modes: [local, secured]
 surfaces: [cli, studio]
 ---
@@ -13,11 +13,12 @@ surfaces: [cli, studio]
 ## Goal
 
 Register several real repositories on one installed platform, see the registry,
-and have CLI and Studio operations resolve the intended current project.
+and have CLI operations resolve the intended current project. Studio project
+selection applies only when Studio is included in the installation.
 
 ## Prerequisites
 
-- [ ] One installed platform and two initialized Git repositories, Project A and Project B.
+- [ ] One installed platform and two initialized Git repositories, Project A and Project B. Studio is present only for the optional Studio selection step.
 - [ ] Project A and Project B have distinct names and registered paths.
 
 ## Steps
@@ -28,7 +29,7 @@ and have CLI and Studio operations resolve the intended current project.
 | S-196.2 | Run `kb project list --json`, then run `kb project show` from inside each repository | The list contains both registrations; `project show` identifies Project A from A's cwd and Project B from B's cwd, including each project's ID and path. |
 | S-196.3 | From a subdirectory of Project A, run `kb config show --json`; repeat from a subdirectory of Project B | Each command resolves the nearest registered project containing cwd and reads only that project's effective configuration. No persistent `kb project use` selection is required. |
 | S-196.4 | From a directory that is not inside any registered project, run a project-scoped CLI command | The command fails with a typed `KB_PROJECT_UNKNOWN` error that explains no registered project contains cwd and gives the exact next action: `kb project add <path>` or `cd` into a registered project. A local-only command that needs no project still works there. |
-| S-196.5 | Open Studio, select Project A, then select Project B in the active project selector | The selector shows the selected project name after each change; project pages load data for that selected ID. On reload, Studio restores the last selected registered project, or selects the first registered project if the saved ID is no longer registered. |
+| S-196.5 | When Studio is included in the installation, open it, select Project A, then select Project B in the active project selector | The selector shows the selected project name after each change; project pages load data for that selected ID. On reload, Studio restores the last selected registered project, or selects the first registered project if the saved ID is no longer registered. This step does not apply when Studio was not selected. |
 
 ## Dependencies
 

@@ -3,7 +3,10 @@
 package v2cli
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -11,7 +14,9 @@ import (
 
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/host"
+	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/supervisor"
+	"github.com/kb-labs/create/v2/versionroot"
 )
 
 // These tests run the real launcher as the supervisor and a real child process
@@ -76,6 +81,192 @@ func TestSupervisorRestartsAHostChildThatDiedUnexpectedly(t *testing.T) {
 	doctor, _, raw := inst.run("doctor", "--json")
 	if doctor["platform"].(map[string]any)["ok"] != true {
 		t.Fatalf("doctor disagrees with status after the restart (pid %d): %s", second, raw)
+	}
+}
+
+// case: S-296.6
+func TestSupervisorRecoversRetainedRunningVersionAfterOperationFinishes(t *testing.T) {
+	inst := newInstallation(t)
+	if _, code, raw := inst.run("start", "--json"); code != 0 {
+		t.Fatalf("start: %d %s", code, raw)
+	}
+	first := inst.hostPID(t)
+	runner, err := host.NewRunner(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, code, raw := inst.update(t, updatePlan(t, inst.root, inst.port), &recordingInstaller{}); code != 0 {
+		t.Fatalf("update: %d %s", code, raw)
+	}
+	release, err := runner.State.AcquireOperation("test-installation-operation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := syscall.Kill(first, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		status, _, raw := inst.run("status", "--json")
+		if _, ok := status["hostExit"].(map[string]any); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("supervisor did not report the dead child: %s", raw)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// The recovery delay is one second. Hold the lease across that attempt.
+	time.Sleep(1500 * time.Millisecond)
+	if status, _, raw := inst.run("status", "--json"); status["running"] != false {
+		t.Fatalf("recovery started while another launcher operation was holding the lease: %s", raw)
+	}
+	release()
+	inst.waitNewRunningHost(t, first)
+	status, code, raw := inst.run("status", "--json")
+	if code != 0 || status["runningVersion"] != "1.0.0" || status["installedVersion"] != "2.0.0" || status["pendingRestart"] == nil {
+		t.Fatalf("automatic recovery did not preserve the pending update: %d %s", code, raw)
+	}
+	if _, err := os.Stat(runner.TreeRoot); err != nil {
+		t.Fatalf("automatic recovery lost the original running tree: %v", err)
+	}
+}
+
+// case: S-296.7
+func TestHostStopRefusesLinkedOperationLockAndAcceptsIncompleteMetadata(t *testing.T) {
+	inst := newInstallation(t)
+	if _, code, raw := inst.run("start", "--json"); code != 0 {
+		t.Fatalf("start: %d %s", code, raw)
+	}
+	pid := inst.hostPID(t)
+	runner, err := host.NewRunner(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := runner.State.OperationLock()
+	original := []byte("foreign file contents\n")
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if info, err := os.Lstat(lockPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			_ = os.Remove(lockPath)
+		}
+	})
+	if err := os.Symlink(outside, lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, code, raw := inst.run("stop", "--json"); code != 1 || errorCodeFromOutput(raw) != contracts.CodeHostStateDirUnwritable {
+		t.Errorf("stop with linked lock: %d %s", code, raw)
+	}
+	if got, err := os.ReadFile(outside); err != nil || string(got) != string(original) {
+		t.Errorf("stop altered unrelated file: %q, %v", got, err)
+	}
+	if !host.ProcessAlive(pid) {
+		t.Error("stop signalled the host without acquiring its operation lock")
+	}
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, code, raw := inst.run("stop", "--json"); code != 0 || !waitHostExit(pid, 5*time.Second) {
+		t.Fatalf("stop with incomplete metadata: %d %s", code, raw)
+	}
+}
+
+// case: S-024.11
+func TestFailedRollbackResumesTheLastSupervisedVersionAfterItsChildExits(t *testing.T) {
+	inst := newInstallation(t)
+	if _, code, raw := inst.run("start", "--json"); code != 0 {
+		t.Fatalf("start: %d %s", code, raw)
+	}
+	first, code, raw := inst.update(t, updatePlan(t, inst.root, inst.port), &recordingInstaller{})
+	if code != 0 {
+		t.Fatalf("update: %d %s", code, raw)
+	}
+	runner, err := host.NewRunner(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := runner.State.AcquireOperation("prepare-rollback-fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := syscall.Kill(inst.hostPID(t), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		status, _, raw := inst.run("status", "--json")
+		if status["hostState"] == "host-exited" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("supervisor did not report the dead child: %s", raw)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	installer := &blockedRollbackInstaller{entered: make(chan struct{}), release: make(chan struct{})}
+	close(installer.release)
+	layout, err := versionroot.ForPlatformPath(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outgoing, err := receipt.Read(layout.PlatformRoot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := first["snapshot"].(map[string]any)["id"].(string)
+	_, failure := runVersionRollback(context.Background(), rollbackCommandInput{
+		PlatformRoot: inst.root, Executable: inst.launcher, Snapshot: snapshot, Yes: true, Artifacts: installer,
+	}, layout, runner.State, outgoing, snapshot)
+	release()
+	if failure == nil || failure.Code != contracts.CodeUpdateApplyFailed {
+		t.Fatalf("rollback failure = %#v", failure)
+	}
+	select {
+	case <-installer.entered:
+	default:
+		t.Fatal("rollback returned before invoking the failing artifact restore")
+	}
+	status, code, raw := inst.run("status", "--json")
+	if code != 0 || status["runningVersion"] != "1.0.0" || status["installedVersion"] != "2.0.0" || status["pendingRestart"] == nil {
+		t.Fatalf("failed rollback did not resume the last supervised version: %d %s", code, raw)
+	}
+}
+
+// case: S-296.8
+func TestPinnedRunnerValidatesTheRetainedTreeWithoutCurrent(t *testing.T) {
+	inst := newInstallation(t)
+	runner, err := host.NewRunner(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, err := versionroot.ForPlatformPath(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(layout.PlatformRoot()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.NewVersionRunner(inst.root, runner.TreeRoot, runner.Identity.ReceiptID); err != nil {
+		t.Fatalf("the valid retained tree depends on current: %v", err)
+	}
+	link := filepath.Join(runner.TreeRoot, "foreign-link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.NewVersionRunner(inst.root, runner.TreeRoot, runner.Identity.ReceiptID); err == nil ||
+		!strings.Contains(err.Error(), "escapes the install root") {
+		t.Fatalf("the pinned runner accepted the external link: %v", err)
 	}
 }
 

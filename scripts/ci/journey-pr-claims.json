@@ -5,7 +5,7 @@
   },
   "legacyS120OwnershipMigration": {
     "mode": "local",
-    "step": "Studio dashboard with empty project registry",
+    "step": "Studio dashboard with selected project",
     "claim": "S-120.1",
     "owner": "service-local:explore",
     "nonOwner": "agent:commit"

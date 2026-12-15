@@ -12,6 +12,7 @@ import {
 import { missingCliResultWriter, type CliResultWriter } from './result-serializer.js';
 import {
   registerBuiltinCommands,
+  runWithPlatformComponentContext,
   renderGlobalHelp,
   renderGroupHelp,
   renderManifestCommandHelp,
@@ -144,6 +145,13 @@ export async function executeCli(
   argv: string[],
   options: CliRuntimeOptions = {},
 ): Promise<number | void> {
+  return runWithPlatformComponentContext(() => executeCliInContext(argv, options));
+}
+
+async function executeCliInContext(
+  argv: string[],
+  options: CliRuntimeOptions = {},
+): Promise<number | void> {
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
   const parse = options.parseArgs ?? parseArgs;
@@ -157,6 +165,10 @@ export async function executeCli(
     layer: 'cli',
   });
   const registryStore = options.registry ?? registry;
+  // The registry is a process singleton in normal CLI use and in embedded
+  // callers. Reset invocation state before any route resolution so an earlier
+  // executeCli call cannot leak a component selection into this one.
+  registryStore.setPlatformComponents(undefined);
   registerBuiltinSystemCommands();
   const jsonPresenterFactory = options.createJsonPresenter ?? (() => createJsonPresenter(resultWriter));
   const textPresenterFactory = options.createTextPresenter ?? ((isQuiet = false) => createTextPresenter(resultWriter, isQuiet));
@@ -178,7 +190,21 @@ export async function executeCli(
     configResolution = { ok: false, error };
   }
   const loadedConfigBeforeGates = configResolution.ok ? configResolution.value : undefined;
-  if (loadedConfigBeforeGates) {globalThis.__KB_RAW_CONFIG__ = loadedConfigBeforeGates.rawConfig;}
+  if (loadedConfigBeforeGates) {
+    const rawPlatform = loadedConfigBeforeGates.rawPlatformConfig?.platform;
+    const components = rawPlatform !== null && typeof rawPlatform === 'object' && !Array.isArray(rawPlatform)
+      ? (rawPlatform as Record<string, unknown>).components
+      : undefined;
+    try {
+      registryStore.setPlatformComponents(components);
+    } catch (error) {
+      return reportInitializationError(error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
+    }
+  }
+  if (loadedConfigBeforeGates) {
+    globalThis.__KB_RAW_CONFIG__ = loadedConfigBeforeGates.rawConfig;
+    globalThis.__KB_EFFECTIVE_CONFIG__ = loadedConfigBeforeGates.effectiveConfig ?? loadedConfigBeforeGates.rawConfig;
+  }
   const authRoute = registryStore.resolve(cmdPath);
   const authCommandKind = authRoute.type === "system-cmd" ? "system" : "plugin";
   const authCommandPath = authRoute.type === "system-cmd"
@@ -797,8 +823,8 @@ async function dispatchPlugin(p: DispatchPluginParams): Promise<number> {
 }
 
 function resolveCliAccessMode(): unknown {
-  const rawConfig = globalThis.__KB_RAW_CONFIG__;
-  const gatewayConfig = rawConfig?.gateway as Record<string, unknown> | undefined;
+  const config = globalThis.__KB_EFFECTIVE_CONFIG__ ?? globalThis.__KB_RAW_CONFIG__;
+  const gatewayConfig = config?.gateway as Record<string, unknown> | undefined;
   const accessConfig = gatewayConfig?.access as Record<string, unknown> | undefined;
   return accessConfig?.mode;
 }

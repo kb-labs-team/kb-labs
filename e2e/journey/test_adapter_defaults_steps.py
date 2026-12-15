@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from adapter_defaults_steps import (_assert_missing_embeddings, _assert_missing_vector_store, _assert_vector_store_restart,
+from adapter_defaults_steps import (_assert_missing_embeddings, _assert_missing_llm, _assert_missing_vector_store, _assert_vector_store_restart,
                                     _assert_no_network_defaults, _assert_required_upstreams_ready, _json, _restore_platform_adapter_fixture,
                                     _project_registry_path, _project_state_dir, _run_from_registered_project, run_adapter_default_steps,
                                     _assert_no_project_adapter_config, _assert_missing_gateway_dispatch_error)
@@ -27,6 +27,40 @@ from invocations import catalogued_error_hint, catalogued_error_message
 
 
 class InstalledDefaultAdapterGapTests(unittest.TestCase):
+    def test_missing_llm_probe_removes_inherited_openai_key(self):
+        with tempfile.TemporaryDirectory(prefix="journey-missing-llm-key-") as directory:
+            project = Path(directory) / "project"
+            project.mkdir()
+            tracked_file = project / "README.md"
+            tracked_file.write_text("journey fixture\n", encoding="utf-8")
+            env = {"HOME": directory, "OPENAI_API_KEY": "test-only-key"}
+            commands = []
+
+            def runner(command, **kwargs):
+                commands.append((command, kwargs))
+                if command[0] == "git":
+                    return subprocess.CompletedProcess(command, 0, b"README.md\0", b"")
+                self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
+                error = {
+                    "code": "KB_ADAPTER_CREDENTIALS_MISSING",
+                    "area": "adapter",
+                    "stage": "invoke",
+                    "severity": "error",
+                    "message": "Adapter llm is missing OPENAI_API_KEY.",
+                    "retryable": False,
+                    "correlationId": "fixture-correlation",
+                    "hint": "Set OPENAI_API_KEY or use the documented configuration command.",
+                    "details": {"credential": "OPENAI_API_KEY"},
+                }
+                return subprocess.CompletedProcess(
+                    command, 1, json.dumps({"ok": False, "error": error}), "")
+
+            _assert_missing_llm(runner, env, project, cli=None)
+
+            self.assertIn("OPENAI_API_KEY", env)
+            self.assertEqual(tracked_file.read_text(encoding="utf-8"), "journey fixture\n")
+            self.assertEqual(len(commands), 2)
+
     # case: S-054.6
     def test_missing_vector_store_journey_rejects_stack_trace_output(self):
         with tempfile.TemporaryDirectory(prefix="journey-vector-missing-") as directory:
@@ -517,7 +551,10 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
                 'overrides:\n  "@kb-labs/workflow-daemon": "file:.kb/v2/cache/packages/workflow-digest.tgz"\n')
             platform_config = platform_root / ".kb" / "kb.config.jsonc"
             platform_config.parent.mkdir(parents=True, exist_ok=True)
-            platform_config.write_text(json.dumps({"platform": {
+            platform_config.write_text("{}\n")
+            generated_config = platform_root / layout_value("generatedRuntimeConfig")
+            generated_config.parent.mkdir(parents=True, exist_ok=True)
+            generated_config.write_text(json.dumps({"platform": {
                 "adapters": {
                     "analytics": "@kb-labs/adapters-analytics-sqlite",
                     "eventBus": "@kb-labs/adapters-eventbus-cache",
@@ -539,6 +576,14 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
                 config_file = jsonc_file if jsonc_file.exists() else root / ".kb" / "kb.config.json"
                 config_file.parent.mkdir(parents=True, exist_ok=True)
                 config_file.write_text(json.dumps(value))
+
+            def effective_platform_config() -> dict:
+                generated = json.loads(generated_config.read_text()).get("platform", {})
+                user = config(platform_root).get("platform", {})
+                return {
+                    key: {**generated.get(key, {}), **user.get(key, {})}
+                    for key in ("adapters", "adapterOptions")
+                }
 
             project_plugins: dict[Path, set[str]] = {project_a.resolve(): set()}
 
@@ -583,7 +628,7 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
                             return subprocess.CompletedProcess(command, 0, json.dumps(result), "")
                         return subprocess.CompletedProcess(command, 0,
                             f'Finding KB_ADAPTER_CREDENTIALS_MISSING: package=openai path=/platform/adapterOptions/llm/apiKey\nAdapters: Adapter status cannot be checked while the host is stopped.\nNext: Run `{shlex.join(["kb-create", "start", "--platform-root", str(install_root)])}`.\n', "")
-                    analytics_provider = config(platform_root).get("platform", {}).get("adapters", {}).get(
+                    analytics_provider = effective_platform_config().get("adapters", {}).get(
                         "analytics", "@kb-labs/adapters-analytics-sqlite")
                     statuses = [
                         {"slot": "storage", "mode": "real", "implementation": "@kb-labs/adapters-fs"},
@@ -625,8 +670,7 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
                         error = {"code": "KB_ADAPTER_PROJECT_SCOPE", "message": "Project adapter configuration is unsupported.",
                                  "hint": "Move `platform.adapters` and `platform.adapterOptions` to the platform config."}
                         return subprocess.CompletedProcess(command, 1, json.dumps({"ok": False, "error": error}), "")
-                    platform_value = config(platform_root)
-                    platform_settings = platform_value.get("platform", {})
+                    platform_settings = effective_platform_config()
                     options = platform_settings.get("adapterOptions", {}).get("storage", {})
                     document_path = platform_settings.get("adapterOptions", {}).get("documentDatabase", {}).get("filename")
                     if isinstance(document_path, str) and (document_path.startswith(".kb/") or document_path.startswith("../")):
@@ -820,7 +864,7 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
 
             def health_adapters() -> list[dict]:
                 # The host reports the provider currently bound in the platform config.
-                bound = config(platform_root).get("platform", {}).get("adapters", {})
+                bound = effective_platform_config().get("adapters", {})
                 provider = bound.get("analytics", "@kb-labs/adapters-analytics-sqlite")
                 return [{**row, "implementation": provider} if row["slot"] == "analytics" else row
                         for row in runtime_adapters]

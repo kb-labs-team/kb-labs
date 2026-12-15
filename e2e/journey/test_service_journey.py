@@ -575,6 +575,7 @@ class ServiceJourneyTests(unittest.TestCase):
                 patch("service_runner.project_service_path",
                       side_effect=lambda project_id, service, *parts:
                       f"/api/v1/projects/{project_id}/{service}/{'/'.join(parts)}"), \
+                patch("service_runner.platform_components_for_journey", return_value=["workflow"]), \
                 patch("service_runner.request", side_effect=fake_request):
             journey = Journey(mode, "service-api-session-selection")
             graph = FlowGraph(
@@ -618,7 +619,7 @@ class ServiceJourneyTests(unittest.TestCase):
         self.assertIn(("/auth/me", "synthetic-service-token"), requests)
         self.assertTrue(any(token == "synthetic-service-token" for path, token in requests
                             if path != "/auth/me"))
-        self.assertIn(("/api/v1/projects/project-123/mcp/", "synthetic-service-token"), requests)
+        self.assertIn(("/api/v1/projects/project-123/workflow/health", "synthetic-service-token"), requests)
 
     def test_service_api_session_uses_runner_environment_credentials(self):
         import service_runner
@@ -683,7 +684,7 @@ class ServiceJourneyTests(unittest.TestCase):
         self.assertTrue(graph.states["service-api-session"]["passed"])
         self.assertFalse(any(path == "/auth/login/cli" for path, _token in requests))
         self.assertTrue(any(path.endswith("/workflow/health") and not token for path, token in requests))
-        self.assertIn(("/api/v1/projects/project-123/mcp/", None), requests)
+        self.assertFalse(any(path.endswith("/mcp/") for path, _token in requests))
         selected = [step for step in journey.steps if step.cases and set(step.cases) & {"PC-002.3", "PC-002.8"}]
         self.assertEqual([step.status for step in selected], ["PASS", "PASS"])
 
@@ -727,7 +728,7 @@ class ServiceJourneyTests(unittest.TestCase):
     def test_service_check_order_changes_only_for_api_credential_lifecycle_row(self):
         names = [step[0] for step in checks("secured")]
         self.assertNotIn("secured admin CLI login", names)
-        self.assertEqual(names[0], "platform readiness (gateway + project workflow)")
+        self.assertEqual(names[0], "platform readiness (gateway + baseline project and selected services)")
         self.assertNotIn("service-api-session", STATE_PRODUCERS)
 
     def test_selected_smoke_runs_only_selected_checks_and_required_states_in_both_modes(self):
@@ -1640,7 +1641,8 @@ raise SystemExit(1)
             self.assertEqual(steps_cov["PC-001.1"].get("status"), "PASS")
             self.assertEqual(steps_cov["PC-001.2"].get("status"), "FAIL")
             self.assertEqual(steps_cov["PC-001.3"].get("status"), "NOT RUN")
-            self.assertIn("Journey/e2e claim exists but has no passing run result", steps_cov["PC-001.3"].get("reason", ""))
+            self.assertEqual(steps_cov["PC-001.3"].get("reason"),
+                             "Claimed test has no run result for this mode.")
 
             # Also verify consumer strictly rejects if a run file contains status: BLOCKED in claims
             corrupted_run_file = Path(directory) / "corrupted-run.json"

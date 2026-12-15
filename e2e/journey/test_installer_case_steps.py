@@ -6,6 +6,7 @@ import fnmatch
 import hashlib
 import io
 import subprocess
+import socket
 import shlex
 import tempfile
 import tarfile
@@ -23,6 +24,7 @@ from unittest.mock import patch
 import jsonl
 import installer_case_steps
 import journey_resources
+from journey_selection import read_journey_selection
 from test_catalog_exit_status import catalogued_exit
 from installer_case_steps import (_add_installed_manifest_requirement, _data, _seed_installed_fixture,
                                   cleanup_installer_fixture_root,
@@ -35,8 +37,13 @@ from installer_case_steps import (_add_installed_manifest_requirement, _data, _s
                                   run_platform_cli, run_secondary_root_gateway_isolation_step,
                                   run_stable_layout_contract_refusal_step,
                                   run_gateway_allocation_step, run_port_conflict_step,
+                                  isolated_gateway_registry_runner,
+                                  occupied_loopback_gateway_port,
+                                  assert_pc001_blocked_gateway_plans,
+                                  same_platform_root,
                                   external_transport_config, secondary_install_request_file,
                                   verify_request_file_gateway_input,
+                                  candidate_commit_install_args,
                                   assert_root_offset, run_json_install_project_step,
                                   installer_primary_host_guard, run_fixture_group,
                                   run_uninstall_decline_step, run_missing_project_request_steps, _service_ids_match,
@@ -56,8 +63,185 @@ from invocations import PtyCommandTimeout, decode_ux_error_result, read_kb_creat
 from journey_resources import active_platform_root, case_catalog_root
 
 
+class OptionalComponentPromptTests(unittest.TestCase):
+    def test_installed_matrix_covers_each_public_optional_selection_once(self):
+        self.assertEqual(installer_case_steps.optional_component_selection_matrix(), (
+            (), ("workflow",), ("mcp",), ("studio",),
+            ("workflow", "mcp"), ("workflow", "studio"),
+            ("mcp", "studio"), ("workflow", "mcp", "studio"),
+        ))
+
+    def test_component_profiles_use_the_candidate_npm_registry(self):
+        with tempfile.TemporaryDirectory(prefix="kb-s348-profile-environment-") as temporary:
+            home = Path(temporary)
+            env = {
+                "HOME": str(home),
+                "PATH": "/usr/bin",
+                "NPM_CONFIG_REGISTRY": "https://registry.npmjs.org/",
+                "npm_config_registry": "https://registry.npmjs.org/",
+            }
+
+            child_env = installer_case_steps.component_profile_environment(
+                env, home, profile_index=2, registry="http://verdaccio:4873")
+
+            self.assertEqual(child_env["NPM_CONFIG_REGISTRY"], "http://verdaccio:4873")
+            self.assertEqual(child_env["npm_config_registry"], "http://verdaccio:4873")
+            self.assertEqual(child_env["HOME"], str(home))
+            self.assertEqual(child_env["KB_JOURNEY_HOME_LABEL"], "s348-profile-2")
+            self.assertNotIn("OPENAI_API_KEY", child_env)
+
+    def test_selected_service_graph_includes_transitive_dependencies(self):
+        bundle = {
+            "serviceSelection": {
+                "baselineServices": ["gateway"],
+                "optionalComponents": {"workflow": ["workflow"]},
+            },
+            "profiles": {"default": {"services": [
+                {"id": "gateway", "dependsOn": ["rest"]},
+                {"id": "workflow", "dependsOn": ["queue"]},
+                {"id": "rest", "dependsOn": []},
+                {"id": "queue", "dependsOn": ["state"]},
+                {"id": "state", "dependsOn": []},
+            ]}},
+        }
+        self.assertEqual(installer_case_steps.selected_component_service_ids(bundle, ("workflow",)),
+                         {"gateway", "workflow", "rest", "queue", "state"})
+
+    def test_unselected_project_routes_require_typed_not_found_in_local_scope(self):
+        missing_service = json.dumps({"ok": False, "error": {
+            "code": "KB_PROJECT_SERVICE_NOT_FOUND", "message": "Project service was not found.",
+        }}).encode()
+        installer_case_steps.assert_unselected_capability_absent(
+            404, missing_service, "workflow", expected_error_code="KB_PROJECT_SERVICE_NOT_FOUND")
+        with self.assertRaisesRegex(RuntimeError, "expected 404"):
+            installer_case_steps.assert_unselected_capability_absent(
+                401, missing_service, "MCP", expected_error_code="KB_PROJECT_SERVICE_NOT_FOUND")
+        with self.assertRaisesRegex(RuntimeError, "expected KB_PROJECT_SERVICE_NOT_FOUND"):
+            installer_case_steps.assert_unselected_capability_absent(
+                404, missing_service, "MCP", expected_error_code="KB_PROJECT_SERVICE_NOT_FOUND_WRONG")
+        # Studio's static route is not an envelope; absence is its ordinary 404.
+        installer_case_steps.assert_unselected_capability_absent(
+            404, b'{"statusCode":404,"error":"Not Found"}', "Studio")
+
+    def test_installed_matrix_claims_the_installed_case_steps(self):
+        journey = installer_case_steps.run_installed_component_selection_matrix_step(
+            launcher="must-not-run", stable_index=Path("unused"), platform_root=Path("/tmp"),
+            selection=read_journey_selection({"KB_JOURNEY_CASES": "S-351.1",
+                                              "KB_JOURNEY_SELECTED_STEPS": "S-351.1"}),
+            env=None, registry="http://registry.test")
+        self.assertEqual(journey.steps[0].cases, ["S-348.1", "S-348.2", "S-348.3", "S-348.5"])
+        self.assertEqual(journey.steps[0].status, "SKIPPED")
+
+    def test_extracts_component_choices_and_cli_only_option_from_tty_prompts(self):
+        transcript = (
+            "Set up KB Labs\n"
+            "Studio access [local, secured] (default local): \n"
+            "Optional components [Workflow, project MCP, Studio] (choose comma-separated IDs: workflow, mcp, studio; blank for none): \n"
+            "Plan: platform 2.0.0\n"
+        )
+        prompts = installer_case_steps.optional_component_selection_prompts(transcript)
+        self.assertEqual(prompts, ["Optional components [Workflow, project MCP, Studio] (choose comma-separated IDs: workflow, mcp, studio; blank for none):"])
+
+    def test_studio_access_mode_is_not_mistaken_for_optional_studio(self):
+        transcript = "Studio access [local, secured] (default local): \nPlan: platform 2.0.0\n"
+        self.assertEqual(installer_case_steps.optional_component_selection_prompts(transcript), [])
+
+    def test_s348_prompt_step_is_skipped_when_running_only_s351(self):
+        selection = read_journey_selection({
+            "KB_JOURNEY_CASES": "S-351.1",
+            "KB_JOURNEY_SELECTED_STEPS": "S-351.1",
+        })
+        journey = installer_case_steps.run_local_component_selection_prompt_step(
+            launcher="must-not-run", stable_index=Path("unused"), platform_root=Path("/tmp"),
+            selection=selection, env=None)
+        self.assertEqual(journey.steps[0].status, "SKIPPED")
+
+    def test_s348_prompt_step_runs_only_when_s348_is_selected(self):
+        selection = read_journey_selection({
+            "KB_JOURNEY_CASES": "S-348.6",
+            "KB_JOURNEY_SELECTED_STEPS": "S-348.6",
+        })
+        journey = installer_case_steps.Journey("local", "selection-test", selection=selection)
+        invoked = []
+        result = journey.step("component selection prompt", "platform.install",
+                              lambda: invoked.append(True), cases=["S-348.6"])
+        self.assertEqual(result.status, "PASS")
+        self.assertEqual(invoked, [True])
+
+
+class CLIOnlyAdapterDefaultTests(unittest.TestCase):
+    @staticmethod
+    def adapter_rows():
+        rows = {
+            "storage": ("@kb-labs/adapters-fs", "real", False),
+            "documentDatabase": ("@kb-labs/adapters-sqlite", "real", False),
+            "kvStore": ("@kb-labs/adapters-sqlite/kv", "real", False),
+            "analytics": ("@kb-labs/adapters-analytics-sqlite", "real", False),
+            "eventBus": ("@kb-labs/adapters-eventbus-cache", "real", False),
+            "cache": ("@kb-labs/adapters-state-broker", "real", False),
+            "logger": ("@kb-labs/adapters-pino", "real", False),
+            "logs": ("HybridLogReader", "real", False),
+            "llm": ("@kb-labs/adapters-openai", "real", True),
+            "embeddings": ("@kb-labs/adapters-openai/embeddings", "real", True),
+            "vectorStore": ("@kb-labs/adapters-sqlite/vector-store", "real", False),
+            "invoke": ("InMemoryInvoke", "inmemory", False),
+            "artifacts": ("InMemoryArtifacts", "inmemory", False),
+            "notifier": ("InMemoryNotifier", "inmemory", False),
+            "config": ("InMemoryConfig", "inmemory", False),
+            "snapshotManager": (None, "unconfigured", False),
+        }
+        result = {
+            slot: {"implementation": implementation, "mode": mode, "networkRequired": network_required}
+            for slot, (implementation, mode, network_required) in rows.items()
+        }
+        for slot in ("llm", "embeddings"):
+            result[slot].update({
+                "credentialsStatus": "missing",
+                "missingCredentials": ["OPENAI_API_KEY"],
+            })
+        return result
+
+    def test_accepts_complete_local_defaults_and_separates_openai_requirements(self):
+        installer_case_steps.assert_s348_default_adapter_rows(self.adapter_rows())
+
+    def test_rejects_missing_or_misconfigured_default_slots(self):
+        mutations = (
+            ("missing analytics", lambda rows: rows.pop("analytics"), "analytics does not use"),
+            ("wrong vector store", lambda rows: rows["vectorStore"].update(implementation="inmemory"),
+             "vectorStore does not use"),
+            ("networked local provider", lambda rows: rows["documentDatabase"].update(networkRequired=True),
+             "documentDatabase reports an external network dependency"),
+            ("remote in-process provider", lambda rows: rows["notifier"].update(mode="real"),
+             "in-process built-in slot notifier reports mode"),
+            ("LLM key not reported", lambda rows: rows["llm"].update(missingCredentials=[]),
+             "llm does not report its separate missing OpenAI credential"),
+            ("embeddings silently in memory", lambda rows: rows["embeddings"].update(mode="inmemory"),
+             "persistent built-in slot embeddings fell back"),
+        )
+        for label, mutate, message in mutations:
+            with self.subTest(label=label):
+                rows = self.adapter_rows()
+                mutate(rows)
+                with self.assertRaisesRegex(RuntimeError, message):
+                    installer_case_steps.assert_s348_default_adapter_rows(rows)
+
+    def test_requires_both_openai_credential_warnings(self):
+        findings = [
+            {"code": "KB_ADAPTER_CREDENTIALS_MISSING", "severity": "warning",
+             "path": "/platform/adapterOptions/llm/apiKey", "missing": "OPENAI_API_KEY"},
+            {"code": "KB_ADAPTER_CREDENTIALS_MISSING", "severity": "warning",
+             "path": "/platform/adapterOptions/embeddings/apiKey", "missing": "OPENAI_API_KEY"},
+        ]
+        installer_case_steps.assert_s348_openai_credential_warnings(findings)
+        with self.assertRaisesRegex(RuntimeError, "both optional OpenAI credential warnings"):
+            installer_case_steps.assert_s348_openai_credential_warnings(findings[:1])
+        findings[1]["severity"] = "error"
+        with self.assertRaisesRegex(RuntimeError, "both optional OpenAI credential warnings"):
+            installer_case_steps.assert_s348_openai_credential_warnings(findings)
+
+
 class RequestPlanConfigRoundTripTests(unittest.TestCase):
-    # case: PC-001.20
+    # cases: PC-001.20, S-316.4
     def test_installed_request_plan_config_apply_recalculates_tampered_fields(self):
         with tempfile.TemporaryDirectory(prefix="pc001-plan-config-") as directory:
             parent = Path(directory)
@@ -65,7 +249,13 @@ class RequestPlanConfigRoundTripTests(unittest.TestCase):
             update_index = parent / "update-index.json"
             stable_index.write_text("{}", encoding="utf-8")
             update_index.write_text("{}", encoding="utf-8")
-            observed = {"apply": False, "update": False}
+            observed = {"apply": False, "updates": []}
+
+            def activate(install_root, version):
+                root = install_root / "versions" / version
+                (root / ".kb/v2").mkdir(parents=True, exist_ok=True)
+                observed["active"] = root
+                return root
 
             def command(args, **_kwargs):
                 if args[1] == "plan" and "--input" in args:
@@ -102,19 +292,23 @@ class RequestPlanConfigRoundTripTests(unittest.TestCase):
                     request = plan["request"]
                     gateway_url = request["gatewayUrl"]
                     install_root = Path(request["platformRoot"])
-                    receipt = {"plan": {"request": request, "serviceGraph": {
+                    receipt = {"id": "before-update", "plan": {"request": request, "serviceGraph": {
+                        "platformVersion": "1.0.0",
                         "services": [{"id": "gateway", "port": int(gateway_url.rsplit(":", 1)[1])}]}},
                         "verification": {"hostHealthUrl": gateway_url + "/health"}}
                     install_root.mkdir(parents=True, exist_ok=True)
-                    (install_root / ".kb/v2").mkdir(parents=True, exist_ok=True)
-                    (install_root / ".kb/v2/receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
-                    (install_root / "config.jsonc").write_text(json.dumps({
+                    active = activate(install_root, "1.0.0")
+                    (active / ".kb/v2/receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+                    (active / "config.jsonc").write_text(json.dumps({
                         "gateway": {"access": {"mode": "local"}},
-                        "platform": {"adapterOptions": {"serviceTransport": {"services": {
+                        "platform": {"version": "1.0.0", "adapterOptions": {"serviceTransport": {"services": {
                             "gateway": {"url": gateway_url},
                         }}}},
                         "marketplace": {"sources": [{"kind": "npm", "url": "http://verdaccio:4873"}]},
                     }), encoding="utf-8")
+                    (install_root / "state").mkdir()
+                    observed["receipt"] = receipt
+                    observed["config"] = (active / "config.jsonc").read_bytes()
                     observed["root"] = install_root
                     observed["apply"] = True
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
@@ -125,24 +319,44 @@ class RequestPlanConfigRoundTripTests(unittest.TestCase):
                         "running": True, "reachable": True}}), "")
 
                 if args[1] == "update":
-                    receipt_path = observed["root"] / ".kb/v2/receipt.json"
-                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                    receipt = json.loads((observed["active"] / ".kb/v2/receipt.json").read_text(encoding="utf-8"))
+                    active = activate(observed["root"], "2.0.0")
+                    receipt_path = active / ".kb/v2/receipt.json"
+                    receipt["id"] = "after-update"
+                    receipt["plan"]["planHash"] = "update-plan"
+                    receipt["plan"]["serviceGraph"]["platformVersion"] = "2.0.0"
                     receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
-                    observed["update"] = True
+                    generated = active / "config.jsonc"
+                    generated.write_bytes(observed["config"].replace(b"1.0.0", b"2.0.0"))
+                    observed["updates"].append(args)
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
-                        "operation": "update"}}), "")
+                        "operation": "update", "snapshot": {"id": "before-update"}}}), "")
+
+                if args[1] == "stop":
+                    return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {"operation": "stop"}}), "")
+
+                if args[1] == "rollback":
+                    self.assertEqual(args[args.index("--snapshot") + 1], "before-update")
+                    active = activate(observed["root"], "1.0.0")
+                    (active / ".kb/v2/receipt.json").write_text(json.dumps(observed["receipt"]), encoding="utf-8")
+                    (active / "config.jsonc").write_bytes(observed["config"])
+                    observed["rollback"] = True
+                    return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {"operation": "rollback"}}), "")
 
                 self.fail(f"unexpected kb-create invocation: {args}")
 
-            with patch("installer_case_steps.active_platform_root", side_effect=lambda value: Path(value)), \
-                    patch("installer_case_steps.layout_value", return_value="config.jsonc"), \
+            with patch("installer_case_steps.active_platform_root", side_effect=lambda _root: observed["active"]), \
+                    patch("installer_case_steps.layout_value", side_effect={"generatedRuntimeConfig": "config.jsonc",
+                                                                      "sharedRuntimePaths.kb_kb_config_jsonc.statePath": "state/kb.config.jsonc"}.__getitem__), \
                     patch("installer_case_steps.cleanup_installer_fixture_root"):
                 verify_request_file_gateway_input(
                     launcher="kb-create", stable_index=stable_index, update_index=update_index,
                     registry="http://verdaccio:4873", run_command=command)
 
             self.assertTrue(observed["apply"])
-            self.assertTrue(observed["update"])
+            self.assertEqual(len(observed["updates"]), 2)
+            self.assertEqual(*observed["updates"])
+            self.assertTrue(observed["rollback"])
 from service_steps import Journey
 from installed_fixture import layout_value
 
@@ -325,6 +539,17 @@ def journey_layout_path_violations(journey_root: Path, layout: dict, owner_modul
 
 
 class InstallerCaseStepsTest(unittest.TestCase):
+    def test_candidate_commit_install_selects_candidate_marketplace_source(self):
+        args = candidate_commit_install_args(
+            "kb-create", Path("/candidate/release-index.json"), Path("/tmp/install"),
+            "http://registry.test",
+        )
+        self.assertEqual(args, [
+            "kb-create", "install", "--json", "--index", "/candidate/release-index.json",
+            "--platform-root", "/tmp/install", "--service-profile", "default",
+            "--scenario", "commit", "--marketplace-npm-url", "http://registry.test",
+        ])
+
     def test_candidate_provenance_mutation_installs_from_its_index_tarball(self):
         package = "@kb-labs/adapters-openai"
         version = "2.120.1"
@@ -511,6 +736,12 @@ class InstallerCaseStepsTest(unittest.TestCase):
                                  {"marketplace-registry": "https://registry.example.test:5071/api"})
                 self.assertEqual(request_path.stat().st_mode & 0o777, 0o600)
             self.assertFalse(request_path.exists())
+            with secondary_install_request_file(secondary_plan, automatic_root,
+                                                include_gateway_url=False) as request_path:
+                request = json.loads(request_path.read_text())
+                self.assertNotIn("gatewayUrl", request)
+                self.assertEqual(request["serviceTransportURLs"],
+                                 secondary_plan["request"]["serviceTransportURLs"])
 
     def test_external_transport_config_preserves_full_custom_endpoint(self):
         plan = {"serviceGraph": {"services": [{"id": "gateway", "port": 4000}]},
@@ -1325,31 +1556,31 @@ class InstallerCaseStepsTest(unittest.TestCase):
             '{"ok":true,"data":{"operation":"apply","receipt":{},"logPath":"/tmp/apply.log"}}', "")
         self.assertEqual(_data(result, "apply")['operation'], "apply")
 
-    def test_root_offset_assertion_checks_services_and_transport_urls(self):
+    def test_gateway_offset_assertion_checks_only_gateway_and_preserves_service_metadata(self):
         plan = {"serviceGraph": {"services": [{"id": "gateway", "port": 4100},
-                                               {"id": "marketplace", "port": 5170}]},
+                                               {"id": "marketplace", "port": 5070}]},
                 "configPatches": [{"path": "/platform/adapterOptions", "json": json.dumps({
                     "serviceTransport": {"services": {
                         "gateway": {"url": "http://127.0.0.1:4100"},
-                        "marketplace": {"url": "http://127.0.0.1:5170"},
+                        "marketplace": {"url": "http://127.0.0.1:5070"},
                     }},
                 })}]}
         assert_root_offset(plan, {"gateway": 4000, "marketplace": 5070},
                            {"gateway": "http://127.0.0.1:4000",
                             "marketplace": "http://127.0.0.1:5070"}, 100, "secondary root")
         plan["serviceGraph"]["services"][1]["port"] = 5270
-        with self.assertRaisesRegex(RuntimeError, "service ports"):
+        with self.assertRaisesRegex(RuntimeError, "service graph metadata"):
             assert_root_offset(plan, {"gateway": 4000, "marketplace": 5070},
                                {"gateway": "http://127.0.0.1:4000",
                                 "marketplace": "http://127.0.0.1:5070"}, 100, "secondary root")
 
     def test_root_offset_preserves_external_transport_urls(self):
         plan = {"serviceGraph": {"services": [{"id": "gateway", "port": 4100},
-                                               {"id": "marketplace", "port": 5170}]},
+                                               {"id": "marketplace", "port": 5070}]},
                 "configPatches": [{"path": "/platform/adapterOptions", "json": json.dumps({
                     "serviceTransport": {"services": {
                         "gateway": {"url": "http://127.0.0.1:4100"},
-                        "marketplace": {"url": "http://127.0.0.1:5170"},
+                        "marketplace": {"url": "http://127.0.0.1:5070"},
                         "marketplace-registry": {"url": "http://127.0.0.1:5071"},
                     }},
                 })}]}
@@ -1360,7 +1591,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
 
         plan["configPatches"][0]["json"] = json.dumps({"serviceTransport": {"services": {
             "gateway": {"url": "http://127.0.0.1:4100"},
-            "marketplace": {"url": "http://127.0.0.1:5170"},
+            "marketplace": {"url": "http://127.0.0.1:5070"},
             "marketplace-registry": {"url": "https://registry.example.test:5071/api"},
         }}})
 
@@ -1370,7 +1601,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             "path": "/platform/adapterOptions/serviceTransport/services/marketplace-registry/url",
             "json": '"https://changed.example.test:5071/api"',
         })
-        with self.assertRaisesRegex(RuntimeError, "external service transport"):
+        with self.assertRaisesRegex(RuntimeError, "service transport URLs changed"):
             assert_root_offset(plan, base_ports, base_transport, 100, "secondary root")
 
     def test_service_transport_urls_include_nested_plan_overrides(self):
@@ -2128,15 +2359,73 @@ class InstallerCaseStepsTest(unittest.TestCase):
             self.assertEqual(stable_contract.read_bytes(), b"pre-existing stable-root bytes\n")
             self.assertEqual(stable_contract.stat().st_mode & 0o777, 0o640)
 
+    def test_gateway_allocation_uses_private_registry_seeded_with_primary_only(self):
+        with tempfile.TemporaryDirectory(prefix="journey-private-gateway-registry-") as temp:
+            parent = Path(temp)
+            primary = parent / "root-a"
+            version = primary / "versions" / "1.0.0-test"
+            receipt_path = version / ".kb/v2/receipt.json"
+            receipt_path.parent.mkdir(parents=True)
+            receipt_path.write_text(json.dumps({
+                "installationId": "install-root-a",
+                "verification": {"hostHealthUrl": "http://127.0.0.1:4000/health"},
+            }), encoding="utf-8")
+            (primary / "current").symlink_to(Path("versions") / version.name)
+            outer_xdg = str(parent / "outer-xdg")
+            primary_row = {
+                "platformRoot": str(primary / "current"),
+                "installationId": "install-root-a",
+                "url": "http://127.0.0.1:4000",
+            }
+            source_registry_path = Path(outer_xdg) / "kb-create" / "gateway-roots.json"
+            source_registry_path.parent.mkdir(parents=True)
+            source_registry_path.write_text(json.dumps({"schema": 2, "roots": [
+                primary_row,
+                {"platformRoot": str(parent / "other-root"),
+                 "installationId": "install-other", "url": "http://127.0.0.1:4100"},
+            ]}), encoding="utf-8")
+            source_registry_before = source_registry_path.read_bytes()
+            seen = []
+
+            def run_command(args, *, env, **kwargs):
+                seen.append((args, env))
+                return subprocess.CompletedProcess(args, 0, "ok", "")
+
+            isolated = isolated_gateway_registry_runner(
+                primary_root=primary, env={"XDG_DATA_HOME": outer_xdg}, run_command=run_command)
+            result = isolated(["kb-create", "plan"])
+
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(seen[0][1]["XDG_DATA_HOME"], str(parent / "pc001-gateway-xdg-data"))
+            self.assertEqual(seen[0][1]["XDG_DATA_HOME"] != outer_xdg, True)
+            registry_path = parent / "pc001-gateway-xdg-data" / "kb-create" / "gateway-roots.json"
+            registry = json.loads(registry_path.read_text(encoding="utf-8"))
+            self.assertEqual(registry["schema"], 2)
+            self.assertEqual(registry["roots"], [primary_row])
+            self.assertEqual(source_registry_path.read_bytes(), source_registry_before)
+            self.assertEqual(registry_path.stat().st_mode & 0o777, 0o600)
+
+    # case: PC-001.10
+    def test_gateway_registry_root_matches_install_root_through_current_symlink(self):
+        with tempfile.TemporaryDirectory(prefix="journey-gateway-current-root-") as temp:
+            root = Path(temp) / "platform"
+            version = root / "versions" / "1.0.0-test"
+            version.mkdir(parents=True)
+            (root / "current").symlink_to(Path("versions") / version.name)
+
+            self.assertTrue(same_platform_root(str(root / "current"), root))
+            self.assertFalse(same_platform_root(str(root / "unrelated"), root))
+
     def test_gateway_allocation_step_checks_default_allocation_and_explicit_override(self):
         with tempfile.TemporaryDirectory(prefix="journey-gateway-allocation-") as temp:
             parent = Path(temp)
             primary, automatic, explicit = parent / "root-a", parent / "root-b", parent / "root-c"
             index = parent / "release-index.json"
             index.write_text("{}")
-            for root, port, service_port in ((primary, 4000, 5070), (automatic, 4100, 5170)):
+            for root, port, service_port in ((primary, 4000, 5070), (automatic, 4200, 5070)):
                 (root / ".kb/v2").mkdir(parents=True)
                 (root / ".kb/v2/receipt.json").write_text(json.dumps({
+                    "installationId": f"install-{root.name}",
                     "verification": {"hostHealthUrl": f"http://127.0.0.1:{port}/health"},
                     "plan": {"request": {"platformRoot": str(root), "gatewayUrl": f"http://127.0.0.1:{port}",
                                             "serviceTransportURLs": {"marketplace-registry": "http://127.0.0.1:5071"}},
@@ -2155,7 +2444,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             calls = []
             install_requests = []
 
-            def run_command(args):
+            def run_command(args, *, env=None, **kwargs):
                 calls.append(args)
                 command = args[1]
                 if command == "install":
@@ -2171,16 +2460,16 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 if command == "plan":
                     root = Path(args[args.index("--platform-root") + 1])
                     port = int(args[args.index("--gateway-url") + 1].rsplit(":", 1)[1]) if "--gateway-url" in args else (
-                        4300 if root.name == "root-d" else 4100)
+                        4100 if root.name == "root-d" else 4200)
                     plan_request = {"platformRoot": str(root), "gatewayUrl": f"http://127.0.0.1:{port}"}
-                    external_url = None
+                    external_url = "http://127.0.0.1:5071"
                     if "--config" in args:
                         config = json.loads(Path(args[args.index("--config") + 1]).read_text())
                         plan_request["serviceTransportURLs"] = config.get("serviceTransportURLs", {})
                         external_url = plan_request["serviceTransportURLs"].get("marketplace-registry")
                     services = {
                         "gateway": {"url": f"http://127.0.0.1:{port}"},
-                        "marketplace": {"url": f"http://127.0.0.1:{port + 1070}"},
+                        "marketplace": {"url": "http://127.0.0.1:5070"},
                     }
                     if external_url:
                         services["marketplace-registry"] = {"url": external_url}
@@ -2188,7 +2477,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                                         "host": {"healthUrl": f"http://127.0.0.1:{port}/health"},
                                         "serviceGraph": {"services": [
                                             {"id": "gateway", "port": port},
-                                            {"id": "marketplace", "port": port + 1070},
+                                            {"id": "marketplace", "port": 5070},
                                         ]}, "configPatches": [{"path": "/platform/adapterOptions", "json": json.dumps({
                                             "serviceTransport": {"services": services},
                                         })}]}}
@@ -2201,19 +2490,26 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 (active / ".kb/v2").mkdir(parents=True)
                 services = {
                     "gateway": {"url": f"http://127.0.0.1:{port}"},
-                    "marketplace": {"url": f"http://127.0.0.1:{int(port) + 1070}"},
+                    "marketplace": {"url": "http://127.0.0.1:5070"},
                 }
                 for service_id, url in request.get("serviceTransportURLs", {}).items():
                     services[service_id] = {"url": url}
-                receipt = {"verification": {"hostHealthUrl": f"http://127.0.0.1:{port}/health"},
+                receipt = {"installationId": f"install-{root.name}",
+                           "verification": {"hostHealthUrl": f"http://127.0.0.1:{port}/health"},
                            "plan": {"request": request,
                              "serviceGraph": {"services": [
                                {"id": "gateway", "port": int(port)},
-                               {"id": "marketplace", "port": int(port) + 1070},
+                               {"id": "marketplace", "port": 5070},
                            ]}, "configPatches": [{"path": "/platform/adapterOptions", "json": json.dumps({
                                "serviceTransport": {"services": services},
                            })}]}}
                 (active / ".kb/v2/receipt.json").write_text(json.dumps(receipt))
+                registry_path = Path(env["XDG_DATA_HOME"]) / "kb-create" / "gateway-roots.json"
+                registry = json.loads(registry_path.read_text())
+                registry["roots"].append({"platformRoot": str(root / "current"),
+                                           "installationId": f"install-{root.name}",
+                                           "url": f"http://127.0.0.1:{port}"})
+                registry_path.write_text(json.dumps(registry))
                 payload = {"receipt": receipt, "shim": {"linked": False, "owner": str(primary.resolve())}}
                 records = [
                     {"ok": True, "data": {"phase": "Install packages", "state": "completed"}},
@@ -2222,20 +2518,57 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 ]
                 return subprocess.CompletedProcess(args, 0, jsonl.encode_jsonl_records(records), "")
 
+            registry_root = parent / "outer-xdg" / "kb-create"
+            registry_root.mkdir(parents=True)
+            primary_row = {"platformRoot": str(primary / "current"),
+                           "installationId": "install-root-a", "url": "http://127.0.0.1:4000"}
+            (registry_root / "gateway-roots.json").write_text(json.dumps({"schema": 2, "roots": [primary_row]}))
+            isolated_runner = isolated_gateway_registry_runner(
+                primary_root=primary, env={"XDG_DATA_HOME": str(registry_root.parent)},
+                run_command=run_command)
+            isolated_registry = parent / "pc001-gateway-xdg-data" / "kb-create" / "gateway-roots.json"
+            registry_data = json.loads(isolated_registry.read_text())
+            registry_data["roots"].append({"platformRoot": str(automatic / "current"),
+                                             "installationId": "install-root-b",
+                                             "url": "http://127.0.0.1:4200"})
+            isolated_registry.write_text(json.dumps(registry_data))
             journey = run_gateway_allocation_step(mode="local", launcher="kb-create", stable_index=index,
                                                   primary_root=primary, automatic_root=automatic,
-                                                  explicit_root=explicit, run_command=run_command)
+                                                  explicit_root=explicit, run_command=isolated_runner)
 
         self.assertEqual(journey.steps[0].cases, ["PC-001.10", "PC-001.16"])
         self.assertEqual(journey.steps[0].status, "PASS", journey.steps[0].message)
         self.assertEqual([call[1] for call in calls], ["stop", "plan", "install", "plan", "plan", "status", "stop"])
-        self.assertEqual(calls[1][calls[1].index("--gateway-url") + 1], "http://127.0.0.1:4200")
+        self.assertEqual(calls[1][calls[1].index("--gateway-url") + 1], "http://127.0.0.1:4300")
         self.assertEqual(calls[2][calls[2].index("--project-root") + 1],
                          str(explicit.parent / "pc001-explicit-gateway-project"))
-        self.assertEqual(install_requests[0]["gatewayUrl"], "http://127.0.0.1:4200")
+        self.assertEqual(install_requests[0]["gatewayUrl"], "http://127.0.0.1:4300")
         self.assertEqual(install_requests[0]["serviceTransportURLs"],
-                         {"marketplace-registry": "http://127.0.0.1:5071"})
+                         {"marketplace": "http://127.0.0.1:5070",
+                          "marketplace-registry": "http://127.0.0.1:5071"})
         self.assertEqual(calls[3][calls[3].index("--platform-root") + 1], str(explicit.parent / "root-d"))
+
+    def test_occupied_gateway_port_context_holds_and_releases_listener(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+
+        with occupied_loopback_gateway_port(port):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as competing:
+                with self.assertRaises(OSError):
+                    competing.bind(("127.0.0.1", port))
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as released:
+            released.bind(("127.0.0.1", port))
+
+    def test_pc001_requires_both_blocked_port_plans_to_select_4200(self):
+        expected = {"request": {"gatewayUrl": "http://127.0.0.1:4200"}}
+        assert_pc001_blocked_gateway_plans(expected, expected)
+        wrong_but_consistent = {"request": {"gatewayUrl": "http://127.0.0.1:4100"}}
+        with self.assertRaisesRegex(RuntimeError, "expected the occupied-port preview"):
+            assert_pc001_blocked_gateway_plans(wrong_but_consistent, wrong_but_consistent)
+        with self.assertRaisesRegex(RuntimeError, "configured plan changed"):
+            assert_pc001_blocked_gateway_plans(expected, wrong_but_consistent)
 
     def test_port_conflict_claim_binds_the_gateway_port_from_the_plan(self):
         with tempfile.TemporaryDirectory(prefix="journey-port-conflict-") as temp:
@@ -2849,7 +3182,8 @@ class InstallerCaseStepsTest(unittest.TestCase):
 
             with patch.dict(os.environ, {"KB_JOURNEY_RUNNER_SELECTOR": "service-local:explore"}), \
                     patch("installer_case_steps.installer_scenario_resources",
-                          return_value=[case_catalog_root()]):
+                          return_value=[case_catalog_root()]), \
+                    patch("installer_case_steps.isolated_gateway_registry_runner", return_value=fail_every_command):
                 journey = run_installer_case_steps(mode="local", launcher="kb-create", stable_index=stable,
                                                    update_index=update, jump_index=jump, canary_index=canary,
                                                    platform_root=installed,
@@ -2863,7 +3197,8 @@ class InstallerCaseStepsTest(unittest.TestCase):
                         "S-181.3", "S-181.4", "S-181.5", "S-181.6", "S-181.7", "S-025.1", "S-025.2", "S-054.23",
                         "S-025.3", "S-025.4", "S-025.5", "S-025.6", "S-191.7",
                         "S-053.2", "S-053.3", "S-053.4", "S-053.5", "S-053.6", "S-053.7", "S-053.8",
-                        "S-187.4", "S-187.5", "S-187.6", "S-187.9", "S-187.11", "S-187.12", "S-124.14"}
+                        "S-187.4", "S-187.5", "S-187.6", "S-187.9", "S-187.11", "S-187.12", "S-124.14",
+                        "S-316.4", "S-348.1", "S-348.2", "S-348.3", "S-348.5", "S-348.6"}
             self.assertEqual(set(claims), expected)
             self.assertEqual(owners["S-023.17"], "install, update twice, restart, and uninstall inside a fresh container")
             blocked = {"PC-001.5", "S-023.16", "S-223.3", "S-181.6"}

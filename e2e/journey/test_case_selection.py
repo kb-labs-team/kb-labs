@@ -317,14 +317,14 @@ class CaseJourneySelectionTests(unittest.TestCase):
                 "prerequisiteSteps": [], "prerequisiteFlows": [],
                 "stepSources": ["e2e/journey/service_runner.py"], "capabilities": ["gateway"],
                 "composeProfiles": [],
-                "selectedOwningSteps": {"platform readiness (gateway + project workflow)": ["S-042.1"]},
+                "selectedOwningSteps": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
                 "selectedOwningStepsByRunner": {
                     "service-local:explore": {
-                        "platform readiness (gateway + project workflow)": ["S-042.1"]},
+                        "platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
                     "service-secured:explore": {
-                        "platform readiness (gateway + project workflow)": ["S-042.1"]},
+                        "platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
                 },
-                "selectedClaimOwners": {"platform readiness (gateway + project workflow)": ["S-042.1"]},
+                "selectedClaimOwners": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
             })
 
     # case: S-262.8
@@ -436,7 +436,7 @@ class CaseJourneySelectionTests(unittest.TestCase):
             [coverage("local", source="e2e/journey/secured_connection_steps.py")], "S-042.1", "secured"), [])
 
     # case: S-262.8
-    def test_empty_project_studio_claim_keeps_its_local_runner_and_owning_step(self):
+    def test_selected_project_studio_claim_keeps_its_local_runner_and_owning_step(self):
         root = Path(__file__).resolve().parents[2]
         source = "e2e/journey/runner.py"
         line = next(line for line, declaration in _case_declarations(source, root).items()
@@ -451,14 +451,11 @@ class CaseJourneySelectionTests(unittest.TestCase):
 
         local = selection_from_coverage(results, "S-120.1", mode="local", requested_runners="")
         self.assertEqual(local["runners"], ["service-local:explore"])
-        self.assertEqual(local["selectedClaimOwners"], {"Studio dashboard with empty project registry": ["S-120.1"]})
-        self.assertIn("Studio workflow history with empty Project B", local["prerequisiteSteps"])
+        self.assertEqual(local["selectedClaimOwners"], {"Studio dashboard with selected project": ["S-120.1"]})
+        self.assertIn("studio-project-dashboard", local["capabilities"])
+        self.assertEqual(local["prerequisiteSteps"], [])
         self.assertNotIn("Studio late browser verdict", local["prerequisiteSteps"])
-        self.assertIn("Studio shell", local["prerequisiteSteps"])
-        self.assertIn("install plugin cron fixture", local["prerequisiteSteps"])
-        self.assertIn("inspect failed step and error", local["prerequisiteSteps"])
-        self.assertIn("start failing workflow", local["prerequisiteSteps"])
-        self.assertIn("discover installed project workflow definitions", local["prerequisiteSteps"])
+        self.assertNotIn("Studio workflow history with empty Project B", local["prerequisiteSteps"])
         self.assertEqual(runners_for_case_selection(results, "S-120.1", "secured"), [])
     def test_studio_workflow_table_claim_has_literal_owner_and_late_browser_prerequisite(self):
         root = Path(__file__).resolve().parents[2]
@@ -685,12 +682,12 @@ class CaseJourneySelectionTests(unittest.TestCase):
             "prerequisiteSteps": [], "prerequisiteFlows": [],
             "stepSources": ["e2e/journey/service_runner.py"], "capabilities": ["gateway"],
             "composeProfiles": [],
-            "selectedOwningSteps": {"platform readiness (gateway + project workflow)": ["S-042.1"]},
+            "selectedOwningSteps": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
             "selectedOwningStepsByRunner": {
-                "service-local:explore": {"platform readiness (gateway + project workflow)": ["S-042.1"]},
-                "service-secured:explore": {"platform readiness (gateway + project workflow)": ["S-042.1"]},
+                "service-local:explore": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
+                "service-secured:explore": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
             },
-            "selectedClaimOwners": {"platform readiness (gateway + project workflow)": ["S-042.1"]},
+            "selectedClaimOwners": {"platform readiness (gateway + baseline project and selected services)": ["S-042.1"]},
         })
 
     def test_rejects_unknown_case_or_step_id_by_name(self):
@@ -804,7 +801,7 @@ class CaseJourneySelectionTests(unittest.TestCase):
             "KB_JOURNEY_CASES": "S-120.1",
             "KB_JOURNEY_SELECTED_STEPS": "S-120.1",
             "KB_JOURNEY_SELECTED_OWNING_STEPS": json.dumps({
-                "Studio dashboard with empty project registry": ["S-120.1"],
+                "Studio dashboard with selected project": ["S-120.1"],
             }),
         }
         with patch.dict(os.environ, {
@@ -815,7 +812,7 @@ class CaseJourneySelectionTests(unittest.TestCase):
             other_runner = Journey("local", "s120-non-owner")
             calls = []
             result = other_runner.step(
-                "Studio dashboard with empty project registry", "studio",
+                "Studio dashboard with selected project", "studio-project-dashboard",
                 lambda: calls.append("ran"), cases=["S-120.1"],
                 runners=("service-local:explore",),
             )
@@ -827,12 +824,12 @@ class CaseJourneySelectionTests(unittest.TestCase):
                 **base,
                 "KB_JOURNEY_RUNNER_SELECTOR": "service-local:explore",
                 "KB_JOURNEY_SELECTED_COMPLETION_OWNERS": json.dumps({
-                    "Studio dashboard with empty project registry": ["S-120.1"],
+                    "Studio dashboard with selected project": ["S-120.1"],
                 }),
         }, clear=False):
             owner_runner = Journey("local", "s120-owner")
             result = owner_runner.step(
-                "Studio dashboard with empty project registry", "studio",
+                "Studio dashboard with selected project", "studio-project-dashboard",
                 lambda: None, cases=["S-120.1"], runners=("service-local:explore",),
             )
         self.assertEqual(result.status, "PASS")

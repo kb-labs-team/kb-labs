@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"testing"
 	"time"
+
+	"github.com/kb-labs/create/v2/contracts"
 )
 
 // packageTagPattern matches the immutable candidate tag the delivery workflow
@@ -124,7 +126,7 @@ func TestPublishedV2JourneyInstallsUpdatesAndRunsTheHost(t *testing.T) {
 	if output, code := run(t, launcher, args...); code != 0 {
 		t.Fatalf("V2 apply exited %d:\n%s", code, output)
 	}
-	for _, path := range []string{filepath.Join(platform, ".kb", "v2", "receipt.json"), filepath.Join(platform, ".kb", "kb.config.jsonc"), filepath.Join(project, ".kb", "kb.config.jsonc")} {
+	for _, path := range []string{filepath.Join(platform, ".kb", "v2", "receipt.json"), filepath.Join(platform, contracts.GeneratedRuntimeConfigPath()), filepath.Join(project, ".kb", "kb.config.jsonc")} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("V2 install artifact %s is missing: %v", path, err)
 		}

@@ -128,6 +128,7 @@ func TestUpdateBadChecksumIndexReturnsCataloguedApplyFailure(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	source := testReleaseCatalog(t, "2.0.0")
+	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`}}
 	source.Platforms[0].Binaries[0].URL = server.URL + "/kb-create"
 	digest := sha256.Sum256(goodBinary)
 	source.Platforms[0].Binaries[0].SHA256 = hex.EncodeToString(digest[:])
@@ -156,7 +157,7 @@ func TestUpdateBadChecksumIndexReturnsCataloguedApplyFailure(t *testing.T) {
 	}
 	_, failure, exitCode, _ := executeForTest(t, operationTestSetup{
 		Operation: "update", Index: indexPath, JSON: true,
-		Direct: directRequest{PlatformRoot: inst.root, PlatformVersion: "2.0.0", SDKVersion: "2.0.0", Policy: "compatible"},
+		Direct: directRequest{PlatformRoot: inst.root, PlatformVersion: "2.0.0", SDKVersion: "2.0.0", Policy: "compatible", GatewayURL: freeTestGatewayURL(t)},
 		RuntimeDeps: &runtime.Dependencies{Artifacts: artifacts.Composite{
 			Binaries: artifacts.Binaries{Root: inst.root, CacheRoot: cacheRoot, Client: server.Client()},
 		}},
@@ -220,6 +221,7 @@ func TestUpdateBadPackageChecksumPreservesSharedStateAndReturnsOperationFailure(
 	t.Cleanup(server.Close)
 
 	source := testReleaseCatalog(t, "2.0.0")
+	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`}}
 	source.Platforms[0].Tarball = server.URL + "/platform.tgz"
 	source.Platforms[0].SHA256 = hex.EncodeToString(platformDigest[:])
 	source.SDKs[0].Tarball = server.URL + "/sdk.tgz"
@@ -262,7 +264,7 @@ func TestUpdateBadPackageChecksumPreservesSharedStateAndReturnsOperationFailure(
 	}
 	_, failure, exitCode, _ := executeForTest(t, operationTestSetup{
 		Operation: "update", Index: indexPath, JSON: true,
-		Direct: directRequest{PlatformRoot: inst.root, PlatformVersion: "2.0.0", SDKVersion: "2.0.0", Policy: "compatible"},
+		Direct: directRequest{PlatformRoot: inst.root, PlatformVersion: "2.0.0", SDKVersion: "2.0.0", Policy: "compatible", GatewayURL: freeTestGatewayURL(t)},
 		RuntimeDeps: &runtime.Dependencies{Artifacts: artifacts.Composite{
 			Packages: packageInstaller,
 			Binaries: artifacts.Binaries{Root: inst.root, CacheRoot: sharedCache, Client: server.Client()},
@@ -322,6 +324,8 @@ func TestPlanPreviewRetainsInstalledMarketplaceAdaptersFromActiveLock(t *testing
 	}
 
 	source := testReleaseCatalog(t, "2.0.0")
+	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`}}
+	source.Platforms[0].Host = testHostOnFreePort(t)
 	source.Adapters = append(source.Adapters, catalog.Adapter{Component: catalog.Component{
 		ID: adapterID, Version: packageManifest.Version, Package: packageManifest.Name,
 		Tarball: "https://example.test/vibeproxy.tgz", SHA256: "vibeproxy",
@@ -344,6 +348,7 @@ func TestPlanPreviewRetainsInstalledMarketplaceAdaptersFromActiveLock(t *testing
 		Platform:     contracts.VersionSelector{Version: "2.0.0"},
 		SDK:          contracts.VersionSelector{Version: "2.0.0"},
 		Policy:       contracts.PolicyCompatible,
+		GatewayURL:   freeTestGatewayURL(t),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -406,6 +411,7 @@ func TestUpdateDownloadFailurePreservesActiveInstallation(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	source := testReleaseCatalog(t, "2.0.0")
+	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`}}
 	source.Platforms[0].Binaries[0].URL = server.URL + "/kb-create"
 	source.Platforms[0].Binaries[0].SHA256 = strings.Repeat("0", 64)
 	sealed, err := sealTestCatalog(t, source)
@@ -426,7 +432,7 @@ func TestUpdateDownloadFailurePreservesActiveInstallation(t *testing.T) {
 	}
 	_, failure, exitCode, _ := executeForTest(t, operationTestSetup{
 		Operation: "update", Index: indexPath, JSON: true,
-		Direct: directRequest{PlatformRoot: inst.root, PlatformVersion: "2.0.0", SDKVersion: "2.0.0", Policy: "compatible"},
+		Direct: directRequest{PlatformRoot: inst.root, PlatformVersion: "2.0.0", SDKVersion: "2.0.0", Policy: "compatible", GatewayURL: freeTestGatewayURL(t)},
 		RuntimeDeps: &runtime.Dependencies{Artifacts: artifacts.Composite{
 			Binaries: artifacts.Binaries{Root: inst.root, CacheRoot: cacheRoot, Client: server.Client()},
 		}},
@@ -514,7 +520,7 @@ func assertEqualVersionUpdateDoesNotRequireProjectDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	active.Plan.Schema, active.Plan.PlatformChannel = contracts.ResolvedPlanSchema, "stable"
-	active.Plan.Request = contracts.InstallRequest{PlatformRoot: inst.root, ProjectRoot: projectRoot}
+	active.Plan.Request = contracts.InstallRequest{PlatformRoot: inst.root, ProjectRoot: projectRoot, GatewayURL: freeTestGatewayURL(t)}
 	active.Plan.Request, err = active.Plan.Request.Normalize()
 	if err != nil {
 		t.Fatal(err)
@@ -533,7 +539,9 @@ func assertEqualVersionUpdateDoesNotRequireProjectDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	index, err := sealTestCatalog(t, testReleaseCatalog(t, "3.2.0"))
+	source := testReleaseCatalog(t, "3.2.0")
+	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`}}
+	index, err := sealTestCatalog(t, source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -623,6 +631,7 @@ func TestUpdateValidationRefusesBeforeReceiptOrSnapshotMutation(t *testing.T) {
 			}
 
 			index := testReleaseCatalog(t, test.target)
+			index.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`}}
 			sealed, err := sealTestCatalog(t, index)
 			if err != nil {
 				t.Fatal(err)
@@ -636,7 +645,7 @@ func TestUpdateValidationRefusesBeforeReceiptOrSnapshotMutation(t *testing.T) {
 				t.Fatal(err)
 			}
 			requestPath := filepath.Join(t.TempDir(), "request.json")
-			request, _ := json.Marshal(contracts.InstallRequest{PlatformRoot: inst.root, Platform: contracts.VersionSelector{Version: test.target}, Policy: contracts.PolicyCompatible})
+			request, _ := json.Marshal(contracts.InstallRequest{PlatformRoot: inst.root, Platform: contracts.VersionSelector{Version: test.target}, Policy: contracts.PolicyCompatible, GatewayURL: freeTestGatewayURL(t)})
 			if err := os.WriteFile(requestPath, request, 0o600); err != nil {
 				t.Fatal(err)
 			}

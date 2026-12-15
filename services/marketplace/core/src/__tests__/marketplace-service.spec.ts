@@ -969,7 +969,10 @@ describe('MarketplaceService', () => {
       expect(storeResolve).not.toHaveBeenCalled();
       expect(result.installed[0]?.primaryKind).toBe('adapter');
       const lock = await readMarketplaceLock(tmpDir, new DiagnosticCollector());
-      expect(lock?.adapters?.[packageId]?.resolvedPath).toBe('./packages/platform-adapter');
+      expect(lock?.adapters?.[packageId]).toMatchObject({
+        source: 'marketplace',
+        resolvedPath: './packages/platform-adapter',
+      });
     });
 
     it('rejects an adapter package whose manifest identity differs from its package name', async () => {
@@ -1245,6 +1248,24 @@ describe('MarketplaceService', () => {
   // ── link / unlink ────────────────────────────────────────────────────
 
   describe('link', () => {
+    // case: S-294.3
+    it('links and removes a local platform adapter without mutating its package', async () => {
+      const packageId = '@kb-labs/adapters-local-test';
+      const dir = await createAdapterDir(tmpDir, 'local-adapter', packageId);
+      const service = makeMarketplaceService({ platformRoot: tmpDir, source: createMockSource(new Map()) });
+
+      const result = await service.link({ scope: 'platform' }, path.relative(tmpDir, dir));
+      expect(result).toMatchObject({ id: packageId, primaryKind: 'adapter', source: 'local' });
+      expect((await service.list({ scope: 'platform' }, { kind: 'adapter' })).map(entry => entry.id)).toContain(packageId);
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector()))?.adapters?.[packageId]).toMatchObject({
+        source: 'local', link: './packages/local-adapter', enabled: true,
+      });
+
+      await service.unlink({ scope: 'platform' }, packageId);
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector()))?.adapters?.[packageId]).toBeUndefined();
+      expect(JSON.parse(await fs.readFile(path.join(dir, 'package.json'), 'utf8')).name).toBe(packageId);
+    });
+
     it('links a local plugin directory', async () => {
       const { dir } = await createPluginDir(tmpDir, 'local-plugin', '@kb-labs/local-plugin');
       const source = createMockSource(new Map());
@@ -1410,7 +1431,7 @@ describe('MarketplaceService', () => {
 
       const entry = await service.getEntry({ scope: "platform" }, '@kb-labs/entry-get');
       expect(entry).not.toBeNull();
-      expect(entry!.version).toBe('1.0.0');
+      expect(entry).toMatchObject({ version: '1.0.0' });
 
       const missing = await service.getEntry({ scope: "platform" }, '@kb-labs/ghost');
       expect(missing).toBeNull();
@@ -1910,9 +1931,7 @@ describe('mergeScopedEntries — project wins', () => {
 
     expect(entries).toHaveLength(1);
     const winner = entries[0]!;
-    expect(winner.id).toBe('@kb/shared');
-    expect(winner.version).toBe('2.0.0');    // project version
-    expect(winner.scope).toBe('project');
+    expect(winner).toMatchObject({ id: '@kb/shared', version: '2.0.0', scope: 'project' });
 
     expect(diagnostics).toHaveLength(1);
     expect(diagnostics[0]!.code).toBe('MARKETPLACE_SCOPE_COLLISION');
@@ -1925,15 +1944,13 @@ describe('mergeScopedEntries — project wins', () => {
       { scope: 'project',  entries: [makeEntry('@kb/shared', '2.0.0')] },
       { scope: 'platform', entries: [makeEntry('@kb/shared', '1.0.0')] },
     ]);
-    expect(r1[0]!.version).toBe('2.0.0');
-    expect(r1[0]!.scope).toBe('project');
+    expect(r1[0]).toMatchObject({ version: '2.0.0', scope: 'project' });
 
     // Platform entries listed before project
     const { entries: r2 } = mergeScopedEntries([
       { scope: 'platform', entries: [makeEntry('@kb/shared', '1.0.0')] },
       { scope: 'project',  entries: [makeEntry('@kb/shared', '2.0.0')] },
     ]);
-    expect(r2[0]!.version).toBe('2.0.0');
-    expect(r2[0]!.scope).toBe('project');
+    expect(r2[0]).toMatchObject({ version: '2.0.0', scope: 'project' });
   });
 });

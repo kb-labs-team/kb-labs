@@ -19,8 +19,22 @@ import type {
 } from '@kb-labs/scaffold-contracts';
 import { writeScaffoldTransaction } from './scaffold-transaction.js';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const TEMPLATES_ROOT = resolve(here, '..', '..', 'templates');
+/**
+ * The command runs from `src/commands` in development and is bundled into
+ * `dist/index.js` for the installed CLI. Walk both layouts and select the
+ * first packaged templates directory that actually contains entities.
+ */
+export async function resolveTemplatesRoot(moduleUrl = import.meta.url): Promise<string> {
+  const moduleDir = dirname(fileURLToPath(moduleUrl));
+  const candidates = [
+    resolve(moduleDir, '..', '..', 'templates'),
+    resolve(moduleDir, '..', 'templates'),
+  ];
+  for (const candidate of candidates) {
+    if ((await listEntities(candidate)).length > 0) {return candidate;}
+  }
+  return candidates[0]!;
+}
 
 const SCAFFOLD_FLAGS = [
   { name: 'scope', description: 'npm scope, e.g. @my-org' },
@@ -130,7 +144,8 @@ async function runDefault(
 
   const { entity: entityArg, name: nameArg } = parsePositional(input.argv);
 
-  const available = await listEntities(TEMPLATES_ROOT);
+  const templatesRoot = await resolveTemplatesRoot();
+  const available = await listEntities(templatesRoot);
   if (available.length === 0) {
     return validationError(
       'No scaffold templates were found in the platform package.',
@@ -155,7 +170,7 @@ async function runDefault(
     return validationError(`Invalid name "${nameArg}": ${problem}`, 'Name must be lowercase, no spaces, valid npm package name.');
   }
 
-  const entity = await loadEntity(TEMPLATES_ROOT, entityArg);
+  const entity = await loadEntity(templatesRoot, entityArg);
 
   const vars: Record<string, unknown> = {};
   for (const v of entity.variables) {

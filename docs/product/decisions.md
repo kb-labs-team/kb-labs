@@ -1,6 +1,95 @@
 # Product decisions log
 
+## 2026-12-12
+
+### Release 1 requires a no-configuration local install and bundled adapter defaults
+
+A clean local Release 1 installation must provide a working CLI and host
+without an adapter binding, user-written adapter options, or an OpenAI API key.
+The installed platform resolves its declared local defaults, including
+filesystem storage, SQLite document/KV/vector storage, SQLite analytics,
+StateBroker-backed cache/event bus, Pino logging, and persisted log readers.
+OpenAI remains the default LLM and embeddings provider, but credentials are
+external and optional for installation and startup: doctor reports the missing
+key as a warning, and a request that needs OpenAI returns the typed missing
+credentials error without sending a request. The clean-install and component
+selection release contract is S-348, especially S-348.1, S-348.2, and
+S-348.5. S-054 remains the broader adapter behavior catalog; its other cases
+are not pulled into the Release 1 gate by this decision.
+
+The preliminary package scope for the first candidate is the separately
+installed Marketplace plugin `@kb-labs/commit` plus the adapter package
+closure declared by `tools/kb-create/config/platform-release.jsonc` and the
+adapter manifests: `@kb-labs/adapters-fs`, `@kb-labs/adapters-sqlite`
+(including its `kv` and `vector-store` entrypoints),
+`@kb-labs/adapters-analytics-sqlite`, `@kb-labs/adapters-state-broker`,
+`@kb-labs/adapters-eventbus-cache`, `@kb-labs/adapters-pino`,
+`@kb-labs/adapters-log-ringbuffer`, `@kb-labs/adapters-log-document`,
+`@kb-labs/adapters-service-transport-http`, and `@kb-labs/adapters-openai`
+(including embeddings). This is a planning baseline, not evidence that these
+packages have already been published together or passed a clean candidate
+install. Record the exact package versions and sealed release-index identity
+from candidate evidence before claiming that set as published.
+
+S-348 is `planned` and `release: true`, so its clean-install and no-config
+adapter obligations remain outstanding. PC-001 and S-054 are deliberately not
+promoted wholesale: their larger case scopes include secured installation,
+updates, provider replacement, and other behavior outside this focused gate.
+The coverage command currently gates active release cases only; planned
+release cases remain obligations and must be reviewed explicitly until their
+installed journeys pass and the cases can be activated. Release cases:
+S-348.1, S-348.2, S-348.5, S-350.1–S-350.5. Related non-gating
+provider-credential contracts remain in S-054.5, S-054.8, S-054.24, and
+S-054.25.
+
 ## 2026-12-11
+
+### Release 1: a selectable local platform for one developer
+
+Release 1 is for a developer working locally on macOS or Linux without a human
+login. The installer always provides the CLI and lets the user choose Workflow,
+MCP, and Studio. It resolves the dependencies of each selection and starts the
+selected components; CLI-only use remains possible. Each selected component
+must work in its supported combination. The first release requires local runs
+on both supported operating systems; secured runs are supplemental, not a
+release gate.
+
+The release promises a usable install and health diagnostics; multiple local
+projects with isolated project state and an unambiguous current project; and
+installation, use, removal, and a local authoring loop for plugins. Platform
+adapters can be installed and selected, and an author can build, link, select,
+and exercise an adapter locally. Adapter bindings are platform-wide. The Commit
+plugin remains a representative separately installed product example.
+
+When selected, Workflow supports a manual run with inputs, visible outcome,
+history, and failure details; MCP exposes and runs a tool for the chosen
+project; Studio opens locally and supports project selection and the selected
+capabilities. Basic local logs let users find a failure by time, level, or
+execution/correlation ID without exposing secrets. Basic analytics means run
+status, time, duration and failure, plus token usage when available; it does
+not require a general analytics platform.
+
+Secured access and teams, remote workspaces, public publishing of authored
+extensions, workflow schedules and webhooks, platform updates and rollback,
+advanced plugin version management, an exhaustive execution-backend matrix,
+and advanced analytics are outside the Release 1 gate. Existing cases and
+implementations may remain available without being promised by this release.
+Safe uninstall and actionable failures remain in scope. This decision narrows
+and supersedes the release-scope list in the 2026-10-22 decision below; other
+decisions remain in force unless they conflict with this scope.
+
+Case applicability describes where a case applies, not which optional
+components every installation contains. A selected component's release cases
+must be verified using a profile that includes it, while the CLI-only profile
+must also work. Planned release cases are outstanding product obligations, not
+evidence of implementation or a passing release. The current coverage tooling
+gates active release cases and does not by itself enforce completion of planned
+obligations or component selection; release readiness must review both until
+the tooling supports those dimensions.
+
+Cases: S-003, S-010, S-043, S-196, S-270, S-292, S-346, S-347,
+S-348, S-349. The case frontmatter and steps define the complete current set;
+this list highlights the new or central obligations rather than replacing it.
 
 ### Filesystem storage publishes durable file replacements atomically
 
@@ -368,7 +457,7 @@ diagnosed by the index owner. Cases: PC-001.10, PC-001.12, PC-001.16, S-025.8.
 
 ### Marketplace npm endpoints come from platform source configuration
 
-The npm source URL is explicit in the installed platform configuration: Release 1 declares npmjs, and `kb-create --marketplace-npm-url` replaces it for a mirror. Marketplace resolution does not inherit npmrc or `NPM_CONFIG_REGISTRY`; those settings affect package-manager operations but must not silently change the source used to resolve Marketplace identities. This keeps the URL visible in status/doctor and stable across updates. Cases: S-268.6, S-268.12.
+The npm source URL is explicit in the installed platform configuration: Release 1 declares npmjs, and `kb-create --marketplace-npm-url` replaces it for a mirror. When no Marketplace-specific npm URL is supplied, an explicit `--registry` also selects the Marketplace npm source, as described by S-285.14. Ambient npmrc, `npm_config_registry`, and `NPM_CONFIG_REGISTRY` settings affect package-manager operations only; they must not silently change the source used to resolve Marketplace identities. This keeps the URL visible in status/doctor and stable across updates. Cases: S-268.6, S-268.12, S-285.14.
 
 ## 2026-10-22
 
@@ -1209,9 +1298,11 @@ Cases: PC-001.10–PC-001.11, S-025.9.
 
 When a machine installs another host profile without `--gateway-url`, kb-create
 reuses the release Gateway address if no installed root claims it. Otherwise it
-allocates the next free 100-port offset. The allocated origin is stored in the
-resolved plan and receipt; every declared service port and transport URL uses
-that same offset. A stopped root retains its claim; only uninstall releases it.
+allocates the next free 100-port Gateway origin. The allocated origin is stored
+in the resolved plan and receipt; host-managed and project-runtime modules use
+ephemeral loopback addresses and their catalog port metadata does not reserve
+or shift listener ports. Explicit service transport URLs for declared external
+services remain unchanged. A stopped root retains its Gateway claim; only uninstall releases it.
 Update, rollback, and restart preserve the allocation. The
 shim identifies only its current owner, and the host PID record identifies
 only a currently running root; neither enumerates installed roots. Project
@@ -1222,16 +1313,27 @@ planning with `KB_INSTALL_PORT_IN_USE` and a `--gateway-url` hint. An explicit
 `--gateway-url` remains the operator override. Cases:
 PC-001.10, PC-001.12, PC-001.16.
 
-### 2026-10-30: automatic Gateway allocations stay within the local port domain
+### 2026-10-30: automatic Gateway allocations stay within the local port domain (superseded 2026-12-11)
 
 When kb-create selects a Gateway address automatically, it uses 100-port
-boundaries from 4000 through 9900 and accounts for the selected service graph.
-Every nonzero derived service port must remain below the conventional
-ephemeral-port boundary shared by supported Linux and macOS environments. If
-the remaining registered addresses cannot satisfy that constraint, planning
-fails with no allocation instead of choosing an ephemeral service port.
-Explicit `--gateway-url` remains the operator override. Cases: PC-001.10,
-PC-001.16.
+boundaries from 4000 through 9900 and accounts only for installed Gateway
+origins and the actual Gateway listener. This historical decision was
+superseded on 2026-12-11: internal runtime modules bind ephemeral loopback
+addresses, and explicit external service transport URLs are preserved without
+being derived from the Gateway port. Explicit `--gateway-url` remains the
+operator override. Cases: PC-001.10, PC-001.16.
+
+### 2026-12-11: installed runtimes expose only the Gateway listener
+
+The host Gateway is the platform's only externally reachable listener.
+Host-owned modules and project runtimes bind ephemeral loopback addresses and
+publish their actual addresses through service transport at runtime. Installer
+port preflight, automatic allocation, and Gateway URL configuration operate on
+the Gateway only; manifest service port fields remain catalog metadata and do
+not reserve or shift ports. An explicit `serviceTransportURLs` value for a
+declared external service is preserved exactly and is not offset from the
+Gateway address. Explicit Gateway URLs are accepted when they are valid loopback
+origins with a bindable TCP port. Cases: PC-001.16, PC-001.20, S-348.4.
 
 ### Destructive confirmation without a TTY is invalid usage
 

@@ -39,6 +39,8 @@ import { analyticsRoutes, analyticsNavigation } from './modules/analytics/routes
 import { observabilityRoutes, observabilityNavigation } from './modules/observability/routes';
 import { settingsRoutes, settingsNavigation } from './modules/settings/routes';
 import { workflowRoutes, workflowNavigation } from './modules/workflow/routes';
+import { getStudioEnv } from './config/env';
+import { studioComponentEnabled } from './config/components';
 // authRoutes removed — the old fake role-select login was replaced by the real LoginPage above.
 
 type PluginNavRoute = {
@@ -77,7 +79,7 @@ const systemNavigation: NavigationItem[] = [
   pluginsNavigation,
   analyticsNavigation,
   observabilityNavigation,
-  workflowNavigation,
+  ...(studioComponentEnabled(getStudioEnv(), 'workflow') ? [workflowNavigation] : []),
 ];
 
 function LayoutContent() {
@@ -285,7 +287,7 @@ export const router = createBrowserRouter([
       ...analyticsRoutes,
       ...observabilityRoutes,
       ...settingsRoutes,
-      ...workflowRoutes,
+      ...(studioComponentEnabled(getStudioEnv(), 'workflow') ? workflowRoutes : []),
       // Account pages
       {
         path: '/account/sessions',

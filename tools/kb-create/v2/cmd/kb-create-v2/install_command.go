@@ -112,7 +112,15 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		}
 		delete(answers, "platformChannel")
 	}
-	terminal := wizard.IO{In: inputReader, Out: out, PendingSecrets: pendingSecrets, SkipRequirements: skipRequirements, PlatformChannel: channel, ServiceProfile: input.Direct.ServiceProfile, Answers: answers}
+	componentSelection := input.Direct.Components
+	if componentSelection == nil {
+		componentSelection, err = recordedOptionalComponents(root)
+	}
+	if err != nil {
+		return applyCommandResult{}, contracts.NewDiag(contracts.CodeReceiptUnavailable, "the installed component selection could not be read", "check the active install receipt, then rerun `kb-create install`", err)
+	}
+	terminal := wizard.IO{In: inputReader, Out: out, PendingSecrets: pendingSecrets, SkipRequirements: skipRequirements,
+		PlatformChannel: channel, ServiceProfile: input.Direct.ServiceProfile, Components: componentSelection, Answers: answers}
 	request, err := wizard.RequestScenario(source, root, input.ScenarioID, input.Direct.ProjectRoot, terminal)
 	if err != nil {
 		var validation *contracts.RequestValidationError
@@ -205,6 +213,25 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 	return result, nil
 }
 
+func recordedOptionalComponents(installRoot string) (*[]string, error) {
+	activeRoot, err := activePlatformRoot(installRoot)
+	if err != nil {
+		if errors.Is(err, versionroot.ErrPlatformNotInstalled) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	active, err := receipt.Read(activeRoot)
+	if err != nil {
+		return nil, err
+	}
+	selected := []string{}
+	if active.Plan.Request.Components != nil {
+		selected = append(selected, (*active.Plan.Request.Components)...)
+	}
+	return &selected, nil
+}
+
 func validateInstallTarget(root string) *diag.Diag {
 	layout, err := versionroot.New(root)
 	if err != nil {
@@ -248,6 +275,9 @@ func mergeDirectRequest(request contracts.InstallRequest, direct directRequest) 
 	}
 	if direct.Plugins != "" {
 		request.Plugins = fields.Plugins
+	}
+	if direct.Components != nil {
+		request.Components = fields.Components
 	}
 	if direct.Adapters != "" {
 		request.Adapters = fields.Adapters

@@ -165,7 +165,16 @@ def _metrics_with_proc_ready_retry(backend: DockerBackend, container_id: str, ex
     inspected = _inspect_with_single_timeout_retry(
         backend, container_id, timeout=_MONITOR_RECONCILE_INSPECT_TIMEOUT_SECONDS
     )
-    if inspected.get("Id") != expected_id or inspected.get("State", {}).get("Running") is not True:
+    state = inspected.get("State")
+    running = state.get("Running") if isinstance(state, dict) else None
+    if inspected.get("Id") == expected_id and running is False:
+        # A procReady failure can race with normal container shutdown. Exact
+        # identity plus a terminal inspect is sufficient evidence that there
+        # is no live metrics probe to retry; preserve the last live sample.
+        return {"memoryCurrentBytes": None, "memoryPeakBytes": None, "freeDiskBytes": None,
+                "observedAt": datetime.now(timezone.utc).isoformat(),
+                "unavailable": "container had exited before final metrics sampling"}
+    if inspected.get("Id") != expected_id or running is not True:
         raise RuntimeError(
             f"Docker metrics exec for {container_id} failed before procReady; "
             "target identity or running state could not be confirmed for retry"
