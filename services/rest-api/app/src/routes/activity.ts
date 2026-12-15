@@ -9,7 +9,7 @@ import { activityIdentity, readForwardedIdentity } from '@kb-labs/gateway-contra
 
 /** Register the project-runtime Activity endpoint behind Gateway identity verification. */
 export async function registerProjectActivityRoutes(
-  app: FastifyInstance,
+  app: Pick<FastifyInstance, 'post'>,
   options: { projectId?: string; documentDatabase: IDocumentDatabase; config?: IConfig; transport?: IServiceTransport; manifests?: readonly import('@kb-labs/plugin-contracts').ServiceManifest[] },
 ): Promise<void> {
   const service = await createSurfaceActivityService({ docs: options.documentDatabase, config: options.config,
@@ -21,6 +21,7 @@ export async function registerProjectActivityRoutes(
     if (!options.projectId || request.headers['x-kb-project-id'] !== options.projectId || identity.kind !== 'identity') {
       return reply.code(401).send(createUxFailureResult(createErrorEnvelope('KB_AUTH_REQUIRED', {
         correlationId: String(request.id),
+        hint: 'Run `kb auth login --help` to configure Gateway authentication, then retry.',
       })));
     }
     const operation = ACTIVITY_OPERATIONS.find(op => op === request.params.operation);

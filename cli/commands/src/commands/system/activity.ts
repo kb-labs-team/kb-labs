@@ -48,7 +48,9 @@ for (const operation of ACTIVITY_OPERATIONS) {
         }
       }
       catch { return throwSystemCataloguedFailure({ code: 'KB_ACTIVITY_INVALID_INPUT' }); }
-      const raw = globalThis.__KB_RAW_CONFIG__?.gateway as Record<string, unknown> | undefined;
+      const rawConfig: unknown = await ctx.platform.config.getRawConfig();
+      const raw = rawConfig && typeof rawConfig === 'object' && 'gateway' in rawConfig
+        ? rawConfig.gateway as Record<string, unknown> | undefined : undefined;
       const access = raw?.access as Record<string, unknown> | undefined;
       try {
         let result: unknown;

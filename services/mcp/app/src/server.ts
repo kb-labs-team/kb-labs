@@ -301,7 +301,9 @@ export class McpDaemonServer {
           } else if (params.name.startsWith('kb-labs__activity_')) {
             const operation = ACTIVITY_OPERATIONS.find(op => `kb-labs__${op.replaceAll('.', '_')}` === params.name);
             if (!permits || !this.opts.projectId) {
-              result = mcpToolError({ code: 'KB_AUTH_REQUIRED' });
+              result = mcpToolError({ code: 'KB_AUTH_REQUIRED', details: {
+                gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? '<url>',
+              } });
             } else if (!operation) {
               result = mcpToolError({ code: 'KB_ACTIVITY_INVALID_INPUT' });
             } else if (!activityAllowed(operation)) {

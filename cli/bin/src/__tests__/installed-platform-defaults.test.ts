@@ -344,6 +344,10 @@ describe('installed platform adapter defaults', () => {
       gateway?: { access?: { mode?: string }; [key: string]: unknown };
     };
     config.gateway = { ...config.gateway, access: { ...config.gateway?.access, mode: 'local' } };
+    // This fixture also checks the OpenAI credential diagnostic. The workspace
+    // may select a different LLM adapter, so bind the fixture explicitly.
+    config.platform.adapters.llm = '@kb-labs/adapters-openai';
+    if (config.platform.adapterOptions) {delete config.platform.adapterOptions.llm;}
     delete config.platform.adapters.storage;
     if (config.platform.adapterOptions) {delete config.platform.adapterOptions.storage;}
     await writeFile(path.join(platformRoot, '.kb', 'kb.config.jsonc'), `${JSON.stringify(config, null, 2)}\n`);
@@ -362,6 +366,7 @@ describe('installed platform adapter defaults', () => {
     delete env.KB_GATEWAY_URL;
     delete env.GATEWAY_PORT;
     delete env.GATEWAY_HOST;
+    delete env.OPENAI_API_KEY;
     const help = spawnSync(process.execPath, [path.join(workspaceRoot, 'cli/bin/dist/bin.js'), '--help'], {
       cwd: projectRoot,
       env,

@@ -115,6 +115,7 @@ function buildEngine(runId: string, jobId: string, steps: ReturnType<typeof make
     async getRun(id: string) {
       return id === runId ? run : null;
     },
+    async parkAtActivityBoundary() { return false; },
     async markJobStarted() { run.jobs[0].status = 'running'; },
     async markJobCompleted() {
       run.jobs[0].status = 'success';
@@ -127,6 +128,7 @@ function buildEngine(runId: string, jobId: string, steps: ReturnType<typeof make
     async markStepStarted(_r: string, _j: string, stepId: string) {
       const s = steps.find(x => x.id === stepId);
       if (s) {s.status = 'running';}
+      return Boolean(s);
     },
     async markStepCompleted(_r: string, _j: string, stepId: string, outputs?: Record<string, unknown>) {
       const s = steps.find(x => x.id === stepId);
