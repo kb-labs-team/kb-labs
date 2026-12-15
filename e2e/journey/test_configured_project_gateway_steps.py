@@ -19,7 +19,13 @@ class ConfiguredProjectGatewayStepsTest(unittest.TestCase):
 
         def fake_run(args, *, cwd, env, **kwargs):
             calls.append((args, Path(cwd), env))
-            if args[1:3] == ["project", "add"]:
+            if env.get("KB_JOURNEY_GATEWAY_FAULT"):
+                event = "identity" if env["KB_JOURNEY_GATEWAY_FAULT"] == "identity" else "project"
+                Path(env["KB_JOURNEY_GATEWAY_EVIDENCE"]).write_text(json.dumps(event) + "\n")
+                fault_code = ("KB_HOST_IDENTITY_MISMATCH" if event == "identity" else
+                              "KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED")
+                payload, code = {"ok": False, "error": {"code": fault_code, "message": "Rejected"}}, 1
+            elif args[1:3] == ["project", "add"]:
                 project_id = "prj_local" if Path(cwd).name == "local-only-project" else "prj_host"
                 payload = {"ok": True, "data": {"project": {"id": project_id}}}
                 code = 0
@@ -45,12 +51,14 @@ class ConfiguredProjectGatewayStepsTest(unittest.TestCase):
         result = journey.result()
         self.assertEqual(result.status, "PASS", result.first_failure)
         workflow_calls = [call for call in calls if call[0][1] == "workflow"]
-        self.assertEqual(len(workflow_calls), 3)
+        self.assertEqual(len(workflow_calls), 7)
         self.assertEqual(workflow_calls[0][0][1:], workflow_calls[1][0][1:])
         self.assertIn("--gateway-url", workflow_calls[0][0])
         self.assertNotEqual(workflow_calls[0][2].get("KB_HOME"), workflow_calls[1][2].get("KB_HOME"))
         self.assertTrue(any(call[0][1:4] == ["project", "remove", "prj_host"] for call in calls))
-        self.assertNotEqual(workflow_calls[2][2].get("KB_HOME"), workflow_calls[0][2].get("KB_HOME"))
+        self.assertEqual({call[2]["KB_JOURNEY_GATEWAY_FAULT"] for call in workflow_calls[2:6]},
+                         {"identity", "root", "status", "unavailable"})
+        self.assertNotEqual(workflow_calls[6][2].get("KB_HOME"), workflow_calls[0][2].get("KB_HOME"))
 
 
 if __name__ == "__main__":

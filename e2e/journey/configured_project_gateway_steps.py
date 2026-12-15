@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import json
 import shutil
 import tempfile
 import threading
@@ -72,6 +73,33 @@ def run_configured_project_gateway_step(
                             or "is not in the registry" not in error.get("message", "")
                             or "kb project add" not in error.get("hint", "")):
                         failure = "local-only registration did not fail with KB_PROJECT_UNKNOWN at the Host"
+                if failure is None:
+                    # Fault injection at the HTTP response boundary keeps the installed CLI,
+                    # authentication and real Host identity checks in the execution path.
+                    preload = root / "gateway-faults.cjs"
+                    evidence = root / "gateway-requests.jsonl"
+                    preload.write_text(_GATEWAY_FAULT_PRELOAD, encoding="utf-8")
+                    for mode in ("identity", "root", "status", "unavailable"):
+                        evidence.unlink(missing_ok=True)
+                        fault_env = {**child_env, "KB_JOURNEY_GATEWAY_FAULT": mode,
+                                     "KB_JOURNEY_GATEWAY_EVIDENCE": str(evidence),
+                                     "KB_JOURNEY_GATEWAY_URL": gateway_url,
+                                     "KB_JOURNEY_GATEWAY_PROJECT": shared_id,
+                                     "NODE_OPTIONS": (child_env.get("NODE_OPTIONS", "") + f" --require={preload}").strip()}
+                        rejected = command(args, shared, fault_env)
+                        events = [json.loads(line) for line in evidence.read_text().splitlines()] if evidence.exists() else []
+                        expected = "identity" if mode == "identity" else "project"
+                        try:
+                            error = decode_ux_error_result(read_ux_cli_result(rejected))
+                        except (ValueError, KeyError, TypeError):
+                            error = {}
+                        expected_code = ("KB_HOST_IDENTITY_MISMATCH" if mode == "identity" else
+                                         "KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED" if mode in ("root", "status") else None)
+                        if (rejected.returncode == 0 or not error.get("code") or
+                                (expected_code and error.get("code") != expected_code) or
+                                expected not in events or "workflow" in events):
+                            failure = f"configured Gateway did not fail closed for {mode} fault (events: {events})"
+                            break
             except (ValueError, KeyError, TypeError) as error:
                 failure = f"configured Gateway response was invalid: {error}"
             finally:
@@ -142,3 +170,37 @@ def run_configured_project_gateway_step(
 
     journey.step("reject untrusted Gateway without sending a project ID", "workflow",
                  reject_untrusted_gateway, cases=["S-198.13"])
+
+
+_GATEWAY_FAULT_PRELOAD = r"""
+const fs = require('node:fs');
+const original = globalThis.fetch;
+const origin = new URL(process.env.KB_JOURNEY_GATEWAY_URL).origin;
+const project = '/api/v1/projects/' + encodeURIComponent(process.env.KB_JOURNEY_GATEWAY_PROJECT);
+globalThis.fetch = async function(input, init) {
+  const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+  const mode = process.env.KB_JOURNEY_GATEWAY_FAULT;
+  let event;
+  if (url.origin === origin) {
+    if (url.pathname === '/health/identity') event = 'identity';
+    else if (url.pathname === project) event = 'project';
+    else if (url.pathname.includes('/workflow')) event = 'workflow';
+  }
+  if (event) fs.appendFileSync(process.env.KB_JOURNEY_GATEWAY_EVIDENCE, JSON.stringify(event) + '\n');
+  const response = await original.call(this, input, init);
+  if (!response.ok) return response;
+  if (event === 'identity' && mode === 'identity') {
+    const body = await response.json();
+    body.data.installationId = 'journey-mismatched-installation';
+    return Response.json(body);
+  }
+  if (event === 'project' && ['root', 'status', 'unavailable'].includes(mode)) {
+    if (mode === 'unavailable') return Response.json({ok: false, error: {code: 'KB_HOST_UNREACHABLE'}}, {status: 503});
+    const body = await response.json();
+    if (mode === 'root') body.data.path = '/journey-mismatched-root';
+    if (mode === 'status') body.data.status = 'disabled';
+    return Response.json(body);
+  }
+  return response;
+};
+"""

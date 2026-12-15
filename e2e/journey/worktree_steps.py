@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import tempfile
 from pathlib import Path
 from typing import Callable
@@ -35,11 +36,13 @@ def run_worktree_steps(
         with tempfile.TemporaryDirectory(prefix="kb-worktree-journey-") as temp:
             root = Path(temp)
             repo = root / "registered-repository"
+            other = root / "other-project"
             external = root / "external-worktrees"
             checkout = external / "registered-worktree"
             unregistered = root / "unregistered-repository"
             unregistered_checkout = external / "unregistered-worktree"
             repo.mkdir()
+            other.mkdir()
             external.mkdir()
             (repo / ".kb" / "workflows").mkdir(parents=True)
             (repo / ".kb" / "workflows" / "worktree-probe.yml").write_text(
@@ -55,7 +58,6 @@ def run_worktree_steps(
             _git(["config", "user.name", "Journey"], repo)
             _git(["add", "."], repo)
             _git(["commit", "-m", "fixture"], repo)
-            _git(["worktree", "add", "--detach", str(checkout), "main"], repo)
 
             add = runner([str(cli), "project", "add", str(repo), "--json"], cwd=repo,
                          env=child_env, capture_output=True, text=True, check=False, timeout=90)
@@ -67,10 +69,48 @@ def run_worktree_steps(
             except (ValueError, KeyError, TypeError) as error:
                 return f"kb project add returned no project ID for worktree fixture: {error}"
 
+            other_add = runner([str(cli), "project", "add", str(other), "--json"], cwd=other,
+                               env=child_env, capture_output=True, text=True, check=False, timeout=90)
+            if other_add.returncode:
+                runner([str(cli), "project", "remove", project_id, "--yes", "--json"], cwd=repo,
+                       env=child_env, capture_output=True, text=True, check=False, timeout=90)
+                return "could not register conflicting project B"
+            try:
+                other_id = decode_ux_success_result(read_ux_cli_result(other_add))["project"]["id"]
+            except (ValueError, KeyError, TypeError):
+                return "project B registration returned no project ID"
+            if other_id == project_id:
+                return "fixture projects A and B have the same ID"
+            nested_id = None
+            nested = root / "nested-repository" / "registered"
+
+            # The worker must resolve the owner from its own worktree. Check the
+            # project ID in the step, alongside a platform-scoped command.
+            check_id = f"const fs=require('fs');const x=JSON.parse(fs.readFileSync(0,'utf8'));if(x.data?.project?.id!=={json.dumps(project_id)})process.exit(1)"
+            command = (f"test -n \"$KB_PLATFORM_ROOT\" && test \"$KB_WORKSPACE_ROOT\" = \"$PWD\" && "
+                       f"{kb_shell_text(['project', 'show', '--json'])} | node -e {shlex.quote(check_id)} && "
+                       f"{kb_shell_text(['config', 'show', '--scope', 'platform', '--json'])} >/dev/null")
+            (repo / ".kb/workflows/worktree-probe.yml").write_text(
+                "name: worktree-probe\nversion: 1.0.0\non:\n  manual: true\njobs:\n"
+                "  probe:\n    runsOn: local\n    steps:\n"
+                "      - name: Check roots\n        id: roots\n        uses: builtin:shell\n        with:\n"
+                f"          command: {json.dumps(command)}\n", encoding="utf-8",
+            )
+            _git(["add", "."], repo)
+            _git(["commit", "-m", "verify workflow context"], repo)
+            _git(["worktree", "add", "--detach", str(checkout), "main"], repo)
+
             def remove_registered_project() -> str | None:
+                if nested_id:
+                    removed_nested = runner([str(cli), "project", "remove", nested_id, "--yes", "--json"], cwd=nested,
+                                            env=child_env, capture_output=True, text=True, check=False, timeout=90)
+                    if removed_nested.returncode:
+                        return "could not unregister nested worktree fixture project"
+                remove_other = runner([str(cli), "project", "remove", other_id, "--yes", "--json"], cwd=other,
+                                      env=child_env, capture_output=True, text=True, check=False, timeout=90)
                 remove = runner([str(cli), "project", "remove", project_id, "--yes", "--json"], cwd=repo,
                                 env=child_env, capture_output=True, text=True, check=False, timeout=90)
-                if remove.returncode != 0:
+                if remove_other.returncode != 0 or remove.returncode != 0:
                     return f"could not unregister worktree fixture project: {(remove.stderr or remove.stdout).strip()}"
                 return None
 
@@ -80,10 +120,20 @@ def run_worktree_steps(
 
             step_env = {
                 **child_env,
-                "KB_PROJECT_ID": project_id,
-                "KB_PROJECT_ROOT": str(repo),
-                "KB_WORKSPACE_ROOT": str(checkout),
+                "KB_PROJECT_ID": other_id,
             }
+            for key in ("KB_PROJECT_ROOT", "KB_WORKSPACE_ROOT"):
+                step_env.pop(key, None)
+            plugin = runner([str(cli), "commit", "commit", "--dry-run", "--json"], cwd=checkout,
+                            env=step_env, capture_output=True, text=True, check=False, timeout=180)
+            if plugin.returncode:
+                return fail_and_remove(f"installed commit plugin failed in worktree: {(plugin.stderr or plugin.stdout).strip()}")
+            try:
+                plan = decode_ux_success_result(read_ux_cli_result(plugin))["plan"]
+                if Path(plan["repoRoot"]).resolve() != checkout.resolve() or plan["metadata"]["totalCommits"] != 0:
+                    return fail_and_remove("commit plugin did not use the clean worktree")
+            except (ValueError, KeyError, TypeError):
+                return fail_and_remove("commit plugin returned no worktree plan")
             lint = runner([str(cli), "workflow", "lint", "--json"], cwd=checkout,
                           env=step_env,
                           capture_output=True, text=True, check=False, timeout=90)
@@ -124,6 +174,48 @@ def run_worktree_steps(
                 return fail_and_remove("unregistered worktree did not return KB_PROJECT_UNKNOWN")
             if "kb project add" not in error.get("hint", ""):
                 return fail_and_remove("unregistered worktree error did not include a kb project add hint")
+
+            outer = nested.parent
+            nested.mkdir(parents=True)
+            (nested / "README.md").write_text("nested fixture\n", encoding="utf-8")
+            _git(["init", "-b", "main"], outer)
+            _git(["config", "user.email", "journey@example.test"], outer)
+            _git(["config", "user.name", "Journey"], outer)
+            _git(["add", "."], outer)
+            _git(["commit", "-m", "fixture"], outer)
+            nested_worktree = external / "nested-worktree"
+            _git(["worktree", "add", "--detach", str(nested_worktree), "main"], outer)
+            registered = runner([str(cli), "project", "add", str(nested), "--json"], cwd=nested,
+                                env=child_env, capture_output=True, text=True, check=False, timeout=90)
+            try:
+                nested_id = decode_ux_success_result(read_ux_cli_result(registered))["project"]["id"]
+            except (ValueError, KeyError, TypeError):
+                return fail_and_remove("could not register nested project")
+            shown = runner([str(cli), "project", "show", "--json"], cwd=nested_worktree / "registered",
+                           env=step_env, capture_output=True, text=True, check=False, timeout=90)
+            try:
+                shown_id = decode_ux_success_result(read_ux_cli_result(shown))["project"]["id"]
+            except (ValueError, KeyError, TypeError):
+                return fail_and_remove("nested worktree did not resolve its registered project")
+            if shown.returncode or shown_id != nested_id:
+                return fail_and_remove("nested worktree resolved a different project")
+            nested_plugin = runner([str(cli), "commit", "commit", "--dry-run", "--json"],
+                                   cwd=nested_worktree / "registered", env=step_env,
+                                   capture_output=True, text=True, check=False, timeout=180)
+            if nested_plugin.returncode:
+                return fail_and_remove("installed plugin failed in the registered nested worktree")
+            bare = root / "bare.git"
+            _git(["init", "--bare", str(bare)], root)
+            for outside in (nested_worktree, bare):
+                result = runner([str(cli), "commit", "commit", "--dry-run", "--json"], cwd=outside,
+                                env=step_env, capture_output=True, text=True, check=False, timeout=90)
+                try:
+                    outside_error = decode_ux_error_result(read_ux_cli_result(result))
+                except (ValueError, KeyError, TypeError):
+                    return fail_and_remove("outside worktree did not return a typed project error")
+                if (result.returncode == 0 or outside_error.get("code") != "KB_PROJECT_UNKNOWN"
+                        or "kb project add" not in outside_error.get("hint", "")):
+                    return fail_and_remove("outside worktree did not reject the plugin with project guidance")
             return remove_registered_project()
 
     journey.step(
