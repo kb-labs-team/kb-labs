@@ -2,6 +2,12 @@ name: Installer journey gate
 
 on:
   workflow_dispatch:
+    inputs:
+      pnpm_replay:
+        description: Run the isolated test-only pnpm candidate replay
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -12,6 +18,13 @@ concurrency:
 
 jobs:
   journey:
+    if: ${{ !inputs.pnpm_replay }}
     uses: ./.github/workflows/reusable-installer-journey.yml
     permissions:
       contents: read
+  pnpm-replay:
+    if: ${{ inputs.pnpm_replay }}
+    uses: ./.github/workflows/test-pnpm-candidate-replay.yml
+    permissions:
+      contents: read
+      actions: read

@@ -1,0 +1,81 @@
+name: Test-only pnpm candidate replay
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: diagnostic
+          persist-credentials: false
+      - name: Verify originating run identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          actual="$(gh api repos/kb-labs-team/kb-labs/actions/runs/49452074887 --jq .head_sha)"
+          test "$actual" = 29ac97a48fc467c681210fe096d4900c40667abc
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: kb-labs-team/kb-labs
+          ref: 29ac97a48fc467c681210fe096d4900c40667abc
+          path: candidate
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: installer-journey-candidate
+          run-id: 49452074887
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify candidate and prepare isolated observer
+        run: |
+          set -euo pipefail
+          probe="$GITHUB_WORKSPACE/diagnostic/e2e/journey/testsupport/pnpm-replay"
+          candidate="$GITHUB_WORKSPACE/candidate"
+          if ! python3 "$probe/verify.py" "$candidate" >> "$GITHUB_ENV" 2>/dev/null; then
+            echo "Candidate provenance verification failed"
+            exit 1
+          fi
+          if ! tar -xf "$candidate/.journey/workspace-dist.tar" -C "$candidate" >/dev/null 2>&1 ||
+             ! python3 "$candidate/e2e/journey/verify_workspace_checkout.py" >/dev/null 2>&1 ||
+             ! mkdir -m 700 "$RUNNER_TEMP/pnpm-probe-output" >/dev/null 2>&1 ||
+             ! python3 "$probe/prepare.py" "$candidate" "$probe" "$RUNNER_TEMP/pnpm-probe-output" >/dev/null 2>&1; then
+            echo "Candidate replay preparation failed"
+            exit 1
+          fi
+      - name: Replay the failing lane with bounded observation
+        working-directory: candidate
+        env:
+          KB_JOURNEY_ONLY: service-local:explore
+          KB_JOURNEY_SERVICE_PROFILE: nightly
+        run: |
+          set -euo pipefail
+          # Journey failure is expected for this candidate. Only validated summaries leave this step.
+          unset GITHUB_STEP_SUMMARY
+          set +e
+          e2e/journey/run.sh --no-build >/dev/null 2>&1
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "Journey unexpectedly succeeded"
+            exit 1
+          fi
+          python3 "$GITHUB_WORKSPACE/diagnostic/e2e/journey/testsupport/pnpm-replay/report.py" \
+            "$RUNNER_TEMP/pnpm-probe-output/observations.jsonl" \
+            "$RUNNER_TEMP/pnpm-probe-output/install-proof.json"
+      - name: Stop isolated Journey containers
+        if: always()
+        working-directory: candidate
+        run: |
+          unset GITHUB_STEP_SUMMARY
+          if [ -f e2e/journey/run.sh ]; then
+            e2e/journey/run.sh --down >/dev/null 2>&1 || true
+          fi
