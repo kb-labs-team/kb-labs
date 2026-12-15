@@ -15,7 +15,8 @@ from invocations import (decode_ux_error_result, decode_ux_success_result, read_
 from service_steps import Journey
 from kb_invocation import kb_command
 from commit_fixture import commit_fixture_source_version
-from installed_fixture import active_platform_root, installed_fixture
+from installed_fixture import active_platform_root, installed_fixture, layout_value
+from worktree_host_steps import check_worktree_host_cwd
 
 
 def _git(args: list[str], cwd: Path) -> None:
@@ -25,11 +26,18 @@ def _git(args: list[str], cwd: Path) -> None:
         raise RuntimeError(f"git {' '.join(args)} failed in {cwd}: {(result.stderr or result.stdout).strip()}")
 
 
+def _gateway_mode(platform: Path) -> str | None:
+    config_path = platform / layout_value("sharedRuntimePaths.kb_kb_config_jsonc.platformPath")
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    return config.get("gateway", {}).get("access", {}).get("mode")
+
+
 def run_worktree_steps(
     journey: Journey,
     cli: str | Path,
     *,
     platform_root: str,
+    mode: str = "local",
     env: dict[str, str] | None = None,
     runner: Callable = run_command,
 ) -> None:
@@ -46,6 +54,14 @@ def run_worktree_steps(
             password = child_env.get("KB_JOURNEY_ADMIN_PASSWORD")
             if not password:
                 return "worktree fixture requires the Journey installer password"
+            if mode not in {"local", "secured"}:
+                return "worktree fixture requires a local or secured mode"
+            answers = {"access.mode": mode}
+            if mode == "secured":
+                email = child_env.get("KB_JOURNEY_ADMIN_EMAIL")
+                if not email:
+                    return "secured worktree fixture requires the Journey administrator email"
+                answers.update({"admin.email": email, "admin.tenant": "journey"})
             fixture_env = {**child_env, "KB_PLATFORM_ROOT": str(fixture_platform),
                            "KB_HOME": str(root / "kb-home")}
             fixture_env.pop("KB_PROJECT_ROOT", None)
@@ -63,9 +79,17 @@ def run_worktree_steps(
                 fixture_platform, launcher=str(source_home / ".local/bin/kb-create"),
                 index=source_home / ".local/share/kb-create/release-index.json",
                 run_command=install_command, label="worktree isolation fixture",
-                gateway_url=gateway_url,
+                gateway_url=gateway_url, scenario_answers=answers,
             ))
             fixture_env["KB_PLATFORM_ROOT"] = str(active_platform_root(fixture_platform))
+            if _gateway_mode(Path(fixture_env["KB_PLATFORM_ROOT"])) != mode:
+                return "isolated worktree Gateway access mode does not match the Journey"
+            if mode == "secured":
+                login = runner([str(cli), "auth", "login", "--gateway-url", gateway_url, "--email", email,
+                                "--password-stdin", "--json"], cwd=root, env=fixture_env, input=password + "\n",
+                               capture_output=True, text=True, check=False, timeout=90, redact_output=True)
+                if login.returncode:
+                    return "could not authenticate the isolated worktree Gateway"
             workspace = Path(child_env.get("KB_JOURNEY_WORKSPACE_ROOT", Path(__file__).resolve().parents[2]))
             adapter_manifest = json.loads((workspace / "adapters/workspace-worktree/package.json").read_text())
             adapter = "@kb-labs/adapters-workspace-worktree"
@@ -218,6 +242,10 @@ def run_worktree_steps(
                             env=step_env, capture_output=True, text=True, check=False, timeout=180)
             if plugin.returncode:
                 return f"installed commit plugin failed in worktree: {(plugin.stderr or plugin.stdout).strip()}"
+            host_error = check_worktree_host_cwd(gateway_url, project_id, checkout, [other, root],
+                                                 env=fixture_env, secured=mode == "secured")
+            if host_error:
+                return host_error
             try:
                 plan = decode_ux_success_result(read_ux_cli_result(plugin))["plan"]
                 if Path(plan["repoRoot"]).resolve() != checkout.resolve() or plan["metadata"]["totalCommits"] != 0:

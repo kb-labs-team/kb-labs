@@ -21,6 +21,8 @@ class WorktreeStepsTest(unittest.TestCase):
         for target, result in (
             ("worktree_steps.installed_fixture", nullcontext()),
             ("worktree_steps.active_platform_root", Path("/tmp")),
+            ("worktree_steps._gateway_mode", "local"),
+            ("worktree_steps.check_worktree_host_cwd", None),
         ):
             mock = patch(target, return_value=result)
             mock.start()
@@ -137,6 +139,29 @@ class WorktreeStepsTest(unittest.TestCase):
                            env={"KB_JOURNEY_ADMIN_PASSWORD": "fixture"}, runner=fake_run)
         self.assertEqual(journey.result().status, "FAIL")
         self.assertEqual(len([args for args in calls if args[1:3] == ["project", "remove"]]), 2)
+
+    def test_secured_fixture_installs_secured_mode_and_logs_in_before_commands(self):
+        calls = []
+
+        def fake_run(args, **kwargs):
+            calls.append((args, kwargs))
+            return subprocess.CompletedProcess(args, 1, "", "")
+
+        journey = Journey("secured", "worktree-secured-login")
+        with patch("worktree_steps._gateway_mode", return_value="secured"), \
+                patch("worktree_steps.installed_fixture", return_value=nullcontext()) as installed:
+            run_worktree_steps(journey, "/installed/kb", platform_root="/installed/platform",
+                               mode="secured", env={"KB_JOURNEY_ADMIN_EMAIL": "admin@example.test",
+                                                    "KB_JOURNEY_ADMIN_PASSWORD": "fixture-password-long"},
+                               runner=fake_run)
+        self.assertEqual(installed.call_args.kwargs["scenario_answers"],
+                         {"access.mode": "secured", "admin.email": "admin@example.test", "admin.tenant": "journey"})
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0][1:3], ["auth", "login"])
+        self.assertIn("--password-stdin", calls[0][0])
+        self.assertNotIn("fixture-password-long", calls[0][0])
+        self.assertEqual(calls[0][1]["input"], "fixture-password-long\n")
+        self.assertEqual(journey.result().status, "FAIL")
 
 
 if __name__ == "__main__":

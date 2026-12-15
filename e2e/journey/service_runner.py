@@ -1432,8 +1432,8 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
     graph.flow("worktree workflow identity flow", "worktree", "workflow",
                lambda: run_worktree_steps(journey, Path.home() / ".local/bin/kb",
                                           platform_root=str(active_platform_root(Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)))),
-                                          env=env),
-               cases=["S-198.5"], record_empty_success=False)
+                                          mode=journey.mode, env=env),
+               cases=["S-198.5", "S-198.6", "S-198.7"], record_empty_success=False)
     graph.flow("configured Host project identity", "configured-project-gateway", "workflow",
                lambda: run_configured_project_gateway_step(
                    journey, cli_path, platform_root=str(active_platform_root(Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)))),
