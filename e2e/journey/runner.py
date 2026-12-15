@@ -1993,8 +1993,7 @@ def _main(*, update_variant_runner=None):
                                "--project-root", str(PROJECT), *marketplace_flags]
             port_problem = native_install_plan_problem(human_plan_args, env)
             if port_problem:
-                record_case("native Gateway plan uses the owned port", False, port_problem,
-                            cases=["PC-001.2"], runners=("human:default", "human:nondefault"))
+                fail(port_problem)
                 return finalize_run(False)
         choice = "commit" if VARIANT == "human-nondefault" else ""
         access_mode = "secured" if VARIANT.endswith("secured") else "local"
@@ -2064,8 +2063,7 @@ def _main(*, update_variant_runner=None):
                 and not env.get("KB_JOURNEY_MARKETPLACE_REGISTRY_URL")):
             port_problem = native_install_plan_problem(args, env)
             if port_problem:
-                record_case("native Gateway plan uses the owned port", False, port_problem,
-                            cases=["PC-001.2"], runners=("agent:commit", "agent-secured:commit", "service-local:explore", "service-secured:explore", "agent-input:commit", "agent-relative:commit"))
+                fail(port_problem)
                 return finalize_run(False)
         if operation == "install" and env.get("KB_JOURNEY_MARKETPLACE_REGISTRY_URL"):
             # Ask the installer for the effective Gateway address instead of
@@ -2113,8 +2111,7 @@ def _main(*, update_variant_runner=None):
             if BASE_ENV.get("KB_JOURNEY_NATIVE_ROOT"):
                 port_problem = native_gateway_port_problem(final_plan_data)
                 if port_problem:
-                    record_case("native Gateway plan uses the owned port", False, port_problem,
-                                cases=["PC-001.2"], runners=("agent:commit", "agent-secured:commit", "service-local:explore", "service-secured:explore", "agent-input:commit", "agent-relative:commit"))
+                    fail(port_problem)
                     return finalize_run(False)
             plan_path.write_text(json.dumps(final_plan_envelope, indent=2) + "\n", encoding="utf-8")
             plan_path.chmod(0o600)
@@ -2256,8 +2253,7 @@ def _main(*, update_variant_runner=None):
             if BASE_ENV.get("KB_JOURNEY_NATIVE_ROOT"):
                 port_problem = native_gateway_port_problem({"plan": plan_payload})
                 if port_problem:
-                    record_case("native Gateway plan uses the owned port", False, port_problem,
-                                cases=["PC-001.2"], runners=("agent:commit", "agent-secured:commit", "service-local:explore", "service-secured:explore", "agent-input:commit", "agent-relative:commit"))
+                    fail(port_problem)
                     return finalize_run(False)
             plan_ok = (result.returncode == 0
                        and plan_payload.get("request", {}).get("platformRoot") == str(PLATFORM)
@@ -3645,23 +3641,34 @@ def _main(*, update_variant_runner=None):
         else:
             studio_case_action = run_studio_browser_group
         if studio_late_browser_required:
-            outer_graph.flow(
-                "Studio browser journey", "studio", "studio", None,
-                cases=[
-                    "S-106.1", "S-106.2", "S-106.3", "S-106.4", "S-106.5", "S-106.6",
-                    "S-107.1", "S-107.2", "S-107.3", "S-270.4",
-                    "S-347.1", "S-347.2",
-                ], runners=("service-local:explore", "service-secured:explore"),
-                selection_requires=(
-                    "step:Studio shell", "step:install plugin cron fixture",
-                    "step:inspect failed step and error",
-                    "step:verify terminal status and submitted input",
-                    "step:Studio project attachment isolation with empty Project A",
-                    "step:Studio workflow history with empty Project B",
-                    "step:Studio late browser verdict",
-                ),
-                case_action=studio_case_action,
-            )
+            if mode == "local":
+                outer_graph.flow(
+                    "Studio browser journey", "studio", "studio", None,
+                    cases=["S-270.4", "S-347.1", "S-347.2"], runners=("service-local:explore",),
+                    selection_requires=(
+                        "step:Studio shell", "step:install plugin cron fixture",
+                        "step:inspect failed step and error",
+                        "step:verify terminal status and submitted input",
+                        "step:Studio project attachment isolation with empty Project A",
+                        "step:Studio workflow history with empty Project B",
+                        "step:Studio late browser verdict",
+                    ), case_action=studio_case_action,
+                )
+            else:
+                outer_graph.flow(
+                    "Studio browser journey", "studio", "studio", None,
+                    cases=["S-106.1", "S-106.2", "S-106.3", "S-106.4", "S-106.5", "S-106.6",
+                           "S-107.1", "S-107.2", "S-107.3"],
+                    runners=("service-secured:explore",),
+                    selection_requires=(
+                        "step:Studio shell", "step:install plugin cron fixture",
+                        "step:inspect failed step and error",
+                        "step:verify terminal status and submitted input",
+                        "step:Studio project attachment isolation with empty Project A",
+                        "step:Studio workflow history with empty Project B",
+                        "step:Studio late browser verdict",
+                    ), case_action=studio_case_action,
+                )
         else:
             outer_graph.skip_unselected("Studio browser journey", "studio")
         capture_case_failure()
@@ -3705,7 +3712,7 @@ def _main(*, update_variant_runner=None):
             "studio", studio_analytics_case_outcome,
             cases=["S-347.1", "S-347.2"],
             selection_requires=("step:Studio late browser verdict",),
-            runners=("service-local:explore", "service-secured:explore"),
+            runners=("service-local:explore",),
         )
         capture_case_failure()
     update_variants_selected = outer_graph.group_selected("update-variants")

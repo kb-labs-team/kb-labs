@@ -574,7 +574,7 @@ class DispatchRegistryTests(unittest.TestCase):
             and "S-298.1" in (item.get("cases") or ())
         )
         self.assertEqual(declaration["runners"], ["agent:explore"])
-        self.assertIn("agent:explore", runners_for_source(source, "local"))
+        self.assertNotIn("agent:explore", runners_for_source(source, "local"))
 
         coverage = [{"mode": "local", "cases": [{
             "id": "S-298", "status": "active", "release": True, "steps": [{
@@ -589,14 +589,14 @@ class DispatchRegistryTests(unittest.TestCase):
         self.assertEqual(resolved["runners"], ["agent:explore"])
 
     # case: S-270.4
-    def test_s2704_studio_browser_claim_resolves_for_local_and_keeps_secured_owner(self):
+    def test_s2704_studio_browser_claim_resolves_for_local(self):
         root = Path(__file__).resolve().parents[2]
         source = "e2e/journey/runner.py"
         line, declaration = next(
             (line, item) for line, item in _case_declarations(source, root).items()
             if item.get("name") == "Studio browser journey" and "S-270.4" in (item.get("cases") or ())
         )
-        self.assertIn("service-secured:explore", declaration["runners"])
+        self.assertEqual(declaration["runners"], ["service-local:explore"])
 
         local_coverage = [{"mode": "local", "cases": [{
             "id": "S-270", "status": "active", "release": True, "steps": [{

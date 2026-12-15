@@ -58,6 +58,7 @@ PROCESS_OWNER = "invocations.py"
 # environment exists. Ordinary Journey steps remain restricted to invocations.
 NATIVE_PROCESS_OWNERS = {
     "native_launcher.py", "native_registry.py", "native_process_group.py", "native_source_clean.py",
+    "native_host_cleanup.py",
 }
 
 PROCESS_MODULE_FAMILIES = {

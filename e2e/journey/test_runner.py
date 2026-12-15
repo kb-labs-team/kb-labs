@@ -1535,7 +1535,7 @@ thread.join()
                 ("runner.create_studio_access_tokens", {"return_value": (
                     "admin-token-value-123", "member-token-value-456")}),
                 ("runner.verify_broken_install_doctor", {}),
-                ("runner.verify_listener_ownership", {}),
+                ("runner.verify_listener_ownership", {"return_value": None}),
                 ("runner.run_installer_case_steps", {"side_effect": lambda **_kwargs:
                     fixture_result("run_installer_case_steps", "PC-001.2" if "PC-001.2" in selection else "PC-001.4")}),
                 ("runner.run_apply_scenario_step", {"side_effect": lambda **_kwargs:

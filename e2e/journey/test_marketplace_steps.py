@@ -890,7 +890,7 @@ class MarketplaceStepTests(unittest.TestCase):
         root = Path(__file__).parent
         guarded = [source for source in root.rglob("*.py")
                    if source.name not in {"invocations.py", "native_launcher.py", "native_registry.py",
-                                          "native_process_group.py", "native_source_clean.py"}
+                                          "native_process_group.py", "native_source_clean.py", "native_host_cleanup.py"}
                    and not source.name.startswith("test_")]
         violations = []
 

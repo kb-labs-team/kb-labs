@@ -2293,7 +2293,12 @@ raise SystemExit(1)
                         command, 0,
                         json.dumps({"ok": True, "data": {"project": {"id": "prj_b", "path": registry_project_root}}}), "")
                 if command[:4] == ["kb", "marketplace", "plugins", "list"]:
-                    return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {"entries": [], "total": 0}}), "")
+                    scope = command[command.index("--scope") + 1]
+                    lock = Path(kwargs["cwd"]) / ".kb" / "marketplace.lock"
+                    plugins = json.loads(lock.read_text()).get("plugins", {}) if scope == "project" and lock.exists() else {}
+                    entries = [{"id": package} for package in plugins]
+                    return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {
+                        "entries": entries, "total": len(entries)}}), "")
                 return subprocess.CompletedProcess(command, 0, "{}", "")
 
             with patch("service_runner._registry_version", return_value="2.120.1"):

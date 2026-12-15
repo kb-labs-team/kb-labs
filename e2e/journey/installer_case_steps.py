@@ -3547,7 +3547,8 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                  lambda: verify_package_manager_failure_diagnostic(
                      launcher=launcher, stable_index=stable_index, platform_root=platform_root,
                      registry=registry, run_command=run_command),
-                 cases=["PC-001.2"])
+                 cases=["PC-001.2"], requires=("step:candidate provenance",),
+                 runners=("agent:commit", "agent-secured:commit", "service-local:explore", "service-secured:explore"))
     journey.step("refuse candidate-derived package bytes that disagree with provenance", "platform.install",
                  lambda: run_candidate_provenance_mismatch_step(
                      launcher=launcher, candidate_index=stable_index, installed_root=installed_root,
