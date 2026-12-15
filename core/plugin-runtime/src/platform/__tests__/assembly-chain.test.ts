@@ -30,9 +30,11 @@ function makeMockBroker(): IResourceBroker {
   return {
     register: vi.fn(),
     registerLimit: vi.fn(),
-    enqueue: vi.fn(async () => ({
+    enqueue: vi.fn(async (request: { resource: string; operation: string }) => ({
       success: true as const,
-      data: { content: 'ok', usage: { promptTokens: 1, completionTokens: 1 }, model: 'gpt-4o' },
+      data: request.resource === 'embeddings' && request.operation === 'embedWithUsage'
+        ? { vectors: [[1, 2, 3]], model: 'fixture-embedding', totalTokens: 1 }
+        : { content: 'ok', usage: { promptTokens: 1, completionTokens: 1 }, model: 'gpt-4o' },
       retries: 0,
       waitTime: 0,
       processingTime: 0,
@@ -179,8 +181,10 @@ describe('assemblePlatform — embeddings chain structure', () => {
     const raw = createMockPlatform();
     const broker = makeMockBroker();
     const result = assemblePlatform(raw, {}, broker);
-    await result.embeddings.embed('test');
-    expect(broker.enqueue).toHaveBeenCalled();
+    await expect(result.embeddings.embed('test')).resolves.toEqual([1, 2, 3]);
+    expect(broker.enqueue).toHaveBeenCalledWith(expect.objectContaining({
+      resource: 'embeddings', operation: 'embedWithUsage', args: ['test'],
+    }));
   });
 });
 
