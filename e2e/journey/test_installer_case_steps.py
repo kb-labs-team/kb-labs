@@ -709,6 +709,34 @@ def journey_layout_path_violations(journey_root: Path, layout: dict, owner_modul
 
 
 class InstallerCaseStepsTest(unittest.TestCase):
+    def test_s353_candidate_selection_includes_verified_marketplace_plugin_closure(self):
+        import hashlib
+        import json
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "registry"
+            source.mkdir()
+            rows = []
+            for name in ("mind", "mind-helper"):
+                filename = f"kb-labs-{name}-2.122.1.tgz"
+                payload = name.encode()
+                (source / filename).write_bytes(payload)
+                rows.append({"name": f"@kb-labs/{name}", "version": "2.122.1",
+                             "tarball": filename, "sha256": hashlib.sha256(payload).hexdigest()})
+            (source / "kb-labs-mind-2.121.0.tgz").write_bytes(b"old")
+            manifest = root / "marketplace.json"
+            manifest.write_text(json.dumps(rows))
+            index = {"platforms": [{"package": "@kb-labs/core-runtime", "version": "2.122.1"}]}
+            (source / "kb-labs-core-runtime-2.122.1.tgz").write_bytes(b"runtime")
+            selected = _s353_select_candidate_packages(index, source, root / "selected", manifest)
+            self.assertEqual(sorted(p.name for p in selected.iterdir()), [
+                "kb-labs-core-runtime-2.122.1.tgz", "kb-labs-mind-2.122.1.tgz",
+                "kb-labs-mind-helper-2.122.1.tgz",
+            ])
+            (source / "kb-labs-mind-2.122.1.tgz").write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError, "Marketplace package digest differs"):
+                _s353_select_candidate_packages(index, source, root / "rejected", manifest)
+
     def test_s353_candidate_package_selection_uses_only_sealed_versions(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

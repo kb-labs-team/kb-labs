@@ -33,6 +33,16 @@ def write_candidate_package_fixture(packages: Path, package: str, version: str) 
         archive.addfile(entry, io.BytesIO(package_json))
 
 
+def write_marketplace_stage_fixture(candidate: Path, packages: Path, package: str, version: str) -> None:
+    filename = f"{package.removeprefix('@').replace('/', '-')}-{version}.tgz"
+    stage = candidate / "marketplace-artifacts"
+    stage.mkdir()
+    (stage / "manifest.json").write_text(json.dumps([{
+        "name": package, "version": version, "tarball": filename,
+        "sha256": hashlib.sha256((packages / filename).read_bytes()).hexdigest(),
+    }]))
+
+
 class NpmCandidateFaultProxyTests(unittest.TestCase):
     def test_native_nested_fixture_selects_verified_original_candidate_not_installed_derived_index(self):
         with tempfile.TemporaryDirectory(prefix="native-original-index-selection-") as temporary:
@@ -353,6 +363,7 @@ class NpmCandidateFaultProxyTests(unittest.TestCase):
                 ("@kb-labs/core-platform", "2.4.0"),
             ):
                 write_candidate_package_fixture(packages, package, version)
+            write_marketplace_stage_fixture(candidate, packages, self.package, self.version)
             sealer = workspace / "sealer"
             sealer.touch()
             original = {
@@ -417,6 +428,7 @@ class NpmCandidateFaultProxyTests(unittest.TestCase):
                 ("@kb-labs/core-platform", "2.4.0"),
             ):
                 write_candidate_package_fixture(packages, package, version)
+            write_marketplace_stage_fixture(candidate, packages, self.package, self.version)
             original = {
                 "digest": "original-candidate-digest",
                 "channels": {"stable": "2.4.0"},
@@ -512,6 +524,7 @@ class NpmCandidateFaultProxyTests(unittest.TestCase):
                     ("@kb-labs/core-platform", "2.4.0"),
                 ):
                     write_candidate_package_fixture(packages, package, version)
+                write_marketplace_stage_fixture(candidate, packages, self.package, self.version)
                 original = {
                     "digest": "original-digest", "channels": {"stable": "2.4.0"},
                     "platforms": [{"id": "platform", "package": "@kb-labs/core-runtime", "version": "2.4.0",

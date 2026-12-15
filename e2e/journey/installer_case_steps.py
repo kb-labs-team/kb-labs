@@ -4396,7 +4396,8 @@ def _s353_test_index(*, workspace: Path, candidate_root: Path, original_index: P
     if not sealer.is_file():
         raise RuntimeError("S-353.3 candidate artifact omitted the release-index sealer")
     candidate_packages = _s353_select_candidate_packages(
-        original, packages, output.parent / f"{output.stem}-candidate-packages")
+        original, packages, output.parent / f"{output.stem}-candidate-packages",
+        candidate_root / "marketplace-artifacts" / "manifest.json")
     executable_sealer = output.parent / "kb-create-release-index-test-tool"
     shutil.copyfile(sealer, executable_sealer)
     executable_sealer.chmod(0o700)
@@ -4457,9 +4458,11 @@ def _s353_test_index(*, workspace: Path, candidate_root: Path, original_index: P
     return output
 
 
-def _s353_select_candidate_packages(index: Mapping[str, object], source: Path, destination: Path) -> Path:
+def _s353_select_candidate_packages(index: Mapping[str, object], source: Path, destination: Path,
+                                    marketplace_manifest: Path | None = None) -> Path:
     """Select only sealed package identities from the multi-version E2E registry fixture."""
     identities: set[tuple[str, str]] = set()
+    marketplace_hashes: dict[tuple[str, str], str] = {}
 
     def add_rows(rows: object) -> None:
         if not isinstance(rows, list):
@@ -4490,6 +4493,23 @@ def _s353_select_candidate_packages(index: Mapping[str, object], source: Path, d
                           if isinstance(edge, Mapping)
                           and isinstance(edge.get("package"), str)
                           and edge["package"].startswith("@kb-labs/")])
+    if marketplace_manifest is not None:
+        # The sealed index omits the Marketplace plugin closure. The builder's
+        # provenance-verified stage manifest contains its exact tarball identities.
+        rows = json.loads(marketplace_manifest.read_text(encoding="utf-8"))
+        if not isinstance(rows, list) or not rows:
+            raise RuntimeError("S-353.3 candidate Marketplace stage manifest is empty or invalid")
+        for row in rows:
+            if (not isinstance(row, Mapping) or not isinstance(row.get("name"), str)
+                    or not row["name"] or not isinstance(row.get("version"), str) or not row["version"]
+                    or not isinstance(row.get("sha256"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", row["sha256"])):
+                raise RuntimeError("S-353.3 candidate Marketplace stage identity is invalid")
+            identity = (row["name"], row["version"])
+            if identity in marketplace_hashes and marketplace_hashes[identity] != row["sha256"]:
+                raise RuntimeError("S-353.3 candidate Marketplace stage has conflicting digests")
+            marketplace_hashes[identity] = row["sha256"]
+            identities.add(identity)
     if not identities:
         raise RuntimeError("S-353.3 candidate index contains no package identities")
     versions_by_package: dict[str, str] = {}
@@ -4512,6 +4532,14 @@ def _s353_select_candidate_packages(index: Mapping[str, object], source: Path, d
         artifact = source / filename
         if not artifact.is_file():
             raise RuntimeError(f"S-353.3 sealed candidate package artifact is missing: {package}@{version}")
+        expected_digest = marketplace_hashes.get((package, version))
+        if expected_digest:
+            digest = hashlib.sha256()
+            with artifact.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != expected_digest:
+                raise RuntimeError(f"S-353.3 candidate Marketplace package digest differs: {package}@{version}")
         shutil.copyfile(artifact, destination / filename)
     return destination
 
