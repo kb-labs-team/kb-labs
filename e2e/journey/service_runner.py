@@ -5,7 +5,7 @@ from __future__ import annotations
 from mcp_tool_names import DEFAULT_ENABLED_SERVICES, commit_tool, service_family_tool_names, service_tool_names
 
 from kb_invocation import kb_command
-from installed_fixture import layout_relative, layout_value
+from installed_fixture import active_platform_root, layout_relative, layout_value
 from journey_values import MissingJourneyState, journey_value
 
 from project_service_path import project_service_path
@@ -1431,12 +1431,12 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
                cases=["S-014.1", "S-015.1", "S-003.1"], record_empty_success=False)
     graph.flow("worktree workflow identity flow", "worktree", "workflow",
                lambda: run_worktree_steps(journey, Path.home() / ".local/bin/kb",
-                                          platform_root=os.environ.get("KB_PLATFORM_ROOT", str(Path.home() / "kb-platform")),
+                                          platform_root=str(active_platform_root(Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)))),
                                           env=env),
                cases=["S-198.5"], record_empty_success=False)
     graph.flow("configured Host project identity", "configured-project-gateway", "workflow",
                lambda: run_configured_project_gateway_step(
-                   journey, cli_path, platform_root=journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True),
+                   journey, cli_path, platform_root=str(active_platform_root(Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)))),
                    gateway_url=BASE_URL, env=env),
                cases=["S-198.13", "S-198.14"], record_empty_success=False)
 
