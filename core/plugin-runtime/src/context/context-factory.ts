@@ -286,6 +286,7 @@ export function createPluginContextV3<TConfig = unknown>(
     pluginId: descriptor.pluginId,
     pluginVersion: descriptor.pluginVersion,
     tenantId: descriptor.tenantId,
+    projectId: descriptor.projectId,
     cwd,
     outdir: finalOutdir,
     config: undefined, // Config comes from platform.config, not descriptor

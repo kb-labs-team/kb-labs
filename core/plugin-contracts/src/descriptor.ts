@@ -24,6 +24,8 @@ export interface PluginContextDescriptor {
   /** Trusted execution attempt identity, injected by the execution layer. */
   executionId?: string;
   tenantId?: string;
+  /** Project identity resolved and bound by the invoking surface. */
+  projectId?: string;
   /** Config section from manifest (for useConfig auto-detection) */
   configSection?: string;
 }

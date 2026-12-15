@@ -103,6 +103,7 @@ describe('createPluginContextV3', () => {
       hostType: 'cli',
       pluginId: '@kb-labs/test',
       pluginVersion: '1.0.0',
+      projectId: 'prj_bound1234567890',
       permissions: {
         platform: {
           llm: true,
@@ -125,6 +126,7 @@ describe('createPluginContextV3', () => {
 
     // Platform services should be accessible (may be wrapped by governed proxy or prefixed logger)
     expect(context.platform).toBeDefined();
+    expect(context.projectId).toBe('prj_bound1234567890');
     expect(context.platform.logger).toBeDefined();
     expect(context.platform.llm).toBeDefined();
     expect(context.platform.embeddings).toBeDefined();
