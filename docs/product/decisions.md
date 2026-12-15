@@ -40,7 +40,7 @@ This decision supersedes the 2026-12-12 preliminary combined package scope and
 "bundled adapter defaults" wording, the historical built-in-adapter packaging
 statement, and the earlier statement that platform adapters remain in the
 sealed platform package graph. Those earlier entries remain as decision
-history. Cases: S-054.1, S-348.5, S-353, S-350.1, PC-001.4.
+history. Cases: S-054.1, S-348.5, S-375, S-350.1, PC-001.4.
 
 
 ## 2026-12-15
