@@ -9,8 +9,8 @@ from report import main, validate_proof
 
 def install_row():
     error = {"ok": False, "error": {"code": "KB_MARKETPLACE_INSTALL_FAILED",
-        "cause": "Marketplace bootstrap failed: KB_MARKETPLACE_INSTALL_FAILED: failed."
-                 " Package manager: PNPM_OBSERVED_ERRNO_ENOENT. Package manager stage: pnpm-add."}}
+        "cause": "Marketplace bootstrap failed: INSTALL_FAILED: failed."
+                 " Package manager: PNPM_OBSERVED_ERRNO_ENOENT; recovery failed. Package manager stage: pnpm-add."}}
     terminal = {"ok": True, "data": None, "meta": {"stream": {"terminal": True, "exitCode": 1}}}
     return {"step_id": "PC-001.2", "kind": "command", "exit_code": 1,
             "argv": ["/private/kb-create", "install", "--json"], "stdout": json.dumps(error) + "\n" + json.dumps(terminal) + "\n"}
@@ -20,6 +20,12 @@ class AttestationTests(unittest.TestCase):
     def test_requires_exact_failed_install_envelope(self):
         row = install_row()
         self.assertTrue(expected_install_failure(row))
+        wrong_code = install_row()
+        wrong_code["stdout"] = wrong_code["stdout"].replace("INSTALL_FAILED:", "OTHER_FAILED:")
+        self.assertFalse(expected_install_failure(wrong_code))
+        wrong_errno = install_row()
+        wrong_errno["stdout"] = wrong_errno["stdout"].replace("PNPM_OBSERVED_ERRNO_ENOENT", "PNPM_OBSERVED_ERRNO_ENOENT_EXTRA")
+        self.assertFalse(expected_install_failure(wrong_errno))
         for change in ({"step_id": "other"}, {"exit_code": 0}, {"argv": ["kb-create", "apply", "--json"]},
                        {"stdout": '{"ok":false,"error":{"code":"OTHER"}}'}):
             self.assertFalse(expected_install_failure(dict(row, **change)))

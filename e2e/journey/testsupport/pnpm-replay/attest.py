@@ -35,10 +35,10 @@ def expected_install_failure(row):
     # This candidate wraps the bootstrap diagnostic in the outer error's cause.
     # Inspect only the fixed, catalogued markers produced by bootstrap.go.
     cause = errors[0].get("cause")
-    return (isinstance(cause, str) and cause.startswith("Marketplace bootstrap failed: KB_MARKETPLACE_INSTALL_FAILED:")
+    return (isinstance(cause, str) and cause.startswith("Marketplace bootstrap failed: INSTALL_FAILED:")
             and " Package manager stage: pnpm-add." in cause
             and (" Filesystem errno: ENOENT." in cause
-                 or " Package manager: PNPM_OBSERVED_ERRNO_ENOENT." in cause))
+                 or re.search(r" Package manager: PNPM_OBSERVED_ERRNO_ENOENT(?![A-Z0-9_])", cause) is not None))
 
 
 def read_json(path):
