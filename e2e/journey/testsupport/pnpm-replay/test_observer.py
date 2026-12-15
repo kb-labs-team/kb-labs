@@ -88,6 +88,66 @@ class ObserverTests(unittest.TestCase):
                 self.assertIn(expected, [signal["kind"] for signal in lines.signals])
                 self.assertNotIn("private-missing", json.dumps(lines.signals))
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_preload_preserves_real_node_output_and_exit(self):
+        from observer import validate_probe_records
+        node = shutil.which("node")
+        probe_dir = Path(__file__).parent.resolve()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "pnpm.cjs"
+            missing = root / "private-missing"
+            observed_file = root / "observation"
+            command = ("import node_shim,sys; node_shim.NODE=sys.argv[1]; "
+                       "node_shim.PRELOAD=sys.argv[2]; node_shim.OUTPUT=sys.argv[3]; "
+                       "node_shim.STAGES=sys.argv[3]+'.stages'; "
+                       "sys.exit(node_shim.main([sys.argv[4],'add','--reporter=ndjson',sys.argv[5]]))")
+            # The shim forwards add arguments, so use a script that reads the final argument.
+            script.write_text("process.stdout.write('original output\\n');\n"
+                              "require('node:fs').readFileSync(process.argv[4]);\n")
+            baseline = subprocess.run([node, str(script), "add", "--reporter=ndjson", str(missing)],
+                                      cwd=root, capture_output=True)
+            observed = subprocess.run([sys.executable, "-c", command, node,
+                                       str(probe_dir / "node_error_probe.cjs"), str(observed_file),
+                                       str(script), str(missing)], cwd=probe_dir, capture_output=True)
+            self.assertEqual(observed.returncode, baseline.returncode)
+            self.assertEqual(observed.stdout, baseline.stdout)
+            self.assertEqual(observed.stderr, baseline.stderr)
+            observation = json.loads(observed_file.read_text())
+            validate([observation])
+            self.assertEqual(observation["observedExceptions"], [{"origin": "uncaughtException",
+                "code": "ENOENT", "syscall": "open", "pathCategory": "other_absolute"}])
+            self.assertEqual(observation["terminalStderrCode"], "ENOENT")
+            self.assertEqual(observation["terminalStderrSyscall"], "open")
+            self.assertTrue(observation["drainComplete"])
+            self.assertNotIn("private-missing", json.dumps(observation))
+            self.assertEqual(validate_probe_records(b'{"code":"/private/secret"}'), [])
+
+    @unittest.skipUnless(hasattr(__import__("os"), "fork"), "POSIX fork is required")
+    def test_inherited_pipe_cannot_hold_drain_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = root / "fake-node"
+            observation = root / "observation"
+            child.write_text("#!/usr/bin/env python3\n"
+                             "import os,time\n"
+                             "if os.fork() == 0:\n"
+                             "    time.sleep(2)\n"
+                             "    os._exit(0)\n"
+                             "os._exit(1)\n")
+            child.chmod(0o755)
+            command = ("import node_shim,sys; node_shim.NODE=sys.argv[1]; "
+                       "node_shim.OUTPUT=sys.argv[2]; node_shim.STAGES=sys.argv[2]+'.stages'; "
+                       "node_shim.DRAIN_SECONDS=0.15; "
+                       "sys.exit(node_shim.main(['pnpm.cjs','add','--reporter=ndjson']))")
+            result = subprocess.run([sys.executable, "-c", command, str(child), str(observation)],
+                                    cwd=Path(__file__).parent, capture_output=True, timeout=1.5)
+            self.assertEqual(result.returncode, 1)
+            record = json.loads(observation.read_text())
+            validate([record])
+            self.assertFalse(record["drainComplete"])
+            self.assertEqual(record["terminalStderrCode"], "absent")
+
     def test_only_bootstrap_reporter_add_is_observed(self):
         self.assertTrue(is_add(["/x/pnpm.cjs", "add", "--reporter=ndjson"]))
         self.assertFalse(is_add(["/x/pnpm.cjs", "install", "--reporter=ndjson"]))

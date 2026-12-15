@@ -60,8 +60,8 @@ class AttestationTests(unittest.TestCase):
             validate_proof(dict(proof, lane="other"))
         event = {"level": "error", "code": "ENOENT", "syscall": "open",
                  "pathCategory": "store", "nestedError": False}
-        failure = {"exit": "failure", "exitCategory": "exit_1", "textSignals": [], "events": [event]}
-        success = {"exit": "success", "exitCategory": "success", "textSignals": [], "events": []}
+        failure = {"exit": "failure", "exitCategory": "exit_1", "observedExceptions": [], "terminalStderrCode": "absent", "terminalStderrSyscall": "absent", "drainComplete": True, "textSignals": [], "events": [event]}
+        success = {"exit": "success", "exitCategory": "success", "observedExceptions": [], "terminalStderrCode": "absent", "terminalStderrSyscall": "absent", "drainComplete": True, "textSignals": [], "events": []}
         with tempfile.TemporaryDirectory() as directory:
             path, proof_path = (Path(directory) / n for n in ("observations", "proof"))
             proof_path.write_text(json.dumps(proof))

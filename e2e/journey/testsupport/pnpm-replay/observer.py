@@ -1,5 +1,6 @@
 """Bounded, allowlisted summaries for test-only pnpm NDJSON observation."""
 import json
+from collections import deque
 import os
 import re
 
@@ -49,8 +50,8 @@ def summarize(line, root, env):
 FS_CODES = frozenset({"ENOENT", "EACCES", "EPERM", "ENOTDIR", "EISDIR", "ENOSPC",
                       "EMFILE", "ENFILE", "EIO", "EROFS", "EXDEV", "EEXIST", "ELOOP"})
 TEXT_KINDS = frozenset({"node_filesystem", "errno_token", "warning_token", "node_error_header",
-                        "node_error_property", "node_spawn_header", "node_spawn_syscall", "module_not_found", "heap_oom"})
-TEXT_CODES = FS_CODES | {"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "HEAP_OOM", "SPAWN"}
+                        "node_error_property", "node_syscall_property", "node_spawn_header", "node_spawn_syscall", "module_not_found", "heap_oom"})
+TEXT_CODES = FS_CODES | {"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "HEAP_OOM", "SPAWN", "SYSCALL"}
 ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 FS_MESSAGE = re.compile(
     r"\b(" + "|".join(sorted(FS_CODES)) + r"): (?:no such file or directory|permission denied|"
@@ -90,6 +91,9 @@ def plain_signal(line, root, env):
     if match:
         return {"kind": "node_spawn_syscall", "code": "SPAWN", "syscall": "spawn",
                 "pathCategory": category(match[1], root, env)}
+    match = re.fullmatch(r"""syscall: ['"]([^'"]+)['"],?""", text)
+    if match and match[1] in SYSCALLS | {"uv_cwd"}:
+        return {"kind": "node_syscall_property", "code": "SYSCALL", "syscall": match[1], "pathCategory": "absent"}
     for kind, pattern in (
         ("node_error_header", r"^Error: (" + "|".join(sorted(FS_CODES)) + r"):"),
         ("node_error_property", r"^code: ['\"](" + "|".join(sorted(FS_CODES)) + r")[ '\"]"),
@@ -129,6 +133,7 @@ class Lines:
         self.discard = False
         self.events = []
         self.signals = []
+        self.tail = deque(maxlen=16)
 
     def feed(self, chunk):
         # Split each chunk so even a single oversized line stays bounded.
@@ -138,6 +143,12 @@ class Lines:
                     event = summarize(self.buffer, self.root, self.env)
                     if event is not None:
                         self.events.append(event)
+                if not self.discard:
+                    clean = ANSI.sub(b"", self.buffer).strip()
+                    if clean:
+                        footer = bool(re.fullmatch(rb"Node\.js v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?", clean))
+                        signal = plain_signal(self.buffer, self.root, self.env)
+                        self.tail.append(("footer" if footer else "signal", signal))
                 if not self.discard and len(self.signals) < 16:
                     signal = plain_signal(self.buffer, self.root, self.env)
                     if signal is not None and signal not in self.signals:
@@ -152,3 +163,43 @@ class Lines:
     def finish(self):
         self.feed(b"\n")
         return self.events
+
+    def terminal_node_evidence(self):
+        # A Node version footer must be the final nonempty line. Corroborate
+        # only code and syscall properties in the nearby terminal stack.
+        if not self.tail or self.tail[-1][0] != "footer":
+            return "absent", "absent"
+        code, syscall = "absent", "absent"
+        for _, signal in reversed(list(self.tail)[:-1]):
+            if not signal:
+                continue
+            if syscall == "absent" and signal["kind"] in {"node_syscall_property", "node_spawn_syscall",
+                                                           "node_spawn_header", "node_filesystem"}:
+                syscall = signal["syscall"]
+            if code == "absent" and signal["kind"] in {"node_error_property", "node_error_header",
+                                                       "node_filesystem", "node_spawn_header", "module_not_found"}:
+                code = signal["code"]
+        return code, syscall
+
+
+def validate_probe_records(raw):
+    """Drop the entire probe payload unless every field belongs to its vocabulary."""
+    if len(raw) > 8192:
+        return []
+    try:
+        rows = [json.loads(line) for line in raw.splitlines() if line]
+    except (ValueError, UnicodeError, RecursionError):
+        return []
+    if len(rows) > 4:
+        return []
+    categories = {"absent", "relative", "project", "store", "cache", "corepack", "other_absolute"}
+    codes = TEXT_CODES - {"SPAWN", "SYSCALL", "HEAP_OOM"}
+    calls = SYSCALLS | {"uv_cwd", "other_or_absent"}
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {"origin", "code", "syscall", "pathCategory"}
+                or row["origin"] not in ("uncaughtException", "unhandledRejection", "other")
+                or not isinstance(row["code"], str) or row["code"] not in codes | {"other_or_absent"}
+                or not isinstance(row["syscall"], str) or row["syscall"] not in calls
+                or not isinstance(row["pathCategory"], str) or row["pathCategory"] not in categories):
+            return []
+    return rows

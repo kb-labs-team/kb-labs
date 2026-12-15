@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 import sys
-from observer import CODES, PNPM_CODES, SYSCALLS, FS_CODES, TEXT_KINDS, TEXT_CODES
+from observer import CODES, PNPM_CODES, SYSCALLS, FS_CODES, TEXT_KINDS, TEXT_CODES, validate_probe_records
 
 CATEGORIES = {"absent", "relative", "project", "store", "cache", "corepack", "other_absolute"}
 STAGES = {"runner_entry", "node_unavailable", "shim_ready", "bootstrap_seen",
@@ -25,9 +25,23 @@ def validate(records):
     if not isinstance(records, list) or not records or len(records) > 1024:
         raise ValueError("no valid observation")
     for record in records:
-        if not isinstance(record, dict) or set(record) != {"exit", "events", "textSignals", "exitCategory"}:
+        if not isinstance(record, dict) or set(record) != {"exit", "events", "textSignals", "exitCategory", "observedExceptions", "terminalStderrCode", "terminalStderrSyscall", "drainComplete"}:
             raise ValueError("invalid observation")
         if record["exit"] not in ("success", "failure") or not isinstance(record["events"], list) or len(record["events"]) > 64:
+            raise ValueError("invalid observation")
+        exceptions = record["observedExceptions"]
+        if (type(record["drainComplete"]) is not bool
+                or not isinstance(record["terminalStderrCode"], str)
+                or record["terminalStderrCode"] not in (TEXT_CODES - {"SPAWN", "SYSCALL", "HEAP_OOM"}) | {"absent"}
+                or not isinstance(record["terminalStderrSyscall"], str)
+                or record["terminalStderrSyscall"] not in SYSCALLS | {"uv_cwd", "absent"}
+                or (not record["drainComplete"] and (record["terminalStderrCode"] != "absent"
+                                                      or record["terminalStderrSyscall"] != "absent"))):
+            raise ValueError("invalid observation")
+        if not isinstance(exceptions, list) or len(exceptions) > 4:
+            raise ValueError("invalid observation")
+        encoded = b"\n".join(json.dumps(item).encode() for item in exceptions)
+        if validate_probe_records(encoded) != exceptions:
             raise ValueError("invalid observation")
         status = record["exitCategory"]
         if (status not in ("success", "exit_1", "exit_137", "signal_kill", "other_signal", "other_nonzero")
@@ -38,7 +52,7 @@ def validate(records):
             if (not isinstance(signal, dict) or set(signal) != {"kind", "code", "syscall", "pathCategory", "stream"}
                     or not isinstance(signal["kind"], str) or signal["kind"] not in TEXT_KINDS
                     or not isinstance(signal["code"], str) or signal["code"] not in TEXT_CODES
-                    or not isinstance(signal["syscall"], str) or signal["syscall"] not in SYSCALLS | {"other_or_absent"}
+                    or not isinstance(signal["syscall"], str) or signal["syscall"] not in SYSCALLS | {"uv_cwd", "other_or_absent"}
                     or not isinstance(signal["pathCategory"], str) or signal["pathCategory"] not in CATEGORIES
                     or signal["stream"] not in ("stdout", "stderr")):
                 raise ValueError("invalid observation")
@@ -46,10 +60,12 @@ def validate(records):
             if ((kind in ("node_filesystem", "errno_token", "warning_token", "node_error_header", "node_error_property") and code not in FS_CODES)
                     or (kind == "module_not_found" and code not in {"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND"})
                     or (kind == "heap_oom" and code != "HEAP_OOM")
+                    or (kind == "node_syscall_property" and (code != "SYSCALL" or signal["syscall"] not in SYSCALLS | {"uv_cwd"}
+                                                               or signal["pathCategory"] != "absent"))
                     or (kind == "node_spawn_header" and (code not in FS_CODES or signal["syscall"] != "spawn"))
                     or (kind == "node_spawn_syscall" and (code != "SPAWN" or signal["syscall"] != "spawn"))
                     or (kind == "node_filesystem" and (signal["syscall"] not in SYSCALLS or signal["pathCategory"] == "absent"))
-                    or (kind not in ("node_filesystem", "node_spawn_header", "node_spawn_syscall")
+                    or (kind not in ("node_filesystem", "node_spawn_header", "node_spawn_syscall", "node_syscall_property")
                         and (signal["syscall"] != "other_or_absent" or signal["pathCategory"] != "absent"))):
                 raise ValueError("invalid observation")
         for event in record["events"]:
@@ -118,6 +134,7 @@ def observation_counts(records):
         "lastEventCount": len(records[-1]["events"]) if records else 0,
         "textSignals": sum(len(record["textSignals"]) for record in records),
         "failedTextSignals": sum(len(record["textSignals"]) for record in failures),
+        "failedExceptions": sum(len(record["observedExceptions"]) for record in failures),
     }
 
 
@@ -135,10 +152,17 @@ def terminal_failure_reason(records):
     structured = any(event["code"] == "ENOENT" and event["syscall"] in SYSCALLS
                      and event["pathCategory"] != "absent" for event in failed["events"])
     plain = any(signal["kind"] == "node_filesystem" and signal["code"] == "ENOENT"
+                and signal["syscall"] == failed["terminalStderrSyscall"]
                 for signal in failed["textSignals"])
-    if structured or plain:
+    exception = (failed["drainComplete"] and failed["terminalStderrCode"] == "ENOENT"
+                 and any(item["code"] == "ENOENT" and item["syscall"] != "other_or_absent"
+                         and item["syscall"] == failed["terminalStderrSyscall"]
+                         for item in failed["observedExceptions"]))
+    if not failed["drainComplete"]:
+        return "stream_drain_incomplete"
+    if structured or plain or exception:
         return None
-    if not failed["events"] and not failed["textSignals"]:
+    if not failed["events"] and not failed["textSignals"] and not failed["observedExceptions"]:
         return "failed_record_without_events"
     return "failed_event_mismatch"
 
