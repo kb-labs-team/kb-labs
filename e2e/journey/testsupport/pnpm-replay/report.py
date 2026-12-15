@@ -38,7 +38,7 @@ def validate(records):
                 or (not record["drainComplete"] and (record["terminalStderrCode"] != "absent"
                                                       or record["terminalStderrSyscall"] != "absent"))):
             raise ValueError("invalid observation")
-        if not isinstance(exceptions, list) or len(exceptions) > 4:
+        if not isinstance(exceptions, list) or len(exceptions) > 8:
             raise ValueError("invalid observation")
         encoded = b"\n".join(json.dumps(item).encode() for item in exceptions)
         if validate_probe_records(encoded) != exceptions:

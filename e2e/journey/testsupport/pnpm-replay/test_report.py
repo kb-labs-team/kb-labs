@@ -69,7 +69,7 @@ class ObservationCountTests(unittest.TestCase):
 
     def test_observed_exception_requires_matching_terminal_stderr_and_complete_drain(self):
         from report import terminal_failure_reason, validate
-        observed = {"origin": "uncaughtException", "code": "ENOENT", "syscall": "open", "pathCategory": "project"}
+        observed = {"origin": "uncaughtException", "relation": "root", "depth": 0, "code": "ENOENT", "syscall": "open", "pathCategory": "project"}
         record = {"exit": "failure", "exitCategory": "exit_1", "events": [], "textSignals": [],
                   "observedExceptions": [observed], "terminalStderrCode": "absent", "terminalStderrSyscall": "absent", "drainComplete": True}
         validate([record])

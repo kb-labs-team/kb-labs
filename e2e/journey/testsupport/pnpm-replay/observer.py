@@ -190,16 +190,22 @@ def validate_probe_records(raw):
         rows = [json.loads(line) for line in raw.splitlines() if line]
     except (ValueError, UnicodeError, RecursionError):
         return []
-    if len(rows) > 4:
+    if len(rows) > 8:
         return []
     categories = {"absent", "relative", "project", "store", "cache", "corepack", "other_absolute"}
     codes = TEXT_CODES - {"SPAWN", "SYSCALL", "HEAP_OOM"}
     calls = SYSCALLS | {"uv_cwd", "other_or_absent"}
     for row in rows:
-        if (not isinstance(row, dict) or set(row) != {"origin", "code", "syscall", "pathCategory"}
+        if (not isinstance(row, dict) or set(row) != {"origin", "relation", "depth", "code", "syscall", "pathCategory"}
                 or row["origin"] not in ("uncaughtException", "unhandledRejection", "other")
+                or row["relation"] not in ("root", "cause", "aggregate")
+                or type(row["depth"]) is not int or not 0 <= row["depth"] <= 3
+                or (row["relation"] == "root") != (row["depth"] == 0)
                 or not isinstance(row["code"], str) or row["code"] not in codes | {"other_or_absent"}
                 or not isinstance(row["syscall"], str) or row["syscall"] not in calls
                 or not isinstance(row["pathCategory"], str) or row["pathCategory"] not in categories):
             return []
+    if rows and (rows[0]["relation"] != "root" or any(row["relation"] == "root" for row in rows[1:])
+                 or any(row["origin"] != rows[0]["origin"] for row in rows)):
+        return []
     return rows

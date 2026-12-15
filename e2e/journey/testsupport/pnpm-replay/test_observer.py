@@ -115,13 +115,50 @@ class ObserverTests(unittest.TestCase):
             self.assertEqual(observed.stderr, baseline.stderr)
             observation = json.loads(observed_file.read_text())
             validate([observation])
-            self.assertEqual(observation["observedExceptions"], [{"origin": "uncaughtException",
+            self.assertEqual(observation["observedExceptions"], [{"origin": "uncaughtException", "relation": "root", "depth": 0,
                 "code": "ENOENT", "syscall": "open", "pathCategory": "other_absolute"}])
             self.assertEqual(observation["terminalStderrCode"], "ENOENT")
             self.assertEqual(observation["terminalStderrSyscall"], "open")
             self.assertTrue(observation["drainComplete"])
             self.assertNotIn("private-missing", json.dumps(observation))
             self.assertEqual(validate_probe_records(b'{"code":"/private/secret"}'), [])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_preload_observes_wrapped_rejection_and_aggregate_without_raw_fields(self):
+        node = shutil.which("node")
+        probe_dir = Path(__file__).parent.resolve()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script, missing, observation = (root / name for name in ("pnpm.cjs", "private-missing", "observation"))
+            script.write_text(
+                "const fs = require('node:fs');\n"
+                "let failure; try { fs.readFileSync(process.argv[4]); } catch (e) { failure = e; }\n"
+                "failure.cause = failure;\n"
+                "const group = new AggregateError([failure, failure], 'private aggregate');\n"
+                "Promise.reject(new Error('private wrapper', {cause: group}));\n")
+            baseline = subprocess.run([node, str(script), "add", "--reporter=ndjson", str(missing)],
+                                      cwd=probe_dir, capture_output=True)
+            command = ("import node_shim,sys; node_shim.NODE=sys.argv[1]; "
+                       "node_shim.PRELOAD=sys.argv[2]; node_shim.OUTPUT=sys.argv[3]; "
+                       "node_shim.STAGES=sys.argv[3]+'.stages'; "
+                       "sys.exit(node_shim.main([sys.argv[4],'add','--reporter=ndjson',sys.argv[5]]))")
+            result = subprocess.run([sys.executable, "-c", command, node,
+                                     str(probe_dir / "node_error_probe.cjs"), str(observation),
+                                     str(script), str(missing)], cwd=probe_dir, capture_output=True)
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (baseline.returncode, baseline.stdout, baseline.stderr))
+            raw = observation.read_text()
+            self.assertNotIn("private", raw)
+            record = json.loads(raw)
+            validate([record])
+            observed = record["observedExceptions"]
+            self.assertEqual([(item["relation"], item["depth"]) for item in observed],
+                             [("root", 0), ("cause", 1), ("aggregate", 2)])
+            self.assertEqual(observed[-1]["code"], "ENOENT")
+            self.assertEqual(observed[-1]["syscall"], "open")
+            self.assertTrue(all(item["origin"] == "unhandledRejection" for item in observed))
+            self.assertEqual(record["terminalStderrCode"], "ENOENT")
+            self.assertEqual(record["terminalStderrSyscall"], "open")
 
     @unittest.skipUnless(hasattr(__import__("os"), "fork"), "POSIX fork is required")
     def test_inherited_pipe_cannot_hold_drain_open(self):

@@ -24,18 +24,53 @@ function category(value) {
   }
   return 'other_absolute';
 }
+// Read own data properties only. Error messages and arbitrary enumerable
+// properties are never inspected. Bound the graph even for cyclic causes.
+function ownValue(object, key) {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(object, key);
+    return descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
+  } catch { return undefined; }
+}
 if (Number.isSafeInteger(fd) && fd >= 3) {
   let recorded = false;
   process.on('uncaughtExceptionMonitor', (error, origin) => {
     if (recorded) return;
     recorded = true;
     try {
-      const code = error && typeof error.code === 'string' && codes.has(error.code) ? error.code : 'other_or_absent';
-      const rawCall = error && typeof error.syscall === 'string' ? error.syscall.split(/\s+/, 1)[0] : '';
-      const syscall = calls.has(rawCall) ? rawCall : 'other_or_absent';
-      const record = {origin: origin === 'uncaughtException' || origin === 'unhandledRejection' ? origin : 'other',
-        code, syscall, pathCategory: category(error && error.path)};
-      fs.writeSync(fd, JSON.stringify(record) + '\n');
+      const normalizedOrigin = origin === 'uncaughtException' || origin === 'unhandledRejection' ? origin : 'other';
+      const queue = [{value: error, relation: 'root', depth: 0}];
+      const seen = new WeakSet();
+      let count = 0;
+      while (queue.length && count < 8) {
+        const {value, relation, depth} = queue.shift();
+        if (!value || typeof value !== 'object' || seen.has(value)) continue;
+        seen.add(value);
+        count++;
+        const rawCode = ownValue(value, 'code');
+        const rawSyscall = ownValue(value, 'syscall');
+        const rawCall = typeof rawSyscall === 'string' ? rawSyscall.split(/\s+/, 1)[0] : '';
+        const record = {origin: normalizedOrigin, relation, depth,
+          code: typeof rawCode === 'string' && codes.has(rawCode) ? rawCode : 'other_or_absent',
+          syscall: calls.has(rawCall) ? rawCall : 'other_or_absent',
+          pathCategory: category(ownValue(value, 'path'))};
+        fs.writeSync(fd, JSON.stringify(record) + '\n');
+        if (depth >= 3) continue;
+        const cause = ownValue(value, 'cause');
+        if (cause && typeof cause === 'object' && queue.length + count < 8)
+          queue.push({value: cause, relation: 'cause', depth: depth + 1});
+        if (value instanceof AggregateError) {
+          const errors = ownValue(value, 'errors');
+          if (Array.isArray(errors)) {
+            const length = Math.min(ownValue(errors, 'length') || 0, 8);
+            for (let i = 0; i < length && queue.length + count < 8; i++) {
+              const member = ownValue(errors, String(i));
+              if (member && typeof member === 'object')
+                queue.push({value: member, relation: 'aggregate', depth: depth + 1});
+            }
+          }
+        }
+      }
     } catch {}
   });
 }
