@@ -2767,7 +2767,8 @@ def _main(*, update_variant_runner=None):
 
     verify_broken_install_doctor(launcher, env)
 
-    if FRONT_DOOR == "agent" and (VARIANT == "default" or VARIANT.endswith("secured")):
+    if ((FRONT_DOOR == "agent" and (VARIANT == "default" or VARIANT.endswith("secured")))
+            or (FRONT_DOOR == "human" and SCENARIO == "explore" and VARIANT.endswith("secured"))):
         stable_index = saved_release_index(HOME, env)
         canary_index = HOME / "release-index-canary.json"
         if not canary_index.is_file():

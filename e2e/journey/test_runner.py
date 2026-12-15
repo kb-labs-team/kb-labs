@@ -1596,13 +1596,14 @@ thread.join()
                 self.assertIn("SKIPPED workflow execution journey: not selected", summary)
                 self.assertIn("SKIPPED platform update journey: not selected", summary)
                 self.assertIn("SKIPPED installed platform bootstrap: not selected; the install operation ran earlier; this flow is only a selection marker", summary)
-                self.assertEqual(observed["fixture_calls"], [])
+                self.assertEqual(observed["fixture_calls"], ["run_installer_case_steps"])
                 self.assertEqual(observed["host_cycle"], ["stop", "start"])
-                self.assertEqual(observed["events"], ["host:stop", "host:start"])
+                self.assertEqual(observed["events"], ["host:stop", "run_installer_case_steps", "host:start"])
+                unselected_groups = [group for group in isolated_groups if group != "run_installer_case_steps"]
                 skipped_groups = [group for group in isolated_groups
                                   if f"SKIPPED {group}: not selected" in summary]
-                self.assertEqual(skipped_groups, isolated_groups)
-                for group in isolated_groups:
+                self.assertEqual(skipped_groups, unselected_groups)
+                for group in unselected_groups:
                     self.assertEqual(summary.count(f"SKIPPED {group}: not selected"), 1)
                 self.assertIn({"claimId": "PC-001.2", "kind": "journey", "status": "PASS"},
                               outer["case_run"]["claims"])
