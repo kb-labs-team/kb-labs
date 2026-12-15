@@ -37,8 +37,12 @@ function makeRequest(overrides: Partial<ExecutionRequest> = {}): ExecutionReques
     descriptor: {
       hostType: 'cli',
       pluginId: '@kb-labs/release',
+      pluginVersion: '1.0.0',
       handlerId: 'checks',
-    } as unknown as ExecutionRequest['descriptor'],
+      requestId: 'timeout-request',
+      permissions: {},
+      hostContext: { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
+    },
     ...overrides,
   };
 }
