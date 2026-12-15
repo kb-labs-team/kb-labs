@@ -54,3 +54,22 @@ class ReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ObservationCountTests(unittest.TestCase):
+    def test_terminal_failure_conditions_are_distinguished(self):
+        from report import observation_counts, terminal_failure_reason
+        event = {"level": "error", "code": "ENOENT", "syscall": "open", "pathCategory": "store", "nestedError": False}
+        success = {"exit": "success", "events": []}
+        failed = {"exit": "failure", "events": [event]}
+        empty = {"exit": "failure", "events": []}
+        for records, reason in (([success], "failed_record_missing"),
+                                ([failed, failed], "multiple_failed_records"),
+                                ([failed, success], "failed_record_not_last"),
+                                ([success, empty], "failed_record_without_events"),
+                                ([success, failed], None)):
+            self.assertEqual(terminal_failure_reason(records), reason)
+        self.assertEqual(observation_counts([success, failed]), {
+            "records": 2, "successful": 1, "failed": 1, "events": 1, "failedWithEvents": 1,
+            "failedEvents": 1, "lastExit": "failure", "lastEventCount": 1,
+        })

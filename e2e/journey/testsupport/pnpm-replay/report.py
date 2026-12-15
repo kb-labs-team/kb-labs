@@ -81,9 +81,38 @@ def read_proof(path):
         raise ReportError("proof_invalid") from None
 
 
+
+def observation_counts(records):
+    failures = [record for record in records if record["exit"] == "failure"]
+    return {
+        "records": len(records),
+        "successful": len(records) - len(failures),
+        "failed": len(failures),
+        "events": sum(len(record["events"]) for record in records),
+        "failedWithEvents": sum(bool(record["events"]) for record in failures),
+        "failedEvents": sum(len(record["events"]) for record in failures),
+        "lastExit": records[-1]["exit"] if records else "absent",
+        "lastEventCount": len(records[-1]["events"]) if records else 0,
+    }
+
+
+def terminal_failure_reason(records):
+    failures = [record for record in records if record["exit"] == "failure"]
+    if not failures:
+        return "failed_record_missing"
+    if len(failures) != 1:
+        return "multiple_failed_records"
+    if records[-1] is not failures[0]:
+        return "failed_record_not_last"
+    if not failures[0]["events"]:
+        return "failed_record_without_events"
+    return None
+
+
 def main(path, proof_path):
     path, proof_path = Path(path), Path(proof_path)
     stages = read_stages(proof_path.parent / "stages")
+    counts = None
     try:
         if not stages:
             raise ReportError("stage_data_missing_or_invalid")
@@ -107,13 +136,17 @@ def main(path, proof_path):
             records = validate([json.loads(line) for line in raw.splitlines()])
         except (ValueError, TypeError, RecursionError):
             raise ReportError("observation_invalid") from None
-        failures = [record for record in records if record["exit"] == "failure"]
-        if len(failures) != 1 or records[-1] is not failures[0] or not failures[0]["events"]:
-            raise ReportError("terminal_failed_event_missing")
+        counts = observation_counts(records)
+        reason = terminal_failure_reason(records)
+        if reason:
+            raise ReportError(reason)
     except ReportError as error:
-        print(json.dumps({"stages": stages, "result": error.reason}, separators=(",", ":")))
+        result = {"stages": stages, "result": error.reason}
+        if counts is not None:
+            result["counts"] = counts
+        print(json.dumps(result, separators=(",", ":")))
         raise
-    print(json.dumps({"stages": stages, "result": "validated", "observations": records}, separators=(",", ":")))
+    print(json.dumps({"stages": stages, "result": "validated", "counts": counts, "observations": records}, separators=(",", ":")))
     return True
 
 
