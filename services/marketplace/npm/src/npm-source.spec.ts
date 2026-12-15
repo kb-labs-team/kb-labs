@@ -739,7 +739,8 @@ describe('NpmPackageSource', () => {
   it('keeps the verified SRI when pnpm lock records an offline file archive without registry integrity', async () => {
     const fixtureRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-offline-file-install-'));
     const registry = await createLocalRegistry(fixtureRoot);
-    const { root, home } = await createInstallRoot();
+    const { root: temporaryRoot, home } = await createInstallRoot();
+    const root = await fs.realpath(temporaryRoot);
     const artifactCacheRoot = path.join(home, 'store', 'artifacts');
     const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-sealed-cache-'));
     const packageId = '@kb-labs/offline-file-adapter';
@@ -767,11 +768,13 @@ describe('NpmPackageSource', () => {
       const pnpmScript = path.join(corepackHome, 'v1', 'pnpm', '11.4.0', 'bin', 'pnpm.cjs');
       const wrapper = path.join(home, 'pnpm-capture.cjs');
       const invocation = path.join(home, 'pnpm-invocation.json');
+      const failAdd = path.join(home, 'fail-pnpm-add');
       await fs.writeFile(wrapper, [
         "const fs = require('node:fs');",
         "const { spawnSync } = require('node:child_process');",
         `fs.writeFileSync(${JSON.stringify(invocation)}, JSON.stringify(process.argv.slice(2)));`,
-        `const result = spawnSync(process.execPath, [${JSON.stringify(pnpmScript)}, ...process.argv.slice(2)], { stdio: 'inherit' });`,
+        `const args = fs.existsSync(${JSON.stringify(failAdd)}) && process.argv[2] === 'add' ? ['add', './missing.tgz', '--offline', ...process.argv.slice(3).filter(arg => arg.startsWith('--reporter='))] : process.argv.slice(2);`,
+        `const result = spawnSync(process.execPath, [${JSON.stringify(pnpmScript)}, ...args], { stdio: 'inherit' });`,
         'process.exit(result.status ?? 1);',
       ].join('\n'));
       const storeDir = path.join(home, 'pnpm-store');
@@ -779,7 +782,7 @@ describe('NpmPackageSource', () => {
       await registry.close();
       registryClosed = true;
 
-      const installed = await source.install(offlinePackage, root, { bootstrap: {
+      const installOptions = { bootstrap: {
         sha256,
         platformRuntimeCacheRoot: path.join(root, '.kb', 'v2', 'cache'),
         sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.120.1', sha256: sealedSHA256 }],
@@ -792,7 +795,18 @@ describe('NpmPackageSource', () => {
           cacheDir: path.join(home, 'pnpm-cache'),
           storeDir,
         },
-      } });
+      } };
+      await fs.writeFile(failAdd, '');
+      let failure: unknown;
+      try { await source.install(offlinePackage, root, installOptions); } catch (error) { failure = error; }
+      expect(failure).toMatchObject({
+        packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT',
+        packageManagerSyscall: 'open', packageManagerPathCategory: 'project',
+        details: { packageManagerDiagnostic: 'PNPM_OBSERVED_ERRNO_ENOENT' },
+      });
+      expect(JSON.stringify(failure)).not.toContain(root);
+      await fs.unlink(failAdd);
+      const installed = await source.install(offlinePackage, root, installOptions);
 
       expect(installed.artifactSha256).toBe(sha256);
       expect(JSON.parse(await fs.readFile(invocation, 'utf8'))).toEqual(expect.arrayContaining(['add', '--reporter=ndjson']));
@@ -1042,6 +1056,14 @@ describe('NpmPackageSource', () => {
     expect(diagnostics('pnpm.add', { stdout: invalid }, context)[0]).not.toHaveProperty('syscall');
     expect(diagnostics('pnpm.add', { stderr: `\u001b[31mENOENT\u001b[0m: no such file or directory, open '${cacheDir}/missing'` }, context)[0])
       .toMatchObject({ syscall: 'open', pathCategory: 'cache' });
+    const warning = JSON.stringify({ level: 'warn', name: 'pnpm', code: 'ENOENT', syscall: 'open', path: `${storeDir}/missing` });
+    const errorEvent = JSON.stringify({ level: 'error', name: 'pnpm', code: 'ERR_PNPM_FETCH_404' });
+    const mixed = diagnostics('pnpm.add', { stdout: `${warning}\n${errorEvent}` }, context)[0];
+    expect(mixed.output).toBe('ERR_PNPM_FETCH_404');
+    expect(mixed).not.toHaveProperty('syscall');
+    const warningOnly = diagnostics('pnpm.add', { stdout: warning }, context)[0];
+    expect(warningOnly.output).toBe('No recognized pnpm error code');
+    expect(warningOnly).not.toHaveProperty('pathCategory');
   });
 
   // case: S-054.26
@@ -1052,6 +1074,7 @@ describe('NpmPackageSource', () => {
     await fs.writeFile(path.join(binDirectory, 'pnpm'), [
       '#!/bin/sh',
       'if [ "$1" = "add" ]; then',
+      `  printf '%s\\n' '{"level":"warn","name":"pnpm","code":"ERR_PNPM_FETCH_404"}'`,
       `  printf '%s\\n' "pnpm: ENOENT: no such file or directory, scandir '${root}/missing-store'"`,
       '  exit 1',
       'fi',
@@ -1065,6 +1088,7 @@ describe('NpmPackageSource', () => {
       await source.install({ id: '@kb-labs/test-adapter', version: '1.0.0', integrity: '', source: 'marketplace', primaryKind: 'adapter' }, root);
     } catch (error) { failure = error; }
     expect(failure).toMatchObject({
+      code: 'INSTALL_FAILED',
       packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT', packageManagerSyscall: 'scandir', packageManagerPathCategory: 'project',
     });
     expect(JSON.stringify(failure)).not.toContain(root);

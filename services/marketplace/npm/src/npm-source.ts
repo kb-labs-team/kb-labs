@@ -416,7 +416,10 @@ export class NpmPackageSource implements MarketplaceSource {
           nodePath: opts?.bootstrap?.pnpm.node,
           pnpmScript: opts?.bootstrap?.pnpm.script,
         });
-        const failureText = `${msg}\n${diagnostics.map(diagnostic => diagnostic.output).join('\n')}`;
+        const streams = err !== null && typeof err === 'object'
+          ? err as { stdout?: unknown; stderr?: unknown } : {};
+        const captured = [streams.stderr, streams.stdout].filter((value): value is string => typeof value === 'string' && !!value).join('\n');
+        const failureText = `${packageManagerFailureOutput(captured || msg)}\n${diagnostics.map(diagnostic => diagnostic.output).join('\n')}`;
         const code = failureText.includes('ERR_PNPM_FETCH_404') || failureText.includes('Not Found - 404')
           ? 'NOT_FOUND'
           : failureText.includes('ERR_PNPM_NO_MATURE_MATCHING_VERSION') || failureText.includes('ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION')
@@ -615,6 +618,7 @@ function classifyNodeEnoent(
   output: string,
   context: PackageManagerPathContext,
 ): { syscall: PackageManagerSyscall; pathCategory: PackageManagerPathCategory } | undefined {
+  output = packageManagerFailureOutput(output);
   const record = error !== null && typeof error === 'object' ? error as Record<string, unknown> : {};
   const code = record.code;
   if (code !== undefined && code !== 'ENOENT') { return undefined; }
@@ -690,7 +694,7 @@ function redactPackageManagerOutput(
   redactSensitiveValues?: (value: string) => string,
   timedOut = false,
 ): string {
-  const plain = output.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
+  const plain = packageManagerFailureOutput(output);
   const configuredRedacted = registrySecrets
     .filter(Boolean)
     .sort((left, right) => right.length - left.length)
@@ -699,6 +703,20 @@ function redactPackageManagerOutput(
   const safeOutput = safePackageManagerOutput(platformRedacted);
   if (safeOutput !== 'No recognized pnpm error code') { return safeOutput.slice(-MAX_PACKAGE_MANAGER_STDERR_LENGTH); }
   return classifyPackageManagerFailure(platformRedacted, timedOut);
+}
+
+// pnpm's ndjson stream also contains progress and warnings. They must not
+// determine the cause of a failed command. Preserve legacy unstructured output.
+function packageManagerFailureOutput(output: string): string {
+  const plain = output.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
+  return plain.split(/\r?\n/).filter(line => {
+    if (!line.trimStart().startsWith('{')) { return true; }
+    try {
+      const event = JSON.parse(line) as { level?: unknown };
+      return !event || typeof event !== 'object' || typeof event.level !== 'string' ||
+        event.level === 'error' || event.level === 'fatal';
+    } catch { return true; }
+  }).join('\n');
 }
 
 function classifyPackageManagerFailure(output: string, timedOut: boolean): string {
