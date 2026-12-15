@@ -46,8 +46,11 @@ def validate(records):
             if ((kind in ("node_filesystem", "errno_token", "warning_token", "node_error_header", "node_error_property") and code not in FS_CODES)
                     or (kind == "module_not_found" and code not in {"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND"})
                     or (kind == "heap_oom" and code != "HEAP_OOM")
+                    or (kind == "node_spawn_header" and (code not in FS_CODES or signal["syscall"] != "spawn"))
+                    or (kind == "node_spawn_syscall" and (code != "SPAWN" or signal["syscall"] != "spawn"))
                     or (kind == "node_filesystem" and (signal["syscall"] not in SYSCALLS or signal["pathCategory"] == "absent"))
-                    or (kind != "node_filesystem" and (signal["syscall"] != "other_or_absent" or signal["pathCategory"] != "absent"))):
+                    or (kind not in ("node_filesystem", "node_spawn_header", "node_spawn_syscall")
+                        and (signal["syscall"] != "other_or_absent" or signal["pathCategory"] != "absent"))):
                 raise ValueError("invalid observation")
         for event in record["events"]:
             if (not isinstance(event, dict) or set(event) != {"level", "code", "syscall", "pathCategory", "nestedError"}

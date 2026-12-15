@@ -49,8 +49,8 @@ def summarize(line, root, env):
 FS_CODES = frozenset({"ENOENT", "EACCES", "EPERM", "ENOTDIR", "EISDIR", "ENOSPC",
                       "EMFILE", "ENFILE", "EIO", "EROFS", "EXDEV", "EEXIST", "ELOOP"})
 TEXT_KINDS = frozenset({"node_filesystem", "errno_token", "warning_token", "node_error_header",
-                        "node_error_property", "module_not_found", "heap_oom"})
-TEXT_CODES = FS_CODES | {"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "HEAP_OOM"}
+                        "node_error_property", "node_spawn_header", "node_spawn_syscall", "module_not_found", "heap_oom"})
+TEXT_CODES = FS_CODES | {"MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "HEAP_OOM", "SPAWN"}
 ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 FS_MESSAGE = re.compile(
     r"\b(" + "|".join(sorted(FS_CODES)) + r"): (?:no such file or directory|permission denied|"
@@ -79,6 +79,17 @@ def plain_signal(line, root, env):
     if match and match[1].upper() in FS_CODES and match[2].lower() in SYSCALLS:
         return {"kind": "node_filesystem", "code": match[1].upper(), "syscall": match[2].lower(),
                 "pathCategory": category(match[3], root, env)}
+    # Node's spawn error names the requested executable. ENOENT can also
+    # result from a missing cwd, so this path is only a target category.
+    match = re.fullmatch(r"Error: (?:spawn|spawnSync|execFile|execFileSync) (.+) (" +
+                         "|".join(sorted(FS_CODES)) + r")", text)
+    if match:
+        return {"kind": "node_spawn_header", "code": match[2], "syscall": "spawn",
+                "pathCategory": category(match[1], root, env)}
+    match = re.fullmatch(r"""syscall: ['"](?:spawn|spawnSync) (.+)['"],?""", text)
+    if match:
+        return {"kind": "node_spawn_syscall", "code": "SPAWN", "syscall": "spawn",
+                "pathCategory": category(match[1], root, env)}
     for kind, pattern in (
         ("node_error_header", r"^Error: (" + "|".join(sorted(FS_CODES)) + r"):"),
         ("node_error_property", r"^code: ['\"](" + "|".join(sorted(FS_CODES)) + r")[ '\"]"),

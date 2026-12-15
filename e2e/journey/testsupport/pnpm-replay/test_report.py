@@ -67,6 +67,16 @@ class ObservationCountTests(unittest.TestCase):
             validate([changed])
             self.assertEqual(terminal_failure_reason([changed]), "failed_event_mismatch")
 
+    def test_spawn_target_is_not_a_confirmed_missing_path(self):
+        from report import terminal_failure_reason, validate
+        signals = [
+            {"kind": "node_spawn_header", "code": "ENOENT", "syscall": "spawn", "pathCategory": "project", "stream": "stderr"},
+            {"kind": "node_spawn_syscall", "code": "SPAWN", "syscall": "spawn", "pathCategory": "project", "stream": "stderr"},
+        ]
+        record = {"exit": "failure", "exitCategory": "exit_1", "events": [], "textSignals": signals}
+        validate([record])
+        self.assertEqual(terminal_failure_reason([record]), "failed_event_mismatch")
+
     def test_terminal_failure_conditions_are_distinguished(self):
         from report import observation_counts, terminal_failure_reason
         event = {"level": "error", "code": "ENOENT", "syscall": "open", "pathCategory": "store", "nestedError": False}

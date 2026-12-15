@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 import tempfile
 import unittest
@@ -67,6 +68,25 @@ class ObserverTests(unittest.TestCase):
             signal = plain_signal(text.encode(), "/project", {"PNPM_STORE_DIR": "/store"})
             self.assertEqual(signal["kind"], kind)
             self.assertNotIn("secret", json.dumps(signal))
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_real_node_spawn_and_module_failure_shapes(self):
+        node = shutil.which("node")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            missing = str(root / "private-missing")
+            for script, expected in (
+                ("require('node:child_process').spawn(process.argv[1])", "node_spawn_header"),
+                ("import(process.argv[1])", "module_not_found"),
+            ):
+                result = subprocess.run([node, "-e", script, missing], cwd=root,
+                                        capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                lines = Lines(str(root), {})
+                lines.feed(result.stderr)
+                lines.finish()
+                self.assertIn(expected, [signal["kind"] for signal in lines.signals])
+                self.assertNotIn("private-missing", json.dumps(lines.signals))
 
     def test_only_bootstrap_reporter_add_is_observed(self):
         self.assertTrue(is_add(["/x/pnpm.cjs", "add", "--reporter=ndjson"]))
