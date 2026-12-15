@@ -59,6 +59,7 @@ from analytics_steps import run_analytics_steps
 from gateway_steps import run_adapter_catalog_step, run_gateway_steps
 from installed_cli_contract_steps import run_installed_cli_contract_steps
 from worktree_steps import run_worktree_steps
+from configured_project_gateway_steps import run_configured_project_gateway_step
 from project_identity_steps import (run_project_identity_steps, run_project_registration_case_steps,
                                     run_project_registry_corruption_case_step, run_project_registry_steps)
 from workspace_steps import (record_workspace_checkout_preflight,
@@ -1271,6 +1272,8 @@ SERVICE_GROUPS = {
     "plugin-author": {"capabilities": {"plugin-author"},
                        "depends_on": ("host-running", "project-registered", "fixtures-installed", "session")},
     "worktree": {"capabilities": {"worktree"}, "depends_on": ("host-running", "project-registered")},
+    "configured-project-gateway": {"capabilities": {"workflow"}, "cases": ("S-198.14",),
+                                   "depends_on": ("host-running", "project-registered", "service-api-session")},
 }
 
 
@@ -1431,6 +1434,11 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
                                           platform_root=os.environ.get("KB_PLATFORM_ROOT", str(Path.home() / "kb-platform")),
                                           env=env),
                cases=["S-198.5"], record_empty_success=False)
+    graph.flow("configured Host project identity", "configured-project-gateway", "workflow",
+               lambda: run_configured_project_gateway_step(
+                   journey, cli_path, platform_root=journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True),
+                   gateway_url=BASE_URL, env=env),
+               cases=["S-198.14"], record_empty_success=False)
 
 
 def _find_project_id(payload: object) -> str:

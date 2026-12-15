@@ -23,7 +23,7 @@ export default defineCommand<unknown, StatusInput, unknown>({
       }
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
         const status = await client.getJobStatus(jobId);
 
         if (outputJson) {

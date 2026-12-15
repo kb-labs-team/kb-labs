@@ -52,7 +52,7 @@ export default defineCommand<unknown, CLIInput<RunFlagsInput>, unknown>({
       }
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
 
         const loader = useLoader('Submitting job...');
         loader.start();

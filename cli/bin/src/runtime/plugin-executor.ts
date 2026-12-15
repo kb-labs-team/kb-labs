@@ -44,6 +44,7 @@ export interface PluginExecutionOptions {
   /** Host-only path used by runtime module resolution; never exposed as plugin env. */
   platformRoot?: string;
   resultWriter?: CliResultWriter;
+  projectId?: string;
 }
 
 /**
@@ -55,7 +56,7 @@ export interface PluginExecutionOptions {
 export async function executePlugin(
   options: PluginExecutionOptions,
 ): Promise<number | undefined> {
-  const { context, env, commandId, argv, flags, manifestCmd, platform, platformRoot } = options;
+  const { context, env, commandId, argv, flags, manifestCmd, platform, platformRoot, projectId } = options;
   const resultWriter = options.resultWriter ?? missingCliResultWriter;
 
   // No manifest command info - can't execute
@@ -151,6 +152,7 @@ export async function executePlugin(
           permissions,
           quotas,
           configSection: pluginManifest.configSection,
+          ...(projectId ? { projectId } : {}),
           ...(gatewayUrl ? { env: { KB_GATEWAY_URL: gatewayUrl } } : {}),
           ...(platformRoot ? { platformRoot } : {}),
         });
@@ -267,6 +269,7 @@ export function createSystemCommandContext(
   env: NodeJS.ProcessEnv,
   resolvePlatformVersion: () => Promise<string>,
   resultWriter: CliResultWriter = missingCliResultWriter,
+  projectId?: string,
 ): PluginContextV3 & { executionBackend?: PlatformContainer['executionBackend'] } {
   const ui = createCLIUIFacade(
     context.presenter as unknown as Parameters<typeof createCLIUIFacade>[0],
@@ -302,6 +305,7 @@ export function createSystemCommandContext(
     requestId,
     pluginId: "@kb-labs/system",
     cwd: context.cwd || process.cwd(),
+    ...(projectId ? { projectId } : {}),
     ui,
     platform: scopedPlatformServices,
     ...(platform.hasExecutionBackend ? { executionBackend: platform.executionBackend } : {}),

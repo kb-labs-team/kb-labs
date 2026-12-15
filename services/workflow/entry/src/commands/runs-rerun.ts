@@ -40,7 +40,7 @@ export default defineCommand<unknown, CLIInput<RunsRerunFlags>, unknown>({
       const failedOnly = flags?.['failed-only'] ?? false;
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
 
         const result = await client.rerunWorkflow(runId, { failedOnly });
 

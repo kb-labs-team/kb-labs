@@ -37,14 +37,31 @@ describe('workflow project gateway address', () => {
     process.env.KB_GATEWAY_URL = 'http://127.0.0.1:4312/';
     process.env.KB_PROJECT_ID = 'prj_0123456789abcdef';
 
-    expect(getWorkflowDaemonUrl()).toBe(
+    expect(getWorkflowDaemonUrl('prj_0123456789abcdef')).toBe(
+      'http://127.0.0.1:4312/api/v1/projects/prj_0123456789abcdef/workflow',
+    );
+  });
+
+  it('requires an explicitly bound project even when the environment has a project ID', () => {
+    process.env.KB_GATEWAY_URL = 'http://127.0.0.1:4312/';
+    process.env.KB_PROJECT_ID = 'prj_untrusted_override';
+
+    expect(() => getWorkflowDaemonUrl()).toThrow('explicit trusted project context');
+    expect(() => new WorkflowDaemonClient()).toThrow('explicit trusted project context');
+  });
+
+  it('uses the bound project instead of an environment override', () => {
+    process.env.KB_GATEWAY_URL = 'http://127.0.0.1:4312/';
+    process.env.KB_PROJECT_ID = 'prj_untrusted_override';
+
+    expect(getWorkflowDaemonUrl('prj_0123456789abcdef')).toBe(
       'http://127.0.0.1:4312/api/v1/projects/prj_0123456789abcdef/workflow',
     );
   });
 
   it('does not fall back to a default gateway address when none is injected', () => {
     delete process.env.KB_PROJECT_ID;
-    expect(() => getWorkflowDaemonUrl()).toThrow('gateway address missing');
+    expect(() => getWorkflowDaemonUrl('prj_0123456789abcdef')).toThrow('gateway address missing');
   });
 
   it('reads the daemon health response contract', async () => {

@@ -192,7 +192,7 @@ export default defineCommand<unknown, CLIInput<RunsViewFlags>, unknown>({
       const stepFilter = flags?.step;
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
 
         // No run ID supplied — use the latest run (like `gh run view`)
         if (!runId) {

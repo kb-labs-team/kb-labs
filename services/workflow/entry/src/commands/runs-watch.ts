@@ -37,7 +37,7 @@ export default defineCommand<unknown, CLIInput<RunsWatchFlags>, unknown>({
       const events: Array<{ type: string; runId?: string; jobId?: string; stepId?: string; payload?: Record<string, unknown> }> = [];
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
 
         // No run ID supplied — watch the latest run (like `gh run watch`)
         if (!runId) {

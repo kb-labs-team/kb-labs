@@ -69,10 +69,10 @@ describe('resolveProjectRoot', () => {
     const nested = path.join(project, 'packages', 'foo')
     const home = path.join(tmpDir, 'registered-home')
     mkdirSync(nested, { recursive: true })
-    await createProjectRegistry({ root: home }).add(project)
+    const registered = await createProjectRegistry({ root: home }).add(project)
 
     const result = await resolveProjectRoot({ startDir: nested, env: { KB_HOME: home } })
-    expect(result).toEqual({ rootDir: realpathSync(project), source: 'registry', cwdDir: path.resolve(nested) })
+    expect(result).toEqual({ projectId: registered.project.id, rootDir: realpathSync(project), source: 'registry', cwdDir: path.resolve(nested) })
   })
 
   // case: S-198.7
@@ -90,10 +90,10 @@ describe('resolveProjectRoot', () => {
     execFileSync('git', ['add', 'README.md'], { cwd: project })
     execFileSync('git', ['commit', '-m', 'fixture'], { cwd: project })
     execFileSync('git', ['worktree', 'add', '--detach', worktree, 'main'], { cwd: project })
-    await createProjectRegistry({ root: home }).add(realpathSync(project))
+    const registered = await createProjectRegistry({ root: home }).add(realpathSync(project))
 
     const result = await resolveProjectRoot({ startDir: worktree, env: { KB_HOME: home } })
-    expect(result).toEqual({ rootDir: realpathSync(project), source: 'worktree', cwdDir: path.resolve(worktree) })
+    expect(result).toEqual({ projectId: registered.project.id, rootDir: realpathSync(project), source: 'worktree', cwdDir: path.resolve(worktree) })
     const gitCalls: string[][] = []
     const injectedExec = async (file: string, args: string[], options: { cwd: string; timeout: number }) => {
       gitCalls.push([file, ...args])
