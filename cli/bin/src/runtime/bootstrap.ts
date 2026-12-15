@@ -39,7 +39,7 @@ import { initializePlatform, loadPlatformConfiguration, resolveProjectConfig } f
 import { shouldShowLimits } from "./helpers/flags";
 import { hasNestedCommands } from "./help-routing";
 import { platform as runtimePlatform, resolvePlatformVersion, type PlatformContainer, type PlatformConfig } from "@kb-labs/core-runtime";
-import { createContextLogger, createErrorEnvelope, createProcessRootLogContext, isAgentDiagnosticsEnabled, type IServiceTransport } from "@kb-labs/core-platform";
+import { ErrorEnvelopeError, createContextLogger, createErrorEnvelope, createProcessRootLogContext, isAgentDiagnosticsEnabled, type IServiceTransport } from "@kb-labs/core-platform";
 import { isProjectRegistryError, projectErrorEnvelope } from "@kb-labs/core-project-registry";
 import { hasUsablePlatformAuth, resolveActiveGateway, resolveActiveGatewayAddress } from "@kb-labs/cli-runtime/gateway";
 import { dispatchWithPlatformAuthGate } from "./platform-auth-gate";
@@ -216,6 +216,22 @@ export async function executeCli(
   const authExempt = !protection.requiresSession
     || isPlatformAuthExemptFlag("help") && global.help === true
     || isPlatformAuthExemptFlag("version") && global.version === true;
+  // An untrusted workflow override cannot receive a project ID. Reject it
+  // before the auth gate tries credentials for that unrelated Gateway.
+  if (cmdPath[0] === 'workflow' && global.gatewayUrl && !global.help && !global.version
+    && resolveProjectScope(authRoute, global, cmdPath, flagsObj, Boolean(loadedConfigBeforeGates?.sources.roots.project)) === 'required') {
+    try {
+      const configured = await configuredGatewayAddress(cwd, loadedConfig.platformRoot, env);
+      if (!matchesConfiguredGatewayUrl(configured.gatewayUrl, global.gatewayUrl)) {
+        const message = 'Workflow needs an explicit trusted project context. No project ID was sent to the selected Gateway.';
+        const hint = 'Use the configured local or verified installed Gateway without the override, then retry.';
+        return reportInitializationError(new ErrorEnvelopeError(createErrorEnvelope('KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED', { message, hint })),
+          global, jsonPresenterFactory, textPresenterFactory, correlationId);
+      }
+    } catch (error) {
+      return reportInitializationError(error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
+    }
+  }
   let gatewayTarget: Awaited<ReturnType<typeof configuredGatewayUrl>> | undefined;
   if (accessMode !== 'local' && !authExempt) {
     try {
@@ -773,6 +789,7 @@ async function dispatchPlugin(p: DispatchPluginParams): Promise<number> {
       return executeViaGateway(gatewayClient, {
         commandId,
         projectId: p.projectId,
+        cwd: p.cliContext.cwd,
         argv: p.actualRest,
         flags: typedCommandFlags,
         manifestCmd: p.manifestCmd,

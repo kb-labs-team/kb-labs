@@ -71,7 +71,7 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     return isolatedHome;
   }
 
-  async function mockConfig(projectRoot: string, projectScope: 'required' | 'platform' = 'platform', rawConfig = {
+  async function mockConfig(projectRoot: string, projectScope: 'required' | 'platform' = 'platform', rawConfig: Record<string, unknown> = {
     gateway: { access: { mode: "local" } },
     platform: { deployment: { topology: "local" } },
   }, registeredProject = true) {
@@ -222,6 +222,32 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     const exitCode = await executeCli(['workflow', 'runs', 'list', '--gateway-url', 'http://127.0.0.1:4020', '--json'], {
       cwd: project,
       createRuntime,
+      createJsonPresenter: () => createJsonPresenter((value) => output.push(value)),
+      resultWriter: (value) => { output.push(value); },
+      registerBuiltinCommands: () => { registry.registerGroup(workflowGroup); },
+    });
+    expect(exitCode).not.toBe(0);
+    expect(JSON.stringify(output)).toContain('KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED');
+    expect(JSON.stringify(output)).toContain('without the override');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  // case: S-198.13
+  it('rejects an untrusted workflow gateway before attempting secured authentication', async () => {
+    const home = await isolateEnvironment();
+    const project = path.join(home, 'project');
+    const config = await mockConfig(project, 'required', {
+      gateway: { access: { mode: 'secured' } },
+      platform: { deployment: { topology: 'local' } },
+    });
+    mocks.loadPlatformConfiguration.mockResolvedValue(config);
+    mocks.resolveProjectConfig.mockResolvedValue(config);
+    mockInitialization();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const output: unknown[] = [];
+    const exitCode = await executeCli(['workflow', 'runs', 'list', '--gateway-url', 'https://untrusted.example.test', '--json'], {
+      cwd: project,
       createJsonPresenter: () => createJsonPresenter((value) => output.push(value)),
       resultWriter: (value) => { output.push(value); },
       registerBuiltinCommands: () => { registry.registerGroup(workflowGroup); },

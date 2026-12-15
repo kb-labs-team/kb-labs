@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { realpath, stat } from 'node:fs/promises';
+import { resolveProjectRoot } from '@kb-labs/core-workspace';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { IEntityRegistry, ManifestV3, PluginContextDescriptor } from '@kb-labs/plugin-contracts';
@@ -25,6 +28,7 @@ interface ProjectCommandRequest {
   commandPath: string;
   input: { argv: string[]; flags: Record<string, unknown> };
   timeoutMs?: number;
+  cwd?: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -36,9 +40,10 @@ function camelCaseFlagName(name: string): string {
 }
 
 function validateRequest(value: unknown): ProjectCommandRequest | undefined {
-  if (!isRecord(value) || Object.keys(value).some((key) => !['requestId', 'pluginId', 'commandPath', 'input', 'timeoutMs'].includes(key))) {
+  if (!isRecord(value) || Object.keys(value).some((key) => !['requestId', 'pluginId', 'commandPath', 'input', 'timeoutMs', 'cwd'].includes(key))) {
     return undefined;
   }
+  if (value.cwd !== undefined && (typeof value.cwd !== 'string' || value.cwd.length > 4096 || !path.isAbsolute(value.cwd))) { return undefined; }
   if (typeof value.requestId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value.requestId)) { return undefined; }
   if (typeof value.pluginId !== 'string' || !/^@?[a-z0-9][a-z0-9._/-]{0,127}$/i.test(value.pluginId)) { return undefined; }
   if (typeof value.commandPath !== 'string' || value.commandPath.length > 256 || value.commandPath.trim() !== value.commandPath || !value.commandPath) { return undefined; }
@@ -57,6 +62,22 @@ function validateRequest(value: unknown): ProjectCommandRequest | undefined {
 function containedPath(root: string, file: string): boolean {
   const relative = path.relative(root, file);
   return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+const execGit = promisify(execFile);
+
+/** A .git file can point at an arbitrary repository. Verify the checkout is
+ * actually registered by Git in the selected project's repository. */
+async function isRegisteredWorktree(cwd: string, projectRoot: string): Promise<boolean> {
+  const [top, list] = await Promise.all([
+    execGit('git', ['rev-parse', '--show-toplevel'], { cwd, timeout: 5000 }),
+    execGit('git', ['worktree', 'list', '--porcelain', '-z'], { cwd: projectRoot, timeout: 5000 }),
+  ]);
+  const checkout = await realpath(top.stdout.trimEnd());
+  const paths = list.stdout.split('\0').filter((field) => field.startsWith('worktree '))
+    .map((field) => field.slice('worktree '.length));
+  const canonicalPaths = await Promise.all(paths.map((entry) => realpath(entry).catch(() => undefined)));
+  return canonicalPaths.includes(checkout);
 }
 
 function writeEvent(reply: import('fastify').FastifyReply, event: unknown): void {
@@ -92,6 +113,21 @@ export async function registerProjectCommandExecutionRoute(
     const body = validateRequest(request.body);
     if (!body) {
       return reply.code(400).send({ ok: false, error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', { details: { field: 'body' } }) });
+    }
+
+    let executionCwd = options.projectRoot;
+    if (body.cwd !== undefined) {
+      try {
+        executionCwd = await realpath(body.cwd);
+        if (!(await stat(executionCwd)).isDirectory()) { throw new Error('Not a directory'); }
+        const owner = await resolveProjectRoot({ cwd: executionCwd });
+        if (owner.projectId !== options.projectId || await realpath(owner.rootDir) !== await realpath(options.projectRoot)
+          || (owner.source === 'worktree' && !await isRegisteredWorktree(executionCwd, options.projectRoot))) {
+          return reply.code(403).send({ ok: false, error: createErrorEnvelope('KB_AUTH_FORBIDDEN', { details: { permission: 'project.runtime.execute' } }) });
+        }
+      } catch {
+        return reply.code(403).send({ ok: false, error: createErrorEnvelope('KB_AUTH_FORBIDDEN', { details: { permission: 'project.runtime.execute' } }) });
+      }
     }
 
     const snapshot = options.registry.snapshot();
@@ -163,6 +199,7 @@ export async function registerProjectCommandExecutionRoute(
     const descriptor: PluginContextDescriptor = {
       hostType: 'cli',
       pluginId: body.pluginId,
+      projectId: options.projectId,
       pluginVersion: entry.manifest.version,
       configSection: entry.manifest.configSection,
       permissions,
@@ -188,7 +225,7 @@ export async function registerProjectCommandExecutionRoute(
       env: pluginEnvironment,
       platformRoot: options.platformRoot,
       timeoutMs: Math.min(body.timeoutMs ?? permissionTimeoutMs, permissionTimeoutMs),
-      workspace: { cwd: options.projectRoot },
+      workspace: { cwd: executionCwd },
       context: { commandPath: body.commandPath, sensitiveValues: secrets },
     };
 

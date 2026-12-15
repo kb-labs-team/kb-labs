@@ -12,7 +12,7 @@ from typing import Callable
 from invocations import (decode_ux_error_result, decode_ux_success_result, read_ux_cli_result,
                          run_command)
 from service_steps import Journey
-from kb_invocation import kb_shell_text
+from kb_invocation import kb_command
 from commit_fixture import commit_fixture_source_version
 
 
@@ -52,7 +52,7 @@ def run_worktree_steps(
                 "  probe:\n    runsOn: local\n    steps:\n"
                 "      - name: Check roots\n        id: roots\n"
                 "        uses: builtin:shell\n        with:\n"
-                f"          command: '{kb_shell_text(['workflow', 'defs', 'list', '--json'])} >/dev/null && test -n \"$KB_PLATFORM_ROOT\" && test \"$KB_WORKSPACE_ROOT\" = \"$PWD\"'\n",
+                f"          command: '{shlex.join(kb_command(['workflow', 'defs', 'list', '--json'], executable=cli))} >/dev/null && test -n \"$KB_PLATFORM_ROOT\" && test \"$KB_WORKSPACE_ROOT\" = \"$PWD\"'\n",
                 encoding="utf-8",
             )
             _git(["init", "-b", "main"], repo)
@@ -96,8 +96,8 @@ def run_worktree_steps(
             check_id = f"const fs=require('fs');const x=JSON.parse(fs.readFileSync(0,'utf8'));if(x.data?.project?.id!=={json.dumps(project_id)})process.exit(1)"
             command = (f'cd "$KB_WORKSPACE_ROOT" && '
                        f"test -n \"$KB_PLATFORM_ROOT\" && test \"$KB_WORKSPACE_ROOT\" = \"$PWD\" && "
-                       f"{kb_shell_text(['project', 'show', '--json'])} | node -e {shlex.quote(check_id)} && "
-                       f"{kb_shell_text(['config', 'show', '--scope', 'platform', '--json'])} >/dev/null")
+                       f"{shlex.join(kb_command(['project', 'show', '--json'], executable=cli))} | node -e {shlex.quote(check_id)} && "
+                       f"{shlex.join(kb_command(['config', 'show', '--scope', 'platform', '--json'], executable=cli))} >/dev/null")
             (repo / ".kb/workflows/worktree-probe.yml").write_text(
                 "name: worktree-probe\nversion: 1.0.0\non:\n  manual: true\njobs:\n"
                 "  probe:\n    runsOn: local\n    steps:\n"

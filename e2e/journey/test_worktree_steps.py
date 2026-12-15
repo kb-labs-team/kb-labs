@@ -16,6 +16,7 @@ class WorktreeStepsTest(unittest.TestCase):
     # case: S-198.5, S-198.6, S-198.7
     def test_registered_and_unregistered_git_worktree_responses(self):
         commands = []
+        workflow_definitions = []
 
         def fake_run(args, *, cwd, env, **kwargs):
             commands.append((args, Path(cwd), env))
@@ -35,6 +36,7 @@ class WorktreeStepsTest(unittest.TestCase):
             if args[1:3] == ["workflow", "lint"]:
                 return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True}), "")
             if args[1:3] == ["workflow", "run"]:
+                workflow_definitions.append((Path(cwd) / ".kb/workflows/worktree-probe.yml").read_text())
                 return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {"runId": "run-fixture"}}), "")
             if args[1:3] == ["workflow", "runs"]:
                 return subprocess.CompletedProcess(args, 0, "Run SUCCESS.\n", "")
@@ -67,6 +69,9 @@ class WorktreeStepsTest(unittest.TestCase):
         installs = [item for item in commands if item[0][1:3] == ["marketplace", "install"]]
         uninstalls = [item for item in commands if item[0][1:3] == ["marketplace", "uninstall"]]
         self.assertEqual({item[1] for item in installs}, {item[1] for item in uninstalls})
+        self.assertEqual(len(workflow_definitions), 1)
+        self.assertIn("/installed/kb project show --json", workflow_definitions[0])
+        self.assertIn('cd "$KB_WORKSPACE_ROOT"', json.loads(workflow_definitions[0].split("command: ", 1)[1]))
         self.assertEqual(len(installs), 2)
         self.assertEqual(len([item for item in commands if item[0][1:3] == ["project", "remove"]]), 3)
 
