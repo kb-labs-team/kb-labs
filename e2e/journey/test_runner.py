@@ -1511,8 +1511,13 @@ thread.join()
                 events.append(name)
                 journey = Journey(mode, name)
                 if claim:
-                    journey.step("selected isolated installer claim", "platform.install",
+                    step_name = ("report package-manager stderr when exact-artifact apply fails"
+                                 if claim == "PC-001.2" else "selected isolated installer claim")
+                    journey.step(step_name, "platform.install",
                                  lambda: None, cases=[claim])
+                if name == "run_installer_case_steps" and not selection:
+                    journey.step("report package-manager stderr when exact-artifact apply fails",
+                                 "platform.install", lambda: None, cases=["PC-001.2"])
                 return journey
 
             def fake_doctor_root_isolation_step(**kwargs):
