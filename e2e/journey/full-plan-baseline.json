@@ -4138,6 +4138,7 @@
     "refuse a changed project selection before applying an existing installation",
     "accept the recorded or omitted project selection without registering again",
     "preflight installer case fixtures",
+    "verify staged SQLite compatibility before install and rollback activation",
     "verify installed Workflow uses sealed Marketplace defaults and default storage",
     "observe install lifecycle and proxy mediated requests through Workflow execution",
     "refuse missing and altered Marketplace defaults before activation",
