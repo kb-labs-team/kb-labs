@@ -46,13 +46,21 @@ function seedReleasePackages(root, packages, manifest = registryManifest, extraN
   for (const name of packageNames) {
     const packageRoot = join(root, `${name.replace(/^@/, '').replaceAll('/', '-')}-source`, 'package');
     mkdirSync(join(packageRoot, 'dist'), { recursive: true });
-    writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({
+    const workspaceManifest = workspacePackages.get(name);
+    const packageManifest = {
       name,
       version: '3.0.0',
-      ...(name === '@kb-labs/core-runtime'
-        ? { dependencies: { '@kb-labs/core-discovery': 'workspace:*' } }
-        : {}),
-    }));
+      ...Object.fromEntries(['dependencies', 'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta']
+        .filter(section => workspaceManifest?.[section] !== undefined)
+        .map(section => [section, workspaceManifest[section]])),
+    };
+    if (name === '@kb-labs/core-runtime') {
+      packageManifest.dependencies = {
+        ...packageManifest.dependencies,
+        '@kb-labs/core-discovery': 'workspace:*',
+      };
+    }
+    writeFileSync(join(packageRoot, 'package.json'), JSON.stringify(packageManifest));
     writeFileSync(join(packageRoot, 'index.js'), `${name} bytes`);
     writeFileSync(join(packageRoot, 'dist/index.js'), `${name} dist bytes`);
     if (name === '@kb-labs/gateway-app') {
