@@ -1210,6 +1210,8 @@ describe('NpmPackageSource', () => {
     expect(streams[0]).toMatchObject({ stream: 'stderr', enoentShape: 'PNPM_ENOENT_STDERR_PLAINTEXT' });
     expect(streams[1]).toMatchObject({ stream: 'stdout', enoentShape: 'PNPM_ENOENT_STDOUT_NDJSON_STACK' });
     expect(JSON.stringify(streams)).not.toContain('token=secret');
+    expect(diagnostics('pnpm.add', { stderr: `Error: ENOENT: no such file or directory, open '${storeDir}/missing'` }, context)[0])
+      .toMatchObject({ enoentShape: 'PNPM_ENOENT_STDERR_PLAIN_OPEN' });
     const cwdError = 'Error: ENOENT: no such file or directory, uv_cwd';
     expect(diagnostics('pnpm.add', { stderr: `${cwdError}\n    at process.cwd (node:internal) ` }, context)[0])
       .toMatchObject({ output: 'PNPM_OBSERVED_ERRNO_ENOENT', enoentShape: 'PNPM_ENOENT_STDERR_CWD' });

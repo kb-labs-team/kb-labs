@@ -193,6 +193,7 @@ const SAFE_PNPM_SIGNALS = new Set([
   'PNPM_OBSERVED_HTTP_504',
 ]);
 const SAFE_PNPM_ENOENT_SHAPES = new Set([
+  ...['STDERR', 'STDOUT'].flatMap(stream => ['OPEN', 'STAT', 'LSTAT', 'SCANDIR', 'ACCESS', 'SPAWN', 'READLINK', 'REALPATH', 'MKDIR', 'RENAME', 'OTHER'].map(shape => `PNPM_ENOENT_${stream}_PLAIN_${shape}`)),
   'PNPM_ENOENT_STDERR_NDJSON_ERROR', 'PNPM_ENOENT_STDOUT_NDJSON_ERROR',
   'PNPM_ENOENT_STDERR_NDJSON_STACK', 'PNPM_ENOENT_STDOUT_NDJSON_STACK',
   'PNPM_ENOENT_STDERR_PLAINTEXT', 'PNPM_ENOENT_STDOUT_PLAINTEXT',
@@ -650,10 +651,17 @@ function packageManagerEnoentShape(output: string, stream: 'STDERR' | 'STDOUT'):
   let plaintext = false;
   let stack = false;
   let cwd = false;
+  let plainShape: string | undefined;
   for (const line of packageManagerFailureOutput(output).split(/\r?\n/)) {
     if (!line.trimStart().startsWith('{')) {
       if (stream === 'STDERR' && /^(?:Error: )?ENOENT: no such file or directory, uv_cwd$/.test(line)) { cwd = true; }
-      if (/\bENOENT\b/.test(line)) { plaintext = true; }
+      if (/\bENOENT\b/.test(line)) {
+        plaintext = true;
+        if (!plainShape) {
+          const syscall = line.match(/ENOENT: no such file or directory, (open|stat|lstat|scandir|access|spawn|readlink|realpath|mkdir|rename)(?: |$)/)?.[1];
+          plainShape = syscall ? `PNPM_ENOENT_${stream}_PLAIN_${syscall.toUpperCase()}` : `PNPM_ENOENT_${stream}_PLAINTEXT`;
+        }
+      }
       continue;
     }
     let event: { level?: unknown; name?: unknown; code?: unknown; err?: unknown };
@@ -668,7 +676,7 @@ function packageManagerEnoentShape(output: string, stream: 'STDERR' | 'STDOUT'):
     }
     if (typeof err.stack === 'string' && /\bENOENT\b/.test(err.stack)) { stack = true; }
   }
-  return stack ? `PNPM_ENOENT_${stream}_NDJSON_STACK` : cwd ? 'PNPM_ENOENT_STDERR_CWD' : plaintext ? `PNPM_ENOENT_${stream}_PLAINTEXT` : undefined;
+  return stack ? `PNPM_ENOENT_${stream}_NDJSON_STACK` : cwd ? 'PNPM_ENOENT_STDERR_CWD' : plaintext ? plainShape : undefined;
 }
 
 type PackageManagerPathContext = { root: string; cacheDir?: string; storeDir?: string; nodePath?: string; pnpmScript?: string };
