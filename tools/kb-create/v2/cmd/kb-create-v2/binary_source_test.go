@@ -311,7 +311,7 @@ func TestCanaryBinaryMirrorApplyCommand(t *testing.T) {
 func TestCanaryBinarySourceDefaultsToIndexAndRejectsCredentials(t *testing.T) {
 	home := installCanaryIndex(t)
 	t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", "")
-	gatewayURL := fmt.Sprintf("http://127.0.0.1:%d", freeAllocatedGatewayPortWithOffsets(t, 0))
+	gatewayURL := fmt.Sprintf("http://127.0.0.1:%d", freeLoopbackPort(t))
 	args := []string{"plan", "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--gateway-url", gatewayURL, "--json"}
 	var out, errout bytes.Buffer
 	status := clikitcommand.Execute(newRootCommand(), args, &out, &errout)
