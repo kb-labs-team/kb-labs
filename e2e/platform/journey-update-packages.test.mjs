@@ -156,6 +156,9 @@ test('versions every release-manifest artifact and preserves package code', () =
       const originalCode = execFileSync('tar', ['-xOzf', original, 'package/index.js'], { encoding: 'utf8' });
       const upgradedCode = execFileSync('tar', ['-xOzf', upgraded, 'package/index.js'], { encoding: 'utf8' });
       assert.equal(packageJSON.version, '3.0.1');
+      if (packageName === '@kb-labs/core-runtime') {
+        assert.equal(packageJSON.dependencies['@kb-labs/core-discovery'], '3.0.1');
+      }
       assert.equal(upgradedCode, originalCode);
       const publishedTarball = join(packages, packageFilename(packageName, '3.0.1'));
       assert.equal(readFileSync(publishedTarball).length > 0, true);
@@ -267,10 +270,13 @@ test('release-index Docker stage copies the package preparation helper', () => {
   assert.ok(exporterInvocations.length > 0);
   assert.ok(exporterInvocations.every(invocation => invocation.startsWith('...releaseConfigArgs')),
     'every base and update candidate must carry the canonical release config into the sealer');
+  assert.ok(exporterInvocations.every(invocation => /'--artifacts-dir', (\w+), \.\.\.marketplaceArgsFor\(\1\)/.test(invocation)),
+    'every base and update candidate must carry Marketplace evidence for the same platform artifacts');
   assert.match(prepareScript, /const releaseConfigArgs = \['--release-config', releaseConfigPath\]/);
   assert.match(dockerfile, /COPY e2e\/platform\/prepare-release-index-config\.mjs \/src\/prepare-release-index-config\.mjs/);
   assert.match(dockerfile, /COPY e2e\/platform\/release-provenance\.mjs \/src\/release-provenance\.mjs/);
   assert.match(dockerfile, /COPY e2e\/platform\/journey-update-packages\.mjs \/src\/journey-update-packages\.mjs/);
+  assert.match(dockerfile, /COPY e2e\/platform\/marketplace-release-stage\.mjs \/src\/marketplace-release-stage\.mjs/);
   assert.match(dockerfile, /COPY tools\/kb-create\/scripts\/package-provenance\.mjs \/src\/node_modules\/kb-create\/scripts\/package-provenance\.mjs/);
   assert.match(dockerfile, /COPY tools\/kb-create\/scripts\/platform-release-config\.mjs \/src\/kb-create\/scripts\/platform-release-config\.mjs/);
 });

@@ -14,6 +14,11 @@ OUT="$ROOT/.journey"
 PACKAGES="$ROOT/e2e/packages"
 TAG="journey-candidate"
 TARGET="$OUT/release/$TAG"
+SOURCE_COMMIT="$(git rev-parse HEAD)"
+if [[ -n "${SOURCE_REVISION:-}" && "$SOURCE_REVISION" != "$SOURCE_COMMIT" ]]; then
+  printf 'Journey source revision does not match the candidate checkout.\n' >&2
+  exit 1
+fi
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)"
 
 journey_phase_start "check-frozen-lockfile"
@@ -71,7 +76,7 @@ node --input-type=module -e 'import { verifyManifestBinaryFiles, verifyNativeBin
 journey_phase_end
 
 journey_phase_start "prepare-provisional-release-indexes"
-journey_prepare_candidate_indexes "$ROOT" "$PACKAGES" "$OUT" "$TARGET" "$BINARY_VERSION" "$COMMIT"
+journey_prepare_candidate_indexes "$ROOT" "$PACKAGES" "$OUT" "$TARGET" "$BINARY_VERSION" "$SOURCE_COMMIT"
 journey_phase_end
 
 journey_phase_start "build-versioned-journey-binaries"
@@ -86,7 +91,7 @@ while IFS= read -r filename; do BINARY_FILES+=("$filename"); done < <(node --inp
 journey_phase_end
 
 journey_phase_start "seal-versioned-release-indexes"
-journey_prepare_candidate_indexes "$ROOT" "$PACKAGES" "$OUT" "$TARGET" "$BINARY_VERSION" "$COMMIT"
+journey_prepare_candidate_indexes "$ROOT" "$PACKAGES" "$OUT" "$TARGET" "$BINARY_VERSION" "$SOURCE_COMMIT"
 journey_phase_end
 
 # kb-create applies the configured binary source to the final two URL path
@@ -131,7 +136,6 @@ journey_phase_start "write-candidate-checksums"
   fi
 )
 journey_phase_end
-SOURCE_COMMIT="${SOURCE_REVISION:-$(git -C "$ROOT" rev-parse HEAD)}"
 SOURCE_TREE="$(git -C "$ROOT" rev-parse "${SOURCE_COMMIT}^{tree}")"
 journey_phase_start "write-candidate-provenance-manifest"
 python3 "$ROOT/e2e/journey/candidate_provenance.py" create \

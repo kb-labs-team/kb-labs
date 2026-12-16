@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import {
   computeMarketplaceArtifactClosure,
   createMarketplaceReleaseManifest,
+  readMarketplacePackageJSON,
 } from './marketplace-release-artifact.mjs';
 
-export function prepareMarketplaceReleaseStage({ artifacts, config, candidate, outputDir }) {
+export function prepareMarketplaceReleaseStage({ artifacts, config, candidate, outputDir, platformArtifactsDir }) {
   if (!Array.isArray(artifacts) || artifacts.length === 0) throw new Error('Journey Marketplace staging requires packed candidate artifacts');
   if (!Array.isArray(config?.marketplacePackages) || config.marketplacePackages.length === 0) {
     throw new Error('Journey Marketplace staging requires configured adapter package roots');
@@ -21,6 +22,8 @@ export function prepareMarketplaceReleaseStage({ artifacts, config, candidate, o
   ]);
   const closure = computeMarketplaceArtifactClosure(marketplaceRoots, packageJSONByName);
   const sourceByName = new Map(artifacts.map(artifact => [artifact.packageJSON.name, artifact]));
+  const platformByName = platformArtifactsDir ? readPlatformEntries(platformArtifactsDir) : new Map();
+  rejectPlatformOwnedRoots(marketplaceRoots, platformByName);
   const root = resolve(outputDir);
   mkdirSync(root, { recursive: true });
   if (readdirSync(root).length > 0) throw new Error(`Journey Marketplace stage directory is not empty: ${root}`);
@@ -34,7 +37,16 @@ export function prepareMarketplaceReleaseStage({ artifacts, config, candidate, o
       throw new Error(`Journey Marketplace artifact has an invalid tarball filename for ${packageName}`);
     }
     const target = join(root, filename);
-    copyFileSync(artifact.artifactPath, target, 0);
+    const shared = platformByName.get(packageName);
+    if (shared) {
+      const packedDigest = createHash('sha256').update(readFileSync(artifact.artifactPath)).digest('hex');
+      if (shared.version !== artifact.packageJSON.version || shared.sha256.toLowerCase() !== packedDigest || shared.tarball !== filename) {
+        throw new Error(`Packed shared package ${packageName} differs from the Journey platform candidate`);
+      }
+      copyVerifiedArtifact(platformArtifactsDir, shared, root, packageName);
+    } else {
+      copyFileSync(artifact.artifactPath, target);
+    }
     const bytes = readFileSync(target);
     packages.push({
       name: packageName,
@@ -92,9 +104,8 @@ export function prepareJourneyMarketplaceReleaseStage({
     throw new Error('Journey Marketplace candidate output must be separate from its source stages');
   }
   const sourceEntries = readJSON(join(sourceRoot, 'manifest.json'), 'base Marketplace stage manifest');
-  const platformEntries = readJSON(join(platformRoot, 'manifest.json'), 'platform candidate manifest');
-  if (!Array.isArray(sourceEntries) || !Array.isArray(platformEntries)) {
-    throw new Error('Journey Marketplace candidate manifests must contain package arrays');
+  if (!Array.isArray(sourceEntries) || new Set(sourceEntries.map(item => item.name)).size !== sourceEntries.length) {
+    throw new Error('Journey Marketplace manifest must contain unique package entries');
   }
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(updateVersion)) {
     throw new Error(`Journey Marketplace candidate version is invalid: ${updateVersion}`);
@@ -107,7 +118,8 @@ export function prepareJourneyMarketplaceReleaseStage({
   rmSync(outputRoot, { recursive: true, force: true });
   mkdirSync(outputRoot, { recursive: true });
 
-  const platformByName = new Map(platformEntries.map(item => [item.name, item]));
+  const platformByName = readPlatformEntries(platformRoot);
+  rejectPlatformOwnedRoots([...config.marketplacePackages, ...config.marketplacePlugins], platformByName);
   const versionByName = new Map(sourceEntries.map(item => [item.name, platformByName.get(item.name)?.version ?? marketplaceUpdateVersion]));
   const packages = [];
   const generatedFiles = [];
@@ -119,6 +131,7 @@ export function prepareJourneyMarketplaceReleaseStage({
       continue;
     }
     const sourceTarball = verifiedTarball(sourceRoot, item);
+    readMarketplacePackageJSON(sourceTarball, item.name);
     const unpacked = mkdtempSync(join(tmpdir(), 'journey-marketplace-update-'));
     try {
       execFileSync('tar', ['-xzf', sourceTarball, '-C', unpacked]);
@@ -214,12 +227,26 @@ function readJSON(path, label) {
   catch (error) { throw new Error(`cannot read ${label}: ${error.message}`); }
 }
 
+function readPlatformEntries(directory) {
+  const entries = readJSON(join(directory, 'manifest.json'), 'platform candidate manifest');
+  if (!Array.isArray(entries) || new Set(entries.map(item => item.name)).size !== entries.length) {
+    throw new Error('Journey platform manifest must contain unique package entries');
+  }
+  return new Map(entries.map(item => [item.name, item]));
+}
+
+function rejectPlatformOwnedRoots(roots, platformByName) {
+  for (const root of roots) {
+    if (platformByName.has(root)) throw new Error(`Marketplace root ${root} is also contained in the Journey platform candidate`);
+  }
+}
+
 function verifiedTarball(directory, item) {
   if (!item || typeof item.name !== 'string' || typeof item.version !== 'string' || typeof item.tarball !== 'string' || !/^[a-f0-9]{64}$/i.test(item.sha256 ?? '')) {
     throw new Error('Journey Marketplace package entry is incomplete');
   }
   const filename = basename(item.tarball);
-  if (filename !== item.tarball || !filename.endsWith('.tgz')) throw new Error(`Journey Marketplace tarball path is invalid for ${item.name}`);
+  if (filename !== item.tarball || filename.includes('\\') || !filename.endsWith('.tgz')) throw new Error(`Journey Marketplace tarball path is invalid for ${item.name}`);
   const path = join(directory, filename);
   const bytes = readFileSync(path);
   if (createHash('sha256').update(bytes).digest('hex') !== item.sha256.toLowerCase()) throw new Error(`Journey Marketplace tarball digest differs for ${item.name}`);

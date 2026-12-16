@@ -44,6 +44,7 @@ export function prepareJourneyUpdatePackages(packagesDir, updatePackagesDir, upd
     releaseFlowRootPackages(readWorkspacePlatformReleaseConfig()),
     packageManifests,
   );
+  const versionByName = new Map([...versionedPackages].map(name => [name, updateVersion]));
   if (requiredConfig && !versionedPackages.has(requiredConfigPackage)) {
     throw new Error(`staged requirement package is absent from the release manifest: ${requiredConfigPackage}`);
   }
@@ -65,9 +66,7 @@ export function prepareJourneyUpdatePackages(packagesDir, updatePackagesDir, upd
         execFileSync('tar', ['-xzf', source, '-C', unpacked]);
         const packageRoot = join(unpacked, 'package');
         const packageJSONPath = join(packageRoot, 'package.json');
-        const packageManifest = JSON.parse(readFileSync(packageJSONPath, 'utf8'));
-        packageManifest.version = updateVersion;
-        writeFileSync(packageJSONPath, `${JSON.stringify(packageManifest, null, 2)}\n`);
+        rewriteJourneyPackageManifest(packageJSONPath, updateVersion, versionByName);
         writeFileSync(join(packageRoot, 'dist/bin.js'),
           '#!/usr/bin/env node\nprocess.stderr.write("journey health-failure fixture\\n");\nprocess.exit(1);\n');
         const filename = filenameFor(packageJSON.name, updateVersion);
@@ -86,9 +85,7 @@ export function prepareJourneyUpdatePackages(packagesDir, updatePackagesDir, upd
         execFileSync('tar', ['-xzf', source, '-C', unpacked]);
         const packageRoot = join(unpacked, 'package');
         const packageJSONPath = join(packageRoot, 'package.json');
-        const changedPackageJSON = JSON.parse(readFileSync(packageJSONPath, 'utf8'));
-        changedPackageJSON.version = updateVersion;
-        writeFileSync(packageJSONPath, `${JSON.stringify(changedPackageJSON, null, 2)}\n`);
+        rewriteJourneyPackageManifest(packageJSONPath, updateVersion, versionByName);
         const requirementPath = join(packageRoot, 'kb-create.requirements.json');
         const requirements = existsSync(requirementPath)
           ? JSON.parse(readFileSync(requirementPath, 'utf8'))
@@ -120,9 +117,7 @@ export function prepareJourneyUpdatePackages(packagesDir, updatePackagesDir, upd
     try {
       execFileSync('tar', ['-xzf', original.source, '-C', unpacked]);
       const packageJSONPath = join(unpacked, 'package', 'package.json');
-      const packageManifest = JSON.parse(readFileSync(packageJSONPath, 'utf8'));
-      packageManifest.version = updateVersion;
-      writeFileSync(packageJSONPath, `${JSON.stringify(packageManifest, null, 2)}\n`);
+      rewriteJourneyPackageManifest(packageJSONPath, updateVersion, versionByName);
       const filename = basename(original.filename).replace(`-${original.packageJSON.version}.tgz`, `-${updateVersion}.tgz`);
       const updateTarball = join(targetDir, filename);
       execFileSync('tar', ['-czf', updateTarball, '-C', unpacked, 'package']);
@@ -137,6 +132,17 @@ export function prepareJourneyUpdatePackages(packagesDir, updatePackagesDir, upd
   writeFileSync(join(targetDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   writeFileSync(join(targetDir, 'generated-packages.txt'), `${generatedFiles.join('\n')}\n`);
   return targetDir;
+}
+
+function rewriteJourneyPackageManifest(path, version, versionByName) {
+  const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  manifest.version = version;
+  for (const section of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    for (const name of Object.keys(manifest[section] ?? {})) {
+      if (versionByName.has(name)) manifest[section][name] = versionByName.get(name);
+    }
+  }
+  writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 function filenameFor(name, version) {
