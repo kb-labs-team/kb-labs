@@ -202,10 +202,8 @@ test('a newly manifested package is sealed and required by installed identity ve
   const root = mkdtempSync(join(tmpdir(), 'journey-release-manifest-addition-'));
   try {
     const addedPackage = '@kb-labs/release-fixture-addition';
-    const manifestFixture = structuredClone(registryManifest);
-    manifestFixture.core.push({ name: addedPackage });
     const packages = join(root, 'packages');
-    const packageNames = seedReleasePackages(root, packages, manifestFixture);
+    const packageNames = seedReleasePackages(root, packages, registryManifest, [addedPackage]);
     const releaseManifest = packageNames.map(name => ({
       name,
       version: '3.0.0',
