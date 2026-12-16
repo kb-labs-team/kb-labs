@@ -105,7 +105,10 @@ func TestInitialInstallPublishesVerifiedReceiptAndExactLockBeforeHostStart(t *te
 	source.Platforms[0].AdapterRefs = []catalog.AdapterRef{{ID: pin.ID, Package: pin.Package, Version: pin.Version, SHA256: pin.SHA256}}
 	source.MarketplaceDefaults = []contracts.MarketplacePackagePin{pin}
 	source.Platforms[0].Host = &contracts.HostSpec{Command: "test-host", HealthURL: "http://127.0.0.1:4000/health", ReadyTimeoutSeconds: 10, StopGraceSeconds: 5}
-	source.Platforms[0].Config = []catalog.ConfigRequirement{{ID: "gateway.access.mode", Path: "/gateway/access/mode", Default: `"local"`}}
+	source.Platforms[0].Config = []catalog.ConfigRequirement{
+		{ID: "gateway.access.mode", Path: "/gateway/access/mode", Default: `"local"`},
+		{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{"gateway":{"url":"http://127.0.0.1:4000"}}}}`},
+	}
 	release, err := sealTestCatalog(t, source)
 	if err != nil {
 		t.Fatal(err)
