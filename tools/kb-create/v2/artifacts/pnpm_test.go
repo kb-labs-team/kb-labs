@@ -2560,7 +2560,7 @@ func TestReleaseAgeRemovesPreviousCatalogContributions(t *testing.T) {
 // case: S-284.20
 func TestStagedWorkspacePreservesExistingReleaseAgeSettings(t *testing.T) {
 	active, stage := t.TempDir(), t.TempDir()
-	config := "minimumReleaseAgeExclude:\n  - '@kb-labs/marketplace-pin@1.0.0'\ncustomSetting: true\n"
+	config := "minimumReleaseAgeExclude:\n  - '@kb-labs/marketplace-pin@1.0.0'\ncustomSetting: true\nallowBuilds:\n  user-package: true\n"
 	if err := os.WriteFile(filepath.Join(active, "pnpm-workspace.yaml"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -2572,8 +2572,24 @@ func TestStagedWorkspacePreservesExistingReleaseAgeSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != config {
-		t.Fatalf("staged workspace = %q, want %q", got, config)
+	var workspace struct {
+		Exclude       []string        `yaml:"minimumReleaseAgeExclude"`
+		CustomSetting bool            `yaml:"customSetting"`
+		AllowBuilds   map[string]bool `yaml:"allowBuilds"`
+	}
+	if err := yaml.Unmarshal(got, &workspace); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(workspace.Exclude, []string{"@kb-labs/marketplace-pin@1.0.0"}) || !workspace.CustomSetting || !workspace.AllowBuilds["user-package"] {
+		t.Fatalf("staged workspace lost existing settings: %+v", workspace)
+	}
+	for name, versions := range prebuiltNativeBuildVersions {
+		for _, version := range versions {
+			key := name + "@" + version
+			if allowed, ok := workspace.AllowBuilds[key]; !ok || allowed {
+				t.Errorf("allowBuilds[%q] = %v (present %v), want false", key, allowed, ok)
+			}
+		}
 	}
 }
 
