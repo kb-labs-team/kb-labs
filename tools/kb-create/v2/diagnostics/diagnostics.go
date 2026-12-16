@@ -49,6 +49,9 @@ func Write(directory string, dossier Dossier, secrets []string) (string, error) 
 		return "", fmt.Errorf("diagnostic correlation ID is required")
 	}
 	if dossier.Error != nil {
+		if state, ok := dossier.Error.Data.(contracts.PrivateDiagnosticState); ok {
+			dossier.PostFailureResourceState = state.PostFailureResourceState
+		}
 		if state, ok := dossier.Error.Meta["postFailureResourceState"].(map[string]bool); ok {
 			dossier.PostFailureResourceState = state
 		}
