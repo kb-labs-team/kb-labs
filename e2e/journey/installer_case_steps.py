@@ -16,6 +16,7 @@ import re
 import select
 import shutil
 import shlex
+from release_index import stable_platform_version
 import socket
 import stat
 import sys
@@ -161,6 +162,44 @@ def assert_s348_openai_credential_warnings(findings: Sequence[Mapping[str, objec
     }
     if warning_paths != expected_paths:
         raise RuntimeError(f"doctor did not report both optional OpenAI credential warnings: {findings!r}")
+
+
+def assert_s348_sqlite_defaults_operate(gateway_url: str, *, env: Mapping[str, str], project_id: str) -> None:
+    """Prove installed SQLite defaults persist data through the local Platform API."""
+    def call(adapter: str, method: str, *args: object) -> object:
+        request = urllib.request.Request(
+            f"{gateway_url}/platform/v1/{adapter}/{method}",
+            data=json.dumps({"args": list(args)}).encode(),
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        status, body, _ = open_http(urllib.request.urlopen, request, timeout=30, env=env)
+        try:
+            envelope = read_ux_http_result(body, status)
+            result = decode_ux_success_result(envelope)
+        except ValueError as error:
+            raise RuntimeError(f"installed {adapter}/{method} returned an invalid platform result") from error
+        if status != 200:
+            raise RuntimeError(f"installed {adapter}/{method} returned HTTP {status}")
+        return result
+
+    marker = f"s348-{project_id}"
+    collection = f"journey_{project_id.replace('-', '_')}_documents"
+    call("documentDatabase", "ensureCollection", collection)
+    inserted = call("documentDatabase", "insertOne", collection, {"marker": marker, "value": "persisted"})
+    if not isinstance(inserted, dict) or not isinstance(inserted.get("id"), str):
+        raise RuntimeError("installed documentDatabase default did not return the inserted document ID")
+    stored = call("documentDatabase", "findById", collection, inserted["id"])
+    if not isinstance(stored, dict) or stored.get("marker") != marker or stored.get("value") != "persisted":
+        raise RuntimeError("installed documentDatabase default did not read back the inserted document")
+
+    event_type = f"journey.s348.default.{project_id}"
+    call("analytics", "track", event_type, {"marker": marker})
+    events = call("analytics", "getEvents", {"type": event_type, "limit": 10})
+    event_rows = events.get("events", []) if isinstance(events, dict) else []
+    if not any(isinstance(event, dict) and event.get("type") == event_type
+               and isinstance(event.get("payload"), dict)
+               and event["payload"].get("marker") == marker for event in event_rows):
+        raise RuntimeError("installed analytics default did not read back the tracked event")
 
 
 def optional_component_selection_matrix() -> tuple[tuple[str, ...], ...]:
@@ -490,6 +529,8 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                     if not isinstance(project_id, str) or not project_id:
                         raise RuntimeError(f"{components!r} install receipt omitted its registered project ID")
                     child_env["KB_PROJECT_ID"] = project_id
+                    if not components:
+                        assert_s348_sqlite_defaults_operate(gateway_url, env=child_env, project_id=project_id)
 
                     # The baseline REST route starts the registered project's runtime. All
                     # missing-capability probes below use the same local, tokenless scope.
@@ -3498,6 +3539,175 @@ def candidate_commit_install_args(launcher: str, stable_index: Path,
             "--scenario", "commit", "--marketplace-npm-url", registry]
 
 
+@contextmanager
+def _temporary_installed_fixture_directory(parent_dir: Path, *, prefix: str, root_name: str,
+                                           launcher: str, run_command: CommandRunner):
+    """Stop the disposable host before removing its root; retain it if cleanup fails."""
+    parent = Path(tempfile.mkdtemp(prefix=prefix, dir=parent_dir))
+    rollback_root = parent / root_name
+    operation_error: BaseException | None = None
+    try:
+        yield parent
+    except BaseException as error:
+        operation_error = error
+
+    cleanup_error: BaseException | None = None
+    # A missing receipt prevents the normal stop command from proving that a
+    # staged host stopped. Preserve the entire fixture for owner inspection.
+    roots = (rollback_root, parent / "install-rejected")
+    unconfirmed = any(root.exists() and not installed_path(
+        root, "currentLink", ".kb/v2/receipt.json").is_file() for root in roots)
+    try:
+        if installed_path(rollback_root, "currentLink", ".kb/v2/receipt.json").is_file():
+            stop_installer_fixture_host(rollback_root, launcher, run_command)
+    except BaseException as error:
+        cleanup_error = error
+    if unconfirmed:
+        register_preserved_fixture_root(parent)
+    if cleanup_error is None and not unconfirmed:
+        try:
+            shutil.rmtree(parent)
+        except BaseException as error:
+            cleanup_error = error
+    if cleanup_error is not None:
+        register_preserved_fixture_root(parent)
+        if operation_error is not None:
+            raise RuntimeError(
+                f"{operation_error}; installed fixture cleanup also failed: {cleanup_error}; "
+                f"fixture root preserved at {parent}"
+            ) from operation_error
+        raise RuntimeError(
+            f"installed fixture cleanup failed: {cleanup_error}; fixture root preserved at {parent}"
+        ) from cleanup_error
+    if operation_error is not None:
+        raise operation_error.with_traceback(operation_error.__traceback__)
+
+
+def run_s348_sqlite_runtime_policy_step(*, launcher: str, stable_index: Path,
+                                        update_index: Path, platform_root: Path,
+                                        registry: str, run_command: CommandRunner,
+                                        env: Mapping[str, str] | None) -> None:
+    """Exercise the staged native probe on install and failed rollback with Node's real addon policy."""
+    base_env = dict(env or os.environ)
+    real_node = shutil.which("node", path=base_env.get("PATH"))
+    if not real_node:
+        raise RuntimeError("S-348.8 requires the supported Node.js executable used by this Journey")
+    real_node = str(Path(real_node).resolve(strict=True))
+
+    with _temporary_installed_fixture_directory(
+            platform_root.parent, prefix="s348-sqlite-runtime-", root_name="rollback-platform",
+            launcher=launcher, run_command=run_command) as parent:
+        wrapper_dir = parent / "node-no-addons"
+        wrapper_dir.mkdir()
+        node_wrapper = wrapper_dir / "node"
+        node_wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(real_node) + " --no-addons \"$@\"\n",
+                                encoding="utf-8")
+        node_wrapper.chmod(0o755)
+        restricted_env = dict(base_env)
+        restricted_env["PATH"] = str(wrapper_dir) + os.pathsep + base_env.get("PATH", "")
+
+        def invoke_with(command_env: Mapping[str, str]):
+            return lambda args, **kwargs: run_command(args, env=command_env, **kwargs)
+
+        failed_install_root = parent / "install-rejected"
+        failed_install = run_command(
+            [launcher, "install", "--json", "--index", str(stable_index),
+             "--platform-root", str(failed_install_root), "--service-profile", "default",
+             "--scenario", "explore", "--secret-env", "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD",
+             "--marketplace-npm-url", registry],
+            env=restricted_env, timeout=1200,
+        )
+        install_envelope = read_kb_create_cli_result("install", failed_install)
+        if failed_install.returncode == 0:
+            raise RuntimeError("install unexpectedly accepted SQLite when Node.js addons were disabled")
+        install_error = decode_ux_error_result(install_envelope)
+        install_text = " ".join(str(install_error.get(key, "")) for key in ("message", "cause", "reason", "hint"))
+        if (install_error.get("code") != "KB_MARKETPLACE_INSTALL_FAILED"
+                or "@kb-labs/adapters-sqlite" not in install_text
+                or "better-sqlite3@13.0.3" not in install_text
+                or "ERR_DLOPEN_DISABLED" not in install_text):
+            raise RuntimeError(f"restricted Node install did not preserve the staged SQLite probe diagnostic: "
+                               f"{install_error!r}")
+        failed_current = installed_path(failed_install_root, "currentLink")
+        if failed_current.is_symlink() or installed_path(
+                failed_install_root, "currentLink", ".kb/v2/receipt.json").exists():
+            raise RuntimeError("failed SQLite install left an active receipt or current-version pointer")
+
+        def verify_rollback_lifecycle() -> None:
+            rollback_root = parent / "rollback-platform"
+            normal_command = invoke_with(base_env)
+            _seed_installed_fixture(rollback_root, launcher=launcher, index=stable_index,
+                                    run_command=normal_command, label="S-348.8 rollback baseline",
+                                    marketplace_npm_url=registry)
+            receipt_path = installed_path(rollback_root, "currentLink", ".kb/v2/receipt.json")
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            baseline = receipt.get("plan", {}).get("serviceGraph", {}).get("platformVersion")
+            request = copy.deepcopy(receipt.get("plan", {}).get("request"))
+            if not isinstance(request, dict):
+                raise RuntimeError("S-348.8 baseline receipt omitted its V2 update request")
+            target_version = stable_platform_version(json.loads(update_index.read_text(encoding="utf-8")))
+            if not baseline or target_version == baseline:
+                raise RuntimeError("S-348.8 requires distinct sealed baseline and update release versions")
+            request.setdefault("platform", {})["version"] = target_version
+            request["platform"].pop("channel", None)
+            request["sdk"] = {"version": target_version}
+            request_file = parent / "update-request.json"
+            request_file.write_text(json.dumps(request) + "\n", encoding="utf-8")
+            updated = _json_command(normal_command,
+                                    [launcher, "update", "--platform-root", str(rollback_root), "--json",
+                                     "--index", str(update_index), "--input", str(request_file),
+                                     "--registry", registry, "--marketplace-npm-url", registry],
+                                    "S-348.8 prepare the outgoing version")
+            snapshot_id = updated.get("snapshot", {}).get("id")
+            if not isinstance(snapshot_id, str) or not snapshot_id:
+                raise RuntimeError("S-348.8 update omitted the exact snapshot needed for rollback")
+            outgoing_receipt = receipt_path.read_bytes()
+            current_link = installed_path(rollback_root, "currentLink")
+            outgoing_target = current_link.readlink()
+            outgoing_root = active_platform_root(rollback_root)
+            outgoing_version = json.loads(outgoing_receipt).get("plan", {}).get("serviceGraph", {}).get("platformVersion")
+            if outgoing_version != target_version:
+                raise RuntimeError("S-348.8 did not activate the expected outgoing update version")
+            stop_installer_fixture_host(rollback_root, launcher, normal_command)
+
+            failed_rollback = run_command(
+                [launcher, "rollback", "--platform-root", str(rollback_root), "--snapshot", snapshot_id,
+                 "--yes", "--json"], env=restricted_env, timeout=1200,
+            )
+            rollback_error = decode_ux_error_result(read_kb_create_cli_result("rollback", failed_rollback))
+            rollback_text = " ".join(str(rollback_error.get(key, ""))
+                                      for key in ("message", "cause", "reason", "hint"))
+            expected_hint = ("Use a Node.js, OS, and libc runtime supported by better-sqlite3@13.0.3, "
+                             "or select a compatible adapter, then retry the install or rollback.")
+            if (failed_rollback.returncode == 0 or rollback_error.get("code") != "KB_UPDATE_APPLY_FAILED"
+                    or "KB_MARKETPLACE_INSTALL_FAILED" not in rollback_text
+                    or "@kb-labs/adapters-sqlite" not in rollback_text
+                    or "better-sqlite3@13.0.3" not in rollback_text
+                    or "ERR_DLOPEN_DISABLED" not in rollback_text
+                    or rollback_error.get("hint") != expected_hint):
+                raise RuntimeError(f"restricted Node rollback did not preserve the nested SQLite diagnostic "
+                                   f"and exact compatibility hint: {rollback_error!r}")
+            if (receipt_path.read_bytes() != outgoing_receipt or not current_link.is_symlink()
+                    or current_link.readlink() != outgoing_target
+                    or active_platform_root(rollback_root) != outgoing_root):
+                raise RuntimeError("failed SQLite rollback changed the outgoing active receipt or version pointer")
+
+            retried = _json_command(normal_command,
+                                    [launcher, "rollback", "--platform-root", str(rollback_root), "--snapshot",
+                                     snapshot_id, "--yes", "--json"],
+                                    "S-348.8 retry rollback with the supported Node runtime")
+            restored_root = active_platform_root(rollback_root)
+            restored_receipt = json.loads(installed_path(
+                rollback_root, "currentLink", ".kb/v2/receipt.json").read_text(encoding="utf-8"))
+            restored_version = restored_receipt.get("plan", {}).get("serviceGraph", {}).get("platformVersion")
+            if (retried.get("operation") != "rollback" or restored_version != baseline
+                    or restored_root == outgoing_root):
+                raise RuntimeError("the same snapshot did not roll back successfully with the supported Node runtime")
+
+
+        verify_rollback_lifecycle()
+
+
 def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                              update_index: Path, jump_index: Path,
                              canary_index: Path, platform_root: Path,
@@ -3530,6 +3740,12 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
         return journey
 
     if mode == "local":
+        journey.step("verify staged SQLite compatibility before install and rollback activation",
+                     "platform.install",
+                     lambda: run_s348_sqlite_runtime_policy_step(
+                         launcher=launcher, stable_index=stable_index, update_index=update_index,
+                         platform_root=platform_root, registry=registry, run_command=run_command, env=env),
+                     cases=["S-348.8"], runners=("service-local:explore",))
         from installed_marketplace_steps import (
             run_s375_workflow_default_storage_step, run_s375_observed_install_step,
             run_s375_marketplace_install_failures_step, run_s375_marketplace_update_rollback_step,
