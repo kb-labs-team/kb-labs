@@ -138,7 +138,7 @@ journey_phase_start "write-candidate-checksums"
 journey_phase_end
 SOURCE_TREE="$(git -C "$ROOT" rev-parse "${SOURCE_COMMIT}^{tree}")"
 journey_phase_start "stage-release-test-tools"
-python3 "$ROOT/e2e/journey/stage-release-test-tools.py" "$ROOT" "$TARGET/journey-test-tools"
+python3 "$ROOT/e2e/journey/stage_release_test_tools.py" "$ROOT" "$TARGET/journey-test-tools"
 journey_phase_end
 journey_phase_start "write-candidate-provenance-manifest"
 python3 "$ROOT/e2e/journey/candidate_provenance.py" create \

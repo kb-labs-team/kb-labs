@@ -3400,7 +3400,8 @@ class InstallerCaseStepsTest(unittest.TestCase):
                         "S-025.3", "S-025.4", "S-025.5", "S-025.6", "S-191.7",
                         "S-053.2", "S-053.3", "S-053.4", "S-053.5", "S-053.6", "S-053.7", "S-053.8",
                         "S-187.4", "S-187.5", "S-187.6", "S-187.9", "S-187.11", "S-187.12", "S-124.14",
-                        "S-316.4", "S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5", "S-348.6", "S-348.7", "S-348.8"}
+                        "S-316.4", "S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5", "S-348.6", "S-348.7", "S-348.8",
+                        "S-375.2", "S-375.3", "S-375.4", "S-375.5", "S-375.8"}
             self.assertEqual(set(claims), expected)
             self.assertEqual(owners["S-023.17"], "install, update twice, restart, and uninstall inside a fresh container")
             blocked = {"PC-001.5", "S-023.16", "S-223.3", "S-181.6"}
