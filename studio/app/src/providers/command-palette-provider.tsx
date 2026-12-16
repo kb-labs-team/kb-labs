@@ -6,7 +6,6 @@
 import * as React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useUIMessage } from '@kb-labs/studio-ui-kit';
-import { useQueryClient } from '@tanstack/react-query';
 import { useDataSources } from './data-sources-provider';
 import { useStudioTheme } from '@/hooks/use-studio-theme';
 import { useRegistryV2 } from './registry-v2-provider';
@@ -37,13 +36,8 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
   const auth = useAuth();
   const access = React.useMemo(() => getStudioAccess(auth), [auth]);
   const { resolvedTheme, setTheme } = useStudioTheme();
-  const queryClient = useQueryClient();
   const sources = useDataSources();
-  const { registry, registryUrl } = useRegistryV2();
-  const refresh = React.useCallback(
-    () => queryClient.refetchQueries({ queryKey: ['studio-registry-v2', registryUrl], exact: true }, { throwOnError: true }),
-    [queryClient, registryUrl],
-  );
+  const { registry, registryUrl, refreshRegistry } = useRegistryV2();
   const copyRegistryUrl = React.useCallback(async () => {
     try {
       await navigator.clipboard.writeText(new URL(registryUrl, window.location.origin).href);
@@ -74,7 +68,7 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
         },
         refreshRegistry: async () => {
           try {
-            await refresh();
+            await refreshRegistry();
             messageApi.success('Registry refreshed successfully');
           } catch (error) {
             messageApi.error(
@@ -103,7 +97,7 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
           }
         },
       }),
-    [access, auth, navigate, resolvedTheme, setTheme, refresh, sources, registryUrl, copyRegistryUrl, messageApi]
+    [access, auth, navigate, resolvedTheme, setTheme, refreshRegistry, sources, registryUrl, copyRegistryUrl, messageApi]
   );
 
   // Get recent commands and merge with all commands

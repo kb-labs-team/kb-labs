@@ -3275,6 +3275,42 @@ class InstallerCaseStepsTest(unittest.TestCase):
             self.assertEqual(journey.steps[0].status, "FAIL")
             self.assertIn("partial confirmation prompt", journey.steps[0].message)
 
+    # cases: PC-001.2, S-262.19
+    def test_package_manager_diagnostic_uses_parent_candidate_provenance(self):
+        with tempfile.TemporaryDirectory(prefix="journey-installer-candidate-") as temp:
+            root = Path(temp)
+            installed = root / "installed"
+            active = create_test_install_container(installed)
+            cli = active / "node_modules/@kb-labs/cli-bin/dist/bin.js"
+            cli.parent.mkdir(parents=True)
+            cli.write_text("export {};\n")
+            index = root / "release-index.json"
+            index.write_text('{"platforms": []}')
+            env = {"KB_JOURNEY_RUNNER_SELECTOR": "service-secured:explore",
+                   "KB_JOURNEY_SELECTED_STEPS": "PC-001.2"}
+
+            for provenance_error, expected_status in ((None, "PASS"), ("candidate bytes differ", "BLOCKED")):
+                with self.subTest(provenance_error=provenance_error), patch.dict(os.environ, env), \
+                        patch("installer_case_steps.installer_scenario_resources", return_value=[case_catalog_root()]), \
+                        patch("installer_case_steps.installer_primary_host_guard", return_value=lambda _name, check: check()), \
+                        patch("installer_case_steps.verify_package_manager_failure_diagnostic", return_value=None) as diagnostic:
+                    parent = Journey("secured", "installed-secured")
+                    parent.step("candidate provenance", "journey.orchestration",
+                                lambda: provenance_error, role="lifecycle")
+                    journey = run_installer_case_steps(
+                        mode="secured", launcher="kb-create", stable_index=index,
+                        update_index=index, jump_index=index, canary_index=index,
+                        platform_root=installed, secret_value="fixture-secret", registry="http://registry.test",
+                        run_command=lambda args: self.fail(f"unexpected process call: {args}"), parent_journey=parent,
+                    )
+                    result = next(step for step in journey.steps if "PC-001.2" in step.cases)
+                    self.assertEqual(result.status, expected_status, result.message)
+                    if provenance_error:
+                        self.assertIn(provenance_error, result.message)
+                        diagnostic.assert_not_called()
+                    else:
+                        diagnostic.assert_called_once()
+
     def test_each_claim_fails_when_the_cli_returns_a_failed_envelope(self):
         with tempfile.TemporaryDirectory(prefix="journey-installer-cases-") as temp:
             root = Path(temp)

@@ -57,7 +57,10 @@ test('dashboard opens with the registered selected project @S-120.1', async ({ p
   expect(readyResponse.status()).toBe(200)
 
   await page.goto(`${GATEWAY}/`)
-  await expect(page.getByText(selectedProjectName, { exact: true })).toBeVisible()
+  const projectSelector = page.getByRole('button', { name: `Active project: ${selectedProjectName}` })
+  await expect(projectSelector).toBeVisible()
+  await projectSelector.hover()
+  await expect(page.getByRole('tooltip')).toHaveText(selectedProjectName!)
   await expect(page.getByText('Intelligence Dashboard', { exact: true })).toBeVisible()
   await expect(page.getByText('Real-time platform observability and performance analytics', { exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toHaveCount(0)

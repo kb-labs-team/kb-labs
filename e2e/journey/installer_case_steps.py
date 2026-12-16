@@ -3503,13 +3503,14 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                              canary_index: Path, platform_root: Path,
                              secret_value: str, registry: str,
                              run_command: CommandRunner,
-                             env: Mapping[str, str] | None = None) -> Journey:
+                             env: Mapping[str, str] | None = None,
+                             parent_journey: Journey | None = None) -> Journey:
     """Claim request, configuration, doctor-repair, and compatibility cases.
 
     Install roots used by the request-selection steps are children of the
     journey's already isolated HOME; callers must pass that HOME's paths.
     """
-    journey = Journey(mode, f"installer-cases-{mode}")
+    journey = Journey(mode, f"installer-cases-{mode}", parent=parent_journey)
     host_os = "darwin" if sys.platform == "darwin" else "linux" if sys.platform.startswith("linux") else "unsupported"
     host_arch = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
     try:

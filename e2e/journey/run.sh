@@ -218,11 +218,18 @@ if [[ -z "$compose_action" ]]; then
     exit 1
   fi
   export KB_JOURNEY_EXPECTED_SOURCE_COMMIT="$KB_JOURNEY_GIT_REVISION"
-  if command -v sha256sum >/dev/null 2>&1; then
-    export KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256="$(sha256sum "$candidate_index" | awk '{print $1}')"
-  else
-    export KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256="$(shasum -a 256 "$candidate_index" | awk '{print $1}')"
-  fi
+  source_tree="$(git -C "$ROOT" rev-parse "$KB_JOURNEY_EXPECTED_SOURCE_COMMIT^{tree}")"
+  candidate_identity="$(python3 "$ROOT/e2e/journey/candidate_provenance.py" verify \
+    --root "$ROOT" --expected-commit "$KB_JOURNEY_EXPECTED_SOURCE_COMMIT" --expected-tree "$source_tree")"
+  identity_fields="$(python3 -c '
+import json, sys
+identity = json.load(sys.stdin)
+print("\t".join(identity[key] for key in ("sourceTree", "releaseIndexSha256", "releaseDigest", "inventorySha256")))
+' <<< "$candidate_identity")"
+  IFS=$'\t' read -r KB_JOURNEY_EXPECTED_SOURCE_TREE KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256 \
+    KB_JOURNEY_EXPECTED_RELEASE_DIGEST KB_JOURNEY_EXPECTED_INVENTORY_SHA256 <<< "$identity_fields"
+  export KB_JOURNEY_EXPECTED_SOURCE_TREE KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256 \
+    KB_JOURNEY_EXPECTED_RELEASE_DIGEST KB_JOURNEY_EXPECTED_INVENTORY_SHA256
 fi
 
 start_container_monitor() {

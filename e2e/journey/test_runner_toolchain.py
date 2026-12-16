@@ -314,7 +314,8 @@ process.stdout.write(actual);
         self.assertLess(source_line, ensure_line)
         self.assertLess(ensure_line, compose_build_line)
 
-    def test_compose_build_arg_carries_the_derived_toolchain_image(self):
+    # case: S-262.26
+    def test_compose_carries_the_derived_toolchain_image_and_candidate_identity(self):
         command = require_compose_command(self)
         with temporary_directory(prefix="journey-toolchain-compose-") as temporary:
             root = Path(temporary)
@@ -325,9 +326,17 @@ process.stdout.write(actual);
             contract = runner_toolchain_contract(studio_manifest_input=manifest)
             expected = contract["imageReference"]
             policy = json.loads((REPOSITORY_ROOT / "tools/clikit/toolchain/node_policy_gen.json").read_text())
+            identity = {
+                "KB_JOURNEY_EXPECTED_SOURCE_COMMIT": "a" * 40,
+                "KB_JOURNEY_EXPECTED_SOURCE_TREE": "b" * 40,
+                "KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256": "c" * 64,
+                "KB_JOURNEY_EXPECTED_RELEASE_DIGEST": "d" * 64,
+                "KB_JOURNEY_EXPECTED_INVENTORY_SHA256": "e" * 64,
+            }
             env = self._compose_environment(root, command, {
                 contract["imageArgument"]: expected,
                 policy["nodeBaseImageArgument"]: policy["nodeBaseImage"],
+                **identity,
             })
             compose = subprocess.run(
                 ["/bin/bash", "-c",
@@ -341,6 +350,9 @@ process.stdout.write(actual);
                          expected)
         self.assertEqual(rendered["services"]["runner"]["build"]["args"][policy["nodeBaseImageArgument"]],
                          policy["nodeBaseImage"])
+        runner_environment = rendered["services"]["runner"]["environment"]
+        for key, value in identity.items():
+            self.assertEqual(runner_environment.get(key), value, key)
 
     def test_compose_without_the_derivation_falls_back_to_a_named_sentinel(self):
         command = require_compose_command(self)
