@@ -658,8 +658,7 @@ function classifyNodeEnoent(
       if (!event || event.level !== 'error' || event.name !== 'pnpm') { continue; }
       if (event.code === 'ENOENT' && isPackageManagerSyscall(event.syscall) &&
           typeof event.path === 'string' && event.path) {
-        return { syscall: syscall && isPackageManagerSyscall(syscall) ? syscall : event.syscall,
-          pathCategory: classifyMissingPath(missingPath ?? event.path, syscall && isPackageManagerSyscall(syscall) ? syscall : event.syscall, context) };
+        return { syscall: event.syscall, pathCategory: classifyMissingPath(event.path, event.syscall, context) };
       }
       // pnpm 11's bole reporter serializes Error instances under `err`,
       // retaining code/message but omitting the native syscall and path.

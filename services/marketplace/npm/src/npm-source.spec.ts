@@ -1219,6 +1219,12 @@ describe('NpmPackageSource', () => {
     const native = JSON.stringify({ level: 'error', name: 'pnpm', code: 'ENOENT', syscall: 'open', path: `${storeDir}/missing`,
       err: { code: 'ENOENT', message: `ENOENT: no such file or directory, scandir '${cacheDir}/missing'` } });
     expect(diagnostics('pnpm.add', { stdout: native }, context)[0]).toMatchObject({ syscall: 'open', pathCategory: 'store' });
+    const frozen = Object.freeze({ code: 'ENOENT', syscall: 'scandir', stdout: native });
+    expect(diagnostics('pnpm.add', frozen, context)[0]).toMatchObject({ syscall: 'open', pathCategory: 'store' });
+    const partial = Object.freeze({ code: 'ENOENT', syscall: 'scandir', stdout: pnpmError });
+    expect(diagnostics('pnpm.add', partial, context)[0]).not.toHaveProperty('pathCategory');
+    const frozenNative = Object.freeze({ code: 'ENOENT', syscall: 'open', path: `${cacheDir}/missing` });
+    expect(diagnostics('pnpm.add', frozenNative, context)[0]).toMatchObject({ syscall: 'open', pathCategory: 'cache' });
     // Also accept explicit native fields from compatible reporters.
     const ndjson = JSON.stringify({
       level: 'error', name: 'pnpm', code: 'ENOENT', errno: -2,
