@@ -684,7 +684,7 @@ importers:
         specifier: workspace:*
         version: link:../../shared/http
       undici:
-        specifier: ^7.30.2
+        specifier: 7.30.2
         version: 7.30.2
     devDependencies:
       '@kb-labs/devkit':
