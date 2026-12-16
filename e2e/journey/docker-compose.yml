@@ -19,7 +19,7 @@ services:
     networks: [journey]
 
   mock-llm:
-    image: python:3.12.12-alpine
+    image: python:3.12-alpine
     command: ["python3", "/fixture/mock_llm_server.py"]
     volumes:
       - ./journey/mock_llm_server.py:/fixture/mock_llm_server.py:ro
