@@ -47,7 +47,6 @@ type preparedWithEvent struct{ install func() error }
 func (prepared preparedWithEvent) Install(func(string, bool) error) error { return prepared.install() }
 func (prepared preparedWithEvent) Close() error                           { return nil }
 
-// case: S-375.2
 func TestApplyBootstrapsPinnedMarketplaceDefaultsBeforeHostStart(t *testing.T) {
 	root := t.TempDir()
 	events := []string{}

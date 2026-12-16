@@ -10,7 +10,6 @@ import (
 	"github.com/kb-labs/create/v2/internal/testfixtures"
 )
 
-// case: S-375.2
 func TestPlanCarriesExactSelectedPlatformRuntimeClosureForMarketplaceBootstrap(t *testing.T) {
 	platformIntegrity := testIntegrity('p')
 	sdkIntegrity := testIntegrity('s')
