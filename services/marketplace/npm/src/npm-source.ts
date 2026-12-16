@@ -652,20 +652,36 @@ function classifyNodeEnoent(
       if (!line.trimStart().startsWith('{')) { continue; }
       let event: Record<string, unknown>;
       try { event = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
-      if (!event || event.level !== 'error' || event.name !== 'pnpm' || event.code !== 'ENOENT' ||
-          !isPackageManagerSyscall(event.syscall) || typeof event.path !== 'string' || !event.path) { continue; }
-      syscall ??= event.syscall;
-      missingPath ??= event.path;
-      break;
+      const reported = event?.err !== null && typeof event?.err === 'object'
+        ? event.err as Record<string, unknown> : undefined;
+      if (event?.code !== undefined && reported?.code !== undefined && event.code !== reported.code) { continue; }
+      if (!event || event.level !== 'error' || event.name !== 'pnpm') { continue; }
+      if (event.code === 'ENOENT' && isPackageManagerSyscall(event.syscall) &&
+          typeof event.path === 'string' && event.path) {
+        return { syscall: syscall && isPackageManagerSyscall(syscall) ? syscall : event.syscall,
+          pathCategory: classifyMissingPath(missingPath ?? event.path, syscall && isPackageManagerSyscall(syscall) ? syscall : event.syscall, context) };
+      }
+      // pnpm 11's bole reporter serializes Error instances under `err`,
+      // retaining code/message but omitting the native syscall and path.
+      // Parse only the known ENOENT message shape; never inspect its stack.
+      if (!syscall && !missingPath && reported) {
+        if (reported.code === 'ENOENT' && typeof reported.message === 'string') {
+          const match = reported.message.match(/^ENOENT: no such file or directory, (access|chmod|chown|close|copyfile|fchmod|fchown|fdatasync|fstat|fsync|ftruncate|futimes|lchown|link|lstat|mkdir|mkdtemp|open|opendir|read|readdir|readlink|realpath|rename|rmdir|scandir|spawn|stat|symlink|truncate|unlink|utimes|write) (?:'([^'\r\n]+)'|"([^"\r\n]+)")$/);
+          if (match && isPackageManagerSyscall(match[1])) {
+            return { syscall: match[1], pathCategory: classifyMissingPath(match[2] ?? match[3]!, match[1], context) };
+          }
+        }
+      }
     }
     if (syscall && missingPath && isPackageManagerSyscall(syscall)) {
       return { syscall, pathCategory: classifyMissingPath(missingPath, syscall, context) };
     }
     // The path is never returned or retained.
-    const match = plain.match(/\bENOENT: no such file or directory, (access|chmod|chown|close|copyfile|fchmod|fchown|fdatasync|fstat|fsync|ftruncate|futimes|lchown|link|lstat|mkdir|mkdtemp|open|opendir|read|readdir|readlink|realpath|rename|rmdir|scandir|spawn|stat|symlink|truncate|unlink|utimes|write) ['"]([^'"\r\n]+)['"]/);
+    const unstructured = plain.split(/\r?\n/).filter(line => !line.trimStart().startsWith('{')).join('\n');
+    const match = unstructured.match(/\bENOENT: no such file or directory, (access|chmod|chown|close|copyfile|fchmod|fchown|fdatasync|fstat|fsync|ftruncate|futimes|lchown|link|lstat|mkdir|mkdtemp|open|opendir|read|readdir|readlink|realpath|rename|rmdir|scandir|spawn|stat|symlink|truncate|unlink|utimes|write) (?:'([^'\r\n]+)'|"([^"\r\n]+)")$/m);
     if (!match) { return undefined; }
     syscall ??= match[1];
-    missingPath ??= match[2];
+    missingPath ??= match[2] ?? match[3];
   }
   if (!isPackageManagerSyscall(syscall) || !missingPath) { return undefined; }
   return { syscall, pathCategory: classifyMissingPath(missingPath, syscall, context) };

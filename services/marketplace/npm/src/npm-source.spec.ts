@@ -1193,8 +1193,33 @@ describe('NpmPackageSource', () => {
     expect(JSON.stringify(projected)).not.toContain(storeDir);
     expect(diagnostics('pnpm.add', { stderr: 'ENOENT without syscall or quoted path /private/secret' }, context)[0])
       .not.toHaveProperty('pathCategory');
-    // pnpm 11's ndjson reporter emits the errno, syscall and path as separate
-    // fields in an error record. Preserve only the allowlisted classification.
+    // pnpm 11 serializes Error instances under err, omitting native fields.
+    const pnpmError = JSON.stringify({
+      level: 'error', name: 'pnpm',
+      err: { name: 'pnpm', code: 'ENOENT',
+        message: `ENOENT: no such file or directory, scandir '${storeDir}/missing-directory'`,
+        stack: 'private token=not-copied' },
+    });
+    const nested = diagnostics('pnpm.add', { stdout: pnpmError }, context)[0];
+    expect(nested).toMatchObject({ output: 'PNPM_OBSERVED_ERRNO_ENOENT', syscall: 'scandir', pathCategory: 'store' });
+    expect(JSON.stringify(nested)).not.toContain(storeDir);
+    expect(JSON.stringify(nested)).not.toContain('not-copied');
+    const wrongCode = JSON.stringify({ level: 'error', name: 'pnpm',
+      err: { code: 'EACCES', message: `ENOENT: no such file or directory, scandir '${storeDir}/missing-directory'` } });
+    expect(diagnostics('pnpm.add', { stdout: wrongCode }, context)[0]).not.toHaveProperty('pathCategory');
+    for (const event of [
+      { code: 'EACCES', syscall: 'open', path: `${storeDir}/missing`, err: { code: 'ENOENT', message: 'unused' } },
+      { code: 'ENOENT', syscall: 'open', path: `${storeDir}/missing`, err: { code: 'EACCES', message: 'unused' } },
+      { err: { code: 'ENOENT', message: `ENOENT: no such file or directory, open '${storeDir}/missing\"` } },
+      { err: { code: 'ENOENT', message: `ENOENT: no such file or directory, open '${storeDir}/missing' suffix` } },
+    ]) {
+      const stdout = JSON.stringify({ level: 'error', name: 'pnpm', ...event });
+      expect(diagnostics('pnpm.add', { stdout }, context)[0]).not.toHaveProperty('pathCategory');
+    }
+    const native = JSON.stringify({ level: 'error', name: 'pnpm', code: 'ENOENT', syscall: 'open', path: `${storeDir}/missing`,
+      err: { code: 'ENOENT', message: `ENOENT: no such file or directory, scandir '${cacheDir}/missing'` } });
+    expect(diagnostics('pnpm.add', { stdout: native }, context)[0]).toMatchObject({ syscall: 'open', pathCategory: 'store' });
+    // Also accept explicit native fields from compatible reporters.
     const ndjson = JSON.stringify({
       level: 'error', name: 'pnpm', code: 'ENOENT', errno: -2,
       syscall: 'open', path: `${storeDir}/missing.tgz`,
