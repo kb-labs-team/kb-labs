@@ -310,6 +310,7 @@ export const JobRunSchema = z.object({
   attempt: z.number().int().nonnegative().default(0),
   executionOwnerId: z.string().min(1).optional(),
   terminationPending: z.boolean().optional(),
+  recoveryPending: z.boolean().optional(),
   retryIntent: z.object({
     attempt: z.number().int().positive(),
     dueAt: z.number().int().nonnegative(),

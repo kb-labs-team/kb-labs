@@ -350,6 +350,50 @@ it('recovers an unstarted durable retry with an empty cache and does not replay 
   }
 }, 20000)
 
+// case: S-188.14
+it('resumes abandoned process recovery before finalizing its dependents', async () => {
+  vi.useFakeTimers()
+  const options = {
+    projectId: 'prj_0000000000000001', workspaceRoot: '/tmp/workflow-recovery-fixture',
+    cache: new InMemoryCache(), storage: new InMemoryStorage(), documentDatabase: new InMemoryDocumentDatabase(),
+    events: new InMemoryEventBus(), logger: mockLogger(), secretProvider: new EnvSecretProvider(),
+  }
+  const owner = new WorkflowEngine(options), observer = new WorkflowEngine(options)
+  const termination = vi.spyOn(observer as unknown as {
+    terminateOwnedProcesses(run: unknown, jobs: string[]): Promise<void>
+  }, 'terminateOwnedProcesses')
+  try {
+    const step = { name: 'Echo', uses: 'builtin:shell' as const, with: { run: 'echo fixture' } }
+    const run = await owner.createRun({
+      spec: { name: 'recovery', version: '1.0.0', on: { manual: true }, jobs: {
+        first: { runsOn: 'local', steps: [step] },
+        second: { runsOn: 'local', needs: ['first'], steps: [step] },
+      } }, trigger: { type: 'manual' },
+    })
+    const job = run.jobs[0]!, firstStep = job.steps[0]!
+    await owner.markJobStarted(run.id, job.id)
+    await owner.markStepStarted(run.id, job.id, firstStep.id)
+    await owner.recordStepProcessIdentity(run.id, job.id, firstStep.id, { pid: 12345, startTime: 'fixture' })
+    await vi.advanceTimersByTimeAsync(45001)
+    termination.mockImplementationOnce(async (committed) => {
+      expect(committed).toMatchObject({ jobs: [{ status: 'failed', terminationPending: true,
+        steps: [{ status: 'failed', processIdentity: { pid: 12345, startTime: 'fixture' } }] }] })
+      throw new Error('simulated recovery interruption')
+    })
+    await expect(observer.renewDaemonLease()).rejects.toThrow('simulated recovery interruption')
+    expect(await observer.getRun(run.id)).toMatchObject({ jobs: [{ recoveryPending: true }, { status: 'queued' }] })
+    termination.mockResolvedValueOnce()
+    await observer.renewDaemonLease()
+    expect(await observer.getRun(run.id)).toMatchObject({ status: 'failed', jobs: [
+      { status: 'failed' }, { status: 'cancelled' },
+    ] })
+    expect((await observer.getRun(run.id))?.jobs[0]?.recoveryPending).toBeUndefined()
+  } finally {
+    await Promise.all([owner.dispose(), observer.dispose()])
+    vi.useRealTimers()
+  }
+})
+
 // case: S-188.10
 it('waits for the previous retry owner lease to expire before recovering its started attempt', async () => {
   vi.useFakeTimers()

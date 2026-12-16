@@ -286,9 +286,13 @@ export class StateStore {
    * lapses while it's genuinely alive.
    */
   async writeDaemonLease(instanceId: string): Promise<void> {
-    const lease: DaemonLease = { instanceId, heartbeatAt: new Date().toISOString() }
-    await this.cache.set(DAEMON_LEASE_KEY, JSON.stringify(lease), DAEMON_LEASE_TTL_MS)
     await this.writeDaemonOwnerLease(instanceId)
+    const lease: DaemonLease = { instanceId, heartbeatAt: new Date().toISOString() }
+    try { await this.cache.set(DAEMON_LEASE_KEY, JSON.stringify(lease), DAEMON_LEASE_TTL_MS) }
+    catch (error) {
+      if (!this.documents) { throw error }
+      this.logger.warn('Failed to renew workflow cache lease; durable owner lease was renewed')
+    }
   }
 
   async writeDaemonOwnerLease(instanceId: string): Promise<void> {

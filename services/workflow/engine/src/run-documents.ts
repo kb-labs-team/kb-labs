@@ -132,7 +132,7 @@ export class WorkflowRunDocuments {
     return {
       registrationId: run.metadata?.workflowRegistrationId ?? null,
       nextRetryAt: due.length ? Math.min(...due) : null,
-      hasStartedRetry: run.jobs.some((job) => job.terminationPending || (!isTerminal(run.status, 'run') &&
+      hasStartedRetry: run.jobs.some((job) => job.recoveryPending || job.terminationPending || (!isTerminal(run.status, 'run') &&
         (job.retryIntent?.state === 'started' || (job.status === 'running' && !!job.executionOwnerId)))),
       payload: JSON.stringify(run),
     }

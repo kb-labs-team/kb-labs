@@ -38,6 +38,7 @@ failure, and ensure cancellation prevents a pending retry from executing.
 | S-188.11 | Stop the runtime after a job succeeds but before run finalization or dependent dispatch, then restart | The run is finalized if all jobs finished; otherwise eligible dependents are dispatched once without repeating completed jobs. |
 | S-188.12 | Run a job with an earlier `continueOnError` step that fails and a later step that retries | The accepted failure is preserved and the retry resumes at the later step without running either earlier step again. |
 | S-188.13 | After a retry, route a gate back to an earlier job and restart the runtime immediately after the gate records its decision | The target and its dependents are reset together; only the new generation runs, with no pending retry from the previous generation. |
+| S-188.14 | Stop recovery after it records an abandoned attempt, then restart before dependent cancellation or run finalization | The recorded local process is stopped and the run reaches its appropriate final state without repeating the attempt. |
 
 ## Pass criteria
 

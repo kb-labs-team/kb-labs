@@ -380,8 +380,8 @@ export async function createWorkflowWorker(
         started = await engine.markJobStarted(run.id, job.id, undefined, undefined, entry.queuedSequence ?? -1, acceptStartedJob);
       }
     } catch (error) {
-      if (!isRetryableWorkflowAdmissionError(error)) { throw error; }
       await engine.rescheduleJob(entry, 1000);
+      if (!isRetryableWorkflowAdmissionError(error)) { throw error; }
       return true;
     }
     if (started === false) {
@@ -1664,7 +1664,7 @@ async function applyGateRestart(
     }
     const resetJobs = draft.jobs.filter((candidate) => resetNames.has(candidate.jobName))
     if (!resetJobs.length || !resetNames.has(gateJob.jobName)
-        || resetJobs.some((candidate) => candidate.terminationPending
+        || resetJobs.some((candidate) => candidate.terminationPending || candidate.recoveryPending
           || (candidate.status === 'running' && candidate.id !== gateJob.id))) {
       throw new Error('Gate restart target is unavailable or still running')
     }

@@ -1938,14 +1938,8 @@ export class WorkflowEngine {
     for (const runId of runIds) {
       const run = await this.stateStore.getRun(runId)
       if (!run || !this.ownsRun(run)) { continue }
-      const pendingTermination = run.jobs.filter((job) => job.terminationPending).map((job) => job.id)
-      if (pendingTermination.length) {
-        await this.terminateAbandonedProcesses(run, pendingTermination)
-        for (const job of run.jobs.filter((candidate) => pendingTermination.includes(candidate.id))) {
-          await this.cancelDownstreamJobs(runId, job.jobName, 'Daemon restarted — run was abandoned')
-        }
-        await this.checkRunCompletion(runId, pendingTermination[0]!)
-      }
+      const pendingRecovery = run.jobs.filter((job) => job.recoveryPending || job.terminationPending).map((job) => job.id)
+      if (pendingRecovery.length) { await this.recoverAbandonedJobs(runId, pendingRecovery) }
       if (isTerminal(run.status, 'run')) { continue }
       const abandoned = [] as string[]
       for (const job of run.jobs) {
@@ -1959,12 +1953,7 @@ export class WorkflowEngine {
         const expected = new Map(run.jobs.filter((job) => abandoned.includes(job.id))
           .map((job) => [job.id, { owner: job.executionOwnerId ?? job.retryIntent?.ownerInstanceId, attempt: job.attempt }]))
         const failed = await this.failAbandonedJobs(runId, abandoned, new Date().toISOString(), expected)
-        if (failed.length) { await this.terminateAbandonedProcesses(run, failed) }
-        for (const id of failed) {
-          const job = run.jobs.find((candidate) => candidate.id === id)
-          if (job) { await this.cancelDownstreamJobs(runId, job.jobName, 'Daemon restarted — run was abandoned') }
-        }
-        if (failed.length) { await this.checkRunCompletion(runId, failed[0]!) }
+        if (failed.length) { await this.recoverAbandonedJobs(runId, failed) }
       }
       if (!recoverDispatch || run.activityControlState) { continue }
       const dispatch = { jobs: [] as JobRun[], skipped: [] as JobRun[] }
@@ -2111,18 +2100,16 @@ export class WorkflowEngine {
         if (hasParkedJob) {
           const failedJobIds = await this.failAbandonedJobs(runId, abandonedJobIds, now)
           if (failedJobIds.length > 0) {
-            await this.terminateAbandonedProcesses(run, failedJobIds)
+            await this.recoverAbandonedJobs(runId, failedJobIds)
             count++
-            await this.checkRunCompletion(runId, failedJobIds[0]!)
           }
           return
         }
 
         const failedJobIds = await this.failAbandonedJobs(runId, abandonedJobIds, now)
         if (failedJobIds.length > 0) {
-          await this.terminateAbandonedProcesses(run, failedJobIds)
+          await this.recoverAbandonedJobs(runId, failedJobIds)
           count++
-          await this.checkRunCompletion(runId, failedJobIds[0]!)
         }
       }),
     )
@@ -2133,11 +2120,8 @@ export class WorkflowEngine {
   }
 
   /**
-   * Fail the abandoned jobs from the state read under the run lock. Terminating
-   * processes happens before this call, so a job may have finished in between;
-   * the decision (still non-terminal?) and the transition are one step on the
-   * state read here, never on the earlier unlocked read. Returns the ids of the
-   * jobs this call actually failed.
+   * Record abandoned jobs and their process identities in one revision.
+   * Recovery uses the committed revision for subsequent process termination.
    */
   private async failAbandonedJobs(
     runId: string, jobIds: string[], finishedAt: string,
@@ -2156,6 +2140,7 @@ export class WorkflowEngine {
           continue
         }
         job.terminationPending = job.steps.some((step) => step.status === 'running' && !!step.processIdentity) || undefined
+        job.recoveryPending = true
         for (const step of job.steps) {
           if (step.status !== 'running') { continue }
           assertTransition('step', step.status, 'failed')
@@ -2191,7 +2176,9 @@ export class WorkflowEngine {
       if (!job) { continue }
       for (const step of job.steps) {
         const identity = step.processIdentity
-        if ((step.status !== 'running' && !job.terminationPending) || !identity || !(await isProcessIdentityAlive(identity))) { continue }
+        const abandonedStep = job.terminationPending && step.status === 'failed'
+          && step.error?.details?.['terminationReason'] === 'daemon-restart'
+        if ((step.status !== 'running' && !abandonedStep) || !identity || !(await isProcessIdentityAlive(identity))) { continue }
         const processTarget = process.platform === 'darwin' || process.platform === 'linux' ? -identity.pid : identity.pid
         this.signalProcess(processTarget, 'SIGTERM')
         await new Promise<void>((resolve) => { setTimeout(resolve, 250) })
@@ -2212,6 +2199,25 @@ export class WorkflowEngine {
       let changed = false
       for (const job of draft.jobs) {
         if (jobIds.includes(job.id) && job.terminationPending) { job.terminationPending = undefined; changed = true }
+      }
+      return changed
+    })
+  }
+
+  private async recoverAbandonedJobs(runId: string, jobIds: string[]): Promise<void> {
+    // The failed revision contains the process identity captured by the CAS.
+    const committed = await this.stateStore.getRun(runId)
+    if (!committed) { return }
+    await this.terminateAbandonedProcesses(committed, jobIds)
+    for (const job of committed.jobs.filter((candidate) => jobIds.includes(candidate.id))) {
+      await this.cancelDownstreamJobs(runId, job.jobName, 'Daemon restarted — run was abandoned')
+    }
+    await this.checkRunCompletion(runId, jobIds[0]!)
+    // Keep recovery discoverable until both cancellation and finalization finish.
+    await this.stateStore.updateRunIfRetrying(runId, (draft) => {
+      let changed = false
+      for (const job of draft.jobs) {
+        if (jobIds.includes(job.id) && job.recoveryPending) { job.recoveryPending = undefined; changed = true }
       }
       return changed
     })

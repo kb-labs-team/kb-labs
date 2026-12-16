@@ -217,12 +217,17 @@ export async function setup({
   // against this same store, including a stray/duplicate one) uses a
   // still-fresh lease under a different instanceId as its sole signal
   // that it must not touch this daemon's runs.
+  let leaseFailureReported = false;
   const leaseHeartbeat = setInterval(() => {
     if (!leaseRenewals.isOpen) { return; }
     leaseRenewals.run(() => engine.renewDaemonLease()).catch((error) => {
       bootstrapLogger.warn("Failed to renew daemon liveness lease", {
         err: error instanceof Error ? error.message : String(error),
       });
+      if (!leaseFailureReported) {
+        leaseFailureReported = true;
+        process.kill(process.pid, "SIGTERM");
+      }
     });
   }, DAEMON_LEASE_HEARTBEAT_INTERVAL_MS);
   leaseHeartbeat.unref?.();
