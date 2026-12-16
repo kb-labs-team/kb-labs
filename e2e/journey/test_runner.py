@@ -2620,7 +2620,7 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                     hint = "Run `kb-create install` to create the platform, then retry `kb-create doctor`."
                     human_text = (
                         "KB_INSTALL_RECEIPT_UNAVAILABLE: No active installation receipt was found.\n"
-                        f"Hint: {hint}\ncorrelationId: human-corr-test\n"
+                        f"Hint: {hint}\n  ↳ Correlation ID: human-corr-test\n"
                     )
                     json_error = {"ok": False, "error": {
                         "code": "KB_INSTALL_RECEIPT_UNAVAILABLE",

@@ -54,6 +54,8 @@ As a KB Labs user or automation author, I can tell whether an operation succeede
 The adapter-specific failure behavior previously recorded as S-203.17 and
 S-203.18 is covered by [S-211.4–S-211.5](S-211-optional-adapter-failure-visibility.md#steps).
 
+| S-203.23 | Return HTTP 503 from the selected Gateway’s `/health/identity` and run `kb adapter list --json` | The command returns `KB_HOST_UNREACHABLE` with the selected platform start command as its hint. |
+
 ## Contract reference
 
 Machine results use the shared schema and fixtures in `core/platform/contracts/ux-result/`. Every CLI and HTTP/MCP machine result is an envelope: success is `{ "ok": true, "data": <payload>, "meta"?: {...} }`; failure is `{ "ok": false, "error": <ErrorEnvelope> }`. The platform error type is defined in `core/platform/src/error-envelope`.

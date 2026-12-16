@@ -26,7 +26,7 @@ project files.
 | # | Action | Expected |
 |---|---|---|
 | S-349.1 | Run `kb-create doctor --platform-root "$PLATFORM_ROOT" --json` on the healthy running platform | The JSON result reports an installed, running, reachable platform with `platform.ok: true`; the registered project's known file is intact. |
-| S-349.2 | Move the active version's `.kb/v2/receipt.json` aside and rerun the doctor command | Doctor exits non-zero with `KB_INSTALL_RECEIPT_UNAVAILABLE`, an actionable install hint, and a correlation ID. Neither human nor JSON output contains a configured secret value or a stack trace. The registered project's known file remains unchanged. |
+| S-349.2 | Move the active version's `.kb/v2/receipt.json` aside and run `kb-create doctor --platform-root "$PLATFORM_ROOT"` once in human mode and once with `--json` | Both invocations exit non-zero with `KB_INSTALL_RECEIPT_UNAVAILABLE`, the same actionable install hint, and their own non-empty correlation ID in the human or JSON diagnostic respectively. The two IDs are distinct. Neither output contains a configured secret value or a stack trace. The registered project's known file remains unchanged. |
 | S-349.3 | Restore the receipt and rerun the doctor command | The healthy result returns and the registered project's known file remains unchanged. |
 
 ## Related cases

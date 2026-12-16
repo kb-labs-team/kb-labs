@@ -148,6 +148,11 @@ class ProjectIdentityStepsTest(unittest.TestCase):
                     return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {"project": row}}), "")
                 if args[:2] == ["config", "set"]:
                     root = next((path for path in registrations if cwd == path or path in cwd.parents), cwd)
+                    if "@kb-labs/commit" not in locks.get(root, {}):
+                        return subprocess.CompletedProcess(command, 1, json.dumps({"ok": False, "error": {
+                            "code": "KB_PLUGIN_SETTINGS_SCHEMA_INVALID",
+                            "message": "The settings schema for plugin commit could not be loaded.",
+                        }}), "")
                     project_configs[root] = json.loads(args[3])
                     return subprocess.CompletedProcess(command, 0, '{"ok":true}', "")
                 if args[:2] == ["config", "show"]:
@@ -159,7 +164,7 @@ class ProjectIdentityStepsTest(unittest.TestCase):
                         }}), "")
                     return subprocess.CompletedProcess(command, 0, json.dumps({
                         "ok": True, "data": {"project": {"id": registrations[root]},
-                            "rows": [{"field": "plugins.commit.scope.scopes", "source": "project",
+                            "fields": [{"field": "plugins.commit.scope.scopes", "source": "project",
                                       "value": project_configs[root]}]},
                     }), "")
                 if args[:3] == ["mcp", "config", "codex"]:

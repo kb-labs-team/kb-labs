@@ -376,6 +376,22 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
 
         def current_project_config() -> str | None:
             for project in projects:
+                try:
+                    lock_path = project / layout_value('versionStatePaths.kb_marketplace_lock')
+                    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    lock = {"plugins": {}}
+                except (OSError, json.JSONDecodeError):
+                    return f"could not inspect installed plugins before configuring {project.name}"
+                locked_plugins = lock.get("plugins") if isinstance(lock, dict) else None
+                if not isinstance(locked_plugins, dict):
+                    return f"could not inspect installed plugins before configuring {project.name}"
+                if "@kb-labs/commit" not in locked_plugins:
+                    version = _registry_version("@kb-labs/commit", registry, project, env, command_runner)
+                    installed = run(project, "marketplace", "install", f"@kb-labs/commit@{version}",
+                                    "--json", step_id="journey.setup")
+                    if installed.returncode != 0:
+                        return f"could not install Commit settings schema in {project.name}: {(installed.stderr or installed.stdout).strip()}"
                 value = json.dumps([{
                     "id": f"journey-{project.name}", "label": project.name, "path": ".",
                 }])
@@ -394,7 +410,7 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
                     payload = _cli_success(result)
                 except ValueError as error:
                     return f"config show returned an invalid UX result from {project.name} subdirectory: {error}"
-                rows = payload.get("rows", []) if isinstance(payload, dict) else []
+                rows = payload.get("fields", []) if isinstance(payload, dict) else []
                 scopes = next((row for row in rows if isinstance(row, dict)
                                and row.get("field") == "plugins.commit.scope.scopes"), None)
                 if (not isinstance(scopes, dict) or scopes.get("source") not in ("project", "both")
