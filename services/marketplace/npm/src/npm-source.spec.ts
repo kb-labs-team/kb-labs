@@ -1172,6 +1172,15 @@ describe('NpmPackageSource', () => {
       expect(JSON.stringify(result)).not.toContain(cacheDir);
       expect(JSON.stringify(result)).not.toContain(storeDir);
     }
+    // Execa exposes the Node spawn error as cause and copies only its code.
+    const wrapped = diagnostics('pnpm.add', {
+      code: 'ENOENT', cause: { code: 'ENOENT', syscall: 'spawn /private/runtime/node', path: '/private/runtime/node' },
+    }, context)[0];
+    expect(wrapped).toMatchObject({ syscall: 'spawn', pathCategory: 'package-manager-executable' });
+    expect(JSON.stringify(wrapped)).not.toContain('/private/runtime/node');
+    expect(diagnostics('pnpm.add', {
+      code: 'ENOENT', cause: { code: 'EACCES', syscall: 'open', path: `${storeDir}/private` },
+    }, context)[0]).not.toHaveProperty('pathCategory');
     expect(diagnostics('pnpm.add', { code: 'EACCES', syscall: 'open', path: '/private/path' }, context)[0])
       .not.toHaveProperty('syscall');
     expect(diagnostics('pnpm.add', { syscall: 'open', path: `${root}/missing` }, context)[0])

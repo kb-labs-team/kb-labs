@@ -634,9 +634,16 @@ function classifyNodeEnoent(
   const record = error !== null && typeof error === 'object' ? error as Record<string, unknown> : {};
   const code = record.code;
   if (code !== undefined && code !== 'ENOENT') { return undefined; }
-  const rawSyscall = code === 'ENOENT' && typeof record.syscall === 'string' ? record.syscall : undefined;
+  // Execa copies the system error code onto its wrapper and retains the
+  // original syscall/path on cause. Only inspect a matching ENOENT cause.
+  const cause = record.cause !== null && typeof record.cause === 'object'
+    ? record.cause as Record<string, unknown> : {};
+  const systemError: Record<string, unknown> = code === 'ENOENT' && cause.code === 'ENOENT' ? cause : {};
+  const rawSyscall = code === 'ENOENT' && typeof record.syscall === 'string' ? record.syscall
+    : typeof systemError.syscall === 'string' ? systemError.syscall : undefined;
   let syscall = rawSyscall?.trim().split(/\s+/, 1)[0];
-  let missingPath = code === 'ENOENT' && typeof record.path === 'string' ? record.path : undefined;
+  let missingPath = code === 'ENOENT' && typeof record.path === 'string' ? record.path
+    : typeof systemError.path === 'string' ? systemError.path : undefined;
   if (!syscall || !missingPath) {
     // pnpm's ndjson reporter emits the error as separate fields. Only accept
     // its error records and allowlisted syscalls. Paths remain transient.
