@@ -34,6 +34,17 @@ class CommitFixtureTests(unittest.TestCase):
 
             self.assertEqual(candidate_commit_fixture_version(packages), "2.120.7-cand.abc123")
 
+    def test_candidate_version_selects_base_among_generated_update_tarballs(self):
+        with tempfile.TemporaryDirectory(prefix="kb-commit-candidate-version-") as temporary:
+            packages = Path(temporary)
+            for version in ("2.120.1", "2.120.2-cand.abc123"):
+                package_json = json.dumps({"name": "@kb-labs/commit", "version": version}).encode()
+                with tarfile.open(packages / f"kb-labs-commit-{version}.tgz", "w:gz") as archive:
+                    info = tarfile.TarInfo("package/package.json")
+                    info.size = len(package_json)
+                    archive.addfile(info, io.BytesIO(package_json))
+            self.assertEqual(candidate_commit_fixture_version(packages, expected_version="2.120.1"), "2.120.1")
+
     def test_candidate_version_requires_one_valid_commit_tarball(self):
         with tempfile.TemporaryDirectory(prefix="kb-commit-candidate-version-") as temporary:
             packages = Path(temporary)

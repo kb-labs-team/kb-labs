@@ -3530,6 +3530,35 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
         return journey
 
     if mode == "local":
+        from installed_marketplace_steps import (
+            run_s375_workflow_default_storage_step, run_s375_observed_install_step,
+            run_s375_marketplace_install_failures_step, run_s375_marketplace_update_rollback_step,
+        )
+
+        journey.step("verify installed Workflow uses sealed Marketplace defaults and default storage",
+                     "platform.install",
+                     lambda: run_s375_workflow_default_storage_step(
+                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                         registry=registry, run_command=run_command, env=env),
+                     cases=["S-375.2"], runners=("service-local:explore",))
+        journey.step("observe install lifecycle and proxy mediated requests through Workflow execution",
+                     "platform.install",
+                     lambda: run_s375_observed_install_step(
+                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                         registry=registry, run_command=run_command, env=env),
+                     cases=["S-375.8"], runners=("service-local:explore",))
+        journey.step("refuse missing and altered Marketplace defaults before activation",
+                     "platform.install",
+                     lambda: run_s375_marketplace_install_failures_step(
+                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                         registry=registry, run_command=run_command, secret_value=secret_value, env=env),
+                     cases=["S-375.3"], runners=("service-local:explore",))
+        journey.step("preserve the active install on update failure and restore sealed defaults on rollback",
+                     "platform.install",
+                     lambda: run_s375_marketplace_update_rollback_step(
+                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                         registry=registry, run_command=run_command, env=env),
+                     cases=["S-375.4", "S-375.5"], runners=("service-local:explore",))
         profile_journey = run_local_component_selection_prompt_step(
             launcher=launcher, stable_index=stable_index,
             platform_root=platform_root, selection=journey.selection_boundary, env=env)
@@ -3595,7 +3624,9 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
             assert_commit_marketplace_receipt(result["receipt"])
             assert_commit_fixture_marketplace_receipt(
                 result["receipt"], candidate_commit_fixture_version(
-                    Path((env or {}).get("KB_JOURNEY_WORKSPACE_ROOT", str(resource_root()))) / "e2e" / "packages"))
+                    Path((env or {}).get("KB_JOURNEY_WORKSPACE_ROOT", str(resource_root()))) / "e2e" / "packages",
+                    expected_version=commit_fixture_source_version(
+                        Path((env or {}).get("KB_JOURNEY_WORKSPACE_ROOT", str(resource_root()))))))
             status = _data(run_command([apply_launcher, "status", "--json", "--platform-root", str(apply_root)]),
                            "PC-001 apply status")
             host = status.get("host", {})

@@ -18,6 +18,19 @@ import jsonl
 
 
 class WorkflowJourneyTests(unittest.TestCase):
+    def test_wait_for_workflow_fixtures_requires_additional_ids(self):
+        expected = {"journey-hello", "journey-fails", "journey-signal-fails",
+                    "journey-cron-target", "journey-command-fails"}
+        observed = iter([expected, expected | {"e2e-hello"}])
+        sleeps = []
+        with patch.object(workflow_steps, "_json_cli", return_value={}), \
+             patch.object(workflow_steps, "_workflow_definition_list_data",
+                          side_effect=lambda _: [{"id": name} for name in next(observed)]):
+            workflow_steps._wait_for_workflow_fixtures(
+                env={}, cwd=Path("."), clock=lambda: 0, sleep=sleeps.append,
+                additional_ids=("e2e-hello",))
+        self.assertEqual(sleeps, [1])
+
     def test_s351_input_log_check_requires_the_step_output_marker(self):
         self.assertTrue(workflow_steps._workflow_input_marker_present(
             "journey-input=hello\n", "hello"))

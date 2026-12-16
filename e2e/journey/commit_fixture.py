@@ -17,10 +17,12 @@ def commit_fixture_source_version(workspace: Path) -> str:
     return version
 
 
-def candidate_commit_fixture_version(packages_directory: Path) -> str:
+def candidate_commit_fixture_version(packages_directory: Path, *, expected_version: str | None = None) -> str:
     """Return the version from the Commit tarball packaged into the verified candidate."""
     packages_directory = Path(packages_directory)
-    tarballs = sorted(packages_directory.glob("kb-labs-commit-*.tgz"))
+    tarballs = ([packages_directory / f"kb-labs-commit-{expected_version}.tgz"]
+                if expected_version is not None else sorted(packages_directory.glob("kb-labs-commit-*.tgz")))
+    tarballs = [path for path in tarballs if path.is_file()]
     if len(tarballs) != 1:
         raise RuntimeError(
             f"candidate Commit package metadata requires exactly one packed Commit tarball in "
