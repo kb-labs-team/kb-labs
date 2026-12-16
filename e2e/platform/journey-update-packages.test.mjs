@@ -82,8 +82,8 @@ test('candidate version changes when packed package content changes', () => {
     writeFileSync(join(unpack, 'package', 'dist/index.js'), distBytes);
     execFileSync('tar', ['-czf', changedTarball, '-C', unpack, 'package']);
 
-    const firstVersion = deriveCandidateVersion('3.0.1', first, registryManifest, digestTool);
-    const changedVersion = deriveCandidateVersion('3.0.1', changed, registryManifest, digestTool);
+    const firstVersion = deriveCandidateVersion('3.0.1', first, digestTool);
+    const changedVersion = deriveCandidateVersion('3.0.1', changed, digestTool);
     assert.match(firstVersion, /^3\.0\.1-cand\.[0-9a-f]{12}$/);
     assert.notEqual(firstVersion, changedVersion);
   } finally {
@@ -105,7 +105,7 @@ test('candidate version CLI reads platform members from the workspace release co
       env: { ...process.env, KB_JOURNEY_WORKSPACE_ROOT: workspaceRoot },
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), deriveCandidateVersion('3.0.1', packages, registryManifest, digestTool));
+    assert.equal(result.stdout.trim(), deriveCandidateVersion('3.0.1', packages, digestTool));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -127,8 +127,8 @@ test('candidate version is idempotent when unchanged dist bytes are repacked wit
     utimesSync(distFile, new Date('2001-01-01T00:00:00Z'), new Date('2001-01-01T00:00:00Z'));
     execFileSync('tar', ['-czf', archive, '-C', unpack, 'package']);
 
-    assert.equal(deriveCandidateVersion('3.0.1', first, registryManifest, digestTool),
-      deriveCandidateVersion('3.0.1', repacked, registryManifest, digestTool));
+    assert.equal(deriveCandidateVersion('3.0.1', first, digestTool),
+      deriveCandidateVersion('3.0.1', repacked, digestTool));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
