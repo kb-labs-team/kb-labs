@@ -24,6 +24,7 @@ class PlatformStateDumpTests(unittest.TestCase):
         self.assertTrue(_safe_package_manager_diagnostic(safe))
         self.assertTrue(_safe_package_manager_diagnostic("PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDOUT_NDJSON_STACK"))
         self.assertTrue(_safe_package_manager_diagnostic("PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDERR_CWD"))
+        self.assertTrue(_safe_package_manager_diagnostic("PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDERR_PLAIN_EMBEDDED_LONG"))
         self.assertFalse(_safe_package_manager_diagnostic("PNPM_ENOENT_STDOUT_NDJSON_STACK private"))
         for value in (safe + "\n", safe + "\nAuthorization: Bearer private-value", "", "\ud800",
                       "\n".join(["PNPM_OPERATION_TIMEOUT"] * 10)):

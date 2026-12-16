@@ -594,3 +594,11 @@ func TestMachineBootstrapperCapturesObservedEnoentWithoutTypedErrno(t *testing.T
 		t.Fatalf("missing post-failure state: %v", err)
 	}
 }
+
+func TestBootstrapPreservesPlainFingerprint(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"failed","details":{"packageManagerDiagnostic":"PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDERR_PLAIN_EMBEDDED_LONG","packageManagerStage":"pnpm-add"}}}`)
+	failure := contracts.MarketplaceInstallDiagnostic("defaults", "configured", err)
+	if failure.Meta["packageManagerDiagnostic"] != "PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDERR_PLAIN_EMBEDDED_LONG" {
+		t.Fatal("fingerprint missing from bootstrap diagnostic")
+	}
+}

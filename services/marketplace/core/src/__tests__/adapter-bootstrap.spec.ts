@@ -35,6 +35,15 @@ describe('Marketplace bootstrap package-manager diagnostics', () => {
     }
   });
 
+  it('preserves the unstructured ENOENT fingerprint through the bootstrap envelope', () => {
+    const diagnostic = 'PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDERR_PLAIN_EMBEDDED_LONG';
+    const failure = Object.assign(new Error('private output'), {
+      code: 'INSTALL_FAILED', packageManagerStage: 'pnpm-add', details: { packageManagerDiagnostic: diagnostic },
+    });
+    expect(toErrorEnvelope(new MarketplaceBootstrapInstallError(failure)).details)
+      .toMatchObject({ packageManagerDiagnostic: diagnostic });
+  });
+
   it('projects only safe nested ENOENT fields into the CLI bootstrap envelope', () => {
     const packageInstallError = Object.assign(new Error('pnpm add failed'), {
       packageManagerStage: 'pnpm-add',
