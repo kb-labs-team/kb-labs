@@ -1358,6 +1358,12 @@ class InstallerCaseStepsTest(unittest.TestCase):
 
         result = journey.result()
         self.assertEqual(parsed, envelope)
+        terminal_error = jsonl.encode_jsonl_records((
+            {"ok": True, "data": {"stage": "apply"}},
+            {"ok": False, "error": envelope, "meta": {"stream": {"terminal": True, "exitCode": 1}}},
+        ))
+        self.assertEqual(installer_case_steps.parse_install_refusal(
+            subprocess.CompletedProcess(["kb-create", "install", "--json"], 1, terminal_error, "")), envelope)
         self.assertEqual(result.status, "FAIL")
         self.assertEqual(result.first_failure["name"], "JSON install progress")
         self.assertEqual(result.first_failure["cases"], ["PC-001.17"])

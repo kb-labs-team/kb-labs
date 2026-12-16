@@ -1094,7 +1094,7 @@ def parse_install_refusal(result: CompletedProcess[str]) -> dict | None:
         envelope = read_ux_cli_stream(result)
     except ValueError:
         return None
-    return next((decode_ux_error_result(record) for record in envelope[:-1]
+    return next((decode_ux_error_result(record) for record in envelope
                  if record.get("ok") is False), None)
 
 
