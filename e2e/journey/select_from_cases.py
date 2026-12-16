@@ -1226,7 +1226,15 @@ def runners_for_case_selection(results: list[dict], requested: str, mode: str) -
     return selected["runners"]
 
 
+def installer_matrix_cases(results: list[dict]) -> list[dict[str, str]]:
+    return [{"selector": selector, "mode": RUNNERS[selector].mode}
+            for selector in selectors_from_coverage(results)]
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--installer-matrix"]:
+        print(json.dumps(installer_matrix_cases(coverage_results())), flush=True)
+        return 0
     if sys.argv[1:] == ["--write-plan-baseline"]:
         root = resource_root()
         print_report_text(str(write_full_runner_plan_baseline(root)), flush=True)

@@ -20,6 +20,7 @@ export interface NpmDistTagInfo {
   stableVersion: string | null;
   canaryVersion: string | null;
   error?: string;
+  canaryError?: string;
 }
 
 export interface StableTagInfo {
@@ -35,6 +36,7 @@ export interface FlowReleaseStatus {
   git: StableTagInfo;
   npm: {
     registry: string;
+    canaryRegistry: string;
     stableDistTag: string;
     canaryDistTag: string;
     perPackage: NpmDistTagInfo[];
@@ -135,10 +137,8 @@ export async function computeFlowReleaseStatus(opts: ComputeFlowReleaseStatusOpt
   const tagPattern = config.flows?.[flow]?.tagPattern ?? DEFAULT_TAG_PATTERN;
 
   const packages = await discoverCurrentPackages(cwd, undefined, flowConfig);
-  // Real npm — canary always publishes here, and `release stable publish` publishes
-  // the stable dist-tag here too (config.registry is the pre-promote
-  // Verdaccio target, not what end users resolve).
-  const registry = resolvePublishRegistry(config, 'canary');
+  const registry = resolvePublishRegistry(config, 'stable');
+  const canaryRegistry = resolvePublishRegistry(config, 'canary');
   const stableDistTag = resolvePublishTag(config, 'stable');
   const canaryDistTag = resolvePublishTag(config, 'canary');
 
@@ -146,15 +146,14 @@ export async function computeFlowReleaseStatus(opts: ComputeFlowReleaseStatusOpt
   const perPackage: NpmDistTagInfo[] = [];
   for (const pkg of sampled) {
     const result = await fetchDistTags(pkg.name, registry);
-    if ('error' in result) {
-      perPackage.push({ name: pkg.name, stableVersion: null, canaryVersion: null, error: result.error });
-    } else {
-      perPackage.push({
-        name: pkg.name,
-        stableVersion: result[stableDistTag] ?? null,
-        canaryVersion: result[canaryDistTag] ?? null,
-      });
-    }
+    const canaryResult = canaryRegistry === registry ? result : await fetchDistTags(pkg.name, canaryRegistry);
+    perPackage.push({
+      name: pkg.name,
+      stableVersion: 'error' in result ? null : result[stableDistTag] ?? null,
+      canaryVersion: 'error' in canaryResult ? null : canaryResult[canaryDistTag] ?? null,
+      ...('error' in result ? { error: result.error } : {}),
+      ...('error' in canaryResult ? { canaryError: canaryResult.error } : {}),
+    });
   }
 
   const stableVersions = new Set(perPackage.map(p => p.stableVersion).filter((v): v is string => Boolean(v)));
@@ -191,6 +190,7 @@ export async function computeFlowReleaseStatus(opts: ComputeFlowReleaseStatusOpt
     git,
     npm: {
       registry,
+      canaryRegistry,
       stableDistTag,
       canaryDistTag,
       perPackage,

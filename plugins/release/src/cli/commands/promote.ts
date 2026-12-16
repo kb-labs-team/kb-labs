@@ -5,7 +5,7 @@
  *
  * Deliberately does NOT call planRelease() — versions are already fixed by
  * the stable release that already ran (typically targeting Verdaccio, per
- * `config.registry`). Recomputing bumps from git history here would be
+ * the configured stable registry). Recomputing bumps from git history here would be
  * wrong: this command's whole job is "publish what's already released,
  * unchanged" — no re-bump, no rebuild. Content is identical to what was
  * verified in the stable run (same committed package.json, same resolved

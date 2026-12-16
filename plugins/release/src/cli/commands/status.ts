@@ -98,6 +98,7 @@ function buildStatusSections(
       `"${status.npm.stableDistTag}": ${status.npm.stableVersion ?? (status.npm.stableDrift ? 'DRIFT — packages disagree' : 'unresolved')}`,
       `"${status.npm.canaryDistTag}": ${status.npm.canaryVersion ?? (status.npm.canaryDrift ? 'DRIFT — packages disagree' : 'unresolved')}`,
       `Sampled: ${status.npm.perPackage.map(p => p.name).join(', ')}`,
+      ...(status.npm.canaryRegistry !== status.npm.registry ? [`Canary registry: ${status.npm.canaryRegistry}`] : []),
     ],
   });
 

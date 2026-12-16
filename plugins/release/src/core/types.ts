@@ -27,8 +27,8 @@ export type VersionBump = 'patch' | 'minor' | 'major' | 'auto' | 'none';
  * Release track. Orthogonal to VersionBump — bump decides how much to
  * increment, channel decides which track a release ships on.
  * - 'stable': normal versioned release, committed to git, publishes to
- *   `config.registry` (typically Verdaccio for pre-promote validation).
- * - 'canary': prerelease published straight to real npm under a dist-tag,
+ *   `config.registry` (defaults to the KB Labs registry).
+ * - 'canary': prerelease published to the configured registry under a dist-tag,
  *   with an in-memory `-canary.<shortsha>` version that is never committed
  *   to package.json/git.
  */
@@ -319,6 +319,7 @@ export interface PackagesFilter {
 }
 
 export interface ReleaseConfig {
+  /** Registry for stable publishing and promotion. Default: 'https://npm.kblabs.ru'. */
   registry?: string;
   strategy?: 'semver';
   bump?: VersionBump;
@@ -340,11 +341,8 @@ export interface ReleaseConfig {
     /** npm dist-tag for stable promote-to-npm. Default: 'latest'. */
     stableTag?: string;
     /**
-     * Real npm registry used for canary publishes and for `kb release
-     * promote`. Deliberately separate from `registry` (which controls
-     * where a 'stable' `release run` publishes — typically Verdaccio) so a
-     * stale Verdaccio `registry` value can't accidentally swallow a canary
-     * publish or a promote. Default: 'https://registry.npmjs.org'.
+     * Registry used for canary publishes. Stable publishes and promotion use
+     * `registry`. Default: 'https://npm.kblabs.ru'.
      */
     npmRegistry?: string;
     /** Timeout (ms) for registry-verification HTTP calls before promoting a stable release. Default: 30000. */

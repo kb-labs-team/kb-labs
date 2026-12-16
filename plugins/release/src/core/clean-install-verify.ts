@@ -23,6 +23,8 @@ export interface CleanInstallResult {
   error?: string;
 }
 
+const DEFAULT_NPM_REGISTRY = 'https://npm.kblabs.ru';
+
 /**
  * Install `tarballPath` into a throwaway consumer project (outside the
  * monorepo workspace, so pnpm's workspace resolution can't mask a problem)
@@ -32,8 +34,8 @@ export interface CleanInstallResult {
  * dependencies from (not just `packageName` itself) — used by the
  * `pack-install` release gate to point at a local staging registry that
  * carries the release plan's not-yet-published internal sibling versions.
- * Third-party dependencies still resolve correctly through that registry's
- * uplink to the real npm registry.
+ * By default, dependencies resolve through the KB Labs registry, whose npmjs
+ * uplink serves external packages.
  */
 export async function verifyCleanInstall(
   tarballPath: string,
@@ -42,6 +44,7 @@ export async function verifyCleanInstall(
   packageManager: 'pnpm' | 'npm' = 'npm',
   registry?: string,
 ): Promise<CleanInstallResult> {
+  const resolvedRegistry = registry ?? DEFAULT_NPM_REGISTRY;
   const consumerDir = mkdtempSync(join(tmpdir(), 'kb-clean-install-'));
   try {
     if (packageManager === 'pnpm') {
@@ -63,9 +66,7 @@ export async function verifyCleanInstall(
         join(consumerDir, 'package.json'),
         JSON.stringify({ name: 'kb-release-consumer', private: true, dependencies, pnpm: { overrides } }, null, 2) + '\n',
       );
-      if (registry) {
-        writeFileSync(join(consumerDir, '.npmrc'), `registry=${registry}\n`);
-      }
+      writeFileSync(join(consumerDir, '.npmrc'), `registry=${resolvedRegistry}\n`);
       const install = spawnSync(
         'pnpm',
         ['install', '--ignore-scripts', '--no-lockfile', '--config.auto-install-peers=true'],
@@ -87,7 +88,7 @@ export async function verifyCleanInstall(
       // the same way — via reify() itself throwing — regardless of the
       // audit flag), measured ~15-20% of total install time removed in a
       // repeated, alternating before/after comparison on this machine.
-      const arb = new Arborist({ path: consumerDir, ignoreScripts: true, audit: false, ...(registry ? { registry } : {}) });
+      const arb = new Arborist({ path: consumerDir, ignoreScripts: true, audit: false, registry: resolvedRegistry });
       try {
         await arb.reify({ add: [tarballPath, ...additionalTarballs], save: false });
       } catch (err) {

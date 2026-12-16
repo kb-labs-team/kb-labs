@@ -51,8 +51,16 @@ def native_execution_problems(report_dir: Path, candidate: dict[str, Any]) -> li
     execution_paths = sorted(report_dir.rglob("native-execution.json"))
     if not execution_paths:
         return ["native macOS Journey execution manifest is missing"]
-    referenced_reports: set[str] = set()
+    referenced_reports: set[Path] = set()
     for path in execution_paths:
+        # Native manifests and promoted reports share an uploaded artifact
+        # root, which may be nested below the matrix download directory.
+        native_dir = next((parent for parent in path.parents
+                           if parent.name == "macos" and parent.parent.name == "native"), None)
+        if native_dir is None or not native_dir.parent.parent.is_relative_to(report_dir):
+            problems.append(f"native execution manifest {path} has an unexpected artifact layout")
+            continue
+        artifact_root = native_dir.parent.parent
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError) as error:
@@ -94,7 +102,10 @@ def native_execution_problems(report_dir: Path, candidate: dict[str, Any]) -> li
                 if relative.is_absolute() or ".." in relative.parts:
                     problems.append(f"native runner {selector} report path is unsafe")
                     continue
-                report_path = report_dir / relative
+                report_path = artifact_root / relative
+                if not report_path.resolve().is_relative_to(artifact_root.resolve()):
+                    problems.append(f"native runner {selector} report path is unsafe")
+                    continue
                 try:
                     raw = report_path.read_bytes()
                     report = json.loads(raw)
@@ -108,8 +119,8 @@ def native_execution_problems(report_dir: Path, candidate: dict[str, Any]) -> li
                 if (not isinstance(marker, dict) or marker.get("runId") != run_id
                         or marker.get("runnerSelector") != selector or marker.get("exitCode") != 0):
                     problems.append(f"native runner {selector} report is not bound to its successful execution")
-                referenced_reports.add(relative.as_posix())
-    promoted = {path.relative_to(report_dir).as_posix()
+                referenced_reports.add(report_path)
+    promoted = {path
                 for path in report_dir.rglob("*-native-macos-*.json")}
     if not promoted:
         problems.append("native macOS promoted reports are missing")

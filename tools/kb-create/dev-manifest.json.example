@@ -1,6 +1,6 @@
 {
   "version": "3.0.0",
-  "registryUrl": "https://registry.npmjs.org",
+  "registryUrl": "https://npm.kblabs.ru",
   "core": [
     {
       "name": "@kb-labs/cli-bin",

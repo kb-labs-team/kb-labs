@@ -591,7 +591,7 @@ diagnosed by the index owner. Cases: PC-001.10, PC-001.12, PC-001.16, S-025.8.
 
 ### Marketplace npm endpoints come from platform source configuration
 
-The npm source URL is explicit in the installed platform configuration: Release 1 declares npmjs, and `kb-create --marketplace-npm-url` replaces it for a mirror. When no Marketplace-specific npm URL is supplied, an explicit `--registry` also selects the Marketplace npm source, as described by S-285.14. Ambient npmrc, `npm_config_registry`, and `NPM_CONFIG_REGISTRY` settings affect package-manager operations only; they must not silently change the source used to resolve Marketplace identities. This keeps the URL visible in status/doctor and stable across updates. Cases: S-268.6, S-268.12, S-285.14.
+The npm source URL is explicit in the installed platform configuration: Fresh Release 1 installs declare https://npm.kblabs.ru, and `kb-create --marketplace-npm-url` replaces it for a mirror. When no Marketplace-specific npm URL is supplied, an explicit `--registry` also selects the Marketplace npm source, as described by S-285.14. Ambient npmrc, `npm_config_registry`, and `NPM_CONFIG_REGISTRY` settings affect package-manager operations only; they must not silently change the source used to resolve Marketplace identities. This keeps the URL visible in status/doctor and stable across updates. Cases: S-268.6, S-268.12, S-285.14.
 
 ## 2026-10-22
 
@@ -1732,3 +1732,7 @@ and next directions in their existing model responses. Simple answers need no
 update. Private reasoning stays hidden. Updates require no additional model
 requests and the final answer remains available for copying.
 Cases: S-364.27.
+
+## KB Labs packages use the KB Labs npm registry
+
+Platform releases and Marketplace-owned `@kb-labs/*` packages publish to and resolve from `https://npm.kblabs.ru`. Fresh installed defaults use that registry. External packages use its npmjs uplink. Never fall back to npmjs for @kb-labs/* packages. Explicit registry overrides and historical sealed URLs remain supported. Cases: S-300.1, S-353.1, S-353.6, S-285.14.

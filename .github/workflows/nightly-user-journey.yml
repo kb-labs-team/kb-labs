@@ -19,6 +19,7 @@ jobs:
     uses: ./.github/workflows/reusable-installer-journey.yml
     with:
       ref: ${{ github.sha }}
+      require_secured: true
     permissions:
       contents: read
 
@@ -126,9 +127,9 @@ jobs:
       - name: Aggregate nightly report
         run: |
           if [ -f .journey/previous/report.json ]; then
-            python3 e2e/journey/nightly_report.py --results .journey/nightly-results --previous .journey/previous --case-coverage .journey/nightly-results/case-coverage-local.json --case-coverage .journey/nightly-results/case-coverage-secured.json --json .journey/nightly-results/report.json --summary .journey/nightly-results/report.md || true
+            python3 e2e/journey/nightly_report.py --results .journey/nightly-results --previous .journey/previous --case-coverage .journey/nightly-results/case-coverage-local.json --case-coverage .journey/nightly-results/case-coverage-secured.json --secured-runner-evidence .journey/nightly-results/secured-runner-evidence.json --json .journey/nightly-results/report.json --summary .journey/nightly-results/report.md || true
           else
-            python3 e2e/journey/nightly_report.py --results .journey/nightly-results --case-coverage .journey/nightly-results/case-coverage-local.json --case-coverage .journey/nightly-results/case-coverage-secured.json --json .journey/nightly-results/report.json --summary .journey/nightly-results/report.md || true
+            python3 e2e/journey/nightly_report.py --results .journey/nightly-results --case-coverage .journey/nightly-results/case-coverage-local.json --case-coverage .journey/nightly-results/case-coverage-secured.json --secured-runner-evidence .journey/nightly-results/secured-runner-evidence.json --json .journey/nightly-results/report.json --summary .journey/nightly-results/report.md || true
           fi
       - name: Sync nightly issues on production master
         if: github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
