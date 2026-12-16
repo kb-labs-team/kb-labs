@@ -193,7 +193,8 @@ const SAFE_PNPM_SIGNALS = new Set([
   'PNPM_OBSERVED_HTTP_504',
 ]);
 const SAFE_PNPM_ENOENT_SHAPES = new Set([
-  ...['STDERR', 'STDOUT'].flatMap(stream => ['OPEN', 'STAT', 'LSTAT', 'SCANDIR', 'ACCESS', 'SPAWN', 'READLINK', 'REALPATH', 'MKDIR', 'RENAME', 'OTHER'].map(shape => `PNPM_ENOENT_${stream}_PLAIN_${shape}`)),
+  ...['STDERR', 'STDOUT'].flatMap(stream => ['ERROR_PREFIX', 'CODE_PREFIX', 'STACK_LINE', 'EMBEDDED'].flatMap(prefix => ['SHORT', 'MEDIUM', 'LONG'].map(length => `PNPM_ENOENT_${stream}_PLAIN_${prefix}_${length}`))),
+  ...['STDERR', 'STDOUT'].flatMap(stream => ['OPEN', 'STAT', 'LSTAT', 'SCANDIR', 'ACCESS', 'SPAWN', 'READLINK', 'REALPATH', 'MKDIR', 'RENAME', 'ERROR_PREFIX', 'CODE_PREFIX', 'STACK_LINE', 'EMBEDDED'].map(shape => `PNPM_ENOENT_${stream}_PLAIN_${shape}`)),
   'PNPM_ENOENT_STDERR_NDJSON_ERROR', 'PNPM_ENOENT_STDOUT_NDJSON_ERROR',
   'PNPM_ENOENT_STDERR_NDJSON_STACK', 'PNPM_ENOENT_STDOUT_NDJSON_STACK',
   'PNPM_ENOENT_STDERR_PLAINTEXT', 'PNPM_ENOENT_STDOUT_PLAINTEXT',
@@ -659,7 +660,11 @@ function packageManagerEnoentShape(output: string, stream: 'STDERR' | 'STDOUT'):
         plaintext = true;
         if (!plainShape) {
           const syscall = line.match(/ENOENT: no such file or directory, (open|stat|lstat|scandir|access|spawn|readlink|realpath|mkdir|rename)(?: |$)/)?.[1];
-          plainShape = syscall ? `PNPM_ENOENT_${stream}_PLAIN_${syscall.toUpperCase()}` : `PNPM_ENOENT_${stream}_PLAINTEXT`;
+          const prefix = /^Error: ENOENT(?:[: ]|$)/.test(line) ? 'ERROR_PREFIX'
+            : /^ENOENT(?:[: ]|$)/.test(line) ? 'CODE_PREFIX'
+            : line.startsWith('at ') || line.trimStart().startsWith('at ') ? 'STACK_LINE' : 'EMBEDDED';
+          const length = line.length <= 80 ? 'SHORT' : line.length <= 256 ? 'MEDIUM' : 'LONG';
+          plainShape = syscall ? `PNPM_ENOENT_${stream}_PLAIN_${syscall.toUpperCase()}` : `PNPM_ENOENT_${stream}_PLAIN_${prefix}_${length}`;
         }
       }
       continue;

@@ -945,7 +945,7 @@ describe('NpmPackageSource', () => {
       expect(failure).toMatchObject({
         packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT',
         packageManagerSyscall: 'open', packageManagerPathCategory: 'project',
-        details: { packageManagerDiagnostic: expect.stringMatching(/^PNPM_OBSERVED_ERRNO_ENOENT(?:\n(?:PNPM_ENOENT_(?:STDERR|STDOUT)_(?:NDJSON_ERROR|NDJSON_STACK|PLAINTEXT)|PNPM_ENOENT_STDERR_CWD))?$/) },
+        details: { packageManagerDiagnostic: expect.stringMatching(/^PNPM_OBSERVED_ERRNO_ENOENT(?:\n(?:PNPM_ENOENT_(?:STDERR|STDOUT)_(?:NDJSON_ERROR|NDJSON_STACK|PLAINTEXT|PLAIN_[A-Z_]+)|PNPM_ENOENT_STDERR_CWD))?$/) },
       });
       expect(JSON.stringify(failure)).not.toContain(root);
       await fs.unlink(failAdd);
@@ -1207,7 +1207,7 @@ describe('NpmPackageSource', () => {
     expect(JSON.stringify(nested)).not.toContain('not-copied');
     const stackOnly = JSON.stringify({ level: 'error', name: 'pnpm', err: { stack: 'private ENOENT token=secret' } });
     const streams = diagnostics('pnpm.add', { stderr: 'ENOENT private', stdout: stackOnly }, context);
-    expect(streams[0]).toMatchObject({ stream: 'stderr', enoentShape: 'PNPM_ENOENT_STDERR_PLAINTEXT' });
+    expect(streams[0]).toMatchObject({ stream: 'stderr', enoentShape: 'PNPM_ENOENT_STDERR_PLAIN_CODE_PREFIX_SHORT' });
     expect(streams[1]).toMatchObject({ stream: 'stdout', enoentShape: 'PNPM_ENOENT_STDOUT_NDJSON_STACK' });
     expect(JSON.stringify(streams)).not.toContain('token=secret');
     expect(diagnostics('pnpm.add', { stderr: `Error: ENOENT: no such file or directory, open '${storeDir}/missing'` }, context)[0])
@@ -1218,7 +1218,7 @@ describe('NpmPackageSource', () => {
     for (const stderr of [`${cwdError} private`, `prefix ${cwdError}`, `${cwdError}/private/path`]) {
       expect(diagnostics('pnpm.add', { stderr }, context)[0]?.enoentShape).not.toBe('PNPM_ENOENT_STDERR_CWD');
     }
-    expect(diagnostics('pnpm.add', { stdout: cwdError }, context)[0]?.enoentShape).toBe('PNPM_ENOENT_STDOUT_PLAINTEXT');
+    expect(diagnostics('pnpm.add', { stdout: cwdError }, context)[0]?.enoentShape).toBe('PNPM_ENOENT_STDOUT_PLAIN_ERROR_PREFIX_SHORT');
     const conflicting = JSON.stringify({ level: 'error', name: 'pnpm', err: { code: 'EACCES', message: 'ENOENT', stack: 'ENOENT' } });
     expect(diagnostics('pnpm.add', { stdout: conflicting }, context)[0]).not.toHaveProperty('enoentShape');
     const outerConflict = JSON.stringify({ level: 'error', name: 'pnpm', code: 'EACCES', err: { stack: 'ENOENT' } });
