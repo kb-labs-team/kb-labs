@@ -68,13 +68,24 @@ class HostBashTests(unittest.TestCase):
                 "    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n"
                 "if sys.argv[1:2] == ['-c']:\n"
                 "    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n"
+                "if len(sys.argv) > 2 and sys.argv[1].endswith('/e2e/journey/candidate_provenance.py') and sys.argv[2] == 'verify':\n"
+                "    def option(name):\n"
+                "        return sys.argv[sys.argv.index(name) + 1]\n"
+                "    print(json.dumps({\n"
+                "        'sourceCommit': option('--expected-commit'),\n"
+                "        'sourceTree': option('--expected-tree'),\n"
+                "        'releaseIndexSha256': '1' * 64,\n"
+                "        'releaseDigest': '2' * 64,\n"
+                "        'inventorySha256': '3' * 64,\n"
+                "    }))\n"
+                "    raise SystemExit(0)\n"
                 "if sys.argv[1:3] == ['e2e/journey/dispatch_registry.py', '--lanes']:\n"
                 "    print('[]')\n"
                 "if sys.argv[1:] == ['" + str(repo) + "/e2e/journey/journey_resources.py', '--toolchain-contract']:\n"
                 "    print(json.dumps({'imageReference': 'kb-journey-runner-toolchain:test', 'imageLabel': 'dev.kblabs.journey.toolchain', 'imageArgument': 'KB_JOURNEY_TOOLCHAIN_IMAGE'}))\n"
                 "raise SystemExit(0)\n",
             )
-            self._write_stub(bin_dir / "git", "#!/bin/sh\nprintf 'test-revision\\n'\n")
+            self._write_stub(bin_dir / "git", "#!/bin/sh\nprintf '0123456789abcdef0123456789abcdef01234567\\n'\n")
 
             environment = isolated_environment(
                 sandbox, bin_dir,
