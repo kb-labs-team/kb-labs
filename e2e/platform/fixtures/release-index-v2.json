@@ -1,6 +1,6 @@
 {
   "schema": "kb.create.release-index/v2",
-  "digest": "e84e1455fe8129f6f2397ac9cc8d2c32f12a2324d01cef83931387a4fcefa5ba",
+  "digest": "3d9f915c996b4e6c580936578554e17a711bd670552f9cdd7cae951010d28238",
   "channels": {
     "stable": "2.120.1"
   },
@@ -496,6 +496,92 @@
           "sha256": "4e514e72ef8f75c29d236a82ea9fcb9337d6b9a998955121953b3fe7cddb7209",
           "tarball": "http://verdaccio:4873/@kb-labs/adapters-service-transport-http/-/adapters-service-transport-http-2.120.1.tgz",
           "sizeBytes": 6583
+        }
+      ],
+      "adapterRefs": [
+        {
+          "id": "analytics-file",
+          "package": "@kb-labs/adapters-analytics-file",
+          "version": "2.120.1",
+          "sha256": "2f40638e622b489a06a5cc83ee60d97cb2ab082ad00cddade6169587186adfa9"
+        },
+        {
+          "id": "analytics-sqlite",
+          "package": "@kb-labs/adapters-analytics-sqlite",
+          "version": "2.120.1",
+          "sha256": "e06fb68cd6f36ea00200ffcb2b200022abb0e651ed5196f606f0c491935d87ad"
+        },
+        {
+          "id": "disk-io-storage",
+          "package": "@kb-labs/data-store",
+          "version": "2.120.1",
+          "sha256": "a19c5a64ec4e401f7a19d157bba4ed11a673dd2419f975b6914bcb6bd852a4ca"
+        },
+        {
+          "id": "e2e-llm-deterministic",
+          "package": "@kb-labs/e2e-llm-deterministic",
+          "version": "1.0.0",
+          "sha256": "52636043d7c85e45b05b8a7a1930e4317ae4dad0309a85e31583d112b9b8fb3e"
+        },
+        {
+          "id": "eventbus-cache",
+          "package": "@kb-labs/adapters-eventbus-cache",
+          "version": "2.120.1",
+          "sha256": "aed8620e23f187f0d6b3c1700400cd6fd0207c514683f5991dbc2144215f32ae"
+        },
+        {
+          "id": "fs-storage",
+          "package": "@kb-labs/adapters-fs",
+          "version": "2.107.0",
+          "sha256": "4dcd08c718a262b7c34861d38f37dc96050021c058f81809dfe8ba21f0823830"
+        },
+        {
+          "id": "kblabs-gateway-llm",
+          "package": "@kb-labs/adapters-kblabs-gateway",
+          "version": "2.120.1",
+          "sha256": "a738d1aab638be9b924f876f8e99e7397d62d972b74273e70ade4fc3723b3db7"
+        },
+        {
+          "id": "log-document",
+          "package": "@kb-labs/adapters-log-document",
+          "version": "2.120.1",
+          "sha256": "b38e99dd98f71800181cdc3f94d2a7d3c7861306b0e87f212d5bf4c1833806d7"
+        },
+        {
+          "id": "log-ringbuffer",
+          "package": "@kb-labs/adapters-log-ringbuffer",
+          "version": "2.120.1",
+          "sha256": "8f8d5cf6497f220fb6dbc936e595f41de571be11a922fcb54b32fbd83b981d43"
+        },
+        {
+          "id": "openai-llm",
+          "package": "@kb-labs/adapters-openai",
+          "version": "2.120.1",
+          "sha256": "ba055066bcc9e11f6a8099b65c693e420f8e5758a9cb60c5e06a85c88bb1e3fc"
+        },
+        {
+          "id": "pino-logger",
+          "package": "@kb-labs/adapters-pino",
+          "version": "2.120.1",
+          "sha256": "3cef588bfa91c930fc923a80907b269fba8ed6381ee6609c0b5e8212c64db88e"
+        },
+        {
+          "id": "service-transport-http",
+          "package": "@kb-labs/adapters-service-transport-http",
+          "version": "2.120.1",
+          "sha256": "4e514e72ef8f75c29d236a82ea9fcb9337d6b9a998955121953b3fe7cddb7209"
+        },
+        {
+          "id": "sqlite-stores",
+          "package": "@kb-labs/adapters-sqlite",
+          "version": "2.120.1",
+          "sha256": "191b67ee7c914e433a24441e65a3ccd74e45a9aa66c79a11a3a89f9f01262b2f"
+        },
+        {
+          "id": "state-broker",
+          "package": "@kb-labs/adapters-state-broker",
+          "version": "2.120.1",
+          "sha256": "107a2cb0c1d7f28c20edb90c44db105f74d1c78035a48aefdfcaef7f41bf6056"
         }
       ]
     }
