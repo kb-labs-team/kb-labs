@@ -33,7 +33,7 @@ def sha256_file(path: Path) -> str:
 def inventory(root: Path) -> list[dict[str, str]]:
     selected = [*root.glob(".journey/release/journey-candidate/**/*"),
                 *root.glob("e2e/packages/*.tgz")]
-    files = sorted({path.resolve() for path in selected if path.is_file()})
+    files = {path.resolve() for path in selected if path.is_file()}
     if not files:
         raise ValueError("candidate artifact inventory is empty")
     rows = []
@@ -45,7 +45,7 @@ def inventory(root: Path) -> list[dict[str, str]]:
         if relative == MANIFEST_RELATIVE.as_posix():
             continue
         rows.append({"path": relative, "sha256": sha256_file(path)})
-    return rows
+    return sorted(rows, key=lambda row: row["path"])
 
 
 def inventory_digest(rows: list[dict[str, str]]) -> str:

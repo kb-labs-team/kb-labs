@@ -28,6 +28,26 @@ class CandidateProvenanceTests(unittest.TestCase):
             self.assertEqual(verified["releaseDigest"], "a" * 64)
             self.assertTrue(verified["inventorySha256"])
 
+    def test_inventory_order_is_stable_across_release_and_canary_version_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.candidate(root)
+            binaries = root / ".journey/release/journey-candidate/binaries"
+            (binaries / "2.120.3").mkdir(parents=True)
+            (binaries / "2.120.3/kb-create").write_bytes(b"stable")
+            (binaries / "2.120.3-canary.1").mkdir(parents=True)
+            (binaries / "2.120.3-canary.1/kb-create").write_bytes(b"canary")
+            value = create_manifest(root, "b" * 40, "c" * 40)
+            manifest_path = root / MANIFEST_RELATIVE
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            manifest_path.write_text(json.dumps(value), encoding="utf-8")
+
+            verified = verify_manifest(root, expected_commit="b" * 40, expected_tree="c" * 40)
+
+        paths = [item["path"] for item in verified["inventory"]]
+        self.assertLess(paths.index(".journey/release/journey-candidate/binaries/2.120.3-canary.1/kb-create"),
+                        paths.index(".journey/release/journey-candidate/binaries/2.120.3/kb-create"))
+
     def test_manifest_rejects_wrong_checkout_and_mutated_candidate(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
