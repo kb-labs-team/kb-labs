@@ -62,6 +62,7 @@ function artifact(root, name, version, packageJSON, adapterManifest) {
   };
 }
 
+// cases: S-375.1, S-375.7
 test('creates a Marketplace-only stage from exact adapter runtime closure bytes', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-marketplace-stage-'));
   try {
@@ -76,12 +77,18 @@ test('creates a Marketplace-only stage from exact adapter runtime closure bytes'
     const output = join(root, 'marketplace-candidate');
     const platformArtifactsDir = join(root, 'platform-artifacts');
     mkdirSync(platformArtifactsDir, { recursive: true });
-    writeFileSync(join(platformArtifactsDir, 'manifest.json'), '[]');
+    const sharedBytes = readFileSync(shared.artifactPath);
+    const sharedDigest = createHash('sha256').update(sharedBytes).digest('hex');
+    writeFileSync(join(platformArtifactsDir, shared.filename), sharedBytes);
+    writeFileSync(join(platformArtifactsDir, 'manifest.json'), JSON.stringify([{
+      name: shared.packageJSON.name, version: shared.packageJSON.version, tarball: shared.filename, sha256: sharedDigest,
+    }]));
     const staged = prepareMarketplaceReleaseStage({
       artifacts: [adapter, shared, unrelated],
       config,
       candidate,
       outputDir: output,
+      platformArtifactsDir,
     });
 
     assert.deepEqual(staged.packages.map(row => row.name), ['@kb-labs/adapters-test', '@kb-labs/shared-http']);
@@ -100,6 +107,14 @@ test('creates a Marketplace-only stage from exact adapter runtime closure bytes'
     assert.deepEqual(verified.marketplaceDefaults.map(row => row.sha256), [
       createHash('sha256').update(readFileSync(adapter.artifactPath)).digest('hex'),
     ]);
+    assert.deepEqual(verified.adapters[0].runtimeDependencies.map(({ package: name, owner, sha256 }) => ({ name, owner, sha256 })), [
+      { name: shared.packageJSON.name, owner: 'platform', sha256: sharedDigest },
+    ]);
+
+    writeFileSync(join(platformArtifactsDir, shared.filename), 'altered shared archive');
+    assert.throws(() => prepareMarketplaceReleaseStage({
+      artifacts: [adapter, shared], config, candidate, platformArtifactsDir, outputDir: join(root, 'altered-candidate'),
+    }), /tarball digest differs for @kb-labs\/shared-http/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

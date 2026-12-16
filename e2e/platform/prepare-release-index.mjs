@@ -78,7 +78,7 @@ function marketplaceArgsFor(platformDir) {
         artifacts, config: marketplaceConfig, candidate, outputDir: marketplaceDir, platformArtifactsDir: platformDir,
       });
     } else {
-      marketplaceDir = join(stageRoot, `marketplace-${platform.version}`);
+      marketplaceDir = mkdtempSync(join(stageRoot, 'marketplace-update-'));
       prepareJourneyMarketplaceReleaseStage({
         marketplaceArtifactsDir: baseMarketplaceDir, platformArtifactsDir: platformDir, config: marketplaceConfig,
         candidate, updateVersion: platform.version, outputDir: marketplaceDir, publishDir: packagesDir,

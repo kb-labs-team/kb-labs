@@ -33,17 +33,17 @@ export function prepareMarketplaceReleaseStage({ artifacts, config, candidate, o
     const artifact = sourceByName.get(packageName);
     if (!artifact) throw new Error(`Journey Marketplace stage is missing internal runtime dependency ${packageName}`);
     const filename = basename(artifact.filename);
-    if (filename !== artifact.filename || !filename.endsWith('.tgz')) {
+    if (filename !== artifact.filename || filename.includes('\\') || !filename.endsWith('.tgz')) {
       throw new Error(`Journey Marketplace artifact has an invalid tarball filename for ${packageName}`);
     }
     const target = join(root, filename);
     const shared = platformByName.get(packageName);
     if (shared) {
+      copyVerifiedArtifact(platformArtifactsDir, shared, root, packageName);
       const packedDigest = createHash('sha256').update(readFileSync(artifact.artifactPath)).digest('hex');
       if (shared.version !== artifact.packageJSON.version || shared.sha256.toLowerCase() !== packedDigest || shared.tarball !== filename) {
         throw new Error(`Packed shared package ${packageName} differs from the Journey platform candidate`);
       }
-      copyVerifiedArtifact(platformArtifactsDir, shared, root, packageName);
     } else {
       copyFileSync(artifact.artifactPath, target);
     }
