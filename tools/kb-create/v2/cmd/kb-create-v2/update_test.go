@@ -1792,7 +1792,7 @@ func TestFreshKbCreateInstallPinsAllowMarketplaceAdapterInstall(t *testing.T) {
 const moduleURL = (await import('node:url')).pathToFileURL(process.argv[1]).href;
 const { NpmPackageSource } = await import(moduleURL);
 const [root, registry, packageId] = process.argv.slice(2);
-const source = new NpmPackageSource({ registryUrl: registry });
+const source = new NpmPackageSource({ registryUrl: registry, platformRoot: root });
 const resolved = await source.resolve(packageId);
 const installed = await source.install(resolved, root);
 await source.commitInstall(packageId, root);
