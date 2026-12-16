@@ -1,6 +1,8 @@
 name: Installer journey gate
 
 on:
+  push:
+    branches: ['verify/native-pc0012-*']
   workflow_dispatch:
 
 permissions:

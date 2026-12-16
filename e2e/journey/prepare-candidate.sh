@@ -8,7 +8,7 @@ source "$ROOT/e2e/compose-owner.sh"
 source "$ROOT/e2e/journey/candidate-services.sh"
 source "$ROOT/e2e/journey/phase-timing.sh"
 source "$ROOT/e2e/journey/prepare-candidate-indexes.sh"
-journey_compose_init "$ROOT"
+journey_compose_init "$ROOT" native
 trap journey_compose_cleanup EXIT
 OUT="$ROOT/.journey"
 PACKAGES="$ROOT/e2e/packages"
@@ -112,6 +112,7 @@ cleanup() {
     echo "Could not remove candidate runtime temp root $RUNTIME_ROOT." >&2
     (( status != 0 )) || status=1
   fi
+  if ! journey_stop_registry; then status=1; fi
   if ! journey_compose_cleanup; then
     echo "Could not remove journey Compose overlay temp state." >&2
     status=1
@@ -120,6 +121,7 @@ cleanup() {
 }
 trap cleanup EXIT
 journey_phase_start "install-candidate-runtime"
+journey_start_registry
 RUNTIME_CONTENT_ROOT="$(journey_install_candidate_runtime "$TARGET/release-index.json" "$PACKAGES" "$RUNTIME_ROOT")"
 journey_phase_end
 journey_phase_start "verify-sdk-runtime-imports"
