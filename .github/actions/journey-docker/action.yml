@@ -1,35 +1,43 @@
-name: Prepare Journey Docker access
-description: Use an isolated Docker configuration and check anonymous access to public images.
+name: Check Journey Docker Hub access
+description: Report best-effort anonymous access checks for public images.
 runs:
   using: composite
   steps:
     - shell: bash
       run: |
         set -euo pipefail
-        config_dir="$(mktemp -d "$RUNNER_TEMP/journey-docker.XXXXXX")"
-        printf 'DOCKER_CONFIG=%s\n' "$config_dir" >> "$GITHUB_ENV"
         python3 - <<'PY'
         import json
         import urllib.error
         import urllib.request
 
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(NoRedirect())
         images = [('library/python', '3.12.12-alpine'), ('library/python', '3.12-alpine'), ('verdaccio/verdaccio', '5')]
         for repository, tag in images:
+            phase = 'token'
             try:
-                with urllib.request.urlopen(f'https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repository}:pull', timeout=20) as response:
+                with opener.open(f'https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repository}:pull', timeout=20) as response:
                     token = json.load(response)['token']
+                if not isinstance(token, str) or not token.strip():
+                    print(f'::warning::Docker Hub {repository}:{tag} token: invalid response')
+                    continue
+                phase = 'manifest'
                 request = urllib.request.Request(
                     f'https://registry-1.docker.io/v2/{repository}/manifests/{tag}', method='HEAD',
                     headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json'},
                 )
-                with urllib.request.urlopen(request, timeout=20) as response:
+                with opener.open(request, timeout=20) as response:
                     status = response.status
             except urllib.error.HTTPError as error:
                 status = error.code
             except (OSError, ValueError, KeyError) as error:
-                print(f'::warning::Docker Hub {repository}:{tag}: {type(error).__name__}')
+                print(f'::warning::Docker Hub {repository}:{tag} {phase}: {type(error).__name__}')
                 continue
-            print(f'Docker Hub {repository}:{tag}: HTTP {status}')
+            print(f'Docker Hub {repository}:{tag} {phase}: HTTP {status}')
             if status != 200:
-                print(f'::warning::Anonymous Docker Hub check for {repository}:{tag} returned HTTP {status}; Docker will attempt the pull normally.')
+                print(f'::warning::Docker Hub {repository}:{tag} {phase}: HTTP {status}')
         PY
