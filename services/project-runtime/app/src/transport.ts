@@ -11,7 +11,7 @@
  * not own (marketplace, state) fall through to the configured transport.
  */
 
-import type { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
+import type { HttpServiceTransport } from "@kb-labs/shared-http/service-transport";
 import type {
   IServiceTransport,
   ServiceConnectionInfo,

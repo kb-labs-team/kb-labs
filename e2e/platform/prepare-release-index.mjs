@@ -14,7 +14,7 @@ import { invokePackageProvenanceOwner } from 'kb-create/scripts/package-provenan
 import { stablePlatformVersion } from './release-index-version.mjs';
 import { prepareReleaseProvenance } from './release-provenance.mjs';
 import { platformAdapterOptions } from './prepare-release-index-config.mjs';
-import { readPlatformReleaseConfig, releaseArtifactPackageNames, shippedPlatformPackageSet } from 'kb-create/scripts/platform-release-config.mjs';
+import { readPlatformReleaseConfig, releaseFlowRootPackages, shippedPlatformPackageSet } from 'kb-create/scripts/platform-release-config.mjs';
 
 const args = process.argv.slice(2);
 const value = name => {
@@ -52,7 +52,7 @@ mkdirSync(stage, { recursive: true });
 
 const artifacts = readPackedPackageManifests(packagesDir);
 const packageManifests = new Map(artifacts.map(({ packageJSON }) => [packageJSON.name, packageJSON]));
-const releaseRoots = releaseArtifactPackageNames(registryManifest, releaseConfig.platformMembers);
+const releaseRoots = releaseFlowRootPackages(releaseConfig);
 const wantedSet = shippedPlatformPackageSet(releaseRoots, packageManifests);
 const packages = new Map();
 
@@ -123,7 +123,7 @@ if (result.status !== 0) process.exit(result.status ?? 1);
 const baseVersion = stablePlatformVersion(JSON.parse(readFileSync(output, 'utf8')));
 const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(baseVersion ?? '');
 if (!match) throw new Error(`platform release version is not a stable semantic version: ${baseVersion}`);
-const updateVersion = deriveCandidateVersion(`${match[1]}.${match[2]}.${Number(match[3]) + 1}`, stage, registryManifest, sealer, releaseConfig.platformMembers);
+const updateVersion = deriveCandidateVersion(`${match[1]}.${match[2]}.${Number(match[3]) + 1}`, stage, sealer);
 const jumpVersion = `${match[1]}.${match[2]}.${Number(match[3]) + 2}`;
 const minorVersion = `${match[1]}.${Number(match[2]) + 1}.0`;
 const updateOutput = join(resolve(output, '..'), 'release-index-update.json');

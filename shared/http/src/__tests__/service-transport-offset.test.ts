@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyPortOffset, HttpServiceTransport } from '../transport.js';
+import { applyPortOffset, HttpServiceTransport } from '../service-transport.js';
 
 describe('applyPortOffset', () => {
   it('shifts the TCP port, preserving scheme/host', () => {

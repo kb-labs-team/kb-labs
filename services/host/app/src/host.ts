@@ -13,7 +13,7 @@
 
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
-import type { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
+import type { HttpServiceTransport } from "@kb-labs/shared-http/service-transport";
 import {
   loadEffectiveConfig,
   validatePlatformAdapterOptions,

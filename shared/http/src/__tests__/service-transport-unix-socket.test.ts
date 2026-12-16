@@ -7,7 +7,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { rmSync } from 'node:fs';
-import { HttpServiceTransport } from '../transport.js';
+import { HttpServiceTransport } from '../service-transport.js';
 
 function randomSockPath(): string {
   return join(tmpdir(), `kb-test-${Math.random().toString(36).slice(2)}.sock`);

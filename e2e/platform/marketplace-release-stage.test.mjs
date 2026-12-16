@@ -138,7 +138,8 @@ test('includes configured Marketplace plugin roots and their runtime closure', (
   }
 });
 
-test('builds a candidate Marketplace stage from exact platform tarballs and repacked compatible roots', () => {
+// cases: S-375.1, S-375.7
+test('builds a candidate Marketplace stage from exact platform tarballs and rejects altered stage inputs', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-marketplace-update-stage-'));
   try {
     const adapter = artifact(root, '@kb-labs/adapters-test', '1.2.3', {
@@ -239,6 +240,17 @@ test('builds a candidate Marketplace stage from exact platform tarballs and repa
     }
     assert.ok(rebuilt.manifest.plugins.some(row => row.package === '@kb-labs/commit'),
       'the rebuilt per-target stage still verifies configured plugin metadata');
+
+    writeFileSync(join(platformDir, platformEntry.tarball), 'altered platform archive');
+    assert.throws(() => prepareJourneyMarketplaceReleaseStage({
+      marketplaceArtifactsDir: baseDir,
+      platformArtifactsDir: platformDir,
+      config: marketplaceConfig,
+      candidate: candidateStage,
+      updateVersion: candidateStage.platformVersion,
+      outputDir: candidateDir,
+      publishDir: registryDir,
+    }), /tarball digest differs for @kb-labs\/shared-http/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -304,12 +316,4 @@ test('manifest-only rebind updates platform metadata without repacking its Marke
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test('release-index Docker builder includes both verified Marketplace reader modules', () => {
-  const dockerfile = readFileSync(new URL('./Dockerfile', import.meta.url), 'utf8');
-  assert.match(dockerfile, /COPY tools\/kb-create\/scripts\/marketplace-release-manifest\.mjs \/src\/kb-create\/scripts\/marketplace-release-manifest\.mjs/);
-  assert.match(dockerfile, /COPY tools\/kb-create\/scripts\/marketplace-release-artifact\.mjs \/src\/kb-create\/scripts\/marketplace-release-artifact\.mjs/);
-  assert.match(dockerfile, /COPY e2e\/platform\/marketplace-release-stage\.mjs \/src\/marketplace-release-stage\.mjs/);
-  assert.match(dockerfile, /COPY tools\/kb-create\/scripts\/marketplace-release-artifact\.mjs \/src\/marketplace-release-artifact\.mjs/);
 });

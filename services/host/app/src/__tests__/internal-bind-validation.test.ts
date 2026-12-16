@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { describe, expect, it, vi } from "vitest";
-import { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
+import { HttpServiceTransport } from "@kb-labs/shared-http/service-transport";
 import { resolveServiceListenAddress, type IServiceTransport } from "@kb-labs/core-platform";
 import {
   assertInternalBindConfiguration,

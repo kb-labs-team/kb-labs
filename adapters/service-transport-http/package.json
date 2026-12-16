@@ -26,8 +26,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@kb-labs/shared-http": "workspace:*",
-    "undici": "7.30.2"
+    "@kb-labs/shared-http": "workspace:*"
   },
   "devDependencies": {
     "@kb-labs/devkit": "workspace:*",

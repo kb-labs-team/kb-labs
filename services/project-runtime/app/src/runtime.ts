@@ -9,7 +9,7 @@
  */
 
 import { realpath } from "node:fs/promises";
-import { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
+import { HttpServiceTransport } from "@kb-labs/shared-http/service-transport";
 import type { IServiceTransport } from "@kb-labs/core-platform";
 import { platformHasComponent, type PlatformComponent } from "@kb-labs/core-contracts";
 import {

@@ -2,17 +2,16 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
-import registryManifest from './registry-manifest.json' with { type: 'json' };
 import { invokePackageProvenanceOwner } from 'kb-create/scripts/package-provenance.mjs';
 import { fileURLToPath } from 'node:url';
-import { readPlatformReleaseConfig, releaseArtifactPackageNames, shippedPlatformPackageSet } from 'kb-create/scripts/platform-release-config.mjs';
+import { readPlatformReleaseConfig, releaseFlowRootPackages, shippedPlatformPackageSet } from 'kb-create/scripts/platform-release-config.mjs';
 import { readPackedPackageManifests } from './release-index-package-stage.mjs';
 
-export function deriveCandidateVersion(baseVersion, packagesDir, releaseManifest, digestTool, platformMembers) {
+export function deriveCandidateVersion(baseVersion, packagesDir, digestTool) {
   const artifacts = readPackedPackageManifests(packagesDir);
   const packageManifests = new Map(artifacts.map(({ packageJSON }) => [packageJSON.name, packageJSON]));
   const wanted = shippedPlatformPackageSet(
-    releaseArtifactPackageNames(releaseManifest, platformMembers),
+    releaseFlowRootPackages(readWorkspacePlatformReleaseConfig()),
     packageManifests,
   );
   const packages = [];
@@ -36,13 +35,13 @@ export function deriveCandidateVersion(baseVersion, packagesDir, releaseManifest
 // publishDir so the local registry can serve them.
 export function prepareJourneyUpdatePackages(packagesDir, updatePackagesDir, updateVersion,
   { publishDir, failingServicePackage, requiredConfigPackage, requiredConfig, digestTool,
-    registryManifest: releaseManifest = registryManifest, platformMembers } = {}) {
+  } = {}) {
   if (!digestTool) throw new Error('kb-create-release-index owner is required');
   const sourceDir = resolve(packagesDir);
   const packedArtifacts = readPackedPackageManifests(sourceDir);
   const packageManifests = new Map(packedArtifacts.map(({ packageJSON }) => [packageJSON.name, packageJSON]));
   const versionedPackages = shippedPlatformPackageSet(
-    releaseArtifactPackageNames(releaseManifest, platformMembers),
+    releaseFlowRootPackages(readWorkspacePlatformReleaseConfig()),
     packageManifests,
   );
   if (requiredConfig && !versionedPackages.has(requiredConfigPackage)) {
@@ -144,6 +143,11 @@ function filenameFor(name, version) {
   return `${name.replace(/^@/, '').replaceAll('/', '-')}-${version}.tgz`;
 }
 
+function readWorkspacePlatformReleaseConfig() {
+  const workspaceRoot = process.env.KB_JOURNEY_WORKSPACE_ROOT ?? fileURLToPath(new URL('../..', import.meta.url));
+  return readPlatformReleaseConfig(resolve(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc'));
+}
+
 
 function sha256(path, digestTool) {
   return invokePackageProvenanceOwner(digestTool, ['digest', 'sha256', path]).digest;
@@ -158,11 +162,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const baseVersion = value('--base-version');
   const packagesDir = value('--packages-dir');
   const digestTool = value('--digest-tool');
-  const membersArgument = value('--platform-members');
-  if (!baseVersion || !packagesDir || !digestTool) throw new Error('usage: journey-update-packages.mjs --base-version <version> --packages-dir <dir> --digest-tool <kb-create-release-index> [--platform-members <comma-separated-package-names>]');
-  const workspaceRoot = process.env.KB_JOURNEY_WORKSPACE_ROOT ?? fileURLToPath(new URL('../..', import.meta.url));
-  const platformMembers = membersArgument
-    ? membersArgument.split(',').filter(Boolean)
-    : readPlatformReleaseConfig(resolve(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc')).platformMembers;
-  process.stdout.write(`${deriveCandidateVersion(baseVersion, packagesDir, registryManifest, digestTool, platformMembers)}\n`);
+  if (!baseVersion || !packagesDir || !digestTool) throw new Error('usage: journey-update-packages.mjs --base-version <version> --packages-dir <dir> --digest-tool <kb-create-release-index>');
+  process.stdout.write(`${deriveCandidateVersion(baseVersion, packagesDir, digestTool)}\n`);
 }
