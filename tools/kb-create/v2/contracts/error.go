@@ -176,6 +176,11 @@ func MarketplaceInstallDiagnostic(spec, source string, cause error) *diag.Diag {
 			}
 		}
 	}
+	// Keep the post-failure probe private to the diagnostic dossier.
+	var state interface{ PostFailureResourceState() map[string]bool }
+	if errors.As(cause, &state) && state.PostFailureResourceState() != nil {
+		failure.Meta["postFailureResourceState"] = state.PostFailureResourceState()
+	}
 	return failure
 }
 

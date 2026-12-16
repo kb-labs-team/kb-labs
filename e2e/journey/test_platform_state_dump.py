@@ -66,6 +66,8 @@ class PlatformStateDumpTests(unittest.TestCase):
                 "hint": "Cookie: session=private-value", "details": {"packageManagerStage": "pnpm-add",
                 "packageManagerErrno": "ENOENT", "packageManagerDiagnostic": "PNPM_OBSERVED_ERRNO_ENOENT",
                 "packageManagerPathCategory": "store Authorization: Bearer private-value", "token": "private-value"}},
+                "postFailureResourceState": {"stageRootAccessible": True, "nodeAccessible": False,
+                    "scriptAccessible": "private-value", "token": "private-value"},
             }))
             (diagnostics / "broken.json").write_text('{"error": "Authorization: Bearer private-value')
             (diagnostics / "nested.json").write_text("[" * 2000 + '"private-value"' + "]" * 2000)
@@ -83,6 +85,7 @@ class PlatformStateDumpTests(unittest.TestCase):
                     "packageManagerStage": "pnpm-add", "packageManagerErrno": "ENOENT",
                     "packageManagerDiagnostic": "PNPM_OBSERVED_ERRNO_ENOENT",
                 },
+                "postFailureResourceState": {"stageRootAccessible": True, "nodeAccessible": False},
             })
             self.assertNotIn("private-value", dossier)
             self.assertFalse((destination / "installer/logs").exists())

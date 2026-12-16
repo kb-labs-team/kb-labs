@@ -666,6 +666,9 @@ func applyDossier(root, correlationID, logPath string, plan contracts.ResolvedIn
 		failure = contracts.NewDiag(contracts.CodeApplyFailed, "V2 operation did not reach a verified installation", "Inspect the local log and diagnostic dossier, then fix the reported prerequisite or run doctor --fix.", cause)
 	}
 	failure.CorrelationID = correlationID
+	// The dossier includes post-failure resource state, while the CLI response
+	// retains its existing public fields.
+	defer delete(failure.Meta, "postFailureResourceState")
 	dossier := diagnostics.Dossier{CorrelationID: correlationID, Error: failure, Stage: contracts.StageApply, LogPath: logPath,
 		PlanHash: plan.PlanHash, ReleaseDigest: plan.ReleaseDigest, ScenarioStateDigest: plan.ScenarioStateDigest}
 	layout, layoutErr := versionroot.ForPlatformPath(root)

@@ -171,6 +171,13 @@ def _write_installer_dossier_summaries(root: Path, destination: Path) -> list[tu
                     fields["packageManagerDiagnostic"] = signal
                 if fields:
                     summary["packageManager"] = fields
+            state = dossier.get("postFailureResourceState")
+            state_keys = ("stageRootAccessible", "nodeAccessible", "scriptAccessible",
+                              "storeAccessible", "pnpmHomeAccessible", "npmCacheAccessible", "xdgCacheAccessible")
+            if isinstance(state, dict):
+                safe_state = {key: state[key] for key in state_keys if type(state.get(key)) is bool}
+                if safe_state:
+                    summary["postFailureResourceState"] = safe_state
             relative = Path(layout_value("installerRecords.failureDossiers")) / f"dossier-{len(written) + 1}.json"
             target = destination / relative
             _write_evidence_json(target, summary)

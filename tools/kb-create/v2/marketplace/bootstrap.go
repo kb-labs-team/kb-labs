@@ -159,14 +159,37 @@ type MachineBootstrapper struct {
 // bootstrapInstallFailure carries only values checked against the local enum
 // allowlists. Raw Marketplace paths and output never cross this boundary.
 type bootstrapInstallFailure struct {
-	message string
-	details map[string]string
+	message       string
+	details       map[string]string
+	resourceState map[string]bool
 }
 
 func (failure *bootstrapInstallFailure) Error() string { return failure.message }
 
 func (failure *bootstrapInstallFailure) MarketplacePackageManagerDetails() map[string]string {
 	return failure.details
+}
+
+// PostFailureResourceState reports only whether the resources could be statted
+// after the subprocess returned. It does not identify the cause of the failure.
+func (failure *bootstrapInstallFailure) PostFailureResourceState() map[string]bool {
+	return failure.resourceState
+}
+
+func postFailureResourceState(stageRoot string, pnpm BootstrapPnpm) map[string]bool {
+	exists := func(path string) bool {
+		_, err := os.Stat(path)
+		return err == nil
+	}
+	return map[string]bool{
+		"stageRootAccessible": exists(stageRoot),
+		"nodeAccessible":      exists(pnpm.Node),
+		"scriptAccessible":    exists(pnpm.Script),
+		"storeAccessible":     exists(pnpm.StoreDir),
+		"pnpmHomeAccessible":  exists(pnpm.CacheDir),
+		"npmCacheAccessible":  exists(filepath.Join(filepath.Dir(pnpm.CorepackHome), "npm-cache")),
+		"xdgCacheAccessible":  exists(filepath.Join(filepath.Dir(pnpm.CorepackHome), "xdg-cache")),
+	}
 }
 
 func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot string, pins []contracts.MarketplacePackagePin, preserved []PreservedEntry, sealed, platformRuntime []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
@@ -342,7 +365,11 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 				message += " Missing path category: " + category + "."
 			}
 		}
-		return nil, &bootstrapInstallFailure{message: message, details: details}
+		var state map[string]bool
+		if details["packageManagerErrno"] == "ENOENT" {
+			state = postFailureResourceState(stageRoot, request.Pnpm)
+		}
+		return nil, &bootstrapInstallFailure{message: message, details: details, resourceState: state}
 	}
 	if runErr != nil {
 		return nil, fmt.Errorf("run Marketplace bootstrap command: %w", runErr)

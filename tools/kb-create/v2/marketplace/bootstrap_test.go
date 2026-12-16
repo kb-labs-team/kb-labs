@@ -565,3 +565,24 @@ func TestBootstrapEnvironmentForwardsOnlyConfiguredMarketplaceSecretsAndProxy(t 
 		t.Error("bootstrap must disable peer auto-install")
 	}
 }
+
+// case: S-054.26
+func TestPostFailureResourceStateContainsOnlyAccessibility(t *testing.T) {
+	root := t.TempDir()
+	node := filepath.Join(root, "node")
+	if err := os.WriteFile(node, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := postFailureResourceState(root, BootstrapPnpm{
+		Node: node, Script: filepath.Join(root, "missing-script"), CorepackHome: filepath.Join(root, "corepack"),
+		StoreDir: root, CacheDir: filepath.Join(root, "missing-cache"),
+	})
+	want := map[string]bool{
+		"stageRootAccessible": true, "nodeAccessible": true, "scriptAccessible": false,
+		"storeAccessible": true, "pnpmHomeAccessible": false,
+		"npmCacheAccessible": false, "xdgCacheAccessible": false,
+	}
+	if !reflect.DeepEqual(state, want) {
+		t.Fatalf("unexpected post-failure state: %#v", state)
+	}
+}
