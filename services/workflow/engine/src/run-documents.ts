@@ -5,6 +5,13 @@ import { isTerminal } from '@kb-labs/workflow-constants'
 const COLLECTION = 'workflow_run_records_v1'
 const OWNER_COLLECTION = 'workflow_runtime_leases_v1'
 
+export class WorkflowRuntimeLeaseLostError extends Error {
+  constructor() {
+    super('Workflow runtime lease expired or was lost. Restart the runtime before continuing.')
+    this.name = 'WorkflowRuntimeLeaseLostError'
+  }
+}
+
 interface OwnerLease extends BaseDocument {
   projectId: string
   ownerId: string
@@ -83,14 +90,14 @@ export class WorkflowRunDocuments {
     const filter = { projectId: this.projectId, ownerId }
     const existing = (await this.database.find<OwnerLease>(OWNER_COLLECTION, filter, { limit: 1 }))[0]
     if (!existing) {
-      if (this.initializedOwners.has(ownerId)) { throw new Error('Workflow runtime lease was lost; restart the runtime before continuing') }
+      if (this.initializedOwners.has(ownerId)) { throw new WorkflowRuntimeLeaseLostError() }
       await this.database.insertOne<OwnerLease>(OWNER_COLLECTION, { ...filter, expiresAt })
       this.initializedOwners.add(ownerId)
       return
     }
     const renewed = await this.database.updateOne<OwnerLease>(OWNER_COLLECTION,
       { ...filter, expiresAt: { $gt: Date.now() } }, { $set: { expiresAt } })
-    if (!renewed) { throw new Error('Workflow runtime lease expired; restart the runtime before continuing') }
+    if (!renewed) { throw new WorkflowRuntimeLeaseLostError() }
     this.initializedOwners.add(ownerId)
   }
 

@@ -81,6 +81,11 @@ its outcome is unknown, inspect the run and use `kb workflow runs rerun <runId>`
 to start a separate run. Completed shell output remains available through
 `kb workflow runs logs <runId>`.
 
+The ownership lease protects updates to the stored run and is checked before
+execution. External backends do not enforce that lease. A process suspended
+after the check can still resume an external operation after its lease expires.
+Inspect the external system before explicitly rerunning an interrupted attempt.
+
 Project-scoped JSON records from earlier versions remain available as history.
 The daemon leaves their bytes untouched, and previous queued or failed jobs
 can be submitted as new runs with `kb workflow runs rerun <runId>`. The existing

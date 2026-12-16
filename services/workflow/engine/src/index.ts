@@ -1,6 +1,7 @@
 export * from './types'
 export * from './workflow-loader'
 export * from './state-store'
+export { WorkflowRuntimeLeaseLostError } from './run-documents'
 export { requireWorkflowProjectId, workflowProjectCacheKey } from './project-scoped-cache'
 export {
   isSafeWorkflowRunId,

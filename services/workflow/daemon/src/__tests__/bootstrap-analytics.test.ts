@@ -8,6 +8,7 @@ vi.mock("@kb-labs/workflow-engine", () => ({
   DAEMON_LEASE_HEARTBEAT_INTERVAL_MS: 60_000,
   createDefaultSecretProvider: () => ({}),
   requireWorkflowProjectId: (id: string) => id,
+  WorkflowRuntimeLeaseLostError: class extends Error {},
   WorkflowEngine: class {
     constructor(options: Record<string, unknown>) {
       mocks.engineOptions = options;
@@ -20,6 +21,7 @@ vi.mock("@kb-labs/workflow-engine", () => ({
     async resumeInterruptedJobs() {}
     async reconcileChildInvocations() { return 0; }
     async renewDaemonLease() {}
+    async reconcileAbandonedRuns() {}
   },
   WorkflowService: class {
     async listAll() { return []; }

@@ -1929,6 +1929,9 @@ export class WorkflowEngine {
    */
   async renewDaemonLease(): Promise<void> {
     await this.stateStore.writeDaemonLease(this.instanceId)
+  }
+
+  async reconcileAbandonedRuns(): Promise<void> {
     await this.reconcileDurableRuns(false)
   }
 
@@ -2011,7 +2014,7 @@ export class WorkflowEngine {
       await this.stateStore.writeDaemonOwnerLease(this.instanceId)
       await this.reconcileDurableRuns(true)
     }
-    const priorLease = await this.stateStore.getDaemonLease()
+    const priorLease = this.options.documentDatabase ? null : await this.stateStore.getDaemonLease()
     if (priorLease && priorLease.instanceId !== this.instanceId) {
       this.logger.error(
         'cleanupStaleRuns: a daemon liveness lease held by a different instance is still fresh — ' +
@@ -2253,14 +2256,13 @@ export class WorkflowEngine {
           interruptedJobs.map(async job => {
             this.logger.info('Resuming interrupted job', { runId, jobId: job.id })
 
-            await this.stateStore.transitionJob(runId, job.id, 'queued', (draft) => {
+            const queuedJob = await this.stateStore.transitionJob(runId, job.id, 'queued', (draft) => {
               draft.startedAt = undefined
               draft.finishedAt = undefined
+              draft.executionOwnerId = undefined
             })
 
-            // Re-enqueue in scheduler
-            const queuedJob = { ...job, status: 'queued' as const }
-            await this.scheduler.enqueueJob(runId, queuedJob, queuedJob.priority ?? 'normal')
+            if (queuedJob) { await this.scheduler.enqueueJob(runId, queuedJob, queuedJob.priority ?? 'normal') }
           }),
         )
 

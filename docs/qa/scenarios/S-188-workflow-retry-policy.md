@@ -39,6 +39,8 @@ failure, and ensure cancellation prevents a pending retry from executing.
 | S-188.12 | Run a job with an earlier `continueOnError` step that fails and a later step that retries | The accepted failure is preserved and the retry resumes at the later step without running either earlier step again. |
 | S-188.13 | After a retry, route a gate back to an earlier job and restart the runtime immediately after the gate records its decision | The target and its dependents are reset together; only the new generation runs, with no pending retry from the previous generation. |
 | S-188.14 | Stop recovery after it records an abandoned attempt, then restart before dependent cancellation or run finalization | The recorded local process is stopped and the run reaches its appropriate final state without repeating the attempt. |
+| S-188.15 | Make recovery temporarily unavailable while the runtime can renew its ownership lease | The runtime remains available, renews its lease, and retries recovery after the service returns. A runtime whose ownership lease has expired stops accepting work. |
+| S-188.16 | Resume an interrupted job after a runtime restart | The resumed job is dispatched once using its current state. A stale dispatch cannot start it again. |
 
 ## Pass criteria
 

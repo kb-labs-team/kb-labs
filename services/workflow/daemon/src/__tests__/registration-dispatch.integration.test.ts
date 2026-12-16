@@ -340,8 +340,10 @@ it('recovers an unstarted durable retry with an empty cache and does not replay 
     expect(await afterStart.getRun(run.id)).toMatchObject({ status: 'running' })
     await vi.advanceTimersByTimeAsync(30000)
     await afterStart.renewDaemonLease()
+    await afterStart.reconcileAbandonedRuns()
     await vi.advanceTimersByTimeAsync(15001)
     await afterStart.renewDaemonLease()
+    await afterStart.reconcileAbandonedRuns()
     await expect(afterStart.nextJob()).resolves.toBeNull()
     expect(await afterStart.getRun(run.id)).toMatchObject({ status: 'failed' })
   } finally {
@@ -349,6 +351,58 @@ it('recovers an unstarted durable retry with an empty cache and does not replay 
     await original.dispose()
   }
 }, 20000)
+
+// case: S-188.15
+it('renews ownership independently of a failed recovery and an unavailable cache', async () => {
+  vi.useFakeTimers()
+  const cache = new InMemoryCache()
+  const engine = new WorkflowEngine({
+    projectId: 'prj_0000000000000001', workspaceRoot: '/tmp/workflow-heartbeat-fixture',
+    cache, storage: new InMemoryStorage(), documentDatabase: new InMemoryDocumentDatabase(),
+    events: new InMemoryEventBus(), logger: mockLogger(), secretProvider: new EnvSecretProvider(),
+  })
+  const cacheWrite = vi.spyOn(cache, 'set').mockRejectedValue(new Error('cache unavailable'))
+  const recovery = vi.spyOn(engine, 'reconcileAbandonedRuns').mockRejectedValueOnce(new Error('recovery unavailable'))
+  try {
+    await engine.renewDaemonLease()
+    await expect(engine.reconcileAbandonedRuns()).rejects.toThrow('recovery unavailable')
+    await vi.advanceTimersByTimeAsync(30000)
+    await engine.renewDaemonLease()
+    await engine.reconcileAbandonedRuns()
+    expect(cacheWrite).not.toHaveBeenCalled()
+    expect(recovery).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(45001)
+    await expect(engine.renewDaemonLease()).rejects.toMatchObject({ name: 'WorkflowRuntimeLeaseLostError' })
+  } finally {
+    await engine.dispose()
+    vi.useRealTimers()
+  }
+})
+
+// case: S-188.16
+it('resumes an interrupted job using the committed dispatch generation once', async () => {
+  const engine = new WorkflowEngine({
+    projectId: 'prj_0000000000000001', workspaceRoot: '/tmp/workflow-interrupted-fixture',
+    cache: new InMemoryCache(), storage: new InMemoryStorage(), documentDatabase: new InMemoryDocumentDatabase(),
+    events: new InMemoryEventBus(), logger: mockLogger(), secretProvider: new EnvSecretProvider(),
+  })
+  const run = await engine.createRun({
+    spec: { name: 'resume', version: '1.0.0', on: { manual: true }, jobs: {
+      main: { runsOn: 'local', steps: [{ name: 'Echo', uses: 'builtin:shell', with: { run: 'echo fixture' } }] },
+    } }, trigger: { type: 'manual' },
+  })
+  const job = run.jobs[0]!
+  const stale = await engine.nextJob()
+  await engine.markJobStarted(run.id, job.id)
+  await engine.markJobInterrupted(run.id, job.id)
+  await engine.resumeInterruptedJobs()
+  const resumed = await engine.nextJob()
+  expect(resumed?.queuedSequence).toBeGreaterThan(stale!.queuedSequence!)
+  await expect(engine.markJobStarted(run.id, job.id, undefined, undefined, stale!.queuedSequence)).resolves.toBe(false)
+  await expect(engine.markJobStarted(run.id, job.id, undefined, undefined, resumed!.queuedSequence)).resolves.toBe(true)
+  await expect(engine.markJobStarted(run.id, job.id, undefined, undefined, resumed!.queuedSequence)).resolves.toBe(false)
+  await engine.dispose()
+})
 
 // case: S-188.14
 it('resumes abandoned process recovery before finalizing its dependents', async () => {
@@ -376,14 +430,16 @@ it('resumes abandoned process recovery before finalizing its dependents', async 
     await owner.recordStepProcessIdentity(run.id, job.id, firstStep.id, { pid: 12345, startTime: 'fixture' })
     await vi.advanceTimersByTimeAsync(45001)
     termination.mockImplementationOnce(async (committed) => {
-      expect(committed).toMatchObject({ jobs: [{ status: 'failed', terminationPending: true,
-        steps: [{ status: 'failed', processIdentity: { pid: 12345, startTime: 'fixture' } }] }] })
+      expect((committed as { jobs: unknown[] }).jobs[0]).toMatchObject({ status: 'failed', terminationPending: true,
+        steps: [{ status: 'failed', processIdentity: { pid: 12345, startTime: 'fixture' } }] })
       throw new Error('simulated recovery interruption')
     })
-    await expect(observer.renewDaemonLease()).rejects.toThrow('simulated recovery interruption')
+    await observer.renewDaemonLease()
+    await expect(observer.reconcileAbandonedRuns()).rejects.toThrow('simulated recovery interruption')
     expect(await observer.getRun(run.id)).toMatchObject({ jobs: [{ recoveryPending: true }, { status: 'queued' }] })
     termination.mockResolvedValueOnce()
     await observer.renewDaemonLease()
+    await observer.reconcileAbandonedRuns()
     expect(await observer.getRun(run.id)).toMatchObject({ status: 'failed', jobs: [
       { status: 'failed' }, { status: 'cancelled' },
     ] })
@@ -426,8 +482,10 @@ it('waits for the previous retry owner lease to expire before recovering its sta
     expect(await restarted.getRun(run.id)).toMatchObject({ jobs: [{ status: 'running' }] })
     await vi.advanceTimersByTimeAsync(30000)
     await restarted.renewDaemonLease()
+    await restarted.reconcileAbandonedRuns()
     await vi.advanceTimersByTimeAsync(15001)
     await restarted.renewDaemonLease()
+    await restarted.reconcileAbandonedRuns()
     expect(await restarted.getRun(run.id)).toMatchObject({ status: 'failed' })
     expect(await restarted.nextJob()).toBeNull()
   } finally {
@@ -471,8 +529,10 @@ it('transfers retry ownership when an approval resumes on another runtime', asyn
     expect(await second.getRun(run.id)).toMatchObject({ jobs: [{ retryIntent: { ownerInstanceId: second.instanceId } }] })
     await vi.advanceTimersByTimeAsync(30000)
     await second.renewDaemonLease()
+    await second.reconcileAbandonedRuns()
     await vi.advanceTimersByTimeAsync(15001)
     await observer.renewDaemonLease()
+    await observer.reconcileAbandonedRuns()
     expect(await observer.getRun(run.id)).toMatchObject({ status: 'running', jobs: [{ status: 'running' }] })
     await expect(first.markStepStarted(run.id, job.id, step.id)).rejects.toThrow('lease expired')
   } finally {

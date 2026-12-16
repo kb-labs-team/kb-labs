@@ -287,12 +287,11 @@ export class StateStore {
    */
   async writeDaemonLease(instanceId: string): Promise<void> {
     await this.writeDaemonOwnerLease(instanceId)
+    // Document-backed runtimes use the durable owner lease. The cache can be
+    // unavailable without delaying its renewal.
+    if (this.documents) { return }
     const lease: DaemonLease = { instanceId, heartbeatAt: new Date().toISOString() }
-    try { await this.cache.set(DAEMON_LEASE_KEY, JSON.stringify(lease), DAEMON_LEASE_TTL_MS) }
-    catch (error) {
-      if (!this.documents) { throw error }
-      this.logger.warn('Failed to renew workflow cache lease; durable owner lease was renewed')
-    }
+    await this.cache.set(DAEMON_LEASE_KEY, JSON.stringify(lease), DAEMON_LEASE_TTL_MS)
   }
 
   async writeDaemonOwnerLease(instanceId: string): Promise<void> {

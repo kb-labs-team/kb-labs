@@ -7,6 +7,7 @@ import { createConfiguredActivityService } from "@kb-labs/core-platform";
 import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
 import {
   WorkflowEngine,
+  WorkflowRuntimeLeaseLostError,
   WorkflowService,
   DAEMON_LEASE_HEARTBEAT_INTERVAL_MS,
   createDefaultSecretProvider,
@@ -218,17 +219,28 @@ export async function setup({
   // still-fresh lease under a different instanceId as its sole signal
   // that it must not touch this daemon's runs.
   let leaseFailureReported = false;
+  let renewalRunning = false;
+  let reconciliationRunning = false;
   const leaseHeartbeat = setInterval(() => {
-    if (!leaseRenewals.isOpen) { return; }
-    leaseRenewals.run(() => engine.renewDaemonLease()).catch((error) => {
+    if (!leaseRenewals.isOpen || renewalRunning) { return; }
+    renewalRunning = true;
+    leaseRenewals.run(() => engine.renewDaemonLease()).then(() => {
+      if (!leaseRenewals.isOpen || reconciliationRunning) { return; }
+      reconciliationRunning = true;
+      void leaseRenewals.run(() => engine.reconcileAbandonedRuns()).catch((error) => {
+        bootstrapLogger.warn("Workflow recovery will be retried", {
+          err: error instanceof Error ? error.message : String(error),
+        });
+      }).finally(() => { reconciliationRunning = false; });
+    }).catch((error) => {
       bootstrapLogger.warn("Failed to renew daemon liveness lease", {
         err: error instanceof Error ? error.message : String(error),
       });
-      if (!leaseFailureReported) {
+      if (error instanceof WorkflowRuntimeLeaseLostError && !leaseFailureReported) {
         leaseFailureReported = true;
         process.kill(process.pid, "SIGTERM");
       }
-    });
+    }).finally(() => { renewalRunning = false; });
   }, DAEMON_LEASE_HEARTBEAT_INTERVAL_MS);
   leaseHeartbeat.unref?.();
 
