@@ -79,7 +79,7 @@ func TestWriteRejectsDuplicateArtifactIdentity(t *testing.T) {
 	}
 }
 
-// case: S-353.5
+// case: S-375.5
 func TestSnapshotRestoresManagedFilesWithoutTouchingProjectFiles(t *testing.T) {
 	root := t.TempDir()
 	if err := Write(root, contracts.InstallReceipt{Schema: contracts.ReceiptSchema, ID: "receipt-1", Plan: contracts.ResolvedInstallPlan{PlanHash: "plan"}, Verification: contracts.Verification{ConfigSHA256: "config"}}); err != nil {

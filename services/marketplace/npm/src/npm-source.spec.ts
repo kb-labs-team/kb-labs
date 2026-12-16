@@ -207,7 +207,7 @@ describe('NpmPackageSource', () => {
     }
   });
 
-  // case: S-353.7
+  // case: S-375.7
   it('rejects a runtime pin from a different platform generation before staging', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-foreign-runtime-generation-'));
     try {
@@ -232,7 +232,7 @@ describe('NpmPackageSource', () => {
     }
   });
 
-  // case: S-353.7
+  // case: S-375.7
   it('materializes a verified runtime closure archive in the Marketplace-owned override namespace', async () => {
     const { root, home } = await createInstallRoot();
     const registry = await createLocalRegistry(root);
@@ -627,7 +627,7 @@ describe('NpmPackageSource', () => {
     }
   });
 
-  // case: S-353.7
+  // case: S-375.7
   it('uses the live direct pnpm owner and rejects an unpinned live edge when stale owners remain', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-live-pnpm-owner-'));
     try {

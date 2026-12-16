@@ -1735,4 +1735,4 @@ Cases: S-364.27.
 
 ## KB Labs packages use the KB Labs npm registry
 
-Platform releases and Marketplace-owned `@kb-labs/*` packages publish to and resolve from `https://npm.kblabs.ru`. Fresh installed defaults use that registry. External packages use its npmjs uplink. Never fall back to npmjs for @kb-labs/* packages. Explicit registry overrides and historical sealed URLs remain supported. Cases: S-300.1, S-353.1, S-353.6, S-285.14.
+Platform releases and Marketplace-owned `@kb-labs/*` packages publish to and resolve from `https://npm.kblabs.ru`. Fresh installed defaults use that registry. External packages use its npmjs uplink. Never fall back to npmjs for @kb-labs/* packages. Explicit registry overrides and historical sealed URLs remain supported. Cases: S-300.1, S-375.1, S-375.6, S-285.14.

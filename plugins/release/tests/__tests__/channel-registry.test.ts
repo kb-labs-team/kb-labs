@@ -3,7 +3,7 @@ import { resolvePublishRegistry } from '../../src/core/channel.js';
 import { resolveChannelDeliveryTarget, resolveDeliveryTargets } from '../../src/core/delivery-policy.js';
 
 describe('release channel registry defaults', () => {
-  // case: S-353.6
+  // case: S-375.6
   it('publishes platform releases to the KB Labs registry on stable and canary channels', () => {
     expect(resolvePublishRegistry({}, 'stable')).toBe('https://npm.kblabs.ru');
     expect(resolvePublishRegistry({}, 'canary')).toBe('https://npm.kblabs.ru');

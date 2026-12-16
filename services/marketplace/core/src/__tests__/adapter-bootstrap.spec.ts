@@ -249,7 +249,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       details: { packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT' } });
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('installs an exact Marketplace package whose manifest identity differs from its npm name and records provenance', async () => {
     const pin = {
       id: 'filesystem-storage',
@@ -291,7 +291,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     });
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('accepts only the active Go mutation lease and leaves its guard owned by Go', async () => {
     const pin = { id: 'filesystem-storage', package: 'filesystem-storage', version: '2.120.1', sha256, integrity };
     const { service, source, root } = await createService([pin]);
@@ -309,7 +309,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     expect(await fs.readFile(guardPath, 'utf8')).toBe(guardBefore);
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('fails with a typed stale-lease recovery diagnostic without deleting the lease', async () => {
     const pin = { id: 'filesystem-storage', package: 'filesystem-storage', version: '2.120.1', sha256, integrity };
     const { service, source, root } = await createService([pin]);
@@ -330,7 +330,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     expect(await fs.readFile(guardPath, 'utf8')).toBe(serializedLease);
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('preflights every exact package digest before installing any adapter', async () => {
     const pins = [
       { id: 'adapter-one', package: '@kb-labs/adapter-one', version: '1.0.0', sha256, integrity },
@@ -380,7 +380,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('restores runtime override files and archive cache when staged verification fails', async () => {
     const bytes = Buffer.from('fixture-runtime-archive');
     const dependency: MarketplaceBootstrapRuntimeDependency = {
@@ -433,7 +433,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     });
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('rejects a candidate default that would replace a different preserved adapter selection', async () => {
     const active = { id: 'filesystem-storage', package: '@vendor/fs-previous', version: '2.119.0', sha256, integrity };
     const candidateDefault = { id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity };
@@ -452,7 +452,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('updates only release-managed defaults and preserves their disabled state', async () => {
     const previous = { id: 'filesystem-storage', package: '@kb-labs/adapters-fs-old', version: '2.119.0', sha256, integrity };
     const current = { id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity };
@@ -477,7 +477,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     });
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('preserves local Marketplace links without treating them as archive pins', async () => {
     const rawLocalLink = 'packages/adapters/custom-storage';
     if (!isUserOwnedLinkPath(rawLocalLink)) { throw new Error('test local link should be valid'); }
@@ -493,7 +493,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     });
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('serializes competing Marketplace writers across service instances', async () => {
     const pin = { id: 'filesystem-storage', package: 'filesystem-storage', version: '2.120.1', sha256, integrity };
     const { service, source, root } = await createService([pin]);
@@ -523,7 +523,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     expect(source.installed).toEqual([pin.package, pin.package]);
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('re-materializes a preserved Marketplace plugin from its exact package pin and retains disabled state', async () => {
     const plugin = { id: '@kb-labs/commit', package: '@vendor/commit-entry', version: '2.119.0', sha256, integrity, kind: 'plugin' as const };
     const { service, source, root } = await createService([plugin]);
@@ -547,7 +547,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     });
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('rolls back earlier adapter writes and the Marketplace lock if a later package install fails', async () => {
     const pins = [
       { id: 'adapter-one', package: '@kb-labs/adapter-one', version: '1.0.0', sha256, integrity },
@@ -564,7 +564,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('rejects a cache root outside the trusted platform shared-state projection', async () => {
     const pin = { id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity };
     const { service, source, root } = await createService([pin]);
@@ -582,7 +582,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     expect(source.installed).toEqual([pin.package]);
   });
 
-  // case: S-353.2
+  // case: S-375.2
   it('rejects source, package, identity, version, integrity, or pin mismatches before mutation', async () => {
     const pin = {
       id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity,

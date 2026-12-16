@@ -50,7 +50,7 @@ beforeEach(() => {
 });
 
 describe('verifyCleanInstall', () => {
-  // case: S-353.6
+  // case: S-375.6
   it('resolves external package dependencies through the KB Labs registry by default', async () => {
     const result = await verifyCleanInstall('/tmp/pkg.tgz', '@kb-labs/sdk');
 

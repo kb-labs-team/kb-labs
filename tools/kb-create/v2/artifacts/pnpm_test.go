@@ -892,7 +892,7 @@ func TestPnpmRuntimeInventoryChecksSHA256AndSRIFromTheSameArchiveBytes(t *testin
 	}
 }
 
-// case: S-353.7
+// case: S-375.7
 func TestPnpmRuntimeInventoryJoinsExactOverridesAndPreservesUserOverrides(t *testing.T) {
 	root, cacheRoot := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "pnpm-workspace.yaml"), []byte("autoInstallPeers: false\noverrides:\n  lodash: 4.17.21\n"), 0o600); err != nil {
@@ -922,7 +922,7 @@ func TestPnpmRuntimeInventoryJoinsExactOverridesAndPreservesUserOverrides(t *tes
 	}
 }
 
-// case: S-353.7
+// case: S-375.7
 func TestPnpmRuntimePackageRejectsConflictingUserOverride(t *testing.T) {
 	root, cacheRoot := t.TempDir(), t.TempDir()
 	workspace := filepath.Join(root, "pnpm-workspace.yaml")
@@ -1016,7 +1016,7 @@ func TestPnpmRuntimePackageAcceptsExactRelativeSealedCacheSpec(t *testing.T) {
 	}
 }
 
-// case: S-353.7
+// case: S-375.7
 func TestPnpmRuntimePackagePreservesUserDirectDependencyWithRealPnpm(t *testing.T) {
 	_, pnpmScript, err := toolchain.PnpmExecutable()
 	if err != nil {
@@ -1144,7 +1144,7 @@ func TestPnpmRuntimePeerProvidersReconcileOnlyReleaseOwnedDependencies(t *testin
 	}
 }
 
-// case: S-353.7
+// case: S-375.7
 func TestPnpmRuntimePeerProviderConflictLeavesExplicitUserDependencyUntouched(t *testing.T) {
 	root := t.TempDir()
 	manifestPath := filepath.Join(root, "package.json")

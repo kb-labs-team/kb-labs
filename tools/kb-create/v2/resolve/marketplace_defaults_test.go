@@ -10,7 +10,7 @@ import (
 	"github.com/kb-labs/create/v2/internal/testfixtures"
 )
 
-// case: S-353.1
+// case: S-375.1
 func TestPlanKeepsMarketplaceDefaultsOutsidePlatformArtifacts(t *testing.T) {
 	source := catalog.Catalog{
 		Channels: map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"},

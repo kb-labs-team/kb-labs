@@ -47,7 +47,7 @@ type preparedWithEvent struct{ install func() error }
 func (prepared preparedWithEvent) Install(func(string, bool) error) error { return prepared.install() }
 func (prepared preparedWithEvent) Close() error                           { return nil }
 
-// case: S-353.2
+// case: S-375.2
 func TestApplyBootstrapsPinnedMarketplaceDefaultsBeforeHostStart(t *testing.T) {
 	root := t.TempDir()
 	events := []string{}
@@ -114,7 +114,7 @@ func TestMarketplaceBootstrapResultsAreMatchedByIdentityAcrossMixedOwnership(t *
 	}
 }
 
-// case: S-353.3
+// case: S-375.3
 func TestApplyMarketplaceBootstrapFailurePreventsHostAndReceiptActivation(t *testing.T) {
 	root := t.TempDir()
 	events := []string{}
@@ -223,7 +223,7 @@ func TestExplicitProviderReplacementDropsObsoleteReleaseDefaultEntry(t *testing.
 	}
 }
 
-// case: S-353.4
+// case: S-375.4
 func TestUpdateMarketplaceBootstrapFailureRestoresPriorInstall(t *testing.T) {
 	root := t.TempDir()
 	oldPin := contracts.MarketplacePackagePin{
@@ -294,7 +294,7 @@ func TestUpdateMarketplaceBootstrapFailureRestoresPriorInstall(t *testing.T) {
 	}
 }
 
-// case: S-353.5
+// case: S-375.5
 func TestRollbackRestoresTargetMarketplaceLockAndDefaultEntries(t *testing.T) {
 	root := t.TempDir()
 	oldPin := contracts.MarketplacePackagePin{ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Integrity: "sha512-old", Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"}}

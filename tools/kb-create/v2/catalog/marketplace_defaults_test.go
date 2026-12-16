@@ -80,7 +80,7 @@ func TestCatalogRequiresPlatformMembershipForAdapterMetadataAndPins(t *testing.T
 	})
 }
 
-// case: S-353.1
+// case: S-375.1
 func TestSealMarketplaceDefaultsRemainSeparateFromPlatformArtifacts(t *testing.T) {
 	source := marketplaceDefaultsFixture()
 	sealed, err := Seal(source)
@@ -107,7 +107,7 @@ func TestSealMarketplaceDefaultsRemainSeparateFromPlatformArtifacts(t *testing.T
 	}
 }
 
-// case: S-353.1
+// case: S-375.1
 func TestSealRejectsMarketplaceDefaultPinsWithoutMatchingVerifiedPackage(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -213,7 +213,7 @@ func TestMarketplaceRuntimeDependencyProjectionIsValidatedAndSealed(t *testing.T
 	}
 }
 
-// case: S-353.7
+// case: S-375.7
 func TestMarketplaceRuntimeClosureAcceptsTransitiveSDKAndCorePackagesOutsideMemberRoots(t *testing.T) {
 	source := marketplaceDefaultsFixture()
 	source.Schema = Schema
