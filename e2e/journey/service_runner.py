@@ -1614,12 +1614,12 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
     def run_worktree_identity_flows() -> None:
         run_worktree_steps(journey, Path.home() / ".local/bin/kb",
                            platform_root=str(active_platform_root(Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)))),
-                           gateway_url=BASE_URL, env=env)
+                           mode=journey.mode, registry=registry, env=env)
         run_mcp_project_identity_step(journey, resource_root())
 
     graph.flow("worktree workflow identity flow", "worktree", "workflow",
                run_worktree_identity_flows,
-               cases=["S-198.5", "S-196.7"], record_empty_success=False)
+               cases=["S-198.5", "S-198.6", "S-198.7", "S-196.7"], record_empty_success=False)
     graph.flow("configured Host project identity", "configured-project-gateway", "workflow",
                lambda: run_configured_project_gateway_step(
                    journey, cli_path, platform_root=str(active_platform_root(Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)))),
