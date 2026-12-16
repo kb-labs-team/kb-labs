@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ActivityService } from '@kb-labs/core-platform';
 import { InMemoryCache, InMemoryDocumentDatabase, InMemoryEventBus, InMemoryStorage } from '@kb-labs/core-platform/inmemory';
 import { mockLogger } from '@kb-labs/shared-testing';
@@ -6,6 +6,31 @@ import { WorkflowEngine } from '../engine.js';
 import { EnvSecretProvider } from '../secrets.js';
 
 describe('workflow activity publication', () => {
+  // case: S-188.7
+  it('does not answer an approval from read only workflow history', async () => {
+    const activityService = new ActivityService(new InMemoryDocumentDatabase());
+    const options = {
+      projectId: 'prj_0000000000000001', activityService, activityTenantId: 'local',
+      secretProvider: new EnvSecretProvider(), cache: new InMemoryCache(),
+      storage: new InMemoryStorage(), events: new InMemoryEventBus(), logger: mockLogger(),
+    };
+    const legacy = new WorkflowEngine(options);
+    const run = await legacy.createRun({
+      spec: { name: 'workflow', version: '1.0.0', on: { manual: true }, jobs: {
+        build: { runsOn: 'local', steps: [{ name: 'Approve', uses: 'builtin:approval' }] },
+      } }, trigger: { type: 'manual' },
+    });
+    const job = run.jobs[0]!, step = job.steps[0]!;
+    await legacy.markJobStarted(run.id, job.id);
+    await legacy.markStepStarted(run.id, job.id, step.id);
+    await legacy.markStepWaitingApproval(run.id, job.id, step.id);
+    const current = new WorkflowEngine({ ...options, documentDatabase: new InMemoryDocumentDatabase() });
+    const execute = vi.spyOn(activityService, 'execute');
+    await expect(current.answerActivityApproval({
+      tenantId: 'local', projectId: options.projectId, actorId: 'human', actorType: 'human', permissions: ['*'],
+    }, run.id, job.id, step.id, 'approve')).rejects.toThrow('unavailable');
+    expect(execute).not.toHaveBeenCalled();
+  });
   // case: S-354.7
   it('publishes explicit run and step links and preserves failed step history', async () => {
     const activityService = new ActivityService(new InMemoryDocumentDatabase());

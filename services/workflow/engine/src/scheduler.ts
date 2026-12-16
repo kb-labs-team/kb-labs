@@ -12,6 +12,9 @@ export interface JobQueueEntry {
   enqueuedAt: string
   availableAt: number
   jobName: string
+  retryAttempt?: number
+  continuationSequence?: number
+  queuedSequence?: number
 }
 
 export interface SchedulerOptions {
@@ -80,6 +83,8 @@ export class Scheduler {
       priority,
       enqueuedAt: new Date().toISOString(),
       availableAt: now,
+      ...(job.status === 'running' ? { continuationSequence: job.eventSequence } : {}),
+      ...(job.status === 'queued' ? { queuedSequence: job.eventSequence } : {}),
     }
     await this.cache.zadd(
       `kb:jobqueue:${priority}`,
@@ -89,10 +94,10 @@ export class Scheduler {
     this.logger.debug('Job enqueued', { runId, jobId: job.id, priority })
   }
 
-  async dequeueJob(signal?: AbortSignal): Promise<JobQueueEntry | null> {
+  async dequeueJob(signal?: AbortSignal, beforePriority?: JobPriority): Promise<JobQueueEntry | null> {
     // Sequential check by priority order - must return first match respecting priority
     for (const priority of this.priorityOrder) {
-      if (signal?.aborted) { return null }
+      if (signal?.aborted || priority === beforePriority) { return null }
       const entry = await this.dequeueFromPriority(priority, signal)
       if (entry) {
         return entry

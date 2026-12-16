@@ -72,21 +72,24 @@ kb workflow runs watch <runId>         # stream run events live
 kb workflow runs rerun <runId>         # resubmit with same inputs
 ```
 
-The daemon stores each run through the project's storage adapter at
-`workflow/projects/project-<registered-project-id-as-utf8-hex>/runs/<runId>.json`.
-The record includes run status, trigger and metadata, jobs, steps, artifact
-references, and step outputs. The filesystem adapter is
-the default in the built-in adapter pack. The cache coordinates live work but
-does not provide workflow history. Completed shell stdout/stderr are retained
-in step outputs so `kb workflow runs logs <runId>` can still show them after a
-host restart.
+The daemon stores new run records in the platform document database. The
+record includes status, trigger, jobs, steps, artifact references, and step
+outputs. A pending retry is stored in the same record as the failure and its
+original deadline. Restarting with the same database and an empty cache
+preserves that retry. If execution had already been recorded as started and
+its outcome is unknown, inspect the run and use `kb workflow runs rerun <runId>`
+to start a separate run. Completed shell output remains available through
+`kb workflow runs logs <runId>`.
 
-Legacy `workflows/<runId>.json` records are imported only when the daemon can
-prove the built-in filesystem adapter uses the default project-private state
-path. The importer validates each run and copies it without deleting or
-rewriting its source. Explicit custom storage, symlinks, invalid records, and
-conflicting scoped records are left untouched. This migration covers run
-history storage only; it does not isolate platform log or live event backends.
+Project-scoped JSON records from earlier versions remain available as history.
+The daemon leaves their bytes untouched, and previous queued or failed jobs
+can be submitted as new runs with `kb workflow runs rerun <runId>`. The existing
+importer still reads unscoped `workflows/<runId>.json` only when it can verify
+the default project-private filesystem origin. It validates each record and
+leaves custom storage, symlinks, invalid records, and conflicts untouched.
+Keep the document database and the previous JSON files when backing up a project
+that has been upgraded. Earlier versions read only JSON history, so a rollback
+to one of those versions cannot read runs written to the document database.
 
 ### Running workflows
 

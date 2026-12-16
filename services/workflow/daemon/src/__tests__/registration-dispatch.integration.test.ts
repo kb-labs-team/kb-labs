@@ -6,7 +6,7 @@ import type { IEntityRegistry } from '@kb-labs/plugin-contracts'
 import { createProjectRegistry, ProjectRegistryError, withFileLock, type ProjectRegistry } from '@kb-labs/core-project-registry'
 import type { ProjectRegistryFile, ProjectStatus } from '@kb-labs/core-contracts'
 import { PlatformContainer } from '@kb-labs/core-runtime'
-import { InMemoryCache, InMemoryEventBus, InMemoryStorage } from '@kb-labs/core-platform/inmemory'
+import { InMemoryCache, InMemoryDocumentDatabase, InMemoryEventBus, InMemoryStorage } from '@kb-labs/core-platform/inmemory'
 import { mockLogger } from '@kb-labs/shared-testing'
 import { EnvSecretProvider, WorkflowEngine, WorkflowService } from '@kb-labs/workflow-engine'
 import { createWorkflowWorker } from '../worker.js'
@@ -279,15 +279,16 @@ it('defers a retry while the current registration is disabled and enqueues it on
   }
 }, 15000)
 
-it('retains a scheduled retry across an engine restart without relying on a process timer', async () => {
-  const cache = new InMemoryCache()
+// case: S-188.5, S-188.6
+it('recovers an unstarted durable retry with an empty cache and does not replay a recorded start', async () => {
   const storage = new InMemoryStorage()
+  const documentDatabase = new InMemoryDocumentDatabase()
   const events = new InMemoryEventBus()
   const logger = mockLogger()
   const secretProvider = new EnvSecretProvider()
   const createEngine = () => new WorkflowEngine({
     projectId: 'prj_0000000000000001', workspaceRoot: '/tmp/workflow-retry-fixture',
-    cache, storage, events, logger, secretProvider,
+    cache: new InMemoryCache(), storage, documentDatabase, events, logger, secretProvider,
   })
   const original = createEngine()
   const run = await original.createRun({
@@ -299,25 +300,477 @@ it('retains a scheduled retry across an engine restart without relying on a proc
   const job = run.jobs[0]!
   expect(await original.nextJob()).toMatchObject({ runId: run.id, jobId: job.id })
   await original.markJobStarted(run.id, job.id)
+  const step = job.steps[0]!
+  await original.markStepStarted(run.id, job.id, step.id)
+  await original.markStepFailed(run.id, job.id, step.id, new Error('fixture network failure'))
   vi.useFakeTimers()
   try {
     await original.markJobFailed(run.id, job.id, new Error('fixture network failure'), {
       code: 'FIXTURE_NETWORK', message: 'fixture network failure', kind: 'network',
       source: 'execution', transient: true, retrySafety: 'safe',
-    }, { max: 1, initialIntervalMs: 1000 })
-    expect(vi.getTimerCount()).toBeGreaterThan(0)
-    // A daemon crash discards timers. A new engine must discover the durable retry intent.
-    vi.clearAllTimers()
+    }, { max: 1, initialIntervalMs: 1000 }, step.id)
     await original.dispose()
     const restarted = createEngine()
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(await restarted.nextJob()).toMatchObject({ runId: run.id, jobId: job.id })
-    expect(await restarted.getRun(run.id)).toMatchObject({ jobs: [{ id: job.id, status: 'queued' }] })
+    const pending = (await restarted.getRun(run.id))?.jobs[0]?.retryIntent
+    expect(pending).toMatchObject({ state: 'pending', attempt: 1 })
+    const delay = pending!.dueAt - Date.now()
+    expect(delay).toBeGreaterThanOrEqual(1000)
+    await vi.advanceTimersByTimeAsync(delay - 1)
+    await expect(restarted.nextJob()).resolves.toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
+    const selected = await restarted.nextJob()
+    expect(selected).toMatchObject({ runId: run.id, jobId: job.id, retryAttempt: 1 })
+    await restarted.dispose()
+
+    const workerA = createEngine()
+    const workerB = createEngine()
+    await expect(workerA.nextJob()).resolves.toEqual(selected)
+    await expect(workerB.nextJob()).resolves.toEqual(selected)
+    const claims = await Promise.all([
+      workerA.markJobStarted(run.id, job.id, selected!.retryAttempt),
+      workerB.markJobStarted(run.id, job.id, selected!.retryAttempt),
+    ])
+    expect(claims.filter(Boolean)).toHaveLength(1)
+    const afterStart = createEngine()
+    await expect(afterStart.nextJob()).resolves.toBeNull()
+    expect(await afterStart.getRun(run.id)).toMatchObject({ jobs: [{
+      id: job.id, status: 'running', steps: [{ id: step.id, status: 'queued' }],
+    }] })
+    await afterStart.cleanupStaleRuns()
+    expect(await afterStart.getRun(run.id)).toMatchObject({ status: 'running' })
+    await vi.advanceTimersByTimeAsync(30000)
+    await afterStart.renewDaemonLease()
+    await vi.advanceTimersByTimeAsync(15001)
+    await afterStart.renewDaemonLease()
+    await expect(afterStart.nextJob()).resolves.toBeNull()
+    expect(await afterStart.getRun(run.id)).toMatchObject({ status: 'failed' })
   } finally {
     vi.useRealTimers()
     await original.dispose()
   }
 }, 20000)
+
+// case: S-188.10
+it('waits for the previous retry owner lease to expire before recovering its started attempt', async () => {
+  vi.useFakeTimers()
+  const cache = new InMemoryCache()
+  const documentDatabase = new InMemoryDocumentDatabase()
+  const options = {
+    projectId: 'prj_0000000000000001', workspaceRoot: '/tmp/workflow-owner-fixture',
+    cache, storage: new InMemoryStorage(), documentDatabase, events: new InMemoryEventBus(),
+    logger: mockLogger(), secretProvider: new EnvSecretProvider(),
+  }
+  const original = new WorkflowEngine(options)
+  const restarted = new WorkflowEngine(options)
+  try {
+    await original.cleanupStaleRuns()
+    const run = await original.createRun({
+      spec: { name: 'owner-fixture', version: '1.0.0', on: { manual: true }, jobs: {
+        main: { runsOn: 'local', steps: [{ name: 'Echo', uses: 'builtin:shell', with: { run: 'echo fixture' } }] },
+      } }, trigger: { type: 'manual' },
+    })
+    const job = run.jobs[0]!
+    await original.nextJob()
+    await original.markJobStarted(run.id, job.id)
+    await original.markJobFailed(run.id, job.id, new Error('network'), {
+      code: 'FIXTURE_NETWORK', message: 'network', kind: 'network', source: 'execution', transient: true, retrySafety: 'safe',
+    }, { max: 1, initialIntervalMs: 1 })
+    await vi.advanceTimersByTimeAsync(1)
+    const retry = await original.nextJob()
+    await original.markJobStarted(run.id, job.id, retry!.retryAttempt)
+    await restarted.cleanupStaleRuns()
+    expect(await restarted.getRun(run.id)).toMatchObject({ jobs: [{ status: 'running' }] })
+    await vi.advanceTimersByTimeAsync(30000)
+    await restarted.renewDaemonLease()
+    await vi.advanceTimersByTimeAsync(15001)
+    await restarted.renewDaemonLease()
+    expect(await restarted.getRun(run.id)).toMatchObject({ status: 'failed' })
+    expect(await restarted.nextJob()).toBeNull()
+  } finally {
+    await original.dispose()
+    await restarted.dispose()
+    vi.useRealTimers()
+  }
+})
+
+// case: S-188.10
+it('transfers retry ownership when an approval resumes on another runtime', async () => {
+  vi.useFakeTimers()
+  const options = {
+    projectId: 'prj_0000000000000001', workspaceRoot: '/tmp/workflow-resume-owner-fixture',
+    cache: new InMemoryCache(), storage: new InMemoryStorage(), documentDatabase: new InMemoryDocumentDatabase(),
+    events: new InMemoryEventBus(), logger: mockLogger(), secretProvider: new EnvSecretProvider(),
+  }
+  const first = new WorkflowEngine(options), second = new WorkflowEngine(options)
+  const observer = new WorkflowEngine({ ...options, cache: new InMemoryCache() })
+  try {
+    await first.cleanupStaleRuns()
+    const run = await first.createRun({
+      spec: { name: 'resume-owner', version: '1.0.0', on: { manual: true }, jobs: {
+        main: { runsOn: 'local', steps: [{ name: 'Approve', uses: 'builtin:approval' }] },
+      } }, trigger: { type: 'manual' },
+    })
+    const job = run.jobs[0]!, step = job.steps[0]!
+    await first.nextJob()
+    await first.markJobStarted(run.id, job.id)
+    await first.markJobFailed(run.id, job.id, new Error('network'), {
+      code: 'FIXTURE_NETWORK', message: 'network', kind: 'network', source: 'execution', transient: true, retrySafety: 'safe',
+    }, { max: 1, initialIntervalMs: 1 })
+    await vi.advanceTimersByTimeAsync(1)
+    const retry = await first.nextJob()
+    await first.markJobStarted(run.id, job.id, retry!.retryAttempt)
+    await first.markStepStarted(run.id, job.id, step.id)
+    await first.markStepWaitingApproval(run.id, job.id, step.id)
+    await second.resolveApproval(run.id, job.id, step.id, 'approve')
+    const resumed = await second.nextJob()
+    await second.markJobStarted(run.id, job.id, undefined, undefined, resumed!.queuedSequence)
+    expect(await second.getRun(run.id)).toMatchObject({ jobs: [{ retryIntent: { ownerInstanceId: second.instanceId } }] })
+    await vi.advanceTimersByTimeAsync(30000)
+    await second.renewDaemonLease()
+    await vi.advanceTimersByTimeAsync(15001)
+    await observer.renewDaemonLease()
+    expect(await observer.getRun(run.id)).toMatchObject({ status: 'running', jobs: [{ status: 'running' }] })
+    await expect(first.markStepStarted(run.id, job.id, step.id)).rejects.toThrow('lease expired')
+  } finally {
+    await Promise.all([first.dispose(), second.dispose(), observer.dispose()])
+    vi.useRealTimers()
+  }
+})
+
+// case: S-188.11
+it('reconciles completed jobs and dispatches their dependents after a crash', async () => {
+  const options = {
+    projectId: 'prj_0000000000000001', workspaceRoot: '/tmp/workflow-dag-fixture',
+    cache: new InMemoryCache(), storage: new InMemoryStorage(), documentDatabase: new InMemoryDocumentDatabase(),
+    events: new InMemoryEventBus(), logger: mockLogger(), secretProvider: new EnvSecretProvider(),
+  }
+  const original = new WorkflowEngine(options)
+  const restarted = new WorkflowEngine({ ...options, cache: new InMemoryCache() })
+  const step = { name: 'Echo', uses: 'builtin:shell' as const, with: { run: 'echo fixture' } }
+  const run = await original.createRun({
+    spec: { name: 'dag-fixture', version: '1.0.0', on: { manual: true }, jobs: {
+      first: { runsOn: 'local', steps: [step] },
+      second: { runsOn: 'local', needs: ['first'], steps: [step] },
+    } }, trigger: { type: 'manual' },
+  })
+  const first = run.jobs[0]!
+  await original.nextJob()
+  await original.markJobStarted(run.id, first.id)
+  await original.getStateStore().updateRun(run.id, draft => {
+    draft.jobs[0]!.status = 'success'
+  })
+  await restarted.cleanupStaleRuns()
+  const next = await restarted.nextJob()
+  expect(next?.jobId).toBe(run.jobs[1]!.id)
+  await restarted.markJobStarted(run.id, next!.jobId)
+  await restarted.markJobCompleted(run.id, next!.jobId)
+  expect(await restarted.getRun(run.id)).toMatchObject({ status: 'success' })
+  await original.dispose()
+  await restarted.dispose()
+})
+
+// case: S-188.11
+it('rejects stale dispatches after a dependency is reset', async () => {
+  const engine = new WorkflowEngine({
+    projectId: 'prj_0000000000000001', workspaceRoot: '/tmp/workflow-dispatch-version-fixture',
+    cache: new InMemoryCache(), storage: new InMemoryStorage(), documentDatabase: new InMemoryDocumentDatabase(),
+    events: new InMemoryEventBus(), logger: mockLogger(), secretProvider: new EnvSecretProvider(),
+  })
+  const run = await engine.createRun({
+    spec: { name: 'dispatch-version', version: '1.0.0', on: { manual: true }, jobs: {
+      main: { runsOn: 'local', steps: [{ name: 'Echo', uses: 'builtin:shell', with: { run: 'echo fixture' } }] },
+    } }, trigger: { type: 'manual' },
+  })
+  const old = await engine.nextJob()
+  const job = run.jobs[0]!
+  await engine.getStateStore().updateRun(run.id, draft => {
+    draft.jobs[0]!.blocked = true
+    draft.jobs[0]!.eventSequence = draft.eventSequence
+  })
+  await expect(engine.markJobStarted(run.id, job.id, undefined, undefined, old!.queuedSequence)).resolves.toBe(false)
+  await engine.getStateStore().updateRun(run.id, draft => {
+    draft.jobs[0]!.blocked = false
+    draft.jobs[0]!.eventSequence = draft.eventSequence
+  })
+  await expect(engine.markJobStarted(run.id, job.id, undefined, undefined, old!.queuedSequence)).resolves.toBe(false)
+  const current = (await engine.getRun(run.id))!.jobs[0]!
+  await expect(engine.markJobStarted(run.id, job.id, undefined, undefined, current.eventSequence)).resolves.toBe(true)
+  await engine.dispose()
+})
+
+// case: S-188.13
+it('rewinds the whole dependency closure after a gate decision', async () => {
+  const options = {
+    projectId: 'prj_0000000000000001', workspaceRoot: '/tmp/workflow-gate-closure-fixture',
+    cache: new InMemoryCache(), storage: new InMemoryStorage(), documentDatabase: new InMemoryDocumentDatabase(),
+    events: new InMemoryEventBus(), logger: mockLogger(), secretProvider: new EnvSecretProvider(),
+  }
+  const engine = new WorkflowEngine(options)
+  const run = await engine.createRun({
+    spec: { name: 'gate-closure', version: '1.0.0', on: { manual: true }, jobs: {
+      build: { runsOn: 'local', steps: [{ id: 'impl', name: 'Build', uses: 'builtin:shell', with: { run: 'echo fixture' } }] },
+      review: { runsOn: 'local', needs: ['build'], steps: [{ id: 'gate', name: 'Gate', uses: 'builtin:gate', with: {
+        decision: 'steps.impl.outputs.passed', routes: { false: { restartFrom: 'build' } }, default: 'continue', maxIterations: 3,
+      } }] },
+    } }, trigger: { type: 'manual' },
+  })
+  const backend = createWorkflowExecutionBackendFixture()
+  backend.execute
+    .mockResolvedValueOnce({ ok: true, data: { status: 'success', outputs: { passed: 'false' } }, executionTimeMs: 0 })
+    .mockResolvedValueOnce({ ok: true, data: { status: 'success', outputs: { passed: 'true' } }, executionTimeMs: 0 })
+  const worker = await createWorkflowWorker({
+    engine, secretProvider: options.secretProvider, cliApi: {} as unknown as IEntityRegistry,
+    logger: options.logger, platform: { executionBackend: backend.backend, hasExecutionBackend: true, getAdapter: () => undefined },
+    workspaceRoot: options.workspaceRoot, projectId: options.projectId, concurrency: 1,
+  })
+  const running = worker.start()
+  try {
+    await vi.waitFor(async () => expect(await engine.getRun(run.id)).toMatchObject({
+      status: 'success', jobs: [{ status: 'success' }, { status: 'success' }],
+    }), { timeout: 10000 })
+    expect(backend.execute).toHaveBeenCalledTimes(2)
+    expect((await engine.getRun(run.id))?.jobs.every((job) => !job.retryIntent)).toBe(true)
+  } finally {
+    await worker.stop()
+    await running
+    await engine.dispose()
+  }
+}, 15000)
+
+// case: S-188.12
+it('preserves accepted failures when retrying a later step', async () => {
+  const options = {
+    projectId: 'prj_0000000000000001', workspaceRoot: '/tmp/workflow-accepted-fixture',
+    cache: new InMemoryCache(), storage: new InMemoryStorage(), documentDatabase: new InMemoryDocumentDatabase(),
+    events: new InMemoryEventBus(), logger: mockLogger(), secretProvider: new EnvSecretProvider(),
+  }
+  const engine = new WorkflowEngine(options)
+  const step = { name: 'Echo', uses: 'builtin:shell' as const, with: { run: 'echo fixture' } }
+  const run = await engine.createRun({
+    spec: { name: 'accepted-fixture', version: '1.0.0', on: { manual: true }, jobs: {
+      main: { runsOn: 'local', steps: [{ ...step, continueOnError: true }, step] },
+    } }, trigger: { type: 'manual' },
+  })
+  const job = run.jobs[0]!
+  const [accepted, failed] = job.steps
+  await engine.nextJob()
+  await engine.markJobStarted(run.id, job.id)
+  await engine.markStepStarted(run.id, job.id, accepted!.id)
+  await engine.markStepFailed(run.id, job.id, accepted!.id, new Error('accepted'))
+  await engine.markStepStarted(run.id, job.id, failed!.id)
+  const error = new Error('network')
+  await engine.markStepFailed(run.id, job.id, failed!.id, error)
+  await engine.markJobFailed(run.id, job.id, error, {
+    code: 'FIXTURE_NETWORK', message: 'network', kind: 'network', source: 'execution', transient: true, retrySafety: 'safe',
+  }, { max: 1, initialIntervalMs: 1 }, failed!.id)
+  const backend = createWorkflowExecutionBackendFixture()
+  const worker = await createWorkflowWorker({
+    engine, secretProvider: options.secretProvider, cliApi: {} as unknown as IEntityRegistry,
+    logger: options.logger, platform: { executionBackend: backend.backend, hasExecutionBackend: true, getAdapter: () => undefined },
+    workspaceRoot: options.workspaceRoot, projectId: options.projectId, concurrency: 1,
+  })
+  const running = worker.start()
+  try {
+    await vi.waitFor(async () => expect(await engine.getRun(run.id)).toMatchObject({
+      status: 'success', jobs: [{ steps: [{ status: 'failed' }, { status: 'success' }] }],
+    }), { timeout: 10000 })
+    expect(backend.execute).toHaveBeenCalledTimes(1)
+  } finally {
+    await worker.stop()
+    await running
+    await engine.dispose()
+  }
+}, 15000)
+
+// case: S-188.8
+it('preserves concurrent job outcomes written through separate runtime caches', async () => {
+  const documentDatabase = new InMemoryDocumentDatabase()
+  const storage = new InMemoryStorage()
+  const createEngine = () => new WorkflowEngine({
+    projectId: 'prj_0000000000000001', workspaceRoot: '/tmp/workflow-cas-fixture',
+    cache: new InMemoryCache(), storage, documentDatabase, events: new InMemoryEventBus(),
+    logger: mockLogger(), secretProvider: new EnvSecretProvider(),
+  })
+  const first = createEngine()
+  const second = createEngine()
+  const jobSpec = { runsOn: 'local' as const, steps: [{ name: 'Echo', uses: 'builtin:shell' as const, with: { run: 'echo fixture' } }] }
+  const run = await first.createRun({
+    spec: { name: 'parallel-fixture', version: '1.0.0', on: { manual: true }, jobs: { a: jobSpec, b: jobSpec } },
+    trigger: { type: 'manual' },
+  })
+  const [a, b] = run.jobs
+  await first.markJobStarted(run.id, a!.id)
+  await second.markJobStarted(run.id, b!.id)
+  await first.markStepStarted(run.id, a!.id, a!.steps[0]!.id)
+  await second.markStepStarted(run.id, b!.id, b!.steps[0]!.id)
+  await Promise.all([
+    first.markStepCompleted(run.id, a!.id, a!.steps[0]!.id, { value: 'a' }),
+    second.markStepCompleted(run.id, b!.id, b!.steps[0]!.id, { value: 'b' }),
+  ])
+  await Promise.all([first.markJobCompleted(run.id, a!.id), second.markJobCompleted(run.id, b!.id)])
+  expect(await first.getRun(run.id)).toMatchObject({
+    status: 'success', jobs: [
+      { status: 'success', steps: [{ status: 'success', outputs: { value: 'a' } }] },
+      { status: 'success', steps: [{ status: 'success', outputs: { value: 'b' } }] },
+    ],
+  })
+}, 15000)
+
+// case: S-188.9
+it('continues unrelated work when a due retry cannot resolve its secrets', async () => {
+  const documentDatabase = new InMemoryDocumentDatabase()
+  const secretProvider = new EnvSecretProvider()
+  let unavailable = true
+  const resolve = vi.spyOn(secretProvider, 'resolve').mockImplementation(async (names) => {
+    if (unavailable && names.includes('BROKEN')) { throw new Error('fixture secret unavailable') }
+    return {}
+  })
+  const logger = mockLogger()
+  const backend = createWorkflowExecutionBackendFixture()
+  const engine = new WorkflowEngine({
+    projectId: 'prj_0000000000000001', workspaceRoot: '/tmp/workflow-fairness-fixture',
+    cache: new InMemoryCache(), storage: new InMemoryStorage(), documentDatabase,
+    events: new InMemoryEventBus(), logger, secretProvider,
+  })
+  const spec = { name: 'fairness-fixture', version: '1.0.0', on: { manual: true as const }, jobs: {
+    main: { runsOn: 'local' as const, steps: [{ name: 'Echo', uses: 'builtin:shell' as const, with: { run: 'echo fixture' } }] },
+  } }
+  const retry = await engine.createRun({ spec: { ...spec, jobs: {
+    main: { ...spec.jobs.main, secrets: ['BROKEN'] },
+  } }, trigger: { type: 'manual' } })
+  const job = retry.jobs[0]!
+  expect(await engine.nextJob()).toMatchObject({ runId: retry.id })
+  await engine.markJobStarted(retry.id, job.id)
+  await engine.markJobFailed(retry.id, job.id, new Error('fixture failure'), {
+    code: 'FIXTURE_NETWORK', message: 'fixture failure', kind: 'network',
+    source: 'execution', transient: true, retrySafety: 'safe',
+  }, { max: 1, initialIntervalMs: 1 })
+  const other = await engine.createRun({ spec, trigger: { type: 'manual' } })
+  await vi.waitFor(async () => {
+    const intent = (await engine.getRun(retry.id))?.jobs[0]?.retryIntent
+    expect(intent?.state).toBe('pending')
+    expect(intent!.dueAt).toBeLessThanOrEqual(Date.now())
+  })
+  const worker = await createWorkflowWorker({
+    engine, secretProvider, cliApi: {} as unknown as IEntityRegistry, logger,
+    platform: { executionBackend: backend.backend, hasExecutionBackend: true, getAdapter: () => undefined },
+    workspaceRoot: '/tmp/workflow-fairness-fixture', projectId: 'prj_0000000000000001', concurrency: 1,
+  })
+  const running = worker.start()
+  try {
+    await vi.waitFor(() => expect(resolve).toHaveBeenCalledWith(['BROKEN']), { timeout: 5000 })
+    await vi.waitFor(async () => expect(await engine.getRun(other.id)).toMatchObject({ status: 'success' }), { timeout: 10000 })
+    expect(await engine.getRun(retry.id)).toMatchObject({ jobs: [{ retryIntent: { state: 'pending' } }] })
+    unavailable = false
+    await vi.waitFor(async () => expect(await engine.getRun(retry.id)).toMatchObject({ status: 'success' }), { timeout: 15000 })
+    expect(backend.execute).toHaveBeenCalledTimes(2)
+  } finally {
+    await worker.stop()
+    await running
+    await engine.dispose()
+  }
+}, 35000)
+
+// case: S-188.1, S-188.2, S-188.4
+it('executes only the failed step of a due durable retry and preserves cancellation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kb-workflow-cas-worker-'))
+  const logger = mockLogger()
+  const secretProvider = new EnvSecretProvider()
+  const backend = createWorkflowExecutionBackendFixture()
+  const projectId = 'prj_0000000000000001'
+  const documentDatabase = new InMemoryDocumentDatabase()
+  const storage = new InMemoryStorage()
+  const createEngine = () => new WorkflowEngine({
+    projectId, workspaceRoot: root, cache: new InMemoryCache(), storage, documentDatabase,
+    events: new InMemoryEventBus(), logger, secretProvider,
+  })
+  const original = createEngine()
+  const spec = { name: 'durable-worker-fixture', version: '1.0.0', on: { manual: true as const }, jobs: {
+    main: { runsOn: 'local' as const, steps: [
+      { name: 'Prior success', uses: 'builtin:shell' as const, with: { run: 'echo first' } },
+      { name: 'Retry target', uses: 'builtin:shell' as const, with: { run: 'echo retry' } },
+    ] },
+  } }
+  const pending = async () => {
+    const run = await original.createRun({ spec, trigger: { type: 'manual' } })
+    const job = run.jobs[0]!
+    const [prior, failed] = job.steps
+    await original.markJobStarted(run.id, job.id)
+    await original.markStepStarted(run.id, job.id, prior!.id)
+    await original.markStepCompleted(run.id, job.id, prior!.id, { previous: 'output' })
+    await original.markStepStarted(run.id, job.id, failed!.id)
+    const error = new Error('fixture network failure')
+    await original.markStepFailed(run.id, job.id, failed!.id, error)
+    await original.markJobFailed(run.id, job.id, error, {
+      code: 'FIXTURE_NETWORK', message: error.message, kind: 'network',
+      source: 'execution', transient: true, retrySafety: 'safe',
+    }, { max: 1, initialIntervalMs: 1000 }, failed!.id)
+    return run
+  }
+  let stopWorker: (() => Promise<void>) | undefined
+  let workerRun: Promise<void> | undefined
+  try {
+    const cancelled = await pending()
+    await original.cancelRun(cancelled.id)
+    const retried = await pending()
+    await original.dispose()
+    const engine = createEngine()
+    const worker = await createWorkflowWorker({
+      engine, secretProvider, logger, cliApi: {} as unknown as IEntityRegistry,
+      platform: { executionBackend: backend.backend, hasExecutionBackend: true, getAdapter: () => undefined },
+      workspaceRoot: root, projectId, concurrency: 1,
+    })
+    stopWorker = () => worker.stop()
+    workerRun = worker.start()
+    await vi.waitFor(async () => expect(await engine.getRun(retried.id)).toMatchObject({ status: 'success' }), { timeout: 10000 })
+    expect(await engine.getRun(retried.id)).toMatchObject({ jobs: [{
+      attempt: 2, steps: [{ status: 'success', outputs: { previous: 'output' } }, { status: 'success' }],
+    }] })
+    expect(await engine.getRun(cancelled.id)).toMatchObject({ status: 'cancelled' })
+    expect(backend.execute).toHaveBeenCalledTimes(1)
+    await expect(engine.nextJob()).resolves.toBeNull()
+  } finally {
+    await stopWorker?.()
+    await workerRun
+    await original.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 20000)
+
+// case: S-188.7
+it('keeps JSON history readable while rerun creates a separate document-backed run', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kb-workflow-cas-history-'))
+  const projectId = 'prj_0000000000000001'
+  const cache = new InMemoryCache()
+  const storage = new InMemoryStorage()
+  const events = new InMemoryEventBus()
+  const logger = mockLogger()
+  const options = { projectId, workspaceRoot: root, cache, storage, events, logger, secretProvider: new EnvSecretProvider() }
+  const platform = new PlatformContainer()
+  platform.setAdapter('storage', storage)
+  platform.setAdapter('logger', logger)
+  const workflowService = new WorkflowService({ cliApi: {} as unknown as IEntityRegistry, platform, workspaceRoot: root })
+  const spec = { name: 'legacy-cas-fixture', version: '1.0.0', on: { manual: true as const }, jobs: {
+    main: { runsOn: 'local' as const, steps: [{ name: 'Echo', uses: 'builtin:shell' as const, with: { run: 'echo fixture' } }] },
+  } }
+  try {
+    const workflow = await workflowService.create(spec)
+    const legacy = new WorkflowEngine(options)
+    const old = await legacy.createRun({ spec, trigger: { type: 'manual' }, inputs: { source: 'old' }, metadata: { workflowId: workflow.id } })
+    const current = new WorkflowEngine({ ...options, documentDatabase: new InMemoryDocumentDatabase() })
+    await expect(current.nextJob()).resolves.toBeNull()
+    expect(await current.listRuns()).toEqual([expect.objectContaining({ id: old.id, inputs: old.inputs, status: 'queued' })])
+    await expect(current.markJobStarted(old.id, old.jobs[0]!.id)).resolves.toBe(false)
+    const host = new WorkflowHostService({ engine: current, jobBroker: new JobBroker(current, logger, platform), logger, workflowService })
+    const rerun = await host.rerunWorkflow(old.id, {})
+    expect(rerun.runId).not.toBe(old.id)
+    await expect(current.nextJob()).resolves.toMatchObject({ runId: rerun.runId })
+    expect(await current.getRun(rerun.runId)).toMatchObject({ inputs: old.inputs })
+    expect(await legacy.getRun(old.id)).toMatchObject({ inputs: old.inputs, status: 'queued' })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 it('does not requeue a failed job after its run was cancelled during retry backoff', async () => {
   const engine = new WorkflowEngine({

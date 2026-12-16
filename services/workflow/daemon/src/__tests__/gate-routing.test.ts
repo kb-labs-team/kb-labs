@@ -68,6 +68,10 @@ function buildEngine(runId: string, jobId: string, steps: ReturnType<typeof make
   };
 
   const stateStore = {
+    updateRunIfRetrying: vi.fn(async (_id: string, mutator: (draft: any) => boolean) => {
+      run.eventSequence++;
+      return mutator(run) ? run : null;
+    }),
     updateStep: vi.fn(async (_r: string, _j: string, stepId: string, mutator: (d: any) => void) => {
       const s = steps.find(x => x.id === stepId);
       if (!s) {return;}
@@ -93,6 +97,7 @@ function buildEngine(runId: string, jobId: string, steps: ReturnType<typeof make
     id: runId,
     tenantId: 'default',
     status: 'running',
+    eventSequence: 0,
     env: {},
     metadata: {},
     inputs: {},
@@ -140,7 +145,7 @@ function buildEngine(runId: string, jobId: string, steps: ReturnType<typeof make
     },
     async markStepWaitingApproval() {},
     async markJobInterrupted() {},
-    async updateRun(_id: string, mutator: (d: any) => any) {
+    async updateRunRetrying(_id: string, mutator: (d: any) => any) {
       mutator(run);
     },
     getStateStore: vi.fn(() => stateStore),
@@ -344,6 +349,38 @@ describe('builtin:gate restartFrom (same-job)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockRunnerExecute.mockResolvedValue({ status: 'success', outputs: {} });
+  });
+
+  // case: S-188.12
+  it('runs the rewind target after a retry reaches a gate', async () => {
+    const steps = [
+      makeStep('impl', 'step_impl', 'plugin:test/handler', {}, 'success'),
+      makeStep('gate', 'gate_review', 'builtin:gate', {
+        decision: 'steps.step_impl.outputs.passed', routes: { false: { restartFrom: 'step_impl' } },
+        default: 'continue', maxIterations: 3,
+      }),
+    ];
+    steps[0]!.index = 0;
+    steps[1]!.index = 1;
+    steps[0]!.outputs = { passed: 'false' };
+    const { engine, run, completion } = buildEngine('run-retry-rewind', 'job', steps);
+    run.jobs[0].retryIntent = { state: 'started', failedStepId: 'gate' };
+    const next = engine.nextJob.bind(engine);
+    let first = true;
+    engine.nextJob = async () => {
+      const entry = await next();
+      if (first && entry) { first = false; return { ...entry, retryAttempt: 1 }; }
+      return entry;
+    };
+    mockRunnerExecute.mockImplementation(async (req: any) => ({
+      status: 'success', outputs: req.spec.id === 'step_impl' ? { passed: 'true' } : {},
+    }));
+    const worker = await startWorker(engine);
+    const running = worker.start();
+    await timeout(completion.promise, 'retry rewind');
+    await worker.stop();
+    await running;
+    expect(mockRunnerExecute.mock.calls.filter((call: any[]) => call[0].spec.id === 'step_impl')).toHaveLength(1);
   });
 
   it('resets target and subsequent steps and re-runs them', async () => {

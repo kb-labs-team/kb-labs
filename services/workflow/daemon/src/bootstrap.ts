@@ -181,6 +181,7 @@ export async function setup({
     ...(process.env.GATEWAY_INTERNAL_SECRET ? {} : { activityTenantId: "local" }),
     cache: platform.cache,
     storage: platform.storage,
+    documentDatabase: platform.documentDatabase,
     events: platform.eventBus,
     logger: createWorkflowLogger("engine", "workflow.engine"),
     analytics: platform.analytics,

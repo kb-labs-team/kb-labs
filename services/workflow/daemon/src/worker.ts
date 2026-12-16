@@ -15,7 +15,7 @@ import type { SecretProvider } from "@kb-labs/workflow-engine";
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
 import { isRetryableWorkflowAdmissionError } from './project-workflow-admission.js';
 import { logDiagnosticEvent } from "@kb-labs/core-platform";
-import { isTerminal } from "@kb-labs/workflow-constants";
+import { assertTransition, isTerminal } from "@kb-labs/workflow-constants";
 import { getJobSecretNames, getStepSecretNames, requireWorkflowId } from "@kb-labs/workflow-contracts";
 import type {
   ExecutionTarget,
@@ -325,7 +325,18 @@ export async function createWorkflowWorker(
       ...(run.secrets ?? []),
       ...getJobSecretNames(job),
     ]);
-    const jobSecrets = await secretProvider.resolve([...declaredJobSecretNames]);
+    let jobSecrets: Awaited<ReturnType<typeof secretProvider.resolve>>;
+    try {
+      jobSecrets = await secretProvider.resolve([...declaredJobSecretNames]);
+    } catch (error) {
+      if (entry.retryAttempt === undefined) { throw error; }
+      // The intent remains durable; allow other work to run before retrying preparation.
+      await engine.rescheduleJob(entry, 5000);
+      workerLogger.warn("Durable retry preparation deferred", {
+        runId: entry.runId, jobId: entry.jobId, attempt: entry.retryAttempt,
+      });
+      return true;
+    }
     registerProcessSensitiveValues(Object.values(jobSecrets));
     const jobLogger = createContextLogger(logger, {
       applicationId: "workflow-daemon",
@@ -359,8 +370,15 @@ export async function createWorkflowWorker(
     // terminalize a dequeued job after the earlier read above; in that case
     // discard this stale queue entry and release its in-process claim.
     let started: boolean | void;
+    const acceptStartedJob = (claimed: ClaimedRun['jobs'][number]) => { job = claimed };
     try {
-      started = await engine.markJobStarted(run.id, job.id);
+      if (entry.continuationSequence !== undefined) {
+        started = await engine.markJobStarted(run.id, job.id, undefined, entry.continuationSequence, undefined, acceptStartedJob);
+      } else if (entry.retryAttempt !== undefined) {
+        started = await engine.markJobStarted(run.id, job.id, entry.retryAttempt, undefined, undefined, acceptStartedJob);
+      } else {
+        started = await engine.markJobStarted(run.id, job.id, undefined, undefined, entry.queuedSequence ?? -1, acceptStartedJob);
+      }
     } catch (error) {
       if (!isRetryableWorkflowAdmissionError(error)) { throw error; }
       await engine.rescheduleJob(entry, 1000);
@@ -482,7 +500,7 @@ export async function createWorkflowWorker(
           runWorkspace = rootPath;
           provisionedWorkspaceId = ws.workspaceId;
           executionWorkspaceId = ws.workspaceId;
-          await engine.getStateStore().updateRun(run.id, (draft) => {
+          await engine.getStateStore().updateRunIfRetrying(run.id, (draft) => {
             draft.metadata = {
               ...(draft.metadata ?? {}),
               executionWorkspace: {
@@ -493,6 +511,7 @@ export async function createWorkflowWorker(
               },
               workspaceOwnerRunId: run.id,
             };
+            return true;
           });
           jobLogger.info("Workspace provisioned", {
             workspaceId: ws.workspaceId,
@@ -528,6 +547,7 @@ export async function createWorkflowWorker(
 
     // Create job execution promise for graceful shutdown tracking
 
+    let failedStepId: string | undefined;
     let failedStepFailure:
       | import("@kb-labs/core-contracts").ClassifiedFailure
       | undefined;
@@ -543,7 +563,11 @@ export async function createWorkflowWorker(
         // - Steps may have side effects that depend on order
         // - Workflow semantics require sequential execution
         let wasCancelled = false;
+        const retryStepIndex = entry.retryAttempt !== undefined && job.retryIntent?.state === 'started' && job.retryIntent.failedStepId
+          ? job.steps.findIndex((step) => step.id === job.retryIntent?.failedStepId) : -1;
         for (const step of job.steps) {
+          if (retryStepIndex >= 0 && step.index < retryStepIndex) { continue; }
+          if (step.status === 'failed' && step.continueOnError && step.spec.uses !== 'builtin:workspace-patch') { continue; }
           if (step.status === "success") {
             continue; // Skip already completed steps
           }
@@ -584,6 +608,7 @@ export async function createWorkflowWorker(
             });
             return;
           }
+          if ((await engine.assertJobExecutionLease?.(run.id, job.id)) === false) { return; }
 
           const exprCtx: ExpressionContext = {
             env: freshRun?.env ?? {},
@@ -837,6 +862,7 @@ export async function createWorkflowWorker(
 
           // --- Handle builtin:gate ---
           if (step.spec.uses === "builtin:gate") {
+            if (!(await engine.markStepStarted(run.id, job.id, step.id))) { return; }
             const gateInput = (interpolatedWith ?? {}) as unknown as GateInput;
             // Iteration counter lives in step.metadata so it survives restarts without
             // polluting run.metadata. Runs started before this change lose their counter
@@ -1048,6 +1074,7 @@ export async function createWorkflowWorker(
 
           // Delegate execution to the execution plane.
           // The platform handles provisioning (workspace, environment, cleanup) transparently.
+          if ((await engine.assertJobExecutionLease?.(run.id, job.id)) === false) { return; }
           let result: StepExecutionResult;
           if (interpolatedSpec.uses === 'builtin:workspace-patch') {
             const patchStartedAt = Date.now();
@@ -1129,15 +1156,12 @@ export async function createWorkflowWorker(
                 // See: services/workflow/docs/adr/0019-log-stream-separation.md
                 loggerOverride: safeStepLogger,
                 onProcessStarted: async (identity) => {
-                  const updated = await engine.getStateStore().updateStep(run.id, job.id, step.id, (draft) => {
-                    if (execution?.signal?.aborted) {return;}
-                    draft.processIdentity = identity;
-                  });
+                  const updated = !execution?.signal?.aborted
+                    && await engine.recordStepProcessIdentity(run.id, job.id, step.id, identity);
                   if (execution?.signal?.aborted) {
                     throw new Error('Workflow step was cancelled before its shell identity could be registered.');
                   }
-                  if (!updated || updated.processIdentity?.pid !== identity.pid
-                    || updated.processIdentity.startTime !== identity.startTime) {
+                  if (!updated) {
                     throw new Error('Failed to persist the workflow shell process identity.');
                   }
                 },
@@ -1207,9 +1231,6 @@ export async function createWorkflowWorker(
 
             // Mark step as failed (sets finishedAt timestamp + error)
             await engine.markStepFailed(run.id, job.id, step.id, error, result.outputs);
-            failedStepFailure = result.failure;
-            failedStepRetry = step.spec.retry;
-
             safeStepLogger.error("Step failed", error, {
               runId: run.id,
               jobId: job.id,
@@ -1232,6 +1253,9 @@ export async function createWorkflowWorker(
               );
               continue;
             }
+            failedStepId = step.id;
+            failedStepFailure = result.failure;
+            failedStepRetry = step.spec.retry;
             throw error;
           }
 
@@ -1315,6 +1339,7 @@ export async function createWorkflowWorker(
           err,
           failedStepFailure,
           retryPolicy,
+          failedStepId,
         );
 
         // Track job processing failed
@@ -1614,141 +1639,73 @@ async function applyGateRestart(
   const stateStore = engine.getStateStore();
   const scheduler = engine.getScheduler();
 
-  // Persist iteration counter on the gate step. The step reset below clears
-  // status/timing/outputs but NOT metadata, so the counter survives.
-  await stateStore.updateStep(run.id, job.id, step.id, (draft) => {
-    draft.metadata = { ...(draft.metadata ?? {}), iterations: nextIteration };
-  });
-
-  // Merge rework feedback into trigger.payload so the restarted job's steps can
-  // read it via ${{ trigger.payload.* }} — this survives the reset (whereas
-  // steps.*.outputs do not, once the producing steps are reset to queued).
-  if (context) {
-    await engine.updateRun(run.id, (draft) => {
-      const payload = (draft.trigger.payload ?? {}) as Record<string, unknown>;
-      Object.assign(payload, context);
-      draft.trigger.payload = payload;
-      return draft;
-    });
-  }
-
-  // Is restartFrom a step in THIS job (same-job) or another job by name (cross-job)?
-  const sameJobTarget = job.steps.some(
-    (s) => s.spec.id === restartFrom || s.id === restartFrom,
-  );
-
-  if (!sameJobTarget) {
-    // ── Cross-job restart (e.g. quality gate → agent-execute) ────────────────
-    // Reset the target job and every job transitively downstream of it
-    // (including this gate's own job), then re-enqueue the target. When it
-    // completes, the engine releases its blocked dependents in DAG order:
-    // agent re-runs (with feedback) → quality re-runs → gate re-evaluates.
-    const fresh = (await engine.getRun(run.id)) ?? run;
-    const resetNames = new Set<string>([restartFrom]);
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const j of fresh.jobs) {
-        if (resetNames.has(j.jobName)) {
-          continue;
-        }
-        if ((j.needs ?? []).some((n) => resetNames.has(n))) {
-          resetNames.add(j.jobName);
-          changed = true;
+  const updated = await stateStore.updateRunIfRetrying(run.id, (draft) => {
+    const gateJob = draft.jobs.find((candidate) => candidate.id === job.id)
+    const gate = gateJob?.steps.find((candidate) => candidate.id === step.id)
+    if (!gateJob || !gate || gateJob.status !== 'running' || isTerminal(draft.status, 'run')
+        || (gateJob.executionOwnerId && gateJob.executionOwnerId !== engine.instanceId)) { return false }
+    gate.metadata = { ...(gate.metadata ?? {}), iterations: nextIteration }
+    if (context) {
+      draft.trigger.payload = { ...((draft.trigger.payload ?? {}) as Record<string, unknown>), ...context }
+    }
+    const sameJobTarget = gateJob.steps.some((s) => s.spec.id === restartFrom || s.id === restartFrom)
+    const resetNames = new Set<string>(sameJobTarget ? [gateJob.jobName] : [restartFrom])
+    if (!sameJobTarget) {
+      let changed = true
+      while (changed) {
+        changed = false
+        for (const candidate of draft.jobs) {
+          if (!resetNames.has(candidate.jobName) && candidate.needs?.some((name) => resetNames.has(name))) {
+            resetNames.add(candidate.jobName)
+            changed = true
+          }
         }
       }
     }
-
-    for (const rj of fresh.jobs) {
-      if (!resetNames.has(rj.jobName)) {
-        continue;
+    const resetJobs = draft.jobs.filter((candidate) => resetNames.has(candidate.jobName))
+    if (!resetJobs.length || !resetNames.has(gateJob.jobName)
+        || resetJobs.some((candidate) => candidate.terminationPending
+          || (candidate.status === 'running' && candidate.id !== gateJob.id))) {
+      throw new Error('Gate restart target is unavailable or still running')
+    }
+    if (sameJobTarget) {
+      assertTransition('step', gate.status, 'success')
+      gate.status = 'success'
+      gate.outputs = outputs
+      gate.finishedAt = new Date().toISOString()
+    }
+    for (const candidate of resetJobs) {
+      const start = sameJobTarget ? candidate.steps.findIndex((s) => s.spec.id === restartFrom || s.id === restartFrom) : 0
+      if (start < 0) { throw new Error('Gate restart step was not found') }
+      for (const reset of candidate.steps.slice(start)) {
+        assertTransition('step', reset.status, 'queued', { allowReset: true })
+        reset.status = 'queued'
+        reset.startedAt = reset.finishedAt = reset.error = reset.outputs = reset.processIdentity = undefined
+        reset.eventSequence = draft.eventSequence
       }
-      // A reset job re-blocks only on needs that are themselves being reset;
-      // dependencies outside the reset set already completed and stay satisfied.
-      const pending = (rj.needs ?? []).filter((n) => resetNames.has(n));
-      for (const s of rj.steps) {
-        // allowReset: a gate restart can reset steps that already succeeded
-        // (redoing prior work after rework feedback) — that's a deliberate
-        // bulk reset, not a normal forward transition.
-        await stateStore.transitionStep(run.id, rj.id, s.id, "queued", (draft) => {
-          draft.startedAt = undefined;
-          draft.finishedAt = undefined;
-          draft.error = undefined;
-          draft.outputs = undefined;
-        }, { allowReset: true });
-      }
-      // allowReset: same reasoning — a previously succeeded/cancelled job
-      // can be reset back to queued for a re-run.
-      await stateStore.transitionJob(run.id, rj.id, "queued", (draft) => {
-        draft.startedAt = undefined;
-        draft.finishedAt = undefined;
-        draft.pendingDependencies = [...pending];
-        draft.blocked = pending.length > 0;
-      }, { allowReset: true });
+      assertTransition('job', candidate.status, 'queued', { allowReset: true })
+      candidate.status = 'queued'
+      candidate.startedAt = candidate.finishedAt = candidate.error = undefined
+      candidate.retryIntent = undefined
+      candidate.executionOwnerId = undefined
+      candidate.eventSequence = draft.eventSequence
+      const pending = sameJobTarget ? [] : (candidate.needs ?? []).filter((name) => resetNames.has(name))
+      candidate.pendingDependencies = pending
+      candidate.blocked = pending.length > 0
     }
-
-    const refreshed = await engine.getRun(run.id);
-    const targetJob = refreshed?.jobs.find((j) => j.jobName === restartFrom);
-    if (targetJob && !targetJob.blocked) {
-      await scheduler.enqueueJob(
-        run.id,
-        targetJob,
-        targetJob.priority ?? "normal",
-      );
-    }
-    stepLogger.warn("[gate] Cross-job restart re-enqueued target", {
-      runId: run.id,
-      restartFrom,
-      iteration: nextIteration,
-      resetJobs: [...resetNames],
-    });
-    return;
-  }
-
-  // ── Same-job restart ───────────────────────────────────────────────────────
-  await engine.markStepCompleted(run.id, job.id, step.id, outputs);
-
-  let foundTarget = false;
-  for (const s of job.steps) {
-    if (s.spec.id === restartFrom || s.id === restartFrom) {
-      foundTarget = true;
-    }
-    if (foundTarget) {
-      // allowReset: same as the cross-job case — resetting an already-
-      // succeeded step back to queued for a restart iteration.
-      await stateStore.transitionStep(run.id, job.id, s.id, "queued", (draft) => {
-        draft.startedAt = undefined;
-        draft.finishedAt = undefined;
-        draft.error = undefined;
-        draft.outputs = undefined;
-      }, { allowReset: true });
+    return true
+  })
+  if (!updated) { return }
+  // The committed generation is the only one eligible for dispatch. Startup
+  // reconciliation also recovers a crash between this write and enqueue.
+  for (const candidate of updated.jobs) {
+    if (candidate.status === 'queued' && !candidate.blocked
+        && candidate.eventSequence === updated.eventSequence) {
+      await scheduler.enqueueJob(run.id, candidate, candidate.priority ?? 'normal')
     }
   }
+  stepLogger.info('[gate] Restart applied', { runId: run.id, restartFrom, iteration: nextIteration })
 
-  // The job itself is still 'running' at this point (this is happening
-  // inside its own in-flight step loop) — running -> queued is an ordinary
-  // legal transition, no reset needed.
-  await stateStore.transitionJob(run.id, job.id, "queued", (draft) => {
-    draft.startedAt = undefined;
-    draft.finishedAt = undefined;
-  });
-
-  const updatedRun = await engine.getRun(run.id);
-  const updatedJob = updatedRun?.jobs.find((j) => j.id === job.id);
-  if (updatedJob) {
-    await scheduler.enqueueJob(
-      run.id,
-      updatedJob,
-      updatedJob.priority ?? "normal",
-    );
-    stepLogger.info("[gate] Job re-enqueued for restart", {
-      runId: run.id,
-      jobId: job.id,
-      jobName: job.jobName,
-      iteration: nextIteration,
-      restartFrom,
-    });
-  }
 }
 
 function inferWorkspaceProvisionReasonCode(message: string) {

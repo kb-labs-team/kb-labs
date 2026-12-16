@@ -85,9 +85,10 @@ describe("workflow analytics adapter wiring", () => {
       forOperation() { return this; },
       with() { return this; },
     };
+    const documentDatabase = {};
     const platform = {
       isConfigured: () => true,
-      cache: {}, storage: {}, eventBus: {}, analytics, snapshotManager: {},
+      cache: {}, storage: {}, documentDatabase, eventBus: {}, analytics, snapshotManager: {},
     };
     const stop = await setup({
       platform,
@@ -115,6 +116,7 @@ describe("workflow analytics adapter wiring", () => {
     } as never);
 
     expect(mocks.engineOptions?.analytics).toBe(analytics);
+    expect(mocks.engineOptions?.documentDatabase).toBe(documentDatabase);
     await stop();
   });
 });

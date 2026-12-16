@@ -70,9 +70,11 @@ export async function withLock<T>(cache: ICache, lockKey: string, fn: () => Prom
   try {
     return await fn()
   } finally {
-    const current = await cache.get<string>(lockKey)
-    if (current === token) {
-      await cache.delete(lockKey)
-    }
+    // A cache outage during release must not mask a successful durable write
+    // (or replace the original error). The lock expires on its own.
+    try {
+      const current = await cache.get<string>(lockKey)
+      if (current === token) { await cache.delete(lockKey) }
+    } catch { /* TTL releases the lock */ }
   }
 }
