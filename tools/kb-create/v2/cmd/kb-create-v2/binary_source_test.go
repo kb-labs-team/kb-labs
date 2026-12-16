@@ -384,6 +384,9 @@ func TestCanaryDownloadPhaseUsesBothSources(t *testing.T) {
 		for j := range p.Binaries {
 			p.Binaries[j].SHA256 = hash
 		}
+		for j := range p.AdapterRefs {
+			p.AdapterRefs[j].SHA256 = hash
+		}
 	}
 	for i := range source.SDKs {
 		source.SDKs[i].SHA256 = hash

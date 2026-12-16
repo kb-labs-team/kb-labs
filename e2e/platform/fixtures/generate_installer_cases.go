@@ -29,7 +29,8 @@ func fixtureCatalog(hasRunnerBinary bool, runnerOS, runnerArch string) catalog.C
 		ID: "platform", Version: fixtureVersion, Package: "@kb/fixture-platform",
 		Tarball: "https://example.test/fixture-platform.tgz", SHA256: "fixture-platform-sha256",
 		SDKRange: ">=3.0.0 <4.0.0", Host: &contracts.HostSpec{Command: "node_modules/.bin/kb-host", HealthURL: "http://127.0.0.1:4000/health"},
-		Profiles: map[string]contracts.ServiceGraph{"default": {PlatformVersion: fixtureVersion}},
+		Profiles:    map[string]contracts.ServiceGraph{"default": {PlatformVersion: fixtureVersion}},
+		AdapterRefs: []catalog.AdapterRef{{ID: "fixture-adapter", Package: "@kb/fixture-adapter", Version: "1.0.0", SHA256: "fixture-adapter"}},
 	}
 	if hasRunnerBinary {
 		platform.Binaries = []catalog.Binary{{ID: "kb-create", OS: runnerOS, Arch: runnerArch, URL: "https://example.test/kb-create", SHA256: "fixture-binary-sha256", Filename: "kb-create"}}

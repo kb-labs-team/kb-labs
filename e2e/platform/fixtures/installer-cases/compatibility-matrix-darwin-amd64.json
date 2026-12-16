@@ -1,6 +1,6 @@
 {
   "schema": "kb.create.release-index/v2",
-  "digest": "f3ec3f637525a7870f595085d996a6db2fd282d8f289061bb682f5cc76db2e64",
+  "digest": "6b9e05dacf896bcbc41ff937aac3f5ca62642a1ad0fc8e3d15f9501ac7721300",
   "channels": {
     "stable": "3.2.0"
   },
@@ -165,6 +165,14 @@
           "url": "https://example.test/kb-create",
           "sha256": "fixture-binary-sha256",
           "filename": "kb-create"
+        }
+      ],
+      "adapterRefs": [
+        {
+          "id": "fixture-adapter",
+          "package": "@kb/fixture-adapter",
+          "version": "1.0.0",
+          "sha256": "fixture-adapter"
         }
       ]
     }
