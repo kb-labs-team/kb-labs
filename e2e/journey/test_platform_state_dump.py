@@ -60,7 +60,7 @@ class PlatformStateDumpTests(unittest.TestCase):
             (diagnostics / "apply.json").write_text(json.dumps({
                 "stage": "apply", "error": {"code": "KB_MARKETPLACE_INSTALL_FAILED",
                 "reason": "PNPM_OBSERVED_ERRNO_ENOENT Authorization: Bearer private-value",
-                "hint": "Cookie: session=private-value", "meta": {"packageManagerStage": "pnpm-add",
+                "hint": "Cookie: session=private-value", "details": {"packageManagerStage": "pnpm-add",
                 "packageManagerErrno": "ENOENT", "packageManagerDiagnostic": "PNPM_OBSERVED_ERRNO_ENOENT",
                 "packageManagerPathCategory": "store Authorization: Bearer private-value", "token": "private-value"}},
             }))

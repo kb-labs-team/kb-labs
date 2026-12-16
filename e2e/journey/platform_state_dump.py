@@ -156,7 +156,9 @@ def _write_installer_dossier_summaries(root: Path, destination: Path) -> list[tu
             if not isinstance(error, dict) or error.get("code") not in _INSTALLER_ERROR_CODES:
                 continue
             summary: dict[str, Any] = {"schema": "kb.journey.installer-failure-summary/v1", "stage": "apply", "errorCode": error["code"]}
-            meta = error.get("meta")
+            # diag.Diag.MarshalJSON writes its Meta map as canonical envelope
+            # details, not as the Go field name.
+            meta = error.get("details")
             if isinstance(meta, dict):
                 fields = {key: meta[key] for key, allowed in _PACKAGE_MANAGER_FIELDS.items()
                           if isinstance(meta.get(key), str) and meta[key] in allowed}
