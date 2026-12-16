@@ -30,6 +30,9 @@ cleanup() {
     fi
     if ! journey_release_native_lock; then status=1; fi
     if [[ -n "$native_root" && "$native_cleanup_safe" == 1 ]]; then
+      # Go module downloads make directories read-only. Only adjust directories
+      # in this run's isolated temporary root before removing it.
+      find "$native_root" -type d -exec chmod u+w {} + || status=1
       rm -rf "$native_root" || status=1
     elif [[ -n "$native_root" ]]; then
       echo "Native dependency-install state preserved at $native_root" >&2
