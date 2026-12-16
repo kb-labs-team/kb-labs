@@ -49,10 +49,11 @@ const testDeliveryTarget = Object.values(platformFlowPolicies)
   .find(target => target.kind === 'test');
 if (!testDeliveryTarget) throw new Error('Platform flow must declare a test delivery target');
 const registry = testDeliveryTarget.registry;
-const publicDeliveryTarget = Object.values(platformFlowPolicies)
-  .flatMap(policy => Object.values(policy.deliveryTargets))
-  .find(target => target.kind === 'public');
-if (!publicDeliveryTarget) throw new Error('Platform flow must declare a public delivery target');
+const stableDeliveryTargetName = platformFlowPolicies.platform.channelDeliveryTargets.stable;
+const stableDeliveryTarget = platformFlowPolicies.platform.deliveryTargets[stableDeliveryTargetName];
+if (!stableDeliveryTarget || stableDeliveryTarget.kind !== 'public') {
+  throw new Error('Platform stable channel must declare a public delivery target');
+}
 const packageName = '@kb-labs/fixture';
 const packageVersion = '1.0.0';
 const tarball = 'kb-labs-fixture-1.0.0.tgz';
@@ -211,12 +212,13 @@ describe('release:deliver candidate bundle', () => {
       'candidate-id': trusted.candidateId,
       commit: trusted.commit,
       version: trusted.version,
-      target: 'npm',
+      target: stableDeliveryTargetName,
       json: true,
     } }));
 
-    expect(result).toMatchObject({ success: true, registry: publicDeliveryTarget.registry });
-    expect(publishPackagesProgrammatic).toHaveBeenCalledWith(expect.objectContaining({ registry: publicDeliveryTarget.registry }));
+    expect(stableDeliveryTarget.registry).toBe('https://npm.kblabs.ru');
+    expect(result).toMatchObject({ success: true, registry: stableDeliveryTarget.registry });
+    expect(publishPackagesProgrammatic).toHaveBeenCalledWith(expect.objectContaining({ registry: stableDeliveryTarget.registry }));
   });
 
   // case: S-284.5
