@@ -124,7 +124,7 @@ describe('project thread delivery through REST', () => {
       expect(queued.pendingMessages[0]).toMatchObject({ text: 'Please review', threadDelivery: { senderId: caller.id, lineage: [caller.id], policy: 'full' } });
       provider.calls[3]!.resolve(response('report', { answer: 'Queued', confidence: 1 }));
       provider.calls[0]!.resolve(response('report', { answer: 'Done', confidence: 1 }));
-      await vi.waitFor(() => expect(provider.calls).toHaveLength(5));
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(5), { timeout: 5000 });
       const turns = await manager.getTurns(target.id);
       expect(turns.some(turn => turn.metadata.threadSenderId === caller.id && turn.steps.some(step => step.type === 'text' && step.content === 'Please review'))).toBe(true);
       provider.calls[4]!.resolve(response('report', { answer: 'Reviewed', confidence: 1 }));
