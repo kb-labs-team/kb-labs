@@ -205,6 +205,28 @@ func TestMachineBootstrapperSerializesSafeFailureInDossier(t *testing.T) {
 }
 
 // case: S-054.26
+func TestMachineBootstrapperSerializesEnoentShapeInDossier(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"failed","details":{"packageManagerStage":"pnpm-add","packageManagerDiagnostic":"PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDOUT_NDJSON_STACK"}}}`)
+	diagnostic := contracts.MarketplaceInstallDiagnostic("release-pinned adapters", "configured Marketplace sources", err)
+	envelope, envelopeErr := diag.ToEnvelope(diagnostic)
+	if envelopeErr != nil {
+		t.Fatal(envelopeErr)
+	}
+	data, marshalErr := json.Marshal(diagnostic)
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	var restored diag.Envelope
+	if err := json.Unmarshal(data, &restored); err != nil {
+		t.Fatal(err)
+	}
+	const expected = "PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDOUT_NDJSON_STACK"
+	if envelope.Details["packageManagerDiagnostic"] != expected || restored.Details["packageManagerDiagnostic"] != expected {
+		t.Fatalf("safe ENOENT shape lost in envelope or dossier: %s", data)
+	}
+}
+
+// case: S-054.26
 func TestMachineBootstrapperBridgesTypedPostAddFailureStage(t *testing.T) {
 	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","cause":"Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PNPM_OFFLINE_RECONCILE_FAILED).","details":{"packageManagerDiagnostic":"ERR_PNPM_NO_OFFLINE_META","packageManagerStage":"post-add-manifest","packageManagerErrno":"EISDIR"}}}`)
 	if err == nil || !strings.Contains(err.Error(), "Package manager stage: post-add-manifest.") ||

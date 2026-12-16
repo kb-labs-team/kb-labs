@@ -144,7 +144,7 @@ describe('marketplace-app bootstrap-adapters command', () => {
       '@kb-labs/adapters-fs@2.120.1',
       'Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PNPM_OFFLINE_RECONCILE_FAILED).',
       undefined,
-      [{ operation: 'pnpm.add', stream: 'stderr', exitCode: 1, output: 'PNPM_OBSERVED_ERRNO_ENOENT' }],
+      [{ operation: 'pnpm.add', stream: 'stdout', exitCode: 1, output: 'PNPM_OBSERVED_ERRNO_ENOENT', enoentShape: 'PNPM_ENOENT_STDOUT_NDJSON_STACK' }],
       { primaryFailureCode: 'INSTALL_FAILED', recoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED' },
       { packageManagerStage: 'pnpm-add' },
     );
@@ -168,7 +168,7 @@ describe('marketplace-app bootstrap-adapters command', () => {
       ok: false,
       error: {
         code: 'KB_MARKETPLACE_INSTALL_FAILED',
-        details: { packageManagerDiagnostic: 'PNPM_OBSERVED_ERRNO_ENOENT', packageManagerStage: 'pnpm-add' },
+        details: { packageManagerDiagnostic: 'PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDOUT_NDJSON_STACK', packageManagerStage: 'pnpm-add' },
       },
     });
     expect(JSON.parse(output).error.details).not.toHaveProperty('packageManagerErrno');

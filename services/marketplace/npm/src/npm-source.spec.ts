@@ -945,7 +945,7 @@ describe('NpmPackageSource', () => {
       expect(failure).toMatchObject({
         packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT',
         packageManagerSyscall: 'open', packageManagerPathCategory: 'project',
-        details: { packageManagerDiagnostic: 'PNPM_OBSERVED_ERRNO_ENOENT' },
+        details: { packageManagerDiagnostic: expect.stringMatching(/^PNPM_OBSERVED_ERRNO_ENOENT(?:\nPNPM_ENOENT_(?:STDERR|STDOUT)_(?:NDJSON_ERROR|NDJSON_STACK|PLAINTEXT))?$/) },
       });
       expect(JSON.stringify(failure)).not.toContain(root);
       await fs.unlink(failAdd);
@@ -1151,7 +1151,7 @@ describe('NpmPackageSource', () => {
     const storeDir = path.join(os.tmpdir(), 'safe-store-root');
     const source = new NpmPackageSource({ registryUrl: 'https://registry.test/' });
     const diagnostics = (source as unknown as {
-      packageManagerDiagnostics(operation: 'pnpm.add', error: unknown, context: { root: string; cacheDir: string; storeDir: string; nodePath: string; pnpmScript: string }): Array<{ output: string; syscall?: string; pathCategory?: string }>;
+      packageManagerDiagnostics(operation: 'pnpm.add', error: unknown, context: { root: string; cacheDir: string; storeDir: string; nodePath: string; pnpmScript: string }): Array<{ output: string; syscall?: string; pathCategory?: string; enoentShape?: string }>;
     }).packageManagerDiagnostics.bind(source);
     const context = { root, cacheDir, storeDir, nodePath: '/private/runtime/node', pnpmScript: '/private/runtime/pnpm.cjs' };
     const cases = [
@@ -1202,8 +1202,20 @@ describe('NpmPackageSource', () => {
     });
     const nested = diagnostics('pnpm.add', { stdout: pnpmError }, context)[0];
     expect(nested).toMatchObject({ output: 'PNPM_OBSERVED_ERRNO_ENOENT', syscall: 'scandir', pathCategory: 'store' });
+    expect(nested?.enoentShape).toBe('PNPM_ENOENT_STDOUT_NDJSON_ERROR');
     expect(JSON.stringify(nested)).not.toContain(storeDir);
     expect(JSON.stringify(nested)).not.toContain('not-copied');
+    const stackOnly = JSON.stringify({ level: 'error', name: 'pnpm', err: { stack: 'private ENOENT token=secret' } });
+    const streams = diagnostics('pnpm.add', { stderr: 'ENOENT private', stdout: stackOnly }, context);
+    expect(streams[0]).toMatchObject({ stream: 'stderr', enoentShape: 'PNPM_ENOENT_STDERR_PLAINTEXT' });
+    expect(streams[1]).toMatchObject({ stream: 'stdout', enoentShape: 'PNPM_ENOENT_STDOUT_NDJSON_STACK' });
+    expect(JSON.stringify(streams)).not.toContain('token=secret');
+    const conflicting = JSON.stringify({ level: 'error', name: 'pnpm', err: { code: 'EACCES', message: 'ENOENT', stack: 'ENOENT' } });
+    expect(diagnostics('pnpm.add', { stdout: conflicting }, context)[0]).not.toHaveProperty('enoentShape');
+    const outerConflict = JSON.stringify({ level: 'error', name: 'pnpm', code: 'EACCES', err: { stack: 'ENOENT' } });
+    expect(diagnostics('pnpm.add', { stdout: outerConflict }, context)[0]).not.toHaveProperty('enoentShape');
+    expect(diagnostics('pnpm.add', { stdout: 'PNPM_ENOENT_STDOUT_NDJSON_ERROR' }, context)[0])
+      .toMatchObject({ output: 'No recognized pnpm error code' });
     const wrongCode = JSON.stringify({ level: 'error', name: 'pnpm',
       err: { code: 'EACCES', message: `ENOENT: no such file or directory, scandir '${storeDir}/missing-directory'` } });
     expect(diagnostics('pnpm.add', { stdout: wrongCode }, context)[0]).not.toHaveProperty('pathCategory');
@@ -1275,6 +1287,7 @@ describe('NpmPackageSource', () => {
     expect(failure).toMatchObject({
       code: 'INSTALL_FAILED',
       packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT', packageManagerSyscall: 'scandir', packageManagerPathCategory: 'project',
+      details: { packageManagerDiagnostic: 'PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDOUT_PLAINTEXT' },
     });
     expect(JSON.stringify(failure)).not.toContain(root);
     await fs.rm(root, { recursive: true, force: true });

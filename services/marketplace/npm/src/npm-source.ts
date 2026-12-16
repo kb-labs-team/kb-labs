@@ -66,6 +66,7 @@ export interface PackageManagerDiagnostic {
   stream: 'stdout' | 'stderr' | 'none';
   exitCode?: number;
   output: string;
+  enoentShape?: string;
   syscall?: PackageManagerSyscall;
   pathCategory?: PackageManagerPathCategory;
 }
@@ -118,6 +119,11 @@ export class PackageInstallError extends Error {
     failureDiagnostic?: PackageManagerFailureDiagnostic,
   ) {
     super(message, options);
+    const shape = packageManagerDiagnostics
+      .map(diagnostic => diagnostic.enoentShape)
+      .filter((value): value is string => !!value && SAFE_PNPM_ENOENT_SHAPES.has(value))
+      .sort((a, b) => Number(b.endsWith('_NDJSON_ERROR')) - Number(a.endsWith('_NDJSON_ERROR')) ||
+        Number(b.endsWith('_NDJSON_STACK')) - Number(a.endsWith('_NDJSON_STACK')))[0];
     this.name = 'PackageInstallError';
     this.code = code;
     this.spec = spec;
@@ -141,7 +147,7 @@ export class PackageInstallError extends Error {
         ...(failureDiagnostic.packageManagerPathCategory ? { packageManagerPathCategory: failureDiagnostic.packageManagerPathCategory } : {}),
       } : {}),
       ...(packageManagerDiagnostics[0]?.output && packageManagerDiagnostics[0].output !== 'No output captured'
-        ? { packageManagerDiagnostic: packageManagerDiagnostics[0].output.slice(0, 2048) }
+        ? { packageManagerDiagnostic: [packageManagerDiagnostics[0].output, ...(shape ? [shape] : [])].join('\n').slice(0, 2048) }
         : {}),
     };
   }
@@ -185,6 +191,11 @@ const SAFE_PNPM_SIGNALS = new Set([
   'PNPM_OBSERVED_HTTP_502',
   'PNPM_OBSERVED_HTTP_503',
   'PNPM_OBSERVED_HTTP_504',
+]);
+const SAFE_PNPM_ENOENT_SHAPES = new Set([
+  'PNPM_ENOENT_STDERR_NDJSON_ERROR', 'PNPM_ENOENT_STDOUT_NDJSON_ERROR',
+  'PNPM_ENOENT_STDERR_NDJSON_STACK', 'PNPM_ENOENT_STDOUT_NDJSON_STACK',
+  'PNPM_ENOENT_STDERR_PLAINTEXT', 'PNPM_ENOENT_STDOUT_PLAINTEXT',
 ]);
 const SAFE_PNPM_OPERATIONS = new Set(['pnpm.add', 'pnpm.install-repair', 'pnpm.remove', 'unknown']);
 const SAFE_PNPM_STREAMS = new Set(['stdout', 'stderr', 'none']);
@@ -603,25 +614,59 @@ export class NpmPackageSource implements MarketplaceSource {
     if (stderr) { streams.push('stderr'); }
     if (stdout) { streams.push('stdout'); }
     if (streams.length === 0) { streams.push('none'); }
+    const shapes = operation === 'pnpm.add' ? {
+      stderr: packageManagerEnoentShape(stderr, 'STDERR'),
+      stdout: packageManagerEnoentShape(stdout, 'STDOUT'),
+    } : { stderr: undefined, stdout: undefined };
     const nodeFailure = operation === 'pnpm.add' && pathContext
       ? classifyNodeEnoent(error, `${stderr}\n${stdout}`, pathContext)
       : undefined;
-    return streams.map(stream => ({
-      operation,
-      stream,
-      ...(exitCode === undefined ? {} : { exitCode }),
-      output: stream === 'stderr'
+    return streams.map(stream => {
+      const output = stream === 'stderr'
         ? redactPackageManagerOutput(stderr, this.registrySecrets, this.redactSensitiveValues, timedOut)
         : stream === 'stdout'
           ? redactPackageManagerOutput(stdout, this.registrySecrets, this.redactSensitiveValues, timedOut)
-          : timedOut ? 'PNPM_OPERATION_TIMEOUT' : 'No output captured',
-      ...(nodeFailure ? { syscall: nodeFailure.syscall, pathCategory: nodeFailure.pathCategory } : {}),
-    }));
+          : timedOut ? 'PNPM_OPERATION_TIMEOUT' : 'No output captured';
+      const shape = stream === 'stderr' || stream === 'stdout' ? shapes[stream] : undefined;
+      return {
+        operation,
+        stream,
+        ...(exitCode === undefined ? {} : { exitCode }),
+        output,
+        ...(shape ? { enoentShape: shape } : {}),
+        ...(nodeFailure ? { syscall: nodeFailure.syscall, pathCategory: nodeFailure.pathCategory } : {}),
+      };
+    });
   }
 }
 
 const MAX_PACKAGE_MANAGER_STDERR_LENGTH = 8 * 1024;
 const CREDENTIAL_NAME = /(?:auth|token|password|passwd|secret|credential|api[_-]?key)/i;
+
+// Export only the source and representation of an ENOENT signal. The event,
+// message and stack remain local and are never included in the projection.
+function packageManagerEnoentShape(output: string, stream: 'STDERR' | 'STDOUT'): string | undefined {
+  let plaintext = false;
+  let stack = false;
+  for (const line of packageManagerFailureOutput(output).split(/\r?\n/)) {
+    if (!line.trimStart().startsWith('{')) {
+      if (/\bENOENT\b/.test(line)) { plaintext = true; }
+      continue;
+    }
+    let event: { level?: unknown; name?: unknown; code?: unknown; err?: unknown };
+    try { event = JSON.parse(line) as typeof event; } catch { continue; }
+    if (!event || event.level !== 'error' || event.name !== 'pnpm') { continue; }
+    const err = event.err !== null && typeof event.err === 'object' ? event.err as Record<string, unknown> : {};
+    if (event.code !== undefined && err.code !== undefined && event.code !== err.code) { continue; }
+    const code = event.code ?? err.code;
+    if (code !== undefined && code !== 'ENOENT') { continue; }
+    if (err.code === 'ENOENT') {
+      return `PNPM_ENOENT_${stream}_NDJSON_ERROR`;
+    }
+    if (typeof err.stack === 'string' && /\bENOENT\b/.test(err.stack)) { stack = true; }
+  }
+  return stack ? `PNPM_ENOENT_${stream}_NDJSON_STACK` : plaintext ? `PNPM_ENOENT_${stream}_PLAINTEXT` : undefined;
+}
 
 type PackageManagerPathContext = { root: string; cacheDir?: string; storeDir?: string; nodePath?: string; pnpmScript?: string };
 
