@@ -1296,7 +1296,7 @@ describe('NpmPackageSource', () => {
     expect(failure).toMatchObject({
       code: 'INSTALL_FAILED',
       packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT', packageManagerSyscall: 'scandir', packageManagerPathCategory: 'project',
-      details: { packageManagerDiagnostic: 'PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDOUT_PLAINTEXT' },
+      details: { packageManagerDiagnostic: 'PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDOUT_PLAIN_SCANDIR' },
     });
     expect(JSON.stringify(failure)).not.toContain(root);
     await fs.rm(root, { recursive: true, force: true });
