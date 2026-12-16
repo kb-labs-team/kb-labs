@@ -1822,7 +1822,7 @@
       "message": "Marketplace could not install {package} through {sourceName}.",
       "hint": "Inspect the correlated Marketplace log, correct the package-manager cause, then run `kb marketplace install {package} --scope {scope}`.",
       "runtimeTemplateParameters": { "sourceName": "optional" },
-      "structuredDetailFields": ["source", "packageManagerDiagnostic", "packageManagerStage", "packageManagerErrno", "packageManagerSyscall", "packageManagerPathCategory"]
+      "structuredDetailFields": ["source", "packageManagerDiagnostic", "packageManagerStage", "packageManagerErrno", "packageManagerSyscall", "packageManagerPathCategory", "diagnosticPath", "logPath"]
     },
     {
       "code": "KB_MARKETPLACE_AUTH_FAILED",
