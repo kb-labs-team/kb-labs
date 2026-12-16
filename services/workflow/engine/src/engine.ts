@@ -125,6 +125,7 @@ export class WorkflowEngine {
   private readonly retryTasks = new Set<Promise<void>>()
   private readonly deferredRetrySelections = new Map<string, number>()
   private readonly activityProgressUpdates = new Map<string, Promise<void>>()
+  private readonly pendingActivityProjections = new Set<string>()
   private disposing = false
   private activityDeliveryRunning = false
 
@@ -228,7 +229,7 @@ export class WorkflowEngine {
     }
     const updated = await this.stateStore.finishRun(runId, status, mutate)
     if (updated) {
-      await this.tryActivity(() => this.finishRunActivity(updated, status === 'success' ? 'completed' : status === 'cancelled' ? 'cancelled' : 'failed'))
+      await this.reconcileTerminalActivity(updated)
       this.logger.info('Workflow run terminal state persisted', { runId, status })
     }
     return updated
@@ -334,6 +335,15 @@ export class WorkflowEngine {
     const context = this.activityContext(run)
     const service = this.options.activityService
     if (!context || !service || !run.activityId) { return }
+    if (status === 'failed') {
+      for (const job of run.jobs) {
+        for (const step of job.steps) {
+          if (step.status === 'failed' && step.activityId) {
+            await this.tryActivity(() => this.publishStepActivity(run.id, job.id, step.id, 'failed'))
+          }
+        }
+      }
+    }
     if (status === 'cancelled') {
       for (const job of run.jobs) {
         for (const step of job.steps) {
@@ -344,11 +354,43 @@ export class WorkflowEngine {
       }
     }
     const current = await service.execute(context, 'activity.read', { id: run.activityId })
-    if (current.record.recordType !== 'activity' || current.record.status === status) { return }
+    if (current.record.recordType !== 'activity') { return }
+    const unknown = status === 'failed' && this.hasUnknownOutcome(run)
+    const outcome = 'External outcome unknown. Inspect the external system before explicitly rerunning the workflow from the CLI.'
+    const actions = status === 'failed' && !unknown ? ['retry'] as const : []
+    if (current.record.status === status && JSON.stringify(current.record.supportedActions) === JSON.stringify(actions)
+        && (!unknown || current.record.outcome === outcome)) { return }
     await service.execute(context, 'activity.update', {
-      id: run.activityId, expectedVersion: current.record.version, patch: { status, progress: this.activityProgress(run), actions: status === 'failed' ? ['retry'] : [] },
-      requestKey: 'workflow:run:' + run.id + ':' + status,
+      id: run.activityId, expectedVersion: current.record.version, patch: {
+        status, progress: this.activityProgress(run), actions: [...actions],
+        ...(unknown ? { outcome } : {}),
+      },
+      requestKey: 'workflow:run:' + run.id + ':' + status + ':projection:' + current.record.version,
     })
+  }
+
+  private async reconcileTerminalActivity(run: WorkflowRun): Promise<void> {
+    if (!this.options.activityService || !run.activityId || !['success', 'failed', 'cancelled'].includes(run.status)) { return }
+    this.pendingActivityProjections.add(run.id)
+    try {
+      await this.finishRunActivity(run, run.status === 'success' ? 'completed' : run.status === 'cancelled' ? 'cancelled' : 'failed')
+      this.pendingActivityProjections.delete(run.id)
+    } catch (error) {
+      if (error !== null && typeof error === 'object' && 'code' in error && error.code === 'NOT_FOUND') {
+        this.pendingActivityProjections.delete(run.id)
+        return
+      }
+      this.logActivityFailure(error)
+    }
+  }
+
+  private hasUnknownOutcome(run: WorkflowRun): boolean {
+    return run.jobs.some(job => this.jobHasUnknownOutcome(job))
+  }
+
+  private jobHasUnknownOutcome(job: JobRun): boolean {
+    return job.steps.some(step => step.error?.details?.['outcome'] === 'unknown'
+      || (step.status === 'failed' && step.error?.details?.['terminationReason'] === 'daemon-restart'))
   }
 
   /** Route the legacy approval endpoint through the same durable decision as other clients. */
@@ -474,7 +516,7 @@ export class WorkflowEngine {
     const parked = await this.stateStore.updateRunIfRetrying(runId, run => {
       if (!this.ownsRun(run) || !run.activityControlState || isTerminal(run.status, 'run')) { return false }
       const job = run.jobs.find(candidate => candidate.id === jobId)
-      if (!job || !['queued', 'running'].includes(job.status)) { return false }
+      if (!job || job.recoveryPending || !['queued', 'running'].includes(job.status)) { return false }
       assertTransition('job', job.status, 'interrupted')
       job.status = 'interrupted'
       job.finishedAt = new Date().toISOString()
@@ -507,14 +549,24 @@ export class WorkflowEngine {
             try {
               const current = await this.getRun(run.id)
               if (!current) { continue }
+              if ((receipt.action === 'pause' || receipt.action === 'cancel' || receipt.action === 'resume')
+                  && current.jobs.some(job => job.recoveryPending || job.terminationPending)) {
+                await service.execute(context, 'activity.control.acknowledge', {
+                  id: receipt.id, outcome: 'rejected', requestKey: 'workflow:control-reject:' + receipt.id,
+                })
+                continue
+              }
               let attemptId: string | undefined
               const action = receipt.action
               if (action === 'pause') {
                 if (isTerminal(current.status, 'run')) { throw new Error('Run already finished') }
-                await this.stateStore.updateRun(run.id, draft => {
+                const pausedDraft = await this.stateStore.updateRunIfRetrying(run.id, draft => {
+                  if (draft.jobs.some(job => job.recoveryPending || job.terminationPending)) { return false }
                   draft.activityControlState = 'paused'
                   draft.activityControlReceiptId = receipt.id
+                  return true
                 })
+                if (!pausedDraft) { throw new Error('Workflow recovery is pending') }
                 const paused = await this.getRun(run.id)
                 if (!paused || paused.jobs.some(job => job.status === 'running')) { continue }
                 await this.publishControlState(paused, 'paused', receipt.id)
@@ -531,15 +583,22 @@ export class WorkflowEngine {
                 await this.publishControlState(resumed, 'running', receipt.id)
               } else if (action === 'cancel') {
                 if (!isTerminal(current.status, 'run')) {
-                  await this.stateStore.updateRun(run.id, draft => { draft.activityControlReceiptId = receipt.id })
-                  await this.cancelRun(run.id)
+                  await this.cancelRun(run.id, receipt.id)
                 } else if (current.status !== 'cancelled' || current.activityControlReceiptId !== receipt.id) {
                   throw new Error('Run already finished')
                 }
                 const cancelled = await this.getRun(run.id)
-                if (cancelled?.status !== 'cancelled') { continue }
+                if (cancelled?.status !== 'cancelled' || cancelled.activityControlReceiptId !== receipt.id) {
+                  throw new Error('Cancellation was not committed for this command')
+                }
                 await this.publishControlState(cancelled, 'cancelled', receipt.id)
               } else if (action === 'retry') {
+                if (this.hasUnknownOutcome(current)) {
+                  await service.execute(context, 'activity.control.acknowledge', {
+                    id: receipt.id, outcome: 'rejected', requestKey: 'workflow:control-reject:' + receipt.id,
+                  })
+                  continue
+                }
                 if (current.status !== 'failed') { throw new Error('Run has not failed') }
                 const failedStep = current.jobs.flatMap(job => job.steps).find(step => step.status === 'failed')
                 const attempt = await this.replayRun(run.id, {
@@ -562,7 +621,8 @@ export class WorkflowEngine {
             } catch (error) {
               this.logActivityFailure(error)
               const latest = await this.getRun(run.id)
-              if (latest && isTerminal(latest.status, 'run') && latest.activityControlReceiptId !== receipt.id && receipt.action !== 'retry') {
+              if (latest && (latest.jobs.some(job => job.recoveryPending || job.terminationPending)
+                  || (isTerminal(latest.status, 'run') && latest.activityControlReceiptId !== receipt.id)) && receipt.action !== 'retry') {
                 await service.execute(context, 'activity.control.acknowledge', {
                   id: receipt.id, outcome: 'rejected', requestKey: 'workflow:control-reject:' + receipt.id,
                 }).catch(failure => this.logActivityFailure(failure))
@@ -642,6 +702,14 @@ export class WorkflowEngine {
   }
 
   private async publishStepActivity(runId: string, jobId: string, stepId: string, status: ActivityStatus): Promise<void> {
+    try { await this.publishStepActivityOnce(runId, jobId, stepId, status) }
+    catch (error) {
+      if (error !== null && typeof error === 'object' && 'code' in error && error.code === 'NOT_FOUND') { return }
+      throw error
+    }
+  }
+
+  private async publishStepActivityOnce(runId: string, jobId: string, stepId: string, status: ActivityStatus): Promise<void> {
     const service = this.options.activityService;
     let run = await this.stateStore.getRun(runId);
     if (!service || !run) { return; }
@@ -764,12 +832,12 @@ export class WorkflowEngine {
     }
   }
 
-  async cancelRun(runId: string): Promise<WorkflowOperationResult> {
+  async cancelRun(runId: string, receiptId?: string): Promise<WorkflowOperationResult> {
     this.signalLocalShellCancellation(runId)
     const pending = this.cancellations.get(runId)
     if (pending) { return pending }
 
-    const cancellation = this.cancelRunOnce(runId)
+    const cancellation = this.cancelRunOnce(runId, receiptId)
     this.cancellations.set(runId, cancellation)
     try {
       return await cancellation
@@ -778,7 +846,7 @@ export class WorkflowEngine {
     }
   }
 
-  private async cancelRunOnce(runId: string): Promise<WorkflowOperationResult> {
+  private async cancelRunOnce(runId: string, receiptId?: string): Promise<WorkflowOperationResult> {
     const ancillaryFailures: WorkflowAncillaryFailure[] = []
     const run = await this.getRun(runId)
     if (!run || this.stateStore.isHistoricalRun(run) || isTerminal(run.status, 'run')) {
@@ -793,6 +861,10 @@ export class WorkflowEngine {
 
     try {
       await this.transitionRunTerminal(runId, 'cancelled', (draft) => {
+        if (draft.jobs.some(job => job.recoveryPending || job.terminationPending)) {
+          throw new Error('Workflow recovery is pending; wait for process termination before cancelling')
+        }
+        if (receiptId) { draft.activityControlReceiptId = receiptId }
         draft.finishedAt = new Date().toISOString()
         for (const job of draft.jobs) {
           // Keep the run, jobs, and steps terminal in the same durable write.
@@ -1095,7 +1167,8 @@ export class WorkflowEngine {
           const reset = () => this.stateStore.updateRunIfRetrying(runId, (draft) => {
             if (!this.ownsRun(draft) || isTerminal(draft.status, 'run')) { return false }
             const current = draft.jobs.find((candidate) => candidate.id === jobId)
-            if (!current || current.status !== 'failed' || current.attempt !== expectedAttempt) { return false }
+            if (!current || current.recoveryPending || this.jobHasUnknownOutcome(current)
+                || current.status !== 'failed' || current.attempt !== expectedAttempt) { return false }
             assertTransition('job', current.status, 'queued')
             current.status = 'queued'
             current.error = undefined
@@ -1234,7 +1307,7 @@ export class WorkflowEngine {
       // Gate skip re-enqueues the current running job so its loop can continue
       // from the updated snapshot. Keep that existing running→running path,
       // while refusing to start work after cancellation terminalizes the run.
-      if (!job || job.blocked) { return false }
+      if (!job || job.blocked || job.recoveryPending || this.jobHasUnknownOutcome(job)) { return false }
       if (this.options.documentDatabase && job.status === 'queued' && queuedSequence !== undefined
           && queuedSequence !== job.eventSequence) { return false }
       if (retryAttempt !== undefined) {
@@ -1537,7 +1610,7 @@ export class WorkflowEngine {
    * Mark step as started (running).
    */
   private canWriteJobExecution(job: JobRun | undefined): boolean {
-    return !!job && (!this.options.documentDatabase || (job.status === 'running'
+    return !!job && !job.recoveryPending && (!this.options.documentDatabase || (job.status === 'running'
       && job.executionOwnerId === this.instanceId
       && (job.retryIntent?.state !== 'started' || job.retryIntent.ownerInstanceId === this.instanceId)))
   }
@@ -1795,7 +1868,7 @@ export class WorkflowEngine {
     await this.stateStore.updateRunIfRetrying(runId, (run) => {
       if (run.activityControlState || isTerminal(run.status, 'run')) { return false }
       const job = run.jobs.find(candidate => candidate.id === jobId)
-      if (!job || job.status !== 'interrupted') { return false }
+      if (!job || job.recoveryPending || job.status !== 'interrupted') { return false }
       assertTransition('job', job.status, 'queued')
       job.status = 'queued'
       job.startedAt = undefined
@@ -1815,7 +1888,7 @@ export class WorkflowEngine {
     await this.stateStore.updateRunIfRetrying(runId, (run) => {
       if (isTerminal(run.status, 'run')) { return false }
       const job = run.jobs.find((candidate) => candidate.id === jobId)
-      if (!job || job.status !== 'waiting_child') { return false }
+      if (!job || job.recoveryPending || job.status !== 'waiting_child') { return false }
       assertTransition('job', job.status, 'queued')
       job.status = 'queued'
       job.finishedAt = undefined
@@ -1937,13 +2010,32 @@ export class WorkflowEngine {
 
   private async reconcileDurableRuns(recoverDispatch: boolean): Promise<void> {
     if (!this.options.documentDatabase) { return }
+    if (!recoverDispatch) {
+      for (const id of this.pendingActivityProjections) {
+        const run = await this.stateStore.getRun(id)
+        if (run) { await this.reconcileTerminalActivity(run) }
+        else { this.pendingActivityProjections.delete(id) }
+      }
+    }
     const runIds = recoverDispatch ? await this.stateStore.getAllRunIds() : await this.stateStore.getStartedRetryRunIds()
     for (const runId of runIds) {
       const run = await this.stateStore.getRun(runId)
       if (!run || !this.ownsRun(run)) { continue }
       const pendingRecovery = run.jobs.filter((job) => job.recoveryPending || job.terminationPending).map((job) => job.id)
       if (pendingRecovery.length) { await this.recoverAbandonedJobs(runId, pendingRecovery) }
-      if (isTerminal(run.status, 'run')) { continue }
+      if (pendingRecovery.length) {
+        const refreshed = await this.stateStore.getRun(runId)
+        if (refreshed && isTerminal(refreshed.status, 'run')) {
+          await this.reconcileTerminalActivity(refreshed)
+          continue
+        }
+      }
+      if (isTerminal(run.status, 'run')) {
+        if (run.status === 'failed' || run.status === 'success' || run.status === 'cancelled') {
+          await this.reconcileTerminalActivity(run)
+        }
+        continue
+      }
       const abandoned = [] as string[]
       for (const job of run.jobs) {
         const owner = job.executionOwnerId ?? job.retryIntent?.ownerInstanceId
@@ -2066,7 +2158,7 @@ export class WorkflowEngine {
           if (hasRunningJob) {
             await this.stateStore.updateRun(runId, (draft) => {
               for (const job of draft.jobs) {
-                if (job.status === 'running' && !job.executionOwnerId && job.retryIntent?.state !== 'started') {
+                if (job.status === 'running' && !job.recoveryPending && !job.executionOwnerId && job.retryIntent?.state !== 'started') {
                   job.status = 'interrupted'
                   job.finishedAt = now
                   for (const step of job.steps) {
@@ -2129,6 +2221,7 @@ export class WorkflowEngine {
   private async failAbandonedJobs(
     runId: string, jobIds: string[], finishedAt: string,
     expected?: Map<string, { owner: string | undefined; attempt: number }>,
+    finalize = false,
   ): Promise<string[]> {
     const failed: string[] = []
     const retained: Array<{ jobId: string; jobStatus: JobRun['status'] }> = []
@@ -2145,15 +2238,21 @@ export class WorkflowEngine {
           retained.push({ jobId, jobStatus: job.status })
           continue
         }
-        job.terminationPending = job.steps.some((step) => step.status === 'running' && !!step.processIdentity) || undefined
+        if (!finalize) {
+          job.terminationPending = job.steps.some((step) => step.status === 'running' && !!step.processIdentity) || undefined
+          job.recoveryPending = true
+          failed.push(jobId)
+          continue
+        }
+        if (!job.recoveryPending) { continue }
         job.recoveryPending = true
         for (const step of job.steps) {
           if (step.status !== 'running') { continue }
           assertTransition('step', step.status, 'failed')
           step.status = 'failed'
           step.error = {
-            message,
-            details: { terminationReason: 'daemon-restart', processIdentity: step.processIdentity },
+            message: `${message}; outcome unknown. Inspect the external system before explicitly rerunning.`,
+            details: { terminationReason: 'daemon-restart', outcome: 'unknown', processIdentity: step.processIdentity },
           }
           step.finishedAt = finishedAt
           step.eventSequence = run.eventSequence
@@ -2214,10 +2313,11 @@ export class WorkflowEngine {
   }
 
   private async recoverAbandonedJobs(runId: string, jobIds: string[]): Promise<void> {
-    // The failed revision contains the process identity captured by the CAS.
+    // The recovery marker fences the previous owner while preserving process identity.
     const committed = await this.stateStore.getRun(runId)
     if (!committed) { return }
     await this.terminateAbandonedProcesses(committed, jobIds)
+    await this.failAbandonedJobs(runId, jobIds, new Date().toISOString(), undefined, true)
     for (const job of committed.jobs.filter((candidate) => jobIds.includes(candidate.id))) {
       await this.cancelDownstreamJobs(runId, job.jobName, 'Daemon restarted — run was abandoned')
     }
@@ -2255,19 +2355,27 @@ export class WorkflowEngine {
         if (!run || !this.ownsRun(run)) { return 0 }
 
         if (run.activityControlState === 'paused') { return 0 }
-        const interruptedJobs = run.jobs.filter(job => job.status === 'interrupted' && job.retryIntent?.state !== 'started')
+        const interruptedJobs = run.jobs.filter(job => job.status === 'interrupted' && !job.recoveryPending
+          && !this.jobHasUnknownOutcome(job) && job.retryIntent?.state !== 'started')
 
         // Process all interrupted jobs in this run in parallel
         await Promise.all(
           interruptedJobs.map(async job => {
             this.logger.info('Resuming interrupted job', { runId, jobId: job.id })
 
-            const queuedJob = await this.stateStore.transitionJob(runId, job.id, 'queued', (draft) => {
-              draft.startedAt = undefined
-              draft.finishedAt = undefined
-              draft.executionOwnerId = undefined
+            const queued = await this.stateStore.updateRunIfRetrying(runId, draft => {
+              if (draft.activityControlState || isTerminal(draft.status, 'run')) { return false }
+              const current = draft.jobs.find(candidate => candidate.id === job.id)
+              if (!current || current.status !== 'interrupted' || current.recoveryPending || this.jobHasUnknownOutcome(current)) { return false }
+              assertTransition('job', current.status, 'queued')
+              current.status = 'queued'
+              current.startedAt = undefined
+              current.finishedAt = undefined
+              current.executionOwnerId = undefined
+              current.eventSequence = draft.eventSequence
+              return true
             })
-
+            const queuedJob = queued?.jobs.find(candidate => candidate.id === job.id)
             if (queuedJob) { await this.scheduler.enqueueJob(runId, queuedJob, queuedJob.priority ?? 'normal') }
           }),
         )
@@ -2651,6 +2759,7 @@ export class WorkflowEngine {
         const completed = step.status === 'success' || step.status === 'skipped'
         return {
           ...step,
+          processIdentity: undefined,
           activityId: undefined, activityReceiptId: undefined, approvalInteractionId: undefined,
           id: `${jobId}:${step.index}`,
           runId: newRunId,
@@ -2667,6 +2776,7 @@ export class WorkflowEngine {
       const completed = steps.every((step) => step.status === 'success' || step.status === 'skipped')
       return {
         ...job,
+        recoveryPending: undefined, terminationPending: undefined, executionOwnerId: undefined, retryIntent: undefined,
         id: jobId,
         runId: newRunId,
         status: completed ? 'success' as const : 'queued' as const,

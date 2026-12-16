@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ActivityService } from '@kb-labs/core-platform'
 import { InMemoryCache, InMemoryDocumentDatabase, InMemoryEventBus, InMemoryStorage } from '@kb-labs/core-platform/inmemory'
 import { mockLogger } from '@kb-labs/shared-testing'
@@ -31,6 +31,111 @@ function setup() {
   return { activityService, makeEngine, create, command }
 }
 describe('workflow Activity controls', () => {
+  // case: S-361.4
+  it('drops a terminal projection when its root Activity has expired', async () => {
+    const { makeEngine, create, activityService } = setup()
+    const engine = makeEngine(), run = await create(engine)
+    await engine.cancelRun(run.id)
+    const terminal = (await engine.getRun(run.id))!
+    const read = vi.spyOn(activityService, 'execute').mockRejectedValueOnce(Object.assign(new Error('Expired'), { code: 'NOT_FOUND' }))
+    const projection = engine as unknown as {
+      reconcileTerminalActivity(run: typeof terminal): Promise<void>
+      pendingActivityProjections: Set<string>
+    }
+    await projection.reconcileTerminalActivity(terminal)
+    expect(projection.pendingActivityProjections.has(run.id)).toBe(false)
+    read.mockRestore()
+  })
+  // case: S-188.14
+  it('resumes interrupted jobs with the current event sequence', async () => {
+    const { makeEngine, create } = setup()
+    const engine = makeEngine(), run = await create(engine)
+    const store = (engine as unknown as { stateStore: {
+      updateRun(id: string, mutate: (draft: { jobs: Array<{ status: string; eventSequence: number }>; eventSequence: number }) => void): Promise<unknown>
+    } }).stateStore
+    await store.updateRun(run.id, draft => { draft.jobs[0]!.status = 'interrupted'; draft.jobs[0]!.eventSequence = -1 })
+    await engine.resumeInterruptedJobs()
+    const resumed = (await engine.getRun(run.id))!
+    expect(resumed.jobs[0]?.status).toBe('queued')
+    expect(resumed.jobs[0]?.eventSequence).toBe(resumed.eventSequence)
+  })
+  // case: S-361.4
+  it('treats an expired child Activity as already reconciled', async () => {
+    const { makeEngine, create, activityService } = setup()
+    const engine = makeEngine(), run = await create(engine), job = run.jobs[0]!, step = job.steps[0]!
+    const store = (engine as unknown as { stateStore: {
+      updateStep(runId: string, jobId: string, stepId: string, mutate: (draft: { activityId?: string }) => void): Promise<unknown>
+    } }).stateStore
+    await store.updateStep(run.id, job.id, step.id, draft => { draft.activityId = 'expired-child' })
+    const read = vi.spyOn(activityService, 'execute').mockRejectedValueOnce(Object.assign(new Error('Expired'), { code: 'NOT_FOUND' }))
+    const projection = engine as unknown as { publishStepActivity(runId: string, jobId: string, stepId: string, status: 'failed'): Promise<void> }
+    await expect(projection.publishStepActivity(run.id, job.id, step.id, 'failed')).resolves.toBeUndefined()
+    read.mockRestore()
+  })
+  // case: S-361.3, S-361.6
+  it('acknowledges cancellation committed before control publication was interrupted', async () => {
+    const { makeEngine, create, command, activityService } = setup()
+    const engine = makeEngine(), run = await create(engine)
+    const receipt = await command(run.activityId!, 'cancel', 'cancel-before-interruption')
+    await engine.cancelRun(run.id, receipt.id)
+    expect(await engine.getRun(run.id)).toMatchObject({ status: 'cancelled', activityControlReceiptId: receipt.id })
+    await engine.deliverActivityControls()
+    expect(await activityService.execute(human, 'activity.read', { id: run.activityId })).toMatchObject({
+      lastControl: { id: receipt.id, status: 'acknowledged' },
+    })
+  })
+  // case: S-361.4
+  it('repairs a legacy failed Activity when its outcome is unknown', async () => {
+    const { makeEngine, create, activityService } = setup()
+    const engine = makeEngine(), run = await create(engine), job = run.jobs[0]!, step = job.steps[0]!
+    await engine.markJobStarted(run.id, job.id)
+    await engine.markStepStarted(run.id, job.id, step.id)
+    await engine.markStepFailed(run.id, job.id, step.id, new Error('failure'))
+    await engine.markJobFailed(run.id, job.id, new Error('failure'))
+    const store = (engine as unknown as { stateStore: {
+      updateRun(id: string, mutate: (draft: { jobs: Array<{ steps: Array<{ error?: { message?: string; details?: Record<string, unknown> } }> }> }) => void): Promise<unknown>
+    } }).stateStore
+    await store.updateRun(run.id, draft => { draft.jobs[0]!.steps[0]!.error = { message: 'Restarted', details: { terminationReason: 'daemon-restart' } } })
+    const projection = engine as unknown as { reconcileTerminalActivity(run: NonNullable<Awaited<ReturnType<WorkflowEngine['getRun']>>>): Promise<void> }
+    await projection.reconcileTerminalActivity((await engine.getRun(run.id))!)
+    expect(await activityService.execute(human, 'activity.read', { id: run.activityId })).toMatchObject({
+      record: { status: 'failed', supportedActions: [], outcome: expect.stringContaining('Inspect the external system') },
+    })
+  })
+  // case: S-188.14
+  it('does not carry recovery ownership into an explicit replay', async () => {
+    const { makeEngine, create } = setup()
+    const engine = makeEngine(), run = await create(engine), job = run.jobs[0]!
+    await engine.markJobStarted(run.id, job.id)
+    await engine.markStepStarted(run.id, job.id, job.steps[0]!.id)
+    await engine.cleanupStaleRuns()
+    const store = (engine as unknown as { stateStore: {
+      updateRun(id: string, mutate: (draft: { jobs: Array<{ recoveryPending?: boolean; terminationPending?: boolean }> }) => void): Promise<unknown>
+    } }).stateStore
+    await store.updateRun(run.id, draft => { draft.jobs[0]!.recoveryPending = true; draft.jobs[0]!.terminationPending = true })
+    const replay = await engine.replayRun(run.id)
+    expect(replay).toBeTruthy()
+    expect(replay?.jobs[0]?.recoveryPending).toBeUndefined()
+    expect(replay?.jobs[0]?.terminationPending).toBeUndefined()
+    expect(replay?.jobs[0]?.steps[0]?.processIdentity).toBeUndefined()
+    expect(await engine.markJobStarted(replay!.id, replay!.jobs[0]!.id)).toBe(true)
+  })
+  // case: S-361.3, S-361.6
+  it('rejects cancel while recovery owns the process', async () => {
+    const { makeEngine, create, command, activityService } = setup()
+    const engine = makeEngine(), run = await create(engine), job = run.jobs[0]!
+    await engine.markJobStarted(run.id, job.id)
+    const store = (engine as unknown as { stateStore: {
+      updateRun(id: string, mutate: (draft: { jobs: Array<{ recoveryPending?: boolean }> }) => void): Promise<unknown>
+    } }).stateStore
+    await store.updateRun(run.id, draft => { draft.jobs[0]!.recoveryPending = true })
+    const receipt = await command(run.activityId!, 'cancel', 'cancel-during-recovery')
+    await engine.deliverActivityControls()
+    expect(await activityService.execute(human, 'activity.read', { id: run.activityId })).toMatchObject({
+      lastControl: { id: receipt.id, status: 'rejected' },
+    })
+    expect((await engine.getRun(run.id))?.jobs[0]?.recoveryPending).toBe(true)
+  })
   // case: S-361.2
   it('pauses at a boundary and resumes without replaying finished steps', async () => {
     const { makeEngine, create, command, activityService } = setup()
@@ -69,6 +174,51 @@ describe('workflow Activity controls', () => {
       id: requestId, expectedVersion: 1, answer: { action: 'approve' }, requestKey: 'late',
     })).rejects.toMatchObject({ code: 'CONFLICT' })
   })
+  // case: S-361.4, S-361.6
+  it('does not offer Activity retry for an interrupted step with an unknown outcome', async () => {
+    const { makeEngine, create, activityService } = setup()
+    const engine = makeEngine(), run = await create(engine)
+    const job = run.jobs[0]!, step = job.steps[0]!
+    await engine.markJobStarted(run.id, job.id)
+    await engine.markStepStarted(run.id, job.id, step.id)
+    await engine.cleanupStaleRuns()
+    const recovered = await engine.getRun(run.id)
+    expect(recovered?.jobs[0]?.steps[0]?.error?.details).toMatchObject({ outcome: 'unknown' })
+    const activity = await activityService.execute(human, 'activity.read', { id: run.activityId })
+    expect(activity).toMatchObject({ record: { status: 'failed' }, actions: [] })
+    expect(activity).toMatchObject({ record: { outcome: expect.stringContaining('Inspect the external system') } })
+    if (activity.record.recordType !== 'activity') { throw new Error('Expected activity') }
+    await expect(activityService.execute(human, 'activity.control', {
+      id: run.activityId, action: 'retry', requestKey: 'unknown-retry', expectedVersion: activity.record.version,
+    })).rejects.toMatchObject({ code: 'CONFLICT' })
+    await engine.cleanupStaleRuns()
+    expect((await engine.getRun(run.id))?.jobs[0]?.steps[0]?.status).toBe('failed')
+  })
+
+  // case: S-361.4, S-361.6
+  it('rejects a pending retry when the persisted outcome becomes unknown', async () => {
+    const { makeEngine, create, command, activityService } = setup()
+    const engine = makeEngine(), run = await create(engine), job = run.jobs[0]!, step = job.steps[0]!
+    await engine.markJobStarted(run.id, job.id)
+    await engine.markStepStarted(run.id, job.id, step.id)
+    await engine.markStepFailed(run.id, job.id, step.id, new Error('failure'))
+    await engine.markJobFailed(run.id, job.id, new Error('failure'))
+    const receipt = await command(run.activityId!, 'retry', 'pending-retry')
+    const store = (engine as unknown as { stateStore: {
+      updateRun(id: string, mutate: (draft: { jobs: Array<{ steps: Array<{ error?: { message?: string; details?: Record<string, unknown> } }> }> }) => void): Promise<unknown>
+    } }).stateStore
+    await store.updateRun(run.id, draft => { draft.jobs[0]!.steps[0]!.error = { message: 'Interrupted', details: { outcome: 'unknown' } } })
+    await engine.deliverActivityControls()
+    const pulled = await activityService.execute({ ...human, actorId: 'workflow:' + projectId, actorType: 'machine' }, 'activity.control.pull', {})
+    expect(pulled.records).toHaveLength(0)
+    const children = await activityService.execute(human, 'activity.children', { parentId: run.activityId })
+    expect(children.records).toHaveLength(0)
+    expect(await activityService.execute(human, 'activity.read', { id: run.activityId })).toMatchObject({
+      lastControl: { id: receipt.id, status: 'rejected' },
+    })
+    expect(receipt.status).toBe('pending')
+  })
+
   // case: S-361.4, S-361.6
   it('recovers a pending retry once with a linked real run', async () => {
     const { makeEngine, create, command, activityService } = setup()

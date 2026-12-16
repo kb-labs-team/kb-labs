@@ -430,18 +430,23 @@ it('resumes abandoned process recovery before finalizing its dependents', async 
     await owner.recordStepProcessIdentity(run.id, job.id, firstStep.id, { pid: 12345, startTime: 'fixture' })
     await vi.advanceTimersByTimeAsync(45001)
     termination.mockImplementationOnce(async (committed) => {
-      expect((committed as { jobs: unknown[] }).jobs[0]).toMatchObject({ status: 'failed', terminationPending: true,
-        steps: [{ status: 'failed', processIdentity: { pid: 12345, startTime: 'fixture' } }] })
+      expect((committed as { jobs: unknown[] }).jobs[0]).toMatchObject({ status: 'running', recoveryPending: true, terminationPending: true,
+        steps: [{ status: 'running', processIdentity: { pid: 12345, startTime: 'fixture' } }] })
       throw new Error('simulated recovery interruption')
     })
     await observer.renewDaemonLease()
     await expect(observer.reconcileAbandonedRuns()).rejects.toThrow('simulated recovery interruption')
-    expect(await observer.getRun(run.id)).toMatchObject({ jobs: [{ recoveryPending: true }, { status: 'queued' }] })
+    expect(await observer.getRun(run.id)).toMatchObject({ status: 'running', jobs: [{ status: 'running', recoveryPending: true,
+      terminationPending: true, steps: [{ status: 'running', processIdentity: { pid: 12345 } }] }, { status: 'queued' }] })
+    await expect(observer.cancelRun(run.id)).rejects.toThrow('Workflow recovery is pending')
+    expect(await observer.getRun(run.id)).toMatchObject({ status: 'running', jobs: [{ recoveryPending: true,
+      terminationPending: true, steps: [{ status: 'running', processIdentity: { pid: 12345 } }] }, { status: 'queued' }] })
     termination.mockResolvedValueOnce()
     await observer.renewDaemonLease()
     await observer.reconcileAbandonedRuns()
+    expect(termination).toHaveBeenCalledTimes(2)
     expect(await observer.getRun(run.id)).toMatchObject({ status: 'failed', jobs: [
-      { status: 'failed' }, { status: 'cancelled' },
+      { status: 'failed', steps: [{ status: 'failed', error: { details: { outcome: 'unknown' } } }] }, { status: 'cancelled' },
     ] })
     expect((await observer.getRun(run.id))?.jobs[0]?.recoveryPending).toBeUndefined()
   } finally {
