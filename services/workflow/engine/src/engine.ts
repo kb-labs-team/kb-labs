@@ -55,7 +55,15 @@ interface ActiveShellExecution {
   finished: Promise<void>
 }
 
+export interface WorkflowProjectAdmission {
+  registrationId: string
+  admit<T>(operation: () => T | Promise<T>): Promise<T>
+  isUnavailable(error: unknown): boolean
+  isTransientlyUnavailable?(error: unknown): boolean
+}
+
 export interface WorkflowEngineOptions {
+  projectAdmission?: WorkflowProjectAdmission
   /** Explicit publisher owned by Workflow. Omit to disable Activity publication. */
   activityService?: ActivityService
   /** Tenant for internally scheduled runs in a local installation. */
@@ -125,20 +133,23 @@ export class WorkflowEngine {
     this.secretProvider = options.secretProvider
 
     this.stateStore = new StateStore(projectCache, options.storage, this.logger, options.projectId)
+    const schedulingCache = options.projectAdmission
+      ? new ProjectScopedCache(projectCache, options.projectAdmission.registrationId)
+      : projectCache
     this.concurrency = new ConcurrencyManager(
-      projectCache,
+      schedulingCache,
       this.logger,
       options.concurrency,
     )
     this.runCoordinator = new RunCoordinator(
-      projectCache,
+      schedulingCache,
       this.stateStore,
       this.concurrency,
       this.logger,
       options.runCoordinator,
     )
 
-    this.scheduler = new Scheduler(projectCache, this.logger, options.scheduler)
+    this.scheduler = new Scheduler(schedulingCache, this.logger, options.scheduler)
     this.events = new EventBusBridge(options.events, this.logger)
     this.loader = new WorkflowLoader(this.logger, this.secretProvider)
     this.maxWorkflowDepth = options.maxWorkflowDepth ?? 2
@@ -247,8 +258,18 @@ export class WorkflowEngine {
     await this.events.publish({ ...event, sequence: run.eventSequence })
   }
 
+  private ownsRun(run: WorkflowRun): boolean {
+    const admission = this.options.projectAdmission
+    return !admission || run.metadata?.workflowRegistrationId === admission.registrationId
+  }
+
   async createRun(input: CreateRunInput): Promise<WorkflowRun> {
-    let run = await this.runCoordinator.ensureRun(input)
+    const admission = this.options.projectAdmission
+    let run = admission
+      ? await admission.admit(() => this.runCoordinator.ensureRun({
+          ...input, metadata: { ...input.metadata, workflowRegistrationId: admission.registrationId },
+        }))
+      : await this.runCoordinator.ensureRun(input)
     if (this.options.activityService) {
       try { run = await this.publishRunActivity(run) }
       catch (error) { this.logActivityFailure(error) }
@@ -351,11 +372,12 @@ export class WorkflowEngine {
     if (!this.options.activityService) { return }
     for (const id of await this.stateStore.getAllRunIds()) {
       const run = await this.stateStore.getRun(id)
-      if (run?.activityId) {
+      if (!run || !this.ownsRun(run)) { continue }
+      if (run.activityId) {
         const context = this.activityContext(run)
         if (context) { this.activityRunIndex.set(run.activityId, { runId: run.id, tenantId: context.tenantId }) }
       }
-      if (run?.jobs.some(job => job.steps.some(step => step.status === 'waiting_approval' || !!step.activityReceiptId))) {
+      if (run.jobs.some(job => job.steps.some(step => step.status === 'waiting_approval' || !!step.activityReceiptId))) {
         this.pendingActivityApprovals.add(id)
       }
     }
@@ -370,7 +392,7 @@ export class WorkflowEngine {
     try {
     for (const id of runId ? [runId] : [...this.pendingActivityApprovals]) {
       const run = await this.stateStore.getRun(id)
-      if (!run) { this.pendingActivityApprovals.delete(id); continue }
+      if (!run || !this.ownsRun(run)) { this.pendingActivityApprovals.delete(id); continue }
       let pending = false
       const context = this.activityContext(run)
       if (!context) { this.pendingActivityApprovals.delete(id); continue }
@@ -442,17 +464,16 @@ export class WorkflowEngine {
 
   /** Park at the next step boundary. The completed step remains persisted. */
   async parkAtActivityBoundary(runId: string, jobId: string): Promise<boolean> {
-    let parked = false
-    await this.stateStore.updateRun(runId, run => {
-      if (!run.activityControlState || isTerminal(run.status, 'run')) { return }
+    const parked = await this.stateStore.updateRunIf(runId, run => {
+      if (!this.ownsRun(run) || !run.activityControlState || isTerminal(run.status, 'run')) { return false }
       const job = run.jobs.find(candidate => candidate.id === jobId)
-      if (!job || !['queued', 'running'].includes(job.status)) { return }
+      if (!job || !['queued', 'running'].includes(job.status)) { return false }
       assertTransition('job', job.status, 'interrupted')
       job.status = 'interrupted'
       job.finishedAt = new Date().toISOString()
-      parked = true
+      return true
     })
-    return parked
+    return parked !== null
   }
 
   /** Reconcile commands against persisted execution before acknowledging them. */
@@ -827,7 +848,7 @@ export class WorkflowEngine {
    * restart and is idempotent when several reconciliations race.
    */
   async reconcileChildInvocations(): Promise<number> {
-    const runs = await this.listStoredRuns()
+    const runs = (await this.listStoredRuns()).filter((run) => this.ownsRun(run))
     let reconciled = 0
 
     for (const parent of runs) {
@@ -838,6 +859,7 @@ export class WorkflowEngine {
           if (typeof childRunId !== 'string' || (step.status !== 'waiting_child' && !parentCancelled)) {continue}
 
           const child = await this.getRun(childRunId)
+          if (child && !this.ownsRun(child)) { continue }
           if (parentCancelled) {
             if (child && !isTerminal(child.status, 'run')) {
               await this.cancelRun(child.id)
@@ -870,7 +892,7 @@ export class WorkflowEngine {
   /** Run reconciliation on terminal-child events; startup calls it once too. */
   async reconcileChildInvocation(childRunId: string): Promise<number> {
     const parents = (await this.listStoredRuns()).filter((run) =>
-      run.jobs.some((job) => job.steps.some((step) =>
+      this.ownsRun(run) && run.jobs.some((job) => job.steps.some((step) =>
         (step.status === 'waiting_child' || run.status === 'cancelled')
           && step.metadata?.['childRunId'] === childRunId,
       )),
@@ -1008,12 +1030,12 @@ export class WorkflowEngine {
     if (retryDecision.retry) {
       const backoffMs = retryDecision.delayMs
       const expectedAttempt = job.attempt
-      // Re-queue job after backoff
-      this.scheduleRetry(backoffMs, async () => {
+      // Re-queue job after backoff.
+      const retryWhenAdmitted = async (): Promise<void> => {
         await this.runAncillaryOperation(runId, jobId, 'scheduler.retry', async () => {
           const retry: { job: JobRun | null } = { job: null }
-          await this.stateStore.updateRunIf(runId, (draft) => {
-            if (isTerminal(draft.status, 'run')) { return false }
+          const reset = () => this.stateStore.updateRunIf(runId, (draft) => {
+            if (!this.ownsRun(draft) || isTerminal(draft.status, 'run')) { return false }
             const current = draft.jobs.find((candidate) => candidate.id === jobId)
             if (!current || current.status !== 'failed' || current.attempt !== expectedAttempt) { return false }
             assertTransition('job', current.status, 'queued')
@@ -1025,6 +1047,24 @@ export class WorkflowEngine {
             retry.job = current
             return true
           })
+          const admission = this.options.projectAdmission
+          try {
+            if (admission) { await admission.admit(reset) }
+            else { await reset() }
+          } catch (error) {
+            if (admission?.isUnavailable(error)) { return }
+            if (admission?.isTransientlyUnavailable?.(error)) {
+              if (this.disposing) { return }
+              const run = await this.stateStore.getRun(runId)
+              if (!run || !this.ownsRun(run) || isTerminal(run.status, 'run')) { return }
+              const current = run.jobs.find((candidate) => candidate.id === jobId)
+              if (current?.status === 'failed' && current.attempt === expectedAttempt && !this.disposing) {
+                this.scheduleRetry(1000, retryWhenAdmitted)
+              }
+              return
+            }
+            throw error
+          }
           if (!retry.job) {
             this.logger.info('Dropping stale job retry: run/job attempt is no longer active', {
               runId, jobId, expectedAttempt,
@@ -1035,7 +1075,8 @@ export class WorkflowEngine {
           await this.scheduler.enqueueJob(runId, updatedJob, updatedJob.priority ?? 'normal')
           this.logger.info('Job re-queued for retry', { runId, jobId })
         }, ancillaryFailures)
-      })
+      }
+      this.scheduleRetry(backoffMs, retryWhenAdmitted)
 
       this.logger.error('Job failed', error, { runId, jobId, attempt: job.attempt || 0 })
       await this.runAncillaryOperation(runId, jobId, 'analytics.job.failed', async () => {
@@ -1123,8 +1164,8 @@ export class WorkflowEngine {
    */
   async markJobStarted(runId: string, jobId: string): Promise<boolean | void> {
     let startedJob: JobRun | null = null
-    await this.stateStore.updateRunIf(runId, (run) => {
-      if (run.activityControlState || isTerminal(run.status, 'run')) { return false }
+    const persistStart = () => this.stateStore.updateRunIf(runId, (run) => {
+      if (!this.ownsRun(run) || run.activityControlState || isTerminal(run.status, 'run')) { return false }
       const job = run.jobs.find((candidate) => candidate.id === jobId)
       // Gate skip re-enqueues the current running job so its loop can continue
       // from the updated snapshot. Keep that existing running→running path,
@@ -1146,6 +1187,14 @@ export class WorkflowEngine {
       }
       return true
     })
+    const admission = this.options.projectAdmission
+    try {
+      if (admission) { await admission.admit(persistStart) }
+      else { await persistStart() }
+    } catch (error) {
+      if (admission?.isUnavailable(error)) { return false }
+      throw error
+    }
     if (!startedJob) { return false }
 
     this.logger.info('Job started', { runId, jobId })
@@ -1765,7 +1814,7 @@ export class WorkflowEngine {
     const runIds = await this.stateStore.getAllRunIds()
     const now = new Date().toISOString()
     let count = 0
-    const runs = await this.listStoredRuns()
+    const runs = (await this.listStoredRuns()).filter((run) => this.ownsRun(run))
     const protectedChildRunIds = new Set(
       runs.flatMap((run) => run.jobs.flatMap((job) => job.steps
         .filter((step) => step.status === 'waiting_child')
@@ -1776,7 +1825,7 @@ export class WorkflowEngine {
     await Promise.all(
       runIds.map(async (runId) => {
         const run = await this.stateStore.getRun(runId)
-        if (!run) { return }
+        if (!run || !this.ownsRun(run)) { return }
         if (run.status !== 'running' && run.status !== 'queued') { return }
         // NOTE on what changed here vs. what stayed: the old code had a
         // bespoke early-return scanning this run's OWN steps for
@@ -1942,7 +1991,7 @@ export class WorkflowEngine {
     const results = await Promise.all(
       runIds.map(async runId => {
         const run = await this.stateStore.getRun(runId)
-        if (!run) {return 0}
+        if (!run || !this.ownsRun(run)) { return 0 }
 
         if (run.activityControlState === 'paused') { return 0 }
         const interruptedJobs = run.jobs.filter(job => job.status === 'interrupted')
@@ -2078,7 +2127,20 @@ export class WorkflowEngine {
   }
 
   async nextJob(signal?: AbortSignal): Promise<JobQueueEntry | null> {
-    return this.scheduler.dequeueJob(signal)
+    const entry = await this.scheduler.dequeueJob(signal)
+    const admission = this.options.projectAdmission
+    if (!entry || !admission) { return entry }
+    try {
+      return await admission.admit(async () => {
+        const run = await this.stateStore.getRun(entry.runId)
+        return run && this.ownsRun(run) ? entry : null
+      })
+    } catch (error) {
+      if (admission.isUnavailable(error)) { return null }
+      // A transient registry/storage failure must not discard this dispatch.
+      await this.scheduler.reschedule(entry, 1000)
+      throw error
+    }
   }
 
   async rescheduleJob(entry: JobQueueEntry, delayMs: number): Promise<void> {
@@ -2352,7 +2414,13 @@ export class WorkflowEngine {
     }
 
     // Save the new run (original run at its own ID is untouched)
-    await this.stateStore.saveRun(newRun)
+    const admission = this.options.projectAdmission
+    if (admission) {
+      newRun.metadata = { ...newRun.metadata, workflowRegistrationId: admission.registrationId }
+      await admission.admit(() => this.stateStore.saveRun(newRun))
+    } else {
+      await this.stateStore.saveRun(newRun)
+    }
     if (options.controlReceiptId) {
       await this.scheduleActivityRetry(newRun)
     } else {
@@ -2389,7 +2457,7 @@ export class WorkflowEngine {
 
     return runs.filter(
       (run): run is WorkflowRun =>
-        run !== null && (run.status === 'running' || run.status === 'queued'),
+        run !== null && this.ownsRun(run) && (run.status === 'running' || run.status === 'queued'),
     )
   }
 

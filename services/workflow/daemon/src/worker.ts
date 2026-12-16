@@ -8,11 +8,12 @@
  */
 
 import { WorkflowJobClaims } from "./workflow-job-claims.js";
-import type { WorkflowEngine } from "@kb-labs/workflow-engine";
+import type { JobQueueEntry, WorkflowEngine } from "@kb-labs/workflow-engine";
 import type { WorkflowService } from "@kb-labs/workflow-engine";
 import { createMissingSecretError } from "@kb-labs/workflow-engine";
 import type { SecretProvider } from "@kb-labs/workflow-engine";
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
+import { isRetryableWorkflowAdmissionError } from './project-workflow-admission.js';
 import { logDiagnosticEvent } from "@kb-labs/core-platform";
 import { isTerminal } from "@kb-labs/workflow-constants";
 import { getJobSecretNames, getStepSecretNames, requireWorkflowId } from "@kb-labs/workflow-contracts";
@@ -297,7 +298,7 @@ export async function createWorkflowWorker(
         });
         return true;
       }
-      return processClaimedJob(run, job, jobKey);
+      return processClaimedJob(run, job, jobKey, entry);
     });
   }
 
@@ -306,6 +307,7 @@ export async function createWorkflowWorker(
     run: ClaimedRun,
     job: ClaimedRun["jobs"][number],
     jobKey: string,
+    entry: JobQueueEntry,
   ): Promise<boolean> {
     const waitMs = job.queuedAt
       ? Date.now() - new Date(job.queuedAt).getTime()
@@ -360,7 +362,9 @@ export async function createWorkflowWorker(
     try {
       started = await engine.markJobStarted(run.id, job.id);
     } catch (error) {
-      throw error;
+      if (!isRetryableWorkflowAdmissionError(error)) { throw error; }
+      await engine.rescheduleJob(entry, 1000);
+      return true;
     }
     if (started === false) {
       await engine.parkAtActivityBoundary(run.id, job.id);

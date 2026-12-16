@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createProjectRegistry } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
+import type { ProjectRegistryFile } from "@kb-labs/core-contracts";
 import { getCatalogEntry, renderTemplate } from "@kb-labs/core-platform";
 import { isPortListening, startTestHost, type HostFixtureConfig, type RunningHost } from "./harness.js";
 import {
@@ -290,6 +291,31 @@ describe("kb-host project routing", () => {
     expect(fromAAgain.pid).toBe(fromA.pid);
     // The declared REST rewrite restores its service-local API mount.
     expect(fromA.path).toBe("/rest/api/v1/whoami");
+  });
+
+  // case: S-198.20
+  it("binds a legacy project registration before launching and reuses that runtime", async () => {
+    const project = await registered();
+    const legacy = JSON.parse(await readFile(registry.filePath, "utf8")) as ProjectRegistryFile;
+    delete legacy.projects[0]!.registrationId;
+    await writeFile(registry.filePath, JSON.stringify(legacy));
+    const inner = createChildProcessLauncher({ entry: FAKE_RUNTIME_ENTRY, stopTimeoutMs: 1500 });
+    const launches: RuntimeProject[] = [];
+    const subject = await host({}, { launcher: {
+      launch: async (target) => {
+        const binding = (await registry.getById(target.id)).project.registrationId;
+        expect(binding).toEqual(expect.any(String));
+        expect(target.registrationId).toBe(binding);
+        launches.push(target);
+        return inner.launch(target);
+      },
+      probe: inner.probe,
+    } });
+
+    const first = await reply(subject, project.id, "/rest/whoami");
+    const second = await reply(subject, project.id, "/rest/whoami");
+    expect(second.pid).toBe(first.pid);
+    expect(launches).toHaveLength(1);
   });
 
   // case: S-226.3, S-124.13, S-192.1, S-192.2, S-192.3, S-192.4, S-191.2

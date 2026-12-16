@@ -16,7 +16,10 @@ export async function findScheduledProjects(
     const cronDir = join(project.path, ".kb", "crons");
     const count = await countEnabledSchedules(cronDir, isEnabledCron);
     if (count > 0) {
-      scheduled.push({ id: project.id, root: project.path, keptRunningSchedules: count });
+      scheduled.push({
+        id: project.id, root: project.path, keptRunningSchedules: count,
+        ...(project.registrationId !== undefined ? { registrationId: project.registrationId } : {}),
+      });
     }
   }
   return scheduled;

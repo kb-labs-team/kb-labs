@@ -337,6 +337,7 @@ export const RunTriggerSchema = z.object({
 })
 
 export const RunMetadataSchema = z.object({
+  workflowRegistrationId: z.string().uuid().optional(),
   idempotencyKey: IdempotencyKeySchema.optional(),
   concurrencyGroup: ConcurrencyGroupSchema.optional(),
   target: ExecutionTargetSchema.optional(),

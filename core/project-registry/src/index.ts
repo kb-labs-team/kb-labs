@@ -7,7 +7,7 @@
 
 export { projectErrorEnvelope } from './envelope.js';
 export type { IProjectRegistry, ProjectRegistryList } from './interface.js';
-export { ProjectRegistryError, isProjectRegistryError } from './errors.js';
+export { ProjectRegistryError, ProjectRegistrationDisabledError, isProjectRegistryError } from './errors.js';
 export { withFileLock, type FileLockOptions } from './file-lock.js';
 export { PROJECT_ID_PREFIX, canonicalizeProjectPath, deriveProjectId, isProjectId } from './project-id.js';
 export { requireProjectContext } from './project-context.js';
@@ -23,12 +23,14 @@ export {
 export {
   PROJECT_REGISTRY_FILE,
   PROJECT_REGISTRY_SCHEMA_VERSION,
+  PROJECT_RUNTIME_REGISTRATION_ENV,
   createProjectRegistry,
   findProjectContainingPath,
   findRegisteredProjectContainingPathSync,
   parseRegistryFile,
   projectStateDir,
   type ProjectRegistryOptions,
+  type ProjectRegistry,
 } from './registry.js';
 export {
   resolvePlatformDataPath,

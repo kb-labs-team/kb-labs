@@ -178,6 +178,7 @@ describe('add / list / get / remove', () => {
       name: 'alpha',
       status: 'active',
       addedAt: '2026-09-26T10:00:00.000Z',
+      registrationId: expect.any(String),
       lastUsedAt: null,
     });
     const onDisk = JSON.parse(readFileSync(registry.filePath, 'utf8')) as { schemaVersion: number };
@@ -365,6 +366,30 @@ describe('file lock', () => {
     });
     // Released afterwards: the same call now succeeds.
     await expect(registry.add(makeProject('blocked2'))).resolves.toBeDefined();
+  });
+
+  // case: S-198.11
+  it('rejects admission if a previous registry writer drops the registration identity', async () => {
+    const dir = makeProject('legacy-rewrite');
+    const registry = createProjectRegistry({ root, lock: { timeoutMs: 350, retryMs: 5 } });
+    const first = await registry.add(dir);
+    const binding = await registry.openRegistration(first.project.id, dir);
+    const snapshot = JSON.parse(readFileSync(registry.filePath, 'utf8')) as ProjectRegistryFile;
+    delete snapshot.projects[0]!.registrationId;
+    const action = () => { throw new Error('an unfenced callback ran'); };
+    await withFileLock(join(root, 'projects.json.lock'), async () => {
+      await expect(registry.withActiveRegistration(binding, action)).rejects.toMatchObject({
+        code: 'KB_PROJECT_REGISTRY_LOCKED',
+      });
+      writeFileSync(registry.filePath, JSON.stringify(snapshot));
+    });
+
+    await expect(registry.withActiveRegistration(binding, action)).rejects.toMatchObject({
+      code: 'KB_PROJECT_UNKNOWN',
+    });
+    const replacement = await registry.openRegistration(first.project.id, dir);
+    expect(replacement.registrationId).not.toBe(binding.registrationId);
+    expect(replacement.projectId).toBe(binding.projectId);
   });
 
   it('breaks a lock left behind by a dead process', async () => {

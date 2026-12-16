@@ -30,6 +30,7 @@ describe('resolveProjectExecutionContext', () => {
     await expect(resolveProjectExecutionContext(registry, projectId)).resolves.toEqual({
       projectId,
       projectRoot,
+      registrationId: expect.any(String),
     });
   });
 

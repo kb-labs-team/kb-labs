@@ -31,7 +31,7 @@ import {
   createProjectRegistry,
   resolvePlatformDataRoot,
 } from "@kb-labs/core-project-registry";
-import type { IProjectRegistry } from "@kb-labs/core-project-registry";
+import type { IProjectRegistry, ProjectRegistry } from "@kb-labs/core-project-registry";
 import { resolvePlatformComponents, platformHasComponent, type PlatformComponent } from "@kb-labs/core-contracts";
 import type { PlatformAssemblyHook } from "@kb-labs/core-runtime";
 import {
@@ -333,7 +333,7 @@ export interface HostOptions {
   /** Entrypoint import.meta.url for installed-mode platform discovery. */
   moduleUrl?: string;
   /** Machine-level project registry; defaults to the one under `KB_HOME` (`~/.kb`). */
-  projectRegistry?: IProjectRegistry;
+  projectRegistry?: IProjectRegistry & Partial<Pick<ProjectRegistry, "openRegistration" | "withActiveRegistration">>;
   projectRuntime?: ProjectRuntimeOverrides;
 }
 
@@ -549,6 +549,8 @@ export async function createHostConfig(
       }
       const logger = ctx.logger.forComponent("project-runtime");
       const registry = options.projectRegistry ?? createProjectRegistry();
+      const withActiveRegistration = registry.withActiveRegistration?.bind(registry);
+      const openRegistration = registry.openRegistration?.bind(registry);
       const registryWrites = new Set<Promise<void>>();
       const overrides = options.projectRuntime ?? {};
       const launcher =
@@ -557,6 +559,7 @@ export async function createHostConfig(
           entry: overrides.entry ?? defaultRuntimeEntry(),
           // One platform per machine: every project runtime runs on the host's.
           env: {
+            KB_HOME: registry.root,
             KB_PLATFORM_ROOT: ctx.platformRoot,
             KB_MCP_AUTH_MODE: settings.auth === "off" ? "local" : "secured",
             KB_STATE_DAEMON_URL: stateDaemonUrl!,
@@ -592,6 +595,8 @@ export async function createHostConfig(
         ...(overrides.restart ? { restart: overrides.restart } : {}),
         getPluginSetDigest: (project) =>
           fingerprintDiscoveryObservations([ctx.platformRoot, project.root]),
+        ...(openRegistration ? { bindRegistration: openRegistration } : {}),
+        ...(withActiveRegistration ? { withActiveRegistration } : {}),
         onStarted: (project) => {
           const write = registry
             .touch(project.id)

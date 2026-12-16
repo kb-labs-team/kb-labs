@@ -21,6 +21,8 @@ import { CronDiscovery } from "./cron-discovery.js";
 import { WorkflowFileWatcher } from "./file-watcher.js";
 import { createServer } from "./server.js";
 import { requireProjectContext } from "@kb-labs/core-runtime";
+import { createProjectRegistry, PROJECT_RUNTIME_REGISTRATION_ENV } from "@kb-labs/core-project-registry";
+import { createProjectWorkflowAdmission } from "./project-workflow-admission.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createWorkflowActiveWorkProvider } from "./active-work.js";
@@ -72,6 +74,9 @@ export async function setup({
   const projectId = requireWorkflowProjectId(contextProjectId);
   // KB_PROJECT_ROOT is injected by kb-dev when invoked from a project dir with separate platform.
   const workspaceRoot = requireProjectContext(process.env["KB_PROJECT_ROOT"] ?? projectRoot);
+  const projectAdmission = await createProjectWorkflowAdmission(
+    createProjectRegistry(), projectId, workspaceRoot, process.env[PROJECT_RUNTIME_REGISTRATION_ENV],
+  );
 
   const startupRequestId = `workflow-startup-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
   const startupTraceId = randomUUID();
@@ -183,6 +188,7 @@ export async function setup({
     snapshotManager: platform.snapshotManager,
     workspaceRoot,
     projectId,
+    projectAdmission,
   });
   await engine.recoverActivityApprovals();
   const activityDelivery = setInterval(() => {
@@ -197,7 +203,7 @@ export async function setup({
   activityDelivery.unref();
   const unregisterActiveWork = activeWork.register(
     "workflow",
-    createWorkflowActiveWorkProvider(engine.getStateStore()),
+    createWorkflowActiveWorkProvider(engine.getStateStore(), projectAdmission.registrationId),
   );
 
   bootstrapLogger.info(

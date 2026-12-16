@@ -66,6 +66,7 @@ export function createProjectRouting(
         const lease = await manager.acquire({
           id: context.projectId,
           root: context.projectRoot,
+          ...(context.registrationId !== undefined ? { registrationId: context.registrationId } : {}),
         });
         return {
           host: lease.address.host,
@@ -79,6 +80,9 @@ export function createProjectRouting(
       } catch (error) {
         if (error instanceof ProjectRuntimeError) {
           throw new ProjectRoutingError(error.envelope);
+        }
+        if (isProjectRegistryError(error)) {
+          throw new ProjectRoutingError(projectErrorEnvelope(error));
         }
         throw error;
       }

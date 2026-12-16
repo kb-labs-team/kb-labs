@@ -198,13 +198,13 @@ export class StateStore {
     return sorted.map(({ id }) => id)
   }
 
-  async listActiveWork(): Promise<ActiveWorkflowWork> {
+  async listActiveWork(include?: (run: WorkflowRun) => boolean): Promise<ActiveWorkflowWork> {
     const runIds = await this.getAllRunIds()
     const runs = await Promise.all(runIds.map((id) => this.getRun(id)))
     const activeRuns: string[] = []
     const activeJobs: string[] = []
     for (const run of runs) {
-      if (!run) { continue }
+      if (!run || (include && !include(run))) { continue }
       if (isActive(run.status, 'run')) { activeRuns.push(run.id) }
       for (const job of run.jobs) {
         if (isActive(job.status, 'job')) { activeJobs.push(job.id) }

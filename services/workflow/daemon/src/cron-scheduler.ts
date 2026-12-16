@@ -6,6 +6,7 @@
 import * as cron from 'node-cron';
 import { CronExpressionParser } from 'cron-parser';
 import type { ILogger, IAnalytics } from '@kb-labs/core-platform';
+import { isProjectRegistryError } from '@kb-labs/core-project-registry';
 import type { JobBroker } from './job-broker.js';
 import type { WorkflowEngine } from '@kb-labs/workflow-engine';
 import { MissingWorkflowIdError } from '@kb-labs/workflow-contracts';
@@ -324,7 +325,7 @@ export class CronScheduler {
       this.logger.error(
         'Failed to execute cron job',
         error instanceof Error ? error : undefined,
-        { cronJobId }
+        { cronJobId, ...(isProjectRegistryError(error) ? { errorCode: error.code } : {}) }
       );
 
       // Track cron job failure

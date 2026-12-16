@@ -18,6 +18,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { LOOPBACK_HOST } from "@kb-labs/shared-daemon";
+import { PROJECT_RUNTIME_REGISTRATION_ENV } from "@kb-labs/core-project-registry";
 import type { PlatformComponent } from "@kb-labs/core-contracts";
 import { hasValidRuntimeAddress } from "./address.js";
 import {
@@ -294,6 +295,10 @@ export function createChildProcessLauncher(
         ...(previousExitCause ? { KB_RUNTIME_PREVIOUS_EXIT_CAUSE: previousExitCause } : {}),
       });
       delete env[RUNTIME_TOKEN_ENV];
+      delete env[PROJECT_RUNTIME_REGISTRATION_ENV];
+      if (project.registrationId !== undefined) {
+        env[PROJECT_RUNTIME_REGISTRATION_ENV] = project.registrationId;
+      }
 
       const child = spawn(
         options.execPath ?? process.execPath,

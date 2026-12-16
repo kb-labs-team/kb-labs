@@ -221,7 +221,10 @@ export function createProjectsRoutes(
         async (request, reply) => {
           try {
             const { project } = await registry.getById(request.params.id);
-            const runtimeProject = { id: project.id, root: project.path };
+            const runtimeProject = {
+              id: project.id, root: project.path,
+              ...(project.registrationId !== undefined ? { registrationId: project.registrationId } : {}),
+            };
             if (action === "start") {
               await manager.startProject(runtimeProject);
             } else {

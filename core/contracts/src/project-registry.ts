@@ -31,6 +31,8 @@ export type ProjectDeclarationState = 'present' | 'missing';
 /** One registered project as stored on disk. */
 export interface ProjectRecord {
   id: ProjectId;
+  /** Identifies this registration independently of the public, path-based project ID. */
+  registrationId?: string;
   /** Canonical absolute path (symlinks resolved). */
   path: string;
   /** Human alias, unique within the registry. */

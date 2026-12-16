@@ -521,6 +521,6 @@ describe("createProjectsRoutes", () => {
     }
     expect(startProject).toHaveBeenCalledOnce();
     expect(restartProject).toHaveBeenCalledOnce();
-    expect(restartProject).toHaveBeenCalledWith({ id: project.id, root: project.path });
+    expect(restartProject).toHaveBeenCalledWith({ id: project.id, root: project.path, registrationId: project.registrationId });
   });
 });

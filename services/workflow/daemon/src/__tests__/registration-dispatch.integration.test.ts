@@ -1,22 +1,40 @@
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts'
-import { createProjectRegistry } from '@kb-labs/core-project-registry'
+import { createProjectRegistry, ProjectRegistryError, withFileLock, type ProjectRegistry } from '@kb-labs/core-project-registry'
+import type { ProjectRegistryFile, ProjectStatus } from '@kb-labs/core-contracts'
+import { PlatformContainer } from '@kb-labs/core-runtime'
 import { InMemoryCache, InMemoryEventBus, InMemoryStorage } from '@kb-labs/core-platform/inmemory'
 import { mockLogger } from '@kb-labs/shared-testing'
-import { EnvSecretProvider, WorkflowEngine } from '@kb-labs/workflow-engine'
+import { EnvSecretProvider, WorkflowEngine, WorkflowService } from '@kb-labs/workflow-engine'
 import { createWorkflowWorker } from '../worker.js'
+import { WorkflowHostService } from '../host/workflow-host-service.js'
+import { JobBroker } from '../job-broker.js'
+import { CronScheduler } from '../cron-scheduler.js'
+import { createProjectWorkflowAdmission } from '../project-workflow-admission.js'
 import { createWorkflowExecutionBackendFixture } from '../../test-fixtures/execution-backend-fixture.js'
 
-// case: S-198.11
+// The v1 runtime reads disabled records, so exercise the transition with a fixture writer.
+function setRegistryStatus(registry: ProjectRegistry, status: ProjectStatus): Promise<void> {
+  return withFileLock(`${registry.filePath}.lock`, async () => {
+    const snapshot = JSON.parse(await readFile(registry.filePath, 'utf8')) as ProjectRegistryFile
+    snapshot.projects[0]!.status = status
+    await writeFile(registry.filePath, JSON.stringify(snapshot))
+  })
+}
+
+// case: S-198.11, S-198.20
 it('does not execute a removed registration’s queued job after the same project is added again', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kb-workflow-registration-'))
   const projectA = join(root, 'project-a')
   const projectB = join(root, 'project-b')
   await Promise.all([mkdir(projectA), mkdir(projectB)])
-  const registry = createProjectRegistry({ root: join(root, 'home') })
+  const registry = createProjectRegistry({
+    root: join(root, 'home'),
+    now: () => new Date('2026-12-01T12:00:00Z'),
+  })
   const cache = new InMemoryCache()
   const storage = new InMemoryStorage()
   const events = new InMemoryEventBus()
@@ -31,35 +49,78 @@ it('does not execute a removed registration’s queued job after the same projec
       { name: 'Echo', uses: 'builtin:shell' as const, with: { run: 'echo fixture' } },
     ] } },
   }
-  const engineFor = (projectId: string, workspaceRoot: string) => new WorkflowEngine({
+  const platform = new PlatformContainer()
+  platform.setAdapter('storage', storage)
+  platform.setAdapter('logger', logger)
+  const cliApi = {} as unknown as IEntityRegistry
+  const workflows = new WorkflowService({ cliApi, platform, workspaceRoot: projectA })
+  const engineFor = async (projectId: string, workspaceRoot: string) => new WorkflowEngine({
     projectId, workspaceRoot, cache, storage, events, logger, secretProvider,
+    projectAdmission: await createProjectWorkflowAdmission(registry, projectId, workspaceRoot),
   })
   try {
     const { project: first } = await registry.add(projectA)
+    const stateDir = registry.stateDir(first.id)
     const { project: other } = await registry.add(projectB)
-    const original = engineFor(first.id, projectA)
-    const otherEngine = engineFor(other.id, projectB)
-    const oldRun = await original.createRun({ spec, trigger: { type: 'manual' } })
+    const original = await engineFor(first.id, projectA)
+    const otherEngine = await engineFor(other.id, projectB)
+    const admitted = await original.createRun({ spec, trigger: { type: 'manual' } })
+    const dequeued = await original.nextJob()
+    expect(dequeued?.runId).toBe(admitted.id)
+    const legacy = new WorkflowEngine({
+      projectId: first.id, workspaceRoot: projectA, cache, storage, events, logger, secretProvider,
+    })
+    const workflow = await workflows.create(spec)
+    const unowned = await legacy.createRun({
+      spec, trigger: { type: 'manual' }, inputs: { source: 'old' }, metadata: { workflowId: workflow.id },
+    })
+    const concurrencyGroup = 'shared-build'
+    const oldRun = await original.createRun({
+      spec, trigger: { type: 'manual' }, inputs: { source: 'old' }, concurrencyGroup,
+    })
     const otherRun = await otherEngine.createRun({ spec, trigger: { type: 'manual' } })
     await registry.remove(first.id)
     const { project: replacement } = await registry.add(projectA)
     expect(replacement.id).toBe(first.id)
+    expect(registry.stateDir(replacement.id)).toBe(stateDir)
+    expect(replacement.addedAt).toBe(first.addedAt)
+    expect(replacement.registrationId).not.toBe(first.registrationId)
+    await expect(original.markJobStarted(admitted.id, dequeued!.jobId)).resolves.toBe(false)
+    await expect(original.createRun({ spec, trigger: { type: 'schedule' } })).rejects.toMatchObject({ code: 'KB_PROJECT_UNKNOWN' })
 
-    const current = engineFor(replacement.id, projectA)
-    const newRun = await current.createRun({ spec, trigger: { type: 'manual' } })
+    const current = await engineFor(replacement.id, projectA)
+    await current.cleanupStaleRuns()
+    const currentRun = await current.createRun({ spec, trigger: { type: 'manual' }, concurrencyGroup })
+    await expect(current.createRun({ spec, trigger: { type: 'manual' }, concurrencyGroup })).rejects.toThrow('already locked')
+    await expect(current.nextJob()).resolves.toMatchObject({ runId: currentRun.id })
+    await current.cancelRun(currentRun.id)
+    const service = new WorkflowHostService({
+      engine: current, jobBroker: new JobBroker(current, logger, platform), logger, workflowService: workflows,
+    })
+    const rerun = await service.rerunWorkflow(unowned.id, {})
+    expect(rerun.runId).not.toBe(unowned.id)
+    await expect(original.nextJob()).resolves.toBeNull()
+    const markStarted = vi.spyOn(current, 'markJobStarted').mockRejectedValueOnce(new ProjectRegistryError({
+      code: 'KB_PROJECT_REGISTRY_LOCKED', details: { timeoutMs: '50' },
+    }, 'fixture admission lock contention'))
     const worker = await createWorkflowWorker({
-      engine: current, secretProvider, cliApi: {} as unknown as IEntityRegistry, logger,
+      engine: current, secretProvider, cliApi, logger,
       platform: { executionBackend: backend.backend, hasExecutionBackend: true, getAdapter: () => undefined },
       workspaceRoot: projectA, projectRoot: projectA, projectId: replacement.id, concurrency: 1,
     })
     stopWorker = () => worker.stop()
     workerRun = worker.start()
     await vi.waitFor(async () => {
-      expect((await current.getRun(newRun.id))?.status).toBe('success')
+      expect(await current.getRun(rerun.runId)).toMatchObject({
+        status: 'success', inputs: unowned.inputs, metadata: { workflowRegistrationId: replacement.registrationId },
+      })
     }, { timeout: 10000 })
 
+    expect(markStarted).toHaveBeenCalledTimes(2)
     expect(backend.execute).toHaveBeenCalledTimes(1)
     expect(await current.getRun(oldRun.id)).toMatchObject({ status: 'queued', inputs: oldRun.inputs })
+    expect(await current.getRun(admitted.id)).toMatchObject({ status: 'queued' })
+    expect(await current.getRun(unowned.id)).toMatchObject({ status: 'queued' })
     expect(await otherEngine.getRun(otherRun.id)).toMatchObject({ status: 'queued' })
   } finally {
     await stopWorker?.()
@@ -67,6 +128,156 @@ it('does not execute a removed registration’s queued job after the same projec
     await rm(root, { recursive: true, force: true })
   }
 }, 20000)
+
+// case: S-198.21
+it('rejects a warm cron when its registered path now points to another project', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kb-workflow-cron-project-'))
+  const projectA = join(root, 'a')
+  const projectB = join(root, 'b')
+  const registry = createProjectRegistry({ root: join(root, 'home') })
+  const cache = new InMemoryCache()
+  const storage = new InMemoryStorage()
+  const events = new InMemoryEventBus()
+  const logger = mockLogger()
+  const secretProvider = new EnvSecretProvider()
+  const cronFor = async (workspaceRoot: string) => {
+    const { project } = await registry.add(workspaceRoot)
+    const engine = new WorkflowEngine({
+      projectId: project.id, workspaceRoot, cache, storage, events, logger, secretProvider,
+      projectAdmission: await createProjectWorkflowAdmission(registry, project.id, workspaceRoot),
+    })
+    const cron = new CronScheduler({
+      workflowEngine: engine, logger, jobBroker: new JobBroker(engine, logger, new PlatformContainer()),
+    })
+    cron.registerUserCron({ id: 'nightly', enabled: true, schedule: '0 2 * * *', handler: 'builtin:shell' })
+    return { cron, engine }
+  }
+  try {
+    await Promise.all([mkdir(projectA), mkdir(projectB)])
+    const a = await cronFor(projectA)
+    const b = await cronFor(projectB)
+    await rename(projectA, join(root, 'a-original'))
+    await symlink(projectB, projectA, 'dir')
+    await a.cron.triggerNow('nightly')
+    expect(logger.error).toHaveBeenCalledWith('Failed to execute cron job', expect.objectContaining({
+      code: 'KB_PROJECT_RUNTIME_IDENTITY_MISMATCH',
+    }), { cronJobId: 'nightly', errorCode: 'KB_PROJECT_RUNTIME_IDENTITY_MISMATCH' })
+    expect(await a.engine.getStateStore().getAllRunIds()).toEqual([])
+    expect(await b.engine.getStateStore().getAllRunIds()).toEqual([])
+    await b.cron.triggerNow('nightly')
+    expect(await b.engine.getStateStore().getAllRunIds()).toEqual([b.cron.getJob('nightly')?.lastRun?.id])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// case: S-198.12
+it('keeps a job queued across disabled dequeue and disabled start, then runs it once', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kb-workflow-disabled-cron-'))
+  const registry = createProjectRegistry({ root: join(root, 'home') })
+  const workspaceRoot = join(root, 'project')
+  const logger = mockLogger()
+  const secretProvider = new EnvSecretProvider()
+  const backend = createWorkflowExecutionBackendFixture()
+  let stopWorker: (() => Promise<void>) | undefined
+  let workerRun: Promise<void> | undefined
+  try {
+    await mkdir(workspaceRoot)
+    const { project } = await registry.add(workspaceRoot)
+    const engine = new WorkflowEngine({
+      projectId: project.id, workspaceRoot, cache: new InMemoryCache(), storage: new InMemoryStorage(),
+      events: new InMemoryEventBus(), logger, secretProvider,
+      projectAdmission: await createProjectWorkflowAdmission(registry, project.id, workspaceRoot),
+    })
+    const run = await engine.createRun({
+      spec: { name: 'disabled-fixture', version: '1.0.0', on: { manual: true }, jobs: {
+        main: { runsOn: 'local', steps: [{ name: 'Echo', uses: 'builtin:shell', with: { run: 'echo fixture' } }] },
+      } },
+      trigger: { type: 'manual' },
+    })
+    await setRegistryStatus(registry, 'disabled')
+    await expect(engine.nextJob()).rejects.toMatchObject({ code: 'KB_PROJECT_UNKNOWN' })
+    expect(await engine.getRun(run.id)).toMatchObject({ status: 'queued' })
+    await setRegistryStatus(registry, 'active')
+    // Resolution runs after the worker dequeues and before it records the start.
+    vi.spyOn(secretProvider, 'resolve').mockImplementationOnce(async () => {
+      await setRegistryStatus(registry, 'disabled')
+      return {}
+    })
+    const reschedule = vi.spyOn(engine, 'rescheduleJob')
+    const worker = await createWorkflowWorker({
+      engine, secretProvider, logger, cliApi: {} as unknown as IEntityRegistry,
+      platform: { executionBackend: backend.backend, hasExecutionBackend: true, getAdapter: () => undefined },
+      workspaceRoot, projectId: project.id, concurrency: 1,
+    })
+    stopWorker = () => worker.stop()
+    workerRun = worker.start()
+    await vi.waitFor(() => expect(reschedule).toHaveBeenCalledWith(expect.objectContaining({ runId: run.id }), 1000), {
+      timeout: 10000,
+    })
+    await reschedule.mock.results[0]!.value
+    expect(await engine.getRun(run.id)).toMatchObject({ status: 'queued' })
+    expect(backend.execute).not.toHaveBeenCalled()
+    await setRegistryStatus(registry, 'active')
+    await vi.waitFor(async () => expect(await engine.getRun(run.id)).toMatchObject({ status: 'success' }), {
+      timeout: 10000,
+    })
+    expect(backend.execute).toHaveBeenCalledTimes(1)
+    expect(await engine.getStateStore().getAllRunIds()).toEqual([run.id])
+    expect(await engine.nextJob()).toBeNull()
+  } finally {
+    await stopWorker?.()
+    await workerRun
+    await rm(root, { recursive: true, force: true })
+  }
+}, 25000)
+
+// case: S-198.12
+it('defers a retry while the current registration is disabled and enqueues it once after enable', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kb-workflow-disabled-retry-'))
+  const registry = createProjectRegistry({ root: join(root, 'home') })
+  const workspaceRoot = join(root, 'project')
+  const logger = mockLogger()
+  let engine: WorkflowEngine | undefined
+  try {
+    await mkdir(workspaceRoot)
+    const { project } = await registry.add(workspaceRoot)
+    const current = new WorkflowEngine({
+      projectId: project.id, workspaceRoot, cache: new InMemoryCache(), storage: new InMemoryStorage(),
+      events: new InMemoryEventBus(), logger, secretProvider: new EnvSecretProvider(),
+      projectAdmission: await createProjectWorkflowAdmission(registry, project.id, workspaceRoot),
+    })
+    engine = current
+    const run = await current.createRun({
+      spec: { name: 'disabled-retry-fixture', version: '1.0.0', on: { manual: true }, jobs: {
+        main: { runsOn: 'local', steps: [{ name: 'Echo', uses: 'builtin:shell', with: { run: 'echo fixture' } }] },
+      } },
+      trigger: { type: 'manual' },
+    })
+    const job = run.jobs[0]!
+    await expect(current.nextJob()).resolves.toMatchObject({ runId: run.id, jobId: job.id })
+    await expect(current.markJobStarted(run.id, job.id)).resolves.toBe(true)
+    await setRegistryStatus(registry, 'disabled')
+    const admit = vi.spyOn(registry, 'withActiveRegistration')
+    await current.markJobFailed(run.id, job.id, new Error('fixture network failure'), {
+      code: 'FIXTURE_NETWORK', message: 'fixture network failure', kind: 'network',
+      source: 'execution', transient: true, retrySafety: 'safe',
+    }, { max: 1, initialIntervalMs: 10 })
+    await vi.waitFor(() => expect(admit).toHaveBeenCalled(), { timeout: 5000 })
+    await expect(admit.mock.results[0]!.value).rejects.toMatchObject({ code: 'KB_PROJECT_UNKNOWN' })
+    expect(await current.getRun(run.id)).toMatchObject({ jobs: [{ id: job.id, status: 'failed' }] })
+    await expect(current.nextJob()).resolves.toBeNull()
+    await setRegistryStatus(registry, 'active')
+    await vi.waitFor(async () => {
+      await expect(current.nextJob()).resolves.toMatchObject({ runId: run.id, jobId: job.id })
+    }, { timeout: 5000 })
+    expect(await current.getRun(run.id)).toMatchObject({ jobs: [{ id: job.id, status: 'queued' }] })
+    await expect(current.nextJob()).resolves.toBeNull()
+  } finally {
+    await engine?.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 15000)
 
 it('retains a scheduled retry across an engine restart without relying on a process timer', async () => {
   const cache = new InMemoryCache()

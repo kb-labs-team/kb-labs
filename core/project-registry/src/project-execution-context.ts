@@ -19,7 +19,7 @@ function unknownProject(projectId: string, reason: string): ProjectRegistryError
 export async function resolveProjectExecutionContext(
   registry: ProjectExecutionRegistry,
   projectId: ProjectId,
-): Promise<ProjectExecutionContext> {
+): Promise<ProjectExecutionContext & { registrationId?: string }> {
   if (!isProjectId(projectId)) {
     throw unknownProject(projectId, 'the reference is not a project ID');
   }
@@ -32,5 +32,8 @@ export async function resolveProjectExecutionContext(
     throw unknownProject(projectId, 'the registered folder is missing');
   }
 
-  return { projectId: view.project.id, projectRoot: view.project.path };
+  return {
+    projectId: view.project.id, projectRoot: view.project.path,
+    ...(view.project.registrationId !== undefined ? { registrationId: view.project.registrationId } : {}),
+  };
 }

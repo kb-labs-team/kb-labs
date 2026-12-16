@@ -35,6 +35,9 @@ vi.mock("@kb-labs/shared-http", () => ({
   publishTcpListenAddress: async () => {},
 }));
 vi.mock("@kb-labs/shared-daemon", () => ({ runService: vi.fn() }));
+vi.mock("../project-workflow-admission.js", () => ({
+  createProjectWorkflowAdmission: async () => ({ registrationId: "fixture-registration" }),
+}));
 vi.mock("../worker.js", () => ({
   createWorkflowWorker: async () => ({ start: async () => {}, stop: async () => {}, waitForDrain: async () => {} }),
 }));

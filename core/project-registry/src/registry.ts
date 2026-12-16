@@ -13,14 +13,18 @@ import type {
   ProjectView,
 } from '@kb-labs/core-contracts';
 import type { IProjectRegistry, ProjectRegistryList } from './interface.js';
-import { ProjectRegistryError } from './errors.js';
+import { ProjectRegistrationDisabledError, ProjectRegistryError } from './errors.js';
 import { projectErrorEnvelope } from './envelope.js';
 import { withFileLock, type FileLockOptions } from './file-lock.js';
 import { canonicalizeProjectPath, deriveProjectId, isProjectId } from './project-id.js';
+import { withRegistryDirectoryLock } from './registry-directory-lock.js';
 
 export const PROJECT_REGISTRY_SCHEMA_VERSION = 1;
 export const PROJECT_REGISTRY_FILE = 'projects.json';
 
+export const PROJECT_RUNTIME_REGISTRATION_ENV = 'KB_PROJECT_RUNTIME_REGISTRATION_ID';
+
+const REGISTRATION_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const STATUSES: readonly ProjectStatus[] = ['active', 'disabled'];
 
@@ -74,7 +78,7 @@ function parseRecord(value: unknown, file: string, index: number): ProjectRecord
   if (!isObject(value)) {
     throw corrupt(file, `${at} is not an object`);
   }
-  const { id, path, name, status, addedAt, lastUsedAt } = value;
+  const { id, path, name, status, addedAt, lastUsedAt, registrationId } = value;
   if (typeof id !== 'string' || !isProjectId(id)) {
     throw corrupt(file, `${at}.id is not a project id`);
   }
@@ -93,6 +97,9 @@ function parseRecord(value: unknown, file: string, index: number): ProjectRecord
   if (lastUsedAt !== null && (typeof lastUsedAt !== 'string' || Number.isNaN(Date.parse(lastUsedAt)))) {
     throw corrupt(file, `${at}.lastUsedAt is not a timestamp or null`);
   }
+  if (registrationId !== undefined && (typeof registrationId !== 'string' || !REGISTRATION_PATTERN.test(registrationId))) {
+    throw corrupt(file, `${at}.registrationId is invalid`);
+  }
   if (deriveProjectId(path) !== id) {
     throw new ProjectRecordIdentityMismatch(file, index, {
       id,
@@ -103,7 +110,10 @@ function parseRecord(value: unknown, file: string, index: number): ProjectRecord
       lastUsedAt,
     });
   }
-  return { id, path, name, status: status as ProjectStatus, addedAt, lastUsedAt };
+  return {
+    id, path, name, status: status as ProjectStatus, addedAt, lastUsedAt,
+    ...(registrationId !== undefined ? { registrationId } : {}),
+  };
 }
 
 function parseRegistrySnapshot(raw: string, file: string, recoverIdentityMismatches: boolean): RegistrySnapshot {
@@ -218,7 +228,19 @@ function containingPath<T extends { path: string }>(
     .sort((left, right) => right.path.length - left.path.length)[0];
 }
 
-export function createProjectRegistry(options: ProjectRegistryOptions = {}): IProjectRegistry {
+export interface ProjectRegistration {
+  projectId: ProjectId;
+  registrationId: string;
+  projectRoot: string;
+}
+
+export interface ProjectRegistry extends IProjectRegistry {
+  /** A null expectation is valid only for a record that still has no registration ID. */
+  openRegistration(id: ProjectId, projectRoot: string, expectedId?: string | null): Promise<ProjectRegistration>;
+  withActiveRegistration<T>(registration: ProjectRegistration, operation: () => T | Promise<T>): Promise<T>;
+}
+
+export function createProjectRegistry(options: ProjectRegistryOptions = {}): ProjectRegistry {
   const root = options.root ? resolve(options.root) : resolveKbHome(options.env);
   const filePath = join(root, PROJECT_REGISTRY_FILE);
   const lockPath = `${filePath}.lock`;
@@ -246,22 +268,25 @@ export function createProjectRegistry(options: ProjectRegistryOptions = {}): IPr
     return change(snapshot.file);
   };
 
-  const mutate = async <T>(change: (file: ProjectRegistryFile) => T): Promise<T> => {
+  const exclusive = async <T>(operation: () => Promise<T>): Promise<T> => {
     await fs.mkdir(root, { recursive: true, mode: 0o700 });
-    return withFileLock(
-      lockPath,
-      async () => {
-        const snapshot = await readFile();
-        if (snapshot.identityMismatches.length > 0) {
-          throw snapshot.identityMismatches[0]!.error;
-        }
-        const result = change(snapshot.file);
-        await writeFileAtomic(filePath, `${JSON.stringify(snapshot.file, null, 2)}\n`);
-        return result;
-      },
-      options.lock,
-    );
+    // The existing lock coordinates with earlier binaries. This separate lock
+    // serializes admission and mutations without the legacy stale-break race.
+    return withRegistryDirectoryLock(`${filePath}.admission.lock`, () => withFileLock(
+      lockPath, operation, { ...options.lock, preserveLiveOwner: true },
+    ), options.lock);
   };
+
+  const mutate = <T>(change: (file: ProjectRegistryFile) => T): Promise<T> =>
+    exclusive(async () => {
+      const snapshot = await readFile();
+      if (snapshot.identityMismatches.length > 0) {
+        throw snapshot.identityMismatches[0]!.error;
+      }
+      const result = change(snapshot.file);
+      await writeFileAtomic(filePath, `${JSON.stringify(snapshot.file, null, 2)}\n`);
+      return result;
+    });
 
   /** Symlink/alias of a live folder: the id its canonical path would get, if it resolves. */
   const aliasId = async (ref: string): Promise<ProjectId | undefined> => {
@@ -292,9 +317,53 @@ export function createProjectRegistry(options: ProjectRegistryOptions = {}): IPr
     };
   };
 
+  const findRegistration = (snapshot: RegistrySnapshot, id: ProjectId, projectRoot: string): ProjectRecord => {
+    const invalid = snapshot.identityMismatches.find(({ record }) => record.id === id);
+    if (invalid) { throw invalid.error; }
+    const project = snapshot.file.projects.find((record) => record.id === id);
+    if (!project || project.path !== projectRoot) { throw unknown(id); }
+    return project;
+  };
+
+  const verifyActiveProject = async (project: ProjectRecord): Promise<void> => {
+    if (project.status !== 'active') { throw new ProjectRegistrationDisabledError(project.id); }
+    const canonical = await canonicalizeProjectPath(project.path).catch(() => undefined);
+    if (canonical !== project.path) {
+      throw new ProjectRegistryError({
+        code: 'KB_PROJECT_RUNTIME_IDENTITY_MISMATCH', details: { projectId: project.id },
+      }, `Project ${project.id} no longer resolves to its registered directory.`);
+    }
+  };
+
   return {
     root,
     filePath,
+
+    async openRegistration(id, projectRoot, expectedId) {
+      const canonical = await canonicalizeProjectPath(projectRoot);
+      return exclusive(async () => {
+        const snapshot = await readFile();
+        const project = findRegistration(snapshot, id, canonical);
+        if (expectedId !== undefined && (project.registrationId ?? null) !== expectedId) { throw unknown(id); }
+        await verifyActiveProject(project);
+        if (!project.registrationId) {
+          if (snapshot.identityMismatches.length > 0) { throw snapshot.identityMismatches[0]!.error; }
+          project.registrationId = randomUUID();
+          await writeFileAtomic(filePath, `${JSON.stringify(snapshot.file, null, 2)}\n`);
+        }
+        return { projectId: id, projectRoot: canonical, registrationId: project.registrationId };
+      });
+    },
+
+    withActiveRegistration(registration, operation) {
+      const { projectId, projectRoot, registrationId } = registration;
+      return exclusive(async () => {
+        const project = findRegistration(await readFile(), projectId, projectRoot);
+        if (project.registrationId !== registrationId) { throw unknown(project.id); }
+        await verifyActiveProject(project);
+        return await operation();
+      });
+    },
 
     async add(input: string, addOptions: AddProjectOptions = {}): Promise<AddProjectResult> {
       const canonical = await canonicalizeProjectPath(input);
@@ -327,6 +396,7 @@ export function createProjectRegistry(options: ProjectRegistryOptions = {}): IPr
           path: canonical,
           name: requestedName ?? uniqueName(basename(canonical), taken),
           status: 'active',
+          ...(addOptions.dryRun ? {} : { registrationId: randomUUID() }),
           addedAt: now().toISOString(),
           lastUsedAt: null,
         };
