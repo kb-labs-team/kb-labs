@@ -361,7 +361,7 @@ export function createProjectRegistry(options: ProjectRegistryOptions = {}): Pro
         const project = findRegistration(await readFile(), projectId, projectRoot);
         if (project.registrationId !== registrationId) { throw unknown(project.id); }
         await verifyActiveProject(project);
-        return await operation();
+        return operation();
       });
     },
 
