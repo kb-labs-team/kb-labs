@@ -573,6 +573,13 @@ describe('workflow worker lifecycle', () => {
       async markStepCompleted() {},
       async markJobFailed(_requestedRunId: string, _jobId: string, error: Error) { completion.reject(error); },
       getStateStore: vi.fn(() => ({
+        async updateRunIfRetrying(requestedRunId: string, update: (draft: WorkflowRun) => boolean) {
+          if (requestedRunId !== runId) { return null; }
+          const draft = structuredClone(storedRun);
+          if (!update(draft)) { return null; }
+          storedRun = draft;
+          return draft;
+        },
         async updateRun(requestedRunId: string, update: (draft: WorkflowRun) => void) {
           if (requestedRunId === runId) {
             const draft = structuredClone(storedRun);
@@ -670,7 +677,7 @@ describe('workflow worker lifecycle', () => {
       async markStepCompleted() {},
       async markStepFailed() {},
       async markJobInterrupted() {},
-      getStateStore: vi.fn(() => ({ updateRun: vi.fn(async () => {}) })),
+      getStateStore: vi.fn(() => ({ updateRunIfRetrying: vi.fn(async () => null) })),
     };
 
     const logger = mockLogger();

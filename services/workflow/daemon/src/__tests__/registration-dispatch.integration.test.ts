@@ -614,7 +614,7 @@ it('rewinds the whole dependency closure after a gate decision', async () => {
     spec: { name: 'gate-closure', version: '1.0.0', on: { manual: true }, jobs: {
       build: { runsOn: 'local', steps: [{ id: 'impl', name: 'Build', uses: 'builtin:shell', with: { run: 'echo fixture' } }] },
       review: { runsOn: 'local', needs: ['build'], steps: [{ id: 'gate', name: 'Gate', uses: 'builtin:gate', with: {
-        decision: 'steps.impl.outputs.passed', routes: { false: { restartFrom: 'build' } }, default: 'continue', maxIterations: 3,
+        decision: 'steps.impl.outputs.outputs.passed', routes: { false: { restartFrom: 'build' } }, default: 'continue', maxIterations: 3,
       } }] },
     } }, trigger: { type: 'manual' },
   })
@@ -727,7 +727,7 @@ it('continues unrelated work when a due retry cannot resolve its secrets', async
   let unavailable = true
   const resolve = vi.spyOn(secretProvider, 'resolve').mockImplementation(async (names) => {
     if (unavailable && names.includes('BROKEN')) { throw new Error('fixture secret unavailable') }
-    return {}
+    return Object.fromEntries(names.map((name) => [name, 'fixture-value']))
   })
   const logger = mockLogger()
   const backend = createWorkflowExecutionBackendFixture()
