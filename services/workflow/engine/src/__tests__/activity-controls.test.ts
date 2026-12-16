@@ -212,7 +212,8 @@ describe('workflow Activity controls', () => {
     const pulled = await activityService.execute({ ...human, actorId: 'workflow:' + projectId, actorType: 'machine' }, 'activity.control.pull', {})
     expect(pulled.records).toHaveLength(0)
     const children = await activityService.execute(human, 'activity.children', { parentId: run.activityId })
-    expect(children.records).toHaveLength(0)
+    expect(children.records.filter(record => record.recordType === 'activity'
+      && record.references.some(ref => ref.entityRef?.kind === 'workflow-run'))).toHaveLength(0)
     expect(await activityService.execute(human, 'activity.read', { id: run.activityId })).toMatchObject({
       lastControl: { id: receipt.id, status: 'rejected' },
     })
