@@ -746,6 +746,8 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
           /* nothing we can do */
         }
         throw err;
+      } finally {
+        this.inTransaction = false;
       }
     });
   }
@@ -756,10 +758,8 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     // methods but bypasses the mutex (we're already exclusive) and the
     // BEGIN/COMMIT scaffolding via `runAtomic` (`inTransaction` flag below).
     this.inTransaction = true;
-    const restore = (): void => { this.inTransaction = false; };
     const wrap = <A extends unknown[], R>(impl: (...args: A) => Promise<R>): ((...args: A) => Promise<R>) =>
-      (...args: A) => impl.apply(this, args).finally(() => {/* no-op, restore on tx end */});
-    void restore; // restored in transaction() finally below (set by error path / via flag in runAtomic)
+      (...args: A) => impl.apply(this, args);
 
     return {
       find: wrap(this.find as never),

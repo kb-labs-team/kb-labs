@@ -11,6 +11,9 @@
  * to have in `core/platform`, not here.
  */
 
+import { expect, it } from 'vitest';
+import type { BaseDocument } from '@kb-labs/sdk';
+
 import {
   runDocumentDatabaseContract,
   runKVStoreContract,
@@ -37,4 +40,33 @@ runKVStoreContract({
       filename: ':memory:',
       ttlSweepIntervalMs: 0,
     }),
+});
+
+it.each(['commit', 'rollback'])('keeps later document writes atomic after transaction %s', async (outcome) => {
+  interface TestDocument extends BaseDocument {
+    name: string;
+  }
+
+  const db = await createSqliteDocumentDatabase({ filename: ':memory:', ttlSweepIntervalMs: 0 });
+  const collection = 'transaction_exit';
+  try {
+    await db.ensureCollection(collection, { indexes: [{ path: 'name', unique: true }] });
+    await db.insertOne<TestDocument>(collection, { name: 'one' });
+    await db.insertOne<TestDocument>(collection, { name: 'two' });
+    const transaction = db.transaction(async (tx) => {
+      await tx.count(collection, {});
+      if (outcome === 'rollback') { throw new Error('test rollback'); }
+    });
+    if (outcome === 'rollback') {
+      await expect(transaction).rejects.toThrow('test rollback');
+    } else {
+      await transaction;
+    }
+
+    await expect(db.updateMany<TestDocument>(collection, {}, { $set: { name: 'duplicate' } })).rejects.toThrow();
+    const remaining = await db.find<TestDocument>(collection, {}, { sort: { name: 1 } });
+    expect(remaining.map((record) => record.name)).toEqual(['one', 'two']);
+  } finally {
+    await db.close();
+  }
 });
