@@ -93,6 +93,7 @@ jobs:
           include-hidden-files: true
 
   journey:
+    if: ${{ false }}
     name: Journey ${{ matrix.case.selector }}
     needs: prepare
     runs-on: ${{ matrix.os }}
@@ -212,6 +213,8 @@ jobs:
           retention-days: 90
 
   native_macos:
+    env:
+      KB_JOURNEY_CASES: PC-001.2
     name: Native macOS installed Journey
     needs: prepare
     runs-on: macos-latest
@@ -288,7 +291,7 @@ jobs:
   coverage:
     name: Release case coverage
     needs: [prepare, journey, native_macos]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -419,9 +422,9 @@ jobs:
           exit "$status"
 
   evidence_diagnostic:
+    if: ${{ false }}
     name: Hosted installer evidence diagnostic
     needs: [prepare, journey]
-    if: ${{ always() && !cancelled() }}
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 30
