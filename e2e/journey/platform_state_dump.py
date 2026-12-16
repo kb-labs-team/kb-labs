@@ -99,6 +99,81 @@ def _safe_copy(source: Path, target: Path, admin_password: str, *, tail: bool = 
         return 0
 
 
+_INSTALLER_ERROR_CODES = {"KB_MARKETPLACE_INSTALL_FAILED", "KB_INSTALL_APPLY_FAILED", "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE"}
+_PACKAGE_MANAGER_FIELDS = {
+    "packageManagerStage": {"pnpm-add", "post-add-manifest", "post-add-lockfile", "post-add-integrity-check", "post-add-content-hash"},
+    "packageManagerErrno": {"EACCES", "EIO", "EISDIR", "EMFILE", "ENFILE", "ENOENT", "ENOSPC", "ENOTDIR", "EPERM", "EROFS"},
+    "packageManagerPathCategory": {"package-manager-executable", "cache", "store", "project", "native-addon", "workspace", "unknown"},
+    "packageManagerSyscall": {"access", "chmod", "chown", "close", "copyfile", "fchmod", "fchown", "fdatasync", "fstat", "fsync", "ftruncate", "futimes", "lchown", "link", "lstat", "mkdir", "mkdtemp", "open", "opendir", "read", "readdir", "readlink", "realpath", "rename", "rmdir", "scandir", "spawn", "stat", "symlink", "truncate", "unlink", "utimes", "write"},
+}
+_PACKAGE_MANAGER_SIGNALS = {
+    "ERR_PNPM_ADDING_TO_ROOT", "ERR_PNPM_FETCH_404", "ERR_PNPM_LOCKFILE_CONFIG_MISMATCH",
+    "ERR_PNPM_META_FETCH_FAIL", "ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION", "ERR_PNPM_NO_MATURE_MATCHING_VERSION",
+    "ERR_PNPM_NO_OFFLINE_META", "ERR_PNPM_TARBALL_INTEGRITY", "ERR_PNPM_TARBALL_INTEGRITY_FAILED",
+    "PNPM_OBSERVED_ECONNRESET", "PNPM_OBSERVED_ECONNREFUSED", "PNPM_OBSERVED_EHOSTUNREACH",
+    "PNPM_OBSERVED_ENETUNREACH", "PNPM_OBSERVED_ENOTFOUND", "PNPM_OBSERVED_EAI_AGAIN",
+    "PNPM_OBSERVED_ERRNO_EACCES", "PNPM_OBSERVED_ERRNO_EIO", "PNPM_OBSERVED_ERRNO_EISDIR",
+    "PNPM_OBSERVED_ERRNO_EMFILE", "PNPM_OBSERVED_ERRNO_ENFILE", "PNPM_OBSERVED_ERRNO_ENOENT",
+    "PNPM_OBSERVED_ERRNO_ENOSPC", "PNPM_OBSERVED_ERRNO_ENOTDIR", "PNPM_OBSERVED_ERRNO_EPERM",
+    "PNPM_OBSERVED_ERRNO_EROFS", "PNPM_OPERATION_TIMEOUT", "PNPM_OBSERVED_TLS_CERTIFICATE_ERROR",
+    "PNPM_OBSERVED_HTTP_401", "PNPM_OBSERVED_HTTP_403", "PNPM_OBSERVED_HTTP_408", "PNPM_OBSERVED_HTTP_429",
+    "PNPM_OBSERVED_HTTP_500", "PNPM_OBSERVED_HTTP_502", "PNPM_OBSERVED_HTTP_503", "PNPM_OBSERVED_HTTP_504",
+    "No recognized pnpm error code",
+}
+
+
+def _safe_package_manager_diagnostic(value: str) -> bool:
+    """Match the Marketplace bootstrap's complete line-by-line enum contract."""
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeError:
+        return False
+    if not value or size > 1024:
+        return False
+    parts = value.split("\n")
+    return len(parts) <= 9 and all(part in _PACKAGE_MANAGER_SIGNALS for part in parts)
+
+
+def _write_installer_dossier_summaries(root: Path, destination: Path) -> list[tuple[Path, int]]:
+    """Project only finite, known diagnostic values; never copy logs or free text."""
+    directory = installer_record_path(root, "failureDossiers")
+    try:
+        if directory.is_symlink() or not directory.resolve().is_relative_to(root.resolve()):
+            return []
+        files = sorted((path for path in directory.glob("*.json") if not path.is_symlink() and path.is_file()),
+                       key=lambda path: path.stat().st_mtime, reverse=True)
+    except OSError:
+        return []
+    written = []
+    for source in files[:3]:
+        try:
+            if source.stat().st_size > MAX_FILE_BYTES:
+                continue
+            dossier = json.loads(source.read_text(encoding="utf-8"))
+            if not isinstance(dossier, dict) or dossier.get("stage") != "apply":
+                continue
+            error = dossier.get("error")
+            if not isinstance(error, dict) or error.get("code") not in _INSTALLER_ERROR_CODES:
+                continue
+            summary: dict[str, Any] = {"schema": "kb.journey.installer-failure-summary/v1", "stage": "apply", "errorCode": error["code"]}
+            meta = error.get("meta")
+            if isinstance(meta, dict):
+                fields = {key: meta[key] for key, allowed in _PACKAGE_MANAGER_FIELDS.items()
+                          if isinstance(meta.get(key), str) and meta[key] in allowed}
+                signal = meta.get("packageManagerDiagnostic")
+                if isinstance(signal, str) and _safe_package_manager_diagnostic(signal):
+                    fields["packageManagerDiagnostic"] = signal
+                if fields:
+                    summary["packageManager"] = fields
+            relative = Path(layout_value("installerRecords.failureDossiers")) / f"dossier-{len(written) + 1}.json"
+            target = destination / relative
+            _write_evidence_json(target, summary)
+            written.append((relative, target.stat().st_size))
+        except (OSError, UnicodeError, ValueError, TypeError, RecursionError):
+            continue
+    return written
+
+
 def _write_state_fingerprints(source: Path, target: Path) -> tuple[int, int]:
     """Fingerprint a bounded shared-state sample and report any incomplete scan."""
     fingerprints: dict[str, str] = {}
@@ -346,6 +421,7 @@ def dump_platform_state(platform_root: str | Path, reports_dir: str | Path, *, m
             env=env,
             secrets=(admin_password,) if admin_password else (),
         )
+        _write_installer_dossier_summaries(root, destination)
         return destination
     try:
         destination.mkdir(parents=True, exist_ok=True)
@@ -363,6 +439,9 @@ def dump_platform_state(platform_root: str | Path, reports_dir: str | Path, *, m
             elif written:
                 (destination / relative).unlink(missing_ok=True)
 
+        for relative, written in _write_installer_dossier_summaries(root, destination):
+            used += written
+            entries.append(f"- `{relative}` ({written} bytes)")
         for relative in (Path(layout_value('versionStatePaths.kb_marketplace_lock')),
                          Path(layout_value('generatedRuntimeConfig')),
                          Path(layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')),

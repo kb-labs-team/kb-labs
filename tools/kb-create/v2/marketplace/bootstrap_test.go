@@ -284,6 +284,10 @@ func TestMachineBootstrapperRejectsUnallowlistedPackageManagerDiagnostic(t *test
 		strings.Contains(err.Error(), "registry.invalid") || strings.Contains(err.Error(), "token=") {
 		t.Fatalf("bootstrap propagated malformed package-manager diagnostic: %v", err)
 	}
+	failure := contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "configured Marketplace sources", err)
+	if _, ok := failure.Meta["packageManagerDiagnostic"]; ok {
+		t.Fatalf("structured diagnostic retained an unallowlisted value: %#v", failure.Meta)
+	}
 }
 
 // case: S-054.26
@@ -296,6 +300,14 @@ func TestMachineBootstrapperClassificationSurvivesTopLevelInstallEnvelope(t *tes
 	envelope, err := diag.ToEnvelope(failure)
 	if err != nil {
 		t.Fatalf("serialize top-level install diagnostic: %v", err)
+	}
+	for key, value := range map[string]string{
+		"packageManagerDiagnostic": "PNPM_OBSERVED_ERRNO_ENOENT", "packageManagerStage": "pnpm-add",
+		"packageManagerErrno": "ENOENT", "packageManagerSyscall": "scandir", "packageManagerPathCategory": "store",
+	} {
+		if envelope.Details[key] != value {
+			t.Errorf("structured diagnostic %s = %#v; want %q", key, envelope.Details[key], value)
+		}
 	}
 	encoded, err := json.Marshal(envelope)
 	if err != nil {

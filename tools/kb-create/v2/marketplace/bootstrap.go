@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -153,6 +152,19 @@ type MachineBootstrapper struct {
 	MarketplaceSources *contracts.MarketplaceSources
 }
 
+// bootstrapInstallFailure carries only values checked against the local enum
+// allowlists. Raw Marketplace paths and output never cross this boundary.
+type bootstrapInstallFailure struct {
+	message string
+	details map[string]string
+}
+
+func (failure *bootstrapInstallFailure) Error() string { return failure.message }
+
+func (failure *bootstrapInstallFailure) MarketplacePackageManagerDetails() map[string]string {
+	return failure.details
+}
+
 func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot string, pins []contracts.MarketplacePackagePin, preserved []PreservedEntry, sealed, platformRuntime []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
 	if stageRoot == "" || len(pins) == 0 && len(preserved) == 0 {
 		return nil, fmt.Errorf("Marketplace bootstrap requires a staged root and default pins or preserved entries")
@@ -297,30 +309,36 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 		if envelope.Error.Hint != "" {
 			message += " Hint: " + envelope.Error.Hint
 		}
+		details := map[string]string{}
 		if diagnostic, ok := envelope.Error.Details["packageManagerDiagnostic"].(string); ok && isSafePackageManagerDiagnostic(diagnostic) {
+			details["packageManagerDiagnostic"] = diagnostic
 			message += " Package manager: " + diagnostic
 		}
 		if stage, ok := envelope.Error.Details["packageManagerStage"].(string); ok {
 			if _, safe := safePackageManagerFailureStages[stage]; safe {
+				details["packageManagerStage"] = stage
 				message += " Package manager stage: " + stage + "."
 			}
 		}
 		if errno, ok := envelope.Error.Details["packageManagerErrno"].(string); ok {
 			if _, safe := safePackageManagerErrnos[errno]; safe {
+				details["packageManagerErrno"] = errno
 				message += " Filesystem errno: " + errno + "."
 			}
 		}
 		if syscall, ok := envelope.Error.Details["packageManagerSyscall"].(string); ok {
 			if _, safe := safePackageManagerSyscalls[syscall]; safe {
+				details["packageManagerSyscall"] = syscall
 				message += " Package manager syscall: " + syscall + "."
 			}
 		}
 		if category, ok := envelope.Error.Details["packageManagerPathCategory"].(string); ok {
 			if _, safe := safePackageManagerPathCategories[category]; safe {
+				details["packageManagerPathCategory"] = category
 				message += " Missing path category: " + category + "."
 			}
 		}
-		return nil, errors.New(message)
+		return nil, &bootstrapInstallFailure{message: message, details: details}
 	}
 	if runErr != nil {
 		return nil, fmt.Errorf("run Marketplace bootstrap command: %w", runErr)

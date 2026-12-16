@@ -165,6 +165,17 @@ func MarketplaceInstallDiagnostic(spec, source string, cause error) *diag.Diag {
 		panic(err)
 	}
 	failure.Meta = map[string]any{"package": spec, "scope": "platform", "source": source}
+	// The bootstrap boundary validates each value against its finite enum before
+	// exposing it. Keep only the declared fields in the structured diagnostic.
+	var details interface{ MarketplacePackageManagerDetails() map[string]string }
+	if errors.As(cause, &details) {
+		for key, value := range details.MarketplacePackageManagerDetails() {
+			switch key {
+			case "packageManagerDiagnostic", "packageManagerStage", "packageManagerErrno", "packageManagerSyscall", "packageManagerPathCategory":
+				failure.Meta[key] = value
+			}
+		}
+	}
 	return failure
 }
 
