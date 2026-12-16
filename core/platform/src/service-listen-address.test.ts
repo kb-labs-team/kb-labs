@@ -165,7 +165,7 @@ describe('resolveServiceListenAddress', () => {
     }
   });
 
-  // case: S-211.6
+  // case: S-203.30
   it('treats a non-success identity response as an unavailable Gateway', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'kb-gateway-target-'));
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 503 })));
