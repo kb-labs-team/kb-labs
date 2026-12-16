@@ -214,7 +214,7 @@ describe('marketplace-lock v3', () => {
   it('rejects machine-specific paths in project pins', async () => {
     await fs.mkdir(path.join(tmpDir, '.kb'), { recursive: true });
     await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
-      schema: 'kb.marketplace/3', plugins: { demo: { version: '1.0.0', integrity: 'sha512-x', package: 'demo-entry', enabled: true, source: 'marketplace', marketplaceSource: 'npm', signatureStatus: 'unsigned', resolvedPath: '/machine/store/demo' } },
+      schema: 'kb.marketplace/3', plugins: { demo: { version: '1.0.0', integrity: 'sha512-x', artifactSha256: 'a'.repeat(64), package: 'demo-entry', enabled: true, source: 'marketplace', marketplaceSource: 'npm', signatureStatus: 'unsigned', resolvedPath: '/machine/store/demo' } },
     }));
     const diag = new DiagnosticCollector();
     expect(await readMarketplaceLock(tmpDir, diag)).toBeNull();

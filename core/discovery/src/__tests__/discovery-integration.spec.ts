@@ -134,6 +134,7 @@ describe('Discovery Integration: install → discover → available', () => {
       plugins: {
         '@vendor/outside': {
           version: '1.0.0', integrity: computeIntegrity(JSON.stringify({ name: '@vendor/outside', version: '1.0.0' })),
+          artifactSha256: 'a'.repeat(64),
           package: '@vendor/outside', resolvedPath: path.relative(projectRoot, outsidePlugin), enabled: true,
           source: 'marketplace', marketplaceSource: 'npm', signatureStatus: 'unsigned',
         },
