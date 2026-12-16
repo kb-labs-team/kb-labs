@@ -383,12 +383,17 @@ describe('NpmPackageSource', () => {
       const unsafeOverrides = unsafeWorkspaceDocument.get('overrides', true);
       if (!isMap(unsafeOverrides)) { throw new Error('test workspace overrides are malformed'); }
       unsafeOverrides.set(packageId, `file:/tmp/user/.kb/v2/cache/marketplace/packages/${pin.sha256}.tgz`);
-      await fs.writeFile(path.join(root, 'pnpm-workspace.yaml'), unsafeWorkspaceDocument.toString());
+      const unsafeWorkspace = unsafeWorkspaceDocument.toString();
+      await fs.writeFile(path.join(root, 'pnpm-workspace.yaml'), unsafeWorkspace);
       await expect(source.prepareRuntimeDependency(marketplacePeer, root, {
         offline: false,
         pnpm: { node: process.execPath, script: path.join(root, 'pnpm.cjs'), corepackHome: path.join(root, 'corepack'), offline: false, cacheDir, storeDir: path.join(root, 'store') },
         platformRuntimeCacheRoot,
-      })).rejects.toThrow('Marketplace runtime override conflicts with an existing pin');
+      })).rejects.toMatchObject({
+        code: 'INTEGRITY_MISMATCH',
+        message: `The existing pnpm override for ${packageId} is not the exact working Marketplace archive pin.`,
+      });
+      expect(await fs.readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8')).toBe(unsafeWorkspace);
       await fs.writeFile(path.join(root, 'pnpm-workspace.yaml'), workspace);
       for (const nonScalarOverride of [[], { nested: true }]) {
         const malformedWorkspaceDocument = parseDocument(await fs.readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8'));
