@@ -390,6 +390,9 @@ export class NpmPackageSource implements MarketplaceSource {
     const spec = cached && opts?.bootstrap?.pnpm.offline
       ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot!, opts.bootstrap.sha256)).href
       : pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
+    // Keep local artifact-cache paths out of public errors. The pnpm invocation still
+    // receives `spec`; diagnostics identify the resolved package independently.
+    const errorSpec = pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
     const args = ['add', spec, `--registry=${this.registryUrl}`];
     if (storeDir) { args.push(`--store-dir=${storeDir}`); }
     if (opts?.bootstrap?.pnpm.offline) {args.push('--offline');}
@@ -439,8 +442,8 @@ export class NpmPackageSource implements MarketplaceSource {
         const errno = safePackageManagerErrno(err) ?? (diagnostics[0]?.syscall ? 'ENOENT' : undefined);
         throw new PackageInstallError(
           code,
-          spec,
-          `pnpm add ${spec} failed (${code}).`,
+          errorSpec,
+          `pnpm add ${errorSpec} failed (${code}).`,
           { cause: safePackageManagerError(err) },
           diagnostics,
           undefined,
@@ -464,8 +467,8 @@ export class NpmPackageSource implements MarketplaceSource {
       const verifiedOfflinePin = opts?.bootstrap?.pnpm.offline ? pkg.integrity : undefined;
       postAddStage = 'post-add-integrity-check';
       if (pkg.integrity && lockIntegrity !== pkg.integrity && !(verifiedOfflinePin && !lockIntegrity)) {
-        throw new PackageInstallError('INTEGRITY_MISMATCH', spec,
-          `Installed tarball integrity did not match the Marketplace catalog pin for ${spec}.`);
+        throw new PackageInstallError('INTEGRITY_MISMATCH', errorSpec,
+          `Installed tarball integrity did not match the Marketplace catalog pin for ${errorSpec}.`);
       }
       postAddStage = 'post-add-content-hash';
       const integrity = lockIntegrity ?? verifiedOfflinePin ?? await computeIntegrity(packageRoot);
@@ -480,7 +483,7 @@ export class NpmPackageSource implements MarketplaceSource {
         ...(artifactSha256 ? { artifactSha256 } : {}),
       };
     } catch (error) {
-      const postAddFailure = postAddStage ? asPostAddFailure(error, spec, postAddStage) : error;
+      const postAddFailure = postAddStage ? asPostAddFailure(error, errorSpec, postAddStage) : error;
       try {
         if (pnpmStarted) {await reconcileRestoredPackageGraph(root, state, opts?.bootstrap?.pnpm, storeDir);}
         else {await restorePackageManagerState(root, state);}
@@ -495,7 +498,7 @@ export class NpmPackageSource implements MarketplaceSource {
           : 'PACKAGE_MANAGER_STATE_RESTORE_FAILED';
         throw new PackageInstallError(
           'INSTALL_FAILED',
-          spec,
+          errorSpec,
           `Marketplace install failed (${primaryFailureCode}); package-manager recovery failed (${recoveryFailureCode}).`,
           undefined,
           packageManagerDiagnostics,

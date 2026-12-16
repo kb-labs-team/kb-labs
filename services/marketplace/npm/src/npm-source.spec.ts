@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createServer as createHttpServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isMap, parseDocument } from 'yaml';
+import { isMap, isScalar, parseDocument } from 'yaml';
 import { depPathToFilename } from '@pnpm/deps.path';
 import { assertSealedPlatformOverrides, mergeMinimumReleaseAgeExclude, NpmPackageSource, verifyInstalledRuntimeDependencyEdges } from './npm-source.js';
 import { RegistryPackageSource } from './registry-source.js';
@@ -183,7 +183,7 @@ describe('NpmPackageSource', () => {
       const mismatchedRoot = path.join(fixture.root, 'mismatched');
       await fs.mkdir(mismatchedRoot);
       await fs.writeFile(path.join(mismatchedRoot, 'index.js'), 'export const answer = 7;\n');
-      await expect(source.rehydrateArtifactSha256(pkg, mismatchedRoot)).rejects.toThrow('do not match');
+      await expect(source.rehydrateArtifactSha256(pkg, mismatchedRoot)).rejects.toThrow('could not be compared');
     } finally { await fs.rm(fixture.root, { recursive: true, force: true }); }
   });
 
@@ -344,7 +344,8 @@ describe('NpmPackageSource', () => {
       const preservedAliasDocument = parseDocument(await fs.readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8'));
       const preservedAliasOverrides = preservedAliasDocument.get('overrides', true);
       if (!isMap(preservedAliasOverrides)) { throw new Error('test workspace overrides are malformed'); }
-      expect(preservedAliasOverrides.get(packageId, true)).toBe(absoluteAlias);
+      const preservedAlias = preservedAliasOverrides.get(packageId, true);
+      expect(isScalar(preservedAlias) ? preservedAlias.value : preservedAlias).toBe(absoluteAlias);
 
       await fs.rm(path.join(root, '.kb', 'v2', 'cache'), { recursive: true, force: true });
       const unprojectedWorkspaceDocument = parseDocument(workspace);

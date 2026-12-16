@@ -675,7 +675,7 @@ describe("kb-host project routing", () => {
       const extensionStore = await import(pathToFileURL(extensionStorePath).href) as {
         createExtensionStore(options: { root: string; platformRoot?: string }): {
           resolve(request: { name: string; version: string; kind: "plugin"; spec: string; expectedIntegrity?: string }): Promise<{
-            entry: { integrity: string };
+            entry: { integrity: string; artifactSha256?: string };
             entryDir: string;
             packageRoot: string;
           }>;
@@ -697,6 +697,8 @@ describe("kb-host project routing", () => {
       const warmResolveMs = Math.round(performance.now() - warmStartedAt);
       expect(warmResolved.entryDir).toBe(installed.entryDir);
       expect(installed.packageRoot).toContain(join("store", "entries", "@kb-labs+commit@"));
+      const artifactSha256 = installed.entry.artifactSha256;
+      if (!artifactSha256) {throw new Error("Marketplace tarball fixture did not retain its verified archive digest");}
       console.info(`[S-311.1] isolated extension-store resolution: cold=${coldInstallMs}ms warm=${warmResolveMs}ms`);
 
       const discoveryPath = join(workspaceRoot, "core/discovery/dist/index.js");
@@ -705,6 +707,7 @@ describe("kb-host project routing", () => {
         createMarketplaceEntry(options: {
           version: string;
           integrity: string;
+          artifactSha256: string;
           source: "marketplace";
           package: string;
           primaryKind: "plugin";
@@ -721,6 +724,7 @@ describe("kb-host project routing", () => {
       lock.plugins["@kb-labs/commit"] = discovery.createMarketplaceEntry({
         version: packageJson.version,
         integrity: installed.entry.integrity,
+        artifactSha256,
         source: "marketplace",
         package: "@kb-labs/commit",
         primaryKind: "plugin",
