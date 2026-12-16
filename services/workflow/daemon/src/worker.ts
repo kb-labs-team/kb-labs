@@ -364,6 +364,7 @@ export async function createWorkflowWorker(
 
     // A queued job may have been paused before a worker claimed it.
     if (await engine.parkAtActivityBoundary(run.id, job.id)) {
+      if (entry.retryAttempt !== undefined) { await engine.rescheduleJob(entry, 1000); }
       return true;
     }
     // Atomically checks the run/job state before starting. Cancellation can
@@ -386,6 +387,9 @@ export async function createWorkflowWorker(
     }
     if (started === false) {
       await engine.parkAtActivityBoundary(run.id, job.id);
+      // A rejected durable claim may still be pending in the database. Avoid
+      // selecting it in a tight loop while another admission can make progress.
+      if (entry.retryAttempt !== undefined) { await engine.rescheduleJob(entry, 1000); }
       return true;
     }
 

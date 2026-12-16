@@ -750,6 +750,16 @@ it('continues unrelated work when a due retry cannot resolve its secrets', async
     source: 'execution', transient: true, retrySafety: 'safe',
   }, { max: 1, initialIntervalMs: 1 })
   const other = await engine.createRun({ spec, trigger: { type: 'manual' } })
+  const start = engine.markJobStarted.bind(engine)
+  let rejectedAdmission = false
+  const admission = vi.spyOn(engine, 'markJobStarted').mockImplementation(async (...args) => {
+    if (args[0] === retry.id && args[2] !== undefined && !rejectedAdmission) {
+      rejectedAdmission = true
+      return false
+    }
+    return start(...args)
+  })
+  const reschedule = vi.spyOn(engine, 'rescheduleJob')
   await vi.waitFor(async () => {
     const intent = (await engine.getRun(retry.id))?.jobs[0]?.retryIntent
     expect(intent?.state).toBe('pending')
@@ -767,11 +777,14 @@ it('continues unrelated work when a due retry cannot resolve its secrets', async
     expect(await engine.getRun(retry.id)).toMatchObject({ jobs: [{ retryIntent: { state: 'pending' } }] })
     unavailable = false
     await vi.waitFor(async () => expect(await engine.getRun(retry.id)).toMatchObject({ status: 'success' }), { timeout: 15000 })
+    expect(reschedule).toHaveBeenCalledWith(expect.objectContaining({ runId: retry.id, retryAttempt: 1 }), 1000)
     expect(backend.execute).toHaveBeenCalledTimes(2)
   } finally {
     await worker.stop()
     await running
     await engine.dispose()
+    admission.mockRestore()
+    reschedule.mockRestore()
   }
 }, 35000)
 
