@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { uiKitCatalog } from '../catalog.generated';
 
 describe('UIBox generated catalog metadata', () => {
-  // case: S-352.10
+  // case: S-376.1
   it('keeps design token keys as enum options', () => {
     const box = uiKitCatalog.find((component) => component.name === 'UIBox');
     const padding = box?.props.find((prop) => prop.name === 'p');
