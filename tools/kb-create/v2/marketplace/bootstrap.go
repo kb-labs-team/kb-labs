@@ -366,7 +366,7 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 			}
 		}
 		var state map[string]bool
-		if details["packageManagerErrno"] == "ENOENT" {
+		if details["packageManagerErrno"] == "ENOENT" || strings.Contains("\n"+details["packageManagerDiagnostic"]+"\n", "\nPNPM_OBSERVED_ERRNO_ENOENT\n") {
 			state = postFailureResourceState(stageRoot, request.Pnpm)
 		}
 		return nil, &bootstrapInstallFailure{message: message, details: details, resourceState: state}

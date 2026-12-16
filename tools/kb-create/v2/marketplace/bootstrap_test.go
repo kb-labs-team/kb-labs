@@ -586,3 +586,11 @@ func TestPostFailureResourceStateContainsOnlyAccessibility(t *testing.T) {
 		t.Fatalf("unexpected post-failure state: %#v", state)
 	}
 }
+
+func TestMachineBootstrapperCapturesObservedEnoentWithoutTypedErrno(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","details":{"packageManagerDiagnostic":"PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDERR_PLAINTEXT","packageManagerStage":"pnpm-add"}}}`)
+	var state interface{ PostFailureResourceState() map[string]bool }
+	if !errors.As(err, &state) || state.PostFailureResourceState() == nil || !state.PostFailureResourceState()["stageRootAccessible"] {
+		t.Fatalf("missing post-failure state: %v", err)
+	}
+}
