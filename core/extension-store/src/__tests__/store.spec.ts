@@ -169,10 +169,12 @@ describe('createExtensionStore (real pnpm, temp-dir store, no real HOME)', () =>
     const store = createExtensionStore({ root: kbHome });
     const digest = 'b'.repeat(64);
 
-    const backfilled = await store.backfillArtifactSha256({ name, version, expectedIntegrity: integrity, artifactSha256: digest });
+    const backfillArtifactSha256 = store.backfillArtifactSha256;
+    if (!backfillArtifactSha256) { throw new Error('extension store does not support verified artifact digest backfill'); }
+    const backfilled = await backfillArtifactSha256({ name, version, expectedIntegrity: integrity, artifactSha256: digest });
     expect(backfilled.entry.artifactSha256).toBe(digest);
     expect(JSON.parse(await fs.readFile(path.join(entryDir, 'entry.json'), 'utf8')).artifactSha256).toBe(digest);
-    await expect(store.backfillArtifactSha256({ name, version, expectedIntegrity: integrity, artifactSha256: 'c'.repeat(64) }))
+    await expect(backfillArtifactSha256({ name, version, expectedIntegrity: integrity, artifactSha256: 'c'.repeat(64) }))
       .rejects.toBeInstanceOf(IntegrityMismatchError);
   });
 

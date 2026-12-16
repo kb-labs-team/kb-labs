@@ -1804,7 +1804,7 @@
       "code": "KB_MARKETPLACE_MUTATION_BUSY",
       "httpStatus": 409,
       "area": "plugin",
-      "stage": "mutate",
+      "stage": "apply",
       "severity": "error",
       "retryable": true,
       "processExitClass": "operation-failure",

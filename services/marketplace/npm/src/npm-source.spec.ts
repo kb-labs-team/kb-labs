@@ -373,7 +373,9 @@ describe('NpmPackageSource', () => {
           platformRuntimeCacheRoot,
         })).rejects.toThrow(`conflicts with an existing package.json ${section} entry`);
         const afterConflict = JSON.parse(await fs.readFile(packageJsonPath, 'utf8')) as Record<string, Record<string, string>>;
-        expect(afterConflict[section][packageId]).toBe(collisionSpec);
+        const afterConflictSection = afterConflict[section];
+        if (!afterConflictSection) { throw new Error(`expected package.json ${section} to remain present`); }
+        expect(afterConflictSection[packageId]).toBe(collisionSpec);
         await fs.writeFile(packageJsonPath, `${JSON.stringify(preparedPackageJson, null, 2)}\n`);
       }
       const unsafeWorkspaceDocument = parseDocument(await fs.readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8'));
@@ -1194,9 +1196,11 @@ describe('NpmPackageSource', () => {
     const warning = JSON.stringify({ level: 'warn', name: 'pnpm', code: 'ENOENT', syscall: 'open', path: `${storeDir}/missing` });
     const errorEvent = JSON.stringify({ level: 'error', name: 'pnpm', code: 'ERR_PNPM_FETCH_404' });
     const mixed = diagnostics('pnpm.add', { stdout: `${warning}\n${errorEvent}` }, context)[0];
+    if (!mixed) { throw new Error('expected diagnostic for pnpm error event'); }
     expect(mixed.output).toBe('ERR_PNPM_FETCH_404');
     expect(mixed).not.toHaveProperty('syscall');
     const warningOnly = diagnostics('pnpm.add', { stdout: warning }, context)[0];
+    if (!warningOnly) { throw new Error('expected fallback diagnostic for pnpm warning'); }
     expect(warningOnly.output).toBe('No recognized pnpm error code');
     expect(warningOnly).not.toHaveProperty('pathCategory');
   });
