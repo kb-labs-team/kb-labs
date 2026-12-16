@@ -58,7 +58,7 @@ jobs:
       - name: Build kb-devkit
         run: make build -C tools/kb-devkit
       - name: Install workspace dependencies
-        run: e2e/journey/install-workspace-dependencies.sh
+        run: e2e/journey/install-workspace-dependencies.sh --native
       - name: Build affected workspace packages
         run: ./tools/kb-devkit/kb-devkit run build --affected
       - name: Verify packed SDK consumer contract
