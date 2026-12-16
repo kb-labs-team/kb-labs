@@ -153,20 +153,20 @@ describe('live workflow failure terminalization', () => {
       trigger: { type: 'manual' }, metadata: { workflowId: 'identity-persistence' },
     });
     const store = engine.getStateStore();
-    const updateStep = store.updateStep.bind(store);
+    const updateRun = store.updateRunIfRetrying.bind(store);
     const targetStep = run.jobs[0]!.steps[0]!;
     let identityPersistenceRejected = false;
-    vi.spyOn(store, 'updateStep').mockImplementation(async (runId, jobId, stepId, mutator) => {
-      if (runId === run.id && jobId === run.jobs[0]!.id && stepId === targetStep.id) {
-        const probe = structuredClone(targetStep);
-        mutator(probe);
-        if (probe.processIdentity) {
+    vi.spyOn(store, 'updateRunIfRetrying').mockImplementation(async (runId, mutator) =>
+      updateRun(runId, (draft) => {
+        const accepted = mutator(draft);
+        const step = draft.jobs.find((job) => job.id === run.jobs[0]!.id)
+          ?.steps.find((candidate) => candidate.id === targetStep.id);
+        if (runId === run.id && step?.processIdentity) {
           identityPersistenceRejected = true;
-          return null;
+          return false;
         }
-      }
-      return updateStep(runId, jobId, stepId, mutator);
-    });
+        return accepted;
+      }));
 
     const platform = new PlatformContainer();
     platform.setAdapter('logger', logger);
