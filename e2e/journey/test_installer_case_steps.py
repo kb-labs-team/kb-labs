@@ -3293,6 +3293,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 with self.subTest(provenance_error=provenance_error), patch.dict(os.environ, env), \
                         patch("installer_case_steps.installer_scenario_resources", return_value=[case_catalog_root()]), \
                         patch("installer_case_steps.installer_primary_host_guard", return_value=lambda _name, check: check()), \
+                        patch("installer_case_steps.isolated_gateway_registry_runner"), \
                         patch("installer_case_steps.verify_package_manager_failure_diagnostic", return_value=None) as diagnostic:
                     parent = Journey("secured", "installed-secured")
                     parent.step("candidate provenance", "journey.orchestration",
