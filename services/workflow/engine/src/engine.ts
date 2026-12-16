@@ -2131,15 +2131,18 @@ export class WorkflowEngine {
     expected?: Map<string, { owner: string | undefined; attempt: number }>,
   ): Promise<string[]> {
     const failed: string[] = []
+    const retained: Array<{ jobId: string; jobStatus: JobRun['status'] }> = []
     const message = 'Daemon restarted — run was abandoned'
     await this.stateStore.updateRunIfRetrying(runId, (run) => {
       failed.length = 0
+      retained.length = 0
       for (const jobId of jobIds) {
         const job = run.jobs.find((candidate) => candidate.id === jobId)
         if (!job) { continue }
         const previous = expected?.get(jobId)
         if (previous && ((job.executionOwnerId ?? job.retryIntent?.ownerInstanceId) !== previous.owner || job.attempt !== previous.attempt)) { continue }
         if (job.status !== 'running' && job.status !== 'queued') {
+          retained.push({ jobId, jobStatus: job.status })
           continue
         }
         job.terminationPending = job.steps.some((step) => step.status === 'running' && !!step.processIdentity) || undefined
@@ -2170,6 +2173,9 @@ export class WorkflowEngine {
       }
       return true
     })
+    for (const job of retained) {
+      this.logger.debug('Restart reconciliation kept a job that is no longer abandoned', { runId, ...job })
+    }
     return failed
   }
 
