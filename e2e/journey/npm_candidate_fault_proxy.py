@@ -59,9 +59,10 @@ class NpmCandidateFaultProxy:
                 local_package = owner._package_for_metadata(decoded_path)
                 upstream = urlsplit(owner.upstream)
                 connection_type = HTTPSConnection if upstream.scheme == "https" else HTTPConnection
-                connection = connection_type(upstream.hostname, upstream.port, timeout=15)
-                owner.server.track_upstream(connection)
+                connection = connection_type(upstream.hostname, upstream.port, timeout=5)
+                upstream_socket = None
                 try:
+                    upstream_socket = owner.server.connect_upstream(connection)
                     connection.request("GET", self.path, headers={"Accept": self.headers.get("Accept", "*/*")})
                     response = connection.getresponse()
                     body, status = response.read(), response.status
@@ -75,7 +76,8 @@ class NpmCandidateFaultProxy:
                         return
                     body, status, content_type, headers = b'{"versions":{}}', 200, "application/json", {}
                 finally:
-                    owner.server.release_upstream(connection)
+                    if upstream_socket is not None:
+                        owner.server.release_upstream(upstream_socket)
                     connection.close()
 
                 if "json" in content_type.lower() and status == 200:

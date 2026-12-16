@@ -787,6 +787,17 @@ def _assert_candidate_platform_assets_preserved(original: Mapping[str, object],
                 )
 
 
+def _s375_release_sealer(env: Mapping[str, str]) -> Path:
+    # Container runner owns the Linux executable; the native workflow builds
+    # its own executable for the host rather than executing a builder binary.
+    if env.get("KB_JOURNEY_NATIVE_ROOT"):
+        value = env.get("KB_JOURNEY_RELEASE_INDEX_SEALER")
+        if not value:
+            raise RuntimeError("native Journey release-index sealer was not configured")
+        return Path(value)
+    return Path("/usr/local/bin/kb-create-release-index")
+
+
 def _s375_test_index(*, workspace: Path, candidate_root: Path, original_index: Path,
                      packages: Path, output: Path, sealer: Path, registry_url: str,
                      env: Mapping[str, str]) -> Path:
@@ -808,7 +819,12 @@ def _s375_test_index(*, workspace: Path, candidate_root: Path, original_index: P
     if verification.returncode != 0:
         raise RuntimeError("S-375.3 original builder candidate failed identity verification")
     if not sealer.is_file():
-        raise RuntimeError("S-375.3 candidate artifact omitted the release-index sealer")
+        raise RuntimeError("S-375 release-index sealer is unavailable for this runner")
+    tools = candidate_root / "journey-test-tools"
+    preparer = tools / "prepare-release-index.mjs"
+    index_preparer = tools / "prepare-index.mjs"
+    if not preparer.is_file() or not index_preparer.is_file():
+        raise RuntimeError("S-375 candidate artifact omitted the bundled release preparers")
     candidate_packages = _s375_select_candidate_packages(
         original, packages, output.parent / f"{output.stem}-candidate-packages",
         workspace=workspace)
@@ -833,7 +849,7 @@ def _s375_test_index(*, workspace: Path, candidate_root: Path, original_index: P
         binary_base_path = "/".join(path_parts[:-2])
     binary_base = f"{binary_url.scheme}://{binary_url.netloc}{binary_base_path}"
 
-    args = ["node", str(workspace / "e2e/platform/prepare-release-index.mjs"),
+    args = ["node", str(preparer),
             "--packages-dir", str(candidate_packages),
             "--registry-manifest", str(workspace / "e2e/platform/registry-manifest.json"),
             "--sealer", str(executable_sealer),
@@ -843,7 +859,7 @@ def _s375_test_index(*, workspace: Path, candidate_root: Path, original_index: P
             "--release-config", str(workspace / "tools/kb-create/config/platform-release.jsonc"),
             "--binary-version", runtime["version"],
             "--source-revision", source_revision,
-            "--prepare-script", str(workspace / "tools/kb-create/scripts/prepare-release-index.mjs"),
+            "--prepare-script", str(index_preparer),
             "--package-registry", registry_url,
             "--binary-base-url", binary_base,
             "--output", str(output)]
@@ -1047,7 +1063,7 @@ def run_s375_marketplace_install_failures_step(*, launcher: str, stable_index: P
     candidate_index = candidate_root / "release-index.json"
     if not candidate_index.is_file():
         raise RuntimeError("S-375.3 builder candidate release index is missing")
-    sealer = workspace / ".journey/kb-create-release-index"
+    sealer = _s375_release_sealer(base_env)
     index = json.loads(candidate_index.read_text(encoding="utf-8"))
     pins = [pin for pin in index.get("marketplaceDefaults", [])
             if isinstance(pin, dict) and pin.get("platformVersion") == _stable_version(index)]
@@ -1189,7 +1205,7 @@ def run_s375_observed_install_step(*, launcher: str, stable_index: Path,
     candidate_root = workspace / ".journey/release/journey-candidate"
     source_packages = workspace / "e2e/packages"
     candidate_index = candidate_root / "release-index.json"
-    sealer = workspace / ".journey/kb-create-release-index"
+    sealer = _s375_release_sealer(base_env)
     if not candidate_index.is_file() or not source_packages.is_dir():
         raise RuntimeError("S-375.8 runner is missing its verified builder candidate assets")
 
@@ -1320,7 +1336,7 @@ def run_s375_marketplace_update_rollback_step(*, launcher: str, stable_index: Pa
     candidate_root = workspace / ".journey/release/journey-candidate"
     source_packages = workspace / "e2e/packages"
     candidate_index = candidate_root / "release-index.json"
-    sealer = workspace / ".journey/kb-create-release-index"
+    sealer = _s375_release_sealer(base_env)
     if not workspace.is_dir() or not source_packages.is_dir() or not candidate_index.is_file():
         raise RuntimeError("S-375.4/.5 runner is missing the verified builder candidate assets")
 
@@ -1441,7 +1457,7 @@ def run_s375_marketplace_update_rollback_step(*, launcher: str, stable_index: Pa
                 _s375_assert_no_secret_leak(completed=failed_update, error=error,
                                             root=failure_root, calls_path=calls_path,
                                             calls_before=calls_before, secrets=secret_values,
-                                            label="S-375.4")
+                                            label="failed Marketplace update")
                 for log_path in _s375_install_log_files(failure_root, failure_env):
                     current_stat = log_path.stat()
                     if not log_path.is_relative_to(failure_root) and logs_before.get(log_path) == (

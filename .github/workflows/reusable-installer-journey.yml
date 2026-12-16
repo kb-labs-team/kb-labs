@@ -258,6 +258,12 @@ jobs:
         run: |
           make build -C tools/kb-devkit
           ./tools/kb-devkit/kb-devkit run build --affected
+      - name: Build the native release-index sealer
+        run: |
+          mkdir -p "$RUNNER_TEMP/kb-journey-tools"
+          (cd tools/kb-create && CGO_ENABLED=0 go build -trimpath \
+            -o "$RUNNER_TEMP/kb-journey-tools/kb-create-release-index" ./v2/cmd/kb-create-release-index)
+          echo "KB_JOURNEY_RELEASE_INDEX_SEALER=$RUNNER_TEMP/kb-journey-tools/kb-create-release-index" >> "$GITHUB_ENV"
       - name: Install isolated Playwright browser
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers

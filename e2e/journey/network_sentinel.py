@@ -96,13 +96,14 @@ class NetworkSentinelProxy:
                     self._respond(502, b"OpenAI requests are blocked by the Journey observer.\n")
                     return
                 connection_type = HTTPSConnection if target.scheme == "https" else HTTPConnection
-                connection = connection_type(host, port, timeout=15)
-                owner.server.track_upstream(connection)
+                connection = connection_type(host, port, timeout=5)
+                upstream_socket = None
                 body = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
                 headers = {key: value for key, value in self.headers.items()
                            if key.lower() not in {"proxy-connection", "proxy-authorization", "connection",
                                                   "content-length", "host"}}
                 try:
+                    upstream_socket = owner.server.connect_upstream(connection)
                     connection.request(self.command,
                                        urlunsplit(("", "", target.path or "/", target.query, "")),
                                        body=body, headers=headers)
@@ -121,7 +122,8 @@ class NetworkSentinelProxy:
                 except OSError:
                     self._respond(502, b"Upstream request failed.\n")
                 finally:
-                    owner.server.release_upstream(connection)
+                    if upstream_socket is not None:
+                        owner.server.release_upstream(upstream_socket)
                     connection.close()
 
             def _respond(self, status: int, body: bytes) -> None:

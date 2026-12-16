@@ -46,6 +46,22 @@ class ManagedProxyServer(ThreadingHTTPServer):
                 raise OSError("proxy is closing")
             self._upstreams.add(connection)
 
+    def connect_upstream(self, connection):
+        # getresponse() may detach connection.sock while its response still reads
+        # from that socket. Keep the actual socket until the response is consumed.
+        connection.connect()
+        sock = connection.sock
+        if sock is None:
+            connection.close()
+            raise OSError("upstream socket is unavailable")
+        try:
+            self.track_upstream(sock)
+        except OSError:
+            _shutdown(sock)
+            connection.close()
+            raise
+        return sock
+
     def release_upstream(self, connection):
         with self._guard:
             self._upstreams.discard(connection)
