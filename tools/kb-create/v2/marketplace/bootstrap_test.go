@@ -206,7 +206,7 @@ func TestMachineBootstrapperSerializesSafeFailureInDossier(t *testing.T) {
 
 // case: S-054.26
 func TestMachineBootstrapperSerializesEnoentShapeInDossier(t *testing.T) {
-	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"failed","details":{"packageManagerStage":"pnpm-add","packageManagerDiagnostic":"PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDOUT_NDJSON_STACK"}}}`)
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"failed","details":{"packageManagerStage":"pnpm-add","packageManagerDiagnostic":"PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDERR_CWD"}}}`)
 	diagnostic := contracts.MarketplaceInstallDiagnostic("release-pinned adapters", "configured Marketplace sources", err)
 	envelope, envelopeErr := diag.ToEnvelope(diagnostic)
 	if envelopeErr != nil {
@@ -220,7 +220,7 @@ func TestMachineBootstrapperSerializesEnoentShapeInDossier(t *testing.T) {
 	if err := json.Unmarshal(data, &restored); err != nil {
 		t.Fatal(err)
 	}
-	const expected = "PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDOUT_NDJSON_STACK"
+	const expected = "PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDERR_CWD"
 	if envelope.Details["packageManagerDiagnostic"] != expected || restored.Details["packageManagerDiagnostic"] != expected {
 		t.Fatalf("safe ENOENT shape lost in envelope or dossier: %s", data)
 	}

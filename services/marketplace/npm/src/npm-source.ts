@@ -196,6 +196,7 @@ const SAFE_PNPM_ENOENT_SHAPES = new Set([
   'PNPM_ENOENT_STDERR_NDJSON_ERROR', 'PNPM_ENOENT_STDOUT_NDJSON_ERROR',
   'PNPM_ENOENT_STDERR_NDJSON_STACK', 'PNPM_ENOENT_STDOUT_NDJSON_STACK',
   'PNPM_ENOENT_STDERR_PLAINTEXT', 'PNPM_ENOENT_STDOUT_PLAINTEXT',
+  'PNPM_ENOENT_STDERR_CWD',
 ]);
 const SAFE_PNPM_OPERATIONS = new Set(['pnpm.add', 'pnpm.install-repair', 'pnpm.remove', 'unknown']);
 const SAFE_PNPM_STREAMS = new Set(['stdout', 'stderr', 'none']);
@@ -648,8 +649,10 @@ const CREDENTIAL_NAME = /(?:auth|token|password|passwd|secret|credential|api[_-]
 function packageManagerEnoentShape(output: string, stream: 'STDERR' | 'STDOUT'): string | undefined {
   let plaintext = false;
   let stack = false;
+  let cwd = false;
   for (const line of packageManagerFailureOutput(output).split(/\r?\n/)) {
     if (!line.trimStart().startsWith('{')) {
+      if (stream === 'STDERR' && /^(?:Error: )?ENOENT: no such file or directory, uv_cwd$/.test(line)) { cwd = true; }
       if (/\bENOENT\b/.test(line)) { plaintext = true; }
       continue;
     }
@@ -665,7 +668,7 @@ function packageManagerEnoentShape(output: string, stream: 'STDERR' | 'STDOUT'):
     }
     if (typeof err.stack === 'string' && /\bENOENT\b/.test(err.stack)) { stack = true; }
   }
-  return stack ? `PNPM_ENOENT_${stream}_NDJSON_STACK` : plaintext ? `PNPM_ENOENT_${stream}_PLAINTEXT` : undefined;
+  return stack ? `PNPM_ENOENT_${stream}_NDJSON_STACK` : cwd ? 'PNPM_ENOENT_STDERR_CWD' : plaintext ? `PNPM_ENOENT_${stream}_PLAINTEXT` : undefined;
 }
 
 type PackageManagerPathContext = { root: string; cacheDir?: string; storeDir?: string; nodePath?: string; pnpmScript?: string };

@@ -23,6 +23,7 @@ class PlatformStateDumpTests(unittest.TestCase):
         safe = "PNPM_OBSERVED_HTTP_503\nPNPM_OBSERVED_TLS_CERTIFICATE_ERROR\nPNPM_OBSERVED_ECONNRESET"
         self.assertTrue(_safe_package_manager_diagnostic(safe))
         self.assertTrue(_safe_package_manager_diagnostic("PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDOUT_NDJSON_STACK"))
+        self.assertTrue(_safe_package_manager_diagnostic("PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDERR_CWD"))
         self.assertFalse(_safe_package_manager_diagnostic("PNPM_ENOENT_STDOUT_NDJSON_STACK private"))
         for value in (safe + "\n", safe + "\nAuthorization: Bearer private-value", "", "\ud800",
                       "\n".join(["PNPM_OPERATION_TIMEOUT"] * 10)):

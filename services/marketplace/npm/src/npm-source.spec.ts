@@ -945,7 +945,7 @@ describe('NpmPackageSource', () => {
       expect(failure).toMatchObject({
         packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT',
         packageManagerSyscall: 'open', packageManagerPathCategory: 'project',
-        details: { packageManagerDiagnostic: expect.stringMatching(/^PNPM_OBSERVED_ERRNO_ENOENT(?:\nPNPM_ENOENT_(?:STDERR|STDOUT)_(?:NDJSON_ERROR|NDJSON_STACK|PLAINTEXT))?$/) },
+        details: { packageManagerDiagnostic: expect.stringMatching(/^PNPM_OBSERVED_ERRNO_ENOENT(?:\n(?:PNPM_ENOENT_(?:STDERR|STDOUT)_(?:NDJSON_ERROR|NDJSON_STACK|PLAINTEXT)|PNPM_ENOENT_STDERR_CWD))?$/) },
       });
       expect(JSON.stringify(failure)).not.toContain(root);
       await fs.unlink(failAdd);
@@ -1210,6 +1210,13 @@ describe('NpmPackageSource', () => {
     expect(streams[0]).toMatchObject({ stream: 'stderr', enoentShape: 'PNPM_ENOENT_STDERR_PLAINTEXT' });
     expect(streams[1]).toMatchObject({ stream: 'stdout', enoentShape: 'PNPM_ENOENT_STDOUT_NDJSON_STACK' });
     expect(JSON.stringify(streams)).not.toContain('token=secret');
+    const cwdError = 'Error: ENOENT: no such file or directory, uv_cwd';
+    expect(diagnostics('pnpm.add', { stderr: `${cwdError}\n    at process.cwd (node:internal) ` }, context)[0])
+      .toMatchObject({ output: 'PNPM_OBSERVED_ERRNO_ENOENT', enoentShape: 'PNPM_ENOENT_STDERR_CWD' });
+    for (const stderr of [`${cwdError} private`, `prefix ${cwdError}`, `${cwdError}/private/path`]) {
+      expect(diagnostics('pnpm.add', { stderr }, context)[0]?.enoentShape).not.toBe('PNPM_ENOENT_STDERR_CWD');
+    }
+    expect(diagnostics('pnpm.add', { stdout: cwdError }, context)[0]?.enoentShape).toBe('PNPM_ENOENT_STDOUT_PLAINTEXT');
     const conflicting = JSON.stringify({ level: 'error', name: 'pnpm', err: { code: 'EACCES', message: 'ENOENT', stack: 'ENOENT' } });
     expect(diagnostics('pnpm.add', { stdout: conflicting }, context)[0]).not.toHaveProperty('enoentShape');
     const outerConflict = JSON.stringify({ level: 'error', name: 'pnpm', code: 'EACCES', err: { stack: 'ENOENT' } });
