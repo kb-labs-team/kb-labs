@@ -45,6 +45,54 @@ type ArtifactProvenance struct {
 	PackageSHA256  string `json:"packageSha256,omitempty"`
 }
 
+// MarketplaceSourcePin identifies a single configured source without
+// credentials. The URL is normalized by release tooling and is part of the
+// integrity boundary for Marketplace-owned defaults.
+type MarketplaceSourcePin struct {
+	Kind string `json:"kind"`
+	URL  string `json:"url"`
+}
+
+// RuntimeDependency is a verified package edge projected from the Marketplace
+// candidate archive and its exact platform/Marketplace runtime closure.
+type RuntimeDependency struct {
+	From           string                `json:"from"`
+	Package        string                `json:"package"`
+	Range          string                `json:"range"`
+	Version        string                `json:"version"`
+	SHA256         string                `json:"sha256"`
+	Integrity      string                `json:"integrity"`
+	DependencyType string                `json:"dependencyType"`
+	Owner          string                `json:"owner"`
+	Source         *MarketplaceSourcePin `json:"source,omitempty"`
+}
+
+// MarketplacePackagePin is an exact Marketplace package expectation sealed in
+// the release index. These packages are installed separately from platform
+// artifacts but are compatible with the selected platform release.
+type MarketplacePackagePin struct {
+	ID                  string               `json:"id"`
+	Package             string               `json:"package"`
+	Version             string               `json:"version"`
+	PlatformVersion     string               `json:"platformVersion"`
+	SHA256              string               `json:"sha256"`
+	Integrity           string               `json:"integrity"`
+	Source              MarketplaceSourcePin `json:"source"`
+	RuntimeDependencies []RuntimeDependency  `json:"runtimeDependencies,omitempty"`
+}
+
+// PlatformRuntimeArtifact is an exact package archive in one platform
+// generation's transitive runtime closure. It is sealed with that bundle and
+// may be materialized as a dependency override without becoming an install
+// root.
+type PlatformRuntimeArtifact struct {
+	Package   string `json:"package"`
+	Version   string `json:"version"`
+	Tarball   string `json:"tarball"`
+	SHA256    string `json:"sha256"`
+	Integrity string `json:"integrity"`
+}
+
 const (
 	ProvenanceScopeDist    = "dist"
 	ProvenanceScopePackage = "package"
@@ -118,7 +166,7 @@ func (a Artifact) IsFetchBinary() (bool, error) {
 		return true, nil
 	}
 	switch a.Kind {
-	case "platform", "platform-member", "sdk", "plugin", "adapter":
+	case "platform", "platform-member", "platform-runtime-dependency", "sdk", "plugin", "adapter":
 		return false, nil
 	default:
 		return false, fmt.Errorf("unknown artifact kind %q", a.Kind)
@@ -151,16 +199,20 @@ type ProviderBinding struct {
 // The runtime converts its artifacts/config/variables to actions; it must not
 // re-resolve versions or discover unplanned services.
 type ResolvedInstallPlan struct {
-	Schema            string            `json:"schema"`
-	BinarySource      string            `json:"binarySource,omitempty"`
-	Registry          string            `json:"registry,omitempty"`
-	MarketplaceNpmURL string            `json:"marketplaceNpmUrl,omitempty"`
-	Request           InstallRequest    `json:"request"`
-	Artifacts         []Artifact        `json:"artifacts"`
-	ReleaseCatalog    json.RawMessage   `json:"releaseCatalog"`
-	ServiceGraph      ServiceGraph      `json:"serviceGraph"`
-	PlatformChannel   string            `json:"platformChannel"`
-	ProviderBindings  []ProviderBinding `json:"providerBindings,omitempty"`
+	Schema                   string                  `json:"schema"`
+	BinarySource             string                  `json:"binarySource,omitempty"`
+	Registry                 string                  `json:"registry,omitempty"`
+	MarketplaceNpmURL        string                  `json:"marketplaceNpmUrl,omitempty"`
+	Request                  InstallRequest          `json:"request"`
+	Artifacts                []Artifact              `json:"artifacts"`
+	PlatformRuntimeArtifacts []Artifact              `json:"platformRuntimeArtifacts,omitempty"`
+	PlatformRuntimeProviders []string                `json:"platformRuntimeProviders,omitempty"`
+	MarketplaceDefaults      []MarketplacePackagePin `json:"marketplaceDefaults,omitempty"`
+	MarketplaceDefaultConfig []ConfigRequirement     `json:"marketplaceDefaultConfig,omitempty"`
+	ReleaseCatalog           json.RawMessage         `json:"releaseCatalog"`
+	ServiceGraph             ServiceGraph            `json:"serviceGraph"`
+	PlatformChannel          string                  `json:"platformChannel"`
+	ProviderBindings         []ProviderBinding       `json:"providerBindings,omitempty"`
 	// Host is how the launcher runs this platform: one supervised process. The
 	// resolver copies it from the platform bundle; a plan without it is invalid.
 	Host                *HostSpec     `json:"host,omitempty"`
@@ -173,7 +225,54 @@ type ResolvedInstallPlan struct {
 // ValidatePlanArtifactIdentities enforces the plan boundary invariant that
 // each installable package or binary target appears once, independent of role.
 func ValidatePlanArtifactIdentities(plan ResolvedInstallPlan) error {
-	return ValidateArtifactIdentities(plan.Artifacts)
+	if err := ValidateArtifactIdentities(plan.Artifacts); err != nil {
+		return err
+	}
+	if err := ValidateArtifactIdentities(plan.PlatformRuntimeArtifacts); err != nil {
+		return err
+	}
+	roots := make(map[string]Artifact, len(plan.Artifacts))
+	for _, artifact := range plan.Artifacts {
+		if artifact.Package != "" {
+			roots[artifact.Package] = artifact
+		}
+	}
+	for _, artifact := range plan.PlatformRuntimeArtifacts {
+		if root, exists := roots[artifact.Package]; exists {
+			return PlanArtifactIdentityFailure(fmt.Sprintf("platform runtime package %s is also an install root (%s@%s)", artifact.Package, root.Package, root.Version))
+		}
+		if artifact.Kind != "platform-runtime-dependency" || artifact.Provenance.Integrity == "" {
+			return ArtifactMissingIdentityDiagnostic("the plan contains", artifact)
+		}
+	}
+	seenProviders := make(map[string]bool, len(plan.PlatformRuntimeProviders))
+	runtimePackages := make(map[string]bool, len(plan.PlatformRuntimeArtifacts))
+	for _, artifact := range plan.PlatformRuntimeArtifacts {
+		runtimePackages[artifact.Package] = true
+	}
+	for _, packageName := range plan.PlatformRuntimeProviders {
+		if packageName == "" || seenProviders[packageName] || !runtimePackages[packageName] {
+			return PlanArtifactIdentityFailure("invalid platform runtime peer provider " + packageName)
+		}
+		seenProviders[packageName] = true
+	}
+	expectedProviders := make(map[string]bool)
+	for _, pin := range plan.MarketplaceDefaults {
+		for _, dependency := range pin.RuntimeDependencies {
+			if dependency.Owner == "platform" && dependency.DependencyType == "peer" && runtimePackages[dependency.Package] {
+				expectedProviders[dependency.Package] = true
+			}
+		}
+	}
+	if len(expectedProviders) != len(seenProviders) {
+		return PlanArtifactIdentityFailure("platform runtime peer provider set does not match the selected Marketplace dependency graph")
+	}
+	for packageName := range expectedProviders {
+		if !seenProviders[packageName] {
+			return PlanArtifactIdentityFailure("missing platform runtime peer provider " + packageName)
+		}
+	}
+	return nil
 }
 
 // PlanArtifactIdentityFailure is the diagnostic for a resolved plan that lists

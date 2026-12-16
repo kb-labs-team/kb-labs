@@ -184,6 +184,18 @@ func TestWriteLockPreservesMarketplaceProvenanceAcrossPlatformUpdate(t *testing.
 	}
 }
 
+func TestMarketplaceNpmProvenanceDoesNotRequireRegistrySigningKey(t *testing.T) {
+	root := t.TempDir()
+	writeRawJSON(t, root, `{"schema":"kb.marketplace/3","plugins":{},"adapters":{"fs":{"version":"2.0.0","integrity":"sha256-package","package":"@kb-labs/adapters-fs","source":"marketplace","marketplaceSource":"npm","signatureStatus":"unsigned","marketplaceSourceUrl":"https://registry.npmjs.org","enabled":true}}}`)
+	pins, err := MarketplacePins(root)
+	if err != nil {
+		t.Fatalf("MarketplacePins rejected npm source provenance: %v", err)
+	}
+	if len(pins) != 1 || !pins["@kb-labs/adapters-fs@2.0.0"] {
+		t.Fatalf("npm Marketplace pins = %#v", pins)
+	}
+}
+
 // case: S-343.2
 func TestMarketplaceLockRejectsInvalidOrMisplacedProvenance(t *testing.T) {
 	for name, item := range map[string]string{
@@ -380,5 +392,20 @@ func TestMarketplacePinsReadsAdapterPackageIdentityFromInstalledMetadata(t *test
 	}
 	if !pins["@example/adapter@1.2.3"] || pins["adapter-id@1.2.3"] {
 		t.Fatalf("pins=%v", pins)
+	}
+}
+
+func TestWriteLockDropsReleaseManagedDefaultWhenCandidateNoLongerSelectsIt(t *testing.T) {
+	active := t.TempDir()
+	stage := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(active, ".kb"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeRaw(t, active, Lock{Schema: Schema, Plugins: map[string]Item{}, Adapters: map[string]Item{"fs": {Source: "marketplace", Version: "1.0.0", Package: "@example/fs", Integrity: "sha512-sri", MarketplaceSource: "npm", MarketplaceSourceURL: "https://registry.npmjs.org", SignatureStatus: "unsigned", ArtifactSHA256: strings.Repeat("a", 64), ManagedBy: "release-default", Enabled: true}}})
+	if err := WriteLock(stage, active, nil, time.Now()); err != nil {
+		t.Fatalf("WriteLock: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(stage, ".kb", "marketplace.lock")); !os.IsNotExist(err) {
+		t.Fatalf("obsolete release default remained in staged lock: %v", err)
 	}
 }

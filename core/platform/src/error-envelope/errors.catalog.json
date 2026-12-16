@@ -1801,6 +1801,17 @@
       "httpStatus": 500
     },
     {
+      "code": "KB_MARKETPLACE_MUTATION_BUSY",
+      "httpStatus": 409,
+      "area": "plugin",
+      "stage": "mutate",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "Another Marketplace mutation is in progress for this platform.",
+      "hint": "Wait for the active install, update, or removal to finish, then retry the Marketplace command."
+    },
+    {
       "code": "KB_MARKETPLACE_INSTALL_FAILED",
       "httpStatus": 422,
       "area": "plugin",

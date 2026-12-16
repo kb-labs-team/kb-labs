@@ -250,6 +250,7 @@ describe('plugins.allow / plugins.block / plugins.linked gate', () => {
         version: '1.0.0',
         integrity,
         package: id,
+        artifactSha256: 'a'.repeat(64),
         source: 'marketplace',
         marketplaceSource: 'registry',
         signatureStatus: 'verified',
@@ -303,11 +304,13 @@ describe('plugins.allow / plugins.block / plugins.linked gate', () => {
     await writeLock(root, {
       '@kb-labs/name-only': createMarketplaceEntry({
         version: '1.0.0', integrity: await computePackageIntegrity(thirdParty), package: '@kb-labs/name-only',
+        artifactSha256: 'a'.repeat(64),
         source: 'marketplace', primaryKind: 'plugin', provides: ['plugin'],
         marketplaceSource: 'registry', signatureStatus: 'verified',
       }),
       '@x/bad': createMarketplaceEntry({
         version: '1.0.0', integrity: await computePackageIntegrity(bad), package: '@x/bad',
+        artifactSha256: 'a'.repeat(64),
         source: 'marketplace', primaryKind: 'plugin', provides: ['plugin'],
         marketplaceSource: 'registry', signatureStatus: 'verified',
       }),

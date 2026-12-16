@@ -1189,13 +1189,14 @@ func TestDetachedStartReadinessFailureCleansUpChildProcesses(t *testing.T) {
 }
 
 func TestDetachedStartHostIdentityTimeoutCleansUpChildProcesses(t *testing.T) {
-	// Keep Go's read-only module cache outside the temporary HOME installed
-	// by newInstallation, where TempDir cleanup cannot remove its contents.
+	// Keep the module cache outside fixture HOME and build helpers before that
+	// temporary HOME is installed.
 	cache, err := exec.Command("go", "env", "GOMODCACHE").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GOMODCACHE", strings.TrimSpace(string(cache)))
+	helperBinary := hostSupervisorHelperBinary(t)
 	inst := newInstallation(t, "-stderr-line=API_TOKEN=fake-secret-token")
 	runner, err := host.NewRunner(inst.root)
 	if err != nil {
@@ -1203,7 +1204,6 @@ func TestDetachedStartHostIdentityTimeoutCleansUpChildProcesses(t *testing.T) {
 	}
 	runner.Spec.ReadyTimeout = 8 * time.Second
 	state := runner.State
-	helperBinary := hostSupervisorHelperBinary(t)
 	hostPIDFile := filepath.Join(t.TempDir(), "host.pid")
 	t.Setenv("TEST_HOST_PID_FILE", hostPIDFile)
 	var supervisorPID int

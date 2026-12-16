@@ -333,7 +333,7 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 	if registrySource == "" {
 		registrySource = os.Getenv("NPM_CONFIG_REGISTRY")
 	}
-	if registryRoot != "" && (input.Operation == "update" || input.Direct.Registry == "") {
+	if registryRoot != "" && (registrySource == "" || input.Operation == "update" || input.Direct.Registry == "") {
 		activeRoot, activeErr := activePlatformRoot(registryRoot)
 		if activeErr == nil {
 			active, readErr := receipt.Read(activeRoot)

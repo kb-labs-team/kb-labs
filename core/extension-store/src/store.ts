@@ -1,9 +1,9 @@
 /**
  * @module @kb-labs/core-extension-store/store
  * The shared per-machine store of installed plugin/adapter versions
- * (ADR-0048 D2). One directory per exact version, never modified after
- * publish; two projects pinning one version share it, different versions
- * coexist side by side.
+ * (ADR-0048 D2). One directory per exact version; the package tree is immutable
+ * after publish. A missing verified archive digest may be backfilled once in
+ * entry metadata under the store lock.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -69,6 +69,9 @@ export interface IExtensionStore {
    * present. Concurrent callers racing for the same version install it once.
    */
   resolve(request: InstallPackageRequest): Promise<ResolvedStoreEntry>;
+
+  /** One-time monotonic metadata backfill after the exact installed tree has been matched to a verified archive. */
+  backfillArtifactSha256?(request: StoreEntryRef & { expectedIntegrity: string; artifactSha256: string }): Promise<ResolvedStoreEntry>;
 
   /** Every published entry (`entry.json` present) — the read side a future `kb plugin gc` mark phase needs. */
   listEntries(): Promise<StoreEntry[]>;
@@ -153,6 +156,7 @@ export function createExtensionStore(options: ExtensionStoreOptions = {}): IExte
         version,
         kind,
         integrity: result.integrity,
+        artifactSha256: result.artifactSha256,
         manifest,
         installedAt: now().toISOString(),
       };
@@ -189,6 +193,39 @@ export function createExtensionStore(options: ExtensionStoreOptions = {}): IExte
     );
   };
 
+  const backfillArtifactSha256: IExtensionStore['backfillArtifactSha256'] = async ({ name, version, expectedIntegrity, artifactSha256 }) => {
+    if (!/^[a-f0-9]{64}$/.test(artifactSha256)) {
+      throw new StoreInstallError({ plugin: `${name}@${version}` }, 'A verified lowercase SHA-256 digest is required to backfill extension-store metadata.');
+    }
+    await fs.mkdir(root, { recursive: true, mode: 0o700 });
+    return withFileLock(lockPath, async () => {
+      const { entryDir, entryJsonPath: file } = entryJsonPath(name, version);
+      const entry = await readStoreEntry(file);
+      if (!entry || entry.name !== name || entry.version !== version) {
+        throw new StoreInstallError({ plugin: `${name}@${version}` }, 'The exact immutable extension-store entry disappeared before its verified archive digest could be recorded.');
+      }
+      verifyIntegrity(name, entry, expectedIntegrity);
+      if (entry.artifactSha256 && entry.artifactSha256 !== artifactSha256) {
+        throw new IntegrityMismatchError({ plugin: name, expected: artifactSha256, actual: entry.artifactSha256 });
+      }
+      if (entry.artifactSha256) { return toResolved(entry, entryDir); }
+
+      // The package directory remains immutable. Only this absent digest field
+      // can be added, once, after Marketplace verified the archive and matched
+      // its unpacked files against this exact store object.
+      const updated: StoreEntry = { ...entry, artifactSha256 };
+      const temporaryPath = `${file}.tmp.${randomUUID()}`;
+      try {
+        await fs.writeFile(temporaryPath, serializeStoreEntry(updated), { mode: 0o600 });
+        await fs.rename(temporaryPath, file);
+      } catch (error) {
+        await fs.rm(temporaryPath, { force: true }).catch(() => undefined);
+        throw error;
+      }
+      return toResolved(updated, entryDir);
+    }, options.lock);
+  };
+
   const listEntries: IExtensionStore['listEntries'] = async () => {
     let dirs: string[];
     try {
@@ -205,5 +242,5 @@ export function createExtensionStore(options: ExtensionStoreOptions = {}): IExte
     return entries;
   };
 
-  return { root, casDir, entriesDir, lookup, resolve, listEntries };
+  return { root, casDir, entriesDir, lookup, resolve, backfillArtifactSha256, listEntries };
 }

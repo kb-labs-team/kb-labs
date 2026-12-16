@@ -295,7 +295,10 @@ func TestCanaryBinaryMirrorApplyCommand(t *testing.T) {
 				}
 			case "404":
 				retry, _ := retryArguments(args)
-				if !strings.Contains(output, mirror.URL+requests[0]) || !strings.Contains(output, "--binary-source") || !strings.Contains(output, "KB_CREATE_DOWNLOAD_BASE_URL") || strings.Contains(output, "doctor --fix") || !strings.Contains(output, retry) {
+				if !strings.Contains(output, mirror.URL+requests[0]) || !strings.Contains(output, "--binary-source") ||
+					!strings.Contains(output, "KB_CREATE_DOWNLOAD_BASE_URL") || strings.Contains(output, "doctor --fix") ||
+					!strings.Contains(output, retry) || !strings.Contains(output, "'kb-create' 'apply'") ||
+					!strings.Contains(output, "--platform-root") {
 					t.Fatalf("download diagnostic: %s", output)
 				}
 			}

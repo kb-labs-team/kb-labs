@@ -38,6 +38,7 @@ export interface CandidateBundleInput {
   outputDir: string;
   releaseIndexPath?: string;
   binaryManifestPath?: string;
+  marketplaceArtifactsDir?: string;
   binariesDir?: string;
 }
 
@@ -176,6 +177,13 @@ export function createCandidateBundle(input: CandidateBundleInput): CandidatePro
   }
   if (input.releaseIndexPath) copyFileWithMode(input.releaseIndexPath, join(bundleDir, 'release-index.json'));
   if (input.binaryManifestPath) copyFileWithMode(input.binaryManifestPath, join(bundleDir, 'binary-manifest.json'));
+  if (input.marketplaceArtifactsDir) {
+    const marketplaceDir = join(bundleDir, 'marketplace');
+    mkdirSync(marketplaceDir);
+    for (const filename of ['manifest.json', 'marketplace-release-manifest.json']) {
+      copyFileWithMode(join(input.marketplaceArtifactsDir, filename), join(marketplaceDir, filename));
+    }
+  }
   if (input.binariesDir) copyTree(input.binariesDir, join(bundleDir, 'binaries'));
 
   const provenance: Omit<CandidateProvenance, 'bundleDigest'> = {

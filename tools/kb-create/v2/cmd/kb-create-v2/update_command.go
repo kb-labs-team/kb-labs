@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"syscall"
 	"time"
 
@@ -74,7 +75,7 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 	for _, mapping := range splitSecretMappings(input.SecretEnv) {
 		secretIDs = append(secretIDs, mapping[0])
 	}
-	if failure := resolve.ValidateSecretInputIDs(plan.Artifacts, secretIDs); failure != nil {
+	if failure := resolve.ValidatePlanSecretInputIDs(plan, secretIDs); failure != nil {
 		return updateCommandResult{}, asDiag(failure)
 	}
 	layout, layoutErr := versionroot.ForPlatformPath(plan.Request.PlatformRoot)
@@ -322,6 +323,25 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	if err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeInstallLayoutUnsupported, "The active version root could not be resolved for read-only update inputs.", "Run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` before retrying the update.", err)
 	}
+	leaseCtx := ctx
+	if leaseCtx == nil {
+		leaseCtx = context.Background()
+	}
+	leaseWaitCtx, cancelLeaseWait := context.WithTimeout(leaseCtx, 30*time.Second)
+	marketplaceLease, err := marketplace.AcquireMutationLease(leaseWaitCtx, installRoot)
+	cancelLeaseWait()
+	if err != nil {
+		var busy *marketplace.MutationBusyError
+		if errors.As(err, &busy) {
+			return updateCommandResult{}, marketplace.MutationBusyDiagnostic(err)
+		}
+		return updateCommandResult{}, contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "exclusive update mutation guard", err)
+	}
+	defer func() {
+		if releaseErr := marketplaceLease.Release(); releaseErr != nil && failure == nil {
+			failure = contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "release update mutation guard", releaseErr)
+		}
+	}()
 	store := secrets.Store{PlatformRoot: activeRoot, ReadOnly: true}
 	redactions, err := secretRedactionValues(store, plan, input.SecretEnv)
 	if err != nil {
@@ -342,18 +362,41 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	if err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid, "the release index could not be verified", "rerun the installation with a valid release index", err)
 	}
+	verifiedCatalog, err := verifiedRelease.Catalog()
+	if err != nil {
+		return updateCommandResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid, "the release index could not be read", "rerun the installation with a valid release index", err)
+	}
+	if err := marketplace.ValidateMarketplacePinSubset(plan.MarketplaceDefaults, verifiedCatalog.MarketplaceDefaults); err != nil {
+		return updateCommandResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid, "the update plan contains an unverified Marketplace pin", updateActivationRetryHint(input), err)
+	}
+	if err := catalog.ValidateMarketplaceRuntimeDependencyPins(plan.MarketplaceDefaults, verifiedCatalog.Adapters); err != nil {
+		return updateCommandResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid, "the update plan contains unverified Marketplace runtime dependency pins", updateActivationRetryHint(input), err)
+	}
 	previousRelease, err := catalog.DecodeVerified(previousReceipt.Plan.ReleaseCatalog)
 	if err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid, "the previous release index could not be verified", updateActivationRetryHint(input), err)
+	}
+	previousCatalog, err := previousRelease.Catalog()
+	if err != nil {
+		return updateCommandResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid, "the previous release index could not be read", updateActivationRetryHint(input), err)
 	}
 	installer, err := newArtifactExecutor(layout, stage, plan.Registry, offline, transcript, input.ArtifactRunner,
 		verifiedRelease, &previousRelease, activeRoot, redactions)
 	if err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeInstallLayoutUnsupported, "the shared artifact cache path could not be resolved", "run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` before retrying the update", err)
 	}
-	deps := runtime.Dependencies{Artifacts: installer, CorrelationID: correlationID, Secrets: &store}
+	deps := runtime.Dependencies{Context: ctx, Artifacts: installer, CorrelationID: correlationID, Secrets: &store, MarketplaceBootstrap: marketplace.MachineBootstrapper{Offline: offline, MutationLock: marketplaceLease.Token(), MarketplaceSources: plan.Request.MarketplaceSources}}
 	deps.SnapshotSourceRoot = activeRoot
 	deps.MarketplaceLockSourceRoot = activeRoot
+	preservedEntries, err := marketplace.SnapshotPreservedEntries(activeRoot)
+	if err != nil {
+		return updateCommandResult{}, contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "verified active lock and receipt", err)
+	}
+	if err := marketplace.ValidateReleaseDefaultOwnership(preservedEntries, previousCatalog.MarketplaceDefaults); err != nil {
+		return updateCommandResult{}, contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "active sealed release-default ownership", err)
+	}
+	deps.MarketplacePreservedEntries = preservedEntries
+	deps.MarketplaceOwnershipPins = previousCatalog.MarketplaceDefaults
 	if runtimeOverrides != nil {
 		if runtimeOverrides.Artifacts != nil {
 			deps.Artifacts = runtimeOverrides.Artifacts
@@ -365,6 +408,9 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 			readOnly := *runtimeOverrides.Secrets
 			readOnly.ReadOnly = true
 			deps.Secrets = &readOnly
+		}
+		if runtimeOverrides.MarketplaceBootstrap != nil {
+			deps.MarketplaceBootstrap = runtimeOverrides.MarketplaceBootstrap
 		}
 		deps.Progress = runtimeOverrides.Progress
 	}
@@ -416,6 +462,13 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	}
 	running := runningTruth.Status
 	activate := func() error {
+		currentEntries, snapshotErr := marketplace.SnapshotPreservedEntries(activeRoot)
+		if snapshotErr != nil {
+			return contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "unchanged active lock and receipt", snapshotErr)
+		}
+		if !reflect.DeepEqual(preservedEntries, currentEntries) {
+			return contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "unchanged active lock and receipt", fmt.Errorf("active Marketplace entries changed while the update was staged"))
+		}
 		_, activateErr := layout.ActivateUpdate(stage, updated.Plan.ServiceGraph.PlatformVersion, updated.Plan.PlanHash, runningRoot,
 			versionroot.UpdateMetadata{SnapshotID: snapshot.ID, LogPath: logRelative})
 		return activateErr

@@ -20,7 +20,6 @@ const candidate = {
   platformVersion: '2.0.0',
 };
 
-// case: S-375.1
 test('clears every stale per-target Marketplace stage before a new index pass', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-marketplace-cleanup-'));
   try {
@@ -38,7 +37,6 @@ test('clears every stale per-target Marketplace stage before a new index pass', 
   }
 });
 
-// case: S-375.1
 test('Marketplace candidate digest with leading zero remains valid SemVer', () => {
   const version = formatMarketplaceCandidateVersion('2.1.0', '0'.repeat(12));
   assert.equal(version, '2.1.0-cand.marketplace.h000000000000');
@@ -64,7 +62,6 @@ function artifact(root, name, version, packageJSON, adapterManifest) {
   };
 }
 
-// case: S-375.1
 test('creates a Marketplace-only stage from exact adapter runtime closure bytes', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-marketplace-stage-'));
   try {
@@ -108,7 +105,6 @@ test('creates a Marketplace-only stage from exact adapter runtime closure bytes'
   }
 });
 
-// case: S-375.6
 test('includes configured Marketplace plugin roots and their runtime closure', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-marketplace-plugin-stage-'));
   try {
@@ -142,7 +138,6 @@ test('includes configured Marketplace plugin roots and their runtime closure', (
   }
 });
 
-// case: S-375.5
 test('builds a candidate Marketplace stage from exact platform tarballs and repacked compatible roots', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-marketplace-update-stage-'));
   try {
@@ -249,7 +244,6 @@ test('builds a candidate Marketplace stage from exact platform tarballs and repa
   }
 });
 
-// case: S-375.7
 test('fails closed when the E2E input lacks an adapter runtime dependency', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-marketplace-stage-missing-'));
   try {
@@ -267,7 +261,6 @@ test('fails closed when the E2E input lacks an adapter runtime dependency', () =
   }
 });
 
-// case: S-375.5
 test('manifest-only rebind updates platform metadata without repacking its Marketplace artifacts', () => {
   const root = mkdtempSync(join(tmpdir(), 'journey-marketplace-rebind-'));
   try {
@@ -313,7 +306,6 @@ test('manifest-only rebind updates platform metadata without repacking its Marke
   }
 });
 
-// case: S-375.1
 test('release-index Docker builder includes both verified Marketplace reader modules', () => {
   const dockerfile = readFileSync(new URL('./Dockerfile', import.meta.url), 'utf8');
   assert.match(dockerfile, /COPY tools\/kb-create\/scripts\/marketplace-release-manifest\.mjs \/src\/kb-create\/scripts\/marketplace-release-manifest\.mjs/);

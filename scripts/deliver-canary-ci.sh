@@ -23,11 +23,15 @@ run_stage() {
   : > "$log"
   "$@" > "$log" 2>&1 || fail "$stage" "$?"
 }
-for name in NPM_TOKEN CANARY_RELEASES_SSH_KEY CANARY_RELEASES_KNOWN_HOSTS CANDIDATE_ID COMMIT_SHA FLOW CHANNEL VERSION; do
+for name in NPM_TOKEN CANARY_RELEASES_SSH_KEY CANARY_RELEASES_KNOWN_HOSTS CANDIDATE_ID COMMIT_SHA FLOW CHANNEL VERSION RUN_ID; do
   if [[ -z "${!name:-}" ]]; then printf 'Canary setup failed: missing %s.\n' "$name" >&2; exit 1; fi
 done
 if [[ "$CHANNEL" != canary ]]; then
   printf 'Canary setup failed: deliver_canary requires channel canary.\n' >&2
+  exit 1
+fi
+if [[ "$FLOW" != platform ]]; then
+  printf 'Canary setup failed: deliver_canary requires the platform flow.\n' >&2
   exit 1
 fi
 printf '%s\n' "$CANARY_RELEASES_SSH_KEY" > "$work/key"
@@ -36,9 +40,24 @@ chmod 600 "$work/key" "$work/known_hosts"
 export RSYNC_RSH="ssh -i $work/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$work/known_hosts"
 remote='kb-releases@releases.kblabs.ru:./'
 bundle='.kb/release/bundle'
+marketplace_artifacts="${MARKETPLACE_ARTIFACTS_DIR:-.kb/release/marketplace-artifacts}"
 digest="$(node -e 'const p=require("./.kb/release/bundle/provenance.json"); if (!p.bundleDigest) process.exit(1); process.stdout.write(p.bundleDigest)')"
 tag="v${VERSION}-binaries"
-run_stage publish timeout 20m node ./cli/bin/dist/bin.js release artifact publish --flow "$FLOW" --bundle-dir "$bundle" --expected-digest "$digest" --candidate-id "$CANDIDATE_ID" --commit "$COMMIT_SHA" --version "$VERSION" --target canary --json --yes
+candidate_tag="candidate-$CANDIDATE_ID"
+marketplace_registry="$(node --input-type=module -e '
+  import { platformFlowPolicies } from "./plugins/release/src/core/platform-flow-policy.mjs";
+  process.stdout.write(platformFlowPolicies.platform.deliveryTargets.canary.registry);
+')"
+marketplace_registry_host="$(node -p 'new URL(process.argv[1]).host' "$marketplace_registry")"
+printf '//%s/:_authToken=%s\n' "$marketplace_registry_host" "$NPM_TOKEN" > "$work/npmrc"
+export NPM_CONFIG_USERCONFIG="$work/npmrc"
+run_stage publish timeout 20m node ./cli/bin/dist/bin.js release artifact publish --flow "$FLOW" --bundle-dir "$bundle" --expected-digest "$digest" --candidate-id "$CANDIDATE_ID" --commit "$COMMIT_SHA" --version "$VERSION" --target canary --tag "$candidate_tag" --json --yes
+run_stage 'Marketplace publish' timeout 20m \
+  node tools/kb-create/scripts/deliver-marketplace-candidate.mjs \
+    --artifacts-dir "$marketplace_artifacts" \
+    --bundle-dir "$bundle" --candidate-id "$CANDIDATE_ID" --commit-sha "$COMMIT_SHA" \
+    --run-id "$RUN_ID" --platform-version "$VERSION" --expected-registry "$marketplace_registry" \
+    --tag "$candidate_tag"
 run_stage 'remote listing' rsync --list-only "$remote"
 cp "$log" "$work/listing"
 if awk '{print $NF}' "$work/listing" | grep -Fx 'binaries-canary' >/dev/null; then
@@ -58,5 +77,7 @@ while IFS= read -r old; do
   [[ -n "$old" ]] || continue
   run_stage retention rsync -r --delete --chmod=D755,F644 --include="/$old/***" --exclude='*' "$work/empty/" "$remote"
 done < "$work/remove"
+run_stage 'registry tag transition' timeout 60m \
+  node scripts/promote-canary-candidate.mjs "$bundle" "$marketplace_artifacts" "$digest"
 run_stage 'pointer update' rsync -r --chmod=D755,F644 "$work/staged/binaries-canary" "$remote"
 printf 'Canary delivery completed: %s\n' "$tag"

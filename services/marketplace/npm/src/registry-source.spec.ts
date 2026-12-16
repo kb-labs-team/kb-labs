@@ -3,7 +3,19 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
+import { create as createTarball } from 'tar';
 import { RegistryPackageSource } from './registry-source.js';
+import { writeCachedArtifact } from './artifact-cache.js';
+
+async function makePackageArchive(content: string): Promise<{ root: string; archive: Buffer }> {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-rehydrate-fixture-'));
+  const packageDir = path.join(root, 'package');
+  await fs.mkdir(packageDir);
+  await fs.writeFile(path.join(packageDir, 'index.js'), content);
+  const archivePath = path.join(root, 'package.tgz');
+  await createTarball({ gzip: true, cwd: root, file: archivePath }, ['package']);
+  return { root, archive: await fs.readFile(archivePath) };
+}
 
 describe('RegistryPackageSource', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -18,6 +30,63 @@ describe('RegistryPackageSource', () => {
       .resolveIdentity('@kb-labs/test');
 
     expect(resolved).toMatchObject({ status: 'found', package: { id: '@kb-labs/test', version: '1.0.0', primaryKind: 'plugin' } });
+  });
+
+  it('verifies exact Registry archive SHA and integrity pins without installing files', async () => {
+    const tarball = Buffer.from('registry adapter archive');
+    const sha256 = createHash('sha256').update(tarball).digest('hex');
+    const integrity = `sha512-${createHash('sha512').update(tarball).digest('base64')}`;
+    const fetchMock = vi.fn(async () => new Response(tarball, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const source = new RegistryPackageSource({ registryUrl: 'https://user:token@registry.test/path/?token=hidden#fragment', signingPublicKey: 'key' });
+    const pkg = {
+      id: '@vendor/adapter', version: '1.0.0', integrity, primaryKind: 'adapter' as const,
+      source: 'marketplace' as const, downloadUrl: 'https://registry.test/path/archive.tgz',
+    };
+
+    expect(source.sourceUrl).toBe('https://registry.test/path');
+    await expect(source.verifyArtifact(pkg, sha256)).resolves.toBeUndefined();
+    await expect(source.verifyArtifact(pkg, 'f'.repeat(64))).rejects.toMatchObject({ code: 'INTEGRITY_MISMATCH' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('rehydrates a legacy cache hit digest only from archive bytes matching Registry integrity', async () => {
+    const fixture = await makePackageArchive('export const answer = 42;\n');
+    try {
+      const sha256 = createHash('sha256').update(fixture.archive).digest('hex');
+      const integrity = `sha512-${createHash('sha512').update(fixture.archive).digest('base64')}`;
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(fixture.archive, { status: 200 })));
+      const source = new RegistryPackageSource({ registryUrl: 'https://registry.test', signingPublicKey: 'key', artifactCacheRoot: fixture.root });
+      const pkg = { id: '@vendor/plugin', version: '1.0.0', integrity, primaryKind: 'plugin' as const,
+        source: 'marketplace' as const, downloadUrl: 'https://registry.test/plugin.tgz' };
+      const installedRoot = path.join(fixture.root, 'installed');
+      await fs.mkdir(installedRoot);
+      await fs.writeFile(path.join(installedRoot, 'index.js'), 'export const answer = 42;\n');
+
+      await expect(source.rehydrateArtifactSha256(pkg, installedRoot)).resolves.toBe(sha256);
+      await expect(source.verifyArtifact(pkg, sha256, { offline: true })).resolves.toBeUndefined();
+      const sharedSource = source.withShareToken('share-fixture');
+      await expect(sharedSource.verifyArtifact(pkg, sha256, { offline: true })).resolves.toBeUndefined();
+    } finally { await fs.rm(fixture.root, { recursive: true, force: true }); }
+  });
+
+  it('verifies an offline preserved Registry archive from cache without a download URL', async () => {
+    const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-registry-archive-cache-'));
+    try {
+      const tarball = Buffer.from('cached signed Registry adapter archive');
+      const sha256 = createHash('sha256').update(tarball).digest('hex');
+      const integrity = `sha512-${createHash('sha512').update(tarball).digest('base64')}`;
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      await writeCachedArtifact(cacheRoot, sha256, tarball);
+      const source = new RegistryPackageSource({ registryUrl: 'https://registry.test', signingPublicKey: 'key', artifactCacheRoot: cacheRoot });
+      await expect(source.verifyArtifact({
+        id: '@vendor/adapter', version: '1.0.0', integrity, primaryKind: 'adapter', source: 'marketplace',
+      }, sha256, { offline: true })).resolves.toBeUndefined();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      await fs.rm(cacheRoot, { recursive: true, force: true });
+    }
   });
 
   it('passes an exact requested version and preserves canonical Registry identity', async () => {
@@ -230,6 +299,39 @@ describe('RegistryPackageSource', () => {
       expect(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf8')).toBe(originalManifest);
       expect(await fs.readdir(packageRoot)).toEqual(['package.json']);
     } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('restores an existing package when verified-root registration fails after extraction', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-registry-anchor-rollback-'));
+    const packageRoot = path.join(root, 'node_modules', 'author', 'adapter');
+    const originalManifest = JSON.stringify({ name: 'author/adapter', version: '0.9.0' });
+    const archiveRoot = path.join(root, 'archive');
+    const archivePath = path.join(root, 'adapter.tgz');
+    let rootResolutionSpy: ReturnType<typeof vi.spyOn> | undefined;
+    try {
+      await fs.mkdir(packageRoot, { recursive: true });
+      await fs.writeFile(path.join(packageRoot, 'package.json'), originalManifest);
+      await fs.mkdir(path.join(archiveRoot, 'package'), { recursive: true });
+      await fs.writeFile(path.join(archiveRoot, 'package', 'package.json'), JSON.stringify({ name: 'author/adapter', version: '1.0.0' }));
+      await createTarball({ cwd: archiveRoot, gzip: true, file: archivePath }, ['package']);
+      const archive = await fs.readFile(archivePath);
+      const integrity = `sha512-${createHash('sha512').update(archive).digest('base64')}`;
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(archive, { status: 200 })));
+      const source = new RegistryPackageSource({ registryUrl: 'https://registry.test', signingPublicKey: 'test-key' });
+      rootResolutionSpy = vi.spyOn(source as unknown as { resolveVerifiedPackageRoot: (root: string, packageRoot: string) => Promise<string> },
+        'resolveVerifiedPackageRoot').mockRejectedValueOnce(new Error('forced realpath failure'));
+
+      await expect(source.install({
+        id: 'author/adapter', version: '1.0.0', integrity, source: 'marketplace', primaryKind: 'adapter',
+        downloadUrl: 'https://registry.test/adapter.tgz',
+      }, root)).rejects.toThrow('forced realpath failure');
+
+      expect(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf8')).toBe(originalManifest);
+      expect(await fs.readdir(packageRoot)).toEqual(['package.json']);
+    } finally {
+      rootResolutionSpy?.mockRestore();
       await fs.rm(root, { recursive: true, force: true });
     }
   });

@@ -4,7 +4,7 @@
  */
 
 import type { ManifestV3 } from '@kb-labs/plugin-contracts';
-import type { MarketplaceLockEntry, MarketplaceResolvedIdentity, MarketplaceIdentityResolution } from '@kb-labs/plugin-contracts';
+import type { MarketplaceLockEntry, MarketplaceResolvedIdentity, MarketplaceIdentityResolution, MarketplaceEntry, MarketplaceAdapterEntry } from '@kb-labs/plugin-contracts';
 import type { EntityKind, EntitySignature } from '@kb-labs/plugin-contracts';
 
 // ---------------------------------------------------------------------------
@@ -31,6 +31,8 @@ export interface InstalledPackage {
   packageRoot: string;
   /** Computed integrity hash */
   integrity: string;
+  /** SHA-256 of the installed archive bytes, when the source provides an archive. */
+  artifactSha256?: string;
 }
 
 /**
@@ -80,7 +82,7 @@ export interface PackageSource {
   resolve(spec: string): Promise<ResolvedPackage>;
 
   /** Install a resolved package into the workspace */
-  install(pkg: ResolvedPackage, root: string, opts?: { dev?: boolean }): Promise<InstalledPackage>;
+  install(pkg: ResolvedPackage, root: string, opts?: MarketplaceInstallOptions): Promise<InstalledPackage>;
 
   /** Commit or restore the package-manager mutation after Marketplace validation and lock updates. */
   commitInstall(packageId: string, root: string): Promise<void>;
@@ -102,11 +104,25 @@ export interface PackageSource {
   getArtifactRequestHeaders?(downloadUrl: string): Record<string, string>;
 }
 
+export interface MarketplaceInstallOptions {
+  dev?: boolean;
+  bootstrap?: {
+    platformRuntimeCacheRoot: string;
+    pnpm: { node: string; script: string; corepackHome: string; offline: boolean; cacheDir: string; storeDir: string };
+    sealedArtifacts: Array<{ package: string; version: string; sha256: string }>;
+    platformRuntimeArtifacts: Array<{ package: string; version: string; sha256: string; integrity: string }>;
+    runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[];
+    sha256: string;
+  };
+}
+
 export type MarketplaceSourceKind = 'registry' | 'npm';
 export type MarketplaceSourceResolution = MarketplaceIdentityResolution;
 
 export interface MarketplaceSource extends PackageSource {
   kind: MarketplaceSourceKind;
+  /** Configured source URL, sanitized before it is returned to machine callers. */
+  sourceUrl?: string;
   /** Configured Registry source URL used for catalog binding and lock provenance. */
   registrySourceUrl?: string;
   /** npm registry used for project-scope package dependency resolution. */
@@ -114,7 +130,70 @@ export interface MarketplaceSource extends PackageSource {
   /** Public verification key resolved from this Registry source's config. */
   verificationKey?: string;
   resolveIdentity(identity: string): Promise<MarketplaceSourceResolution>;
+  /** Verify exact archive bytes without mutating the installation. */
+  verifyArtifact?(pkg: ResolvedPackage, expectedSha256: string, options?: { offline?: boolean }): Promise<void>;
+  /** Rehydrate an archive digest from source bytes after checking the package's published integrity pin. */
+  rehydrateArtifactSha256?(pkg: ResolvedPackage, installedPackageRoot: string, options?: { offline?: boolean; expectedSha256?: string }): Promise<string>;
+  /** Fetch/cache an exact runtime dependency archive and bind it as a pnpm override. */
+  prepareRuntimeDependency?(dependency: MarketplaceBootstrapRuntimeDependency, root: string, options: { offline: boolean; pnpm: MarketplaceBootstrapRequest['pnpm']; platformRuntimeCacheRoot: string; materializeProvider?: boolean }): Promise<void>;
+  /** Revalidate sealed and Marketplace runtime overrides after stage installs. */
+  verifyBootstrapStage?(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[], platformRuntimeArtifacts?: MarketplaceBootstrapRequest['platformRuntimeArtifacts'], platformRuntimeCacheRoot?: string): Promise<void>;
   withShareToken?(token: string): MarketplaceSource;
+}
+
+/** Exact Marketplace inputs supplied by the platform candidate resolver. */
+export interface MarketplaceBootstrapAdapterPin {
+  id: string;
+  package: string;
+  version: string;
+  sha256: string;
+  integrity: string;
+  source: { kind: MarketplaceSourceKind; url: string };
+  runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[];
+}
+
+export interface MarketplaceBootstrapRuntimeDependency {
+  from: string;
+  package: string;
+  range: string;
+  version: string;
+  sha256: string;
+  integrity: string;
+  dependencyType: 'dependency' | 'optional' | 'peer';
+  owner: 'platform' | 'marketplace';
+  source?: { kind: MarketplaceSourceKind; url: string };
+}
+
+export type MarketplaceBootstrapPreservedEntry =
+  | { id: string; kind: 'plugin'; entry: MarketplaceEntry }
+  | { id: string; kind: 'adapter'; entry: MarketplaceAdapterEntry };
+
+export interface MarketplaceBootstrapRequest {
+  schema: 'kb.marketplace.bootstrap/v1';
+  adapters: MarketplaceBootstrapAdapterPin[];
+  preservedEntries?: MarketplaceBootstrapPreservedEntry[];
+  sealedArtifacts: Array<{ package: string; version: string; sha256: string }>;
+  platformRuntimeArtifacts: Array<{ package: string; version: string; sha256: string; integrity: string }>;
+  platformRuntimeCacheRoot: string;
+  pnpm: { node: string; script: string; corepackHome: string; offline: boolean; cacheDir: string; storeDir: string };
+  mutationLock: { path: string; token: string };
+}
+
+export interface MarketplaceBootstrapResult {
+  schema: 'kb.marketplace.bootstrap-result/v1';
+  installed: Array<{
+    id: string;
+    kind: 'plugin' | 'adapter';
+    package: string;
+    version: string;
+    sha256: string;
+    integrity: string;
+    source: { kind: MarketplaceSourceKind; url: string };
+    signatureStatus: 'verified' | 'unsigned';
+    enabled: boolean;
+    managedBy?: 'release-default';
+    resolvedPath?: string;
+  }>;
 }
 
 export interface RegistryCatalogSummary {

@@ -204,11 +204,12 @@ interface MarketplaceEntryMetadata {
 
 export type MarketplaceEntry = MarketplaceEntryMetadata & (
   | {
-      source: 'marketplace'; version: string; integrity: string; package: string;
+      source: 'marketplace'; version: string; integrity: string; package: string; artifactSha256: string; managedBy?: 'release-default';
       resolvedPath?: InstallOwnedRelativePath; marketplaceSource: 'registry' | 'npm';
       marketplaceSourceUrl?: string;
       marketplaceSourceChannel?: 'ordered' | 'catalog';
       marketplaceSourceKeyFingerprint?: string;
+      marketplaceSignatureSubject?: string;
       signatureStatus: 'verified' | 'unsigned'; link?: never;
     }
   | { source: 'platform'; version: string; integrity: string; package: string; resolvedPath: InstallOwnedRelativePath; link?: never }
@@ -218,7 +219,7 @@ export type MarketplaceEntry = MarketplaceEntryMetadata & (
 export type MarketplaceAdapterEntry =
   | { source: 'local'; link: UserOwnedLinkPath; enabled: boolean }
   | { source: 'platform'; version: string; integrity: string; resolvedPath: InstallOwnedRelativePath; enabled: boolean }
-  | { source: 'marketplace'; version: string; integrity: string; resolvedPath: InstallOwnedRelativePath; enabled: boolean; marketplaceSource: 'registry' | 'npm'; marketplaceSourceUrl?: string; marketplaceSourceChannel?: 'ordered' | 'catalog'; marketplaceSourceKeyFingerprint?: string; signatureStatus: 'verified' | 'unsigned' };
+  | { source: 'marketplace'; version: string; integrity: string; package?: string; artifactSha256: string; managedBy?: 'release-default'; resolvedPath: InstallOwnedRelativePath; enabled: boolean; marketplaceSource: 'registry' | 'npm'; marketplaceSourceUrl?: string; marketplaceSourceChannel?: 'ordered' | 'catalog'; marketplaceSourceKeyFingerprint?: string; marketplaceSignatureSubject?: string; signatureStatus: 'verified' | 'unsigned' };
 export type MarketplaceLockEntry = MarketplaceEntry | MarketplaceAdapterEntry;
 
 export interface MarketplaceResolvedIdentity {

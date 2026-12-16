@@ -52,6 +52,7 @@ jobs:
       required: ${{ steps.policy.outputs.required }}
       policy: ${{ steps.policy.outputs.policy }}
       target: ${{ steps.policy.outputs.target }}
+      registry: ${{ steps.policy.outputs.registry }}
     steps:
       - name: Checkout exact intent commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -116,6 +117,8 @@ jobs:
           ref: ${{ inputs.commit_sha }}
           fetch-depth: 0
       - name: Build selected release flow
+        env:
+          MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
         uses: ./.github/actions/release-build-preflight
         with:
           commit-sha: ${{ inputs.commit_sha }}
@@ -129,6 +132,19 @@ jobs:
           gate-result: ${{ needs.journey-gate.result == 'success' && 'passed' || 'skipped' }}
           gate-run-id: ${{ needs.journey-gate.result == 'success' && github.run_id || '' }}
 
+      - name: Upload same-run Marketplace candidate artifact
+        id: upload-marketplace-candidate
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: GitHub Actions artifact service stores the version-aligned Marketplace tarballs for same-candidate delivery.
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: marketplace-candidate-${{ inputs.candidate_id }}
+          path: .kb/release/marketplace-artifacts
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload immutable candidate bundle
         id: upload-candidate
         env:
@@ -140,6 +156,69 @@ jobs:
           path: .kb/release/bundle
           if-no-files-found: error
           retention-days: 30
+
+      - name: Download the uploaded same-run candidate artifacts for S-375.1 evidence
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Requires uploaded same-run artifacts from the hosted Actions service; failure fails the candidate job and blocks candidate/canary delivery without changing prior gate results.
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-candidate-${{ inputs.candidate_id }}
+          path: ${{ runner.temp }}/s375-1-candidate/platform
+
+      - name: Download the uploaded same-run Marketplace artifact for S-375.1 evidence
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Requires uploaded same-run artifacts from the hosted Actions service; failure fails the candidate job and blocks candidate/canary delivery without changing prior gate results.
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: marketplace-candidate-${{ inputs.candidate_id }}
+          path: ${{ runner.temp }}/s375-1-candidate/marketplace
+
+      - name: Verify same-run candidate artifact API digests and contents
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Requires the hosted Actions artifact API and same-run upload metadata; failure fails the candidate job and blocks candidate/canary delivery without changing prior gate results.
+          GITHUB_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          RUN_ID: ${{ github.run_id }}
+          VERSION: ${{ inputs.version }}
+          PLATFORM_ARTIFACT_ID: ${{ steps.upload-candidate.outputs.artifact-id }}
+          MARKETPLACE_ARTIFACT_ID: ${{ steps.upload-marketplace-candidate.outputs.artifact-id }}
+          PLATFORM_ARTIFACT_DIGEST: ${{ steps.upload-candidate.outputs.artifact-digest }}
+          MARKETPLACE_ARTIFACT_DIGEST: ${{ steps.upload-marketplace-candidate.outputs.artifact-digest }}
+          PLATFORM_ARTIFACT_DIR: ${{ runner.temp }}/s375-1-candidate/platform
+          MARKETPLACE_ARTIFACT_DIR: ${{ runner.temp }}/s375-1-candidate/marketplace
+        run: >-
+          node e2e/journey/verify_release_candidate_artifacts.mjs
+          --candidate-id "$CANDIDATE_ID"
+          --commit-sha "$COMMIT_SHA"
+          --run-id "$RUN_ID"
+          --version "$VERSION"
+          --platform-artifact-id "$PLATFORM_ARTIFACT_ID"
+          --marketplace-artifact-id "$MARKETPLACE_ARTIFACT_ID"
+          --platform-digest "$PLATFORM_ARTIFACT_DIGEST"
+          --marketplace-digest "$MARKETPLACE_ARTIFACT_DIGEST"
+          --platform-dir "$PLATFORM_ARTIFACT_DIR"
+          --marketplace-dir "$MARKETPLACE_ARTIFACT_DIR"
+          --plan-path .kb/release/plans/root/current/plan.json
+          --evidence-path "$RUNNER_TEMP/s375-1-evidence.json"
+
+      - name: Upload S-375.1 hosted verification evidence
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Preserves the same-run post-upload S-375.1 verification result as reviewable GitHub artifact evidence; the check itself runs before this upload and blocks canary delivery on failure.
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: s375-1-candidate-evidence-${{ inputs.candidate_id }}
+          path: ${{ runner.temp }}/s375-1-evidence.json
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Record hosted artifact digest outside the bundle
         env:
@@ -161,6 +240,7 @@ jobs:
           CANARY_RELEASES_SSH_KEY: ${{ secrets.CANARY_RELEASES_SSH_KEY }}
           CANARY_RELEASES_KNOWN_HOSTS: ${{ secrets.CANARY_RELEASES_KNOWN_HOSTS }}
           CANDIDATE_ID: ${{ inputs.candidate_id }}
+          RUN_ID: ${{ github.run_id }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
           FLOW: ${{ inputs.flow }}
           CHANNEL: ${{ inputs.channel }}

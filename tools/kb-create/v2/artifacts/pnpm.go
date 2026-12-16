@@ -7,6 +7,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -265,6 +268,15 @@ func NewPnpm(config PnpmConfig) (Pnpm, error) {
 // this config file's `allowBuilds` map handles it cleanly.
 var approvedNativeBuilds = []string{"better-sqlite3", "esbuild", "unrs-resolver"}
 
+// pnpm 11.4 injects `node-gyp rebuild` for packages containing binding.gyp,
+// even when their manifest sets gypfile:false. The first-party SQLite
+// adapters pin this verified N-API release, which ships binaries for the
+// supported host matrix. Keep the package-wide approval so other versions
+// retain their native build fallback; deny only this exact verified release.
+var prebuiltNativeBuildVersions = map[string][]string{
+	"better-sqlite3": {"13.0.3"},
+}
+
 func (p Pnpm) Install(items []contracts.Artifact) error {
 	verified, err := p.verifyTarballs(items)
 	if err != nil {
@@ -273,8 +285,24 @@ func (p Pnpm) Install(items []contracts.Artifact) error {
 	return p.installVerified(items, verified)
 }
 
+// InstallWithRuntime installs direct roots and materializes an exact sealed
+// platform runtime closure through overrides without promoting it to roots.
+func (p Pnpm) InstallWithRuntime(items, runtimeItems []contracts.Artifact, runtimeProviders []string) error {
+	allItems := append(append([]contracts.Artifact(nil), items...), runtimeItems...)
+	verified, err := p.verifyTarballs(allItems)
+	if err != nil {
+		return err
+	}
+	return p.installVerifiedWithRuntime(items, runtimeItems, runtimeProviders, verified)
+}
+
 func (p Pnpm) installVerified(items []contracts.Artifact, verified map[string][]byte) error {
-	for _, item := range items {
+	return p.installVerifiedWithRuntime(items, nil, nil, verified)
+}
+
+func (p Pnpm) installVerifiedWithRuntime(items, runtimeItems []contracts.Artifact, runtimeProviders []string, verified map[string][]byte) error {
+	allItems := append(append([]contracts.Artifact(nil), items...), runtimeItems...)
+	for _, item := range allItems {
 		data, ok := verified[item.SHA256]
 		if !ok {
 			continue
@@ -290,14 +318,17 @@ func (p Pnpm) installVerified(items []contracts.Artifact, verified map[string][]
 	if err := p.prepare(); err != nil {
 		return err
 	}
-	if err := p.mergeMinimumReleaseAgeExclude(items); err != nil {
+	if err := p.mergeMinimumReleaseAgeExclude(allItems); err != nil {
 		return err
 	}
 	specs, err := p.specs(items)
 	if err != nil {
 		return err
 	}
-	if err := p.mergeSealedArtifactOverrides(items); err != nil {
+	if err := p.mergeSealedArtifactOverridesWithRuntime(allItems, runtimeItems, false); err != nil {
+		return err
+	}
+	if err := p.mergePlatformRuntimePeerProviders(runtimeItems, runtimeProviders); err != nil {
 		return err
 	}
 	if len(specs) == 0 {
@@ -350,9 +381,39 @@ func (p Pnpm) verifyTarballs(items []contracts.Artifact) (map[string][]byte, err
 			}
 			return nil, downloadFailure(item, item.ResolvedURL, fmt.Errorf("checksum mismatch: expected %s, got %s", item.SHA256, actual))
 		}
+		if integrity := item.Provenance.Integrity; integrity != "" && !matchesArchiveIntegrity(data, integrity) {
+			return nil, downloadFailure(item, item.ResolvedURL, fmt.Errorf("SRI integrity does not match the exact archive bytes"))
+		}
 		verified[item.SHA256] = data
 	}
 	return verified, nil
+}
+
+func matchesArchiveIntegrity(data []byte, integrity string) bool {
+	for _, token := range strings.Fields(integrity) {
+		algorithm, expected, ok := strings.Cut(token, "-")
+		if !ok {
+			continue
+		}
+		var digest []byte
+		switch algorithm {
+		case "sha256":
+			sum := sha256.Sum256(data)
+			digest = sum[:]
+		case "sha384":
+			sum := sha512.Sum384(data)
+			digest = sum[:]
+		case "sha512":
+			sum := sha512.Sum512(data)
+			digest = sum[:]
+		default:
+			continue
+		}
+		if base64.StdEncoding.EncodeToString(digest) == expected {
+			return true
+		}
+	}
+	return false
 }
 
 func (p Pnpm) materializeManifests(items []contracts.Artifact) error {
@@ -367,13 +428,41 @@ func (p Pnpm) materializeManifests(items []contracts.Artifact) error {
 	return nil
 }
 func (p Pnpm) Restore(items []contracts.Artifact) error {
+	return p.RestoreWithRuntime(items, nil, nil)
+}
+
+func (p Pnpm) RestoreWithRuntime(items, runtimeItems []contracts.Artifact, runtimeProviders []string) error {
+	allItems := append(append([]contracts.Artifact(nil), items...), runtimeItems...)
+	verified, err := p.verifyTarballs(allItems)
+	if err != nil {
+		return err
+	}
+	for _, item := range allItems {
+		data, ok := verified[item.SHA256]
+		if !ok {
+			continue
+		}
+		path := filepath.Join(p.config.CacheRoot, "packages", item.SHA256+".tgz")
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			return err
+		}
+	}
 	if err := p.prepare(); err != nil {
 		return err
 	}
-	if err := p.mergeMinimumReleaseAgeExclude(items); err != nil {
+	if err := p.mergeMinimumReleaseAgeExclude(allItems); err != nil {
 		return err
 	}
-	if err := p.mergeSealedArtifactOverrides(items); err != nil {
+	// Restore starts from the target generation's package-manager snapshot. Keep
+	// its Marketplace archive overrides intact so the frozen lockfile and the
+	// restored workspace remain a single, exact graph during offline rollback.
+	if err := p.mergeSealedArtifactOverridesWithRuntime(allItems, runtimeItems, true); err != nil {
+		return err
+	}
+	if err := p.mergePlatformRuntimePeerProviders(runtimeItems, runtimeProviders); err != nil {
 		return err
 	}
 	restoreModules, finishRestore, err := p.prepareModulesRestore()
@@ -877,6 +966,12 @@ func (p Pnpm) run(command string, specs ...string) error {
 		return fmt.Errorf("V2 platform root is required")
 	}
 	args := []string{command, "--dir", p.config.Root, "--reporter=append-only"}
+	// Pass the install-owned store explicitly as well as through the managed
+	// environment. Marketplace invokes pnpm with --store-dir; matching that
+	// precedence here keeps later mutations from switching node_modules stores.
+	if p.config.PackageManagerRoot != "" {
+		args = append(args, "--store-dir="+contracts.PackageManagerPnpmStoreDirectory(p.config.PackageManagerRoot))
+	}
 	if p.config.Offline {
 		args = append(args, "--offline")
 	}
@@ -939,9 +1034,11 @@ func (p Pnpm) packageManagerEnvironment() []string {
 		"XDG_CACHE_HOME=" + filepath.Join(root, "xdg-cache"),
 		"XDG_DATA_HOME=" + filepath.Join(root, "xdg-data"),
 		"XDG_STATE_HOME=" + filepath.Join(root, "xdg-state"),
-		"npm_config_cache=" + filepath.Join(root, "pnpm-cache"),
+		"npm_config_cache=" + contracts.PackageManagerPnpmCacheDirectory(root),
 		"npm_config_devdir=" + filepath.Join(root, "node-gyp"),
-		"npm_config_store_dir=" + filepath.Join(root, "pnpm-store"),
+		"npm_config_store_dir=" + contracts.PackageManagerPnpmStoreDirectory(root),
+		"PNPM_HOME=" + contracts.PackageManagerPnpmCacheDirectory(root),
+		"PNPM_STORE_DIR=" + contracts.PackageManagerPnpmStoreDirectory(root),
 	}
 	return env
 }
@@ -1015,14 +1112,17 @@ func (p Pnpm) preparePackageJSON() error {
 func (p Pnpm) prepareWorkspaceYAML() error {
 	path := filepath.Join(p.config.Root, "pnpm-workspace.yaml")
 	if _, err := os.Stat(path); err == nil {
-		return nil
+		return p.mergeNativeBuildPolicy(path)
 	} else if !os.IsNotExist(err) {
 		return err
 	}
 	if p.config.MarketplaceRoot != "" && p.config.MarketplaceRoot != p.config.Root {
 		data, err := os.ReadFile(filepath.Join(p.config.MarketplaceRoot, "pnpm-workspace.yaml"))
 		if err == nil {
-			return os.WriteFile(path, data, 0o600)
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				return err
+			}
+			return p.mergeNativeBuildPolicy(path)
 		}
 		if !os.IsNotExist(err) {
 			return fmt.Errorf("read previous pnpm workspace configuration: %w", err)
@@ -1037,7 +1137,71 @@ func (p Pnpm) prepareWorkspaceYAML() error {
 	for _, name := range approvedNativeBuilds {
 		fmt.Fprintf(&buf, "  %q: true\n", name)
 	}
-	return os.WriteFile(path, buf.Bytes(), 0o600)
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		return err
+	}
+	return p.mergeNativeBuildPolicy(path)
+}
+
+func (p Pnpm) mergeNativeBuildPolicy(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read pnpm workspace build policy: %w", err)
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return fmt.Errorf("parse pnpm workspace build policy: %w", err)
+	}
+	if len(document.Content) == 0 || document.Content[0].Kind != yaml.MappingNode {
+		return fmt.Errorf("pnpm workspace build policy must be a mapping")
+	}
+	root := document.Content[0]
+	var allowBuilds *yaml.Node
+	for index := 0; index+1 < len(root.Content); index += 2 {
+		if root.Content[index].Value == "allowBuilds" {
+			allowBuilds = root.Content[index+1]
+			break
+		}
+	}
+	if allowBuilds == nil {
+		allowBuilds = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "allowBuilds"}, allowBuilds)
+	} else if allowBuilds.Kind != yaml.MappingNode {
+		return fmt.Errorf("pnpm workspace allowBuilds must be a mapping")
+	}
+	changed := false
+	set := func(name string, value bool) {
+		for index := 0; index+1 < len(allowBuilds.Content); index += 2 {
+			if allowBuilds.Content[index].Value != name {
+				continue
+			}
+			valueNode := allowBuilds.Content[index+1]
+			want := fmt.Sprint(value)
+			if valueNode.Value != want || valueNode.Tag != "!!bool" {
+				valueNode.Kind, valueNode.Tag, valueNode.Value = yaml.ScalarNode, "!!bool", want
+				changed = true
+			}
+			return
+		}
+		allowBuilds.Content = append(allowBuilds.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: fmt.Sprint(value)},
+		)
+		changed = true
+	}
+	for name, versions := range prebuiltNativeBuildVersions {
+		for _, version := range versions {
+			set(name+"@"+version, false)
+		}
+	}
+	if !changed {
+		return nil
+	}
+	updated, err := yaml.Marshal(&document)
+	if err != nil {
+		return fmt.Errorf("encode pnpm workspace build policy: %w", err)
+	}
+	return os.WriteFile(path, updated, 0o600)
 }
 
 // mergeMinimumReleaseAgeExclude trusts only exact versions in the verified
@@ -1181,6 +1345,143 @@ func addExactReleaseAgeVersions(target map[string]map[string]struct{}, packageNa
 // rule. Each sealed package name must resolve to its exact cached archive,
 // including when it appears as a transitive dependency of another artifact.
 func (p Pnpm) mergeSealedArtifactOverrides(items []contracts.Artifact) error {
+	return p.mergeSealedArtifactOverridesMode(items, nil, false)
+}
+
+func (p Pnpm) mergeSealedArtifactOverridesPreservingMarketplace(items []contracts.Artifact) error {
+	return p.mergeSealedArtifactOverridesMode(items, nil, true)
+}
+
+func (p Pnpm) mergeSealedArtifactOverridesWithRuntime(items, runtimeItems []contracts.Artifact, preserveMarketplace bool) error {
+	return p.mergeSealedArtifactOverridesMode(items, runtimeItems, preserveMarketplace)
+}
+
+func isManagedPlatformRuntimeCachePath(value, relativePrefix, absolutePrefix string) bool {
+	return strings.HasPrefix(value, relativePrefix) || strings.HasPrefix(value, absolutePrefix)
+}
+
+func sameFilePackageSpec(left, right, root string) bool {
+	resolve := func(value string) (string, bool) {
+		if !strings.HasPrefix(value, "file:") {
+			return "", false
+		}
+		value = filepath.FromSlash(strings.TrimPrefix(value, "file:"))
+		if !filepath.IsAbs(value) {
+			value = filepath.Join(root, value)
+		}
+		absolute, err := filepath.Abs(value)
+		if err != nil {
+			return "", false
+		}
+		return filepath.Clean(absolute), true
+	}
+	leftPath, leftOK := resolve(left)
+	rightPath, rightOK := resolve(right)
+	if !leftOK || !rightOK {
+		return false
+	}
+	if leftPath == rightPath {
+		return true
+	}
+	leftRealPath, leftErr := filepath.EvalSymlinks(leftPath)
+	rightRealPath, rightErr := filepath.EvalSymlinks(rightPath)
+	return leftErr == nil && rightErr == nil && filepath.Clean(leftRealPath) == filepath.Clean(rightRealPath)
+}
+
+func (p Pnpm) sameCacheFilePackageSpec(left, right string) bool {
+	resolveProjection := func(value string) string {
+		if !strings.HasPrefix(value, "file:") || p.config.CacheRoot == "" {
+			return value
+		}
+		raw := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(value, "file:")))
+		projection := filepath.Clean(filepath.Join(".kb", "v2", "cache"))
+		if filepath.IsAbs(raw) || (raw != projection && !strings.HasPrefix(raw, projection+string(filepath.Separator))) {
+			return value
+		}
+		relative := strings.TrimPrefix(raw, projection+string(filepath.Separator))
+		return "file:" + filepath.ToSlash(filepath.Join(p.config.CacheRoot, relative))
+	}
+	return sameFilePackageSpec(resolveProjection(left), resolveProjection(right), p.config.Root)
+}
+
+func (p Pnpm) validateRuntimePackageOwnership(runtimeItems []contracts.Artifact, overrides *yaml.Node, packageCachePrefix string) error {
+	runtimeSpecs := make(map[string]string, len(runtimeItems))
+	for _, artifact := range runtimeItems {
+		if artifact.IsBinary() || artifact.Tarball == "" {
+			continue
+		}
+		if artifact.Package == "" || artifact.SHA256 == "" {
+			return fmt.Errorf("runtime artifact %q must declare package and sha256", artifact.ID)
+		}
+		runtimeSpecs[artifact.Package] = "file:" + filepath.ToSlash(filepath.Join(p.config.CacheRoot, "packages", artifact.SHA256+".tgz"))
+	}
+	if len(runtimeSpecs) == 0 {
+		return nil
+	}
+	managedPrefix := "file:" + filepath.ToSlash(filepath.Join(p.config.CacheRoot, "packages")) + "/"
+	for packageName, expected := range runtimeSpecs {
+		for i := 0; i+1 < len(overrides.Content); i += 2 {
+			if overrides.Content[i].Value != packageName {
+				continue
+			}
+			value := overrides.Content[i+1]
+			if value.Kind != yaml.ScalarNode || (!p.sameCacheFilePackageSpec(value.Value, expected) &&
+				!isManagedPlatformRuntimeCachePath(value.Value, "file:.kb/v2/cache/packages/", managedPrefix)) {
+				return fmt.Errorf("platform runtime package %q conflicts with a user pnpm override", packageName)
+			}
+			break
+		}
+	}
+
+	manifestPath := filepath.Join(p.config.Root, "package.json")
+	data, err := os.ReadFile(manifestPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var manifest map[string]json.RawMessage
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return fmt.Errorf("parse package manifest before adding runtime overrides: %w", err)
+	}
+	managed := make(map[string]string)
+	if raw := manifest[platformRuntimeProviderMetadataKey]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &managed); err != nil || managed == nil {
+			return fmt.Errorf("platform runtime provider ownership metadata is malformed")
+		}
+	}
+	for _, section := range []string{"dependencies", "optionalDependencies", "devDependencies", "peerDependencies"} {
+		var dependencies map[string]json.RawMessage
+		if raw := manifest[section]; len(raw) > 0 {
+			if err := json.Unmarshal(raw, &dependencies); err != nil || dependencies == nil {
+				return fmt.Errorf("package manifest %s must be a mapping before adding runtime overrides", section)
+			}
+		}
+		for packageName, expected := range runtimeSpecs {
+			raw := dependencies[packageName]
+			if len(raw) == 0 {
+				continue
+			}
+			var current string
+			if err := json.Unmarshal(raw, &current); err != nil {
+				return fmt.Errorf("platform runtime package %q conflicts with a non-string user %s entry", packageName, section)
+			}
+			if p.sameCacheFilePackageSpec(current, expected) {
+				continue
+			}
+			ownedSpec, wasManaged := managed[packageName]
+			if section == "dependencies" && wasManaged && ownedSpec == current &&
+				isManagedPlatformRuntimeCachePath(current, "file:.kb/v2/cache/packages/", managedPrefix) {
+				continue
+			}
+			return fmt.Errorf("platform runtime package %q conflicts with an explicit user %s entry", packageName, section)
+		}
+	}
+	return nil
+}
+
+func (p Pnpm) mergeSealedArtifactOverridesMode(items, runtimeItems []contracts.Artifact, preserveMarketplace bool) error {
 	path := filepath.Join(p.config.Root, "pnpm-workspace.yaml")
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -1203,11 +1504,11 @@ func (p Pnpm) mergeSealedArtifactOverrides(items []contracts.Artifact) error {
 		}
 		sealed[item.Package] = "file:" + filepath.ToSlash(filepath.Join(p.config.CacheRoot, "packages", item.SHA256+".tgz"))
 	}
-	if len(sealed) == 0 {
-		return nil
-	}
-	if p.config.CacheRoot == "" {
+	if len(sealed) > 0 && p.config.CacheRoot == "" {
 		return fmt.Errorf("sealed package overrides require the install root shared cache")
+	}
+	if len(sealed) == 0 && p.config.CacheRoot == "" {
+		return nil
 	}
 	root := document.Content[0]
 	var overrides *yaml.Node
@@ -1224,12 +1525,36 @@ func (p Pnpm) mergeSealedArtifactOverrides(items []contracts.Artifact) error {
 		return fmt.Errorf("pnpm workspace overrides must be a mapping")
 	}
 
-	packageCachePrefix := "file:" + filepath.ToSlash(filepath.Join(p.config.CacheRoot, "packages")) + "/"
+	packageCachePrefix := ""
+	if p.config.CacheRoot != "" {
+		packageCachePrefix = "file:" + filepath.ToSlash(filepath.Join(p.config.CacheRoot, "packages")) + "/"
+	}
+	if len(runtimeItems) > 0 {
+		if err := p.validateRuntimePackageOwnership(runtimeItems, overrides, packageCachePrefix); err != nil {
+			return err
+		}
+	}
+	marketplaceOverrides := map[string]string{}
+	if !preserveMarketplace {
+		var err error
+		marketplaceOverrides, err = p.marketplaceRuntimeOverrideOwners()
+		if err != nil {
+			return err
+		}
+	}
 	for i := 0; i+1 < len(overrides.Content); {
 		name := overrides.Content[i].Value
 		value := overrides.Content[i+1]
 		_, replace := sealed[name]
-		managed := value.Kind == yaml.ScalarNode && (strings.HasPrefix(value.Value, "file:.kb/v2/cache/packages/") || strings.HasPrefix(value.Value, packageCachePrefix))
+		managed := false
+		if value.Kind == yaml.ScalarNode {
+			managed = isManagedPlatformRuntimeCachePath(value.Value, "file:.kb/v2/cache/packages/", packageCachePrefix)
+			if !managed && !preserveMarketplace {
+				if ownedSpec, ok := marketplaceOverrides[name]; ok {
+					managed = p.sameMarketplaceRuntimeCacheSpec(value.Value, ownedSpec)
+				}
+			}
+		}
 		if replace || managed {
 			overrides.Content = append(overrides.Content[:i], overrides.Content[i+2:]...)
 			continue
@@ -1249,7 +1574,254 @@ func (p Pnpm) mergeSealedArtifactOverrides(items []contracts.Artifact) error {
 	if err := os.WriteFile(path, merged, 0o600); err != nil {
 		return fmt.Errorf("write pnpm workspace configuration: %w", err)
 	}
-	return nil
+	if preserveMarketplace {
+		return nil
+	}
+	return p.pruneMarketplaceRuntimeProviders()
+}
+
+// pruneMarketplaceRuntimeProviders removes only dependency entries recorded in
+// the explicit ownership map and still pointing at the exact reserved archive.
+// User entries that merely resemble Marketplace cache paths survive unchanged.
+func (p Pnpm) pruneMarketplaceRuntimeProviders() error {
+	manifestPath := filepath.Join(p.config.Root, "package.json")
+	data, err := os.ReadFile(manifestPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var manifest map[string]json.RawMessage
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return fmt.Errorf("parse package manifest: %w", err)
+	}
+	owned := map[string]string{}
+	if raw := manifest[marketplaceRuntimeProviderMetadataKey]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &owned); err != nil || owned == nil {
+			return fmt.Errorf("Marketplace runtime provider ownership metadata is malformed")
+		}
+	}
+	ownedOverrides := map[string]string{}
+	if raw := manifest[marketplaceRuntimeOverrideMetadataKey]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &ownedOverrides); err != nil || ownedOverrides == nil {
+			return fmt.Errorf("Marketplace runtime override ownership metadata is malformed")
+		}
+	}
+	changed := false
+	for _, section := range []string{"dependencies"} {
+		var dependencies map[string]json.RawMessage
+		if raw := manifest[section]; len(raw) > 0 {
+			if err := json.Unmarshal(raw, &dependencies); err != nil {
+				return fmt.Errorf("parse package manifest %s: %w", section, err)
+			}
+		}
+		for name, ownedSpec := range owned {
+			raw, exists := dependencies[name]
+			var current string
+			if exists && json.Unmarshal(raw, &current) == nil && p.sameMarketplaceRuntimeCacheSpec(current, ownedSpec) {
+				delete(dependencies, name)
+				changed = true
+			}
+			delete(owned, name)
+			changed = true
+		}
+		if changed {
+			encoded, err := json.Marshal(dependencies)
+			if err != nil {
+				return err
+			}
+			manifest[section] = encoded
+		}
+	}
+	if len(ownedOverrides) > 0 {
+		for name := range ownedOverrides {
+			delete(ownedOverrides, name)
+		}
+		changed = true
+	}
+	if len(owned) == 0 {
+		delete(manifest, marketplaceRuntimeProviderMetadataKey)
+	} else {
+		encodedOwned, err := json.Marshal(owned)
+		if err != nil {
+			return err
+		}
+		manifest[marketplaceRuntimeProviderMetadataKey] = encodedOwned
+	}
+	if len(ownedOverrides) == 0 {
+		delete(manifest, marketplaceRuntimeOverrideMetadataKey)
+	} else {
+		encodedOverrides, err := json.Marshal(ownedOverrides)
+		if err != nil {
+			return err
+		}
+		manifest[marketplaceRuntimeOverrideMetadataKey] = encodedOverrides
+	}
+	if !changed {
+		return nil
+	}
+	encoded, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(manifestPath, append(encoded, '\n'), 0o600)
+}
+
+func (p Pnpm) marketplaceRuntimeOverrideOwners() (map[string]string, error) {
+	data, err := os.ReadFile(filepath.Join(p.config.Root, "package.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var manifest map[string]json.RawMessage
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, fmt.Errorf("parse package manifest: %w", err)
+	}
+	owned := map[string]string{}
+	if raw := manifest[marketplaceRuntimeOverrideMetadataKey]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &owned); err != nil || owned == nil {
+			return nil, fmt.Errorf("Marketplace runtime override ownership metadata is malformed")
+		}
+	}
+	return owned, nil
+}
+
+func (p Pnpm) sameMarketplaceRuntimeCacheSpec(left, right string) bool {
+	return p.isMarketplaceRuntimeCachePath(left) && p.isMarketplaceRuntimeCachePath(right) && p.sameCacheFilePackageSpec(left, right)
+}
+
+func (p Pnpm) isMarketplaceRuntimeCachePath(spec string) bool {
+	if !strings.HasPrefix(spec, "file:") {
+		return false
+	}
+	rawPath := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(spec, "file:")))
+	filename := filepath.Base(rawPath)
+	if !strings.HasSuffix(filename, ".tgz") {
+		return false
+	}
+	digest := strings.TrimSuffix(filename, ".tgz")
+	if len(digest) != 64 || strings.ToLower(digest) != digest {
+		return false
+	}
+	if _, err := hex.DecodeString(digest); err != nil {
+		return false
+	}
+	projection := filepath.Clean(filepath.Join(".kb", "v2", "cache", "marketplace", "packages"))
+	if !filepath.IsAbs(rawPath) && filepath.Dir(rawPath) == projection {
+		return true
+	}
+	if p.config.CacheRoot == "" || !filepath.IsAbs(rawPath) {
+		return false
+	}
+	cacheDir := filepath.Clean(filepath.Join(p.config.CacheRoot, "marketplace", "packages"))
+	if filepath.Dir(rawPath) == cacheDir {
+		return true
+	}
+	resolvedRawDir, rawErr := filepath.EvalSymlinks(filepath.Dir(rawPath))
+	resolvedCacheDir, cacheErr := filepath.EvalSymlinks(cacheDir)
+	return rawErr == nil && cacheErr == nil && filepath.Clean(resolvedRawDir) == filepath.Clean(resolvedCacheDir)
+}
+
+const platformRuntimeProviderMetadataKey = "kbCreatePlatformRuntimeProviders"
+const marketplaceRuntimeProviderMetadataKey = "kbCreateMarketplaceRuntimeProviders"
+const marketplaceRuntimeOverrideMetadataKey = "kbCreateMarketplaceRuntimeOverrides"
+
+// mergePlatformRuntimePeerProviders materializes only peer-only platform
+// closure packages at the workspace root. The private ownership map lets an
+// update replace/remove our exact file dependencies while preserving user
+// dependencies and user edits to formerly managed entries.
+func (p Pnpm) mergePlatformRuntimePeerProviders(runtimeItems []contracts.Artifact, providers []string) error {
+	path := filepath.Join(p.config.Root, "package.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read platform package manifest for runtime peer providers: %w", err)
+	}
+	var manifest map[string]json.RawMessage
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return fmt.Errorf("parse platform package manifest for runtime peer providers: %w", err)
+	}
+	dependencies := make(map[string]json.RawMessage)
+	if raw := manifest["dependencies"]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &dependencies); err != nil || dependencies == nil {
+			return fmt.Errorf("platform package manifest dependencies must be a mapping")
+		}
+	}
+	managed := make(map[string]string)
+	if raw := manifest[platformRuntimeProviderMetadataKey]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &managed); err != nil || managed == nil {
+			return fmt.Errorf("platform runtime peer provider ownership metadata is malformed")
+		}
+	}
+	changed := false
+	for packageName, previousSpec := range managed {
+		var current string
+		if raw := dependencies[packageName]; len(raw) > 0 && json.Unmarshal(raw, &current) == nil && p.sameCacheFilePackageSpec(current, previousSpec) {
+			delete(dependencies, packageName)
+			changed = true
+		}
+		if _, exists := managed[packageName]; exists {
+			delete(managed, packageName)
+			changed = true
+		}
+	}
+	runtimeByPackage := make(map[string]contracts.Artifact, len(runtimeItems))
+	for _, artifact := range runtimeItems {
+		runtimeByPackage[artifact.Package] = artifact
+	}
+	seen := make(map[string]bool, len(providers))
+	for _, packageName := range providers {
+		artifact, ok := runtimeByPackage[packageName]
+		if !ok || packageName == "" || seen[packageName] {
+			return fmt.Errorf("platform runtime peer provider %q is not a unique exact sealed runtime artifact", packageName)
+		}
+		seen[packageName] = true
+		if p.config.CacheRoot == "" {
+			return fmt.Errorf("platform runtime peer provider %q requires the install root shared cache", packageName)
+		}
+		providerSpec := "file:" + filepath.ToSlash(filepath.Join(p.config.CacheRoot, "packages", artifact.SHA256+".tgz"))
+		if raw := dependencies[packageName]; len(raw) > 0 {
+			var existing string
+			if json.Unmarshal(raw, &existing) != nil {
+				return fmt.Errorf("platform runtime peer provider %q conflicts with a non-string user dependency", packageName)
+			}
+			if !p.sameCacheFilePackageSpec(existing, providerSpec) {
+				return fmt.Errorf("platform runtime peer provider %q conflicts with an explicit user dependency", packageName)
+			}
+			continue // An identical pre-existing dependency remains user-owned.
+		}
+		encoded, err := json.Marshal(providerSpec)
+		if err != nil {
+			return err
+		}
+		dependencies[packageName] = encoded
+		managed[packageName] = providerSpec
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	encodedDependencies, err := json.Marshal(dependencies)
+	if err != nil {
+		return err
+	}
+	manifest["dependencies"] = encodedDependencies
+	if len(managed) == 0 {
+		delete(manifest, platformRuntimeProviderMetadataKey)
+	} else {
+		encodedManaged, err := json.Marshal(managed)
+		if err != nil {
+			return err
+		}
+		manifest[platformRuntimeProviderMetadataKey] = encodedManaged
+	}
+	encodedManifest, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(encodedManifest, '\n'), 0o600)
 }
 
 func sortedKeys(values map[string]string) []string {

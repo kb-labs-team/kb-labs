@@ -61,7 +61,7 @@ async function writeLock(
       lock.plugins[id] = source === 'platform'
         ? createMarketplaceEntry({ ...entryOptions, source, package: packageName, resolvedPath: path.relative(root, dir) })
         : createMarketplaceEntry({ ...entryOptions, source, package: packageName,
-            marketplaceSource: 'registry', signatureStatus: 'verified' });
+            artifactSha256: 'a'.repeat(64), marketplaceSource: 'registry', signatureStatus: 'verified' });
     }
   }
   await writeMarketplaceLock(root, lock);
