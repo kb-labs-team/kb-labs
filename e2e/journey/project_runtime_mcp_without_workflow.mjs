@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { installedProjectRuntimeEntry } from './installed_project_runtime.mjs'
 import { access, mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -25,10 +26,9 @@ const { runHost } = await dependency('shared-daemon')
 const { createProjectRuntimeConfig, DEFAULT_PROJECT_MODULES, RUNTIME_TOKEN_HEADER } =
   await import(pathToFileURL(join(runtimeDir, 'dist/index.js')).href)
 
-const token = '0123456789abcdef0123456789abcdef'
 const modules = DEFAULT_PROJECT_MODULES.filter(module => module.manifest.id !== 'workflow')
 
-async function serve(projectRoot, kbHome, launcherPath, parentPid) {
+async function serve(projectRoot, kbHome, launcherPath, parentPid, token) {
   // A killed Journey process must not leave the runtime or its temporary directory behind.
   const watchdog = setInterval(async () => {
     try { process.kill(parentPid, 0) } catch {
@@ -51,7 +51,7 @@ async function serve(projectRoot, kbHome, launcherPath, parentPid) {
   }))
 }
 
-async function probe(port) {
+async function probe(port, token) {
   const expected = buildServiceTools(modules.map(module => module.manifest)).map(tool => tool.name).sort()
   const prefixes = DEFAULT_PROJECT_MODULES.map(module => mcpToolName(module.manifest.id, ''))
   const workflowPrefix = mcpToolName('workflow', '')
@@ -86,6 +86,7 @@ async function probe(port) {
 }
 
 async function runProbe() {
+  const token = randomBytes(32).toString('hex')
   const rootDir = await mkdtemp(join(tmpdir(), 'kb-journey-mcp-no-workflow-'))
   const projectRoot = join(rootDir, 'project')
   const kbHome = join(rootDir, 'kb-home')
@@ -106,6 +107,7 @@ async function runProbe() {
       ...process.env,
       HOME: rootDir, USERPROFILE: rootDir, KB_HOME: kbHome,
       KB_PROJECT_ROOT: projectRoot, KB_MCP_AUTH_MODE: 'local', KB_PLATFORM_ROOT: platformRoot,
+      KB_JOURNEY_MCP_RUNTIME_TOKEN: token,
     }
     for (const key of ['KB_NET_OFFSET', 'KB_SOCKET_PATH', 'KB_SOCKET_HASH', 'KB_PROJECT_ID']) {
       delete env[key]
@@ -129,7 +131,7 @@ async function runProbe() {
         reject(new Error(`project runtime exited before readiness (${code ?? signal}): ${stderr || stdout.slice(-2000)}`))
       })
     })
-    return await probe(await ready)
+    return await probe(await ready, token)
   } finally {
     if (child && closed) {
       child.kill('SIGTERM')
@@ -144,7 +146,9 @@ async function runProbe() {
 
 if (process.argv[2] === '--serve') {
   const [, , , projectRoot, kbHome, launcherPath, parentPid] = process.argv
-  await serve(projectRoot, kbHome, launcherPath, Number(parentPid))
+  const token = process.env.KB_JOURNEY_MCP_RUNTIME_TOKEN
+  if (!token) throw new Error('Missing Journey MCP runtime token')
+  await serve(projectRoot, kbHome, launcherPath, Number(parentPid), token)
 } else {
   try {
     console.log(JSON.stringify(await runProbe()))
