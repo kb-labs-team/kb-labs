@@ -3,6 +3,8 @@ package v2cli
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -375,6 +377,10 @@ func TestCanaryDownloadPhaseUsesBothSources(t *testing.T) {
 	}
 	data := []byte("sealed download-phase fixture")
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
+	sri := sha512.Sum512(data)
+	for i := range source.Provenance {
+		source.Provenance[i].Integrity = "sha512-" + base64.StdEncoding.EncodeToString(sri[:])
+	}
 	for i := range source.Platforms {
 		p := &source.Platforms[i]
 		p.SHA256 = hash

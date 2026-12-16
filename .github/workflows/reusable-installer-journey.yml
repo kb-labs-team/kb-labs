@@ -204,6 +204,7 @@ jobs:
             .journey/reports/installer-journey-job.json
             .journey/reports/service-*.json
             .journey/reports/installer-case-*.json
+            .journey/reports/platform-state-*/installer/diagnostics/dossier-*.json
             .journey/reports/qa-evidence/**
             .journey/reports/invocations/**
             .journey/reports/journey-summary.md

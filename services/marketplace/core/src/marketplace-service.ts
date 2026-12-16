@@ -402,8 +402,10 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           try { await item.source.rollbackInstall(item.packageName, scopeRoot); } catch (rollbackError) { rollbackErrors.push(rollbackError); }
         }
         try { await restoreMarketplaceState(transactionState); } catch (rollbackError) { rollbackErrors.push(rollbackError); }
-        if (rollbackErrors.length) { throw new AggregateError([error, ...rollbackErrors], 'Marketplace adapter bootstrap rollback failed.'); }
-        throw error;
+        const failure = rollbackErrors.length
+          ? new AggregateError([error, ...rollbackErrors], 'Marketplace adapter bootstrap rollback failed.') : error;
+        if (findPackageManagerFailure(failure)) { throw new MarketplaceBootstrapInstallError(failure, rollbackErrors.length > 0); }
+        throw failure;
       }
 
       if (!verifiedLock) { throw bootstrapInputError('Staged Marketplace lock verification did not complete.'); }
@@ -1986,6 +1988,33 @@ export class MarketplaceInstallRollbackError extends Error {
   }
 }
 
+export class MarketplaceBootstrapInstallError extends Error {
+  readonly code = 'KB_MARKETPLACE_INSTALL_FAILED';
+  readonly hint = 'Inspect the correlated Marketplace log, correct the package-manager cause, then retry installation.';
+  readonly details: Record<string, string>;
+
+  constructor(cause: unknown, restoreFailed = false) {
+    super('Marketplace package-manager operation failed.', { cause: safePackageManagerCause(cause, restoreFailed) });
+    this.name = 'MarketplaceBootstrapInstallError';
+    this.details = {
+      package: 'release-pinned adapters', scope: 'platform', source: 'configured Marketplace sources',
+      ...packageManagerFailureEnvelopeDetails(cause),
+    };
+  }
+}
+
+function safePackageManagerCause(error: unknown, restoreFailed: boolean): string | undefined {
+  const failure = findPackageManagerFailure(error);
+  if (!failure) { return undefined; }
+  const primary = failure.primaryFailureCode ?? failure.code;
+  const recovery = restoreFailed ? 'PACKAGE_MANAGER_STATE_RESTORE_FAILED' : failure.recoveryFailureCode;
+  if (typeof primary !== 'string' || !['NOT_FOUND', 'INSTALL_FAILED', 'RELEASE_TOO_FRESH', 'INTEGRITY_MISMATCH'].includes(primary)) { return undefined; }
+  if (typeof recovery === 'string' && ['PNPM_OFFLINE_RECONCILE_FAILED', 'PACKAGE_MANAGER_STATE_RESTORE_FAILED'].includes(recovery)) {
+    return `Marketplace install failed (${primary}); package-manager recovery failed (${recovery}).`;
+  }
+  return `Package manager operation failed (${primary}).`;
+}
+
 const SAFE_BOOTSTRAP_PACKAGE_MANAGER_STAGES = new Set([
   'pnpm-add', 'post-add-manifest', 'post-add-lockfile', 'post-add-integrity-check', 'post-add-content-hash',
 ]);
@@ -2034,8 +2063,11 @@ function packageManagerFailureEnvelopeDetails(error: unknown): Record<string, st
     details.packageManagerErrno = errno;
     details.packageManagerDiagnostic = `PNPM_OBSERVED_ERRNO_${errno}`;
   }
-  if (typeof diagnostic === 'string' && SAFE_BOOTSTRAP_PACKAGE_MANAGER_DIAGNOSTICS.has(diagnostic)) {
-    details.packageManagerDiagnostic = diagnostic;
+  if (typeof diagnostic === 'string' && diagnostic.length <= 1024) {
+    const signals = diagnostic.split('\n');
+    if (signals.length <= 9 && signals.every(signal => SAFE_BOOTSTRAP_PACKAGE_MANAGER_DIAGNOSTICS.has(signal))) {
+      details.packageManagerDiagnostic = diagnostic;
+    }
   }
   if (typeof syscall === 'string' && SAFE_BOOTSTRAP_PACKAGE_MANAGER_SYSCALLS.has(syscall)) {
     details.packageManagerSyscall = syscall;

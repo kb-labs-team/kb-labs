@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PassThrough, Readable } from 'node:stream';
 import type { MarketplaceBootstrapRequest, MarketplaceBootstrapResult } from '@kb-labs/marketplace-contracts';
-import { MarketplaceInstallRollbackError } from '@kb-labs/marketplace-core';
+import { MarketplaceBootstrapInstallError, MarketplaceInstallRollbackError } from '@kb-labs/marketplace-core';
 import { PackageInstallError } from '@kb-labs/marketplace-npm';
 import { runAdapterBootstrapCommand } from '../adapter-bootstrap.js';
 
@@ -110,11 +110,8 @@ describe('marketplace-app bootstrap-adapters command', () => {
       { primaryFailureCode: 'INSTALL_FAILED', recoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED' },
       { packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT', packageManagerSyscall: 'scandir', packageManagerPathCategory: 'store' },
     );
-    const rollbackError = new MarketplaceInstallRollbackError(
-      '@kb-labs/adapters-fs', 'platform', 'npm', '/private/platform-root', packageManagerError,
-      new AggregateError([new Error('offline reconcile failed')], 'Marketplace install rollback failed'),
-    );
-    const createService = vi.fn().mockResolvedValue({ bootstrapAdapters: vi.fn().mockRejectedValue(rollbackError) });
+    const bootstrapError = new MarketplaceBootstrapInstallError(packageManagerError);
+    const createService = vi.fn().mockResolvedValue({ bootstrapAdapters: vi.fn().mockRejectedValue(bootstrapError) });
     const stdout = outputStream();
     const chunks: Buffer[] = [];
     stdout.on('data', chunk => chunks.push(Buffer.from(chunk)));
@@ -131,6 +128,7 @@ describe('marketplace-app bootstrap-adapters command', () => {
       ok: false,
       error: {
         code: 'KB_MARKETPLACE_INSTALL_FAILED',
+        cause: 'Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PNPM_OFFLINE_RECONCILE_FAILED).',
         details: {
           packageManagerDiagnostic: 'PNPM_OBSERVED_ERRNO_ENOENT', packageManagerStage: 'pnpm-add',
           packageManagerErrno: 'ENOENT', packageManagerSyscall: 'scandir', packageManagerPathCategory: 'store',

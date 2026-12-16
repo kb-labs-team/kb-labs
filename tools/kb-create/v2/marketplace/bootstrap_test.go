@@ -166,6 +166,45 @@ func TestMachineBootstrapperPreservesSafePackageManagerDiagnostic(t *testing.T) 
 }
 
 // case: S-054.26
+func TestMachineBootstrapperSerializesSafeFailureInDossier(t *testing.T) {
+	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"failed","cause":"Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PNPM_OFFLINE_RECONCILE_FAILED).","details":{"packageManagerStage":"pnpm-add","packageManagerErrno":"ENOENT","packageManagerDiagnostic":"ERR_PNPM_FETCH_404\nPNPM_OBSERVED_ERRNO_ENOENT","packageManagerPathCategory":"/private/path"}}}`)
+	diagnostic := contracts.MarketplaceInstallDiagnostic("release-pinned adapters", "configured Marketplace sources", err)
+	envelope, envelopeErr := diag.ToEnvelope(diagnostic)
+	if envelopeErr != nil {
+		t.Fatal(envelopeErr)
+	}
+	if envelope.Details["packageManagerStage"] != "pnpm-add" || !strings.Contains(envelope.Cause, "Primary failure: INSTALL_FAILED; recovery failure: PNPM_OFFLINE_RECONCILE_FAILED.") {
+		t.Fatalf("catalog dropped failure details: %#v", envelope)
+	}
+	data, marshalErr := json.Marshal(struct {
+		Stage string     `json:"stage"`
+		Error *diag.Diag `json:"error"`
+	}{Stage: "apply", Error: diagnostic})
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	path := filepath.Join(t.TempDir(), "apply.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, marshalErr = os.ReadFile(path)
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	var dossier struct {
+		Stage string        `json:"stage"`
+		Error diag.Envelope `json:"error"`
+	}
+	if err := json.Unmarshal(data, &dossier); err != nil {
+		t.Fatal(err)
+	}
+	if dossier.Stage != "apply" || dossier.Error.Code != contracts.CodeMarketplaceInstallFailed ||
+		dossier.Error.Details["packageManagerErrno"] != "ENOENT" || dossier.Error.Details["packageManagerDiagnostic"] != "ERR_PNPM_FETCH_404\nPNPM_OBSERVED_ERRNO_ENOENT" || strings.Contains(string(data), "/private/path") {
+		t.Fatalf("invalid serialized dossier: %s", data)
+	}
+}
+
+// case: S-054.26
 func TestMachineBootstrapperBridgesTypedPostAddFailureStage(t *testing.T) {
 	err := runBootstrapErrorEnvelope(t, `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"Marketplace package-manager operation failed.","cause":"Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PNPM_OFFLINE_RECONCILE_FAILED).","details":{"packageManagerDiagnostic":"ERR_PNPM_NO_OFFLINE_META","packageManagerStage":"post-add-manifest","packageManagerErrno":"EISDIR"}}}`)
 	if err == nil || !strings.Contains(err.Error(), "Package manager stage: post-add-manifest.") ||

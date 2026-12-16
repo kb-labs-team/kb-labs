@@ -9,7 +9,7 @@ import type { MarketplaceAdapterEntry, MarketplaceEntry } from '@kb-labs/plugin-
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { toErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import { createInstallOwnedRelativePath, DiagnosticCollector, isUserOwnedLinkPath, readMarketplaceLock } from '@kb-labs/core-discovery';
-import { MarketplaceInstallRollbackError, MarketplaceService } from '../marketplace-service.js';
+import { MarketplaceBootstrapInstallError, MarketplaceInstallRollbackError, MarketplaceService } from '../marketplace-service.js';
 
 const sourceUrl = 'https://packages.example.test/npm';
 const archive = Buffer.from('adapter archive fixture');
@@ -18,6 +18,23 @@ const sha256 = crypto.createHash('sha256').update(archive).digest('hex');
 const mutationToken = 'fixture-marketplace-mutation-token';
 
 describe('Marketplace bootstrap package-manager diagnostics', () => {
+  // case: S-054.26
+  it('preserves only complete allowlisted diagnostic lines and reports outer restore failure', () => {
+    const failure = Object.assign(new Error('private output'), {
+      code: 'INSTALL_FAILED', primaryFailureCode: 'INSTALL_FAILED', recoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED',
+      packageManagerStage: 'pnpm-add', details: { packageManagerDiagnostic: 'ERR_PNPM_FETCH_404\nPNPM_OBSERVED_ERRNO_ENOENT' },
+    });
+    const envelope = toErrorEnvelope(new MarketplaceBootstrapInstallError(failure, true));
+    expect(envelope).toMatchObject({
+      cause: 'Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PACKAGE_MANAGER_STATE_RESTORE_FAILED).',
+      details: { packageManagerDiagnostic: 'ERR_PNPM_FETCH_404\nPNPM_OBSERVED_ERRNO_ENOENT' },
+    });
+    for (const diagnostic of ['ERR_PNPM_FETCH_404\nprivate token', Array(10).fill('ERR_PNPM_FETCH_404').join('\n')]) {
+      const unsafe = Object.assign(new Error('private output'), { packageManagerStage: 'pnpm-add', details: { packageManagerDiagnostic: diagnostic } });
+      expect(toErrorEnvelope(new MarketplaceBootstrapInstallError(unsafe)).details).not.toHaveProperty('packageManagerDiagnostic');
+    }
+  });
+
   it('projects only safe nested ENOENT fields into the CLI bootstrap envelope', () => {
     const packageInstallError = Object.assign(new Error('pnpm add failed'), {
       packageManagerStage: 'pnpm-add',
@@ -38,6 +55,7 @@ describe('Marketplace bootstrap package-manager diagnostics', () => {
         packageManagerErrno: 'ENOENT', packageManagerSyscall: 'open', packageManagerPathCategory: 'store',
       },
     });
+    expect(JSON.stringify(toErrorEnvelope(error))).not.toContain('/private/path');
   });
 });
 
@@ -204,6 +222,23 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       ...overrides,
     };
   }
+
+  // case: S-054.26
+  it('projects a source install failure through the bootstrap envelope after rollback', async () => {
+    const pin = { id: 'filesystem-storage', package: '@kb-labs/adapters-fs', version: '2.120.1', sha256, integrity };
+    const { service, source } = await createService([pin]);
+    source.installHook = async () => {
+      throw Object.assign(new Error('pnpm add failed'), {
+        code: 'INSTALL_FAILED', primaryFailureCode: 'INSTALL_FAILED', recoveryFailureCode: 'PNPM_OFFLINE_RECONCILE_FAILED',
+        packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT',
+      });
+    };
+    let failure: unknown;
+    try { await service.bootstrapAdapters(request([pin])); } catch (error) { failure = error; }
+    expect(toErrorEnvelope(failure)).toMatchObject({ code: 'KB_MARKETPLACE_INSTALL_FAILED',
+      cause: 'Marketplace install failed (INSTALL_FAILED); package-manager recovery failed (PNPM_OFFLINE_RECONCILE_FAILED).',
+      details: { packageManagerStage: 'pnpm-add', packageManagerErrno: 'ENOENT' } });
+  });
 
   // case: S-353.2
   it('installs an exact Marketplace package whose manifest identity differs from its npm name and records provenance', async () => {
