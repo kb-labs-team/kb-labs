@@ -229,7 +229,7 @@ function validatePlatformBundle(bundleDir, planPath, candidate, config) {
   return { provenance, platformNames, index, runtimeArtifacts, manifestRows };
 }
 
-function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate, config, platformNames,
+export function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate, config, platformNames,
                                      platformProvenance) {
   const releasePath = join(marketplaceDir, 'marketplace-release-manifest.json');
   const release = JSON.parse(readFileSync(releasePath, 'utf8'));

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildReleaseTag, resolveFlowFromTag, DEFAULT_TAG_PATTERN } from '../../src/core/tag';
+import { buildReleaseTag, resolveReleaseTag, resolveFlowFromTag, DEFAULT_TAG_PATTERN } from '../../src/core/tag';
 import type { ReleaseConfig } from '../../src/core/types';
 
 describe('buildReleaseTag', () => {
@@ -17,6 +17,33 @@ describe('buildReleaseTag', () => {
   });
 });
 
+// case: S-377.1
+it('classifies numbered RC tags independently of stable delivery', () => {
+  const config = { flows: { platform: {} } };
+  expect(resolveReleaseTag(config, 'platform-v1.2.3-rc.2')).toEqual({
+    flowName: 'platform', stage: 'rc', version: '1.2.3', revision: 2,
+  });
+  expect(resolveReleaseTag(config, 'platform-v1.2.3')).toEqual({
+    flowName: 'platform', stage: 'stable', version: '1.2.3',
+  });
+  expect(resolveReleaseTag(config, 'platform-v1.2.3-rc.0')).toBeNull();
+});
+
+// case: S-377.1
+it('uses the complete custom pattern and validates semver', () => {
+  const config = { flows: { platform: { tagPattern: 'release/{flow}/{version}/published' } } };
+  expect(resolveReleaseTag(config, 'release/platform/1.2.3-rc.1/published')).toEqual({
+    flowName: 'platform', stage: 'rc', version: '1.2.3', revision: 1,
+  });
+  expect(resolveReleaseTag(config, 'release/platform/1.2.3/published')).toEqual({
+    flowName: 'platform', stage: 'stable', version: '1.2.3',
+  });
+  expect(resolveReleaseTag(config, 'release/platform/1.2.3+foo/published')).toBeNull();
+  expect(resolveReleaseTag(config, 'release/platform/1.2.3-rc.1+foo/published')).toBeNull();
+  expect(resolveReleaseTag(config, 'release/platform/01.2.3/published')).toBeNull();
+  expect(resolveReleaseTag(config, 'release/platform/1.2.3-rc.01/published')).toBeNull();
+});
+
 describe('resolveFlowFromTag', () => {
   const config: ReleaseConfig = {
     flows: {
@@ -24,6 +51,11 @@ describe('resolveFlowFromTag', () => {
       sdk: { versioningStrategy: 'independent', packages: { include: ['@kb-labs/sdk'] } },
     },
   };
+
+  // case: S-377.1
+  it('does not resolve RC tags as stable releases', () => {
+    expect(resolveFlowFromTag({ flows: { platform: {} } }, 'platform-v1.2.3-rc.1')).toBeNull();
+  });
 
   it('resolves a lockstep-flow tag', () => {
     expect(resolveFlowFromTag(config, 'platform-v1.2.3')).toEqual({ flowName: 'platform', channel: 'stable' });

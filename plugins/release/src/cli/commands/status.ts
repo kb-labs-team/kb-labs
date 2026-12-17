@@ -93,6 +93,19 @@ function buildStatusSections(
   });
 
   sections.push({
+    header: 'RC (git only)',
+    items: status.gitRc
+      ? [
+          `Tag: ${status.gitRc.tag}`,
+          `Commit: ${status.gitRc.commit ?? 'unknown'}`,
+          `Validation: ${status.gitRc.validation}`,
+          `Stable decision: ${status.gitRc.stableDecision}`,
+          'Build and deployment status unknown',
+        ]
+      : ['No RC tag found for this flow'],
+  });
+
+  sections.push({
     header: `npm (${status.npm.registry})`,
     items: [
       `"${status.npm.stableDistTag}": ${status.npm.stableVersion ?? (status.npm.stableDrift ? 'DRIFT — packages disagree' : 'unresolved')}`,

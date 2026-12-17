@@ -1,0 +1,76 @@
+name: RC verifier image trial
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/rc-verifier-trial.yml'
+      - 'tools/release/**'
+      - '.kb/workflows/scripts/verify-rc-*'
+      - '.kb/workflows/scripts/rc-evidence-test-fixture.mjs'
+      - 'plugins/release/src/shared/candidate-bundle.ts'
+      - 'tools/kb-create/scripts/**'
+      - 'e2e/journey/verify_release_candidate_artifacts.mjs'
+      - 'pnpm-lock.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    name: Native amd64 verifier build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - name: Install frozen workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check isolated packaging
+        run: node --test tools/release/build-rc-verifier.test.mjs
+      - name: Obtain pinned GitHub CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 -o gh.tar.gz https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz
+          echo '09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e  gh.tar.gz' | sha256sum --check
+          tar -xOzf gh.tar.gz gh_2.108.0_linux_amd64/bin/gh > gh-verifier
+          echo '2b97bfda7384af0f6015b4dbe90e5179e85d875e0f074d83b29a38c62ac11bba  gh-verifier' | sha256sum --check
+      - name: Build and verify OCI archive
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          docker buildx create --name rc-trial --driver docker-container --use
+          docker buildx inspect --bootstrap
+          export VERIFIER_SOURCE_SHA="$EXPECTED_SHA"
+          node tools/release/build-rc-verifier.mjs \
+            docker.io/library/node@sha256:2d5b39aa633d9bf2eab1c6fcff0d76f19f9780a26a51b2619f7c7c65abbacb3d \
+            "$RUNNER_TEMP/gh-verifier" \
+            2b97bfda7384af0f6015b4dbe90e5179e85d875e0f074d83b29a38c62ac11bba \
+            "$RUNNER_TEMP/rc-verifier-output"
+      - name: Inspect and exercise built image locally
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq skopeo
+          fi
+          skopeo copy "oci-archive:$RUNNER_TEMP/rc-verifier-output/verifier.oci.tar" docker-daemon:rc-verifier-trial:local
+          test "$(docker image inspect rc-verifier-trial:local --format '{{.Architecture}}')" = amd64
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=512m --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint /bin/sh rc-verifier-trial:local -c \
+            'node --version && gh --version && node --test .kb/workflows/scripts/verify-rc-payloads.test.mjs .kb/workflows/scripts/verify-rc-oci.test.mjs tools/release/verify-oci-sidecar.test.mjs'

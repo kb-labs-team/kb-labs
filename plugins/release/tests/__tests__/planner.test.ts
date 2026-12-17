@@ -239,6 +239,18 @@ describe('planRelease — flow tag detection', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  // case: S-377.6
+  it('ignores RC tags when selecting the stable release baseline', async () => {
+    const pkgDir = join(root, 'packages', 'alpha');
+    execSync('git tag myflow-v1.0.0', { cwd: root });
+    writeFileSync(join(pkgDir, 'feature.txt'), 'x');
+    execSync('git add -A && git commit -m "feat: add feature" && git tag myflow-v1.1.0-rc.1', { cwd: root });
+    writeFileSync(join(pkgDir, 'fix.txt'), 'y');
+    execSync('git add -A && git commit -m "fix: patch bug"', { cwd: root });
+    const plan = await planRelease({ cwd: root, config: { flows: { myflow: {} } }, flow: 'myflow' });
+    expect(plan.packages.find(p => p.name === '@scope/alpha')?.bump).toBe('minor');
+  });
+
   it('only scans commits after this flow\'s own tag, not full history', async () => {
     const pkgDir = join(root, 'packages', 'alpha');
 

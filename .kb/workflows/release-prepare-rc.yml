@@ -1,0 +1,55 @@
+name: release-prepare-rc
+version: 1.0.0
+description: Build a candidate from an existing reviewed versioned commit and RC tag.
+on:
+  manual: true
+inputs:
+  version:
+    type: string
+    required: true
+  number:
+    type: string
+    required: true
+  commit:
+    type: string
+    required: true
+  sourceRun:
+    type: string
+    description: Use new to build or the exact GitHub Actions run ID to recover an interrupted download.
+    required: false
+    default: 'new'
+phases:
+  preview:
+    label: Preview
+  approval:
+    label: Approval
+  build:
+    label: Build or recover candidate
+jobs:
+  prepare:
+    runsOn: local
+    steps:
+      - name: Verify existing RC identity
+        id: identity
+        phase: preview
+        env:
+          RC_VERSION: "${{ inputs.version }}"
+          RC_SOURCE_RUN: "${{ inputs.sourceRun }}"
+          RC_NUMBER: "${{ inputs.number }}"
+          RC_COMMIT: "${{ inputs.commit }}"
+        run: node .kb/workflows/scripts/prepare-rc-identity.mjs
+      - name: Approve candidate source
+        phase: approval
+        uses: builtin:approval
+        with:
+          title: Platform RC ${{ inputs.version }} number ${{ inputs.number }} from run ${{ inputs.sourceRun }}?
+          instructions: Verify the reviewed commit and existing RC tag. A numeric ID verifies that existing run. Only new dispatches a build. Neither publishes stable.
+      - name: Build or recover candidate
+        phase: build
+        timeoutMs: 7200000
+        env:
+          RC_VERSION: "${{ inputs.version }}"
+          RC_SOURCE_RUN: "${{ inputs.sourceRun }}"
+          RC_NUMBER: "${{ inputs.number }}"
+          RC_COMMIT: "${{ inputs.commit }}"
+        run: node .kb/workflows/scripts/prepare-rc-identity.mjs --dispatch

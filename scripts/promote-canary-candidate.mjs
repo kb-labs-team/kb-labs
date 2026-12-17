@@ -11,6 +11,10 @@ import {
 
 const [bundleDir, artifactsDir, expectedDigest] = process.argv.slice(2);
 const { CANDIDATE_ID: candidateId, COMMIT_SHA: commit, FLOW: flow, VERSION: version, RUN_ID: runId } = process.env;
+if (/^platform-\d+\.\d+\.\d+-rc\.[1-9]\d*$/.test(candidateId ?? '')) {
+  throw new Error('RC candidates require a verified isolated release receipt');
+}
+
 const target = platformFlowPolicies.platform.deliveryTargets.canary;
 
 try {

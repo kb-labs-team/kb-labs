@@ -666,8 +666,13 @@ export async function createServer(
         // A gateway that serves project runtimes has no project-scoped
         // upstream to wait for: runtimes start lazily on first request. The
         // machine-level upstreams it does route to are all required.
-        const requiredUpstreams = projectRouting
-          ? Object.keys(config.upstreams)
+        // A standalone Registry edge also has no REST runtime. Require every
+        // Registry alias, but never treat an empty upstream set as such an edge.
+        const upstreamIds = Object.keys(config.upstreams);
+        const registryOnly = upstreamIds.length > 0 &&
+          Object.values(config.upstreams).every(upstream => upstream.serviceId === "marketplace-registry");
+        const requiredUpstreams = projectRouting || registryOnly
+          ? upstreamIds
           : ["rest"];
         const missingRequiredUpstreams = requiredUpstreams.filter(
           (id) => (upstreams[id]?.status ?? "down") !== "up",

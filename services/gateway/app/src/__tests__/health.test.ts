@@ -340,6 +340,54 @@ describe('Gateway /health endpoint', () => {
     expect(body.components.projectRuntimes).toEqual({ ready: true, status: '0/4 active' });
   });
 
+  // case: S-268.26
+  it.each([200, 401])('checks every protected Registry-only standalone route when the second probe returns %i', async (secondStatus) => {
+    const secret = 'registry-only-test-secret';
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', secret);
+    let probeCount = 0;
+    registryServer = Fastify();
+    registryServer.get('/health', async (request, reply) => {
+      if (request.headers['x-internal-secret'] !== secret) {
+        return reply.code(401).send({});
+      }
+      probeCount += 1;
+      return reply.code(probeCount === 1 ? 200 : secondStatus).send({});
+    });
+    const url = await registryServer.listen({ port: 0, host: '127.0.0.1' });
+    realTransport = new HttpServiceTransport({ services: { 'marketplace-registry': { url } } });
+    app = await buildHealthApp({
+      upstreams: {
+        registry: { serviceId: 'marketplace-registry', prefix: '/api/v1/registry' },
+        marketplaceRegistry: { serviceId: 'marketplace-registry', prefix: '/api/v1/marketplace-registry/api/v1' },
+      },
+    }, realTransport);
+    const response = await app.inject({ method: 'GET', url: '/ready' });
+    expect(probeCount).toBe(2);
+    expect(response.statusCode).toBe(secondStatus === 200 ? 200 : 503);
+    expect(response.body).not.toContain(secret);
+    if (secondStatus === 200) {
+      expect(response.json().data).toMatchObject({
+        ready: true,
+        components: { 'upstream:registry': { ready: true }, 'upstream:marketplaceRegistry': { ready: true } },
+      });
+    }
+  });
+
+  // case: S-268.26
+  it('still requires rest on an empty standalone gateway', async () => {
+    app = await buildHealthApp();
+    expect((await app.inject({ method: 'GET', url: '/ready' })).statusCode).toBe(503);
+  });
+
+  // case: S-268.26
+  it('still requires rest when a standalone gateway mixes Registry and other upstreams', async () => {
+    app = await buildHealthApp({ upstreams: {
+      registry: { serviceId: 'marketplace-registry', prefix: '/api/v1/registry' },
+      marketplace: { serviceId: 'marketplace', prefix: '/api/v1/marketplace' },
+    } });
+    expect((await app.inject({ method: 'GET', url: '/ready' })).statusCode).toBe(503);
+  });
+
   // case: S-268.23
   it('authenticates the protected Registry health probe without sharing the secret with other upstreams', async () => {
     mockAdapters = { llm: { complete: vi.fn() } };

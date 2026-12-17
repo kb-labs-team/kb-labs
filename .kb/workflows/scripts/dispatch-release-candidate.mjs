@@ -4,8 +4,11 @@
 // bundle. Release decisions stay in the workflow engine; GitHub Actions only
 // executes the supplied intent and returns evidence.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { stageRcArtifacts } from './stage-rc-artifacts.mjs';
+import { collectRcArtifactIdentities } from './collect-rc-artifact-identities.mjs';
+import { githubReader, verifyRcEvidence } from './verify-rc-evidence.mjs';
 
 const args = process.argv.slice(2);
 const value = name => {
@@ -30,17 +33,33 @@ if (!repository) throw new Error('--repository or GITHUB_REPOSITORY is required'
 
 const run = (command, commandArgs) => execFileSync(command, commandArgs, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const startedAt = Date.now();
-run('gh', ['workflow', 'run', workflow, '--repo', repository, '--ref', 'master', '-f', `candidate_id=${candidateId}`, '-f', `commit_sha=${commit}`, '-f', `flow=${flow}`, '-f', `version=${version}`, '-f', `channel=${channel}`]);
-
+const rcTag = value('--rc-tag');
+if (rcTag && (flow !== 'platform' || channel !== 'stable' || rcTag !== `platform-v${version}-${candidateId.slice(`platform-${version}-`.length)}` || !/^platform-\d+\.\d+\.\d+-rc\.[1-9]\d*$/.test(candidateId))) throw new Error('Invalid RC dispatch identity');
+const bundleDir = join('.kb', 'release', 'candidates', candidateId);
+if (rcTag && existsSync(bundleDir)) throw new Error('RC candidate directory already exists: ' + bundleDir);
+const resume = args.filter(arg => arg.startsWith('--resume-run-id'));
 let runId;
+if (resume.length) {
+  runId = value('--resume-run-id');
+  if (resume.length !== 1 || !rcTag || !/^[1-9]\d*$/.test(runId ?? '') ||
+      repository !== 'kb-labs-team/kb-labs' || workflow !== 'release-build-candidate.yml') {
+    throw new Error('Resume requires one exact GitHub run ID and the platform RC workflow');
+  }
+} else {
+  const rcInputs = rcTag ? ['-f', `experimental_rc_tag=${rcTag}`, '-f', 'experimental_oci_sidecar=true'] : [];
+  run('gh', ['workflow', 'run', workflow, '--repo', repository, '--ref', 'master', '-f', `candidate_id=${candidateId}`, '-f', `commit_sha=${commit}`, '-f', `flow=${flow}`, '-f', `version=${version}`, '-f', `channel=${channel}`, ...rcInputs]);
+}
 while (!runId && Date.now() - startedAt < timeoutMs) {
-  const runs = JSON.parse(run('gh', ['run', 'list', '--repo', repository, '--workflow', workflow, '--limit', '20', '--json', 'databaseId,headSha,status,createdAt,event']));
-  const candidate = runs.find(item => item.event === 'workflow_dispatch' && item.headSha === commit && Date.parse(item.createdAt) >= startedAt - 5_000);
+  const runs = JSON.parse(run('gh', ['run', 'list', '--repo', repository, '--workflow', workflow, '--limit', '100', '--json', 'databaseId,displayTitle,status,createdAt,event']));
+  const matches = runs.filter(item => item.event === 'workflow_dispatch' && item.displayTitle === `release-candidate-${candidateId}` && Date.parse(item.createdAt) >= startedAt - 5_000);
+  if (matches.length > 1) throw new Error('Ambiguous candidate workflow dispatch');
+  const candidate = matches[0];
   if (candidate) runId = String(candidate.databaseId);
   if (!runId) execFileSync('sleep', ['5']);
 }
 if (!runId) throw new Error(`candidate workflow was not observed within ${timeoutMs}ms`);
 
+if (rcTag) console.error(`RC ${candidateId} selected GitHub run ${runId}. To recover an interrupted download set sourceRun to "${runId}".`);
 let result;
 while (Date.now() - startedAt < timeoutMs) {
   result = JSON.parse(run('gh', ['run', 'view', runId, '--repo', repository, '--json', 'status,conclusion']));
@@ -51,7 +70,33 @@ if (!result || result.status !== 'completed' || result.conclusion !== 'success')
   throw new Error(`candidate workflow ${runId} did not succeed: ${JSON.stringify(result)}`);
 }
 
-const bundleDir = join('.kb', 'release', 'candidates', candidateId);
-mkdirSync(bundleDir, { recursive: true });
-run('gh', ['run', 'download', runId, '--repo', repository, '--name', `release-candidate-${candidateId}`, '--dir', bundleDir]);
+if (rcTag) {
+  const base = `repos/${repository}`;
+  const listing = JSON.parse(run('gh', ['api', `${base}/actions/runs/${runId}/artifacts?per_page=100`]));
+  const identities = collectRcArtifactIdentities(listing, candidateId, runId);
+  const records = listing.artifacts.filter(item => item.name === `rc-build-record-${candidateId}`);
+  if (records.length !== 1 || !/^[1-9]\d*$/.test(String(records[0].id)) ||
+      [identities.artifactId, identities.ociArtifactId, identities.marketplaceArtifactId, identities.smokeArtifactId].includes(String(records[0].id)) ||
+      records[0].expired !== false || String(records[0].workflow_run?.id) !== runId || !/^sha256:[a-f0-9]{64}$/.test(records[0].digest ?? '')) throw new Error('Invalid RC build record');
+  const zip = execFileSync('gh', ['api', `${base}/actions/artifacts/${records[0].id}/zip`], { maxBuffer: 1024 * 1024 });
+  const { createHash } = await import('node:crypto');
+  if (`sha256:${createHash('sha256').update(zip).digest('hex')}` !== records[0].digest) throw new Error('Build record ZIP digest mismatch');
+  const record = JSON.parse(execFileSync('python3', ['-c',
+    'import sys,io,zipfile; z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())); assert z.namelist()==["record.json"]; i=z.infolist()[0]; assert i.file_size<=65536; sys.stdout.buffer.write(z.read(i))'], { input: zip, encoding: 'utf8' }));
+  const master = JSON.parse(run('gh', ['api', `${base}/branches/master`]));
+  const request = { ...record, ...identities, repository, runId, tag: rcTag, commit, candidateId,
+    masterSha: master.commit.sha, workflowBranch: 'master' };
+  if (record.schema !== 1 || record.repository !== repository || record.runId !== runId || record.tag !== rcTag ||
+      record.commit !== commit || record.candidateId !== candidateId || record.version !== version ||
+      record.attempt !== 1 || !/^[a-f0-9]{64}$/.test(record.bundleDigest ?? '') ||
+      Object.keys(identities).some(key => record[key] !== identities[key])) throw new Error('Build record identity mismatch');
+  await verifyRcEvidence(request, githubReader(request));
+  const { verifyRcOci } = await import('./verify-rc-oci.mjs');
+  await stageRcArtifacts(bundleDir, request,
+    (id, fd) => execFileSync('gh', ['api', `${base}/actions/artifacts/${id}/zip`], { stdio: ['ignore', fd, 'pipe'] }),
+    (platform, oci, marketplace, smoke) => verifyRcOci(request, platform, oci, marketplace, githubReader(request), smoke));
+} else {
+  mkdirSync(bundleDir, { recursive: true });
+  run('gh', ['run', 'download', runId, '--repo', repository, '--name', `release-candidate-${candidateId}`, '--dir', bundleDir]);
+}
 console.log(`::kb-output::${JSON.stringify({ candidateId, runId, bundleDir })}`);

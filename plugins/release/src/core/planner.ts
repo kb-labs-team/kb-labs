@@ -12,7 +12,7 @@ import globby from 'globby';
 import { discoverSubRepoPaths } from '@kb-labs/sdk';
 import type { PackageVersion, VersionBump, ReleaseConfig, ReleasePlan, ReleaseChannel } from './types';
 import { applyVersionStrategy, applyCanarySuffix, type VersionStrategy } from './versioning-strategies';
-import { buildReleaseTag } from './tag';
+import { isStableFlowTag, buildReleaseTag } from './tag';
 
 /**
  * Find the most recent git tag for a package.
@@ -33,18 +33,21 @@ async function findLastReleaseTag(
     if (flowTagGlob) {
       const flowTags = await git.tags(['--sort=-version:refname', '--list', flowTagGlob]);
       if (flowTags.all.length > 0) {
-        return flowTags.all[0]!;
+        const stable = flowTags.all.find(tag => isStableFlowTag('', tag, flowTagGlob.replace('*', '{version}')));
+        if (stable) return stable;
       }
     }
     // Try package-scoped tag first: @kb-labs/foo@1.2.3
     const tags = await git.tags(['--sort=-version:refname', `--list`, `${pkgName}@*`]);
     if (tags.all.length > 0) {
-      return tags.all[0]!;
+      const stable = tags.all.find(tag => /@\d+\.\d+\.\d+$/.test(tag));
+      if (stable) return stable;
     }
     // Try lockstep tag: v1.2.3
     const vTags = await git.tags(['--sort=-version:refname', '--list', 'v*']);
     if (vTags.all.length > 0) {
-      return vTags.all[0]!;
+      const stable = vTags.all.find(tag => /^v\d+\.\d+\.\d+$/.test(tag));
+      if (stable) return stable;
     }
     return null;
   } catch {

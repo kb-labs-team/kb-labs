@@ -24,6 +24,9 @@ const required = name => {
 
 const candidateRunId = required('--candidate-run-id');
 const candidateId = required('--candidate-id');
+if (/^platform-\d+\.\d+\.\d+-rc\.[1-9]\d*$/.test(candidateId)) {
+  throw new Error('RC candidates require a verified isolated release receipt');
+}
 const flow = required('--flow');
 const version = required('--version');
 const channel = required('--channel');
