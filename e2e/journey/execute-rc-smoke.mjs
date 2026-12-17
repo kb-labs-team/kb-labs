@@ -38,7 +38,7 @@ try {
   copyFileSync(lock,join(inputs,'pnpm-lock.yaml'));
   writeFileSync(join(inputs,'contract.json'),JSON.stringify({...contract,...capture}),{flag:'wx',mode:0o600});
   execFileSync('docker',dockerSmokeArgs({image,inputs}),{stdio:'inherit'});
-  writeFileSync(receiptPath,JSON.stringify({schema:1,...intent,...contract,...capture,image,indexDigest,images,
+  writeFileSync(receiptPath,JSON.stringify({schema:2,checks:['source-bundle-binding','isolated-install-update'],...intent,...contract,...capture,image,indexDigest,images,
     result:'passed'}),{flag:'wx',mode:0o600});
 } finally {
   rmSync(temp,{recursive:true,force:true});

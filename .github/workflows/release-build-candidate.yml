@@ -526,11 +526,33 @@ jobs:
             --arg bundle "$BUNDLE" --arg index "$INDEX" --argjson images "$IMAGES" \
             --arg manifest "$CAPTURE_MANIFEST" --arg lock "$CAPTURE_LOCK" \
             --arg image "$SMOKE_IMAGE" \
-            '.schema == 1 and .result == "passed" and .candidateId == $candidate and .commit == $commit and
+            '.schema == 2 and .result == "passed" and .candidateId == $candidate and .commit == $commit and
              .runId == $run and .attempt == 1 and .bundleDigest == $bundle and .indexDigest == $index and .images == $images and
              .image == $image and
              .manifestSha256 == $manifest and .lockSha256 == $lock' \
             "$RUNNER_TEMP/rc-smoke/rc-smoke-receipt.json" >/dev/null
+          node .kb/workflows/scripts/verify-rc-phase.mjs "$RUNNER_TEMP/rc-smoke/rc-smoke-receipt.json"
+      - name: Run candidate rejection checks
+        run: node --test .kb/workflows/scripts/verify-rc-evidence.test.mjs .kb/workflows/scripts/verify-rc-phase.test.mjs
+      - name: Verify uploaded OCI sidecar against build identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate_id }}
+          SOURCE: ${{ inputs.commit_sha }}
+          VERSION: ${{ inputs.version }}
+          BUNDLE: ${{ needs.build.outputs.bundle-digest }}
+          IMAGES: ${{ needs.build.outputs.image-map }}
+          OCI_ID: ${{ needs.build.outputs.oci-id }}
+          OCI_DIGEST: ${{ needs.build.outputs.oci-digest }}
+        run: |
+          set -euo pipefail
+          [[ "$OCI_ID" =~ ^[0-9]+$ && "$OCI_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$OCI_ID/zip" > "$RUNNER_TEMP/rc-oci.zip"
+          echo "$OCI_DIGEST  $RUNNER_TEMP/rc-oci.zip" | sha256sum --check --status
+          jq -n '{repository:env.GITHUB_REPOSITORY,commit:env.SOURCE,candidateId:env.CANDIDATE,
+            version:env.VERSION,candidateRunId:env.GITHUB_RUN_ID,runAttempt:env.GITHUB_RUN_ATTEMPT,
+            bundleDigest:env.BUNDLE,zipSha256:env.OCI_DIGEST,images:(env.IMAGES|fromjson)}' > "$RUNNER_TEMP/rc-oci-evidence.json"
+          python3 tools/release/verify-github-oci-artifact.py "$RUNNER_TEMP/rc-oci.zip" "$RUNNER_TEMP/rc-oci-evidence.json"
       - name: Record candidate build identities
         env:
           CANDIDATE: ${{ inputs.candidate_id }}

@@ -9,6 +9,7 @@ import { validateMarketplaceArtifact } from '../../../e2e/journey/verify_release
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { verifyCandidatePhase } from './verify-rc-phase.mjs';
 import { githubReader, verifyRcEvidence, verifyRcPayload } from './verify-rc-evidence.mjs';
 
 const tool = name => fileURLToPath(new URL(`../../../tools/release/${name}`, import.meta.url));
@@ -55,7 +56,8 @@ export function verifyRcPayloads(receipt, bundleDigest, candidateZip, marketplac
 }
 
 export function verifySmokeReceipt(smoke, receipt, provenance, indexDigest, images) {
-  if (smoke.schema !== 1 || smoke.attempt !== receipt.attempt || smoke.result !== 'passed' || smoke.candidateId !== receipt.candidateId ||
+  verifyCandidatePhase(smoke, { candidateId: receipt.candidateId, commit: receipt.commit, runId: receipt.runId, bundleDigest: provenance.bundleDigest, indexDigest });
+  if (smoke.schema !== 2 || smoke.attempt !== receipt.attempt || smoke.result !== 'passed' || smoke.candidateId !== receipt.candidateId ||
       smoke.commit !== receipt.commit || smoke.runId !== receipt.runId ||
       smoke.bundleDigest !== provenance.bundleDigest || smoke.indexDigest !== indexDigest ||
       !isDeepStrictEqual(smoke.images, images) || !/^sha256:[a-f0-9]{64}$/.test(smoke.image ?? '') ||

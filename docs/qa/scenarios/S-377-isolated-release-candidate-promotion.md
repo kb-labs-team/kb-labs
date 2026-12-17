@@ -47,3 +47,18 @@ packages and production deployments remain unchanged until approval.
   existing platform and Marketplace candidate artifact boundaries.
 - [S-034](S-034-platform-team-full-image-matrix-published.md) describes service
   image coverage.
+
+## Evidence phases
+
+Candidate confirmation requires the source and artifact identity checks in
+S-377.1, isolated installation and update checks in S-377.2, rejection checks
+in S-377.3, and verified OCI sidecar evidence in S-377.8. Each phase records
+only the checks it actually executes. The CLI and Studio observations in
+S-377.2 remain required for release acceptance.
+
+Stable publication and recovery in S-377.4–S-377.5, rejection and subsequent
+candidate preparation in S-377.6, and Infra activation and stage readiness in
+S-377.7 and S-377.9 require evidence from their respective workflows. Recovery
+of an interrupted local download in S-377.10 requires a completed candidate run.
+These checks remain release requirements and cannot be inferred from a
+successful candidate build.

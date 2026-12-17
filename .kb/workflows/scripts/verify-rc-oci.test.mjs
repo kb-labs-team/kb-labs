@@ -41,10 +41,10 @@ test('S-377.3 refuses substituted candidate and OCI ZIPs after API verification'
 
 test('S-377.3 rejects smoke capture substitution against authenticated record', () => {
   const digest = 'a'.repeat(64);
-  const receipt = { attempt: 1, candidateId: 'candidate', commit: 'commit', runId: '123',
+  const receipt = { attempt: 1, candidateId: 'platform-1.2.3-rc.1', commit: 'a'.repeat(40), runId: '123',
     smokeImageId: 'sha256:' + digest, captureManifestSha256: digest, captureLockSha256: digest };
   const provenance = { bundleDigest: digest };
-  const smoke = { schema: 1, attempt: 1, result: 'passed', candidateId: 'candidate', commit: 'commit',
+  const smoke = { schema: 2, checks: ['source-bundle-binding', 'isolated-install-update'], attempt: 1, result: 'passed', candidateId: receipt.candidateId, commit: receipt.commit,
     runId: '123', bundleDigest: digest, indexDigest: digest, indexSha256: digest, images: {},
     image: 'sha256:' + digest, manifestSha256: digest, lockSha256: digest };
   assert.equal(verifySmokeReceipt(smoke, receipt, provenance, digest, {}), true);
