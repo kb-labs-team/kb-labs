@@ -1,4 +1,5 @@
 name: Release — build immutable candidate
+run-name: release-candidate-${{ inputs.candidate_id }}
 
 # This workflow is the execution boundary for the KB workflow engine. It does
 # not choose versions, channels or package membership. The caller supplies an
@@ -7,6 +8,16 @@ name: Release — build immutable candidate
 on:
   workflow_dispatch:
     inputs:
+      experimental_rc_tag:
+        description: Experimental RC candidate build for this tag (no registry publication)
+        required: false
+        type: string
+        default: ''
+      experimental_oci_sidecar:
+        description: Experimental isolated OCI archive build for platform candidates
+        required: false
+        type: boolean
+        default: false
       deliver_canary:
         description: Publish this canary candidate to the canary endpoints
         required: false
@@ -54,6 +65,53 @@ jobs:
       target: ${{ steps.policy.outputs.target }}
       registry: ${{ steps.policy.outputs.registry }}
     steps:
+      - name: Reject RC identity outside experimental mode
+        env:
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          EXPERIMENTAL_RC_TAG: ${{ inputs.experimental_rc_tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$CANDIDATE_ID" =~ ^platform-[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ && -z "$EXPERIMENTAL_RC_TAG" ]]; then
+            echo 'experimental RC mode required for this candidate identity' >&2
+            exit 1
+          fi
+      - name: Reject publication for experimental RC
+        if: inputs.experimental_rc_tag != ''
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          DELIVER_CANARY: ${{ inputs.deliver_canary }}
+          OCI: ${{ inputs.experimental_oci_sidecar }}
+        run: |
+          set -euo pipefail
+          [[ "$CHANNEL" == stable && "$DELIVER_CANARY" == false && "$OCI" == true ]]
+      # Keep this check inline. No file from the requested commit is trusted yet.
+      - name: Verify protected RC source before checkout
+        if: inputs.experimental_rc_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC_TAG: ${{ inputs.experimental_rc_tag }}
+          COMMIT: ${{ inputs.commit_sha }}
+          VERSION: ${{ inputs.version }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == kb-labs-team/kb-labs && "$GITHUB_REF" == refs/heads/master ]] || exit 1
+          [[ "$COMMIT" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          [[ "$RC_TAG" =~ ^platform-v([0-9]+[.][0-9]+[.][0-9]+)-rc[.]([1-9][0-9]*)$ ]] || exit 1
+          [[ "${BASH_REMATCH[1]}" == "$VERSION" && "$CANDIDATE_ID" == "platform-${VERSION}-rc.${BASH_REMATCH[2]}" ]] || exit 1
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo/branches/master" |
+            jq -se --arg head "$GITHUB_SHA" 'length == 1 and (.[0] | .protected == true and .commit.sha == $head)' >/dev/null
+          gh api "$repo/compare/$COMMIT...$GITHUB_SHA" |
+            jq -se --arg sha "$COMMIT" 'length == 1 and (.[0] | (.status == "ahead" or .status == "identical") and .base_commit.sha == $sha and .merge_base_commit.sha == $sha)' >/dev/null
+          ref="$(gh api "$repo/git/ref/tags/$RC_TAG")"
+          for ((depth=0; depth<5; depth++)); do
+            [[ "$(jq -r '.object.type' <<<"$ref")" == tag ]] || break
+            sha="$(jq -r '.object.sha' <<<"$ref")"
+            [[ "$sha" =~ ^[a-f0-9]{40}$ ]] || exit 1
+            ref="$(gh api "$repo/git/tags/$sha")"
+          done
+          jq -se --arg sha "$COMMIT" 'length == 1 and (.[0] | .object.type == "commit" and .object.sha == $sha)' <<<"$ref" >/dev/null
       - name: Checkout exact intent commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -100,6 +158,21 @@ jobs:
 
   build:
     name: Build candidate ${{ inputs.candidate_id }}
+    outputs:
+      bundle-digest: ${{ steps.oci-build.outputs.bundle-digest }}
+      index-digest: ${{ steps.oci-build.outputs.index-digest }}
+      image-map: ${{ steps.oci-build.outputs.image-map }}
+      platform-id: ${{ steps.upload-candidate.outputs.artifact-id }}
+      platform-digest: ${{ steps.upload-candidate.outputs.artifact-digest }}
+      marketplace-id: ${{ steps.upload-marketplace-candidate.outputs.artifact-id }}
+      marketplace-digest: ${{ steps.upload-marketplace-candidate.outputs.artifact-digest }}
+      oci-id: ${{ steps.upload-oci-sidecar.outputs.artifact-id }}
+      oci-digest: ${{ steps.upload-oci-sidecar.outputs.artifact-digest }}
+      smoke-id: ${{ steps.upload-rc-smoke.outputs.artifact-id }}
+      smoke-digest: ${{ steps.upload-rc-smoke.outputs.artifact-digest }}
+      capture-manifest: ${{ steps.capture-rc-dependencies.outputs.manifest }}
+      capture-lock: ${{ steps.capture-rc-dependencies.outputs.lock }}
+      smoke-image: ${{ steps.build-rc-smoke-image.outputs.image }}
     needs: [resolve-gate-policy, journey-gate, unit-test-gate, platform-e2e-gate]
     if: >-
       always() &&
@@ -220,6 +293,137 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      - name: Set up OCI builder for isolated candidate archives
+        if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Prepares the hosted Docker builder for OCI archive export.
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
+
+      - name: Build isolated OCI sidecar from the candidate commit
+        id: oci-build
+        if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Buildx OCI exports require the hosted Docker builder and substantial disk space.
+          RELEASE_REPOSITORY: ${{ github.repository }}
+          RELEASE_COMMIT: ${{ inputs.commit_sha }}
+          RELEASE_CANDIDATE_ID: ${{ inputs.candidate_id }}
+          RELEASE_CANDIDATE_RUN_ID: ${{ github.run_id }}
+          RELEASE_RUN_ATTEMPT: ${{ github.run_attempt }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          RELEASE_BUNDLE_DIGEST="$(node -p "require('./.kb/release/bundle/provenance.json').bundleDigest")"
+          export RELEASE_BUNDLE_DIGEST
+          echo "bundle-digest=$RELEASE_BUNDLE_DIGEST" >> "$GITHUB_OUTPUT"
+          node --input-type=module - <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const p = JSON.parse(readFileSync('.kb/release/bundle/provenance.json', 'utf8'));
+          if (p.candidateId !== process.env.RELEASE_CANDIDATE_ID || p.commit !== process.env.RELEASE_COMMIT ||
+              p.workflowRunId !== process.env.RELEASE_CANDIDATE_RUN_ID || p.version !== process.env.RELEASE_VERSION || p.flow !== 'platform') {
+            throw new Error('Candidate provenance does not match OCI build intent');
+          }
+          NODE
+          pnpm build
+          bash tools/release/build-oci-sidecar.sh
+          echo "index-digest=$(sha256sum .kb/release/bundle/release-index.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "image-map=$(jq -c '.images' .kb/release/oci-sidecar/oci-sidecar.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload isolated OCI candidate sidecar
+        id: upload-oci-sidecar
+        if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: OCI archives are stored as a separate hosted candidate artifact.
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: oci-candidate-${{ inputs.candidate_id }}
+          path: .kb/release/oci-sidecar
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build isolated RC smoke toolchain
+        id: build-rc-smoke-image
+        if: inputs.experimental_rc_tag != ''
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Builds a local Linux toolchain for network-isolated candidate installation.
+        run: |
+          set -euo pipefail
+          docker build --iidfile "$RUNNER_TEMP/rc-smoke-image-id" -f e2e/journey/rc-smoke-image/Dockerfile .
+          image="$(cat "$RUNNER_TEMP/rc-smoke-image-id")"
+          [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+      - name: Capture locked RC dependencies
+        id: capture-rc-dependencies
+        if: inputs.experimental_rc_tag != ''
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Captures locked npm tarballs and registry metadata for isolated smoke.
+          SOURCE: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          git show "$SOURCE:pnpm-lock.yaml" > "$RUNNER_TEMP/rc-source-lock"
+          cmp pnpm-lock.yaml "$RUNNER_TEMP/rc-source-lock"
+          node e2e/journey/capture-offline-dependencies.mjs pnpm-lock.yaml "$RUNNER_TEMP/rc-offline" > "$RUNNER_TEMP/rc-capture.json"
+          echo "manifest=$(jq -er .manifestSha256 "$RUNNER_TEMP/rc-capture.json")" >> "$GITHUB_OUTPUT"
+          echo "lock=$(sha256sum "$RUNNER_TEMP/rc-source-lock" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Run isolated RC install and update
+        if: inputs.experimental_rc_tag != ''
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Runs verified candidate artifacts in a network-disabled container.
+          RC_CANDIDATE_ID: ${{ inputs.candidate_id }}
+          RC_COMMIT: ${{ inputs.commit_sha }}
+          RC_RUN_ID: ${{ github.run_id }}
+          RC_RUN_ATTEMPT: ${{ github.run_attempt }}
+          RC_BUNDLE_DIGEST: ${{ steps.oci-build.outputs.bundle-digest }}
+          RC_INDEX_DIGEST: ${{ steps.oci-build.outputs.index-digest }}
+          RC_IMAGES: ${{ steps.oci-build.outputs.image-map }}
+          RC_OFFLINE_DIRECTORY: ${{ runner.temp }}/rc-offline
+          RC_LOCK_SHA256: ${{ steps.capture-rc-dependencies.outputs.lock }}
+          RC_MANIFEST_SHA256: ${{ steps.capture-rc-dependencies.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          node e2e/journey/execute-rc-smoke.mjs "$RUNNER_TEMP/s375-1-candidate/platform" "$RUNNER_TEMP/s375-1-candidate/marketplace" \
+            pnpm-lock.yaml "$RUNNER_TEMP/rc-smoke-receipt.json" "$(cat "$RUNNER_TEMP/rc-smoke-image-id")"
+
+      - name: Upload successful RC smoke receipt
+        id: upload-rc-smoke
+        if: inputs.experimental_rc_tag != ''
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Stores evidence from the successful isolated candidate smoke.
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: rc-smoke-${{ inputs.candidate_id }}
+          path: ${{ runner.temp }}/rc-smoke-receipt.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Clean up RC dependency capture
+        if: always() && inputs.experimental_rc_tag != ''
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Removes only this job's temporary capture.
+        run: rm -rf -- "$RUNNER_TEMP/rc-offline"
+
+      - name: Record OCI sidecar artifact identity
+        if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Records hosted artifact metadata for independent release verification.
+          OCI_ARTIFACT_ID: ${{ steps.upload-oci-sidecar.outputs.artifact-id }}
+          OCI_ARTIFACT_DIGEST: ${{ steps.upload-oci-sidecar.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          test -n "$OCI_ARTIFACT_ID"
+          test -n "$OCI_ARTIFACT_DIGEST"
+          printf '\n- OCI sidecar artifact %s, archive digest %s\n' "$OCI_ARTIFACT_ID" "$OCI_ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Record hosted artifact digest outside the bundle
         env:
           RELEASE_PREFLIGHT_COVERAGE: hosted-only
@@ -228,7 +432,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$ARTIFACT_DIGEST"
-          printf '\n- **Actions artifact archive digest:** `%s`\n' "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          printf '\n- **Actions artifact archive digest:** %s\n' "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Deliver canary
         if: inputs.deliver_canary
@@ -246,3 +450,131 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           VERSION: ${{ inputs.version }}
         run: bash scripts/deliver-canary-ci.sh
+
+  rc-aggregate-gate:
+    name: RC aggregate release gate
+    if: always() && inputs.experimental_rc_tag != ''
+    needs: [resolve-gate-policy, journey-gate, unit-test-gate, platform-e2e-gate, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all release gates and candidate build
+        env:
+          POLICY: ${{ needs.resolve-gate-policy.result }}
+          REQUIRED: ${{ needs.resolve-gate-policy.outputs.required }}
+          JOURNEY: ${{ needs.journey-gate.result }}
+          UNIT: ${{ needs.unit-test-gate.result }}
+          E2E: ${{ needs.platform-e2e-gate.result }}
+          BUILD: ${{ needs.build.result }}
+          FLOW: ${{ inputs.flow }}
+        run: |
+          set -euo pipefail
+          [[ "$FLOW" == platform && "$POLICY" == success && "$REQUIRED" == true ]]
+          [[ "$JOURNEY" == success && "$UNIT" == success && "$E2E" == success && "$BUILD" == success ]]
+      - name: Checkout RC commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.commit_sha }}
+          fetch-depth: 0
+      - name: Verify RC tag and candidate identity
+        env:
+          RC_TAG: ${{ inputs.experimental_rc_tag }}
+          COMMIT: ${{ inputs.commit_sha }}
+          VERSION: ${{ inputs.version }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+        run: |
+          set -euo pipefail
+          [[ "$COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$RC_TAG" =~ ^platform-v([0-9]+\.[0-9]+\.[0-9]+)-rc\.([1-9][0-9]*)$ ]]
+          [[ "${BASH_REMATCH[1]}" == "$VERSION" ]]
+          [[ "$CANDIDATE_ID" == "platform-${VERSION}-rc.${BASH_REMATCH[2]}" ]]
+          [[ "$(git rev-parse HEAD)" == "$COMMIT" ]]
+          [[ "$(git rev-parse "refs/tags/$RC_TAG^{commit}")" == "$COMMIT" ]]
+      - name: Verify smoke receipt against candidate build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate_id }}
+          SOURCE: ${{ inputs.commit_sha }}
+          BUNDLE: ${{ needs.build.outputs.bundle-digest }}
+          INDEX: ${{ needs.build.outputs.index-digest }}
+          IMAGES: ${{ needs.build.outputs.image-map }}
+          SMOKE_ID: ${{ needs.build.outputs.smoke-id }}
+          SMOKE_DIGEST: ${{ needs.build.outputs.smoke-digest }}
+          CAPTURE_MANIFEST: ${{ needs.build.outputs.capture-manifest }}
+          CAPTURE_LOCK: ${{ needs.build.outputs.capture-lock }}
+          SMOKE_IMAGE: ${{ needs.build.outputs.smoke-image }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_ID" =~ ^[0-9]+$ && "$SMOKE_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$CAPTURE_MANIFEST" =~ ^[a-f0-9]{64}$ && "$CAPTURE_LOCK" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$SMOKE_IMAGE" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$(sha256sum pnpm-lock.yaml | cut -d' ' -f1)" == "$CAPTURE_LOCK" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SMOKE_ID/zip" > "$RUNNER_TEMP/rc-smoke.zip"
+          echo "$SMOKE_DIGEST  $RUNNER_TEMP/rc-smoke.zip" | sha256sum --check --status
+          mkdir "$RUNNER_TEMP/rc-smoke"
+          python3 - "$RUNNER_TEMP/rc-smoke.zip" "$RUNNER_TEMP/rc-smoke/rc-smoke-receipt.json" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              if archive.namelist() != ["rc-smoke-receipt.json"]:
+                  raise ValueError("Invalid smoke archive")
+              item = archive.getinfo("rc-smoke-receipt.json")
+              if item.file_size > 65536:
+                  raise ValueError("Smoke receipt too large")
+              with open(sys.argv[2], "xb") as output:
+                  output.write(archive.read(item))
+          PY
+          jq -e --arg candidate "$CANDIDATE" --arg commit "$SOURCE" --arg run "$GITHUB_RUN_ID" \
+            --arg bundle "$BUNDLE" --arg index "$INDEX" --argjson images "$IMAGES" \
+            --arg manifest "$CAPTURE_MANIFEST" --arg lock "$CAPTURE_LOCK" \
+            --arg image "$SMOKE_IMAGE" \
+            '.schema == 1 and .result == "passed" and .candidateId == $candidate and .commit == $commit and
+             .runId == $run and .attempt == 1 and .bundleDigest == $bundle and .indexDigest == $index and .images == $images and
+             .image == $image and
+             .manifestSha256 == $manifest and .lockSha256 == $lock' \
+            "$RUNNER_TEMP/rc-smoke/rc-smoke-receipt.json" >/dev/null
+      - name: Record candidate build identities
+        env:
+          CANDIDATE: ${{ inputs.candidate_id }}
+          TAG: ${{ inputs.experimental_rc_tag }}
+          SOURCE: ${{ inputs.commit_sha }}
+          VERSION: ${{ inputs.version }}
+          BUNDLE: ${{ needs.build.outputs.bundle-digest }}
+          INDEX: ${{ needs.build.outputs.index-digest }}
+          IMAGES: ${{ needs.build.outputs.image-map }}
+          PLATFORM_ID: ${{ needs.build.outputs.platform-id }}
+          PLATFORM_DIGEST: ${{ needs.build.outputs.platform-digest }}
+          MARKETPLACE_ID: ${{ needs.build.outputs.marketplace-id }}
+          MARKETPLACE_DIGEST: ${{ needs.build.outputs.marketplace-digest }}
+          OCI_ID: ${{ needs.build.outputs.oci-id }}
+          OCI_DIGEST: ${{ needs.build.outputs.oci-digest }}
+          SMOKE_ID: ${{ needs.build.outputs.smoke-id }}
+          SMOKE_DIGEST: ${{ needs.build.outputs.smoke-digest }}
+          CAPTURE_MANIFEST: ${{ needs.build.outputs.capture-manifest }}
+          CAPTURE_LOCK: ${{ needs.build.outputs.capture-lock }}
+          SMOKE_IMAGE: ${{ needs.build.outputs.smoke-image }}
+        run: |
+          set -euo pipefail
+          for value in "$BUNDLE" "$INDEX" "$PLATFORM_DIGEST" "$MARKETPLACE_DIGEST" "$OCI_DIGEST" "$SMOKE_DIGEST" "$CAPTURE_MANIFEST" "$CAPTURE_LOCK"; do
+            [[ "$value" =~ ^[a-f0-9]{64}$ ]]
+          done
+          [[ "$SMOKE_IMAGE" =~ ^sha256:[a-f0-9]{64}$ ]]
+          for value in "$PLATFORM_ID" "$MARKETPLACE_ID" "$OCI_ID" "$SMOKE_ID"; do
+            [[ "$value" =~ ^[0-9]+$ ]]
+          done
+          mkdir -p .kb/rc-record
+          jq -n '{schema:1,repository:env.GITHUB_REPOSITORY,workflowSha:env.GITHUB_SHA,
+            runId:env.GITHUB_RUN_ID,attempt:(env.GITHUB_RUN_ATTEMPT|tonumber),tag:env.TAG,
+            commit:env.SOURCE,candidateId:env.CANDIDATE,version:env.VERSION,bundleDigest:env.BUNDLE,
+            indexDigest:env.INDEX,images:(env.IMAGES|fromjson),
+            artifactId:env.PLATFORM_ID,archiveDigest:env.PLATFORM_DIGEST,
+            marketplaceArtifactId:env.MARKETPLACE_ID,marketplaceArchiveDigest:env.MARKETPLACE_DIGEST,
+            ociArtifactId:env.OCI_ID,ociArchiveDigest:env.OCI_DIGEST,
+            smokeArtifactId:env.SMOKE_ID,smokeArchiveDigest:env.SMOKE_DIGEST,
+            captureManifestSha256:env.CAPTURE_MANIFEST,captureLockSha256:env.CAPTURE_LOCK,
+            smokeImageId:env.SMOKE_IMAGE}' > .kb/rc-record/record.json
+      - name: Upload candidate build record
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: rc-build-record-${{ inputs.candidate_id }}
+          path: .kb/rc-record/record.json
+          if-no-files-found: error
+          retention-days: 30

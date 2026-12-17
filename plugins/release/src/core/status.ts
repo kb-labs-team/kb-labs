@@ -13,7 +13,8 @@ import type { ShellAPI } from '@kb-labs/sdk';
 import type { ReleaseConfig } from './types';
 import { mergeConfigWithFlow, discoverCurrentPackages } from './planner';
 import { resolvePublishTag, resolvePublishRegistry } from './channel';
-import { DEFAULT_TAG_PATTERN } from './tag';
+import { DEFAULT_TAG_PATTERN, isStableFlowTag, parseFlowTagVersion, resolveReleaseTag } from './tag';
+import type { GitRcObservation } from '../contracts/index.js';
 
 export interface NpmDistTagInfo {
   name: string;
@@ -34,6 +35,8 @@ export interface FlowReleaseStatus {
   flow: string;
   packages: string[];
   git: StableTagInfo;
+  /** Latest RC tag observed in Git. Does not imply a successful build or deployment. */
+  gitRc: GitRcObservation | null;
   npm: {
     registry: string;
     canaryRegistry: string;
@@ -63,10 +66,6 @@ function compareSemver(a: string, b: string): number {
     if (diff !== 0) { return diff; }
   }
   return 0;
-}
-
-function escapeRegex(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 async function fetchDistTags(name: string, registry: string): Promise<Record<string, string> | { error: string }> {
@@ -99,10 +98,9 @@ async function findLatestStableTag(
   const tags = listRes.stdout.split('\n').map(t => t.trim()).filter(Boolean);
   if (tags.length === 0) { return empty; }
 
-  const versionRe = new RegExp(`^${escapeRegex(prefix)}(\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)$`);
   const parsed = tags
-    .map(t => ({ tag: t, version: t.match(versionRe)?.[1] }))
-    .filter((t): t is { tag: string; version: string } => Boolean(t.version));
+    .filter(tag => isStableFlowTag(flowName, tag, tagPattern))
+    .map(tag => ({ tag, version: parseFlowTagVersion(flowName, tag, tagPattern)! }));
   if (parsed.length === 0) { return empty; }
 
   parsed.sort((a, b) => compareSemver(a.version, b.version));
@@ -118,6 +116,32 @@ async function findLatestStableTag(
     version: latest.version,
     commit: shaRes.stdout.trim() || null,
     committedAt: dateRes.stdout.trim() || null,
+  };
+}
+
+export async function findLatestRcTag(
+  shell: ShellAPI, cwd: string, config: ReleaseConfig, flow: string,
+): Promise<GitRcObservation | null> {
+  const tagPattern = config.flows?.[flow]?.tagPattern ?? DEFAULT_TAG_PATTERN;
+  const prefix = tagPattern.split('{version}')[0]?.replace('{flow}', flow) ?? flow;
+  const list = await shell.exec('git', ['tag', '-l', prefix + '*'], { cwd });
+  if (!list.ok) return null;
+  const candidates = list.stdout.split('\n').map(tag => tag.trim()).flatMap(tag => {
+    const parsed = resolveReleaseTag(config, tag);
+    return parsed?.flowName === flow && parsed.stage === 'rc'
+      ? [{ tag, version: parsed.version, revision: parsed.revision }] : [];
+  });
+  candidates.sort((a, b) => compareSemver(a.version, b.version) || a.revision - b.revision);
+  const latest = candidates.at(-1);
+  if (!latest) return null;
+  const commit = await shell.exec('git', ['rev-list', '-n', '1', `refs/tags/${latest.tag}`], { cwd });
+  const sha = commit.ok ? commit.stdout.trim() : '';
+  return {
+    source: 'git',
+    tag: latest.tag,
+    commit: /^[a-f0-9]{40}$/.test(sha) ? sha : null,
+    validation: 'unknown',
+    stableDecision: 'unknown',
   };
 }
 
@@ -160,6 +184,7 @@ export async function computeFlowReleaseStatus(opts: ComputeFlowReleaseStatusOpt
   const canaryVersions = new Set(perPackage.map(p => p.canaryVersion).filter((v): v is string => Boolean(v)));
 
   const git = await findLatestStableTag(shell, cwd, flow, tagPattern);
+  const gitRc = await findLatestRcTag(shell, cwd, config, flow);
 
   const warnings: string[] = [];
   if (stableVersions.size > 1) {
@@ -188,6 +213,7 @@ export async function computeFlowReleaseStatus(opts: ComputeFlowReleaseStatusOpt
     flow,
     packages: packages.map(p => p.name),
     git,
+    gitRc,
     npm: {
       registry,
       canaryRegistry,

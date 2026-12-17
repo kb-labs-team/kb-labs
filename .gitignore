@@ -83,6 +83,7 @@ _private/
 # config.yaml (checked in, mounted read-only) stays tracked.
 .kb/verdaccio/*
 !.kb/verdaccio/config.yaml
+!.kb/verdaccio/config.rc.yaml
 .kb/bundle/
 .kb/release/history/
 .kb/release/backup.json

@@ -29,6 +29,22 @@ import (
 // simply has no entry for it.
 var packageTagPattern = regexp.MustCompile(`^candidate-(?:platform|sdk)-\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-(canary|stable)-[0-9a-f]+$`)
 
+// case: S-377.2
+func TestCandidateRegistryIsUsedForInstallAndUpdate(t *testing.T) {
+	for _, action := range []string{"apply", "update"} {
+		args := releaseJourneyArgs(action, "/tmp/index.json", "/tmp/platform", "/tmp/project", "stable", "http://127.0.0.1:4873")
+		found := false
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "--registry" && args[i+1] == "http://127.0.0.1:4873" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s does not use the isolated registry: %v", action, args)
+		}
+	}
+}
+
 // channelFromPackageTag extracts the release channel encoded in a
 // KB_CREATE_PACKAGE_TAG-style candidate tag. It returns "" when the tag is
 // empty or does not match the expected shape, letting the caller fall back to
@@ -39,6 +55,14 @@ func channelFromPackageTag(tag string) string {
 		return ""
 	}
 	return match[1]
+}
+
+func releaseJourneyArgs(action, index, platform, project, channel, registry string) []string {
+	args := []string{action, "--index", index, "--platform-root", platform, "--project-root", project, "--platform-channel", channel, "--policy", "strict"}
+	if registry != "" {
+		args = append(args, "--registry", registry)
+	}
+	return args
 }
 
 // TestChannelFromPackageTagMatchesDeliveredCandidateFormat guards against a
@@ -72,6 +96,17 @@ func TestChannelFromPackageTagMatchesDeliveredCandidateFormat(t *testing.T) {
 }
 
 func TestPublishedV2JourneyInstallsUpdatesAndRunsTheHost(t *testing.T) {
+	if mode, requested := os.LookupEnv("KB_CREATE_ISOLATED_RC"); requested {
+		if mode != "1" || testing.Short() {
+			t.Fatal("isolated RC smoke requires KB_CREATE_ISOLATED_RC=1 and a full test run")
+		}
+		index, launcher, err := stageIsolatedRC(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		runReleaseJourney(t, index, launcher)
+		return
+	}
 	if testing.Short() {
 		t.Skip("published-artifact V2 journey requires a registry and starts the installed host")
 	}
@@ -102,6 +137,11 @@ func TestPublishedV2JourneyInstallsUpdatesAndRunsTheHost(t *testing.T) {
 	} else if info, err := os.Stat(launcher); err != nil || info.Mode()&0o111 == 0 {
 		t.Fatalf("published kb-create binary is not executable: %s (%v)", launcher, err)
 	}
+	runReleaseJourney(t, index, launcher)
+}
+
+func runReleaseJourney(t *testing.T, index, launcher string) {
+	t.Helper()
 	// The launcher keeps its per-user state under KB_HOME; never the real one.
 	t.Setenv("KB_HOME", t.TempDir())
 	platform, project := filepath.Join(t.TempDir(), "platform"), filepath.Join(t.TempDir(), "project")
@@ -119,10 +159,8 @@ func TestPublishedV2JourneyInstallsUpdatesAndRunsTheHost(t *testing.T) {
 		channel = "canary"
 	}
 
-	args := []string{"apply", "--index", index, "--platform-root", platform, "--project-root", project, "--platform-channel", channel, "--policy", "strict"}
-	if registry := os.Getenv("KB_REGISTRY_URL"); registry != "" {
-		args = append(args, "--registry", registry)
-	}
+	registry := os.Getenv("KB_REGISTRY_URL")
+	args := releaseJourneyArgs("apply", index, platform, project, channel, registry)
 	if output, code := run(t, launcher, args...); code != 0 {
 		t.Fatalf("V2 apply exited %d:\n%s", code, output)
 	}
@@ -134,7 +172,7 @@ func TestPublishedV2JourneyInstallsUpdatesAndRunsTheHost(t *testing.T) {
 	if output, code := run(t, launcher, "status", "--platform-root", platform); code != 0 {
 		t.Fatalf("V2 status exited %d:\n%s", code, output)
 	}
-	updateOutput, updateCode := run(t, launcher, "update", "--index", index, "--platform-root", platform, "--project-root", project, "--platform-channel", channel, "--policy", "strict")
+	updateOutput, updateCode := run(t, launcher, releaseJourneyArgs("update", index, platform, project, channel, registry)...)
 	if updateCode != 0 {
 		t.Fatalf("V2 update exited %d: %s", updateCode, updateOutput)
 	}

@@ -1,0 +1,30 @@
+# S-377.2. Mount only for one isolated RC run. Bind the published port to
+# loopback and enforce network isolation separately for the registry and runner.
+# Seed fresh storage with verified third-party dependencies only. Never reuse
+# a registry volume containing @kb-labs packages from a previous candidate.
+storage: /verdaccio/storage
+auth:
+  htpasswd:
+    file: /verdaccio/storage/htpasswd
+    max_users: -1
+
+web:
+  enable: false
+middlewares:
+  audit:
+    enabled: false
+
+# A missing tarball or metadata record must fail locally, including on cache miss.
+uplinks: {}
+packages:
+  '@kb-labs/*':
+    access: $all
+    publish: $all
+    unpublish: []
+  '**':
+    access: $all
+    publish: []
+    unpublish: []
+
+max_body_size: 200mb
+logs: { type: stdout, format: pretty, level: warn }

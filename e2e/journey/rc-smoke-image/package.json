@@ -1,0 +1,10 @@
+{
+  "name": "kb-rc-smoke-toolchain",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "corepack": "0.34.5",
+    "js-yaml": "4.1.1",
+    "semver": "7.8.5"
+  }
+}

@@ -54,6 +54,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Reject RC candidates on legacy delivery
+        env:
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+        run: |
+          if [[ "$CANDIDATE_ID" =~ ^platform-[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ ]]; then
+            echo "RC candidates require a verified isolated release receipt." >&2
+            exit 1
+          fi
+
       - name: Download immutable candidate bundle
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:

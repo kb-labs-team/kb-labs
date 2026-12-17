@@ -63,6 +63,17 @@ afterEach(() => {
 });
 
 describe('candidate bundle producer and verifier', () => {
+  // case: S-377.3
+  it('requires matching independent run evidence when RC verification is requested', () => {
+    const { bundleDir, trust } = makeBundle(false, 'kb-labs-fixture-1.0.0.tgz', 'bytes', 'stable', {
+      policy: 'release-cases', result: 'passed', runId: '5678',
+    });
+    const rcEvidence = { workflowRunId: '1234', gateRunId: '5678' };
+    expect(() => verifyCandidateBundle(bundleDir, trust, { ...testPolicy, rcEvidence })).not.toThrow();
+    for (const changed of [{ ...rcEvidence, workflowRunId: '9999' }, { ...rcEvidence, gateRunId: '9999' }]) {
+      expect(() => verifyCandidateBundle(bundleDir, trust, { ...testPolicy, rcEvidence: changed })).toThrow(/run evidence/);
+    }
+  });
   // case: S-284.16
   it('rejects a tampered mode manifest before applying its permissions', () => {
     const { bundleDir, trust } = makeBundle();

@@ -5,11 +5,11 @@
  * (previously tag-building was inlined ad hoc in `commitAndTagRelease` and
  * nothing parsed a tag back into a flow at all — CI guessed via bash).
  *
- * Only stable-channel releases ever produce a git tag (canary is ephemeral,
- * npm-only — see pipeline.ts), so a resolved tag always implies `channel:
- * 'stable'`; it is never inferred from the tag itself.
+ * Numbered RC tags are classified separately from stable release tags.
+ * The legacy delivery resolver accepts stable tags only.
  */
 
+import semver from 'semver';
 import type { ReleaseChannel, ReleaseConfig } from './types';
 
 export const DEFAULT_TAG_PATTERN = '{flow}-v{version}';
@@ -44,6 +44,33 @@ function buildTagRegex(flowName: string, tagPattern: string): RegExp {
   return new RegExp(`^${src}$`);
 }
 
+/** Parse the version using the entire configured tag pattern. */
+export function parseFlowTagVersion(flowName: string, tag: string, tagPattern?: string): string | null {
+  const version = buildTagRegex(flowName, tagPattern ?? DEFAULT_TAG_PATTERN).exec(tag)?.[1];
+  return version && /^\d+\.\d+\.\d+(?:-rc\.[1-9]\d*)?$/.test(version) && semver.valid(version) ? version : null;
+}
+
+export function isStableFlowTag(flowName: string, tag: string, tagPattern?: string): boolean {
+  const version = parseFlowTagVersion(flowName, tag, tagPattern);
+  return Boolean(version && !semver.prerelease(version));
+}
+
+export function resolveReleaseTag(config: ReleaseConfig, tag: string):
+  { flowName: string; stage: 'stable'; version: string } |
+  { flowName: string; stage: 'rc'; version: string; revision: number } | null {
+  for (const [flowName, flowConfig] of Object.entries(config.flows ?? {})) {
+    const version = parseFlowTagVersion(flowName, tag, flowConfig.tagPattern);
+    if (!version) continue;
+    const prerelease = semver.prerelease(version);
+    if (!prerelease) return { flowName, stage: 'stable', version };
+    if (prerelease.length === 2 && prerelease[0] === 'rc' &&
+      typeof prerelease[1] === 'number' && prerelease[1] > 0) {
+      return { flowName, stage: 'rc', version: version.split('-')[0]!, revision: prerelease[1] };
+    }
+  }
+  return null;
+}
+
 /**
  * Resolve a git tag back into the flow (and channel) that produced it, by
  * matching it against every configured flow's tag pattern. Returns `null`
@@ -56,8 +83,8 @@ export function resolveFlowFromTag(
 ): { flowName: string; channel: ReleaseChannel } | null {
   const flows = config.flows ?? {};
   for (const [flowName, flowConfig] of Object.entries(flows)) {
-    const regex = buildTagRegex(flowName, flowConfig.tagPattern ?? DEFAULT_TAG_PATTERN);
-    if (regex.test(tag)) {
+    const version = parseFlowTagVersion(flowName, tag, flowConfig.tagPattern);
+    if (version && !semver.prerelease(version)) {
       return { flowName, channel: 'stable' };
     }
   }

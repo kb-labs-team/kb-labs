@@ -9,10 +9,18 @@ import { basename, join, resolve, sep } from 'node:path';
 const packagesDirectory = resolve(process.argv[2] ?? '');
 const candidateDirectory = resolve(process.argv[3] ?? '');
 const upstreamRegistry = process.argv[5];
-if (!process.argv[2] || !process.argv[3] || !upstreamRegistry) {
+const offline = process.env.KB_CANDIDATE_OFFLINE === '1';
+if (!process.argv[2] || !process.argv[3] || (offline ? Boolean(upstreamRegistry) : !upstreamRegistry)) {
   console.error('package directory, candidate directory, and cached upstream registry URL are required');
   process.exit(2);
 }
+const offlineDependencies = offline ? (await import('./offline-candidate-dependencies.mjs')).loadOfflineDependencies({
+  directory: process.env.KB_OFFLINE_DIRECTORY,
+  manifestPath: process.env.KB_OFFLINE_MANIFEST,
+  manifestSha256: process.env.KB_OFFLINE_MANIFEST_SHA256,
+  lockPath: process.env.KB_OFFLINE_LOCK,
+  lockSha256: process.env.KB_OFFLINE_LOCK_SHA256,
+}) : undefined;
 let packagesByDigest;
 let packagesByName;
 let packagesByPath;
@@ -62,9 +70,46 @@ function releaseArtifacts(value, entries = []) {
 const server = createServer(async (request, response) => {
   const requestUrl = new URL(request.url, 'http://127.0.0.1');
   const requestedPath = requestUrl.pathname;
+  // Corepack provisions pnpm into the install-owned cache. The smoke image
+  // supplies the pinned npm metadata and original tarball for this route.
+  if (offline && ['/pnpm', '/pnpm/11.4.0', '/offline-toolchain/pnpm.tgz'].includes(requestedPath)) {
+    const metadataPath = process.env.KB_RC_PNPM_METADATA;
+    const tarballPath = process.env.KB_RC_PNPM_TARBALL;
+    if (!metadataPath || !tarballPath) { response.writeHead(404).end(); return; }
+    if (requestedPath === '/offline-toolchain/pnpm.tgz') {
+      response.writeHead(200, {'content-type':'application/octet-stream'}).end(readFileSync(tarballPath));
+      return;
+    }
+    const metadata = JSON.parse(readFileSync(metadataPath, 'utf8'));
+    metadata.dist.tarball = 'http://127.0.0.1:' + server.address().port + '/offline-toolchain/pnpm.tgz';
+    const body = requestedPath === '/pnpm' ? {name:'pnpm', 'dist-tags':{latest:'11.4.0'}, versions:{'11.4.0':metadata}} : metadata;
+    response.writeHead(200, {'content-type':'application/json'}).end(JSON.stringify(body));
+    return;
+  }
   const decodedPath = decodeURIComponent(requestedPath);
   if (request.method !== 'GET') {
     response.writeHead(404).end();
+    return;
+  }
+  // Binary source URLs retain only the release tag and asset filename.
+  if (offline && /^\/v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?-binaries\/[A-Za-z0-9][A-Za-z0-9.+_-]*$/.test(requestedPath)) {
+    const indexPath = join(candidateDirectory, 'release-index.json');
+    if (!existsSync(indexPath)) { response.writeHead(404).end(); return; }
+    const matches = releaseArtifacts(JSON.parse(readFileSync(indexPath, 'utf8'))).filter(item => {
+      if (!item.url || !item.filename || !item.sha256) return false;
+      const parts = new URL(item.url).pathname.split('/').filter(Boolean);
+      return requestedPath === '/' + parts.slice(-2).join('/') && parts.at(-1) === item.filename;
+    });
+    if (matches.length !== 1 || !/^[a-f0-9]{64}$/.test(matches[0].sha256)) {
+      response.writeHead(404).end(); return;
+    }
+    const file = join(candidateDirectory, 'binaries', matches[0].filename);
+    if (!existsSync(file)) { response.writeHead(404).end(); return; }
+    const bytes = readFileSync(file);
+    if (createHash('sha256').update(bytes).digest('hex') !== matches[0].sha256) {
+      response.writeHead(404).end(); return;
+    }
+    response.writeHead(200, {'content-type':'application/octet-stream'}).end(bytes);
     return;
   }
   const releaseIndex = join(candidateDirectory, 'release-index.json');
@@ -101,6 +146,12 @@ const server = createServer(async (request, response) => {
     return typeof artifactUrl === 'string' && new URL(artifactUrl).pathname === requestedPath;
   });
   if (!entry) {
+    if (offline) {
+      const result = offlineDependencies.lookup(decodedPath, `http://127.0.0.1:${server.address().port}`);
+      if (!result) response.writeHead(404).end();
+      else response.writeHead(200, { 'content-type': result.contentType }).end(result.body);
+      return;
+    }
     const upstreamUrl = new URL(requestUrl.pathname + requestUrl.search, upstreamRegistry);
     const upstream = await fetch(upstreamUrl);
     const headers = {};

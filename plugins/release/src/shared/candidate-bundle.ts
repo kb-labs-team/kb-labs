@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { resolveCandidateGatePolicy, type CandidateGateProvenance } from '../core/delivery-policy.js';
+import { verifyCandidateIdentity } from '../core/candidate-identity.js';
 import type { ReleaseChannel } from '../core/types.js';
 
 export interface CandidateProvenance {
@@ -67,6 +68,8 @@ export interface CandidateTrustAnchor {
 export interface CandidateVerificationPolicy {
   targetKind: 'test' | 'public';
   promotionChannel?: ReleaseChannel;
+  /** Independently verified hosted run identities, required by RC callers. */
+  rcEvidence?: { workflowRunId: string; gateRunId: string };
 }
 
 export class CandidateBundleError extends Error {
@@ -294,6 +297,21 @@ export function verifyCandidateBundle(
     || !['passed', 'failed', 'skipped'].includes(provenance.gate.result)
     || (provenance.gate.result === 'passed' && !provenance.gate.runId)) {
     throw new CandidateBundleError('Candidate provenance is missing a valid gate result');
+  }
+  if (policy.rcEvidence) {
+    const recorded = {
+      candidateId: provenance.candidateId, commit: provenance.commit,
+      runId: provenance.workflowRunId, gateRunId: provenance.gate.runId ?? '',
+      bundleDigest: provenance.bundleDigest,
+    };
+    const requested = {
+      candidateId: trust.candidateId, commit: trust.commit,
+      runId: policy.rcEvidence.workflowRunId, gateRunId: policy.rcEvidence.gateRunId,
+      bundleDigest: trust.expectedDigest,
+    };
+    if (provenance.gate.result !== 'passed' || !verifyCandidateIdentity(recorded, requested)) {
+      throw new CandidateBundleError('Candidate run evidence differs from trusted RC evidence');
+    }
   }
   if (!/^[a-f0-9]{64}$/.test(trust.expectedDigest)) {
     throw new CandidateBundleError('The trusted candidate digest must be a SHA-256 hex digest');

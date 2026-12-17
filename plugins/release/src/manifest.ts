@@ -388,6 +388,8 @@ export const manifest = {
           'release-tag': { type: 'string', description: 'Git tag to resolve {flow, channel} from (via release.flows[*].tagPattern) — alternative to --flow' },
           flow: { type: 'string', description: 'Named flow — alternative to --release-tag' },
           'bundle-dir': { type: 'string', description: 'Downloaded candidate bundle root containing provenance.json, bundle.sha256, bundle.modes, and npm/ (default: .kb/release/bundle)' },
+          'rc-workflow-run-id': { type: 'string', description: 'Trusted hosted candidate run ID for RC verification' },
+          'rc-gate-run-id': { type: 'string', description: 'Trusted hosted gate run ID for RC verification' },
           'expected-digest': { type: 'string', required: true, description: 'Trusted SHA-256 candidate payload digest from outside the downloaded bundle' },
           'candidate-id': { type: 'string', required: true, description: 'Expected candidate id from the hosted build run' },
           commit: { type: 'string', required: true, description: 'Expected full candidate commit SHA from the hosted build run' },

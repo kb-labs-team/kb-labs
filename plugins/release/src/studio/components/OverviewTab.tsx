@@ -98,6 +98,22 @@ export function OverviewTab({ scope, selectedScope, onStartRelease, onViewHistor
 
   return (
     <div>
+      {selectedScope === 'root' && statusData?.gitRc && (
+        <UIAlert
+          variant="info"
+          message="Platform RC (Git only)"
+          description={
+            <>
+              <div>Tag: <code>{statusData.gitRc.tag}</code></div>
+              <div>Commit: <code>{statusData.gitRc.commit ?? 'unknown'}</code></div>
+              <div>Validation: {statusData.gitRc.validation}</div>
+              <div>Stable decision: {statusData.gitRc.stableDecision}</div>
+            </>
+          }
+          showIcon
+          style={{ marginBottom: 16 }}
+        />
+      )}
       {hasInProgress && (
         <UIAlert
           variant="info"

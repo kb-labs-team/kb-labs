@@ -8,11 +8,13 @@
  * - .kb/release/history/ for last release
  */
 
-import { defineHandler, findRepoRoot, type RestInput, rethrowForRest } from '@kb-labs/sdk';
+import { defineHandler, findRepoRoot, type RestInput, useConfig, rethrowForRest } from '@kb-labs/sdk';
 import type { StatusResponse, ReleasePlan, ReleaseScopeInfo, StatusInput } from '../../contracts/index.js';
 import { readFile, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { glob } from 'glob';
+import { findLatestRcTag } from '../../core/status.js';
+import type { ReleaseConfig } from '../../core/types.js';
 import { scopeToDir } from '../../shared/utils';
 
 export default defineHandler({
@@ -75,7 +77,14 @@ export default defineHandler({
         // No history index yet
       }
 
+      // Studio's root overview represents the platform, never a package flow.
+      const config = scope === 'root' ? await useConfig<ReleaseConfig>() : undefined;
+      const gitRc = config?.flows?.platform
+        ? await findLatestRcTag(ctx.api.shell, repoRoot, config, 'platform')
+        : undefined;
+
       return {
+        ...(gitRc !== undefined ? { gitRc } : {}),
         scope,
         scopeInfo,
         hasPlan,

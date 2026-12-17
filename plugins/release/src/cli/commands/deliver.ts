@@ -29,6 +29,7 @@ import {
   type ReleaseConfig,
   type PublishablePackage,
 } from '../../core/index.js';
+import { isReservedRcCandidateId } from '../../core/candidate-identity.js';
 import { verifyPackageTarball } from '../../core/verifier.js';
 import { findRepoRoot } from '../../shared/utils';
 import { publishPackagesProgrammatic, type PackageToPublish } from '../../shared/publish-programmatic';
@@ -41,6 +42,8 @@ const REGISTRY_VISIBILITY_DEADLINE_MS = 15 * 60_000;
 interface DeliverFlags extends FlowResolvableFlags {
   'bundle-dir'?: string;
   'expected-digest'?: string;
+  'rc-workflow-run-id'?: string;
+  'rc-gate-run-id'?: string;
   'candidate-id'?: string;
   commit?: string;
   version?: string;
@@ -154,10 +157,45 @@ export default defineCommand({
           },
         };
       }
+      if (isReservedRcCandidateId(candidateId)) {
+        return {
+          ok: false,
+          error: {
+            code: 'KB_RUNTIME_INPUT_INVALID',
+            message: 'RC candidates cannot be delivered through the legacy publication path.',
+            hint: 'RC delivery requires a verified isolated release receipt.',
+          },
+        };
+      }
+      const rcWorkflowRunId = flags['rc-workflow-run-id'];
+      const rcGateRunId = flags['rc-gate-run-id'];
+      if ((rcWorkflowRunId || rcGateRunId) && (!/^\d+$/.test(rcWorkflowRunId ?? '') || !/^\d+$/.test(rcGateRunId ?? ''))) {
+        return {
+          ok: false,
+          error: {
+            code: 'KB_RUNTIME_INPUT_INVALID',
+            message: 'RC verification requires both trusted hosted run IDs.',
+            hint: 'Supply --rc-workflow-run-id and --rc-gate-run-id from independently verified hosted evidence.',
+          },
+        };
+      }
+      if (rcWorkflowRunId && kind !== 'test') {
+        return {
+          ok: false,
+          error: {
+            code: 'KB_RUNTIME_INPUT_INVALID',
+            message: 'RC delivery requires an isolated test target.',
+            hint: 'Select a declared test target. Stable promotion requires a verified release receipt.',
+          },
+        };
+      }
       const trust = { expectedDigest, candidateId, commit, flow: flowResult, version };
       let candidate: ReturnType<typeof verifyCandidateBundle>;
       try {
-        candidate = verifyCandidateBundle(bundleDir, trust, { targetKind: kind });
+        candidate = verifyCandidateBundle(bundleDir, trust, {
+          targetKind: kind,
+          ...(rcWorkflowRunId && rcGateRunId ? { rcEvidence: { workflowRunId: rcWorkflowRunId, gateRunId: rcGateRunId } } : {}),
+        });
       } catch (error) {
         if (!(error instanceof CandidateBundleError)) throw error;
         if (error instanceof CandidatePolicyError) {

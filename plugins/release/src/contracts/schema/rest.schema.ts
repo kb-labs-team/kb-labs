@@ -40,7 +40,19 @@ export const StatusInputSchema = z.object({
 
 export type StatusInput = z.infer<typeof StatusInputSchema>;
 
+// A local tag cannot attest to a hosted validation or approval.
+export const GitRcObservationSchema = z.object({
+  source: z.literal('git'),
+  tag: z.string().min(1),
+  commit: z.string().regex(/^[a-f0-9]{40}$/).nullable(),
+  validation: z.literal('unknown'),
+  stableDecision: z.literal('unknown'),
+});
+
+export type GitRcObservation = z.infer<typeof GitRcObservationSchema>;
+
 export const StatusResponseSchema = z.object({
+  gitRc: GitRcObservationSchema.nullable().optional(),
   scope: z.string(),
   scopeInfo: ReleaseScopeInfoSchema.optional(), // Package metadata (name, version, description)
   hasPlan: z.boolean(),
