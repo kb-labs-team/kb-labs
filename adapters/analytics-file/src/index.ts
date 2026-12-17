@@ -313,7 +313,11 @@ class FileAnalytics implements IAnalytics {
 
    
   async getDailyStats(query?: StatsQuery): Promise<DailyStats[]> {
-    const { events } = await this.getEvents(query);
+    // Aggregate the complete matching window, independent of event page size.
+    const result = await this.getEvents({ ...query, offset: 0, limit: Number.MAX_SAFE_INTEGER });
+    const events = query?.payloadRunId === undefined ? result.events : result.events.filter(event =>
+      event.payload !== null && typeof event.payload === 'object' &&
+      (event.payload as Record<string, unknown>).runId === query.payloadRunId);
 
     const groupBy = query?.groupBy ?? "day";
     const breakdownBy = query?.breakdownBy;
@@ -330,7 +334,7 @@ class FileAnalytics implements IAnalytics {
         case "month":
           return format(d, "yyyy-MM");
         default:
-          return format(d, "yyyy-MM-dd");
+          return d.toISOString().slice(0, 10);
       }
     };
 
@@ -469,7 +473,8 @@ class FileAnalytics implements IAnalytics {
     let totalDuration = 0;
 
     for (const event of groupEvents) {
-      totalTokens += this.readNumeric(event.payload, "totalTokens");
+      totalTokens += typeof (event.payload as Record<string, unknown> | undefined)?.totalTokens === "number"
+        ? this.readNumeric(event.payload, "totalTokens") : this.readNumeric(event.payload, "tokens");
       const estimatedCost = this.readNumeric(event.payload, "estimatedCost");
       totalCost += estimatedCost || this.readNumeric(event.payload, "cost");
       totalDuration += this.readNumeric(event.payload, "durationMs");
@@ -485,6 +490,17 @@ class FileAnalytics implements IAnalytics {
     if (this.shouldIncludeMetric(metricsFilter, "avgDurationMs")) {
       metrics.avgDurationMs =
         groupEvents.length > 0 ? totalDuration / groupEvents.length : 0;
+    }
+    if (metricsFilter?.includes("usageCount")) {
+      metrics.usageCount = groupEvents.filter(event => {
+        const value = (event.payload as Record<string, unknown> | undefined)?.totalTokens;
+        return typeof value === "number" && Number.isFinite(value);
+      }).length;
+    }
+    for (const key of ["pricedCount", "pricedCostUsd"]) {
+      if (metricsFilter?.includes(key)) {
+        metrics[key] = groupEvents.reduce((sum, event) => sum + this.readNumeric(event.payload, key), 0);
+      }
     }
     return metrics;
   }
@@ -498,7 +514,8 @@ class FileAnalytics implements IAnalytics {
     let totalDuration = 0;
 
     for (const event of groupEvents) {
-      totalTokens += this.readNumeric(event.payload, "tokens");
+      totalTokens += typeof (event.payload as Record<string, unknown> | undefined)?.totalTokens === "number"
+        ? this.readNumeric(event.payload, "totalTokens") : this.readNumeric(event.payload, "tokens");
       const estimatedCost = this.readNumeric(event.payload, "estimatedCost");
       totalCost += estimatedCost || this.readNumeric(event.payload, "cost");
       totalDuration += this.readNumeric(event.payload, "durationMs");
@@ -514,6 +531,17 @@ class FileAnalytics implements IAnalytics {
     if (this.shouldIncludeMetric(metricsFilter, "avgDurationMs")) {
       metrics.avgDurationMs =
         groupEvents.length > 0 ? totalDuration / groupEvents.length : 0;
+    }
+    if (metricsFilter?.includes("usageCount")) {
+      metrics.usageCount = groupEvents.filter(event => {
+        const value = (event.payload as Record<string, unknown> | undefined)?.totalTokens;
+        return typeof value === "number" && Number.isFinite(value);
+      }).length;
+    }
+    for (const key of ["pricedCount", "pricedCostUsd"]) {
+      if (metricsFilter?.includes(key)) {
+        metrics[key] = groupEvents.reduce((sum, event) => sum + this.readNumeric(event.payload, key), 0);
+      }
     }
     return metrics;
   }

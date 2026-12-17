@@ -1,4 +1,5 @@
 from __future__ import annotations
+from platform_update_variant_steps import _installed_marketplace_adapter_snapshot
 
 import json
 import os
@@ -35,6 +36,105 @@ def _versioned_platform(root: Path, version: str) -> Path:
 
 
 class PlatformUpdateVariantStepsTests(unittest.TestCase):
+    def test_installed_marketplace_adapter_snapshot_captures_identity_dependencies_and_ranges(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = _versioned_platform(Path(directory), "3.2.0") / "versions" / "v1"
+            package = "@kb-labs/adapters-vibeproxy"
+            package_root = root / "node_modules" / "@kb-labs" / "adapters-vibeproxy"
+            (package_root / "dist").mkdir(parents=True)
+            (package_root / "package.json").write_text(json.dumps({
+                "name": package,
+                "version": "2.120.1",
+                "dependencies": {"@kb-labs/shared-http": "^2.120.0"},
+                "peerDependencies": {"@kb-labs/sdk": ">=2.120.0 <3.0.0"},
+            }))
+            (package_root / "dist/manifest.json").write_text(json.dumps({
+                "compatibility": {"platformRange": ">=2.120.0 <3.0.0", "sdkRange": ">=2.120.0 <3.0.0"},
+            }))
+            lock_path = root / layout_value("versionStatePaths.kb_marketplace_lock")
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path.write_text(json.dumps({"adapters": {"vibeproxy-llm": {
+                "source": "marketplace",
+                "package": package,
+                "version": "2.120.1",
+                "resolvedPath": "node_modules/@kb-labs/adapters-vibeproxy",
+            }}}))
+
+            for dependency in ("@kb-labs/shared-http", "@kb-labs/sdk"):
+                dependency_root = root / "node_modules" / dependency
+                dependency_root.mkdir(parents=True)
+                (dependency_root / "package.json").write_text(json.dumps({"name": dependency, "version": "2.120.1"}))
+
+            snapshot = _installed_marketplace_adapter_snapshot(root, package)
+            self.assertEqual(snapshot["id"], "vibeproxy-llm")
+            self.assertEqual(snapshot["source"], "marketplace")
+            self.assertEqual(snapshot["version"], "2.120.1")
+            self.assertEqual(snapshot["dependencies"], {"@kb-labs/shared-http": "^2.120.0"})
+            self.assertEqual(snapshot["peerDependencies"], {"@kb-labs/sdk": ">=2.120.0 <3.0.0"})
+            self.assertEqual(snapshot["compatibility"]["platformRange"], ">=2.120.0 <3.0.0")
+
+            package_manifest_path = package_root / "package.json"
+            changed_manifest = json.loads(package_manifest_path.read_text())
+            changed_manifest["dependencies"]["@kb-labs/shared-http"] = "^2.121.0"
+            package_manifest_path.write_text(json.dumps(changed_manifest))
+            changed_snapshot = _installed_marketplace_adapter_snapshot(root, package)
+            self.assertNotEqual(snapshot["dependencies"], changed_snapshot["dependencies"],
+                                "the installed update assertion must observe real package dependency changes")
+
+    def test_snapshot_accepts_absent_compatibility_and_detects_transitive_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = "@kb-labs/adapters-vibeproxy"
+            adapter = root / "node_modules/@kb-labs/adapters-vibeproxy"
+            (adapter / "dist").mkdir(parents=True)
+            (adapter / "package.json").write_text(json.dumps({
+                "name": package, "version": "1.0.0", "dependencies": {"dep": "^1"},
+            }))
+            (adapter / "dist/manifest.json").write_text("{}")
+            dependency = root / "node_modules/dep"
+            dependency.mkdir()
+            (dependency / "package.json").write_text(json.dumps({"name": "dep", "version": "1.0.0",
+                                                                  "dependencies": {"leaf": "^1"}}))
+            leaf = root / "node_modules/leaf"
+            leaf.mkdir()
+            (leaf / "package.json").write_text(json.dumps({"name": "leaf", "version": "1.0.0"}))
+            lock = root / layout_value("versionStatePaths.kb_marketplace_lock")
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            lock.write_text(json.dumps({"adapters": {"vibeproxy": {
+                "source": "marketplace", "package": package, "version": "1.0.0",
+                "resolvedPath": str(adapter.relative_to(root)),
+            }}}))
+            before = _installed_marketplace_adapter_snapshot(root, package)
+            self.assertIsNone(before["compatibility"])
+            (leaf / "package.json").write_text(json.dumps({"name": "leaf", "version": "1.0.1"}))
+            self.assertNotEqual(before["closure"], _installed_marketplace_adapter_snapshot(root, package)["closure"])
+
+    def test_installed_marketplace_adapter_snapshot_rejects_identity_and_path_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = _versioned_platform(Path(directory), "3.2.0") / "versions" / "v1"
+            lock_path = root / layout_value("versionStatePaths.kb_marketplace_lock")
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path.write_text(json.dumps({"adapters": {"vibeproxy-llm": {
+                "source": "marketplace", "package": "@kb-labs/adapters-vibeproxy",
+                "version": "2.120.1", "resolvedPath": "../../outside",
+            }}}))
+            with self.assertRaisesRegex(RuntimeError, "unsafe installed package path"):
+                _installed_marketplace_adapter_snapshot(root, "@kb-labs/adapters-vibeproxy")
+
+    def test_post_update_sqlite_marker_must_survive_restart(self):
+        from platform_update_variant_steps import _write_update_marker, _read_update_marker
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "existing.sqlite"
+            with sqlite3.connect(database) as connection:
+                connection.execute("CREATE TABLE existing (value TEXT)")
+            _write_update_marker(database, "after-update")
+            _read_update_marker(database, "after-update")
+            with sqlite3.connect(database) as connection:
+                connection.execute("DELETE FROM journey_update_marker")
+            with self.assertRaisesRegex(RuntimeError, "marker"):
+                _read_update_marker(database, "after-update")
+
     def test_preservation_fingerprints_cover_owned_files_but_not_mutable_database_or_caches(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "platform"

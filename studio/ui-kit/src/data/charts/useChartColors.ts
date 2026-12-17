@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { theme } from 'antd';
 
 /**
  * Chart color palette configuration
@@ -36,39 +37,17 @@ export interface ChartColorPalette {
  * ```
  */
 export function useChartColors(): ChartColorPalette {
+  const { token } = theme.useToken();
   return useMemo(() => {
-    // Primary palette (10 colors) - for most charts
-    // Using hardcoded Ant Design default colors to ensure consistency
-    // (token colors may not be available in all contexts)
+    // Canvas needs concrete colors. Studio semantic tokens can contain CSS
+    // variables and multiple states of the same hue, so use Ant's series hues.
     const colors = [
-      '#1677ff',      // Blue (colorInfo default)
-      '#52c41a',      // Green (colorSuccess default)
-      '#faad14',      // Orange (colorWarning default)
-      '#ff4d4f',      // Red (colorError default)
-      '#1890ff',      // Primary blue
-      '#722ed1',      // Purple
-      '#eb2f96',      // Magenta
-      '#13c2c2',      // Cyan
-      '#fa8c16',      // Volcano
-      '#2f54eb',      // Geek blue
+      token.blue, token.green, token.gold, token.red, token.purple,
+      token.cyan, token.magenta, token.orange, token.geekblue, token.lime,
     ];
-
-    console.log('[useChartColors] Created palette:', { colors });
-
-    // Extended palette (20 colors) - for complex charts
-    // Using hardcoded colors for consistency (not theme tokens)
     const extendedColors = [
-      ...colors,
-      '#e6f4ff',            // Light blue (colorInfoBg equivalent)
-      '#f6ffed',            // Light green (colorSuccessBg equivalent)
-      '#fffbe6',            // Light yellow (colorWarningBg equivalent)
-      '#fff2f0',            // Light red (colorErrorBg equivalent)
-      '#e6f4ff',            // Light blue (colorPrimaryBg equivalent)
-      '#f759ab',            // Light magenta
-      '#9254de',            // Light purple
-      '#40a9ff',            // Light blue
-      '#73d13d',            // Light green
-      '#ffc53d',            // Light yellow
+      ...colors, token.blue7, token.green7, token.gold7, token.red7, token.purple7,
+      token.cyan7, token.magenta7, token.orange7, token.geekblue7, token.lime7,
     ];
 
     const getColor = (index: number): string => {
@@ -94,7 +73,7 @@ export function useChartColors(): ChartColorPalette {
       getColor,
       mapColors,
     };
-  }, []); // Empty deps - colors are hardcoded and don't need to update
+  }, [token]);
 }
 
 /**

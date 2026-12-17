@@ -54,6 +54,8 @@ export interface PermissionSpec {
    * Platform service permissions
    */
   platform?: {
+    /** Governed Activity publication and reading within the current project. */
+    activity?: { read?: boolean | { sources: string[] }; publish?: boolean; update?: boolean };
     /** LLM access */
     llm?: boolean | { models?: string[] };
     /** Vector store access */
@@ -62,6 +64,8 @@ export interface PermissionSpec {
     cache?: boolean | { namespaces?: string[] };
     /** Storage access */
     storage?: boolean | { paths?: string[] };
+    /** Governed daily aggregate reads for the declared event types. */
+    analyticsRead?: { types: string[]; projectStats?: boolean; projectEvents?: boolean; payload?: boolean };
     /** Analytics access */
     analytics?: boolean;
     /** Embeddings access */
@@ -349,6 +353,7 @@ export const DEFAULT_PERMISSIONS: PermissionSpec = {
     read: [], // Only NODE_ENV, CI, DEBUG (always allowed by runtime)
   },
   platform: {
+    activity: undefined,
     llm: false,
     vectorStore: false,
     cache: false,
@@ -374,3 +379,38 @@ export const DEFAULT_PERMISSIONS: PermissionSpec = {
     namespaces: [], // No state access by default
   },
 };
+
+/** Intersect declared Activity permissions with the authenticated caller's grants. */
+export function restrictActivityPermissions(
+  declared: PermissionSpec,
+  grants: readonly string[] = [],
+): PermissionSpec {
+  const activity = declared.platform?.activity;
+  if (!activity) { return declared; }
+  const allowed = (permission: string) => grants.includes('*') || grants.includes(permission);
+  return {
+    ...declared,
+    platform: {
+      ...declared.platform,
+      activity: {
+        read: allowed('activity:read') ? activity.read : false,
+        publish: allowed('activity:publish') && activity.publish === true,
+        update: allowed('activity:update') && activity.update === true,
+      },
+    },
+  };
+}
+
+/** Intersect a declared analytics read with the authenticated caller's grant. */
+export function restrictAnalyticsReadPermissions(
+  declared: PermissionSpec,
+  grants: readonly string[] = [],
+): PermissionSpec {
+  if (!declared.platform?.analyticsRead || grants.includes('*')) { return declared; }
+  if (grants.includes('analytics:read')) {
+    if (grants.includes('analytics:payload') || !declared.platform.analyticsRead.payload) { return declared; }
+    return { ...declared, platform: { ...declared.platform,
+      analyticsRead: { ...declared.platform.analyticsRead, payload: false } } };
+  }
+  return { ...declared, platform: { ...declared.platform, analyticsRead: undefined } };
+}

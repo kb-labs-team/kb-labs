@@ -6,24 +6,25 @@
 import React from 'react'
 import { useMutateData } from '@kb-labs/studio-hooks';
 import { useSSE } from '@kb-labs/studio-hooks';
-import { UIPage, UIPageHeader, UIPageSection } from '@kb-labs/studio-ui-kit';
+import { UIPage, UIPageSection, UIDrawer } from '@kb-labs/studio-ui-kit';
 import { useMemo, useState, useEffect, useRef, useCallback } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useParams, useLocation, Link } from 'react-router-dom'
 import {
-  UIButton, UITypographyText, UISkeletonText, UITitle, UIAlert, UIList, UIListItem, UIAccordion, UITabs, UIJsonViewer } from '@kb-labs/studio-ui-kit';
+  UIButton, UIProgress, UITypographyText, UISkeletonText, UITitle, UIAlert, UIList, UIListItem, UIAccordion, UITabs, UIJsonViewer } from '@kb-labs/studio-ui-kit';
 import type { UIAccordionItem, UITabItem } from '@kb-labs/studio-ui-kit';
 import { useData } from '@kb-labs/studio-hooks';
 import type { WorkflowRun, JobRun, StepRun } from '@kb-labs/workflow-contracts'
 import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api'
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes'
-import { useWorkflowProject } from '../components/shared/WorkflowProjectPicker'
+import { useProjectContext } from '@/providers/project-context-provider';
 import { WorkflowStatusBadge } from '../components/shared/WorkflowStatusBadge'
-import { ConnectionBadge } from '../components/shared/ConnectionBadge'
 import { ApprovalModal } from '../components/ApprovalModal'
 import { PipelineView } from '../components/pipeline/PipelineView'
 import { DashboardView } from '../components/dashboard/DashboardView'
 import { GraphView } from '../components/graph/GraphView'
 import { ViewModeSelector } from '../components/shared/ViewModeSelector'
+import { RunArtifacts } from '../components/artifacts/RunArtifacts'
+import styles from './workflow-run-detail.module.css'
 
 const Text = UITypographyText
 const Title = UITitle
@@ -493,6 +494,40 @@ function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
   )
 }
 
+const FINISHED_STEP_STATUSES = new Set(['success', 'failed', 'cancelled', 'skipped'])
+
+function RunElapsed({ run }: { run: WorkflowRun }) {
+  const [now, setNow] = useState(Date.now)
+  const active = !TERMINAL_STATUSES.has(run.status)
+  useEffect(() => {
+    if (!active || !run.startedAt) { return }
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [active, run.startedAt])
+  const started = run.startedAt ? Date.parse(run.startedAt) : NaN
+  const end = run.finishedAt ? Date.parse(run.finishedAt) : now
+  const measured = Number.isFinite(started) && Number.isFinite(end) ? Math.max(0, end - started) : null
+  const ms = active ? measured : run.durationMs ?? measured
+  const seconds = ms == null ? null : Math.floor(ms / 1000)
+  const elapsed = seconds == null ? '—' : [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(n => String(n).padStart(2, '0')).join(':')
+  return <span className={styles.elapsed}>{active ? 'Elapsed' : 'Duration'} <strong>{elapsed}</strong></span>
+}
+
+function RunProgress({ run }: { run: WorkflowRun }) {
+  if (TERMINAL_STATUSES.has(run.status)) { return null }
+  const steps = run.jobs.flatMap(job => job.steps)
+  const completed = steps.filter(step => FINISHED_STEP_STATUSES.has(step.status)).length
+  const active = steps.find(step => ['running', 'waiting_approval', 'waiting_child'].includes(step.status))
+  const preparing = !TERMINAL_STATUSES.has(run.status) && !active && completed === 0
+  return <section className={styles.progress} aria-label="Run progress">
+    <div className={styles.progressInfo}>
+      <span>{preparing ? 'Preparing' : active ? `Active step: ${active.spec?.summary ?? active.name}` : 'Between steps'}</span>
+      <span>{completed} / {steps.length} steps complete</span>
+    </div>
+    {steps.length > 0 && <UIProgress aria-label="Completed steps" aria-valuetext={`${completed} of ${steps.length} steps complete`} percent={completed / steps.length * 100} showInfo={false} size="small" />}
+  </section>
+}
+
 // ─── Skeleton ──────────────────────────────────────────────────────
 
 function SkeletonBlock({ width, height, style }: { width: number | string; height: number; style?: React.CSSProperties }) {
@@ -519,27 +554,60 @@ function RunDetailSkeleton() {
 
 // ─── SSE state patching ────────────────────────────────────────────
 
-function applyStateEvent(run: WorkflowRun, ev: WorkflowLogEvent): WorkflowRun {
+type RunEvent = WorkflowLogEvent & { sequence?: number }
+
+function isRunSnapshot(value: unknown, runId: string): value is WorkflowRun {
+  return value != null && typeof value === 'object' && 'id' in value && value.id === runId &&
+    'jobs' in value && Array.isArray(value.jobs) && 'status' in value
+}
+
+function applyStateEvent(run: WorkflowRun, ev: RunEvent): WorkflowRun {
+  if (ev.runId !== run.id || (ev.sequence != null && ev.sequence < (run.eventSequence ?? 0))) { return run }
+  if (TERMINAL_STATUSES.has(run.status) && !['run.snapshot', 'run.finished', 'run.failed', 'run.cancelled'].includes(ev.type)) { return run }
   const { type, jobId, stepId, payload } = ev
-  if (type === 'run.started') {return { ...run, status: 'running', startedAt: (payload?.startedAt as string) ?? run.startedAt }}
-  if (type === 'run.finished') {return { ...run, status: 'success' }}
-  if (type === 'run.failed') {return { ...run, status: 'failed' }}
-  if (type === 'run.cancelled') {return { ...run, status: 'cancelled' }}
-  if (!jobId) {return run}
-  const jobs = run.jobs.map(j => {
-    if (j.id !== jobId) {return j}
-    if (type.startsWith('job.')) {return { ...j, status: eventTypeToStatus(type) as JobRun['status'], durationMs: (payload?.durationMs as number) ?? j.durationMs }}
-    if (!stepId) {return j}
-    const steps = j.steps.map(s => s.id !== stepId || !type.startsWith('step.') ? s : {
-      ...s,
-      status: eventTypeToStatus(type) as StepRun['status'],
-      startedAt: type === 'step.started' ? ((payload?.startedAt as string) ?? s.startedAt) : s.startedAt,
-      durationMs: (payload?.durationMs as number) ?? s.durationMs,
-      error: (payload?.error as StepRun['error'] | undefined) ?? s.error,
+  if ((type === 'run.snapshot' || type === 'run.finished' || type === 'run.failed' || type === 'run.cancelled') && isRunSnapshot(payload, run.id)) {
+    if (TERMINAL_STATUSES.has(run.status) && !TERMINAL_STATUSES.has(payload.status)) { return run }
+    return { ...payload, eventSequence: ev.sequence ?? payload.eventSequence }
+  }
+  const next = { ...run, eventSequence: Math.max(run.eventSequence ?? 0, ev.sequence ?? 0) }
+  // Job and step starts can arrive before the run start event.
+  const observedStart = (payload?.startedAt as string | undefined) ?? ev.timestamp
+  if ((type === 'job.started' || type === 'step.started') && run.status === 'queued') {
+    next.status = 'running'
+    next.startedAt = run.startedAt ?? observedStart
+  }
+  if (type === 'run.started') {
+    const reported = (payload?.startedAt as string | undefined) ?? ev.timestamp
+    const startedAt = run.startedAt && (!reported || Date.parse(run.startedAt) <= Date.parse(reported)) ? run.startedAt : reported ?? run.startedAt
+    return { ...next, status: 'running', startedAt }
+  }
+  if (type === 'run.finished' || type === 'run.failed' || type === 'run.cancelled') {
+    const status = type === 'run.failed' ? 'failed' : type === 'run.cancelled' ? 'cancelled' : payload?.status === 'failed' ? 'failed' : payload?.status === 'cancelled' ? 'cancelled' : 'success'
+    return { ...next, status, finishedAt: (payload?.finishedAt as string) ?? ev.timestamp ?? run.finishedAt, durationMs: (payload?.durationMs as number) ?? run.durationMs }
+  }
+  if (!jobId) { return next }
+  const jobs = run.jobs.map(job => {
+    if (job.id !== jobId) { return job }
+    if (type.startsWith('job.')) {
+      const status = type === 'job.updated' ? job.status : eventTypeToStatus(type) as JobRun['status']
+      return { ...job, status, durationMs: (payload?.durationMs as number) ?? job.durationMs }
+    }
+    if (!stepId) { return job }
+    const steps = job.steps.map(step => {
+      if (step.id !== stepId || !type.startsWith('step.')) { return step }
+      const status = type === 'step.updated' ? step.status : type === 'step.waitingChild' ? 'waiting_child' : eventTypeToStatus(type) as StepRun['status']
+      const outputs = payload?.outputs
+      return { ...step, status,
+        startedAt: type === 'step.started' ? (payload?.startedAt as string) ?? ev.timestamp ?? step.startedAt : step.startedAt,
+        finishedAt: ['step.succeeded', 'step.failed', 'step.cancelled', 'step.skipped'].includes(type) ? (payload?.finishedAt as string) ?? ev.timestamp ?? step.finishedAt : step.finishedAt,
+        durationMs: (payload?.durationMs as number) ?? step.durationMs,
+        outputs: outputs && typeof outputs === 'object' && !Array.isArray(outputs) ? outputs as Record<string, unknown> : step.outputs,
+        error: (payload?.error as StepRun['error'] | undefined) ?? step.error,
+      }
     })
-    return { ...j, steps }
+    return { ...job, steps }
   })
-  return { ...run, jobs }
+  return { ...next, jobs }
 }
 
 const TERMINAL_STATUSES = new Set(['success', 'failed', 'cancelled', 'skipped', 'dlq'])
@@ -547,48 +615,72 @@ const STATE_EVENT_PREFIXES = ['run.', 'job.', 'step.']
 
 export default function WorkflowRunDetail() {
   const params = useParams<{ runId: string }>()
+  const location = useLocation()
+  const workflowName = (location.state as { workflowName?: string } | null)?.workflowName
   const runId = params.runId ?? null
-  const { projectId, picker, hasProjects } = useWorkflowProject()
+  const { projectId: selectedProjectId } = useProjectContext()
+  const projectId = selectedProjectId ?? ''
+  const hasProjects = Boolean(selectedProjectId)
+  return <WorkflowRunDetailContent key={`${projectId}:${runId ?? ''}`} projectId={projectId} runId={runId} hasProjects={hasProjects} workflowName={workflowName} />
+}
+
+function WorkflowRunDetailContent({ projectId, runId, hasProjects, workflowName }: { projectId: string; runId: string | null; hasProjects: boolean; workflowName?: string }) {
+  const { search } = useLocation()
+  const requestedStep = new URLSearchParams(search).get('stepId')
+  const [localRun, setLocalRun] = useState<WorkflowRun | null>(null)
+  const run = localRun
+  const isRunActive = run != null && !TERMINAL_STATUSES.has(run.status)
   const { data: runData, isLoading, error, refetch } = useData<{ run: WorkflowRun }>(
     projectWorkflowEndpoint(projectId, runId ? `runs/${encodeURIComponent(runId)}` : 'runs/__none__'),
-    { enabled: !!runId && hasProjects, pollingMs: 10_000 },
+    { enabled: !!runId && hasProjects, pollingMs: isRunActive ? 30_000 : 0 },
   )
-
-  const [localRun, setLocalRun] = useState<WorkflowRun | null>(null)
   useEffect(() => {
-    const fetched = runData?.run ?? (runData as unknown as WorkflowRun | undefined) ?? null
-    if (fetched) {setLocalRun(fetched)}
-  }, [runData])
-
-  const run = localRun
+    const fetched = runData?.run ?? (runData as unknown as WorkflowRun | undefined)
+    if (!fetched || !runId || !isRunSnapshot(fetched, runId)) { return }
+    setLocalRun(previous => {
+      if (!previous) { return fetched }
+      const previousTerminal = TERMINAL_STATUSES.has(previous.status)
+      const fetchedTerminal = TERMINAL_STATUSES.has(fetched.status)
+      if (previousTerminal && !fetchedTerminal) { return previous }
+      if ((fetched.eventSequence ?? 0) < (previous.eventSequence ?? 0) && (!fetchedTerminal || previousTerminal)) { return previous }
+      return fetched
+    })
+  }, [runData, runId])
+  const isRunNotFound = error?.message.includes('404') ?? false
   const cancelMutation = useMutateData<void, void>(projectWorkflowEndpoint(projectId, `runs/${encodeURIComponent(runId ?? '__none__')}/cancel`))
   const resolveApproval = useMutateData<
     { runId: string; jobId: string; stepId: string; action: string; comment?: string },
     unknown
   >(projectWorkflowEndpoint(projectId, `runs/${encodeURIComponent(runId ?? '__none__')}/approvals/resolve`))
-  const isRunActive = run != null && !TERMINAL_STATUSES.has(run.status)
+  const handleSseEvent = useCallback((ev: RunEvent) => {
+    if (ev.runId !== runId) { return }
+    if (STATE_EVENT_PREFIXES.some(prefix => ev.type.startsWith(prefix))) {
+      setLocalRun(previous => previous ? applyStateEvent(previous, ev) : previous)
+    }
+    if (['run.finished', 'run.failed', 'run.cancelled'].includes(ev.type)) { void refetch() }
+  }, [runId, refetch])
 
-  const [lastEventAt, setLastEventAt] = useState<Date | undefined>(undefined)
-  const handleSseEvent = useCallback((ev: WorkflowLogEvent) => {
-    const isStateEvent = STATE_EVENT_PREFIXES.some(p => ev.type.startsWith(p)) && ev.type !== 'log.appended'
-    if (isStateEvent) {setLocalRun(prev => prev ? applyStateEvent(prev, ev) : prev)}
-    setLastEventAt(new Date())
-  }, [])
-
-  const { events, error: logError, connectionStatus } = useSSE<WorkflowLogEvent>(
-    isRunActive && runId && !isLoading ? projectWorkflowEndpoint(projectId, `runs/${encodeURIComponent(runId)}/events`) : null,
-    { events: 'workflow.event', terminalEvents: ['workflow.done'], params: { follow: 1 }, reconnect: true, onEvent: handleSseEvent },
+  const { events, error: logError, connectionStatus } = useSSE<RunEvent>(
+    isRunActive && runId ? projectWorkflowEndpoint(projectId, `runs/${encodeURIComponent(runId)}/events`) : null,
+    { events: ['workflow.event', 'run.snapshot', 'run.created', 'run.started', 'run.updated', 'run.finished', 'run.failed', 'run.cancelled',
+        'job.queued', 'job.started', 'job.updated', 'job.succeeded', 'job.failed', 'job.cancelled', 'job.skipped',
+        'step.queued', 'step.started', 'step.updated', 'step.succeeded', 'step.failed', 'step.cancelled', 'step.skipped', 'step.waitingApproval', 'step.waitingChild', 'log.appended'],
+      terminalEvents: ['run.finished', 'run.failed', 'run.cancelled', 'workflow.done'], params: { follow: 1 }, reconnect: true, onEvent: handleSseEvent },
   )
 
   const [approvalStep, setApprovalStep] = useState<StepRun | null>(null)
-  const [viewMode, setViewMode] = useState<'dashboard' | 'pipeline' | 'graph' | 'engineering'>('dashboard')
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [viewMode, setViewMode] = useState<'overview' | 'execution' | 'artifacts' | 'logs'>(() => requestedStep ? 'execution' : 'overview')
+  const [executionMode, setExecutionMode] = useState<'pipeline' | 'graph'>('pipeline')
 
-  const VIEW_MODES = {
-    dashboard:   { label: 'Dashboard' },
-    pipeline:    { label: 'Pipeline' },
-    graph:       { label: 'Graph' },
-    engineering: { label: 'Engineering' },
-  } as const
+  useEffect(() => {
+    if (requestedStep) {
+      setViewMode('execution')
+      setExecutionMode('pipeline')
+    }
+  }, [requestedStep])
+
+  const EXECUTION_MODES = { pipeline: { label: 'Pipeline' }, graph: { label: 'Graph' } } as const
 
   useEffect(() => {
     if (logError && isRunActive) {void refetch()}
@@ -619,36 +711,22 @@ export default function WorkflowRunDetail() {
 
   return (
     <UIPage>
-      <UIPageHeader
-        title={run?.name ?? `Workflow Run ${shortRunId}`}
-        description={run ? `Run ${shortRunId}` : 'Detailed status of the workflow execution'}
-        breadcrumbs={[
-          { title: 'Home', href: '/' },
-          { title: 'Workflows', href: '/workflows' },
-          { title: 'Runs', href: '/p/workflows/runs' },
-          { title: shortRunId },
-        ]}
-        actions={
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            {picker}
-            <ConnectionBadge status={connectionStatus} lastEventAt={lastEventAt} />
-            <UIButton onClick={() => refetch()} disabled={isLoading}>
-              Refresh
-            </UIButton>
-            {run && !isTerminal && (
-              <UIButton
-                danger
-                loading={cancelMutation.isLoading}
-                onClick={() => runId && cancelMutation.mutate()}
-              >
-                Cancel Run
-              </UIButton>
-            )}
+      <header className={styles.header} aria-label="Run header">
+        <Link className={styles.backLink} to="/p/workflows/runs">← Runs</Link>
+        <div className={styles.headerRow}>
+          <div className={styles.headerIdentity}>
+            <h2>{run?.name ?? workflowName ?? `Workflow Run ${shortRunId}`}</h2>
+            {run && <><WorkflowStatusBadge status={run.status} /><RunElapsed run={run} /></>}
           </div>
-        }
-      />
+          {run && <div className={styles.headerActions}>
+            {run.status === 'failed' && runId && projectId && <Link to={`/observability/logs?projectId=${encodeURIComponent(projectId)}&runId=${encodeURIComponent(runId)}&mode=history`}>Inspect run logs</Link>}
+            <UIButton onClick={() => setDetailsOpen(true)} aria-haspopup="dialog">Details</UIButton>
+            {!isTerminal && <UIButton danger loading={cancelMutation.isLoading} onClick={() => runId && cancelMutation.mutate()}>Cancel Run</UIButton>}
+          </div>}
+        </div>
+      </header>
 
-      {error && <UIAlert variant="error" message="Failed to load workflow run" description={String(error)} showIcon closable />}
+      {error && !isRunNotFound && <UIAlert variant="error" message="Failed to load workflow run" description={String(error)} showIcon closable />}
 
       {hasPendingApprovals && (
         <UIAlert
@@ -660,161 +738,52 @@ export default function WorkflowRunDetail() {
         />
       )}
 
-      {isLoading && (
+      {!run && hasProjects && (isLoading || Boolean(runData)) && (
         <UIPageSection>
+          <div className={styles.preparing}><strong>Preparing</strong><span>Loading workflow run details…</span></div>
           <RunDetailSkeleton />
         </UIPageSection>
       )}
-      {!isLoading && !run && !error && <UIPageSection><Text>Workflow run not found.</Text></UIPageSection>}
+      {hasProjects && !isLoading && !run && !runData && (!error || isRunNotFound) && <UIPageSection><Text>Workflow run not found.</Text></UIPageSection>}
       {run && (
         <UIPageSection>
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 14,
-            padding: '8px 16px',
-            background: 'var(--bg-secondary)',
-            border: '1px solid var(--border-primary)',
-            borderRadius: 8,
-            flexWrap: 'wrap',
-            marginBottom: 8,
-          }}>
-            <WorkflowStatusBadge status={run.status} />
-            <Link
-              to={`/p/workflows/definitions/${encodeURIComponent(run.name)}`}
-              style={{ color: 'var(--link)', fontWeight: 500, fontSize: 14 }}
-            >
-              {run.name}
-            </Link>
-            <span style={{ color: 'var(--text-tertiary)', fontSize: 13 }}>
-              v{run.version}
-            </span>
-            <span style={{ color: 'var(--text-tertiary)', fontSize: 13 }}>
-              by {run.trigger?.actor ?? 'unknown'}
-            </span>
-            {run.trigger?.parentRunId && (
-              <Link
-                to={`/p/workflows/runs/${encodeURIComponent(run.trigger.parentRunId)}`}
-                style={{ color: 'var(--link)', fontSize: 13 }}
-              >
-                Parent run
-              </Link>
-            )}
-            {run.metadata?.workflowAncestors && (
-              <span style={{ color: 'var(--text-tertiary)', fontSize: 13 }}>
-                Lineage: {run.metadata.workflowAncestors.join(' → ')}
-              </span>
-            )}
-            {run.startedAt && (
-              <span style={{ color: 'var(--text-tertiary)', fontSize: 13, marginLeft: 'auto' }}>
-                {new Date(run.startedAt).toLocaleString()}
-              </span>
-            )}
-            <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--border-primary)' }} />
-            <ViewModeSelector views={VIEW_MODES} current={viewMode} onChange={setViewMode} />
-            {runId && projectId && (
-              <Link
-                to={`/observability/logs?projectId=${encodeURIComponent(projectId)}&runId=${encodeURIComponent(runId)}&mode=history`}
-                style={{ color: 'var(--link)', fontSize: 13 }}
-              >
-                Inspect run logs
-              </Link>
-            )}
-          </div>
+          <RunProgress run={run} />
+          <UITabs
+            activeKey={viewMode}
+            onChange={(key) => setViewMode(key as typeof viewMode)}
+            items={[
+              { key: 'overview', label: 'Overview', children: <>{run.result?.summary && <Text type="secondary" style={{ fontSize: 13, display: 'block', marginBottom: 12 }}>{run.result.summary}</Text>}<DashboardView run={run} events={events} onApprove={setApprovalStep} /></> },
+              { key: 'execution', label: 'Execution', children: <div><ViewModeSelector views={EXECUTION_MODES} current={executionMode} onChange={setExecutionMode} />{executionMode === 'pipeline' ? <PipelineView run={run} events={events} onApprove={setApprovalStep} /> : <GraphView run={run} events={events} onApprove={setApprovalStep} />}</div> },
+              { key: 'artifacts', label: 'Artifacts', children: <RunArtifacts run={run} onOpenLogs={() => setViewMode('logs')} /> },
+              { key: 'logs', label: 'Logs', children: <JobStepLog events={events} run={run} onApprove={setApprovalStep} /> },
+            ]}
+          />
+        </UIPageSection>
+      )}
 
-          {run.result?.summary && (
-            <Text type="secondary" style={{ fontSize: 13, display: 'block', marginBottom: 12 }}>
-              {run.result.summary}
-            </Text>
-          )}
+      {run?.result?.metrics && Object.keys(run.result.metrics).length > 0 && (
+        <UIPageSection><Title level={4}>Result Metrics</Title><UIList bordered size="small" dataSource={Object.entries(run.result.metrics).map(([key, value]) => ({ key, value }))} renderItem={({ key, value }) => <UIListItem><Text strong>{key}</Text><span style={{ marginLeft: 8 }}>{String(value)}</span></UIListItem>} /></UIPageSection>
+      )}
 
+      {run && <UIDrawer title="Run details" aria-label="Run details" open={detailsOpen} onClose={() => setDetailsOpen(false)} placement="right" width={440}>
+        <div className={styles.detailsBody}>
+          <dl className={styles.detailsList}>
+            <dt>Run ID</dt><dd><code title={runId ?? undefined}>{runId}</code>{runId && <UIButton size="small" onClick={() => void navigator.clipboard?.writeText(runId)}>Copy ID</UIButton>}</dd>
+            <dt>Workflow</dt><dd><Link to={`/p/workflows/definitions/${encodeURIComponent(run.name)}`}>{run.name} · v{run.version}</Link></dd>
+            {run.startedAt && <><dt>Started</dt><dd>{new Date(run.startedAt).toLocaleString()}</dd></>}
+            {run.finishedAt && <><dt>Finished</dt><dd>{new Date(run.finishedAt).toLocaleString()}</dd></>}
+            {run.trigger && <><dt>Origin</dt><dd>{run.trigger.type}{run.trigger.actor ? ` · ${run.trigger.actor}` : ''}</dd></>}
+            {run.trigger?.parentRunId && <><dt>Parent</dt><dd><Link to={`/p/workflows/runs/${encodeURIComponent(run.trigger.parentRunId)}`} onClick={() => setDetailsOpen(false)}>Parent run</Link></dd></>}
+            {run.metadata?.workflowAncestors?.length && !(run.metadata.workflowAncestors.length === 1 && run.metadata.workflowAncestors[0] === run.name) ? <><dt>Lineage</dt><dd>{run.metadata.workflowAncestors.join(' → ')}</dd></> : null}
+            {isRunActive && connectionStatus !== 'live' && <><dt>Connection</dt><dd>{connectionStatus === 'reconnecting' ? 'Reconnecting' : logError ? 'Unavailable' : 'Connecting'}</dd></>}
+          </dl>
           <RunInputs inputs={run.inputs} />
-
-          {isRunActive && logError && connectionStatus !== 'reconnecting' && (
-            <UIAlert variant="warning" message="Reconnecting to event stream…" description="Using polling as fallback" style={{ marginBottom: 12 }} />
-          )}
-
-          {viewMode === 'dashboard' && (
-            <DashboardView
-              run={run}
-              onApprove={(step) => setApprovalStep(step)}
-            />
-          )}
-          {viewMode === 'pipeline' && (
-            <PipelineView
-              run={run}
-              events={events}
-              onApprove={(step) => setApprovalStep(step)}
-            />
-          )}
-          {viewMode === 'graph' && (
-            <GraphView
-              run={run}
-              events={events}
-              onApprove={(step) => setApprovalStep(step)}
-            />
-          )}
-          {viewMode === 'engineering' && (
-            <JobStepLog
-              events={events}
-              run={run}
-              onApprove={(step) => setApprovalStep(step)}
-            />
-          )}
-        </UIPageSection>
-      )}
-
-      {run?.result && (
-        <UIPageSection>
-          <Title level={4}>Result Metrics</Title>
-          {run.result.metrics ? (
-            <UIList
-              bordered
-              size="small"
-              dataSource={Object.entries(run.result.metrics).map(([key, value]) => ({
-                key,
-                value,
-              }))}
-              renderItem={({ key, value }) => (
-                <UIListItem>
-                  <Text strong>{key}</Text>
-                  <span style={{ marginLeft: 8 }}>{String(value ?? '-')}</span>
-                </UIListItem>
-              )}
-            />
-          ) : (
-            <Text type="secondary">No metrics recorded.</Text>
-          )}
-          {run.result.error && (() => {
-            const err = run.result.error
-            const stack = typeof err.details?.['stack'] === 'string' ? err.details['stack'] as string : null
-            const shortMsg = err.message.split('\n')[0]
-            return (
-              <UIAlert
-                style={{ marginTop: 16 }}
-                variant="error"
-                message={shortMsg}
-                description={stack ? (
-                  <pre style={{
-                    margin: '6px 0 0',
-                    fontSize: 11,
-                    lineHeight: 1.5,
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-all',
-                    maxHeight: 160,
-                    overflowY: 'auto',
-                    color: 'inherit',
-                    opacity: 0.75,
-                  }}>
-                    {stack}
-                  </pre>
-                ) : undefined}
-                showIcon
-              />
-            )
-          })()}
-        </UIPageSection>
-      )}
+          <div className={styles.detailsActions}>
+            {runId && projectId && <Link to={`/observability/logs?projectId=${encodeURIComponent(projectId)}&runId=${encodeURIComponent(runId)}&mode=history`} onClick={() => setDetailsOpen(false)}>Inspect run logs</Link>}
+            <UIButton onClick={() => void refetch()}>Refresh</UIButton>
+          </div>
+        </div>
+      </UIDrawer>}
 
       <ApprovalModal
         open={approvalStep !== null}

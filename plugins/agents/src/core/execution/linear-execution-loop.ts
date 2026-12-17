@@ -113,6 +113,10 @@ export class LinearExecutionLoop implements ExecutionLoop {
       // ── Middleware beforeIteration ──────────────────────────────────────────
       const action = await ctx.beforeIteration();
 
+      if (run.abortSignal.aborted || run.aborted) {
+        return complete({ priority: PRIORITY.ABORT, reasonCode: 'abort_signal', reason: 'Execution aborted' });
+      }
+
       // Preserve the typed budget outcome when BudgetMiddleware both records
       // exhaustion and requests an immediate stop.
       if (run.meta.get<boolean>('budget', 'exhausted')) {
@@ -139,6 +143,9 @@ export class LinearExecutionLoop implements ExecutionLoop {
       try {
         response = await ctx.callLLM();
       } catch (err) {
+        if (run.abortSignal.aborted || run.aborted) {
+          return complete({ priority: PRIORITY.ABORT, reasonCode: 'abort_signal', reason: 'Execution aborted' });
+        }
         const msg = err instanceof Error ? err.message : String(err);
         return failure(`LLM call failed: ${msg}`);
       }
@@ -147,6 +154,10 @@ export class LinearExecutionLoop implements ExecutionLoop {
       if (response.usage) {
         totalTokens += response.usage.promptTokens + response.usage.completionTokens;
         run.meta.set('loop', 'totalTokens', totalTokens);
+      }
+
+      if (run.abortSignal.aborted || run.aborted) {
+        return complete({ priority: PRIORITY.ABORT, reasonCode: 'abort_signal', reason: 'Execution aborted' });
       }
 
       const toolCalls = response.toolCalls ?? [];
@@ -191,68 +202,35 @@ export class LinearExecutionLoop implements ExecutionLoop {
         return complete(reportStop);
       }
 
-      // ── No tool calls → force report if there's content ─────────────────────
+      // Plain text is already a final answer. Run the same report gates without
+      // asking the model to generate the answer a second time.
       if (toolCalls.length === 0) {
-        if (response.content && response.content.trim().length > 0) {
-          // LLM responded with text instead of calling report.
-          // Nudge it once with tool_choice=required forcing a report call.
-          let nudgedResponse: LLMCallResult | null = null;
+        let metadata: Record<string, unknown> | undefined;
+        if (response.content?.trim() && run.tools.some(tool => tool.name === 'report')) {
+          const reportCall: ToolCallInput = {
+            id: `report-final-${run.requestId}-${run.iteration}`,
+            name: 'report',
+            input: { answer: response.content, confidence: 0.5 },
+          };
+          // Keep the tool result paired with an assistant tool call if a gate
+          // rejects the report and the next iteration needs the history.
+          ctx.appendMessage({ role: 'assistant', content: '', toolCalls: [reportCall] });
           try {
-            // Inject a reminder message and re-call with forced tool choice
-            ctx.appendMessage({
-              role: 'system',
-              content: 'You must call the `report` tool with your answer. Do NOT respond with plain text.',
-            });
-            nudgedResponse = await ctx.callLLM();
-          } catch {
-            // fail-open: nudge failed, fall through to no_tool_calls
-          }
-
-          if (nudgedResponse) {
-            const nudgedReport = extractReport(nudgedResponse);
-            if (nudgedReport) {
-              const reportCall = nudgedResponse.toolCalls?.find(tc => tc.name === 'report');
-              if (reportCall) {
-                let reportBlocked = false;
-                let reportMetadata: Record<string, unknown> | undefined;
-                try {
-                  const toolResults = await ctx.executeTools([{ id: reportCall.id, name: reportCall.name, input: reportCall.input }]);
-                  const reportResult = toolResults?.find(r => r.toolCallId === reportCall.id);
-                  if (reportResult && reportResult.success === false) {
-                    reportBlocked = true;
-                  }
-                  reportMetadata = reportResult?.metadata;
-                } catch { /* fail-open */ }
-                if (reportBlocked) {
-                  await ctx.afterIteration();
-                  continue;
-                }
-                await ctx.afterIteration();
-                return complete({
-                  ...nudgedReport,
-                  metadata: reportMetadata,
-                });
-              }
+            const results = await ctx.executeTools([reportCall]);
+            const report = results.find(item => item.toolCallId === reportCall.id);
+            if (!report || !report.success) {
               await ctx.afterIteration();
-              return complete(nudgedReport);
+              continue;
             }
-            // Nudge didn't produce report either — fall through with nudged content or original
-            await ctx.afterIteration();
-            return complete({
-              priority: PRIORITY.NO_TOOLS,
-              reasonCode: 'no_tool_calls',
-              reason: 'LLM produced no tool calls after nudge',
-              answer: nudgedResponse.content || response.content,
-            });
+            metadata = report.metadata;
+          } catch (err) {
+            return failure(`Report validation failed: ${err instanceof Error ? err.message : String(err)}`);
           }
         }
-
         await ctx.afterIteration();
         return complete({
-          priority: PRIORITY.NO_TOOLS,
-          reasonCode: 'no_tool_calls',
-          reason: 'LLM produced no tool calls',
-          answer: response.content,
+          priority: PRIORITY.NO_TOOLS, reasonCode: 'no_tool_calls',
+          reason: 'LLM produced no tool calls', answer: response.content, metadata,
         });
       }
 
@@ -268,7 +246,14 @@ export class LinearExecutionLoop implements ExecutionLoop {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         await ctx.afterIteration();
+        if (run.abortSignal.aborted || run.aborted) {
+          return complete({ priority: PRIORITY.ABORT, reasonCode: 'abort_signal', reason: 'Execution aborted' });
+        }
         return failure(`Tool execution failed: ${msg}`);
+      }
+      if (run.abortSignal.aborted || run.aborted) {
+        await ctx.afterIteration();
+        return complete({ priority: PRIORITY.ABORT, reasonCode: 'abort_signal', reason: 'Execution aborted' });
       }
 
       // Build compact per-iteration recap so the next LLM call does not "forget"

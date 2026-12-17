@@ -12,7 +12,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { HttpServiceTransport } from '@kb-labs/adapters-service-transport-http';
+import { HttpServiceTransport } from '@kb-labs/shared-http/service-transport';
 import type { ICache, ILogger, IServiceTransport, ServiceTransportResponse } from '@kb-labs/core-platform';
 import { UxFailureResultJsonSchema } from '@kb-labs/core-platform/error-envelope';
 import type { JwtConfig } from '@kb-labs/gateway-auth';

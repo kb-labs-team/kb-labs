@@ -57,26 +57,25 @@ test('dashboard opens with the registered selected project @S-120.1', async ({ p
   expect(readyResponse.status()).toBe(200)
 
   await page.goto(`${GATEWAY}/`)
-  await expect(page.getByText(selectedProjectName, { exact: true })).toBeVisible()
+  const projectSelector = page.getByRole('button', { name: `Active project: ${selectedProjectName}` })
+  await expect(projectSelector).toBeVisible()
+  await projectSelector.hover()
+  await expect(page.getByRole('tooltip')).toHaveText(selectedProjectName!)
   await expect(page.getByText('Intelligence Dashboard', { exact: true })).toBeVisible()
   await expect(page.getByText('Real-time platform observability and performance analytics', { exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
-  await expect(page.getByText('Current gateway health and readiness.', { exact: true })).toBeVisible()
-  await expect(page.getByText('Gateway health', { exact: true })).toBeVisible()
-  await expect(page.getByText('Healthy', { exact: true })).toBeVisible()
-  await expect(page.getByText('Gateway is ready.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toHaveCount(0)
+  await expect(page.getByText('Current gateway health and readiness.', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Gateway Process Resources', { exact: true })).toBeVisible()
+  await expect(page.getByText('Gateway health', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Plugins', { exact: true }).last()).toBeVisible()
+  await expect(page.getByText('Project REST Request History', { exact: true })).toBeVisible()
   await expect(page.locator('button').filter({ has: page.locator('svg.lucide-bell') })).toBeVisible()
-  await expect(page.getByText('local-admin', { exact: true }).first()).toBeVisible()
-  await expect(page.getByText('Online', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /local-admin/i })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Search ⌘K', exact: true })).toBeVisible()
-  for (const label of ['Dashboard', 'Projects', 'Marketplace', 'Analytics',
+  for (const label of ['Dashboard', 'Projects', 'Home', 'Marketplace',
     'Observability', 'Settings']) {
     await expect(page.getByRole('menuitem', { name: new RegExp(`${label}$`, 'i') }).first()).toBeVisible()
   }
-  await page.getByRole('menuitem', { name: /Analytics$/i }).click()
-  await expect(page.getByText('Adapters', { exact: true })).toBeVisible()
-  await expect(page.getByText('v0.1.0', { exact: true })).toBeVisible()
-  await expect(page.getByText('Help', { exact: true })).toBeVisible()
 
   const studioRegistryResponse = await page.request.get(`${GATEWAY}/api/v1/studio/registry`)
   expect(studioRegistryResponse.status()).toBe(200)
@@ -88,60 +87,21 @@ test('dashboard opens with the registered selected project @S-120.1', async ({ p
   expect(studioRegistry.data).toMatchObject({ schema: 'kb.studio/2', schemaVersion: 2 })
   expect(Array.isArray(studioRegistry.data?.plugins)).toBe(true)
 
-  const studioPluginCount = studioRegistry.data!.plugins!.length
-  await expect(page.getByText(studioPluginCount > 0 ? 'Connected' : 'Disconnected', { exact: true })).toBeVisible()
-  if (studioPluginCount > 0) {
-    await expect(page.getByText(`${studioPluginCount} extension${studioPluginCount === 1 ? '' : 's'}`, { exact: true })).toBeVisible()
-  }
-  await page.getByRole('menuitem', { name: /Marketplace$/i }).click()
-  await expect(page).toHaveURL(/\/marketplace$/)
-  await expect(page.getByRole('heading', { name: 'Marketplace', exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Adapters', exact: true })).toBeVisible()
-
-  const installedPluginsResponse = await page.request.get(`${GATEWAY}/api/v1/plugins`, {
-    params: { projectId: selectedProjectId },
-  })
-  expect(installedPluginsResponse.status()).toBe(200)
-  const installedPlugins = await installedPluginsResponse.json() as {
+  const pluginRegistryResponse = await page.request.get(`${GATEWAY}/api/v1/plugins/registry`)
+  expect(pluginRegistryResponse.status()).toBe(200)
+  const pluginRegistry = await pluginRegistryResponse.json() as {
     ok?: boolean
-    data?: Array<{ id?: string; version?: string }>
+    data?: { manifests?: unknown[] }
   }
-  expect(installedPlugins.ok).toBe(true)
-  expect(Array.isArray(installedPlugins.data)).toBe(true)
-  if (installedPlugins.data!.length === 0) {
-    await expect(page.getByText('No plugins installed', { exact: true })).toBeVisible()
-  } else {
-    for (const plugin of installedPlugins.data!) {
-      expect(plugin.id).toBeTruthy()
-      expect(plugin.version).toBeTruthy()
-      const row = page.getByRole('row').filter({ hasText: plugin.id! })
-      await expect(row).toContainText(plugin.version!)
-    }
-  }
-
-  const adaptersResponse = await page.request.get(`${GATEWAY}/api/v1/marketplace/packages`, {
-    params: { scope: 'platform', kind: 'adapter' },
-  })
-  expect(adaptersResponse.status()).toBe(200)
-  const adapters = await adaptersResponse.json() as {
-    entries?: Array<{ id?: string; version?: string }>
-    total?: number
-  }
-  expect(Array.isArray(adapters.entries)).toBe(true)
-  if (adapters.entries!.length === 0) {
-    await expect(page.getByText('No adapters installed', { exact: true })).toBeVisible()
-  } else {
-    for (const adapter of adapters.entries!) {
-      expect(adapter.id).toBeTruthy()
-      expect(adapter.version).toBeTruthy()
-      const row = page.getByRole('row').filter({ hasText: adapter.id! })
-      await expect(row).toContainText(adapter.version!)
-    }
+  expect(pluginRegistry.ok).toBe(true)
+  expect(Array.isArray(pluginRegistry.data?.manifests)).toBe(true)
+  if (pluginRegistry.data!.manifests!.length === 0) {
+    await page.getByRole('menuitem', { name: /Marketplace$/i }).click()
+    await expect(page.getByText('No packages found', { exact: true })).toBeVisible()
   }
 })
 
-test('dashboard frame and Gateway health response @S-120.8 @S-020.6', async ({ page }) => {
+test('dashboard resource card reports live Gateway process metrics @S-120.8 @S-020.6', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the installed Studio journey hook')
   await signInIfSecured(page)
 
@@ -155,11 +115,27 @@ test('dashboard frame and Gateway health response @S-120.8 @S-020.6', async ({ p
     ok: true,
     data: { serviceId: 'gateway', status: 'healthy', checks: expect.any(Array) },
   })
+  const healthBody = await healthResponse.json() as {
+    data?: { instanceId?: string; snapshot?: Record<string, number> }
+  }
+  const resourceSnapshot = healthBody.data?.snapshot
+  expect(healthBody.data?.instanceId).toBeTruthy()
+  expect(resourceSnapshot).toBeTruthy()
+  for (const metric of ['cpuPercent', 'rssBytes', 'heapUsedBytes', 'eventLoopLagMs', 'activeOperations']) {
+    expect(Number.isFinite(resourceSnapshot?.[metric]), `${metric} is a real finite Gateway process metric`).toBe(true)
+  }
   await expect(page.getByText('Intelligence Dashboard', { exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
-  await expect(page.getByText('Gateway health', { exact: true })).toBeVisible()
-  await expect(page.getByText('Healthy', { exact: true })).toBeVisible()
-  await expect(page.getByText('Gateway is ready.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toHaveCount(0)
+  await expect(page.getByText('Gateway health', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Gateway Process Resources', { exact: true })).toBeVisible()
+  await expect(page.getByText(`Gateway process · ${healthBody.data!.instanceId}`, { exact: true })).toBeVisible()
+  await expect(page.getByText('CPU Usage', { exact: true })).toBeVisible()
+  await expect(page.getByText(`${resourceSnapshot!.cpuPercent!.toFixed(1)}%`, { exact: true })).toBeVisible()
+  await expect(page.getByText('Heap Used', { exact: true })).toBeVisible()
+  await expect(page.getByText('Event Loop Lag', { exact: true })).toBeVisible()
+  await expect(page.getByText('Active Operations', { exact: true })).toBeVisible()
+  await expect(page.getByText('Project REST Request History', { exact: true })).toBeVisible()
+  await expect(page.getByText('Plugins', { exact: true }).last()).toBeVisible()
   await expect(page.getByText('Gateway unavailable', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('menuitem', { name: /Projects$/ })).toBeVisible()
   const studioRegistryResponse = await page.request.get(`${GATEWAY}/api/v1/studio/registry`)
@@ -185,8 +161,9 @@ test('dashboard frame and Gateway health response @S-120.8 @S-020.6', async ({ p
   await expect(page).toHaveURL(/\/projects$/)
   await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
 
-  await page.getByRole('menuitem', { name: /Analytics$/ }).click()
-  await page.getByRole('menuitem', { name: /Overview$/ }).click()
+  await page.getByRole('menuitem', { name: 'Apps', exact: true }).click()
+  await expect(page.getByRole('menu', { name: 'Apps' }).getByText('Analytics', { exact: true })).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Overview', exact: true }).click()
   await expect(page).toHaveURL(/\/analytics\/overview$/)
   await expect(page.getByRole('heading', { name: 'Analytics Overview', exact: true })).toBeVisible()
 
@@ -194,6 +171,90 @@ test('dashboard frame and Gateway health response @S-120.8 @S-020.6', async ({ p
   await page.getByRole('menuitem', { name: /Logs$/ }).click()
   await expect(page).toHaveURL(/\/observability\/logs$/)
   await expect(page.getByRole('heading', { name: 'Logs', exact: true })).toBeVisible()
+})
+
+test('dashboard does not turn missing resource metrics into zeroes @S-120.11', async ({ page }) => {
+  test.skip(!enabled, 'Enabled by the installed Studio journey hook')
+  await page.route('**/api/observability/health', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      ok: true,
+      data: {
+        schema: 'kb.observability/1',
+        contractVersion: '1.0.0',
+        serviceId: 'gateway',
+        instanceId: 'gateway-fixture',
+        observedAt: new Date().toISOString(),
+        status: 'healthy',
+        uptimeSec: 60,
+        metricsEndpoint: '/metrics',
+        logsSource: 'gateway',
+        capabilities: [],
+        checks: [],
+      },
+    }),
+  }))
+
+  await signInIfSecured(page)
+  await page.goto(`${GATEWAY}/`)
+  await expect(page.getByText('Gateway Process Resources', { exact: true })).toBeVisible()
+  await expect(
+    page.locator('.ant-card-head-title').getByText('Gateway health', { exact: true }),
+  ).toHaveCount(0)
+  await expect(page.getByText('Gateway process resource metrics are unavailable', { exact: true })).toBeVisible()
+  await expect(page.getByText('0 B', { exact: true })).toHaveCount(0)
+})
+
+test('dashboard shows plugin inventory and only supplied cumulative history samples @S-120.12', async ({ page }) => {
+  test.skip(!enabled, 'Enabled by the installed Studio journey hook')
+  await signInIfSecured(page)
+  await page.route('**/api/v1/plugins/registry', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ ok: true, data: { manifests: [] } }),
+  }))
+  await page.route('**/api/v1/projects/*/rest/observability/metrics/history?*', route => {
+    const url = new URL(route.request().url())
+    const metric = url.searchParams.get('metric')
+    const data = metric === 'requests'
+      ? [{ timestamp: 1000, value: 10 }, { timestamp: 2000, value: 20 }]
+      : [{ timestamp: 3000, value: 2 }]
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, data }),
+    })
+  })
+
+  await page.goto(`${GATEWAY}/`)
+  await expect(page.getByText('Project REST Request History', { exact: true })).toBeVisible()
+  await expect(page.getByText('Plugins', { exact: true }).last()).toBeVisible()
+  await expect(page.getByText('No plugins discovered', { exact: true })).toBeVisible()
+  await expect(page.getByText('Requests (cumulative 20)', { exact: true })).toBeVisible()
+  await expect(page.getByText('Errors (cumulative 2)', { exact: true })).toBeVisible()
+  await expect(page.getByText('Errors (cumulative 0)', { exact: true })).toHaveCount(0)
+})
+
+test('dashboard renders resource values from the live Gateway snapshot @S-120.8', async ({ page }) => {
+  test.skip(!enabled, 'Enabled by the installed Studio journey hook')
+  await signInIfSecured(page)
+  const responsePromise = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/observability/health',
+  )
+  await page.goto(`${GATEWAY}/`)
+  const response = await responsePromise
+  expect(response.status()).toBe(200)
+  const body = await response.json() as {
+    data?: { instanceId?: string; snapshot?: { cpuPercent?: number } }
+  }
+  const instanceId = body.data?.instanceId
+  const cpuPercent = body.data?.snapshot?.cpuPercent
+  expect(instanceId).toBeTruthy()
+  expect(Number.isFinite(cpuPercent)).toBe(true)
+  await expect(page.getByText('Gateway Process Resources', { exact: true })).toBeVisible()
+  await expect(page.getByText(`Gateway process · ${instanceId}`, { exact: true })).toBeVisible()
+  await expect(page.getByText(`${cpuPercent!.toFixed(1)}%`, { exact: true })).toBeVisible()
 })
 
 test('Marketplace distinguishes an unavailable catalog from an empty one @S-120.9', async ({ page }) => {
@@ -216,29 +277,11 @@ test('Marketplace distinguishes an unavailable catalog from an empty one @S-120.
 
   await page.goto(`${GATEWAY}/`)
   await page.getByRole('menuitem', { name: /Marketplace$/ }).click()
-  await expect(page).toHaveURL(/\/marketplace$/)
-  const unavailableCatalogResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === '/api/v1/plugins/registry',
-  )
-  await page.getByRole('button', { name: 'Browse available plugins', exact: true }).click()
-  await expect(page).toHaveURL(/\/marketplace\/catalog$/)
-  const failedResponse = await unavailableCatalogResponse
-  expect(failedResponse.status()).toBe(503)
-  await expect(page.getByText('Marketplace unavailable', { exact: true })).toBeVisible()
-  await expect(page.getByText('No extensions found', { exact: true })).toHaveCount(0)
-  const recoveredCatalogResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === '/api/v1/plugins/registry',
-  )
+  await page.getByRole('tab', { name: 'Discover', exact: true }).click()
+  await expect(page.getByText('Gateway unavailable', { exact: true })).toBeVisible()
+  await expect(page.getByText('No packages found', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Retry', exact: true }).click()
-  const recoveredResponse = await recoveredCatalogResponse
-  expect(recoveredResponse.status()).toBe(200)
-  const recoveredCatalog = await recoveredResponse.json() as {
-    ok?: boolean
-    data?: { manifests?: unknown[] }
-  }
-  expect(recoveredCatalog.ok).toBe(true)
-  expect(Array.isArray(recoveredCatalog.data?.manifests)).toBe(true)
-  await expect(page.getByText('No extensions found', { exact: true })).toBeVisible()
+  await expect(page.getByText('No packages found', { exact: true })).toBeVisible()
   expect(catalogAttempts).toBe(2)
 })
 
@@ -251,20 +294,22 @@ test('inspect, register, and safely unregister a project @S-046.4 @S-124.7', asy
   try {
     await page.goto(`${GATEWAY}/projects`)
     await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
-    await expect(page.getByText('Name', { exact: true })).toBeVisible()
-    await expect(page.getByText('Status', { exact: true })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: 'Project', exact: true })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: 'Runtime', exact: true })).toBeVisible()
     await expect(page.getByText('.kb/', { exact: true })).toBeVisible()
     await expect(page.getByText('Last used', { exact: true })).toBeVisible()
 
     await page.getByRole('button', { name: 'Add project', exact: true }).click()
-    await page.getByLabel('Folder path').fill(projectPath)
-    await page.getByRole('button', { name: 'Register', exact: true }).click()
+    await page.getByText('Connect existing', { exact: true }).click()
+    await page.getByLabel('Project folder', { exact: true }).fill(projectPath)
+    await page.getByRole('button', { name: 'Connect project', exact: true }).click()
     expect(await readdir(projectPath)).toEqual([])
     await expect(page.getByText(projectPath, { exact: true })).toBeVisible()
-    await expect(page.getByText(`Registered ${projectPath}`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`Connected ${projectName}`, { exact: true })).toBeVisible()
 
     const row = page.getByRole('row').filter({ hasText: projectName })
-    await row.getByRole('button', { name: 'Remove', exact: true }).click()
+    await row.getByRole('button', { name: /Actions/ }).click()
+    await page.getByRole('menuitem', { name: 'Remove', exact: true }).click()
     await page.getByRole('button', { name: 'Unregister', exact: true }).click()
     await expect(page.getByText(`Unregistered ${projectName}; files were not touched.`, { exact: true })).toBeVisible()
     await expect(row).toHaveCount(0)
@@ -289,10 +334,11 @@ test('unregister an initialized project without deleting files or runtime state 
     await page.goto(`${GATEWAY}/projects`)
     await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Add project', exact: true }).click()
-    await page.getByLabel('Folder path').fill(projectPath)
-    await page.getByRole('button', { name: 'Register', exact: true }).click()
+    await page.getByText('Connect existing', { exact: true }).click()
+    await page.getByLabel('Project folder', { exact: true }).fill(projectPath)
+    await page.getByRole('button', { name: 'Connect project', exact: true }).click()
     await expect(page.getByText(projectPath, { exact: true })).toBeVisible()
-    await expect(page.getByText(`Registered ${projectPath}`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`Connected ${projectName}`, { exact: true })).toBeVisible()
 
     const response = await page.request.get(`${GATEWAY}/api/v1/projects`)
     expect(response.status()).toBe(200)
@@ -305,7 +351,8 @@ test('unregister an initialized project without deleting files or runtime state 
     writeFileSync(stateMarker, 'runtime state remains after unregister\n')
 
     const row = page.getByRole('row').filter({ hasText: projectName })
-    await row.getByRole('button', { name: 'Remove', exact: true }).click()
+    await row.getByRole('button', { name: /Actions/ }).click()
+    await page.getByRole('menuitem', { name: 'Remove', exact: true }).click()
     await page.getByRole('button', { name: 'Unregister', exact: true }).click()
     await expect(page.getByText(`Unregistered ${projectName}; files were not touched.`, { exact: true })).toBeVisible()
     await expect(row).toHaveCount(0)
@@ -320,17 +367,17 @@ test('unregister an initialized project without deleting files or runtime state 
 test('S-121.1: analytics overview summarizes events and adapter usage', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the installed Studio journey hook')
 
-  await page.goto(`${GATEWAY}/analytics/overview`)
+  await page.goto(`${GATEWAY}/p/analytics/overview`)
   await expect(page.getByRole('heading', { name: 'Analytics Overview', exact: true })).toBeVisible()
   await expect(page.getByText('Total Events', { exact: true })).toBeVisible()
   await expect(page.getByText('Event Types', { exact: true })).toBeVisible()
   await expect(page.getByText('Sources', { exact: true })).toBeVisible()
   await expect(page.getByText('Actors', { exact: true })).toBeVisible()
   await expect(page.getByText('LLM Usage', { exact: true })).toBeVisible()
-  await expect(page.getByText('Embeddings', { exact: true })).toBeVisible()
-  await expect(page.getByText('VectorStore', { exact: true })).toBeVisible()
-  await expect(page.getByText('Cache', { exact: true })).toBeVisible()
-  await expect(page.getByText('Storage', { exact: true })).toBeVisible()
+  await expect(page.getByRole('main').getByText('Embeddings', { exact: true })).toBeVisible()
+  for (const label of ['VectorStore', 'Cache', 'Storage']) {
+    await expect(page.getByText(label, { exact: true })).toHaveCount(0)
+  }
 })
 
 test('unavailable analytics service names its source and recovery command @S-125.5', async ({ page }) => {
@@ -339,11 +386,11 @@ test('unavailable analytics service names its source and recovery command @S-125
   const projectId = process.env.KB_STUDIO_PROJECT_ID
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
   await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId!)
-  await page.route(`**${projectServicePath(projectId!, 'rest', 'analytics/stats')}`, async (route) => {
+  await page.route(`**${projectServicePath(projectId!, 'rest', 'plugins/analytics/overview')}`, async (route) => {
     await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'unavailable' }) })
   })
 
-  await page.goto(`${GATEWAY}/analytics/overview`)
+  await page.goto(`${GATEWAY}/p/analytics/overview`)
   await expect(page.getByText('Analytics source unavailable', { exact: true })).toBeVisible()
   await expect(page.getByText('Source: REST API analytics endpoint.', { exact: false })).toBeVisible()
   await expect(page.getByText('kb-create doctor --platform-root <platform-root>', { exact: false })).toBeVisible()
@@ -362,8 +409,8 @@ test('unavailable gateway keeps Dashboard visible with recovery commands @S-120.
 
   await page.goto(`${GATEWAY}/`)
   await expect(page.getByRole('heading', { name: 'Intelligence Dashboard', exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
-  await expect(page.getByText('Gateway health is unavailable', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toHaveCount(0)
+  await expect(page.getByText('Gateway health', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Gateway unavailable', { exact: true })).toBeVisible()
   await expect(page.getByText('kb-create status --platform-root <platform-root>', { exact: false }).first()).toBeVisible()
   await expect(page.getByText('kb-create doctor --platform-root <platform-root>', { exact: false }).first()).toBeVisible()
@@ -381,10 +428,9 @@ test('S-122.2 and S-122.3: failed workflow detail carries its project and run to
   const projectId = process.env.KB_STUDIO_PROJECT_ID
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
   const previouslySelectedProject = `${projectId}-previous`
-  await page.addInitScript(({ requested, selected }) => {
-    localStorage.setItem('kb.workflow.projectId', requested)
+  await page.addInitScript((selected) => {
     localStorage.setItem('kb-studio-active-project', selected)
-  }, { requested: projectId!, selected: previouslySelectedProject })
+  }, previouslySelectedProject)
   await page.route(`**${projectServicePath(projectId!, 'workflow', 'runs/run-studio-diagnostic')}`, async (route) => {
     await route.fulfill({
       status: 200,
@@ -591,79 +637,79 @@ test('install Commit, inspect real changes, generate a plan, and uninstall it @S
 
 test('S-121.2-.5: filter real analytics events and inspect LLM usage by date and model', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the installed Studio journey hook')
-  const projectId = process.env.KB_STUDIO_PROJECT_ID
-  expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
-  await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId!)
-
-  const base = `${GATEWAY}${projectServicePath(projectId!, 'rest')}`
-  const seedResponse = await page.request.get(`${base}/analytics/events?type=llm.completion.completed&limit=10`)
+  const projectId = process.env.KB_STUDIO_PROJECT_ID!
+  expect(projectId).toBeTruthy()
+  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), projectId)
+  const base = `${GATEWAY}${projectServicePath(projectId, 'rest', 'plugins/analytics')}`
+  const seedResponse = await page.request.get(`${base}/events?type=llm.completion.completed&limit=10`)
   expect(seedResponse.ok()).toBe(true)
-  const seed = await seedResponse.json() as {
-    events?: Array<{
-      type: string
-      ts: string
-      source: { product: string; version: string }
-      actor?: { name?: string; type: string }
-      payload?: Record<string, unknown>
-    }>
+  const seed = await seedResponse.json() as { data: { events: Array<{ source: { product: string } }> } }
+  const source = seed.data.events[0]!.source.product
+  await page.goto(`${GATEWAY}/p/analytics/events`)
+  await expect(page.getByRole('heading', { name: 'Event Log' })).toBeVisible()
+  await page.getByRole('combobox', { name: 'Event type' }).click()
+  await page.getByRole('option', { name: 'llm.completion.completed', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Source' }).click()
+  await page.getByRole('option', { name: source, exact: true }).click()
+  const rows = page.getByRole('table', { name: 'Events' }).getByRole('row').filter({ has: page.getByRole('cell') })
+  await expect(rows.first()).toContainText('llm.completion.completed')
+  for (const row of await rows.all()) {
+    await expect(row).toContainText('llm.completion.completed')
+    await expect(row).toContainText(source)
   }
-  const completion = seed.events?.find(event => event.type === 'llm.completion.completed')
-  expect(completion, 'deterministic Commit generation should record a real completion event').toBeTruthy()
-  const source = completion!.source.product
-
-  await page.goto(`${GATEWAY}/analytics/events`)
-  await expect(page.getByRole('heading', { name: 'Event Log', exact: true })).toBeVisible()
-  const typeFilter = page.getByRole('combobox').nth(0)
-  await typeFilter.click()
-  await page.getByText('llm.completion.completed', { exact: true }).last().click()
-  const sourceFilter = page.getByRole('combobox').nth(1)
-  await sourceFilter.click()
-  await page.getByText(source, { exact: true }).last().click()
-  const filteredEventsRequest = page.waitForResponse(response => response.url().includes('/analytics/events?')
-    && response.url().includes('type=llm.completion.completed') && response.url().includes(`source=${encodeURIComponent(source)}`))
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
-  const filteredResponse = await filteredEventsRequest
-  expect(filteredResponse.ok()).toBe(true)
-  await expect(page.getByText('llm.completion.completed', { exact: true }).first()).toBeVisible()
-  await expect(page.getByText(source, { exact: true }).last()).toBeVisible()
-  const filteredRows = await page.locator('tbody tr').allTextContents()
-  expect(filteredRows.length).toBeGreaterThan(0)
-  for (const row of filteredRows) {
-    expect(row).toContain('llm.completion.completed')
-    expect(row).toContain(source)
-  }
-
-  await page.getByText('llm.completion.completed', { exact: true }).first().click()
+  await rows.first().getByRole('button', { name: 'llm.completion.completed' }).click()
   await expect(page.getByText('Payload', { exact: true })).toBeVisible()
-  await expect(page.getByText(source, { exact: true }).last()).toBeVisible()
-  await expect(page.getByText(`v${completion!.source.version}`, { exact: true })).toBeVisible()
-  await expect(page.getByText(new Date(completion!.ts).toLocaleString(), { exact: true })).toBeVisible()
-  if (completion!.actor?.name) await expect(page.getByText(completion!.actor.name, { exact: true })).toBeVisible()
-  await expect(page.getByText('e2e-deterministic', { exact: false }).last()).toBeVisible()
-
-  await page.goto(`${GATEWAY}/analytics/llm`)
-  await expect(page.getByRole('heading', { name: 'LLM Usage Analytics', exact: true })).toBeVisible()
-  const sevenDayRequest = page.waitForResponse(response => response.url().includes('/adapters/llm/usage?')
-    && response.url().includes('from=') && response.url().includes('to='))
-  await page.getByRole('combobox').first().click()
+  await page.goto(`${GATEWAY}/p/analytics/llm`)
+  await expect(page.getByRole('heading', { name: 'AI spend' })).toBeVisible()
+  await page.getByText('Last 30 days', { exact: true }).click()
+  const period = page.waitForResponse(r => r.url().includes('/plugins/analytics/report?') && new URL(r.url()).searchParams.get('days') === '7')
   await page.getByText('Last 7 days', { exact: true }).click()
-  const sevenDayResponse = await sevenDayRequest
-  expect(sevenDayResponse.ok()).toBe(true)
-  const rangeUrl = new URL(sevenDayResponse.url())
-  expect(Date.now() - Date.parse(rangeUrl.searchParams.get('from')!)).toBeLessThan(8 * 24 * 60 * 60 * 1000)
-
-  const dailyRequest = page.waitForResponse(response => response.url().includes('/adapters/llm/daily-stats?')
-    && response.url().includes('models=e2e-deterministic'))
-  await page.getByRole('combobox').nth(1).click()
-  await page.getByText(/e2e-deterministic \(/).click()
-  const dailyResponse = await dailyRequest
-  expect(dailyResponse.ok()).toBe(true)
-  expect(new URL(dailyResponse.url()).searchParams.get('models')).toBe('e2e-deterministic')
-  await expect(page.getByText('Usage by Model', { exact: true })).toBeVisible()
+  const report = (await (await period).json()).data
+  expect(report.models.some((row: { model: string }) => row.model === 'e2e-deterministic')).toBe(true)
+  await page.getByRole('combobox', { name: 'Model' }).press('ArrowDown')
+  const filtered = page.waitForResponse(r => new URL(r.url()).searchParams.get('model') === 'e2e-deterministic')
+  await page.getByText('e2e-deterministic', { exact: true }).last().click()
+  expect((await (await filtered).json()).data.models).toHaveLength(1)
   await expect(page.getByText('Daily Usage Trend', { exact: true })).toBeVisible()
-  const allModelsRequest = page.waitForResponse(response => response.url().includes('/adapters/llm/daily-stats?')
-    && !new URL(response.url()).searchParams.has('models'))
-  await page.locator('.ant-select-selection-item-remove').last().click()
-  const allModelsResponse = await allModelsRequest
-  expect(allModelsResponse.ok()).toBe(true)
+  await page.getByRole('button', { name: 'Clear model filter' }).click()
+})
+
+test('manage a disposable project from Studio @S-124.15 @S-124.16 @S-124.17', async ({ page }) => {
+  test.skip(!enabled || emptyProjectPhase, 'Requires a registered project on the installed host')
+  await signInIfSecured(page)
+  const folder = await mkdtemp(join(tmpdir(), 'studio-control-'))
+  const name = folder.split('/').at(-1)!
+  let id: string | undefined
+  try {
+    const response = await page.request.post(`${GATEWAY}/api/v1/projects`, { data: { path: folder, name } })
+    expect(response.ok()).toBeTruthy()
+    id = (await response.json()).data.id
+    await page.goto(`${GATEWAY}/projects`)
+    const row = page.getByRole('row').filter({ hasText: name })
+    const actions = row.getByRole('button', { name: /Actions/ })
+    await actions.click()
+    await page.getByRole('menuitem', { name: 'Start', exact: true }).click()
+    await expect(row).toContainText('Running', { timeout: 30000 })
+    await row.getByRole('button', { name: 'Switch' }).click()
+    await expect(row).toContainText('Current')
+    await actions.click()
+    await page.getByRole('menuitem', { name: 'Rename' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('textbox').fill(name + '-edited')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(row).toContainText(name + '-edited')
+    await page.reload()
+    await expect(row).toContainText('Current')
+    await expect(row).toContainText(name + '-edited')
+    await actions.click()
+    await page.getByRole('menuitem', { name: 'Restart' }).click()
+    await dialog.getByRole('button', { name: 'Restart' }).click()
+    await expect(dialog).toBeHidden({ timeout: 30000 })
+    await expect(row).toContainText('Running')
+    const entry = await page.request.get(`${GATEWAY}/api/v1/projects/${id}`)
+    expect((await entry.json()).data).toMatchObject({ id, name: name + '-edited', runtime: { state: 'ready' } })
+  } finally {
+    if (id) await page.request.delete(`${GATEWAY}/api/v1/projects/${id}`)
+    await rm(folder, { recursive: true, force: true })
+  }
 })

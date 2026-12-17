@@ -4,6 +4,10 @@ import type { PermissionSpec as ContractsPermissionSpec } from '@kb-labs/plugin-
  * Platform service permissions
  */
 export interface PlatformPermissions {
+  /** Governed Activity access. */
+  activity?: { read?: boolean | { sources: string[] }; publish?: boolean; update?: boolean };
+  /** Governed workspace lifecycle access. */
+  workspace?: NonNullable<ContractsPermissionSpec['platform']>['workspace'];
   /** LLM access */
   llm?: boolean | { models?: string[] };
   /** Vector store access */
@@ -56,6 +60,8 @@ export interface PlatformPermissions {
         kv?: boolean | { prefixes?: string[] };
         timeseries?: boolean | { metrics?: string[] };
       };
+  /** Governed analytics reads for declared event types and project views. */
+  analyticsRead?: NonNullable<ContractsPermissionSpec['platform']>['analyticsRead'];
   /** Analytics access */
   analytics?: boolean;
   /** Embeddings access */

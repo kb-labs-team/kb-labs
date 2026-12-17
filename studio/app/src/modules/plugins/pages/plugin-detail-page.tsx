@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import {
   UISkeleton,
   UIButton,
@@ -9,14 +9,17 @@ import {
   UIIcon,
   UIPage,
   UIPageHeader,
-  UIAlert,
 } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '@/providers/data-sources-provider';
-import { useInstallProjectPlugin, useProjectPlugins, useProjects } from '@kb-labs/studio-data-client';
+import { useProjectPlugins } from '@kb-labs/studio-data-client';
 import type { PluginManifestEntry } from '@kb-labs/studio-data-client';
-import { KBError } from '@kb-labs/studio-data-client';
-import { ProjectContextSelector } from '@/components/project-context-selector';
+import { useRegistryV2 } from '@/providers/registry-v2-provider';
+import { useAuth } from '@/auth/auth-provider';
+import { canManagePackage } from '../model/marketplace-access';
+import { MarketplaceInstallDialog, type MarketplaceInstallRequest } from '../components/marketplace-install-dialog';
+import { MarketplaceBackLink, permissionLabels } from '../components/marketplace-detail-helpers';
 import { useProjectContext } from '@/providers/project-context-provider';
+import { useMarketplaceVisit } from '../model/marketplace-recent';
 import { PluginAIAssistantModal } from '../components/plugin-ai-assistant-modal';
 import { PluginStatusStrip } from '../components/plugin-detail/plugin-status-strip';
 import { OverviewTab } from '../components/plugin-detail/overview-tab';
@@ -26,21 +29,20 @@ import { ChangelogTab } from '../components/plugin-detail/changelog-tab';
 import { RawManifestDrawer } from '../components/plugin-detail/raw-manifest-drawer';
 
 export function PluginDetailPage() {
-  const { pluginId: encodedPluginId } = useParams<{ pluginId: string }>();
+  const { pluginId: encodedPluginId, tab } = useParams();
+  const { search } = useLocation();
   const navigate = useNavigate();
-  const { plugins: pluginsSource, projectPlugins, projects } = useDataSources();
+  const { plugins: pluginsSource, projectPlugins } = useDataSources();
   const { projectId } = useProjectContext();
-  const { data: registeredProjects } = useProjects(projects);
-  const { data: installedPlugins, isLoading: installedPluginsLoading } = useProjectPlugins(projectPlugins, projectId);
-  const installProjectPlugin = useInstallProjectPlugin(projectPlugins, projectId);
+  const { registry } = useRegistryV2();
+  const canInstall = canManagePackage(useAuth(), 'plugin');
+  const { data: installedPlugins, isLoading: installedPluginsLoading, isError: inventoryError, refetch } = useProjectPlugins(projectPlugins, projectId);
   const [loading, setLoading] = useState(true);
   const [plugin, setPlugin] = useState<PluginManifestEntry | null>(null);
   const [apiBasePath, setApiBasePath] = useState<string>('');
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [manifestDrawerOpen, setManifestDrawerOpen] = useState(false);
-  const [installPending, setInstallPending] = useState(false);
-  const [installError, setInstallError] = useState<{ message: string; hint?: string } | null>(null);
-  const [installStatus, setInstallStatus] = useState<string | null>(null);
+  const [installRequest, setInstallRequest] = useState<MarketplaceInstallRequest | null>(null);
 
   // README state — loaded eagerly, Overview is the default tab
   const [readmeContent, setReadmeContent] = useState<string | null>(null);
@@ -56,6 +58,11 @@ export function PluginDetailPage() {
   const [hasChangelog, setHasChangelog] = useState<boolean | null>(null);
 
   const pluginId = encodedPluginId ? decodeURIComponent(encodedPluginId) : '';
+  const visitedPlugin = plugin?.pluginId === pluginId ? plugin : null;
+  useMarketplaceVisit(visitedPlugin?.manifest.display?.name || visitedPlugin?.manifest.id,
+    visitedPlugin ? 'plugin:' + visitedPlugin.pluginId : undefined,
+    visitedPlugin?.manifest.display?.icon ?? registry.plugins.find(item => item.pluginId === visitedPlugin?.pluginId)?.menus?.find(menu => !menu.parentId)?.icon);
+
 
   const loadPlugin = useCallback(async () => {
     try {
@@ -148,28 +155,10 @@ export function PluginDetailPage() {
   const displayName = display?.name || manifest.id;
   const installed = installedPlugins?.some((entry) => entry.id === plugin.pluginId) ?? false;
 
-  const handleInstall = async () => {
-    if (!projectId || !plugin || installPending || installed) return;
-    const projectName = registeredProjects?.find((entry) => entry.id === projectId)?.name ?? projectId;
-    // Plugin manifest metadata versions can differ from the package release version.
-    // Let Marketplace resolve the current release and pin that resolved package version.
-    const spec = plugin.pluginId;
-    setInstallPending(true);
-    setInstallError(null);
-    setInstallStatus(null);
-    try {
-      await installProjectPlugin.mutateAsync(spec);
-      setInstallStatus(`Installed ${displayName} for ${projectName}`);
-    } catch (error) {
-      const message = error instanceof KBError
-        ? error.message
-        : `Could not install ${displayName}.`;
-      const hint = error instanceof KBError ? error.hint : undefined;
-      setInstallError({ message, ...(hint ? { hint } : {}) });
-    } finally {
-      setInstallPending(false);
-    }
-  };
+  const installedEntry = installedPlugins?.find((entry) => entry.id === plugin.pluginId);
+  const page = installedEntry?.enabled
+    ? registry.plugins.find((entry) => entry.pluginId === plugin.pluginId)?.pages.find((entry) => !entry.route.includes(':'))
+    : undefined;
 
   const tabItems: UITabItem[] = [
     {
@@ -228,7 +217,7 @@ export function PluginDetailPage() {
       <UIPageHeader
         title={display?.name || manifest.id}
         description={display?.description}
-        icon={display?.icon}
+        icon={<UIIcon name={display?.icon || 'AppstoreOutlined'} />}
         breadcrumbs={[
           { title: 'Home', href: '/' },
           { title: 'Marketplace', href: '/marketplace' },
@@ -236,15 +225,13 @@ export function PluginDetailPage() {
         ]}
         actions={
           <>
-            <ProjectContextSelector ariaLabel="Project" />
-            <UIButton
-              variant="primary"
-              loading={installPending}
-              disabled={!projectId || installedPluginsLoading || installed}
-              onClick={handleInstall}
-            >
-              {installed ? `${displayName} Installed` : `Install ${displayName}`}
-            </UIButton>
+            {inventoryError ? <UIButton onClick={() => { void refetch(); }}>Retry inventory</UIButton> : page ? <UIButton variant="primary" onClick={() => navigate(page.route)}>Open</UIButton> : (
+              <UIButton variant="primary" disabled={!canInstall || !projectId || installedPluginsLoading || installed}
+                onClick={() => setInstallRequest({ kind: 'plugin', identity: plugin.pluginId, name: displayName,
+                  version: manifest.version, permissions: permissionLabels(permissions), source: 'gateway' })}>
+                {installed ? `${displayName} Installed` : `Install ${displayName}`}
+              </UIButton>
+            )}
             <UIButton
               icon={<UIIcon name="CodeOutlined" />}
               onClick={() => setManifestDrawerOpen(true)}
@@ -255,7 +242,6 @@ export function PluginDetailPage() {
             <UIButton
               icon={<UIIcon name="QuestionCircleOutlined" />}
               onClick={() => setAiModalOpen(true)}
-              variant="primary"
             >
               AI Assistant
             </UIButton>
@@ -264,23 +250,18 @@ export function PluginDetailPage() {
         tabs={
           <UITabs
             items={tabItems}
-            syncUrl={{ mode: 'path', basePath: `/marketplace/${encodeURIComponent(pluginId)}` }}
+            activeKey={tab && tabItems.some(item => item.key === tab) ? tab : 'overview'}
+            onChange={key => navigate({
+              pathname: `/marketplace/${encodeURIComponent(pluginId)}${key === 'overview' ? '' : '/' + key}`,
+              search,
+            })}
           />
         }
       >
         <PluginStatusStrip plugin={plugin} />
       </UIPageHeader>
-
-      {installStatus && <div role="status" style={{ marginBottom: 16 }}>{installStatus}</div>}
-      {installError && (
-        <UIAlert
-          variant="error"
-          message={installError.message}
-          description={installError.hint}
-          showIcon
-          style={{ marginBottom: 16 }}
-        />
-      )}
+      <MarketplaceBackLink />
+      {installRequest && <MarketplaceInstallDialog request={installRequest} onClose={() => setInstallRequest(null)} />}
 
       <RawManifestDrawer
         open={manifestDrawerOpen}

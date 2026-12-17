@@ -1021,13 +1021,14 @@ def read_coverage_result(result: CompletedProcess[str]) -> dict:
 
 
 def selectors_from_coverage(results: list[dict]) -> list[str]:
+    """Select entry points for active release cases and planned release evidence runs."""
     selected: set[str] = set()
     for coverage in results:
         mode = coverage.get("mode")
         if mode not in {"local", "secured"}:
             raise ValueError(f"unsupported QA coverage mode: {mode!r}")
         for case in coverage.get("cases", []):
-            if case.get("status") != "active" or case.get("release") is not True:
+            if case.get("status") not in {"active", "planned"} or case.get("release") is not True:
                 continue
             for step in case.get("steps", []):
                 for claim in step.get("claims", []):
@@ -1109,7 +1110,8 @@ def selection_from_coverage(results: list[dict], requested: str, *, mode: str | 
     root = resource_root()
     for coverage in results:
         for case in coverage.get("cases", []):
-            if case.get("status") != "active":
+            if (case.get("status") != "active"
+                    and not (case.get("status") == "planned" and case.get("release") is True)):
                 continue
             case_id = case.get("id")
             if not isinstance(case_id, str):
@@ -1224,7 +1226,15 @@ def runners_for_case_selection(results: list[dict], requested: str, mode: str) -
     return selected["runners"]
 
 
+def installer_matrix_cases(results: list[dict]) -> list[dict[str, str]]:
+    return [{"selector": selector, "mode": RUNNERS[selector].mode}
+            for selector in selectors_from_coverage(results)]
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--installer-matrix"]:
+        print(json.dumps(installer_matrix_cases(coverage_results())), flush=True)
+        return 0
     if sys.argv[1:] == ["--write-plan-baseline"]:
         root = resource_root()
         print_report_text(str(write_full_runner_plan_baseline(root)), flush=True)
@@ -1245,7 +1255,9 @@ def main() -> int:
     requested = ",".join(read_requested_cases(os.environ))
     if requested:
         mode = journey_value("KB_JOURNEY_SELECTION_MODE")
-        print_report_text(json.dumps(selection_from_coverage(
+        # The plan contains only case IDs, registered step names and runner names.
+        # Serialize it directly so text redaction cannot corrupt JSON keys.
+        print(json.dumps(selection_from_coverage(
             results, requested, mode=mode, requested_runners="" if mode else None)), flush=True)
     else:
         print_report_text(json.dumps(selectors_from_coverage(results)), flush=True)

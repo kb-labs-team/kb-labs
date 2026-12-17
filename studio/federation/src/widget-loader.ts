@@ -194,3 +194,18 @@ export async function loadPageComponent(
   // Unreachable
   throw new PageLoadError('Unreachable', remoteName, exposedModule);
 }
+
+/** Load a declared plugin module, including modules with named exports. */
+export async function loadPluginModule<T>(
+  remoteName: string,
+  exposedModule: string,
+  remoteEntryUrl: string,
+): Promise<T> {
+  if (!/^\.\/[A-Za-z0-9_/-]+$/.test(exposedModule) || exposedModule.includes('..')) {
+    throw new PageLoadError('Invalid plugin module entry', remoteName, exposedModule);
+  }
+  syncRemoteEntry(remoteName, remoteEntryUrl);
+  const module = await loadRemote<T>(`${remoteName}/${exposedModule.slice(2)}`);
+  if (!module) { throw new PageLoadError('Plugin module resolved to null', remoteName, exposedModule); }
+  return module;
+}

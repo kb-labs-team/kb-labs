@@ -81,6 +81,115 @@ def _file_fingerprints(root: Path, projects: tuple[Path, ...]) -> dict[str, str]
     return result
 
 
+def _resolved_package_closure(package_root: Path, installation_root: Path) -> dict:
+    """Resolve runtime dependencies using Node's ancestor node_modules lookup."""
+    boundary = installation_root.resolve()
+    memo: dict[Path, dict] = {}
+
+    def visit(directory: Path, ancestors: frozenset[Path]) -> dict:
+        directory = directory.resolve()
+        if not directory.is_relative_to(boundary):
+            raise RuntimeError("installed dependency resolves outside the active platform")
+        manifest = json.loads((directory / "package.json").read_text(encoding="utf-8"))
+        identity = {"name": manifest.get("name"), "version": manifest.get("version")}
+        if not all(isinstance(value, str) and value for value in identity.values()):
+            raise RuntimeError("installed dependency has no package identity")
+        if directory in ancestors:
+            return {"cycle": identity}
+        if directory in memo:
+            return memo[directory]
+        dependencies = manifest.get("dependencies", {})
+        optional = manifest.get("optionalDependencies", {})
+        peers = manifest.get("peerDependencies", {})
+        edges = {}
+        for name in sorted(set(dependencies) | set(optional) | set(peers)):
+            if not isinstance(name, str) or name.startswith(".") or ".." in name:
+                raise RuntimeError("invalid installed dependency name")
+            resolved = None
+            for parent in (directory, *directory.parents):
+                if not parent.is_relative_to(boundary):
+                    break
+                candidate = parent / "node_modules" / name
+                if (candidate / "package.json").is_file():
+                    resolved = candidate
+                    break
+            if resolved is None:
+                if name in dependencies and name not in optional:
+                    raise RuntimeError(f"installed runtime dependency {name} is missing")
+                edges[name] = None
+            else:
+                edges[name] = visit(resolved, ancestors | {directory})
+        result = {**identity, "dependencies": edges}
+        memo[directory] = result
+        return result
+
+    return visit(package_root, frozenset())
+
+
+def _installed_marketplace_adapter_snapshot(active_root: Path, package_name: str) -> dict:
+    """Read an installed Marketplace adapter's identity and runtime compatibility evidence."""
+    lock_path = active_root / layout_value('versionStatePaths.kb_marketplace_lock')
+    try:
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError("active platform Marketplace lock is unavailable or invalid") from error
+    adapters = lock.get("adapters") if isinstance(lock, dict) else None
+    if not isinstance(adapters, dict):
+        raise RuntimeError("active platform Marketplace lock has no adapter entries")
+    matches = []
+    for adapter_id, entry in adapters.items():
+        if not isinstance(adapter_id, str) or not isinstance(entry, dict):
+            raise RuntimeError("active platform Marketplace adapter entry is invalid")
+        if entry.get("package") == package_name:
+            matches.append((adapter_id, entry))
+            continue
+        resolved = entry.get("resolvedPath")
+        if not isinstance(resolved, str) or not resolved:
+            continue
+        relative_path = Path(resolved)
+        if relative_path.is_absolute() or ".." in relative_path.parts:
+            raise RuntimeError(f"Marketplace adapter {adapter_id} has an unsafe installed package path")
+        package_json_path = active_root / relative_path / "package.json"
+        try:
+            package_manifest = json.loads(package_json_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if package_manifest.get("name") == package_name:
+            matches.append((adapter_id, entry))
+    if len(matches) != 1:
+        raise RuntimeError(f"active platform must contain exactly one Marketplace adapter {package_name}; found {len(matches)}")
+    adapter_id, entry = matches[0]
+    resolved = entry.get("resolvedPath")
+    if not isinstance(resolved, str) or not resolved:
+        raise RuntimeError(f"Marketplace adapter {package_name} has no installed package path")
+    relative_path = Path(resolved)
+    if relative_path.is_absolute() or ".." in relative_path.parts:
+        raise RuntimeError(f"Marketplace adapter {package_name} has an unsafe installed package path")
+    package_root = active_root / relative_path
+    try:
+        package_manifest = json.loads((package_root / "package.json").read_text(encoding="utf-8"))
+        adapter_manifest = json.loads((package_root / "dist/manifest.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"Marketplace adapter {package_name} package or manifest is unavailable") from error
+    if (package_manifest.get("name") != package_name
+            or package_manifest.get("version") != entry.get("version")):
+        raise RuntimeError(f"Marketplace adapter {package_name} package identity differs from its active lock")
+    compatibility = adapter_manifest.get("compatibility")
+    if compatibility is not None and not isinstance(compatibility, dict):
+        raise RuntimeError(f"Marketplace adapter {package_name} has invalid compatibility metadata")
+    return {
+        "id": adapter_id,
+        "source": entry.get("source"),
+        "package": package_name,
+        "version": entry["version"],
+        "dependencies": package_manifest.get("dependencies", {}),
+        "optionalDependencies": package_manifest.get("optionalDependencies", {}),
+        "peerDependencies": package_manifest.get("peerDependencies", {}),
+        "compatibility": compatibility,
+        "closure": _resolved_package_closure(package_root, active_root),
+    }
+
+
 def _database_rows(root: Path) -> dict[str, dict[str, int]]:
     rows: dict[str, dict[str, int]] = {}
     for path in root.rglob("*.sqlite"):
@@ -96,6 +205,23 @@ def _database_rows(root: Path) -> dict[str, dict[str, int]]:
         except sqlite3.Error as error:
             raise RuntimeError(f"cannot verify persisted SQLite rows in {path}: {error}") from error
     return rows
+
+
+def _write_update_marker(database: Path, marker: str) -> None:
+    if not database.is_file():
+        raise RuntimeError(f"persisted SQLite database is missing: {database}")
+    with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=rw", uri=True, timeout=30)) as connection:
+        with connection:
+            connection.execute("CREATE TABLE IF NOT EXISTS journey_update_marker (marker TEXT PRIMARY KEY)")
+            connection.execute("INSERT INTO journey_update_marker (marker) VALUES (?)", (marker,))
+    _read_update_marker(database, marker)
+
+
+def _read_update_marker(database: Path, marker: str) -> None:
+    with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=30)) as connection:
+        row = connection.execute("SELECT marker FROM journey_update_marker WHERE marker = ?", (marker,)).fetchone()
+    if row != (marker,):
+        raise RuntimeError("post-update SQLite marker was not retained")
 
 
 def _retains_rows(before: dict[str, dict[str, int]], after: dict[str, dict[str, int]]) -> bool:
@@ -147,7 +273,9 @@ def run_platform_update_variant_steps(
     initial_receipt = json.loads(receipt_path.read_text())
     baseline_version = initial_receipt["plan"]["serviceGraph"]["platformVersion"]
     before_files: dict[str, str] = {}
+    update_marker: tuple[Path, str] | None = None
     before_rows: dict[str, dict[str, int]] = {}
+    before_marketplace_adapter: dict | None = None
     before_services: dict[str, bool] = {}
     before_project_settings: dict[str, dict] = {}
     workflow_id = ""
@@ -158,8 +286,12 @@ def run_platform_update_variant_steps(
         return run(args, cwd)
 
     def save_preservation_fixture() -> None:
-        nonlocal before_services
+        nonlocal before_services, before_marketplace_adapter
         _install_vibeproxy_adapter(kb_binary, run, project_a)
+        before_marketplace_adapter = _installed_marketplace_adapter_snapshot(
+            active_platform_root(platform_root), "@kb-labs/adapters-vibeproxy")
+        if before_marketplace_adapter["source"] != "marketplace":
+            raise RuntimeError("VibeProxy preservation fixture was not installed from Marketplace")
         for project in (project_a, project_b):
             installed = cli(kb_command([ "marketplace", "install", "@kb-labs/commit", "--json"], executable=kb_binary), project)
             _payload(installed, f"install preservation plugin in {project}")
@@ -421,6 +553,7 @@ def run_platform_update_variant_steps(
 
 
     def update_stopped_to_jump() -> None:
+        nonlocal update_marker
         _payload(cli([launcher, "stop", "--platform-root", root, "--json"]), "stop before jump update")
         for label, index in (("patch", patch_index), ("minor", minor_index), ("N+2", jump_index)):
             target = _target(index)
@@ -433,7 +566,21 @@ def run_platform_update_variant_steps(
                               f"status after stopped-host {label} update")
             if status.get("running") is True or status.get("installedVersion") != target:
                 raise RuntimeError(f"stopped-host {label} update started services or did not install its target")
+            if label == "N+2":
+                shared = (platform_root / layout_value("sharedStateDirectory")).resolve()
+                candidates = sorted(Path(path) for path in before_rows
+                                    if Path(path).resolve().is_relative_to(shared))
+                if not candidates:
+                    raise RuntimeError("no shared SQLite database available for the post-update write")
+                database = candidates[0]
+                marker = f"journey-update-{project_a.name}-{target}"
+                _write_update_marker(database, marker)
+                update_marker = (database, marker)
             _payload(cli([launcher, "start", "--platform-root", root, "--json"]), f"start after {label} update")
+            if label == "N+2":
+                if update_marker is None:
+                    raise RuntimeError("post-update SQLite marker was not written")
+                _read_update_marker(*update_marker)
             status = _payload(cli([launcher, "status", "--platform-root", root, "--json"]), f"status after {label} start")
             if status.get("runningVersion") != target or status.get("installedVersion") != target:
                 raise RuntimeError(f"start did not bring up unified {label} target")
@@ -473,6 +620,9 @@ def run_platform_update_variant_steps(
                            "state:project-registered"))
 
     def verify_preservation_matrix() -> None:
+        if update_marker is None:
+            raise RuntimeError("post-update SQLite marker was not written")
+        _read_update_marker(*update_marker)
         after_files = _file_fingerprints(platform_root, (project_a, project_b))
         changed = [path for path, digest in before_files.items() if after_files.get(path) != digest]
         if changed:
@@ -481,6 +631,10 @@ def run_platform_update_variant_steps(
         if not _retains_rows(before_rows, after_rows):
             raise RuntimeError("update lost one or more persisted SQLite table rows")
         updated_receipt = json.loads(receipt_path.read_text())
+        active_adapter = _installed_marketplace_adapter_snapshot(
+            active_platform_root(platform_root), "@kb-labs/adapters-vibeproxy")
+        if before_marketplace_adapter is None or active_adapter != before_marketplace_adapter:
+            raise RuntimeError("compatible platform update changed the installed Marketplace adapter identity, dependency graph, or compatibility ranges")
         services = updated_receipt.get("plan", {}).get("serviceGraph", {}).get("services")
         after_services = ({service["id"]: service["required"] for service in services}
                           if isinstance(services, list) and all(
@@ -502,7 +656,8 @@ def run_platform_update_variant_steps(
 
     claim_step("verify project plugins, adapters, services, config, secrets, and persisted rows", "platform.update",
                  verify_preservation_matrix, cases=["S-023.10"],
-                 requires=("step:candidate provenance", "step:launcher version",
+                 requires=("step:update stopped host through patch, minor, and N+2 releases",
+                           "step:candidate provenance", "step:launcher version",
                            "flow:start platform host", "step:start host",
                            "step:prepare update preservation baseline",
                            "state:project-registered"))

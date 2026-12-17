@@ -142,6 +142,7 @@ export class SessionManager {
     name?: string;
     planId?: string;
     sessionId?: string;
+    branchSource?: { sessionId: string; turnId: string };
   }): Promise<AgentSessionInfo> {
     const sessionId = config.sessionId || `session-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     const now = new Date().toISOString();
@@ -153,6 +154,7 @@ export class SessionManager {
       agentId: config.agentId,
       name: config.name || this.generateSessionName(config.task),
       planId: config.planId,
+      branchSource: config.branchSource,
       workingDir: this.workingDir,
       createdAt: now,
       updatedAt: now,
@@ -909,7 +911,7 @@ export class SessionManager {
    * Create user turn with task/question
    * Called when user submits a task to agent
    */
-  async createUserTurn(sessionId: string, task: string, runId: string, clientId?: string): Promise<Turn> {
+  async createUserTurn(sessionId: string, task: string, runId: string, clientId?: string, threadSenderId?: string): Promise<Turn> {
     const sequence = await this.reserveNextTurnSequence(sessionId);
     const timestamp = new Date().toISOString();
 
@@ -932,6 +934,7 @@ export class SessionManager {
       metadata: {
         agentId: 'user',
         ...(clientId ? { clientId } : {}),
+        ...(threadSenderId ? { threadSenderId } : {}),
       },
     };
 

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
 import type { ILogger } from '@kb-labs/core-platform';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
@@ -34,8 +35,13 @@ export function registerCronAPI(options: CronAPIOptions): void {
       { schema: { tags: ['Cron'], summary: `${action} a project cron` } },
       async (request, reply) => {
         try {
+          const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
+          if (process.env.GATEWAY_INTERNAL_SECRET && identity.kind !== 'identity') {
+            return reply.code(401).send({ error: 'Authenticated project identity is required.' });
+          }
+          const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
           const data = await observability.observeOperation(`workflow.cron.${action}`, () =>
-            hostService.setCronEnabled(request.params.id, enabled));
+            tenantId ? hostService.setCronEnabled(request.params.id, enabled, tenantId) : hostService.setCronEnabled(request.params.id, enabled));
           return ok(data);
         } catch (error) {
           if (error instanceof CronMutationRefusedError) { return fail(reply, { code: error.code, message: error.message }); }

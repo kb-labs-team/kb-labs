@@ -18,6 +18,98 @@ RUNNER = ROOT / "e2e" / "journey" / "run.sh"
 class JourneyNativeLaneTests(unittest.TestCase):
     """The native lane declares no container runtime; the registry owner runs Verdaccio natively."""
 
+    def test_release_matrix_preserves_artifact_scopes_when_collecting_reports(self):
+        workflow = (ROOT / ".github/workflows/reusable-installer-journey.yml").read_text()
+        for mode in ("local", "secured"):
+            restore = workflow.split(f"- name: Restore {mode} journey results", 1)[1].split("- name:", 1)[0]
+            self.assertIn(f"pattern: service-journey-results-{mode}-*", restore)
+            self.assertIn(f"path: .journey/reports/{mode}", restore)
+        self.assertNotIn("merge-multiple: true", workflow)
+        self.assertIn("--reports .journey/reports/local", workflow)
+
+    def test_candidate_artifact_inventory_excludes_os_specific_devkit_build_output(self):
+        workflow = (ROOT / ".github/workflows/reusable-installer-journey.yml").read_text()
+        artifact = workflow.split("name: installer-journey-candidate", 1)[1].split("retention-days:", 1)[0]
+        self.assertIn("e2e/packages/*.tgz", artifact)
+        self.assertIn(".journey/release/**", artifact)
+        self.assertNotIn("tools/kb-devkit/kb-devkit", artifact)
+
+    def test_native_registry_owner_detects_zombie_without_waiting_on_it_as_live(self):
+        script = (
+            f'source "{ROOT}/e2e/journey/candidate-services.sh"; '
+            'sleep 0.05 & child=$!; sleep 0.2; '
+            'if journey_native_registry_owner_running "$child" /bin/sleep; then exit 9; fi; '
+            'wait "$child"'
+        )
+        result = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True,
+                                text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_native_dependency_install_isolated_and_stops_its_owned_registry(self):
+        with tempfile.TemporaryDirectory(prefix="journey-native-dependencies-") as temporary:
+            root = Path(temporary)
+            home = root / "home"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            audit = root / "environment.jsonl"
+            stopped = root / "registry-stopped"
+            fake = """#!/usr/bin/env python3
+import http.server, json, os, signal, sys
+with open(os.environ['AUDIT_FILE'], 'a', encoding='utf-8') as stream:
+    stream.write(json.dumps({key: os.environ.get(key) for key in ('HOME','TMPDIR','XDG_DATA_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME')}) + '\\n')
+args = sys.argv[1:]
+port = int(args[args.index('--listen') + 1].rsplit(':', 1)[1])
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b'{}')
+    def log_message(self, *args): pass
+server = http.server.HTTPServer(('127.0.0.1', port), Handler)
+def stop(_signum, _frame):
+    open(os.environ['STOP_FILE'], 'w').write('stopped')
+    os._exit(0)
+signal.signal(signal.SIGTERM, stop)
+server.serve_forever()
+"""
+            for name in ("npx", "pnpm", "corepack"):
+                path = bin_dir / name
+                if name == "npx":
+                    path.write_text(fake, encoding="utf-8")
+                else:
+                    path.write_text("#!/usr/bin/env python3\nimport json, os\n"
+                                    "with open(os.environ['AUDIT_FILE'], 'a') as f: f.write(json.dumps({k: os.environ.get(k) for k in ('HOME','TMPDIR','XDG_DATA_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME')})+'\\n')\n",
+                                    encoding="utf-8")
+                    if name == "pnpm":
+                        path.write_text(path.read_text(encoding="utf-8") +
+                                        "raise SystemExit(int(os.environ.get('PNPM_EXIT', '0')))\n",
+                                        encoding="utf-8")
+                path.chmod(0o755)
+            env = isolated_environment(
+                home, bin_dir,
+                required_tools=("bash", "python3", "curl", "sed", "mktemp", "mkdir", "rm", "dirname",
+                                "kill", "sleep", "env", "ps", "lsof", "cat", "pwd"),
+                overrides={"AUDIT_FILE": str(audit), "STOP_FILE": str(stopped),
+                           "TMPDIR": str(root / "ambient-tmp"), "RUNNER_TEMP": str(root / "runner-temp")},
+            )
+            result = subprocess.run(["bash", str(ROOT / "e2e/journey/install-workspace-dependencies.sh"), "--native"],
+                                    cwd=ROOT, env=env, capture_output=True, text=True, timeout=30, check=False)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(stopped.is_file(), result.stderr)
+            self.assertTrue((home / ".cache/kb-labs/journey-locks/kb-journey-native.lock").is_file())
+            rows = [json.loads(line) for line in audit.read_text().splitlines()]
+            self.assertGreaterEqual(len(rows), 2)
+            for row in rows:
+                for key in ("HOME", "TMPDIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+                    self.assertIn("kb-journey-native-deps.", row[key], (key, row[key]))
+            self.assertNotIn(str(root / "ambient-tmp"), audit.read_text())
+
+            failed_stop = root / "registry-stopped-after-install-failure"
+            failed_env = {**env, "PNPM_EXIT": "19", "STOP_FILE": str(failed_stop)}
+            failed = subprocess.run(
+                ["bash", str(ROOT / "e2e/journey/install-workspace-dependencies.sh"), "--native"],
+                cwd=ROOT, env=failed_env, capture_output=True, text=True, timeout=30, check=False)
+            self.assertEqual(failed.returncode, 19, failed.stdout + failed.stderr)
+            self.assertTrue(failed_stop.is_file(), failed.stderr)
+
     def test_native_smoke_declares_the_lane_instead_of_requiring_compose(self):
         with tempfile.TemporaryDirectory(prefix="journey-native-lane-") as temp:
             bin_dir = Path(temp) / "bin"
@@ -39,15 +131,16 @@ http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
             args_out = Path(temp) / "npx-args.txt"
             env = isolated_environment(
                 Path(temp) / "home", bin_dir,
-                required_tools=("bash", "python3", "curl", "sed", "mktemp", "mkdir", "rm", "dirname", "kill", "sleep", "env"),
+                required_tools=("bash", "python3", "curl", "sed", "mktemp", "mkdir", "rm", "dirname", "kill", "sleep", "env", "ps", "lsof", "cat"),
                 overrides={"NPX_ARGS_OUT": str(args_out), "RUNNER_TEMP": temp})
             script = (
                 'set -e\n'
                 f'source "{ROOT}/e2e/compose-owner.sh"\nsource "{ROOT}/e2e/journey/candidate-services.sh"\n'
                 f'journey_compose_init "{ROOT}" native\n'
+                'trap journey_stop_registry EXIT\n'
                 'journey_start_registry\n'
                 'curl --fail --silent "$JOURNEY_REGISTRY_HOST_URL/-/ping"\n'
-                'echo "lane=$JOURNEY_LANE_CONTAINER_RUNTIME compose=$COMPOSE_AVAILABLE"\n'
+                'echo "lane=$JOURNEY_LANE_CONTAINER_RUNTIME compose=$COMPOSE_AVAILABLE registry=$JOURNEY_REGISTRY_HOST_URL"\n'
                 'journey_stop_registry\n'
                 'echo stopped\n'
             )
@@ -55,9 +148,11 @@ http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
                                     text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("lane=none compose=0", result.stdout)
+            self.assertRegex(result.stdout, r"registry=http://127\.0\.0\.1:[1-9][0-9]*")
             self.assertIn("stopped", result.stdout)
             self.assertNotIn("Docker Compose", result.stderr)
             self.assertIn("verdaccio@5", args_out.read_text())
+            self.assertIn("127.0.0.1:0", args_out.read_text())
 
     def test_native_lane_registry_version_matches_the_compose_image(self):
         compose = (ROOT / "e2e" / "docker-compose.yml").read_text()
@@ -77,6 +172,55 @@ http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
                                     text=True, check=False)
             self.assertEqual(result.returncode, 2)
             self.assertIn("Journey registry needs Docker Compose", result.stderr)
+
+    # case: S-285.7
+    def test_native_candidate_origin_uses_owned_loopback_without_sudo_or_hosts_edits(self):
+        with tempfile.TemporaryDirectory(prefix="journey-native-origin-") as temporary:
+            root = Path(temporary)
+            workspace = root / "workspace"
+            bin_dir = root / "bin"
+            fixture = workspace / ".journey/release/journey-candidate/release-index.json"
+            binary = workspace / ".journey/release/2.120.1/kb-create-darwin-arm64"
+            fixture.parent.mkdir(parents=True)
+            binary.parent.mkdir(parents=True)
+            fixture.write_bytes(b'{"schema":"kb.create.release-index/v1"}\n')
+            binary.write_bytes(b"candidate-binary")
+            (workspace / "e2e/journey").mkdir(parents=True)
+            shutil.copy2(ROOT / "e2e/compose-owner.sh", workspace / "e2e/compose-owner.sh")
+            shutil.copy2(ROOT / "e2e/journey/candidate-services.sh", workspace / "e2e/journey/candidate-services.sh")
+            shutil.copy2(ROOT / "e2e/journey/native_origin.py", workspace / "e2e/journey/native_origin.py")
+            bin_dir.mkdir()
+            sudo_marker = root / "sudo-called"
+            fake_sudo = bin_dir / "sudo"
+            fake_sudo.write_text(f"#!/bin/sh\ntouch '{sudo_marker}'\nexit 97\n")
+            fake_sudo.chmod(0o755)
+            env = isolated_environment(
+                root / "home", bin_dir,
+                required_tools=("bash", "python3", "curl", "cat", "mktemp", "rm", "dirname", "kill", "sleep"),
+                overrides={"RUNNER_TEMP": str(root)},
+            )
+            script = (
+                'set -e; '
+                f'source "{workspace}/e2e/compose-owner.sh"; '
+                f'source "{workspace}/e2e/journey/candidate-services.sh"; '
+                f'journey_compose_init "{workspace}" native; '
+                'trap journey_stop_native_origin EXIT; '
+                'journey_start_native_origin; '
+                'printf "origin=%s\\n" "$JOURNEY_NATIVE_ORIGIN_URL"; '
+                'curl --fail --silent "$JOURNEY_NATIVE_ORIGIN_URL/journey-candidate/release-index.json"; '
+                'curl --fail --silent "$JOURNEY_NATIVE_ORIGIN_URL/2.120.1/kb-create-darwin-arm64"; '
+                'journey_stop_native_origin; trap - EXIT; '
+                'if curl --fail --silent "$JOURNEY_NATIVE_ORIGIN_URL/journey-candidate/release-index.json"; then exit 9; fi'
+            )
+            result = subprocess.run(["bash", "-c", script], cwd=workspace, env=env,
+                                    capture_output=True, text=True, check=False)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertRegex(result.stdout, r"origin=http://127\.0\.0\.1:\d+")
+            self.assertIn('{"schema":"kb.create.release-index/v1"}', result.stdout)
+            self.assertIn("candidate-binary", result.stdout)
+            self.assertFalse(sudo_marker.exists(), result.stderr)
+            self.assertNotIn("/etc/hosts", result.stdout + result.stderr)
 
 
 class JourneyComposeMountTests(unittest.TestCase):

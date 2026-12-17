@@ -6,13 +6,14 @@ import {
   UIInput,
   UIMessage,
   UIModal,
+  UISegmented,
 } from '@kb-labs/studio-ui-kit';
 import type { ProjectEntry } from '@kb-labs/core-contracts';
 import { KBError, useAddProject, useCreateProject } from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
 
 type ProjectMode = 'create' | 'connect';
-const PROJECT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const PROJECT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const WINDOWS_RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 
 function folderNameValidationError(value: string): string | null {
@@ -144,30 +145,22 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
 
   const formContent = (
       <div style={{ display: 'grid', gap: 16 }}>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <UIButton
-            disabled={pickerPending || busy}
-            variant={mode === 'create' ? 'primary' : 'default'}
-            onClick={() => {
-              setMode('create');
-              setSubmissionError(null);
-              setPickerError(false);
-            }}
-          >
-            Create new
-          </UIButton>
-          <UIButton
-            disabled={pickerPending || busy}
-            variant={mode === 'connect' ? 'primary' : 'default'}
-            onClick={() => {
-              setMode('connect');
-              setSubmissionError(null);
-              setPickerError(false);
-            }}
-          >
-            Connect existing
-          </UIButton>
-        </div>
+        <UISegmented
+          aria-label="Project setup mode"
+          block
+          disabled={pickerPending || busy}
+          options={[
+            { label: 'Create new', value: 'create' },
+            { label: 'Connect existing', value: 'connect' },
+          ]}
+          value={mode}
+          onChange={(value) => {
+            if (value !== 'create' && value !== 'connect') return;
+            setMode(value);
+            setSubmissionError(null);
+            setPickerError(false);
+          }}
+        />
 
         <label style={{ display: 'grid', gap: 6 }}>
           Project name (optional)

@@ -1,0 +1,11 @@
+{
+  "name": "@kb-labs/e2e-activity-publisher",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "./dist/manifest.js",
+  "files": ["dist"],
+  "kb": { "manifest": "./dist/manifest.js", "requiredOutputs": ["./dist/manifest.json", "./dist/commands/*.js"] },
+  "peerDependencies": { "@kb-labs/sdk": "^2.120.1" },
+  "scripts": { "build": "node ./build.mjs" },
+  "license": "UNLICENSED"
+}

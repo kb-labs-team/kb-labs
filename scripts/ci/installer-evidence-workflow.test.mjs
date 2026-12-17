@@ -12,7 +12,7 @@ const workflow = load(readFileSync(path.join(root, '.github/workflows/reusable-i
 
 test('installer journey uploads v3 case records and relative evidence artifacts for restoration', () => {
   const upload = workflow.jobs.journey.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
-  const restore = workflow.jobs.coverage.steps.find(step => step.name === 'Restore journey results');
+  const restores = ['local', 'secured'].map(mode => workflow.jobs.coverage.steps.find(step => step.name === `Restore ${mode} journey results`));
 
   assert.ok(upload, 'journey job uploads retained results');
   assert.match(upload.if, /always\(\)/, 'results are uploaded after a journey failure');
@@ -25,8 +25,10 @@ test('installer journey uploads v3 case records and relative evidence artifacts 
     assert.ok(upload.with.path.includes(retainedPath), `upload must retain ${retainedPath}`);
   }
 
-  assert.equal(restore.with.path, '.journey/reports');
-  assert.equal(restore.with['merge-multiple'], true, 'restoration keeps report-relative evidence refs resolvable');
+  for (const [index, restore] of restores.entries()) {
+    assert.equal(restore.with.path, `.journey/reports/${['local', 'secured'][index]}`);
+    assert.notEqual(restore.with['merge-multiple'], true);
+  }
 });
 
 test('hosted PC-001 diagnostic runs independently of the legacy release gate', () => {
@@ -78,7 +80,7 @@ test('installer coverage errors print their structured diagnostics', (t) => {
   `);
 
   const compute = workflow.jobs.coverage.steps.find(step => step.name === 'Compute and validate full local and secured case coverage');
-  const run = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', compute.run], { cwd: directory, encoding: 'utf8' });
+  const run = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', compute.run.replaceAll('${{ inputs.require_secured }}', 'false')], { cwd: directory, encoding: 'utf8' });
 
   assert.equal(run.status, 1);
   assert.match(run.stderr, /Coverage diagnostics for local:/);
@@ -92,25 +94,26 @@ test('installer coverage collects completed evidence after another runner crashe
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const reports = path.join(directory, '.journey/reports');
   const cli = path.join(directory, 'cli/bin/dist');
-  mkdirSync(reports, { recursive: true });
+  mkdirSync(path.join(reports, 'local'), { recursive: true });
+  mkdirSync(path.join(reports, 'secured'), { recursive: true });
   mkdirSync(cli, { recursive: true });
-  writeFileSync(path.join(reports, 'service-local.json'), JSON.stringify({
+  writeFileSync(path.join(reports, 'local/service-local.json'), JSON.stringify({
     schema: 'kb.service-journey/v1', status: 'FAIL', steps: [{ name: 'runner crash', status: 'FAIL' }],
   }));
-  writeFileSync(path.join(reports, 'service-secured.json'), JSON.stringify({
+  writeFileSync(path.join(reports, 'secured/service-secured.json'), JSON.stringify({
     schema: 'kb.service-journey/v1', case_run: { schema: 'kb.qa-case-run/v2', mode: 'secured', claims: [] },
   }));
   writeFileSync(path.join(cli, 'bin.js'), `
     const args = process.argv.slice(2);
-    if (args[args.indexOf('--run') + 1] !== '.journey/reports/service-secured.json') process.exit(1);
+    if (args.includes('--run') && args[args.indexOf('--run') + 1] !== '.journey/reports/secured/service-secured.json') process.exit(1);
     const mode = args[args.indexOf('--mode') + 1];
     console.log(JSON.stringify({ ok: true, data: { schema: 'kb.qa-case-coverage/v1', mode, cases: [], releasePassed: false } }));
   `);
 
   const compute = workflow.jobs.coverage.steps.find(step => step.name === 'Compute and validate full local and secured case coverage');
-  const run = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', compute.run], { cwd: directory, encoding: 'utf8' });
+  const run = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', compute.run.replaceAll('${{ inputs.require_secured }}', 'false')], { cwd: directory, encoding: 'utf8' });
   assert.equal(run.status, 1);
-  assert.match(run.stderr, /no claim evidence.*service-local\.json/i);
+  assert.match(run.stderr, /Invalid local report.*service-local\.json/i);
   for (const mode of ['local', 'secured']) {
     const report = JSON.parse(readFileSync(path.join(reports, `case-coverage/case-coverage-${mode}.json`), 'utf8'));
     assert.equal(report.mode, mode);

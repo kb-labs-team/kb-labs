@@ -260,6 +260,9 @@ export const StepRunErrorSchema = z.object({
 })
 
 export const StepRunSchema = z.object({
+  activityId: z.string().min(1).optional(),
+  approvalInteractionId: z.string().min(1).optional(),
+  activityReceiptId: z.string().min(1).optional(),
   id: z.string().min(1),
   runId: z.string().min(1),
   jobId: z.string().min(1),
@@ -305,6 +308,16 @@ export const JobRunSchema = z.object({
   finishedAt: z.string().datetime().optional(),
   durationMs: z.number().int().nonnegative().optional(),
   attempt: z.number().int().nonnegative().default(0),
+  executionOwnerId: z.string().min(1).optional(),
+  terminationPending: z.boolean().optional(),
+  recoveryPending: z.boolean().optional(),
+  retryIntent: z.object({
+    attempt: z.number().int().positive(),
+    dueAt: z.number().int().nonnegative(),
+    state: z.enum(['pending', 'started']),
+    failedStepId: z.string().min(1).optional(),
+    ownerInstanceId: z.string().min(1).optional(),
+  }).optional(),
   concurrency: JobConcurrencySchema.optional(),
   retries: RetryPolicySchema.optional(),
   timeoutMs: TimeoutSchema.optional(),
@@ -334,6 +347,7 @@ export const RunTriggerSchema = z.object({
 })
 
 export const RunMetadataSchema = z.object({
+  workflowRegistrationId: z.string().uuid().optional(),
   idempotencyKey: IdempotencyKeySchema.optional(),
   concurrencyGroup: ConcurrencyGroupSchema.optional(),
   target: ExecutionTargetSchema.optional(),
@@ -391,6 +405,12 @@ export const ExecutionResultSchema = z.object({
 })
 
 export const RunSchema = z.object({
+  activityId: z.string().min(1).optional(),
+  activityTenantId: z.string().min(1).optional(),
+  activityParentId: z.string().min(1).optional(),
+  activityControlState: z.enum(['paused']).optional(),
+  activityControlReceiptId: z.string().optional(),
+  activityRetryNeedsSchedule: z.boolean().optional(),
   id: z.string().min(1),
   tenantId: TenantIdSchema, // ← Multi-tenancy support
   name: z.string().min(1),

@@ -1,0 +1,7 @@
+export const PLATFORM_ADMIN_PATHS = {
+  ROOT: '/admin/platform',
+  OVERVIEW: '/admin/platform/overview',
+  ADAPTERS: '/admin/platform/adapters',
+  CONFIGURATION: '/admin/platform/configuration',
+  API_ROUTES: '/admin/api-routes',
+} as const;

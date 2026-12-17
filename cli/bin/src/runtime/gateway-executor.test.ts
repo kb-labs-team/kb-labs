@@ -76,14 +76,14 @@ describe('secured project runtime command execution', () => {
     } as never;
 
     const exitCode = await executeViaGateway(client, {
-      commandId: 'commit:preview', projectId: 'prj_fixture', argv: ['--dry-run'], flags: { 'dry-run': true },
+      commandId: 'commit:preview', projectId: 'prj_fixture', cwd: '/external/worktree', argv: ['--dry-run'], flags: { 'dry-run': true },
       manifestCmd, resultWriter: (value) => written.push(value),
     });
 
     expect(exitCode).toBe(0);
     expect(execute).not.toHaveBeenCalled();
     expect(executeProject).toHaveBeenCalledWith('prj_fixture', {
-      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), pluginId: '@kb-labs/fixture', commandPath: 'commit preview', input: { argv: ['--dry-run'], flags: { 'dry-run': true } },
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), pluginId: '@kb-labs/fixture', commandPath: 'commit preview', cwd: '/external/worktree', input: { argv: ['--dry-run'], flags: { 'dry-run': true } },
     });
     expect(written).toEqual([{
       ok: true, data: { plan: { metadata: { llmUsed: true } }, applied: false },
@@ -108,7 +108,7 @@ describe('secured project runtime command execution', () => {
     const client = { execute, executeProject, cancel, subscribe: vi.fn(), ping: vi.fn(), close: vi.fn() } as unknown as IGatewayClient;
     const signalListenersBefore = new Set(process.listeners('SIGINT'));
     const running = executeViaGateway(client, {
-      commandId: 'commit:preview', projectId: 'prj_fixture', argv: [], flags: {},
+      commandId: 'commit:preview', projectId: 'prj_fixture', cwd: '/external/worktree', argv: [], flags: {},
       manifestCmd: { manifest: { id: '@kb-labs/fixture', group: 'fixture', segments: ['commit', 'preview'], v3Manifest: { id: '@kb-labs/fixture', cli: { commands: [{ path: 'commit preview', handler: './dist/run.js' }] } } } } as never,
       resultWriter: vi.fn(),
     });
@@ -134,7 +134,7 @@ describe('secured project runtime command execution', () => {
     const client = { execute: vi.fn(async function* () {}), executeProject, cancel, subscribe: vi.fn(), ping: vi.fn(), close: vi.fn() } as unknown as IGatewayClient;
     const listenersBefore = new Set(process.listeners('SIGINT'));
     const running = executeViaGateway(client, {
-      commandId: 'commit:preview', projectId: 'prj_fixture', argv: [], flags: {},
+      commandId: 'commit:preview', projectId: 'prj_fixture', cwd: '/external/worktree', argv: [], flags: {},
       manifestCmd: { manifest: { id: '@kb-labs/fixture', group: 'fixture', segments: ['commit', 'preview'], v3Manifest: { id: '@kb-labs/fixture', cli: { commands: [{ path: 'commit preview', handler: './dist/run.js' }] } } } } as never,
       resultWriter: vi.fn(),
     });

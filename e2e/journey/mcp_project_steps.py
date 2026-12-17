@@ -9,14 +9,23 @@ import json
 import os
 import re
 import time
+import uuid
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlparse
 
-from invocations import catalogued_error_hint, invocation_context, read_ux_cli_result, run_command
+from invocations import (catalogued_error_hint, invocation_context, read_ux_cli_result, run_command,
+                         store_report_secret)
 from kb_invocation import kb_command, kb_login_shell
 from journey_resources import read_installed_platform_resource
 from journey_values import journey_value
 from service_steps import Journey
+
+PROJECT_B_MCP_FIXTURES = {
+    "@kb-labs/agents": "kb-labs-agents__agent_run",
+    "@kb-labs/quality": "kb-labs-quality__quality_stats_show",
+    "@kb-labs/steward": "kb-labs-steward__steward_project_list",
+    "@kb-labs/site-tools": "kb-labs-site-tools__site_page_create",
+}
 
 
 
@@ -455,6 +464,206 @@ def opaque_host_credential_mcp_rejection(project_id: str, cleanup_token: str) ->
     return failure
 
 
+def machine_token_mcp_catalog(project_id: str, cleanup_token: str) -> str | None:
+    """Use a disposable registered machine identity to list a project's MCP tools."""
+    from service_runner import BASE_URL, request as gateway_request
+
+    if not _isolated_journey_auth_store(BASE_URL):
+        return "machine MCP check requires an isolated local Journey auth store"
+
+    refresh_token: str | None = None
+    failure: str | None = None
+    try:
+        status, profile, _ = gateway_request(
+            "/auth/me", token=cleanup_token, step="resolve machine registration namespace",
+        )
+        namespace_id = profile.get("tenantId") if isinstance(profile, dict) else None
+        if status != 200 or not isinstance(namespace_id, str) or not namespace_id:
+            return f"authenticated Gateway profile did not provide a tenantId (HTTP {status})"
+
+        status, registration, _ = gateway_request(
+            "/auth/register", method="POST", token=cleanup_token,
+            payload={"name": "journey-mcp-machine-catalog", "capabilities": []},
+            step="register disposable MCP machine identity",
+        )
+        if status not in {200, 201} or not isinstance(registration, dict):
+            return f"machine identity registration returned HTTP {status}"
+        host_id = registration.get("hostId")
+        client_id = registration.get("clientId")
+        client_secret = registration.get("clientSecret")
+        if not all(isinstance(value, str) and value for value in (host_id, client_id, client_secret)):
+            return "machine identity registration omitted a required credential"
+
+        status, tokens, _ = gateway_request(
+            "/auth/token", method="POST",
+            payload={"clientId": client_id, "clientSecret": client_secret},
+            step="exchange disposable machine credentials",
+        )
+        access_token = tokens.get("accessToken") if isinstance(tokens, dict) else None
+        refresh_token = tokens.get("refreshToken") if isinstance(tokens, dict) else None
+        if status != 200 or not isinstance(access_token, str) or not access_token:
+            return f"machine credential exchange returned HTTP {status} without an access token"
+
+        status, body, _ = _request(
+            project_service_path(project_id, "mcp"), method="POST", token=access_token,
+            step="secured project MCP machine tools/list",
+            accept="application/json, text/event-stream",
+            payload={"jsonrpc": "2.0", "id": 4508, "method": "tools/list", "params": {}},
+        )
+        result = body.get("result") if isinstance(body, dict) else None
+        tools = result.get("tools") if isinstance(result, dict) else None
+        if status != 200 or not isinstance(tools, list) or not tools:
+            failure = f"machine access token did not receive a project MCP tool catalog (HTTP {status})"
+    except Exception as error:
+        failure = f"machine access token MCP check failed: {error}"
+    finally:
+        # Machine registrations belong to the isolated Journey store. Revoke the issued
+        # refresh token through the machine auth API, which owns this credential.
+        if refresh_token:
+            try:
+                status, _, _ = gateway_request(
+                    "/auth/logout/cli", method="POST", payload={"refreshToken": refresh_token},
+                    step="revoke disposable MCP machine refresh token",
+                )
+                if status != 200 and failure is None:
+                    failure = f"disposable machine session revocation returned HTTP {status}"
+            except Exception as error:
+                if failure is None:
+                    failure = f"disposable machine identity cleanup failed: {error}"
+    return failure
+
+
+def _isolated_journey_auth_store(base_url: str) -> bool:
+    home_value = os.environ.get("HOME")
+    platform_value = journey_value("KB_JOURNEY_PLATFORM_ROOT", "")
+    if not home_value or not platform_value:
+        return False
+    home = Path(home_value).resolve()
+    platform = Path(platform_value).resolve()
+    return (home.name.startswith("kb-journey-home-") and platform == home / "kb-platform"
+            and urlparse(base_url).hostname in {"localhost", "127.0.0.1", "::1"})
+
+
+def inactive_and_revoked_user_mcp(project_id: str, admin_token: str) -> str | None:
+    """Use a disposable invited member to verify inactive and revoked MCP auth rejection."""
+    from service_runner import BASE_URL, request as gateway_request
+
+    if not _isolated_journey_auth_store(BASE_URL):
+        return "disposable MCP member check requires an isolated local Journey auth store"
+
+    credential = uuid.uuid4().hex
+    member_email = f"journey-mcp-{credential}@example.test"
+    member_password = f"JourneyMcp-{credential}!"
+    store_report_secret(os.environ, "KB_JOURNEY_MCP_MEMBER_PASSWORD", member_password,
+                        "disposable MCP member password")
+    member_id: str | None = None
+    activation_attempted = False
+    failure: str | None = None
+
+    def exchange(member_token: str, step: str) -> tuple[int, dict, dict]:
+        return _request(
+            project_service_path(project_id, "mcp"), method="POST", token=member_token,
+            step=step, accept="application/json, text/event-stream",
+            payload={"jsonrpc": "2.0", "id": 4507, "method": "tools/list", "params": {}},
+        )
+
+    try:
+        status, invite, _ = gateway_request(
+            "/auth/invites", method="POST", token=admin_token,
+            payload={"email": member_email, "role": "member"},
+            step="invite disposable MCP auth member",
+        )
+        activation_url = invite.get("activationUrl") if isinstance(invite, dict) else None
+        activation_path = urlparse(activation_url).path if isinstance(activation_url, str) else ""
+        if status != 201 or "/activate/" not in activation_path:
+            return f"disposable MCP member invite returned HTTP {status} without an activation link"
+        activation_token = unquote(activation_path.rsplit("/activate/", 1)[1])
+        store_report_secret(os.environ, "KB_JOURNEY_MCP_INVITE_TOKEN", activation_token,
+                            "disposable MCP member activation token")
+        activation_attempted = True
+        status, activation, _ = gateway_request(
+            "/auth/activate", method="POST",
+            payload={"token": activation_token, "password": member_password},
+            step="activate disposable MCP auth member",
+        )
+        if status not in {200, 201} or not isinstance(activation, dict) or not activation.get("ok"):
+            return f"disposable MCP member activation returned HTTP {status} without success"
+        status, users, _ = gateway_request(
+            "/auth/users", token=admin_token, step="find disposable MCP member",
+        )
+        listed_users = users.get("users") if isinstance(users, dict) else None
+        if status == 200 and isinstance(listed_users, list):
+            member_id = next((user["userId"] for user in listed_users
+                              if isinstance(user, dict) and user.get("email") == member_email
+                              and isinstance(user.get("userId"), str)), None)
+        if not member_id:
+            return "secured Gateway did not list the newly invited disposable MCP member"
+
+        member_tokens: list[str] = []
+        for _ in range(2):
+            status, login, _ = gateway_request(
+                "/auth/login/cli", method="POST",
+                payload={"email": member_email, "password": member_password},
+                step="create disposable MCP member session",
+            )
+            token = login.get("accessToken") if isinstance(login, dict) else None
+            if status not in {200, 201} or not isinstance(token, str) or not token:
+                return f"disposable MCP member login returned HTTP {status} without an access token"
+            member_tokens.append(token)
+
+        status, _, _ = gateway_request(
+            f"/auth/users/{quote(member_id, safe='')}/disable", method="POST", token=admin_token,
+            payload={}, step="disable disposable MCP member",
+        )
+        if status != 200:
+            return f"disposable MCP member disable returned HTTP {status}"
+
+        status, inactive, _ = exchange(member_tokens[0], "MCP request with disabled user token")
+        error = inactive.get("error") if isinstance(inactive, dict) else None
+        if status != 401 or not isinstance(error, dict) or error.get("code") != "KB_AUTH_USER_INACTIVE":
+            failure = "project MCP did not reject a disabled user's token with KB_AUTH_USER_INACTIVE"
+
+        status, _, _ = gateway_request(
+            f"/auth/users/{quote(member_id, safe='')}/enable", method="POST", token=admin_token,
+            payload={}, step="re-enable disposable MCP member",
+        )
+        if status != 200:
+            return f"disposable MCP member re-enable returned HTTP {status}"
+
+        status, revoked, _ = exchange(member_tokens[1], "MCP request with revoked user session")
+        error = revoked.get("error") if isinstance(revoked, dict) else None
+        if status != 401 or not isinstance(error, dict) or error.get("code") != "KB_AUTH_SESSION_REVOKED":
+            failure = failure or "project MCP did not reject a disabled-and-re-enabled user's old token with KB_AUTH_SESSION_REVOKED"
+    except Exception as error:
+        failure = f"disposable MCP user auth check failed: {error}"
+    finally:
+        # The secured Journey's auth store is disposable. Leave no active member behind,
+        # including after the re-enable needed to distinguish inactive from revoked tokens.
+        if activation_attempted and not member_id:
+            try:
+                status, users, _ = gateway_request(
+                    "/auth/users", token=admin_token, step="find disposable member for cleanup",
+                )
+                if status == 200 and isinstance(users, dict) and isinstance(users.get("users"), list):
+                    member_id = next((user["userId"] for user in users["users"]
+                                      if isinstance(user, dict) and user.get("email") == member_email
+                                      and isinstance(user.get("userId"), str)), None)
+            except Exception:
+                pass
+        if member_id:
+            try:
+                status, _, _ = gateway_request(
+                    f"/auth/users/{quote(member_id, safe='')}/disable", method="POST", token=admin_token,
+                    payload={}, step="disable disposable MCP member after auth check",
+                )
+                if status != 200 and failure is None:
+                    failure = f"could not disable disposable MCP member after auth check (HTTP {status})"
+            except Exception as error:
+                if failure is None:
+                    failure = f"could not disable disposable MCP member after auth check: {error}"
+    return failure
+
+
 def secured_project_catalog_isolation(project_a: str, project_b: str, token: str) -> str | None:
     """Check authentication and project-scoped catalogs for S-199.5."""
     if not token:
@@ -699,6 +908,108 @@ def project_plugin_catalog_isolation(project_a: str, project_b: str, token: str)
         return "Project A's catalog omitted its project-only Review tool"
     if project_only_tool in catalogs[project_b]:
         return "Project B's catalog included Project A's Review tool"
+    return None
+
+
+def project_catalog_isolation_with_unknown(project_a: str, project_b: str, token: str) -> str | None:
+    """Verify distinct per-project MCP catalogs and that an unknown ID starts no runtime."""
+    if project_a == project_b:
+        return "Project A and Project B must be distinct registered projects"
+
+    catalogs: dict[str, set[str]] = {}
+    for project_id in (project_a, project_b):
+        with invocation_context(step_id="mcp.project-catalog-isolation"):
+            status, body, _ = _request(
+                project_service_path(project_id, "mcp"), method="POST", token=token,
+                step=f"Project {project_id} MCP tools/list",
+                accept="application/json, text/event-stream",
+                payload={"jsonrpc": "2.0", "id": 4513, "method": "tools/list", "params": {}},
+            )
+        result = body.get("result") if isinstance(body, dict) else None
+        tools = result.get("tools") if isinstance(result, dict) else None
+        if status != 200 or not isinstance(tools, list):
+            return f"Project {project_id} MCP tools/list returned HTTP {status} without a catalog"
+        catalogs[project_id] = {tool["name"] for tool in tools
+                                if isinstance(tool, dict) and isinstance(tool.get("name"), str)}
+
+    a_only_tool = "kb-labs-review__review_run"
+    if a_only_tool not in catalogs[project_a]:
+        return "Project A's MCP catalog omitted its project-only Review tool"
+    if a_only_tool in catalogs[project_b]:
+        return "Project B's MCP catalog included Project A's Review tool"
+    b_tools = set(PROJECT_B_MCP_FIXTURES.values()) & catalogs[project_b]
+    if not b_tools:
+        return "Project B's MCP catalog omitted its installed fixture plugin tool"
+    b_prefixes = {tool.split("__", 1)[0] + "__" for tool in b_tools}
+    if any(any(name.startswith(prefix) for prefix in b_prefixes) for name in catalogs[project_a]):
+        return "Project A's MCP catalog included Project B's fixture plugin tools"
+    if any(name.startswith("kb-labs-review__") for name in catalogs[project_b]):
+        return "Project B's MCP catalog included Project A's Review plugin tools"
+    shared_services = service_tool_names(DEFAULT_ENABLED_SERVICES) & catalogs[project_a] & catalogs[project_b]
+    if not shared_services:
+        return "Project catalogs omitted shared platform service tools"
+
+    unknown_project = f"__unregistered_project_mcp_probe_{uuid.uuid4().hex}__"
+    from service_runner import request_ux_success
+
+    def runtime_status() -> tuple[int, int, set[str]] | str:
+        status, health, _ = request_ux_success("/health", token=token)
+        project_runtimes = health.get("projectRuntimes") if isinstance(health, dict) else None
+        runtimes = project_runtimes.get("runtimes") if isinstance(project_runtimes, dict) else None
+        active = project_runtimes.get("active") if isinstance(project_runtimes, dict) else None
+        if status != 200 or not isinstance(active, int) or not isinstance(runtimes, list):
+            return f"Gateway health did not expose a project runtime snapshot (HTTP {status})"
+        ids = {runtime["projectId"] for runtime in runtimes
+               if isinstance(runtime, dict) and isinstance(runtime.get("projectId"), str)}
+        return status, active, ids
+
+    before = runtime_status()
+    if isinstance(before, str):
+        return before
+    with invocation_context(step_id="mcp.project-catalog-isolation"):
+        status, body, _ = _request(
+            project_service_path(unknown_project, "mcp"), method="POST", token=token,
+            step="unregistered project MCP tools/list",
+            accept="application/json, text/event-stream",
+            payload={"jsonrpc": "2.0", "id": 4514, "method": "tools/list", "params": {}},
+        )
+    error = body.get("error") if isinstance(body, dict) else None
+    if status != 404 or not isinstance(error, dict) or error.get("code") != "KB_PROJECT_UNKNOWN":
+        return "unregistered project MCP tools/list did not return KB_PROJECT_UNKNOWN"
+    if isinstance(body.get("result"), dict) and body["result"].get("tools"):
+        return "unregistered project MCP endpoint exposed a tool catalog"
+    after = runtime_status()
+    if isinstance(after, str):
+        return after
+    if unknown_project in after[2] or after[1] != before[1]:
+        return "unregistered project MCP request changed the Gateway runtime set, so runtime start was not ruled out"
+    return None
+
+
+def project_runtime_mcp_without_workflow() -> str | None:
+    """Start a disposable runtime with the workflow module omitted and query its real MCP endpoint."""
+    script = Path(__file__).with_name("project_runtime_mcp_without_workflow.mjs")
+    from installed_fixture import active_platform_root
+
+    platform = active_platform_root(Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)))
+    result = run_command(["node", str(script), str(platform)], timeout=180)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "no runtime diagnostic").strip()[-500:]
+        return f"project runtime without workflow failed ({result.returncode}): {detail}"
+    try:
+        evidence = json.loads(result.stdout)
+    except (TypeError, json.JSONDecodeError) as error:
+        return f"project runtime without workflow returned invalid probe evidence: {error}"
+    if not isinstance(evidence, dict) or evidence.get("ok") is not True:
+        return "project runtime without workflow did not report success"
+    if not isinstance(evidence.get("serviceTools"), int) or evidence["serviceTools"] < 0:
+        return "project runtime without workflow returned no generated service tool count"
+    if evidence.get("serviceTools") != evidence.get("expectedServiceTools"):
+        return "project runtime without workflow returned an unexpected service tool count"
+    if not isinstance(evidence.get("omittedWorkflowTools"), int) or evidence["omittedWorkflowTools"] <= 0:
+        return "project runtime without workflow did not verify any omitted workflow tools"
+    if evidence.get("workflowTools") != 0:
+        return "project runtime exposed workflow service tools although the workflow module was omitted"
     return None
 
 

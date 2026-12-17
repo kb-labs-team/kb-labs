@@ -5,6 +5,8 @@ import { openCatalog } from '../../../../../core/registry/dist/index.js'
 import { createErrorEnvelope } from '../../../../../core/platform/dist/index.js'
 import { MarketplaceService } from '../../../../../services/marketplace/core/dist/index.js'
 import { NpmPackageSource } from '../../../../../services/marketplace/npm/dist/index.js'
+import { LLMRouter } from '../../../../../core/llm-router/dist/index.js'
+import { ResourceBroker, InMemoryRateLimitBackend, createQueuedLLM } from '../../../../../core/resource-broker/dist/index.js'
 import { createExtensionStore } from '../../../../../core/extension-store/dist/index.js'
 
 const { createHash } = process.getBuiltinModule('node:crypto')
@@ -21,7 +23,7 @@ const adapterPackage = '@kb-labs/adapters-vibeproxy'
 const adapterVersion = '2.120.1'
 const model = 'gpt-6-luna'
 
-test('VibeProxy install, projected config, and host adapter loading @S-292.1 @S-293.1 @S-293.2 @S-293.3', async () => {
+test('VibeProxy install, projected config, and host adapter loading @S-292.1 @S-293.1 @S-293.2 @S-293.3 @S-293.5', async () => {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-vibeproxy-seam-'))
   const packDir = path.join(tempRoot, 'pack')
   const platformRoot = path.join(tempRoot, 'versions', 'v1')
@@ -149,6 +151,12 @@ test('VibeProxy install, projected config, and host adapter loading @S-292.1 @S-
     const llm = adapter.createAdapter(adapterConfig)
     const result = await llm.complete('Say hello')
     expect(result.content).toBe('seam response')
+    expect(requestedModel).toBe(model)
+
+    const broker = new ResourceBroker(new InMemoryRateLimitBackend())
+    broker.register('llm', { rateLimits: {}, executor: (_operation, args) => llm.complete(...args) })
+    const routed = new LLMRouter(createQueuedLLM(broker, llm), {})
+    expect((await routed.complete('Say hello')).content).toBe('seam response')
     expect(requestedModel).toBe(model)
 
     await unsetUserConfigValue({ filePath: configPath, path: ['platform', 'adapterOptions', 'llm', 'model'] })

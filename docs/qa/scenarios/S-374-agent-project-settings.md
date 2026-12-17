@@ -1,0 +1,33 @@
+---
+id: S-374
+title: Agents — Configure project skills, MCP servers and instructions
+persona: solo-developer
+area: agents
+priority: P1
+status: active
+release: false
+modes: [local]
+surfaces: [studio, api]
+---
+
+## User value
+
+As a developer I can inspect and manage the selected project's agent context
+and tool connections so I know what an agent can use before it runs.
+
+## Prerequisites
+
+Select a project with Agents enabled, root and nested AGENTS.md files, a
+project skill and an MCP test server. Prepare a second project for isolation.
+
+## Steps
+
+| # | Action | Expected |
+|---|---|---|
+| S-374.1 | Open Agent settings beside Archived chats. Switch among Skills, MCP servers and Instructions, then return to the chat. | One project-scoped settings page presents Skills, MCP servers and Instructions as keyboard-accessible tabs using shared Studio controls. The chat and draft are preserved. Switching projects shows only the selected project's settings. |
+| S-374.2 | View a skill's description and content, toggle it off and on, then type $ in the composer. | Skill content opens as rendered Markdown in a labelled dialog from its row, without frontmatter, and closes with the keyboard. Skill availability is visible. The agent receives descriptions of enabled skills for selection. Autocomplete offers enabled skills with descriptions and inserts the selected reference without sending the message. |
+| S-374.3 | Add an MCP server using the form or JSON, test it, inspect its tools, edit its configuration and allowed tools, then disable or remove it. | Stdio, SSE and streamable HTTP configurations are supported. Connection status, errors, allowed tools and estimated full-catalog definition tokens are visible. Large catalogs show selected and total counts with filtering and pagination. Secrets use platform references. |
+| S-374.4 | Ask the agent to list, add, test, inspect tools, update and remove MCP servers. Review a proposed change and decline it, then confirm a change. | Changes are proposed in chat and require explicit human confirmation. The complete allowed tool scope can be inspected before approval, with filtering and pagination for large lists. Starting a new process or activating a server in Full mode requires confirmation. Declined changes do not take effect. |
+| S-374.5 | List nested AGENTS.md files, read one, select Edit, change its Markdown and use the editor preview. Cancel, then edit and save. Inspect instructions for a directory. | Files and effective instructions render as Markdown. Edit exposes the shared Markdown editor with formatting preview. Cancel discards changes and Save persists the raw Markdown. File switching is unavailable during editing. Applicable instructions appear in root-to-directory order with estimated tokens. |
+| S-374.6 | Enable more than 32 tools on a project MCP server. Ask the agent to list servers, test and inspect a server, propose a change, then find a tool by name or description, inspect its parameters, and call it. Try a tool outside the allowlist. | The agent receives a bounded search and call interface for each large server catalog. Management responses show counts and available estimates without returning the full catalog. Search returns matching allowed tools and their schemas without executing them. Calls use the existing tool policy and reject unknown or unapproved tools. Smaller catalogs remain directly available. |
+| S-374.7 | Open an MCP server configuration on a short viewport and scroll through its fields. | Settings scroll within the full main workspace; the scrollbar is at its outer edge and all fields remain reachable. |

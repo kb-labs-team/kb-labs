@@ -6,7 +6,7 @@
 import type { NavigationCategory } from '../providers/settings-provider';
 import type { NavigationItem } from '@/components/ui';
 
-const PROTECTED_KEYS = new Set(['settings']);
+const PROTECTED_KEYS = new Set(['admin', 'settings']);
 
 /**
  * Apply user's category configuration to the flat navigation items list.
@@ -14,7 +14,7 @@ const PROTECTED_KEYS = new Set(['settings']);
  * - Items assigned to a category are grouped under that category's header
  * - Items not assigned to any category remain as top-level items (original order)
  * - Categories sorted by `order` field
- * - "settings" is protected — always last, never categorized
+ * - Administration and Settings are protected and always last
  * - Missing keys (removed plugin/module) are silently skipped
  * - Empty categories (all items removed) are omitted
  */
@@ -51,12 +51,14 @@ export function applyNavigationCategories(
 
   // 2. Categories sorted by order
   const sortedCategories = [...categories].sort((a, b) => a.order - b.order);
+  const groupedKeys = new Set<string>();
   for (const cat of sortedCategories) {
     const groupChildren: NavigationItem[] = [];
     for (const key of cat.itemKeys) {
       const item = itemsByKey.get(key);
-      if (item && !PROTECTED_KEYS.has(key)) {
+      if (item && !PROTECTED_KEYS.has(key) && !groupedKeys.has(key)) {
         groupChildren.push(item);
+        groupedKeys.add(key);
       }
     }
 
@@ -70,8 +72,8 @@ export function applyNavigationCategories(
     }
   }
 
-  // 3. Divider + protected items last (settings)
-  const protectedItems = items.filter(item => PROTECTED_KEYS.has(item.key));
+  // 3. Divider + protected items last (administration and settings)
+  const protectedItems = ['admin', 'settings'].flatMap(key => items.filter(item => item.key === key));
   if (protectedItems.length > 0) {
     result.push({ key: '__settings-divider', label: '', type: 'divider' });
     for (const item of protectedItems) {

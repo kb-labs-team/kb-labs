@@ -11,8 +11,10 @@ import type {
   LLMToolCallOptions,
   LLMToolCallResponse,
   LLMProtocolCapabilities,
+  LLMCapabilityOptions,
 } from '../adapters/llm.js';
 import type { IAnalytics } from '../adapters/analytics.js';
+import { priceLLMUsage, type UsagePricingConfig } from '../usage-pricing.js';
 
 /**
  * ILLM wrapper that tracks all LLM calls to analytics.
@@ -40,17 +42,18 @@ import type { IAnalytics } from '../adapters/analytics.js';
 export class AnalyticsLLM implements ILLM {
   constructor(
     private realLLM: ILLM,
-    private analytics: IAnalytics
+    private analytics: IAnalytics,
+    private pricing?: UsagePricingConfig
   ) {}
 
-  async getProtocolCapabilities(): Promise<LLMProtocolCapabilities> {
+  async getProtocolCapabilities(options?: LLMCapabilityOptions): Promise<LLMProtocolCapabilities> {
     if (!this.realLLM.getProtocolCapabilities) {
       return {
         cache: { supported: false },
         stream: { supported: true },
       };
     }
-    return this.realLLM.getProtocolCapabilities();
+    return this.realLLM.getProtocolCapabilities(options);
   }
 
   /**
@@ -66,7 +69,10 @@ export class AnalyticsLLM implements ILLM {
     // Track start
     await this.analytics.track('llm.completion.started', {
       requestId,
-      tier: metadata?.tier,
+      usageCategory: metadata?.usageCategory,
+        runId: metadata?.runId,
+        sessionId: metadata?.sessionId,
+        tier: metadata?.tier,
       provider: metadata?.provider,
       model: options?.model,
       cacheRequestedMode: metadata?.cacheDecisionTrace?.cacheRequestedMode,
@@ -88,9 +94,12 @@ export class AnalyticsLLM implements ILLM {
       const durationMs = Date.now() - startTime;
 
       // Track completion
-      const usageMetrics = buildUsageAnalytics(response);
+      const usageMetrics = buildUsageAnalytics(response, this.pricing);
       await this.analytics.track('llm.completion.completed', {
         requestId,
+        usageCategory: metadata?.usageCategory,
+        runId: metadata?.runId,
+        sessionId: metadata?.sessionId,
         tier: metadata?.tier,
         provider: metadata?.provider,
         model: response.model,
@@ -108,6 +117,9 @@ export class AnalyticsLLM implements ILLM {
       // Track error
       await this.analytics.track('llm.completion.error', {
         requestId,
+        usageCategory: metadata?.usageCategory,
+        runId: metadata?.runId,
+        sessionId: metadata?.sessionId,
         tier: metadata?.tier,
         provider: metadata?.provider,
         cacheRequestedMode: metadata?.cacheDecisionTrace?.cacheRequestedMode,
@@ -136,7 +148,10 @@ export class AnalyticsLLM implements ILLM {
 
     await this.analytics.track('llm.stream.started', {
       requestId,
-      tier: metadata?.tier,
+      usageCategory: metadata?.usageCategory,
+        runId: metadata?.runId,
+        sessionId: metadata?.sessionId,
+        tier: metadata?.tier,
       provider: metadata?.provider,
       model: options?.model,
       cacheRequestedMode: metadata?.cacheDecisionTrace?.cacheRequestedMode,
@@ -159,6 +174,11 @@ export class AnalyticsLLM implements ILLM {
 
       await this.analytics.track('llm.stream.completed', {
         requestId,
+        pricedCount: 0,
+        pricingSource: 'unknown',
+        usageCategory: metadata?.usageCategory,
+        runId: metadata?.runId,
+        sessionId: metadata?.sessionId,
         tier: metadata?.tier,
         provider: metadata?.provider,
         model: options?.model,
@@ -174,6 +194,9 @@ export class AnalyticsLLM implements ILLM {
     } catch (error) {
       await this.analytics.track('llm.stream.error', {
         requestId,
+        usageCategory: metadata?.usageCategory,
+        runId: metadata?.runId,
+        sessionId: metadata?.sessionId,
         tier: metadata?.tier,
         provider: metadata?.provider,
         cacheRequestedMode: metadata?.cacheDecisionTrace?.cacheRequestedMode,
@@ -211,7 +234,10 @@ export class AnalyticsLLM implements ILLM {
     // Track start
     await this.analytics.track('llm.chatWithTools.started', {
       requestId,
-      tier: metadata?.tier,
+      usageCategory: metadata?.usageCategory,
+        runId: metadata?.runId,
+        sessionId: metadata?.sessionId,
+        tier: metadata?.tier,
       provider: metadata?.provider,
       model: options?.model,
       cacheRequestedMode: metadata?.cacheDecisionTrace?.cacheRequestedMode,
@@ -235,9 +261,12 @@ export class AnalyticsLLM implements ILLM {
       const durationMs = Date.now() - startTime;
 
       // Track completion
-      const usageMetrics = buildUsageAnalytics(response);
+      const usageMetrics = buildUsageAnalytics(response, this.pricing);
       await this.analytics.track('llm.chatWithTools.completed', {
         requestId,
+        usageCategory: metadata?.usageCategory,
+        runId: metadata?.runId,
+        sessionId: metadata?.sessionId,
         tier: metadata?.tier,
         provider: metadata?.provider,
         model: response.model,
@@ -257,6 +286,9 @@ export class AnalyticsLLM implements ILLM {
       // Track error
       await this.analytics.track('llm.chatWithTools.error', {
         requestId,
+        usageCategory: metadata?.usageCategory,
+        runId: metadata?.runId,
+        sessionId: metadata?.sessionId,
         tier: metadata?.tier,
         provider: metadata?.provider,
         cacheRequestedMode: metadata?.cacheDecisionTrace?.cacheRequestedMode,
@@ -286,7 +318,10 @@ export class AnalyticsLLM implements ILLM {
     const cacheWriteTokens = response.usage.cacheWriteTokens ?? 0;
     const basePayload = {
       requestId,
-      tier: metadata?.tier,
+      usageCategory: metadata?.usageCategory,
+        runId: metadata?.runId,
+        sessionId: metadata?.sessionId,
+        tier: metadata?.tier,
       provider: metadata?.provider,
       cacheRequestedMode: trace.cacheRequestedMode,
       cacheAppliedMode: trace.cacheAppliedMode,
@@ -335,8 +370,13 @@ function generateRequestId(): string {
  *
  * See ADR-0041 for details: docs/adr/0041-llm-cost-calculation-fix.md
  */
-function buildUsageAnalytics(response: LLMResponse): Record<string, number> {
-  const model = response.model.toLowerCase();
+export function buildUsageAnalytics(response: LLMResponse, pricing?: UsagePricingConfig): {
+  promptTokens: number; completionTokens: number; totalTokens: number; cacheReadTokens: number;
+  providerCachedInputTokens: number | null; cacheWriteTokens: number; billablePromptTokens: number; billableTotalTokens: number;
+  estimatedSavedPromptTokens: number; pricedCount: 0 | 1; pricedCostUsd?: number;
+  pricingSource: import('../usage-pricing.js').PricingSource; estimatedCost?: number;
+  estimatedUncachedCost?: number; estimatedCacheSavingsUsd?: number;
+} {
   const promptTokens = response.usage.promptTokens;
   const completionTokens = response.usage.completionTokens;
   const cacheReadTokens = response.usage.cacheReadTokens ?? 0;
@@ -345,72 +385,13 @@ function buildUsageAnalytics(response: LLMResponse): Record<string, number> {
     response.usage.billablePromptTokens ?? Math.max(promptTokens - cacheReadTokens, 0);
   const totalTokens = promptTokens + completionTokens;
   const billableTotalTokens = billablePromptTokens + completionTokens;
-
-  const pricing = getPricing(model);
-
-  const normalInputTokens = Math.max(promptTokens - cacheReadTokens, 0);
-  const cachedInputTokens = cacheReadTokens;
-  const cachedInputRate = pricing.cachedInput ?? pricing.input;
-
-  const inputCost =
-    (normalInputTokens / 1_000_000) * pricing.input +
-    (cachedInputTokens / 1_000_000) * cachedInputRate;
-  const outputCost = (completionTokens / 1_000_000) * pricing.output;
-  const estimatedCost = inputCost + outputCost;
-
-  const uncachedInputCost = (promptTokens / 1_000_000) * pricing.input;
-  const uncachedOutputCost = outputCost;
-  const estimatedUncachedCost = uncachedInputCost + uncachedOutputCost;
-  const estimatedCacheSavingsUsd = Math.max(estimatedUncachedCost - estimatedCost, 0);
-  const estimatedSavedPromptTokens = Math.max(promptTokens - billablePromptTokens, 0);
-
-  return {
-    promptTokens,
-    completionTokens,
-    totalTokens,
-    cacheReadTokens,
-    cacheWriteTokens,
-    billablePromptTokens,
-    billableTotalTokens,
-    estimatedSavedPromptTokens,
-    estimatedCost,
-    estimatedUncachedCost,
-    estimatedCacheSavingsUsd,
-  };
-}
-
-function getPricing(model: string): { input: number; output: number; cachedInput?: number } {
-  // Pricing map (input / output per 1M tokens)
-  // Source: vendor public pricing pages (approx; keep updated when changing model lineup)
-  const pricing: Record<string, { input: number; output: number; cachedInput?: number }> = {
-    // OpenAI models (2025-01 pricing)
-    'gpt-4o-mini': { input: 0.15, output: 0.60, cachedInput: 0.075 },
-    'gpt-4o': { input: 2.50, output: 10.00, cachedInput: 1.25 },
-    'gpt-4-turbo': { input: 10.00, output: 30.00 },
-    'gpt-4': { input: 30.00, output: 60.00 },
-    'gpt-3.5-turbo': { input: 0.50, output: 1.50 },
-
-    // Claude models (2025-01 pricing)
-    // Cached input discounts vary by policy (5m/1h), conservative defaults:
-    // if unknown, keep cachedInput equal to input.
-    'claude-3-opus': { input: 15.00, output: 75.00 },
-    'claude-3-sonnet': { input: 3.00, output: 15.00 },
-    'claude-3-haiku': { input: 0.25, output: 1.25 },
-  };
-
-  // Sort keys by length (longest first) to match specific models before generic ones
-  // Example: 'gpt-4o-mini' should match before 'gpt-4o'
-  // This handles versioned names: 'gpt-4o-mini-2024-07-18' → 'gpt-4o-mini' ✅
-  const sortedKeys = Object.keys(pricing).sort((a, b) => b.length - a.length);
-
-  // Find matching pricing
-  let modelPricing = pricing['gpt-4o-mini']!; // Default to cheapest OpenAI model
-  for (const key of sortedKeys) {
-    if (model.includes(key)) {
-      modelPricing = pricing[key]!;
-      break;
-    }
-  }
-
-  return modelPricing;
+  const usage = { promptTokens, completionTokens, totalTokens, cacheReadTokens, providerCachedInputTokens: response.usage.cacheReadTokens ?? null, cacheWriteTokens,
+    billablePromptTokens, billableTotalTokens, estimatedSavedPromptTokens: Math.max(promptTokens - billablePromptTokens, 0) };
+  const priced = priceLLMUsage({
+    model: response.model, costUsd: response.costUsd, inputTokens: promptTokens,
+    cachedInputTokens: cacheReadTokens, outputTokens: completionTokens,
+  }, pricing);
+  return priced.pricedCount
+    ? { ...usage, ...priced, estimatedCost: priced.pricedCostUsd }
+    : { ...usage, ...priced };
 }

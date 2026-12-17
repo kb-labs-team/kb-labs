@@ -134,6 +134,7 @@ describe('Discovery Integration: install → discover → available', () => {
       plugins: {
         '@vendor/outside': {
           version: '1.0.0', integrity: computeIntegrity(JSON.stringify({ name: '@vendor/outside', version: '1.0.0' })),
+          artifactSha256: 'a'.repeat(64),
           package: '@vendor/outside', resolvedPath: path.relative(projectRoot, outsidePlugin), enabled: true,
           source: 'marketplace', marketplaceSource: 'npm', signatureStatus: 'unsigned',
         },
@@ -185,6 +186,7 @@ describe('Discovery Integration: install → discover → available', () => {
     lock.plugins['@vendor/marketplace'] = createMarketplaceEntry({
       version: '1.0.0', integrity: marketplace.integrity, resolvedPath: marketplace.relPath,
       package: '@vendor/marketplace', source: 'marketplace', primaryKind: 'plugin', provides: ['plugin'],
+      artifactSha256: 'a'.repeat(64),
       marketplaceSource: 'registry', signatureStatus: 'verified',
     });
     lock.plugins['@vendor/linked'] = createMarketplaceEntry({

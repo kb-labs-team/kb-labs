@@ -47,6 +47,8 @@ export type {
   LLMCacheScope,
   LLMStreamMode,
   LLMProtocolCapabilities,
+  LLMReasoningEffort,
+  LLMCapabilityOptions,
   LLMCacheCapability,
   LLMStreamCapability,
   LLMCacheDecisionTrace,
@@ -70,6 +72,8 @@ export {
 
 export type {
   IAnalytics,
+  IPluginAnalytics,
+  PluginAnalyticsDailyQuery,
   AnalyticsContext,
   AnalyticsEvent,
   EventsQuery,
@@ -89,7 +93,7 @@ export type {
   VectorFilter,
 } from '@kb-labs/core-platform/adapters';
 
-export type { IEmbeddings } from '@kb-labs/core-platform/adapters';
+export type { IEmbeddings, EmbeddingUsageResult } from '@kb-labs/core-platform/adapters';
 export type { ICache } from '@kb-labs/core-platform/adapters';
 export type { IConfig } from '@kb-labs/core-platform/adapters';
 export type { IStorage, StorageMetadata } from '@kb-labs/core-platform/adapters';

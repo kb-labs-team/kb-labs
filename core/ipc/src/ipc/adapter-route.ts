@@ -46,3 +46,16 @@ export function resolveIPCAdapter(
 
   return adapter;
 }
+
+/** Resolve a callable wire method without exposing host-only analytics reads. */
+export function resolveIPCMethod(adapterType: AdapterType, adapter: unknown, method: string): (...args: unknown[]) => unknown {
+  if ((adapterType === 'analytics' && !['track', 'identify', 'flush'].includes(method)) ||
+      (adapterType === 'analyticsReadHost' && !['getDailyStats', 'getEvents', 'getStats', 'getEventTypeStats'].includes(method))) {
+    throw new Error(`Method '${method}' is not exposed on adapter '${adapterType}'`);
+  }
+  const operation = (adapter as Record<string, unknown>)[method];
+  if (typeof operation !== 'function') {
+    throw new Error(`Method '${method}' not found on adapter '${adapterType}'`);
+  }
+  return operation as (...args: unknown[]) => unknown;
+}

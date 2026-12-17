@@ -78,19 +78,23 @@ export async function resolveCliGatewayTarget(
         hint: `Run "kb-create start --platform-root ${platformRoot}" and retry the command.`,
       }));
     }
+    if (!response.ok) {
+      throw new ErrorEnvelopeError(createErrorEnvelope('KB_HOST_UNREACHABLE', {
+        details: { address: new URL(gatewayUrl).origin },
+        hint: `Run "kb-create start --platform-root ${platformRoot}" and retry the command.`,
+      }));
+    }
     let identity: { installationId?: string } = {};
-    if (response.ok) {
-      try {
-        identity = decodeUxSuccessResult<{ installationId?: string }>(await response.json());
-      } catch {
-        throw new ErrorEnvelopeError(createErrorEnvelope('KB_HOST_IDENTITY_MISMATCH', {
-          details: {
-            expectedInstallationId: installation.id,
-            actualInstallationId: 'unknown',
-            expectedPlatformRoot: platformRoot,
-          },
-        }));
-      }
+    try {
+      identity = decodeUxSuccessResult<{ installationId?: string }>(await response.json());
+    } catch {
+      throw new ErrorEnvelopeError(createErrorEnvelope('KB_HOST_IDENTITY_MISMATCH', {
+        details: {
+          expectedInstallationId: installation.id,
+          actualInstallationId: 'unknown',
+          expectedPlatformRoot: platformRoot,
+        },
+      }));
     }
     if (identity.installationId !== installation.id) {
       throw new ErrorEnvelopeError(createErrorEnvelope('KB_HOST_IDENTITY_MISMATCH', {

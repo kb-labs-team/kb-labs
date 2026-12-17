@@ -1,0 +1,135 @@
+import { sessionScope, sessionTransport } from '../../src/rest/session-transport.js';
+import { InMemoryEventBus } from '@kb-labs/core-platform/inmemory';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, realpathSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const provider = vi.hoisted(() => ({
+  calls: [] as Array<{ messages: unknown; resolve: (value: unknown) => void }>,
+}));
+vi.mock('@kb-labs/sdk', async importOriginal => {
+  const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
+  return { ...actual,
+    useLLM: ({ tier }: { tier?: string }) => ({
+      getProtocolCapabilities: () => ({ reasoningEfforts: ['low', 'medium', 'high'] }),
+      chatWithTools: tier === 'small' ? undefined : (messages: unknown) => new Promise(resolve => provider.calls.push({ messages, resolve })),
+      complete: async () => ({ content: '{"risk":"low"}', usage: { promptTokens: 1, completionTokens: 1 } }),
+    }),
+    useActivity: () => undefined, useAnalytics: () => undefined, useCache: () => undefined,
+    useConfig: async () => undefined,
+    useLogger: () => ({ debug() {}, info() {}, warn() {}, error() {} }),
+  };
+});
+
+import run from '../../src/rest/handlers/run-handler.js';
+import { RunManager, type SessionBroadcastPayload } from '../../src/rest/run-manager.js';
+import { SessionManager } from '../../src/core/planning/session-manager.js';
+import { SessionControls } from '../../src/rest/session-controls.js';
+
+const roots: string[] = [];
+afterEach(() => {
+  provider.calls.length = 0;
+  for (const root of roots.splice(0)) { rmSync(root, { recursive: true, force: true }); }
+});
+function response(name: string, input: Record<string, unknown>) {
+  return { content: '', usage: { promptTokens: 1, completionTokens: 1 }, toolCalls: [{ id: 'tool', name, input }] };
+}
+function context(cwd: string) {
+  return { cwd, projectId: 'project', platform: { eventBus: new InMemoryEventBus(), logger: { debug() {}, info() {}, warn() {}, error() {} } } };
+}
+
+describe('project thread delivery through REST', () => {
+  // case: S-367.6
+  it('resolves sessions only in the current project regardless of execution directory', async () => {
+    const original = realpathSync(mkdtempSync(join(tmpdir(), 'thread-original-')));
+    const other = realpathSync(mkdtempSync(join(tmpdir(), 'thread-other-')));
+    roots.push(original, other);
+    const manager = new SessionManager(original);
+    const session = await manager.createSession({ mode: 'execute', task: 'Fixture', agentId: 'agent' });
+    const ctx = context(other) as unknown as Parameters<typeof run.execute>[0];
+    await expect(run.execute(ctx, { body: { sessionId: session.id, task: 'Continue', workingDir: original } } as Parameters<typeof run.execute>[1]))
+      .rejects.toThrow();
+    expect(provider.calls).toHaveLength(0);
+    const originalContext = context(original) as unknown as Parameters<typeof run.execute>[0];
+    const events: SessionBroadcastPayload[] = [];
+    const listener = (event: SessionBroadcastPayload) => { events.push(event); };
+    const unsubscribe = sessionTransport(originalContext.platform.eventBus).subscribe(sessionScope(originalContext), session.id, 'test', listener);
+    try {
+      await run.execute(originalContext, { body: { sessionId: session.id, task: 'Continue', workingDir: other } } as Parameters<typeof run.execute>[1]);
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(1));
+      provider.calls[0]!.resolve(response('report', { answer: 'Done', confidence: 1 }));
+      await vi.waitFor(() => expect(events.some(event => event.kind === 'run:completed')).toBe(true));
+      expect((await manager.getTurns(session.id)).some(turn => turn.type === 'user')).toBe(true);
+      expect(existsSync(join(other, '.kb', 'agents', 'sessions', session.id))).toBe(false);
+    } finally { unsubscribe(); }
+  });
+
+  // case: S-373.3
+  it('starts an idle target once and returns the same receipt on retry', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'thread-idle-')));
+    roots.push(root);
+    const ctx = context(root) as unknown as Parameters<typeof run.execute>[0];
+    const manager = new SessionManager(root);
+    const caller = await manager.createSession({ mode: 'execute', task: 'Caller', agentId: 'agent' });
+    const target = await manager.createSession({ mode: 'execute', task: 'Neighbor', agentId: 'agent' });
+    const events: SessionBroadcastPayload[] = [];
+    const listener = (event: SessionBroadcastPayload) => { events.push(event); };
+    const unsubscribe = sessionTransport(ctx.platform.eventBus).subscribe(sessionScope(ctx), caller.id, 'test', listener);
+    try {
+      await run.execute(ctx, { body: { sessionId: caller.id, task: 'Coordinate', toolPolicy: { mode: 'full' } } } as Parameters<typeof run.execute>[1]);
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(1));
+      const send = response('thread_send', { threadId: target.id, message: 'Review target task', idempotencyKey: 'idle-1' });
+      provider.calls[0]!.resolve(response('tool_search', { query: 'thread_send' }));
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(2));
+      provider.calls[1]!.resolve(send);
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(4));
+      const targetCall = provider.calls.slice(2).find(call => Array.isArray(call.messages) &&
+        call.messages.some((message: { role?: string; content?: string }) => message.role === 'user' && message.content?.includes('Review target task')));
+      const callerCall = provider.calls.slice(2).find(call => call !== targetCall);
+      expect(targetCall).toBeDefined();
+      expect(callerCall).toBeDefined();
+      callerCall!.resolve(send);
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(5));
+      expect((await manager.getTurns(target.id)).filter(turn => turn.metadata.threadSenderId === caller.id)).toHaveLength(1);
+      targetCall!.resolve(response('report', { answer: 'Reviewed', confidence: 1 }));
+      provider.calls[4]!.resolve(response('report', { answer: 'Sent', confidence: 1 }));
+      await vi.waitFor(() => expect(events.some(event => event.kind === 'run:completed')).toBe(true));
+      expect(provider.calls).toHaveLength(5);
+    } finally { unsubscribe(); }
+  }, 20000);
+
+  // case: S-373.3
+  it('queues once for a busy target and dispatches with agent attribution', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'thread-rest-')));
+    roots.push(root);
+    const ctx = context(root) as unknown as Parameters<typeof run.execute>[0];
+    const manager = new SessionManager(root);
+    const caller = await manager.createSession({ mode: 'execute', task: 'Caller', agentId: 'agent' });
+    const target = await manager.createSession({ mode: 'execute', task: 'Neighbor', agentId: 'agent' });
+    const targetEvents: SessionBroadcastPayload[] = [];
+    const listener = (event: SessionBroadcastPayload) => { targetEvents.push(event); };
+    const unsubscribe = sessionTransport(ctx.platform.eventBus).subscribe(sessionScope(ctx), target.id, 'test', listener);
+    try {
+      await run.execute(ctx, { body: { sessionId: target.id, task: 'Work' } } as Parameters<typeof run.execute>[1]);
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(1));
+      await run.execute(ctx, { body: { sessionId: caller.id, task: 'Send a review request', toolPolicy: { mode: 'full' } } } as Parameters<typeof run.execute>[1]);
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(2));
+      provider.calls[1]!.resolve(response('tool_search', { query: 'thread_send' }));
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(3));
+      provider.calls[2]!.resolve(response('thread_send', { threadId: target.id, message: 'Please review', idempotencyKey: 'review-1' }));
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(4));
+      const queued = await SessionControls.read(root, target.id);
+      expect(queued.pendingMessages).toHaveLength(1);
+      expect(queued.pendingMessages[0]).toMatchObject({ text: 'Please review', threadDelivery: { senderId: caller.id, lineage: [caller.id], policy: 'full' } });
+      provider.calls[3]!.resolve(response('report', { answer: 'Queued', confidence: 1 }));
+      provider.calls[0]!.resolve(response('report', { answer: 'Done', confidence: 1 }));
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(5), { timeout: 5000 });
+      const turns = await manager.getTurns(target.id);
+      expect(turns.some(turn => turn.metadata.threadSenderId === caller.id && turn.steps.some(step => step.type === 'text' && step.content === 'Please review'))).toBe(true);
+      provider.calls[4]!.resolve(response('report', { answer: 'Reviewed', confidence: 1 }));
+      await vi.waitFor(() => expect(targetEvents.filter(event => event.kind === 'run:completed')).toHaveLength(2));
+      expect((await SessionControls.read(root, target.id)).pendingMessages).toHaveLength(0);
+    } finally { unsubscribe(); }
+  }, 20000);
+});

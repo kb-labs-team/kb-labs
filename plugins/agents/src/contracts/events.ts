@@ -221,6 +221,9 @@ export interface ThinkingEndEvent extends AgentEventBase {
 export interface LLMEndEvent extends AgentEventBase {
   type: 'llm:end';
   data: {
+    model?: string;
+    cachedTokens?: number;
+    costUsd?: number;
     tokensUsed: number;
     /** Prompt tokens for this LLM call (for debugging). */
     promptTokens?: number;
@@ -384,6 +387,7 @@ export interface SubtaskEndEvent extends AgentEventBase {
   data: {
     subtaskId: string;
     success: boolean;
+    cancelled?: boolean;
     summary?: string;
   };
 }

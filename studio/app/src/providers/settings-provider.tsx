@@ -21,6 +21,7 @@ export interface UserSettings {
   };
   navigation: {
     categories: NavigationCategory[];
+    pinnedKeys: string[];
   };
 }
 
@@ -36,6 +37,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   },
   navigation: {
     categories: [],
+    pinnedKeys: [],
   },
 };
 
@@ -135,7 +137,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const importSettings = React.useCallback((jsonString: string) => {
     try {
       const parsed = JSON.parse(jsonString);
-      setSettings({ ...DEFAULT_SETTINGS, ...parsed });
+      setSettings({
+        ...DEFAULT_SETTINGS, ...parsed,
+        navigation: { ...DEFAULT_SETTINGS.navigation, ...(parsed.navigation || {}) },
+      });
     } catch {
       throw new Error('Invalid settings file');
     }

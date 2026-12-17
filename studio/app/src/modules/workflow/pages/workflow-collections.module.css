@@ -1,0 +1,81 @@
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2, 8px);
+  flex-wrap: wrap;
+  margin-bottom: var(--spacing-3, 12px);
+}
+
+.workflowNameLink {
+  color: var(--text-primary);
+  display: inline-block;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.workflowNameLink:hover {
+  color: var(--color-link);
+}
+
+.errorDisclosure {
+  min-width: 180px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.errorDisclosure summary {
+  cursor: pointer;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.45;
+}
+
+.errorDisclosure summary:focus-visible {
+  outline: 2px solid var(--border-focus, #5b8def);
+  outline-offset: 2px;
+}
+
+.errorDisclosure pre {
+  max-width: min(460px, 60vw);
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  font: 12px/1.5 var(--font-mono, monospace);
+}
+
+.definitionMeta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: var(--spacing-section);
+}
+
+.definitionInputs {
+  margin-bottom: var(--spacing-section);
+}
+
+.inputRow {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+@media (max-width: 640px) {
+  .inputRow {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

@@ -20,6 +20,9 @@ func childProcessIdentity(pid int) (child.ProcessIdentity, error) {
 	if err != nil {
 		return child.ProcessIdentity{}, err
 	}
+	if stat.processGroupID <= 0 {
+		return child.ProcessIdentity{}, fmt.Errorf("Linux process %d has no observable process group", pid)
+	}
 	return child.ProcessIdentity{PID: pid, Identity: strconv.FormatInt(stat.startTicks, 10), StartedAt: time.Unix(0, stat.startTicks)}, nil
 }
 
@@ -40,6 +43,11 @@ func childProcessGroupMembers(groupID int, rootStartedAt time.Time) ([]child.Pro
 				continue
 			}
 			return nil, fmt.Errorf("inspect Linux process %d for group membership: %w", pid, err)
+		}
+		// procfs leaves pgid at -1 when lock_task_sighand fails during exit.
+		// Such a task cannot be attributed to any live process group.
+		if stat.processGroupID < 0 {
+			continue
 		}
 		processes = append(processes, childProcessObservation{PID: pid, GroupID: stat.processGroupID, Identity: strconv.FormatInt(stat.startTicks, 10), StartedAt: time.Unix(0, stat.startTicks), State: stat.state})
 	}
@@ -67,6 +75,10 @@ func readChildProcStat(pid int) (childProcStat, error) {
 	if err != nil {
 		return childProcStat{}, err
 	}
+	return parseChildProcStat(pid, data)
+}
+
+func parseChildProcStat(pid int, data []byte) (childProcStat, error) {
 	open := strings.IndexByte(string(data), '(')
 	close := strings.LastIndexByte(string(data), ')')
 	if open < 1 || close <= open || close+2 >= len(data) {
@@ -81,7 +93,7 @@ func readChildProcStat(pid int) (childProcStat, error) {
 		return childProcStat{}, fmt.Errorf("/proc/%d/stat omits required process identity fields", pid)
 	}
 	processGroupID, err := strconv.Atoi(fields[2])
-	if err != nil || processGroupID < 0 {
+	if err != nil || processGroupID < -1 {
 		return childProcStat{}, fmt.Errorf("/proc/%d/stat has invalid process group", pid)
 	}
 	startTicks, err := strconv.ParseInt(fields[19], 10, 64)

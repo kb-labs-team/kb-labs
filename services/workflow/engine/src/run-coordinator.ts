@@ -155,6 +155,8 @@ export class RunCoordinator {
 
     const workflowRun: WorkflowRun = {
       id: runId,
+      ...(input.activityTenantId ? { activityTenantId: input.activityTenantId } : {}),
+      ...(input.activityParentId ? { activityParentId: input.activityParentId } : {}),
       name: input.spec.name,
       version: input.spec.version,
       status: 'queued',

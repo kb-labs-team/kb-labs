@@ -1,3 +1,5 @@
+import type { UsagePricingConfig, IPluginAnalytics } from '@kb-labs/core-platform';
+import { validateAnalyticsReadQuery, isBoundPluginAnalytics } from '@kb-labs/core-platform';
 /**
  * Adapter Registry — single source of truth for the platform adapter pipeline.
  *
@@ -288,14 +290,22 @@ const wrapNotifier: AdapterMiddlewareFn<INotifier> = (adapter, ctx) => {
  *   raw → [analyticsFactory] → [routerFactory] → [resourceBrokerFactory] → [postAssemblyFactory] → [governance] → plugin
  */
 export const ADAPTER_REGISTRY = {
+  activity: {
+    governance: {
+      strategy: 'wrap',
+      fn: (adapter: NonNullable<PlatformServices['activity']>, ctx) =>
+        ctx.permissions.platform?.activity ? adapter : createDeniedService('activity', ctx.pluginId),
+    },
+    ipc: { strategy: 'absent' },
+  },
   logger: {
     governance: { strategy: 'wrap', fn: wrapLogger },
     ipc: { strategy: 'local' },
   },
 
   llm: {
-    analyticsFactory: (raw: ILLM, analytics: IAnalytics) =>
-      new AnalyticsLLM(raw, analytics),
+    analyticsFactory: (raw: ILLM, analytics: IAnalytics, config: unknown) =>
+      new AnalyticsLLM(raw, analytics, (config as { _pricing?: UsagePricingConfig } | undefined)?._pricing),
     routerFactory: (raw: ILLM, config: unknown) => {
       // config includes { adapterLoader, logger, defaultTier, tierMapping, capabilities, ... }
       // assembled by loader.ts and passed through assemblyHook → assemblePlatform
@@ -314,8 +324,8 @@ export const ADAPTER_REGISTRY = {
   },
 
   embeddings: {
-    analyticsFactory: (raw: IEmbeddings, analytics: IAnalytics) =>
-      new AnalyticsEmbeddings(raw, analytics),
+    analyticsFactory: (raw: IEmbeddings, analytics: IAnalytics, config: unknown) =>
+      new AnalyticsEmbeddings(raw, analytics, (config as { _pricing?: UsagePricingConfig } | undefined)?._pricing),
     resourceBrokerFactory: (raw: IEmbeddings, broker: unknown) =>
       createQueuedEmbeddings(broker as IResourceBroker, raw),
     governance: { strategy: 'wrap', fn: wrapEmbeddings },
@@ -340,7 +350,30 @@ export const ADAPTER_REGISTRY = {
   },
 
   analytics: {
-    governance: { strategy: 'pass-through' },
+    governance: {
+      strategy: 'wrap',
+      fn: (adapter: PlatformServices['analytics'], ctx) => {
+        const grant = ctx.permissions.platform?.analyticsRead;
+        const types = grant?.types;
+        const scoped = isBoundPluginAnalytics(adapter) ? adapter as IPluginAnalytics : undefined;
+        return {
+          track: (event: string, properties?: Record<string, unknown>) => adapter.track(event, properties),
+          identify: (userId: string, traits?: Record<string, unknown>) => adapter.identify(userId, traits),
+          flush: () => adapter.flush(),
+          ...(grant?.projectEvents && scoped?.getEvents ? {
+            getEvents: (query: Parameters<NonNullable<typeof scoped.getEvents>>[0]) => scoped.getEvents!(query),
+          } : {}),
+          ...(grant?.projectStats && scoped?.getStats ? { getStats: () => scoped.getStats!() } : {}),
+          ...(grant?.projectStats && scoped?.getEventTypeStats ? {
+            getEventTypeStats: (query: { from: string; to: string }) => scoped.getEventTypeStats!(query),
+          } : {}),
+          ...(Array.isArray(types) && types.length > 0 && adapter.getDailyStats ? {
+            getDailyStats: (query: NonNullable<Parameters<NonNullable<typeof adapter.getDailyStats>>[0]>) =>
+              adapter.getDailyStats!(validateAnalyticsReadQuery(query, types)),
+          } : {}),
+        };
+      },
+    },
     ipc: {
       strategy: 'noop',
       create: () => ({

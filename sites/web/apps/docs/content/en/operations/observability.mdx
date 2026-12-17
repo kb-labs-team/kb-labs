@@ -1,7 +1,7 @@
 ---
 title: "Observability"
 description: "Logs, metrics, traces, and diagnostic events — how to see what's happening in a running platform."
-updatedAt: "2026-04-07"
+updatedAt: "2026-12-15"
 order: 2
 ---
 
@@ -209,7 +209,7 @@ analytics.getDailyStats({ groupBy, breakdownBy, metrics }); // time-series
 
 See [Adapters → IAnalytics](/adapters/interfaces/analytics) for the full query API.
 
-The REST service exposes these queries under the selected project at `/api/v1/projects/<project-id>/rest/analytics/*`. Replace `<project-id>` with the `id` returned by `kb project list --json`; Studio uses the same project-scoped route. See [REST API](/services/rest-api).
+The REST service exposes these queries under the selected project at `/api/v1/projects/<project-id>/rest/analytics/*`. Replace `<project-id>` with the `id` returned by `kb project list --json`; The Analytics plugin uses its own project-scoped routes for Studio. See [REST API](/services/rest-api).
 
 ### Analytics vs metrics
 
@@ -254,17 +254,19 @@ Diagnostic events are structured log entries with machine-readable `domain`, `ev
 
 All platform services emit diagnostics at bootstrap (when adapters fail to load), at runtime (when significant things fail), and at shutdown (when cleanup fails). They show up as regular log entries with the extra fields — no separate pipeline.
 
-## Studio dashboards
+## Studio analytics
 
-Studio has built-in dashboards that read from the analytics and metrics endpoints. Navigate to `/analytics` in Studio to see:
+Enable the Analytics plugin for the selected project, then open **Apps → Analytics**. Overview shows measured event totals and compares event types across adjacent seven-day UTC periods. Events lets you filter and inspect individual records. AI spend and Embeddings show daily usage, pricing coverage and a model breakdown for the selected period.
 
-- Events over time, grouped by type.
-- LLM usage (tokens, cost, models) over time.
-- Cache hit rates.
-- Workflow run durations and outcomes.
-- Per-tenant breakdowns (in multi-tenant deployments).
+The project plugin exposes its overview through the same project-scoped REST gateway used by Studio. Replace `PROJECT_ID` with the ID from `kb project list --json`.
 
-The dashboards are built on the same `useData` hook plugins use for their own pages. You can extend them by writing your own Studio plugin pages that query the analytics API — see [Plugins → Studio Pages](/plugins/studio-pages).
+```bash
+curl "http://localhost:4000/api/v1/projects/PROJECT_ID/rest/plugins/analytics/overview"
+```
+
+An in-memory analytics adapter reports that its history resets when the host restarts. Configure a persistent adapter to retain history. The overview displays the adapter's persistence notice and configuration hint when available.
+
+See [Plugins → Studio Pages](/plugins/studio-pages) for building additional plugin pages.
 
 ## Debugging a specific request
 

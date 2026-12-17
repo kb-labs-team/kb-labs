@@ -98,6 +98,18 @@ describe('DefaultExecutionPolicyLLM — policy merging', () => {
 // ── getProtocolCapabilities ───────────────────────────────────────────────────
 
 describe('getProtocolCapabilities', () => {
+  // case: S-368.5
+  it('forwards the selected model to the underlying capability probe', async () => {
+    const probe = vi.fn(async () => ({
+      cache: { supported: false }, stream: { supported: true }, reasoningEfforts: ['high' as const],
+    }));
+    const llm = mockLLM({ getProtocolCapabilities: probe });
+    const wrapper = new DefaultExecutionPolicyLLM(llm, {});
+    await expect(wrapper.getProtocolCapabilities({ model: 'custom-deep' })).resolves.toMatchObject({
+      reasoningEfforts: ['high'],
+    });
+    expect(probe).toHaveBeenCalledWith({ model: 'custom-deep' });
+  });
   it('delegates to underlying LLM when it has the method', async () => {
     const caps = { cache: { supported: true }, stream: { supported: true } };
     const llm = mockLLM({

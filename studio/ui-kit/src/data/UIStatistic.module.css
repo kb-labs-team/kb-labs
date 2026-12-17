@@ -1,0 +1,16 @@
+.statistic :global(.ant-statistic-title) {
+  margin-bottom: 4px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.statistic :global(.ant-statistic-content) {
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
+  font-variant-numeric: tabular-nums;
+}
+
+.statistic :global(.ant-statistic-content-value) {
+  font-variant-numeric: tabular-nums;
+}

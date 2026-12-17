@@ -74,6 +74,8 @@ jobs:
           path: e2e/packages/
           key: journey-batch-tgz-v2-${{ runner.os }}-${{ github.sha }}
       - uses: ./.github/actions/install-goreleaser
+      - name: Check public Docker Hub access
+        uses: ./.github/actions/journey-docker
       - id: batch
         name: Produce shared build and candidate
         env:
@@ -124,6 +126,8 @@ jobs:
         with:
           name: journey-build-candidate
           path: ${{ env.BATCH_PRODUCER_INPUT }}
+      - name: Check public Docker Hub access
+        uses: ./.github/actions/journey-docker
       - name: Run local journey stage
         run: node scripts/ci/journey-batch-selection.mjs run "$BATCH_SELECTION" -- e2e/journey/batch.sh mode local "$BATCH_PRODUCER_INPUT" "$BATCH_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -167,6 +171,8 @@ jobs:
         with:
           name: journey-build-candidate
           path: ${{ env.BATCH_PRODUCER_INPUT }}
+      - name: Check public Docker Hub access
+        uses: ./.github/actions/journey-docker
       - name: Run secured journey stage
         run: node scripts/ci/journey-batch-selection.mjs run "$BATCH_SELECTION" -- e2e/journey/batch.sh mode secured "$BATCH_PRODUCER_INPUT" "$BATCH_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

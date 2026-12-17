@@ -128,12 +128,13 @@ describe('createExtensionStore (real pnpm, temp-dir store, no real HOME)', () =>
     async () => {
       const fixture = await createFixturePackage({ name: 'sample-plugin', version: '1.0.0' });
       const expectedIntegrity = 'sha512-cmVnaXN0cnkgdGFyYmFsbCBieXRlcw==';
+      const expectedArtifactSha256 = 'a'.repeat(64);
       let observedIntegrity: string | undefined;
       const installer: PackageInstaller = {
         install: async (options) => {
           observedIntegrity = options.expectedIntegrity;
           await fs.mkdir(options.projectDir, { recursive: true });
-          return { integrity: expectedIntegrity, packageRoot: fixture };
+          return { integrity: expectedIntegrity, artifactSha256: expectedArtifactSha256, packageRoot: fixture };
         },
       };
       const store = createExtensionStore({ root: kbHome, installer });
@@ -148,9 +149,34 @@ describe('createExtensionStore (real pnpm, temp-dir store, no real HOME)', () =>
 
       expect(observedIntegrity).toBe(expectedIntegrity);
       expect(resolved.entry.integrity).toBe(expectedIntegrity);
+      expect(resolved.entry.artifactSha256).toBe(expectedArtifactSha256);
     },
     INSTALL_TIMEOUT,
   );
+
+  it('backfills only missing archive digests under the store lock', async () => {
+    const name = '@kb-labs/legacy-plugin';
+    const version = '1.0.0';
+    const integrity = 'sha512-c2hhMjUtdGVzdA==';
+    const entryDir = path.join(kbHome, 'store', 'entries', '@kb-labs+legacy-plugin@1.0.0');
+    const packageRoot = path.join(entryDir, 'node_modules', ...name.split('/'));
+    await fs.mkdir(packageRoot, { recursive: true });
+    await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ name, version }));
+    await fs.writeFile(path.join(entryDir, 'entry.json'), JSON.stringify({
+      schema: 'kb.store-entry/1', name, version, kind: 'plugin', integrity,
+      installedAt: new Date().toISOString(),
+    }));
+    const store = createExtensionStore({ root: kbHome });
+    const digest = 'b'.repeat(64);
+
+    const backfillArtifactSha256 = store.backfillArtifactSha256;
+    if (!backfillArtifactSha256) { throw new Error('extension store does not support verified artifact digest backfill'); }
+    const backfilled = await backfillArtifactSha256({ name, version, expectedIntegrity: integrity, artifactSha256: digest });
+    expect(backfilled.entry.artifactSha256).toBe(digest);
+    expect(JSON.parse(await fs.readFile(path.join(entryDir, 'entry.json'), 'utf8')).artifactSha256).toBe(digest);
+    await expect(backfillArtifactSha256({ name, version, expectedIntegrity: integrity, artifactSha256: 'c'.repeat(64) }))
+      .rejects.toBeInstanceOf(IntegrityMismatchError);
+  });
 
   it(
     'does not reinstall a version already in the store',

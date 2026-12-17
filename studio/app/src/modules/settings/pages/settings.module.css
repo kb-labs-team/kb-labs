@@ -1,0 +1,237 @@
+.page {
+  width: min(100%, 820px);
+  margin: 0 auto;
+  padding: 32px 24px 64px;
+  color: var(--text-primary);
+  font-family: var(--font-body);
+}
+
+.header {
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.header h1 {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  letter-spacing: -.025em;
+}
+
+.header p, .section p {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.section {
+  padding: 24px 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.section:last-child {
+  border-bottom: 0;
+}
+
+.section h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.section h3 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+}
+
+/* Miniature Studio shell, with its rail, navigation panel and work area. */
+.preview {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2.15;
+  overflow: hidden;
+  border: 1px solid var(--border-primary);
+  border-radius: 4px;
+}
+
+.previewCanvas, .previewDark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  background: var(--preview-bg);
+  --preview-bg: #f9fafb;
+  --preview-rail: #e8ebef;
+  --preview-panel: #f0f2f5;
+  --preview-line: #b6bdc7;
+  --preview-border: #d3d8df;
+  --preview-active: #cbd4e4;
+}
+
+.previewCanvas[data-theme="dark"], .previewDark {
+  --preview-bg: #191b20;
+  --preview-rail: #242730;
+  --preview-panel: #20232a;
+  --preview-line: #575e6b;
+  --preview-border: #343943;
+  --preview-active: #3a465e;
+}
+
+.previewDark {
+  clip-path: inset(0 0 0 50%);
+}
+
+.previewRail, .previewPanel, .previewContent {
+  display: flex;
+  flex-direction: column;
+  gap: 8%;
+  min-width: 0;
+  padding-top: 6%;
+}
+
+.previewRail {
+  align-items: center;
+  width: 13%;
+  background: var(--preview-rail);
+  border-right: 1px solid var(--preview-border);
+}
+
+.previewRail i {
+  width: 36%;
+  aspect-ratio: 1;
+  border: 1px solid var(--preview-line);
+  border-radius: 2px;
+}
+
+.previewPanel {
+  width: 29%;
+  padding-left: 5%;
+  background: var(--preview-panel);
+  border-right: 1px solid var(--preview-border);
+}
+
+.previewPanel i, .previewContent i {
+  display: block;
+  height: 6%;
+  min-height: 2px;
+  background: var(--preview-line);
+  border-radius: 2px;
+}
+
+.previewPanel i { width: 75%; }
+.previewPanel i:first-child { width: 85%; background: var(--preview-active); }
+.previewPanel i:last-child { width: 50%; }
+
+.previewContent {
+  flex: 1;
+  padding-left: 6%;
+}
+
+.previewContent i:first-child { width: 48%; height: 9%; }
+.previewContent i:nth-child(2) { width: 75%; }
+.previewContent i:last-child { width: 62%; }
+
+.muted, .risk {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.row > div:first-child {
+  min-width: 0;
+}
+
+.row > :last-child {
+  flex-shrink: 0;
+}
+
+.row h3 .ant-tag {
+  vertical-align: middle;
+}
+
+.risk {
+  display: inline-block;
+  margin-top: 4px;
+  text-transform: capitalize;
+}
+
+.help {
+  display: inline-block;
+  margin: 4px 12px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-decoration: underline dotted;
+  cursor: help;
+}
+
+.empty {
+  margin: 16px 0;
+  padding: 16px 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.category {
+  display: grid;
+  gap: 12px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.pinRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--border-primary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+
+.categoryHeader, .actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.categoryHeader > :first-child {
+  flex: 1 1 140px;
+  width: auto;
+  min-width: 0;
+}
+
+.actions {
+  margin-top: 16px;
+}
+
+@media (max-width: 600px) {
+  .page { padding: 20px 16px 40px; }
+  .row { flex-wrap: wrap; gap: 8px; }
+}
+
+@media (max-width: 360px) {
+  .preview { max-width: 220px; }
+}
+

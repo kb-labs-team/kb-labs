@@ -9,7 +9,7 @@ export function useWorkflowRuns(
   source: WorkflowDataSource,
   filters?: WorkflowRunsFilters,
 ) {
-  const queryKey = useMemo(() => qk.workflows.list(filters), [filters])
+  const queryKey = useMemo(() => [...qk.workflows.list(filters), source.projectId], [filters, source.projectId])
   return useQuery({
     queryKey,
     queryFn: async () => {
@@ -20,7 +20,7 @@ export function useWorkflowRuns(
 
 export function useWorkflowRun(runId: string | null, source: WorkflowDataSource) {
   return useQuery({
-    queryKey: qk.workflows.run(runId ?? ''),
+    queryKey: [...qk.workflows.run(runId ?? ''), source.projectId],
     enabled: Boolean(runId),
     queryFn: async () => {
       if (!runId) {

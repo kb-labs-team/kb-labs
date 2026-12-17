@@ -9,7 +9,6 @@ export interface KBPageLayoutProps {
   sidebarProps: Omit<KBSidebarProps, 'collapsed' | 'onCollapse'>;
   sidebarCollapsed?: boolean;
   onSidebarCollapse?: (collapsed: boolean) => void;
-  statusBar?: React.ReactNode;
   children?: React.ReactNode;
 }
 
@@ -17,7 +16,6 @@ export function KBPageLayout({
   sidebarProps,
   sidebarCollapsed,
   onSidebarCollapse,
-  statusBar,
   children,
 }: KBPageLayoutProps) {
   const [internalCollapsed, setInternalCollapsed] = React.useState(false);
@@ -33,7 +31,7 @@ export function KBPageLayout({
     [sidebarCollapsed, onSidebarCollapse]
   );
 
-  const sidebarWidth = collapsed ? (sidebarProps.collapsedWidth || 64) : (sidebarProps.width || 220);
+  const sidebarWidth = collapsed ? (sidebarProps.collapsedWidth || 50) : (sidebarProps.width || 261);
 
   return (
     <AntLayout style={{ minHeight: '100vh' }}>
@@ -43,12 +41,10 @@ export function KBPageLayout({
           marginLeft: sidebarWidth,
           transition: 'margin-left 0.2s',
           minHeight: '100vh',
-          paddingBottom: statusBar ? 28 : 0,
         }}
       >
         <AntContent className={styles.content}>{children}</AntContent>
       </AntLayout>
-      {statusBar}
     </AntLayout>
   );
 }

@@ -94,6 +94,8 @@ export interface ExecuteCommandV3Options {
    * Tenant ID
    */
   tenantId?: string;
+  /** Project identity resolved by the caller; never inferred from plugin env/cwd. */
+  projectId?: string;
 
   /**
    * UI facade for user interaction
@@ -170,6 +172,7 @@ export async function executeCommandV3(
     cwd: _cwd = process.cwd(),
     outdir: _outdir,
     tenantId,
+    projectId,
     ui,
     platform,
     signal,
@@ -191,6 +194,7 @@ export async function executeCommandV3(
     pluginId,
     pluginVersion,
     tenantId,
+    projectId,
     permissions,
     hostContext: { host: "cli", binaryName, argv, flags },
     requestId,

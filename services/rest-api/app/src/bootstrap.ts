@@ -6,6 +6,7 @@
 import { loadRestApiConfig } from "@kb-labs/rest-api-core";
 import { createServer } from "./server";
 import type { IServiceTransport } from "@kb-labs/core-platform";
+import type { ServiceManifest } from "@kb-labs/plugin-contracts";
 import { requireProjectContext, platform as runtimePlatform } from "@kb-labs/core-runtime";
 import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
 import { requireEnvironmentSecret, runService, type ServiceContext } from "@kb-labs/shared-daemon";
@@ -58,7 +59,7 @@ export async function setup({
   projectRuntimeToken,
   logger: serviceLogger,
   publishListenAddress,
-}: ServiceContext): Promise<() => Promise<void>> {
+}: ServiceContext, serviceManifests?: readonly ServiceManifest[]): Promise<() => Promise<void>> {
   const projectRoot = requireProjectContext(repoRoot);
   // Keep the runtime guard credential in the route's closure only. Plugins,
   // workers, subprocesses, and ordinary process logs must not inherit it.
@@ -131,6 +132,7 @@ export async function setup({
     projectRoot,
     platformRoot,
     runtimeToken,
+    serviceManifests,
   } : undefined);
 
   // Start system metrics collector

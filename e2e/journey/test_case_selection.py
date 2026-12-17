@@ -39,6 +39,39 @@ def coverage(mode: str, *, source: str, kind: str = "journey", status: str = "ac
 
 
 class CaseJourneySelectionTests(unittest.TestCase):
+    def test_project_workflow_claims_select_only_service_runners(self):
+        root = Path(__file__).resolve().parents[2]
+        sources = ("e2e/journey/worktree_steps.py",
+                   "e2e/journey/configured_project_gateway_steps.py",
+                   "e2e/journey/service_runner.py")
+        steps = []
+        for step_id in ("S-198.5", "S-198.13", "S-198.14"):
+            claims = [
+                {"kind": "journey", "source": source, "line": line}
+                for source in sources for line, declaration in _case_declarations(source, root).items()
+                if step_id in (declaration.get("cases") or ())
+                and line == next(n for n, d in _case_declarations(source, root).items()
+                                 if d is declaration)
+            ]
+            steps.append({"stepId": step_id, "claims": claims})
+        case = {"id": "S-198", "status": "planned", "release": True, "steps": steps}
+        for mode, runner in (("local", "service-local:explore"), ("secured", "service-secured:explore")):
+            with self.subTest(mode=mode):
+                selected = selection_from_coverage([{"mode": mode, "cases": [case]}],
+                                                   "S-198.5,S-198.13,S-198.14", mode=mode)
+                self.assertEqual(selected["runners"], [runner])
+
+    def test_machine_selection_preserves_step_names_ending_in_token(self):
+        plan = {"runners": ["service-secured:explore"],
+                "selectedOwningSteps": {"project MCP accepts a machine access token": ["S-045.8"]}}
+        output = StringIO()
+        with patch.object(select_from_cases, "coverage_results", return_value=[]), \
+             patch.object(select_from_cases, "read_requested_cases", return_value=["S-045.8"]), \
+             patch.object(select_from_cases, "journey_value", return_value="secured"), \
+             patch.object(select_from_cases, "selection_from_coverage", return_value=plan), redirect_stdout(output):
+            self.assertEqual(select_from_cases.main(), 0)
+        self.assertEqual(json.loads(output.getvalue()), plan)
+
     def test_selection_only_prerequisites_do_not_gate_cross_runner_step_execution(self):
         journey = Journey("local", "cross-runner-selection-prerequisite")
         ran = []
@@ -267,6 +300,10 @@ class CaseJourneySelectionTests(unittest.TestCase):
             captured = []
 
             def invoke(command, **options):
+                if command[2:4] == ["project", "add"]:
+                    return subprocess.CompletedProcess(command, 0, json.dumps({
+                        "ok": True, "data": {"project": {"path": str(options["cwd"])}},
+                    }), "")
                 if command[2:5] == ["qa", "cases", "list"]:
                     return subprocess.CompletedProcess(command, 0, json.dumps({
                         "ok": True, "data": {"cases": [{"id": "S-042", "area": "quality"}]},
@@ -380,6 +417,50 @@ class CaseJourneySelectionTests(unittest.TestCase):
         ]
         self.assertEqual(selectors_from_coverage(results), ["service-local:explore", "service-secured:explore"])
 
+    def test_planned_release_claims_can_be_selected_to_collect_installed_evidence(self):
+        planned = coverage("local", source="e2e/journey/service_runner.py",
+                           status="planned", release=True)
+
+        self.assertEqual(selectors_from_coverage([planned]), ["service-local:explore"])
+        selected = selection_from_coverage([planned], "S-042.1", mode="local")
+        self.assertEqual(selected["steps"], ["S-042.1"])
+        self.assertEqual(selected["runners"], ["service-local:explore"])
+
+    def test_s347_restart_claim_resolves_to_service_runner_only(self):
+        root = Path(__file__).resolve().parents[2]
+        sources = (
+            "e2e/journey/analytics_steps.py",
+            "e2e/journey/runner.py",
+            "e2e/journey/service_runner.py",
+        )
+        claims = []
+        for source in sources:
+            line = next(line for line, declaration in _case_declarations(source, root).items()
+                        if "S-347.2" in (declaration.get("cases") or ()))
+            claims.append({"kind": "journey", "source": source, "line": line})
+        case = {"id": "S-347", "status": "planned", "release": True, "steps": [{
+            "stepId": "S-347.2", "claims": claims,
+        }]}
+
+        selected = selection_from_coverage([{"mode": "local", "cases": [case]}],
+                                           "S-347.2", mode="local")
+        self.assertEqual(selected["runners"], ["service-local:explore"])
+
+    def test_planned_nonrelease_claims_remain_unselectable(self):
+        planned = coverage("local", source="e2e/journey/service_runner.py",
+                           status="planned", release=False)
+
+        self.assertEqual(selectors_from_coverage([planned]), [])
+        with self.assertRaisesRegex(ValueError, "unknown or unclaimed"):
+            selection_from_coverage([planned], "S-042.1", mode="local")
+        for status, release in (("draft", False), ("historical", True)):
+            with self.subTest(status=status, release=release):
+                excluded = coverage("local", source="e2e/journey/service_runner.py",
+                                    status=status, release=release)
+                self.assertEqual(selectors_from_coverage([excluded]), [])
+                with self.assertRaisesRegex(ValueError, "unknown or unclaimed"):
+                    selection_from_coverage([excluded], "S-042.1", mode="local")
+
     def test_selects_the_installer_entry_point_for_a_journey_claim(self):
         self.assertEqual(
             selectors_from_coverage([coverage("local", source="e2e/journey/runner.py")]),
@@ -484,6 +565,34 @@ class CaseJourneySelectionTests(unittest.TestCase):
                               selection["prerequisiteSteps"])
                 self.assertIn("Studio workflow history with empty Project B",
                               selection["prerequisiteSteps"])
+
+    def test_s347_studio_analytics_selects_installed_api_fixture_and_browser_owner(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/runner.py"
+        line = next(line for line, declaration in _case_declarations(source, root).items()
+                    if "S-347.1" in (declaration.get("cases") or ()))
+        service_source = "e2e/journey/service_runner.py"
+        service_line = next(line for line, declaration in _case_declarations(service_source, root).items()
+                            if "S-347.1" in (declaration.get("cases") or ()))
+        case = {"id": "S-347", "status": "active", "release": True, "steps": [{
+            "stepId": "S-347.1", "claims": [
+                {"kind": "journey", "source": source, "line": line},
+                {"kind": "journey", "source": service_source, "line": service_line},
+            ],
+        }]}
+        plan = selection_from_coverage([{"mode": "local", "cases": [case]}],
+                                       "S-347.1", mode="local")
+        self.assertEqual(plan["selectedClaimOwners"], {
+            "Studio analytics overview shows local event totals after restart": ["S-347.1"],
+        })
+        self.assertIn("Studio late browser verdict", plan["prerequisiteSteps"])
+        self.assertIn("analytics", plan["capabilities"])
+        self.assertEqual(plan["runners"], ["service-local:explore"])
+
+        from service_runner import service_selection_groups
+        analytics_cases = service_selection_groups(runner_selector="service-local:explore")["analytics"]["cases"]
+        self.assertIn("S-347.1", analytics_cases)
+        self.assertIn("S-347.2", analytics_cases)
 
     def test_studio_case_owner_uses_its_own_tagged_result_when_late_suite_has_other_failures(self):
         from runner import studio_browser_case_outcome
@@ -599,6 +708,29 @@ class CaseJourneySelectionTests(unittest.TestCase):
                     "Studio project attachment isolation with empty Project A": ["S-046.1"],
                 })
                 self.assertIn("Studio shell", selection["prerequisiteSteps"])
+                self.assertNotIn("Studio late browser verdict", selection["prerequisiteSteps"])
+
+    # case: S-196.5
+    def test_s1965_uses_installed_studio_project_isolation_phase_in_both_modes(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/runner.py"
+        line = next(line for line, declaration in _case_declarations(source, root).items()
+                    if "S-196.5" in (declaration.get("cases") or ()))
+        case = {"id": "S-196", "status": "active", "steps": [{
+            "stepId": "S-196.5", "claims": [
+                {"kind": "journey", "source": source, "line": line},
+                {"kind": "e2e", "source": "e2e/studio/scenarios/default/cases/fresh-host.spec.ts"},
+            ],
+        }]}
+        for mode in ("local", "secured"):
+            with self.subTest(mode=mode):
+                selection = selection_from_coverage([{"mode": mode, "cases": [case]}],
+                                                    "S-196.5", mode=mode)
+                self.assertEqual(selection["selectedClaimOwners"], {
+                    "Studio project attachment isolation with empty Project A": ["S-196.5"],
+                })
+                self.assertIn("Studio shell", selection["prerequisiteSteps"])
+                self.assertIn("install plugin cron fixture", selection["prerequisiteSteps"])
                 self.assertNotIn("Studio late browser verdict", selection["prerequisiteSteps"])
 
     # case: S-262.8

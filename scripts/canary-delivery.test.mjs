@@ -47,7 +47,8 @@ test('candidate workflow makes delivery opt-in after immutable upload', async ()
   assert.equal(steps[delivery].run, 'bash scripts/deliver-canary-ci.sh');
 });
 
-test('real delivery script uploads before moving pointer and prunes only recorded old versions', async () => {
+// case: S-375.10
+test('real delivery script preserves active tags and binary pointer when Marketplace delivery fails', async () => {
   const {spawnSync} = await import('node:child_process');
   const {copyFileSync, chmodSync, existsSync} = await import('node:fs');
   const root=mkdtempSync(join(tmpdir(),'canary-e2e-'));
@@ -65,16 +66,53 @@ test('real delivery script uploads before moving pointer and prunes only recorde
   mkdirSync(join(remote,'binaries-canary'));
   writeFileSync(join(remote,'binaries-canary/channel.json'),JSON.stringify({history:old}));
   mkdirSync(join(remote,'unrelated'));writeFileSync(join(remote,'unrelated/file'),'keep');
-  writeFileSync(join(bin,'timeout'),'#!/bin/sh\nexit 0\n');
+  const policyDir = join(root, 'plugins/release/src/core');
+  mkdirSync(policyDir, { recursive: true });
+  copyFileSync(fileURLToPath(new URL('../plugins/release/src/core/platform-flow-policy.mjs', import.meta.url)), join(policyDir, 'platform-flow-policy.mjs'));
+  const activeTags = join(root, 'active-tags.json');
+  const nextTags = join(root, 'next-tags.json');
+  const previousTags = { '@kb-labs/core': '2.0.3', '@kb-labs/adapters-fs': '2.0.3', '@kb-labs/mind': '2.0.3' };
+  const candidateTags = { '@kb-labs/core': '2.0.4', '@kb-labs/adapters-fs': '2.0.4', '@kb-labs/mind': '2.0.4' };
+  writeFileSync(activeTags, JSON.stringify(previousTags));
+  writeFileSync(nextTags, JSON.stringify(candidateTags));
+  writeFileSync(join(bin,'timeout'), `#!/bin/sh
+printf '%s\n' "$*" >> "$RSYNC_LOG"
+case "$*" in
+  *'release artifact publish'*)
+    case " $* " in
+      *' --tag candidate-'*) ;;
+      *) cp "$NEXT_TAGS" "$ACTIVE_TAGS" ;;
+    esac ;;
+  *deliver-marketplace-candidate.mjs*)
+    if [ "\${FAIL_MARKETPLACE:-}" = 1 ]; then exit 7; fi ;;
+  *promote-canary-candidate.mjs*) cp "$NEXT_TAGS" "$ACTIVE_TAGS" ;;
+esac
+`);
   writeFileSync(join(bin,'rsync'),`#!/bin/bash\nprintf '%s\\n' "$*" >> "$RSYNC_LOG"\nargs=()\nfor arg in "$@"; do\n  case "$arg" in --chmod=D755,F644) continue;; kb-releases@releases.kblabs.ru:./*) arg="${remote}/\${arg#kb-releases@releases.kblabs.ru:./}";; esac\n  args+=("$arg")\ndone\nexec /usr/bin/rsync "\${args[@]}"\n`);
   for (const name of ['timeout','rsync']) chmodSync(join(bin,name),0o755);
-  const env={...process.env,PATH:`${bin}:${process.env.PATH}`,HOME:root,RUNNER_TEMP:root,NPM_TOKEN:'secret-token',NODE_AUTH_TOKEN:'secret-token',CANARY_RELEASES_SSH_KEY:'secret-key',CANARY_RELEASES_KNOWN_HOSTS:'secret-host',CANDIDATE_ID:'candidate',COMMIT_SHA:'0123',FLOW:'platform',CHANNEL:'canary',VERSION:'2.0.4-canary.abc',RSYNC_LOG:join(root,'rsync.log')};
+  const env={...process.env,PATH:`${bin}:${process.env.PATH}`,HOME:root,RUNNER_TEMP:root,NPM_TOKEN:'secret-token',NODE_AUTH_TOKEN:'secret-token',CANARY_RELEASES_SSH_KEY:'secret-key',CANARY_RELEASES_KNOWN_HOSTS:'secret-host',CANDIDATE_ID:'candidate',RUN_ID:'17',COMMIT_SHA:'0123',FLOW:'platform',CHANNEL:'canary',VERSION:'2.0.4-canary.abc',RSYNC_LOG:join(root,'rsync.log'),ACTIVE_TAGS:activeTags,NEXT_TAGS:nextTags};
+  const previousPointer = readFileSync(join(remote,'binaries-canary/channel.json'), 'utf8');
+  const marketplaceFailed = spawnSync('bash',[fileURLToPath(new URL('./deliver-canary-ci.sh',import.meta.url))],{cwd:root,env:{...env,FAIL_MARKETPLACE:'1'},encoding:'utf8'});
+  assert.equal(marketplaceFailed.status,7,marketplaceFailed.stderr);
+  assert.match(marketplaceFailed.stderr,/Canary Marketplace publish failed/);
+  assert.deepEqual(JSON.parse(readFileSync(activeTags,'utf8')),previousTags);
+  assert.equal(readFileSync(join(remote,'binaries-canary/channel.json'), 'utf8'),previousPointer);
+  assert.doesNotMatch(readFileSync(env.RSYNC_LOG,'utf8'),/promote-canary-candidate\.mjs|\/staged\//);
+  writeFileSync(env.RSYNC_LOG,'');
+
   const result=spawnSync('bash',[fileURLToPath(new URL('./deliver-canary-ci.sh',import.meta.url))],{cwd:root,env,encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
   const operations=readFileSync(join(root,'rsync.log'),'utf8').trim().split('\n');
   const upload=operations.findIndex(line => line.includes('/staged/v2.0.4-canary.abc-binaries '));
   const pointer=operations.findIndex(line => line.includes('/staged/binaries-canary '));
-  assert.ok(upload >= 0 && pointer > upload);
+  const marketplacePublish = operations.findIndex(line => line.includes('deliver-marketplace-candidate.mjs'));
+  const platformPublish = operations.findIndex(line => line.includes('release artifact publish'));
+  const promote = operations.findIndex(line => line.includes('promote-canary-candidate.mjs'));
+  assert.ok(platformPublish >= 0 && marketplacePublish > platformPublish);
+  assert.match(operations[platformPublish],/--tag candidate-candidate(?: |$)/);
+  assert.match(operations[marketplacePublish],/--tag candidate-candidate(?: |$)/);
+  assert.ok(marketplacePublish < upload && upload < promote && promote < pointer);
+  assert.deepEqual(JSON.parse(readFileSync(activeTags,'utf8')),candidateTags);
   assert.ok(operations[upload].includes('--chmod=D755,F644'));
   assert.ok(operations[pointer].includes('--chmod=D755,F644'));
   assert.equal(existsSync(join(remote,old[2])),false);

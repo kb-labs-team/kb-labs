@@ -26,6 +26,7 @@ MARKETPLACE_REGISTRY_LANE = "marketplace-registry"
 
 
 RUNNERS = {
+    # Explore has a narrow, explicitly registered install claim.
     "agent:explore": Runner("agent:explore", "agent", "explore", "default", "local"),
     "agent:commit": Runner("agent:commit", "agent", "commit", "default", "local", claim_family="journey"),
     "agent-secured:commit": Runner("agent-secured:commit", "agent", "commit", "secured",
@@ -56,6 +57,14 @@ RUNNER_GROUPS = {
     "service-modes": ("agent:commit", "service-secured:explore"),
 }
 
+
+def runner_installs_platform(selector: str) -> bool:
+    """Whether the registered runner must provide an installed-receipt identity."""
+    runner = RUNNERS.get(selector)
+    if runner is None:
+        raise ValueError(f"unknown journey runner: {selector}")
+    return selector != "devkit:agent-guidance"
+
 def runners_for_source(source: str, mode: str) -> set[str]:
     if source == "e2e/journey/agent_guidance_steps.py":
         return {"devkit:agent-guidance"} if mode == "local" else set()
@@ -65,6 +74,8 @@ def runners_for_source(source: str, mode: str) -> set[str]:
         "e2e/journey/steps/accounts.py",
         "e2e/journey/studio_steps.py",
         "e2e/journey/workflow_steps.py",
+        "e2e/journey/worktree_steps.py",
+        "e2e/journey/configured_project_gateway_steps.py",
         # Marketplace lifecycle steps are executed by service_runner.py; the
         # installer runner only imports that module for a narrow recovery helper.
         "e2e/journey/marketplace_steps.py",

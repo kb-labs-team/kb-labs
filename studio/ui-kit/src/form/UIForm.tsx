@@ -7,7 +7,7 @@
  */
 
 import * as React from 'react';
-import { Form as AntForm } from 'antd';
+import { ConfigProvider, Form as AntForm } from 'antd';
 import type { FormProps as AntFormProps, FormItemProps as AntFormItemProps } from 'antd';
 
 export type UIFormLayout = 'horizontal' | 'vertical' | 'inline';
@@ -49,15 +49,17 @@ export function UIForm({
   ...rest
 }: UIFormProps) {
   return (
-    <AntForm
-      layout={layout}
-      onFinish={onFinish}
-      onFinishFailed={onFinishFailed}
-      initialValues={initialValues}
-      {...rest}
-    >
-      {children}
-    </AntForm>
+    <ConfigProvider theme={{ token: { controlHeight: 36 } }}>
+      <AntForm
+        layout={layout}
+        onFinish={onFinish}
+        onFinishFailed={onFinishFailed}
+        initialValues={initialValues}
+        {...rest}
+      >
+        {children}
+      </AntForm>
+    </ConfigProvider>
   );
 }
 

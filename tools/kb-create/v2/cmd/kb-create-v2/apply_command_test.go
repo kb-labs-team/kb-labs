@@ -20,6 +20,7 @@ func TestApplyDossierKeepsPackageManagerFailureDetails(t *testing.T) {
 	failure := contracts.NewDiag(contracts.CodeApplyFailed, "package manager failed", "inspect the local log",
 		errors.New("pnpm add failed with TOKEN="+secret))
 	failure.Meta = map[string]any{
+		"postFailureResourceState": map[string]bool{"stageRootAccessible": true},
 		"packageManagerExitCode":   "47",
 		"packageManagerStderrTail": strings.Repeat("x", 5000) + ` TOKEN="` + secret + `"`,
 	}
@@ -46,6 +47,9 @@ func TestApplyDossierKeepsPackageManagerFailureDetails(t *testing.T) {
 	if strings.Contains(string(output), secret) || strings.Contains(envelope.Cause, secret) {
 		t.Fatalf("CLI error envelope leaked synthetic secret: %s", output)
 	}
+	if strings.Contains(string(output), "postFailureResourceState") {
+		t.Fatal("CLI envelope contains private probe")
+	}
 	diagnosticPath, ok := result.Meta["diagnosticPath"].(string)
 	if !ok {
 		t.Fatalf("apply diagnostic omitted dossier path: %#v", result.Meta)
@@ -57,6 +61,9 @@ func TestApplyDossierKeepsPackageManagerFailureDetails(t *testing.T) {
 	var dossier diagnostics.Dossier
 	if err := json.Unmarshal(data, &dossier); err != nil {
 		t.Fatal(err)
+	}
+	if !dossier.PostFailureResourceState["stageRootAccessible"] {
+		t.Fatal("dossier omitted resource probe")
 	}
 	dossierTail, ok := dossier.Error.Meta["packageManagerStderrTail"].(string)
 	if dossier.Error.Meta["packageManagerExitCode"] != "47" || !ok || len(dossierTail) > 4096 ||

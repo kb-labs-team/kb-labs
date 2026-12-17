@@ -1,7 +1,8 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
-from nightly_report import aggregate, fingerprint, load_results, render_summary, sync_issues
+from nightly_report import aggregate, fingerprint, load_results, render_summary, secured_runner_results, sync_issues
 from service_runner import declared_capabilities, checks
 
 
@@ -26,6 +27,19 @@ class FakeGitHub:
 
 
 class NightlyReportTests(unittest.TestCase):
+    def test_secured_runner_evidence_reports_missing_and_failed_selectors(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "secured-runner-evidence.json"
+            path.write_text(json.dumps({"passed": False, "runners": [
+                {"selector": "agent:commit", "status": "missing"},
+                {"selector": "agent:explore", "status": "failure"},
+            ]}))
+            report = aggregate([secured_runner_results(path)])
+            self.assertEqual(report["status"], "FAIL")
+            self.assertEqual({row["name"] for row in report["failures"]}, {"agent:commit", "agent:explore"})
+            self.assertEqual(aggregate([secured_runner_results(path.parent / "missing.json")])["status"], "FAIL")
+
+
     def test_nightly_report_job_runs_only_the_dedicated_report_test_module(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/nightly-user-journey.yml").read_text()
         step = workflow.split("- name: Run report and issue-sync unit tests", 1)[1].split("\n      - ", 1)[0]

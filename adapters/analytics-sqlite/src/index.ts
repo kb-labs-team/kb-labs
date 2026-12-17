@@ -85,6 +85,7 @@ function dotPathToSQL(path: string): string {
 // ─── metrics helpers ──────────────────────────────────────────────────────────
 
 const KNOWN_METRICS: Record<string, string> = {
+  usageCount: `SUM(CASE WHEN json_type(payload, '$.totalTokens') IN ('integer', 'real') THEN 1 ELSE 0 END) as usageCount`,
   totalTokens: `SUM(CAST(json_extract(payload, '$.totalTokens') AS REAL)) as totalTokens`,
   promptTokens: `SUM(CAST(json_extract(payload, '$.promptTokens') AS REAL)) as promptTokens`,
   completionTokens: `SUM(CAST(json_extract(payload, '$.completionTokens') AS REAL)) as completionTokens`,
@@ -384,7 +385,12 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
     const metricsSelect = buildMetricsSelect(metricsFilter);
 
     const { where, params } = buildWhereClause(query);
-    const whereClause = where ? `WHERE ${where}` : '';
+    const conditions = where ? [where] : [];
+    if (query?.payloadRunId !== undefined) {
+      conditions.push("json_extract(payload, '$.runId') = ?");
+      params.push(query.payloadRunId);
+    }
+    const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
     const selectParts = [
       `strftime('${fmtStr}', ts) as date`,

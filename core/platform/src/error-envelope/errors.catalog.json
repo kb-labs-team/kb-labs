@@ -1801,6 +1801,17 @@
       "httpStatus": 500
     },
     {
+      "code": "KB_MARKETPLACE_MUTATION_BUSY",
+      "httpStatus": 409,
+      "area": "plugin",
+      "stage": "apply",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "Another Marketplace mutation is in progress for this platform.",
+      "hint": "Wait for the active install, update, or removal to finish, then retry the Marketplace command."
+    },
+    {
       "code": "KB_MARKETPLACE_INSTALL_FAILED",
       "httpStatus": 422,
       "area": "plugin",
@@ -1811,7 +1822,7 @@
       "message": "Marketplace could not install {package} through {sourceName}.",
       "hint": "Inspect the correlated Marketplace log, correct the package-manager cause, then run `kb marketplace install {package} --scope {scope}`.",
       "runtimeTemplateParameters": { "sourceName": "optional" },
-      "structuredDetailFields": ["source"]
+      "structuredDetailFields": ["source", "packageManagerDiagnostic", "packageManagerStage", "packageManagerErrno", "packageManagerSyscall", "packageManagerPathCategory", "diagnosticPath", "logPath"]
     },
     {
       "code": "KB_MARKETPLACE_AUTH_FAILED",
@@ -1857,7 +1868,7 @@
       "processExitClass": "operation-failure",
       "message": "The requested package version does not match its immutable Marketplace integrity pin.",
       "hint": "Do not use this version. Verify the source publication, then run `kb marketplace install {package} --scope {scope}` after correcting it.",
-      "structuredDetailFields": ["package", "scope"]
+      "structuredDetailFields": ["package", "scope", "packageManagerStage", "packageManagerErrno", "packageManagerSyscall", "packageManagerPathCategory"]
     },
     {
       "code": "KB_MARKETPLACE_PACKAGE_INVALID",
@@ -3691,6 +3702,95 @@
         "flow",
         "target"
       ]
+    },
+    {
+      "code": "KB_ACTIVITY_CONFLICT",
+      "httpStatus": 409,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The activity record has changed.",
+      "hint": "Read the current record and retry.",
+      "structuredDetailFields": ["currentVersion"]
+    },
+    {
+      "code": "KB_ACTIVITY_EXPIRED",
+      "httpStatus": 410,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The activity request has expired.",
+      "hint": "Ask the owner to open a new request."
+    },
+    {
+      "code": "KB_ACTIVITY_FORBIDDEN",
+      "httpStatus": 403,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The activity operation is not permitted.",
+      "hint": "Check your project permissions."
+    },
+    {
+      "code": "KB_ACTIVITY_INVALID_INPUT",
+      "httpStatus": 400,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The activity input is invalid.",
+      "hint": "Correct the input and retry."
+    },
+    {
+      "code": "KB_ACTIVITY_NOT_FOUND",
+      "httpStatus": 404,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The activity resource is unavailable.",
+      "hint": "Check the resource ID and project access."
+    },
+    {
+      "code": "KB_ACTIVITY_UNAUTHENTICATED",
+      "httpStatus": 401,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "A validated project identity is required.",
+      "hint": "Authenticate and select a project."
+    },
+    {
+      "code": "KB_ACTIVITY_UNAVAILABLE",
+      "httpStatus": 503,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "The activity owner is unavailable.",
+      "hint": "Wait for the owner to reconnect."
+    },
+    {
+      "code": "KB_ACTIVITY_RESYNC_REQUIRED",
+      "httpStatus": 409,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The activity cursor is unavailable.",
+      "hint": "Read a fresh activity snapshot."
     }
   ]
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Scheduler, type JobQueueEntry } from '../scheduler.js';
 import type { JobRun } from '@kb-labs/workflow-contracts';
 import type { ICache } from '@kb-labs/core-platform';
@@ -158,6 +158,18 @@ describe('Scheduler', () => {
 
     const remaining = await cache.zrangebyscore('kb:jobqueue:normal', 0, Infinity);
     expect(remaining).toHaveLength(0);
+  });
+
+  it('propagates a queue removal failure instead of treating it as invalid JSON', async () => {
+    await scheduler.enqueueJob('run-1', makeJob(), 'normal');
+    const remove = cache.zrem.bind(cache);
+    const failure = new Error('queue removal failed');
+    vi.spyOn(cache, 'zrem').mockImplementation(async (key, member) => {
+      if (key === 'kb:jobqueue:normal') { throw failure; }
+      await remove(key, member);
+    });
+    await expect(scheduler.dequeueJob()).rejects.toBe(failure);
+    expect(await cache.zrangebyscore('kb:jobqueue:normal', 0, Infinity)).toHaveLength(1);
   });
 
   it('regression: N concurrent dequeueJob() calls against one populated queue ' +

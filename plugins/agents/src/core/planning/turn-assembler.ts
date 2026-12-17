@@ -35,6 +35,10 @@ interface PendingToolResult {
 export class TurnAssembler {
   /** Active turns being assembled (turnId -> Turn) */
   private activeTurns = new Map<string, Turn>();
+  /** Text step receiving chunks for the current model call. */
+  private streamingSteps = new Map<string, string>();
+  private streamContent = new Map<string, string>();
+  private ordinaryStreams = new Set<string>();
 
   /** Event buffer for each turn (for replay/debugging) */
   private eventBuffers = new Map<string, AgentEvent[]>();
@@ -75,9 +79,12 @@ export class TurnAssembler {
     // Check if turn completed
     let completed = false;
     if (this.isTurnComplete(event)) {
-      turn.status = 'completed';
+      if (turn.status === 'streaming') { turn.status = 'completed'; }
       turn.completedAt = event.timestamp;
       this.activeTurns.delete(turnId);
+      this.streamingSteps.delete(turnId);
+      this.streamContent.delete(turnId);
+      this.ordinaryStreams.delete(turnId);
       this.eventBuffers.delete(turnId);
       completed = true;
     }
@@ -116,9 +123,12 @@ export class TurnAssembler {
     // Check if turn completed
     let completed = false;
     if (this.isTurnComplete(event)) {
-      turn.status = 'completed';
+      if (turn.status === 'streaming') { turn.status = 'completed'; }
       turn.completedAt = event.timestamp;
       this.activeTurns.delete(turnId);
+      this.streamingSteps.delete(turnId);
+      this.streamContent.delete(turnId);
+      this.ordinaryStreams.delete(turnId);
       this.eventBuffers.delete(turnId);
       completed = true;
     }
@@ -199,6 +209,7 @@ export class TurnAssembler {
       steps: [],
       metadata: {
         agentId: event.agentId ?? 'unknown',
+        model: event.metadata?.modelRouting as Turn['metadata']['model'],
         agentName: undefined,
         taskId: event.taskId,
       },
@@ -228,6 +239,7 @@ export class TurnAssembler {
       steps: [],
       metadata: {
         agentId: event.agentId ?? 'unknown',
+        model: event.metadata?.modelRouting as Turn['metadata']['model'],
         agentName: undefined,
         taskId: event.taskId,
       },
@@ -239,7 +251,44 @@ export class TurnAssembler {
    * Returns true if turn was modified.
    */
   private updateTurn(turn: Turn, event: AgentEvent, turnId: string): boolean {
+    if (event.type === 'status:change' && event.metadata?.modelRouting) {
+      turn.metadata.model = event.metadata.modelRouting as Turn['metadata']['model'];
+    }
     switch (event.type) {
+      case 'llm:stream': {
+        if (event.parentAgentId) { return false; }
+        const chunk = event.data.chunk;
+        if (!chunk) { return false; }
+        const ordinary = this.ordinaryStreams.has(turnId);
+        const raw = ordinary ? chunk : (this.streamContent.get(turnId) ?? '') + chunk;
+        if (!ordinary) { this.streamContent.set(turnId, raw); }
+        const progress = ordinary ? undefined : publicProgress(raw);
+        if (progress === null) { return false; }
+        if (progress === undefined && !ordinary) {
+          this.ordinaryStreams.add(turnId);
+          this.streamContent.delete(turnId);
+        }
+        const content = progress === undefined ? raw : progress;
+        if (!content) { return false; }
+        if (progress !== undefined) {
+          const previous = turn.steps.filter((step): step is TextStep => step.type === 'text' && step.purpose === 'progress');
+          const currentId = this.streamingSteps.get(turnId);
+          const earlier = previous.filter(step => step.id !== currentId);
+          if (earlier.length >= 2 || earlier.some(step => step.content.trim() === content.trim())) { return false; }
+        }
+        const stepId = this.streamingSteps.get(turnId);
+        const step = turn.steps.find(item => item.id === stepId);
+        if (step?.type === 'text') {
+          if (ordinary) { step.content += chunk; }
+          else { step.content = content; }
+        } else {
+          const id = 'step-' + (turn.steps.length + 1);
+          turn.steps.push({ type: 'text', id, timestamp: event.timestamp, content, role: 'assistant',
+            ...(progress !== undefined ? { purpose: 'progress' as const } : {}) });
+          this.streamingSteps.set(turnId, id);
+        }
+        return true;
+      }
       case 'thinking:start':
       case 'thinking:chunk': {
         // Find or create thinking step
@@ -271,7 +320,7 @@ export class TurnAssembler {
         };
         const content = this.buildPublicStatusReasoning(statusPayload);
         if (!content) {
-          return false;
+          return !!event.metadata?.modelRouting;
         }
 
         const lastStep = turn.steps[turn.steps.length - 1];
@@ -356,11 +405,42 @@ export class TurnAssembler {
       }
 
       case 'llm:end': {
+        if (event.data.model && turn.metadata.model) {
+          turn.metadata.model = { ...turn.metadata.model, model: event.data.model };
+        }
         const rawContent = (event.data?.content as string | undefined) ?? '';
+        this.streamContent.delete(turnId);
+        this.ordinaryStreams.delete(turnId);
+        const progress = publicProgress(rawContent);
         const content = this.sanitizePublicContent(rawContent);
         const hasToolCalls = Boolean((event.data as { hasToolCalls?: boolean } | undefined)?.hasToolCalls);
+        const streamingId = this.streamingSteps.get(turnId);
+        this.streamingSteps.delete(turnId);
+        if (streamingId) {
+          const index = turn.steps.findIndex(step => step.id === streamingId);
+          const step = turn.steps[index];
+          if (step?.type === 'text' && content) {
+            if (progress !== undefined) {
+              if (step.purpose === 'progress') { step.content = progress ?? ''; }
+            } else if (hasToolCalls) {
+              turn.steps[index] = { type: 'thinking', id: step.id, timestamp: step.timestamp, content };
+            } else {
+              step.content = content;
+            }
+          }
+          return true;
+        }
 
         if (content) {
+          if (progress !== undefined) {
+            const previous = turn.steps.filter((step): step is TextStep => step.type === 'text' && step.purpose === 'progress');
+            if (progress && previous.length < 2 && !previous.some(step => step.content.trim() === progress.trim())) {
+              turn.steps.push({ type: 'text', purpose: 'progress', id: `step-${turn.steps.length + 1}`,
+                timestamp: event.timestamp, content: progress, role: 'assistant' });
+              return true;
+            }
+            return false;
+          }
           if (hasToolCalls) {
             const step: ThinkingStep = {
               type: 'thinking',
@@ -387,25 +467,29 @@ export class TurnAssembler {
 
           return true;
         }
-        return false;
+        return !!event.data.model;
       }
 
       case 'agent:end': {
-        // Add a TextStep from the final summary only if no TextStep exists yet.
-        // When the agent uses the report tool, llm:end has empty content — summary is the only source.
-        // When the agent ends with a text-only LLM reply, llm:end already added the TextStep.
-        const hasTextStep = turn.steps.some((s) => s.type === 'text');
-        if (!hasTextStep) {
-          const summary = (event.data?.summary as string | undefined)?.trim();
-          if (summary) {
-            const step: TextStep = {
-              type: 'text',
-              id: `step-${turn.steps.length + 1}`,
-              timestamp: event.timestamp,
-              content: summary,
-              role: 'assistant',
-            };
-            turn.steps.push(step);
+        if (!event.data.success && event.data.stopReason === 'error' && !turn.error) {
+          this.recordFailure(turn, event.timestamp, event.data.summary || 'Agent failed');
+          return true;
+        }
+        // The successful final answer is authoritative when streamed text
+        // included intermediate commentary.
+        const summary = (event.data?.summary as string | undefined)?.trim();
+        if (event.data.success && summary) {
+          const text = [...turn.steps].reverse().find((step): step is TextStep => step.type === 'text');
+          if (text && text.purpose !== 'progress') {
+            if (text.content !== summary) {
+              text.content = summary;
+              return true;
+            }
+          } else {
+            turn.steps.push({
+              type: 'text', id: `step-${turn.steps.length + 1}`,
+              timestamp: event.timestamp, content: summary, role: 'assistant',
+            });
             return true;
           }
         }
@@ -413,28 +497,28 @@ export class TurnAssembler {
       }
 
       case 'agent:error': {
-        turn.status = 'failed';
-        turn.completedAt = event.timestamp;
-        turn.error = {
-          code: 'AGENT_ERROR',
-          message: event.data?.error ?? 'Agent failed',
-          details: undefined,
-        };
-        const step: ErrorStep = {
-          type: 'error',
-          id: `step-${turn.steps.length + 1}`,
-          timestamp: event.timestamp,
-          code: turn.error.code,
-          message: turn.error.message,
-          details: turn.error.details,
-        };
-        turn.steps.push(step);
+        this.recordFailure(turn, event.timestamp, event.data?.error ?? 'Agent failed');
         return true;
       }
 
       default:
         return false;
     }
+  }
+
+  private recordFailure(turn: Turn, timestamp: string, message: string): void {
+    turn.status = 'failed';
+    turn.completedAt = timestamp;
+    turn.error = { code: 'AGENT_ERROR', message, details: undefined };
+    const step: ErrorStep = {
+      type: 'error',
+      id: `step-${turn.steps.length + 1}`,
+      timestamp,
+      code: turn.error.code,
+      message: turn.error.message,
+      details: turn.error.details,
+    };
+    turn.steps.push(step);
   }
 
   /**
@@ -618,8 +702,25 @@ export class TurnAssembler {
    */
   reset(): void {
     this.activeTurns.clear();
+    this.streamingSteps.clear();
+    this.streamContent.clear();
+    this.ordinaryStreams.clear();
     this.eventBuffers.clear();
     this.sequenceCounters.clear();
     this.orphanedToolResults.clear();
   }
+}
+
+/** Only explicitly marked, short public updates survive a tool-call response. */
+function publicProgress(raw: string): string | null | undefined {
+  const opening = '<progress>';
+  const closing = '</progress>';
+  const value = raw.trimStart();
+  if (!value) { return null; }
+  if (value && opening.startsWith(value) && value !== opening) { return null; }
+  if (!value.startsWith(opening)) { return undefined; }
+  const body = value.slice(opening.length);
+  const end = body.indexOf(closing);
+  if (end < 0) { return null; }
+  return body.slice(0, end).trim().slice(0, 240);
 }

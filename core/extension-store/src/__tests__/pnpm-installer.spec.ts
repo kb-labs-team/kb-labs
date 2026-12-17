@@ -126,6 +126,7 @@ describe('PnpmInstaller registry tarball integrity', () => {
     });
 
     expect(installed.integrity).toBe(expectedIntegrity);
+    expect(installed.artifactSha256).toBe(crypto.createHash('sha256').update(tarball).digest('hex'));
     expect(await fs.readFile(path.join(projectDir, 'observed-spec.txt'), 'utf8')).toContain('file:');
     const packageRoot = await fs.realpath(installed.packageRoot);
     expect(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf8')).toContain('@kb-labs/demo');

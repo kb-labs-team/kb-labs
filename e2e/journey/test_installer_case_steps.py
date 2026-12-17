@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import socket
 from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
@@ -47,6 +48,8 @@ from installer_case_steps import (_add_installed_manifest_requirement, _data, _s
                                   assert_root_offset, run_json_install_project_step,
                                   installer_primary_host_guard, run_fixture_group,
                                   run_uninstall_decline_step, run_missing_project_request_steps, _service_ids_match,
+                                  start_historical_workflow_port_holder,
+                                  stop_historical_workflow_port_holder,
                                   _snapshot_installation_owned_tree, shim_owner_matches,
                                   assert_foreign_shim_diagnosis, assert_other_shim_diagnosis,
                                   assert_gateway_index_diagnosis, verify_installation_spellings,
@@ -64,12 +67,80 @@ from journey_resources import active_platform_root, case_catalog_root
 
 
 class OptionalComponentPromptTests(unittest.TestCase):
+    def test_native_s348_home_is_preserved_when_installed_root_needs_recovery(self):
+        with tempfile.TemporaryDirectory(prefix="s348-preserve-parent-") as temporary:
+            parent = Path(temporary)
+            native_root = parent / "native"
+            native_root.mkdir()
+            with patch.dict(os.environ, {"KB_JOURNEY_NATIVE_ROOT": str(native_root)}):
+                with self.assertRaisesRegex(RuntimeError, "injected stop failure"):
+                    with installer_case_steps._temporary_installed_component_home("s348-recovery-", parent) as home:
+                        home_path = Path(home)
+                        platform = home_path / "platform"
+                        version = platform / "versions" / "1"
+                        receipt = version / ".kb" / "v2" / "receipt.json"
+                        receipt.parent.mkdir(parents=True)
+                        receipt.write_text("{}")
+                        (platform / "current").symlink_to(version.relative_to(platform), target_is_directory=True)
+                        raise RuntimeError("injected stop failure")
+                self.assertTrue(home_path.exists())
+                self.assertIn(home_path.resolve(), journey_resources.preserved_fixture_roots())
+                shutil.rmtree(home_path)
+                journey_resources.PRESERVED_FIXTURE_ROOTS.discard(home_path.resolve())
+
+    def test_s348_profile_environment_discards_inherited_project_and_platform_overrides(self):
+        with tempfile.TemporaryDirectory(prefix="s348-env-") as directory:
+            home = Path(directory) / "home"
+            project = home / "project"
+            project.mkdir(parents=True)
+            inherited = {
+                "HOME": "/shared/home",
+                "KB_HOME": "/shared/kb",
+                "KB_PLATFORM_ROOT": "/shared/platform",
+                "KB_PROJECT_ROOT": "/shared/project",
+                "KB_PROJECT_ID": "prj_shared",
+                "KB_NET_OFFSET": "200",
+                "OPENAI_API_KEY": "inherited-key",
+                "PATH": "/usr/bin",
+            }
+            child = installer_case_steps.component_profile_environment(
+                inherited, home, project, "s348-isolated")
+            self.assertEqual(child["HOME"], str(home.resolve()))
+            self.assertEqual(child["KB_PROJECT_ROOT"], str(project.resolve()))
+            self.assertNotIn("KB_PROJECT_ID", child)
+            for key in ("KB_HOME", "KB_PLATFORM_ROOT", "KB_NET_OFFSET", "OPENAI_API_KEY"):
+                self.assertNotIn(key, child)
+
     def test_installed_matrix_covers_each_public_optional_selection_once(self):
         self.assertEqual(installer_case_steps.optional_component_selection_matrix(), (
             (), ("workflow",), ("mcp",), ("studio",),
             ("workflow", "mcp"), ("workflow", "studio"),
             ("mcp", "studio"), ("workflow", "mcp", "studio"),
         ))
+
+    def test_s348_studio_browser_profiles_match_only_the_case_profiles(self):
+        profiles = {
+            selection: installer_case_steps.studio_component_browser_profile(selection)
+            for selection in installer_case_steps.optional_component_selection_matrix()
+        }
+        self.assertEqual(profiles[()], None)
+        self.assertEqual(profiles[("studio",)], "studio-only")
+        self.assertEqual(profiles[("workflow", "studio")], "workflow-studio")
+        self.assertEqual(profiles[("workflow", "mcp", "studio")], "all")
+        for selection in (("workflow",), ("mcp",), ("mcp", "studio"), ("workflow", "mcp")):
+            self.assertIsNone(profiles[selection], selection)
+
+    def test_s348_health_url_must_be_a_loopback_http_origin(self):
+        for health_url in ("http://127.0.0.1:45000/health", "http://[::1]:45000/health",
+                           "http://localhost:45000/health"):
+            with self.subTest(health_url=health_url):
+                self.assertEqual(installer_case_steps.loopback_gateway_origin(health_url),
+                                 health_url.split("/health")[0])
+        for health_url in ("http://example.test:45000/health", "http://0.0.0.0:45000/health",
+                           "file:///tmp/health", "http://user:pass@127.0.0.1:45000/health",
+                           "http://127.0.0.1:not-a-port/health", None, {"url": "http://127.0.0.1"}):
+            with self.subTest(health_url=health_url), self.assertRaises(ValueError):
+                installer_case_steps.loopback_gateway_origin(health_url)
 
     def test_component_profiles_use_the_candidate_npm_registry(self):
         with tempfile.TemporaryDirectory(prefix="kb-s348-profile-environment-") as temporary:
@@ -86,7 +157,7 @@ class OptionalComponentPromptTests(unittest.TestCase):
 
             self.assertEqual(child_env["NPM_CONFIG_REGISTRY"], "http://verdaccio:4873")
             self.assertEqual(child_env["npm_config_registry"], "http://verdaccio:4873")
-            self.assertEqual(child_env["HOME"], str(home))
+            self.assertEqual(child_env["HOME"], str(home.resolve()))
             self.assertEqual(child_env["KB_JOURNEY_HOME_LABEL"], "s348-profile-2")
             self.assertNotIn("OPENAI_API_KEY", child_env)
 
@@ -123,13 +194,40 @@ class OptionalComponentPromptTests(unittest.TestCase):
         installer_case_steps.assert_unselected_capability_absent(
             404, b'{"statusCode":404,"error":"Not Found"}', "Studio")
 
+    def test_historical_workflow_port_holder_preserves_an_existing_listener(self):
+        with socket.socket() as existing:
+            existing.bind(("127.0.0.1", 0))
+            existing.listen(1)
+            port = existing.getsockname()[1]
+            self.assertIsNone(start_historical_workflow_port_holder(port))
+            self.assertGreaterEqual(existing.fileno(), 0)
+            with socket.socket() as probe:
+                self.assertEqual(probe.connect_ex(("127.0.0.1", port)), 0)
+
+    def test_historical_workflow_port_holder_stops_only_its_child_process(self):
+        process = start_historical_workflow_port_holder(0)
+        self.assertIsNotNone(process)
+        self.assertIsNone(process.poll())
+        stop_historical_workflow_port_holder(process)
+        self.assertIsNotNone(process.poll())
+
     def test_installed_matrix_claims_the_installed_case_steps(self):
         journey = installer_case_steps.run_installed_component_selection_matrix_step(
             launcher="must-not-run", stable_index=Path("unused"), platform_root=Path("/tmp"),
             selection=read_journey_selection({"KB_JOURNEY_CASES": "S-351.1",
                                               "KB_JOURNEY_SELECTED_STEPS": "S-351.1"}),
-            env=None, registry="http://registry.test")
-        self.assertEqual(journey.steps[0].cases, ["S-348.1", "S-348.2", "S-348.3", "S-348.5"])
+            env=None, registry="http://registry.invalid")
+        self.assertEqual(journey.steps[0].cases,
+                         ["S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5"])
+        self.assertEqual(journey.steps[0].status, "SKIPPED")
+
+    def test_machine_selection_journey_claims_installed_request_to_restart_path(self):
+        journey = installer_case_steps.run_machine_component_selection_step(
+            launcher="must-not-run", stable_index=Path("unused"), platform_root=Path("/tmp"),
+            selection=read_journey_selection({"KB_JOURNEY_CASES": "S-348.4",
+                                              "KB_JOURNEY_SELECTED_STEPS": "S-348.4"}),
+            env=None, registry="http://registry.invalid")
+        self.assertEqual(journey.steps[0].cases, ["S-348.7"])
         self.assertEqual(journey.steps[0].status, "SKIPPED")
 
     def test_extracts_component_choices_and_cli_only_option_from_tty_prompts(self):
@@ -238,6 +336,56 @@ class CLIOnlyAdapterDefaultTests(unittest.TestCase):
         findings[1]["severity"] = "error"
         with self.assertRaisesRegex(RuntimeError, "both optional OpenAI credential warnings"):
             installer_case_steps.assert_s348_openai_credential_warnings(findings)
+
+    def test_sqlite_defaults_write_and_read_through_installed_platform_api(self):
+        project_id = "fixture-project"
+        collection = "journey_fixture_project_documents"
+        inserted = {"id": "document-id", "marker": f"s348-{project_id}", "value": "persisted"}
+        payloads = [
+            {"ok": True, "data": None},
+            {"ok": True, "data": inserted},
+            {"ok": True, "data": inserted},
+            {"ok": True, "data": None},
+            {"ok": True, "data": {"events": [{
+                "type": f"journey.s348.default.{project_id}",
+                "payload": {"marker": f"s348-{project_id}"},
+            }] }},
+        ]
+        requests = []
+
+        def fake_open_http(_opener, request, *, timeout, env):
+            self.assertEqual(timeout, 30)
+            self.assertEqual(env["HOME"], "/isolated/home")
+            self.assertNotIn("Authorization", request.headers)
+            requests.append((request.full_url, json.loads(request.data)))
+            return 200, json.dumps(payloads.pop(0)).encode(), {}
+
+        with patch.object(installer_case_steps, "open_http", side_effect=fake_open_http):
+            installer_case_steps.assert_s348_sqlite_defaults_operate(
+                "http://127.0.0.1:1234", env={"HOME": "/isolated/home"}, project_id=project_id)
+
+        self.assertEqual([url.rsplit("/", 2)[-2:] for url, _ in requests], [
+            ["documentDatabase", "ensureCollection"], ["documentDatabase", "insertOne"],
+            ["documentDatabase", "findById"], ["analytics", "track"], ["analytics", "getEvents"],
+        ])
+        self.assertEqual(requests[0][1]["args"], [collection])
+        self.assertEqual(requests[2][1]["args"], [collection, "document-id"])
+
+
+class StagedFixtureCleanupTests(unittest.TestCase):
+    def test_preserves_unconfirmed_staged_host_without_receipt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            preserved = []
+            with patch.object(installer_case_steps, "register_preserved_fixture_root", side_effect=preserved.append), \
+                    patch.object(installer_case_steps, "stop_installer_fixture_host"):
+                with installer_case_steps._temporary_installed_fixture_directory(
+                        parent, prefix="fixture-", root_name="rollback-platform",
+                        launcher="kb-create", run_command=lambda *args: None) as fixture:
+                    staged = fixture / "install-rejected" / "versions" / "staged"
+                    staged.mkdir(parents=True)
+            self.assertTrue(staged.is_dir())
+            self.assertEqual(preserved, [fixture])
 
 
 class RequestPlanConfigRoundTripTests(unittest.TestCase):
@@ -1210,6 +1358,12 @@ class InstallerCaseStepsTest(unittest.TestCase):
 
         result = journey.result()
         self.assertEqual(parsed, envelope)
+        terminal_error = jsonl.encode_jsonl_records((
+            {"ok": True, "data": {"stage": "apply"}},
+            {"ok": False, "error": envelope, "meta": {"stream": {"terminal": True, "exitCode": 1}}},
+        ))
+        self.assertEqual(installer_case_steps.parse_install_refusal(
+            subprocess.CompletedProcess(["kb-create", "install", "--json"], 1, terminal_error, "")), envelope)
         self.assertEqual(result.status, "FAIL")
         self.assertEqual(result.first_failure["name"], "JSON install progress")
         self.assertEqual(result.first_failure["cases"], ["PC-001.17"])
@@ -1650,9 +1804,15 @@ class InstallerCaseStepsTest(unittest.TestCase):
             index = root / "index.json"
             index.write_text("{}")
             calls = []
+            host_running = False
 
             def run_command(args, **kwargs):
+                nonlocal host_running
                 calls.append(args)
+                if args[1] in {"start", "install"}:
+                    host_running = True
+                elif args[1] == "stop":
+                    host_running = False
                 if args[1] == "install":
                     install_root = Path(args[args.index("--platform-root") + 1])
                     self.assertTrue(install_root.is_dir(), "JSON installer fixture root must exist before install")
@@ -1754,7 +1914,8 @@ class InstallerCaseStepsTest(unittest.TestCase):
                         "alreadyExisted": True}}), "")
                 if args[1] == "status":
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
-                        "host": {"state": "running"}, "running": True, "reachable": True}}), "")
+                        "host": {"state": "running" if host_running else "stopped"},
+                        "running": host_running, "reachable": host_running}}), "")
                 if args[1] == "auth":
                     if kwargs.get("input") != "x18-journey-first-admin\n":
                         return subprocess.CompletedProcess(args, 1, "", "missing password stdin")
@@ -1808,16 +1969,20 @@ class InstallerCaseStepsTest(unittest.TestCase):
             receipt.write_text("{}")
             move_test_platform_into_container(root)
             calls = []
+            running = True
 
             def run_command(args):
+                nonlocal running
                 calls.append(args[1])
-                payload = {"host": {"state": "running"}} if args[1] == "status" else {}
+                if args[1] == "stop":
+                    running = False
+                payload = {"running": running, "host": {"state": "running" if running else "stopped"}} if args[1] == "status" else {}
                 return subprocess.CompletedProcess(args, 0,
                     json.dumps({"ok": True, "data": payload}), "")
 
             cleanup_installer_fixture_root(root, "kb-create", run_command)
 
-        self.assertEqual(calls, ["status", "stop", "uninstall"])
+        self.assertEqual(calls, ["status", "stop", "status", "uninstall"])
         self.assertFalse(root.exists())
 
     def test_fixture_cleanup_failure_is_recorded_with_the_step_failure(self):
@@ -2443,17 +2608,21 @@ class InstallerCaseStepsTest(unittest.TestCase):
                 move_test_platform_into_container(root)
             calls = []
             install_requests = []
+            stopped_roots = set()
 
             def run_command(args, *, env=None, **kwargs):
                 calls.append(args)
                 command = args[1]
+                root = Path(args[args.index("--platform-root") + 1]) if "--platform-root" in args else None
                 if command == "install":
                     install_requests.append(json.loads(Path(args[args.index("--input") + 1]).read_text()))
                 if command == "status":
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
-                        "host": {"state": "running"},
+                        "running": root not in stopped_roots,
+                        "host": {"state": "stopped" if root in stopped_roots else "running"},
                     }}), "")
                 if command == "stop":
+                    stopped_roots.add(root)
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {}}), "")
                 if command == "uninstall":
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {}}), "")
@@ -2538,7 +2707,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
 
         self.assertEqual(journey.steps[0].cases, ["PC-001.10", "PC-001.16"])
         self.assertEqual(journey.steps[0].status, "PASS", journey.steps[0].message)
-        self.assertEqual([call[1] for call in calls], ["stop", "plan", "install", "plan", "plan", "status", "stop"])
+        self.assertEqual([call[1] for call in calls], ["stop", "plan", "install", "plan", "plan", "status", "stop", "status"])
         self.assertEqual(calls[1][calls[1].index("--gateway-url") + 1], "http://127.0.0.1:4300")
         self.assertEqual(calls[2][calls[2].index("--project-root") + 1],
                          str(explicit.parent / "pc001-explicit-gateway-project"))
@@ -2971,7 +3140,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             receipt = source / ".kb/v2/receipt.json"
             receipt.parent.mkdir(parents=True)
             main_gateway_health_url = "http://127.0.0.1:4100/health"
-            receipt.write_text(json.dumps({"verification": {"hostHealthUrl": main_gateway_health_url},
+            receipt.write_text(json.dumps({"id": "primary-receipt", "verification": {"hostHealthUrl": main_gateway_health_url},
                                            "plan": {"artifacts": [
                 {"kind": "platform", "id": "platform", "package": "@kb/platform", "version": "1.0.0"},
             ]}}))
@@ -3035,11 +3204,13 @@ class InstallerCaseStepsTest(unittest.TestCase):
                     output = {"ok": True, "data": {"operation": "stop"}}
                 elif args[1] == "status" and Path(args[args.index("--platform-root") + 1]) in {
                         source, source / "current", (source / "current").resolve()}:
-                    output = {"ok": True, "data": {"host": {"state": "running" if primary_running else "stopped"}}}
+                    output = {"ok": True, "data": {"running": primary_running,
+                        "host": {"state": "running" if primary_running else "stopped"},
+                        "installation": {"receiptId": "primary-receipt"}}}
                 elif args[1] == "status":
                     requested = Path(args[args.index("--platform-root") + 1])
                     state = "running" if fixture_running.get(requested, False) else "stopped"
-                    output = {"ok": True, "data": {"host": {"state": state}}}
+                    output = {"ok": True, "data": {"running": state == "running", "host": {"state": state}}}
                 else:
                     output = {"ok": True, "data": {"host": {"state": "running"}}}
                 return subprocess.CompletedProcess(args, 0, json.dumps(output), "")
@@ -3160,6 +3331,43 @@ class InstallerCaseStepsTest(unittest.TestCase):
             self.assertEqual(journey.steps[0].status, "FAIL")
             self.assertIn("partial confirmation prompt", journey.steps[0].message)
 
+    # cases: PC-001.2, S-262.19
+    def test_package_manager_diagnostic_uses_parent_candidate_provenance(self):
+        with tempfile.TemporaryDirectory(prefix="journey-installer-candidate-") as temp:
+            root = Path(temp)
+            installed = root / "installed"
+            active = create_test_install_container(installed)
+            cli = active / "node_modules/@kb-labs/cli-bin/dist/bin.js"
+            cli.parent.mkdir(parents=True)
+            cli.write_text("export {};\n")
+            index = root / "release-index.json"
+            index.write_text('{"platforms": []}')
+            env = {"KB_JOURNEY_RUNNER_SELECTOR": "service-secured:explore",
+                   "KB_JOURNEY_SELECTED_STEPS": "PC-001.2"}
+
+            for provenance_error, expected_status in ((None, "PASS"), ("candidate bytes differ", "BLOCKED")):
+                with self.subTest(provenance_error=provenance_error), patch.dict(os.environ, env), \
+                        patch("installer_case_steps.installer_scenario_resources", return_value=[case_catalog_root()]), \
+                        patch("installer_case_steps.installer_primary_host_guard", return_value=lambda _name, check: check()), \
+                        patch("installer_case_steps.isolated_gateway_registry_runner"), \
+                        patch("installer_case_steps.verify_package_manager_failure_diagnostic", return_value=None) as diagnostic:
+                    parent = Journey("secured", "installed-secured")
+                    parent.step("candidate provenance", "journey.orchestration",
+                                lambda: provenance_error, role="lifecycle")
+                    journey = run_installer_case_steps(
+                        mode="secured", launcher="kb-create", stable_index=index,
+                        update_index=index, jump_index=index, canary_index=index,
+                        platform_root=installed, secret_value="fixture-secret", registry="http://registry.test",
+                        run_command=lambda args: self.fail(f"unexpected process call: {args}"), parent_journey=parent,
+                    )
+                    result = next(step for step in journey.steps if "PC-001.2" in step.cases)
+                    self.assertEqual(result.status, expected_status, result.message)
+                    if provenance_error:
+                        self.assertIn(provenance_error, result.message)
+                        diagnostic.assert_not_called()
+                    else:
+                        diagnostic.assert_called_once()
+
     def test_each_claim_fails_when_the_cli_returns_a_failed_envelope(self):
         with tempfile.TemporaryDirectory(prefix="journey-installer-cases-") as temp:
             root = Path(temp)
@@ -3198,7 +3406,8 @@ class InstallerCaseStepsTest(unittest.TestCase):
                         "S-025.3", "S-025.4", "S-025.5", "S-025.6", "S-191.7",
                         "S-053.2", "S-053.3", "S-053.4", "S-053.5", "S-053.6", "S-053.7", "S-053.8",
                         "S-187.4", "S-187.5", "S-187.6", "S-187.9", "S-187.11", "S-187.12", "S-124.14",
-                        "S-316.4", "S-348.1", "S-348.2", "S-348.3", "S-348.5", "S-348.6"}
+                        "S-316.4", "S-348.1", "S-348.2", "S-348.3", "S-348.4", "S-348.5", "S-348.6", "S-348.7", "S-348.8",
+                        "S-375.2", "S-375.3", "S-375.4", "S-375.5", "S-375.8"}
             self.assertEqual(set(claims), expected)
             self.assertEqual(owners["S-023.17"], "install, update twice, restart, and uninstall inside a fresh container")
             blocked = {"PC-001.5", "S-023.16", "S-223.3", "S-181.6"}

@@ -1,0 +1,29 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+}
+
+.fullWidth {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.activity {
+  grid-column: span 8;
+  min-width: 0;
+}
+
+.plugins {
+  grid-column: span 4;
+  min-width: 0;
+}
+
+@media (max-width: 767px) {
+  .activity,
+  .plugins {
+    grid-column: 1 / -1;
+  }
+}

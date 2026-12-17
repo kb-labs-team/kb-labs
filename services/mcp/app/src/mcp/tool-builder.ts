@@ -211,6 +211,11 @@ export function validateServiceOperations(
   }
 }
 
+/** Tools requesting aggregate reads require the caller's analytics grant. */
+export function canUseAnalyticsTool(tool: Pick<McpTool, 'permissions'>, grants: readonly string[] = []): boolean {
+  return !tool.permissions.platform?.analyticsRead || grants.includes('*') || grants.includes('analytics:read');
+}
+
 /**
  * Project a registry snapshot down to the MCP tools the identity may use.
  * Pure and cheap — safe to call per request. Authorization is delegated entirely

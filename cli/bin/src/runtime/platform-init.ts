@@ -105,12 +105,14 @@ export async function loadPlatformConfiguration(
   cwd: string,
   moduleUrl?: string,
   projectScope: 'required' | 'platform' = 'platform',
-  options: { persistCatalogSnapshot?: boolean } = {},
+  options: { persistCatalogSnapshot?: boolean; projectId?: string; env?: NodeJS.ProcessEnv } = {},
 ): Promise<LoadPlatformConfigResult> {
   return readPlatformConfig({
     moduleUrl,
     startDir: cwd,
     projectScope,
+    ...(options.projectId ? { projectId: options.projectId } : {}),
+    ...(options.env ? { env: options.env } : {}),
     executionHealth: () => platform.executionBackend.health(),
     persistCatalogSnapshot: options.persistCatalogSnapshot,
   });
@@ -187,6 +189,7 @@ export async function initializePlatform(
 export async function resolveProjectConfig(
   cwd: string,
   moduleUrl?: string,
+  options: { projectId?: string; env?: NodeJS.ProcessEnv } = {},
 ): Promise<LoadPlatformConfigResult> {
-  return loadPlatformConfiguration(cwd, moduleUrl, 'required');
+  return loadPlatformConfiguration(cwd, moduleUrl, 'required', options);
 }

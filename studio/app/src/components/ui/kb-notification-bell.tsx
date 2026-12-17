@@ -1,10 +1,7 @@
 import * as React from 'react';
-import { Badge, Dropdown, List, Typography, Tag, Empty, Space, Tooltip } from 'antd';
 import { Bell, AlertTriangle, XCircle, X, CheckCheck } from 'lucide-react';
-import { UIButton } from '@kb-labs/studio-ui-kit';
+import { UIBadge, UIButton, UIDropdown, UIEmptyState, UISpace, UITag, UITooltip, UITypographyText, UITypographyParagraph } from '@kb-labs/studio-ui-kit';
 import styles from './kb-notification-bell.module.css';
-
-const { Text, Paragraph } = Typography;
 
 export interface LogNotification {
   id: string;
@@ -62,54 +59,51 @@ export function KBNotificationBell({
     return <AlertTriangle size={16} style={{ color: 'var(--warning)' }} />;
   };
 
-  const getLevelColor = (level: 'warn' | 'error') => {
-    return level === 'error' ? 'red' : 'orange';
-  };
-
   const notificationContent = (
     <div className={styles.panel}>
       <div className={styles.panelHeader}>
-        <Space>
-          <Text strong>Notifications</Text>
+        <UISpace>
+          <UITypographyText strong>Notifications</UITypographyText>
           {unreadCount > 0 && (
-            <Badge count={unreadCount} style={{ backgroundColor: 'var(--error)' }} />
+            <UIBadge count={unreadCount} variant="error" />
           )}
-        </Space>
-        <Space size="small">
+        </UISpace>
+        <UISpace size="small">
           {notifications.length > 0 && (
             <>
-              <Tooltip title="Mark all as read">
+              <UITooltip title="Mark all as read">
                 <UIButton
                   variant="text"
                   size="small"
+                  aria-label="Mark all as read"
                   icon={<CheckCheck size={14} />}
                   onClick={(e) => { e.stopPropagation(); onMarkAllAsRead(); }}
                 />
-              </Tooltip>
-              <Tooltip title="Clear all">
+              </UITooltip>
+              <UITooltip title="Clear all">
                 <UIButton
                   variant="text"
                   size="small"
                   danger
+                  aria-label="Clear all"
                   icon={<X size={14} />}
                   onClick={(e) => { e.stopPropagation(); onClearAll(); }}
                 />
-              </Tooltip>
+              </UITooltip>
             </>
           )}
-        </Space>
+        </UISpace>
       </div>
 
       <div className={styles.panelList}>
         {notifications.length === 0 ? (
           <div className={styles.emptyState}>
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No critical logs" />
+            <UIEmptyState description="No critical logs" />
           </div>
         ) : (
-          <List
-            dataSource={notifications}
-            renderItem={(notification) => (
-              <div
+          <div>
+            {notifications.map(notification => (
+              <div key={notification.id}
                 className={`${styles.notifItem} ${!notification.read ? styles.unread : ''}`}
                 onClick={() => {
                   if (!notification.read) { onMarkAsRead(notification.id); }
@@ -123,41 +117,40 @@ export function KBNotificationBell({
                   <div className={styles.notifIcon}>{getLevelIcon(notification.level)}</div>
                   <div className={styles.notifBody}>
                     <div className={styles.notifMeta}>
-                      <Tag color={getLevelColor(notification.level)} style={{ margin: 0 }}>
+                      <UITag variant={notification.level === 'error' ? 'error' : 'warning'}>
                         {notification.level.toUpperCase()}
-                      </Tag>
+                      </UITag>
                       {notification.plugin && (
-                        <Tag color="purple" style={{ margin: 0, fontSize: 11 }}>
-                          {notification.plugin}
-                        </Tag>
+                        <UITag>{notification.plugin}</UITag>
                       )}
-                      <Text type="secondary" className={styles.notifTime} style={{ fontSize: 11 }}>
+                      <span className={styles.notifTime}>
                         {formatTimestamp(notification.timestamp)}
-                      </Text>
+                      </span>
                     </div>
-                    <Paragraph className={styles.notifMessage} ellipsis={{ rows: 2 }}>
+                    <UITypographyParagraph className={styles.notifMessage} ellipsis={{ rows: 2 }}>
                       {notification.error && typeof notification.error === 'object'
                         ? `${notification.error.name || 'Error'}: ${notification.error.message || 'Unknown error'}`
                         : notification.message || 'No message'}
-                    </Paragraph>
+                    </UITypographyParagraph>
                     {notification.executionId && (
-                      <Text type="secondary" className={styles.notifExecId}>
+                      <span className={styles.notifExecId}>
                         exec: {notification.executionId.slice(0, 8)}
-                      </Text>
+                      </span>
                     )}
                   </div>
                   <div className={styles.notifClear}>
                     <UIButton
                       variant="text"
                       size="small"
+                      aria-label={`Clear notification ${notification.id}`}
                       icon={<X size={12} />}
                       onClick={(e) => { e.stopPropagation(); onClearNotification(notification.id); }}
                     />
                   </div>
                 </div>
               </div>
-            )}
-          />
+            ))}
+          </div>
         )}
       </div>
 
@@ -179,21 +172,23 @@ export function KBNotificationBell({
   );
 
   return (
-    <Dropdown
+    <UIDropdown
       open={open}
       onOpenChange={setOpen}
       popupRender={() => notificationContent}
       trigger={['click']}
       placement="bottomRight"
     >
-      <Badge count={unreadCount} offset={[-2, 2]} size="small">
-        <UIButton
-          variant="text"
-          icon={<Bell size={18} />}
-          className={styles.bell}
-          style={unreadCount > 0 ? { color: 'var(--error)' } : undefined}
-        />
-      </Badge>
-    </Dropdown>
+      <UIButton
+        variant="text"
+        aria-label={`Notifications, ${unreadCount} unread`}
+        title="Notifications"
+        icon={
+          <UIBadge count={unreadCount} variant="error" offset={[-2, 2]} size="small">
+            <Bell size={18} aria-hidden="true" />
+          </UIBadge>
+        }
+      />
+    </UIDropdown>
   );
 }

@@ -3,6 +3,8 @@ package v2cli
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -294,7 +296,11 @@ func TestCanaryBinaryMirrorApplyCommand(t *testing.T) {
 					t.Fatalf("digest mismatch not reported: %s", output)
 				}
 			case "404":
-				if !strings.Contains(output, mirror.URL+requests[0]) || !strings.Contains(output, "--binary-source") || !strings.Contains(output, "KB_CREATE_DOWNLOAD_BASE_URL") || strings.Contains(output, "doctor --fix") || !strings.Contains(output, contracts.ShellCommand(append([]string{"kb-create"}, args...)...)) {
+				retry, _ := retryArguments(args)
+				if !strings.Contains(output, mirror.URL+requests[0]) || !strings.Contains(output, "--binary-source") ||
+					!strings.Contains(output, "KB_CREATE_DOWNLOAD_BASE_URL") || strings.Contains(output, "doctor --fix") ||
+					!strings.Contains(output, retry) || !strings.Contains(output, "'kb-create' 'apply'") ||
+					!strings.Contains(output, "--platform-root") {
 					t.Fatalf("download diagnostic: %s", output)
 				}
 			}
@@ -305,7 +311,7 @@ func TestCanaryBinaryMirrorApplyCommand(t *testing.T) {
 func TestCanaryBinarySourceDefaultsToIndexAndRejectsCredentials(t *testing.T) {
 	home := installCanaryIndex(t)
 	t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", "")
-	gatewayURL := fmt.Sprintf("http://127.0.0.1:%d", freeAllocatedGatewayPortWithOffsets(t, 0))
+	gatewayURL := fmt.Sprintf("http://127.0.0.1:%d", freeLoopbackPort(t))
 	args := []string{"plan", "--platform-root", filepath.Join(home, "platform"), "--platform-version", "2.121.0-canary.cec6dacc6", "--gateway-url", gatewayURL, "--json"}
 	var out, errout bytes.Buffer
 	status := clikitcommand.Execute(newRootCommand(), args, &out, &errout)
@@ -371,6 +377,10 @@ func TestCanaryDownloadPhaseUsesBothSources(t *testing.T) {
 	}
 	data := []byte("sealed download-phase fixture")
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
+	sri := sha512.Sum512(data)
+	for i := range source.Provenance {
+		source.Provenance[i].Integrity = "sha512-" + base64.StdEncoding.EncodeToString(sri[:])
+	}
 	for i := range source.Platforms {
 		p := &source.Platforms[i]
 		p.SHA256 = hash
@@ -379,6 +389,9 @@ func TestCanaryDownloadPhaseUsesBothSources(t *testing.T) {
 		}
 		for j := range p.Binaries {
 			p.Binaries[j].SHA256 = hash
+		}
+		for j := range p.AdapterRefs {
+			p.AdapterRefs[j].SHA256 = hash
 		}
 	}
 	for i := range source.SDKs {

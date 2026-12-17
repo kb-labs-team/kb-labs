@@ -1,0 +1,42 @@
+.canvas {
+  overflow: hidden;
+  background: var(--bg-primary);
+  height: min(54vh, 460px);
+  min-height: 340px;
+}
+
+.canvas :global(.react-flow__controls) {
+  overflow: hidden;
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+
+.canvas :global(.react-flow__controls-button) {
+  width: 30px;
+  height: 30px;
+  border-bottom-color: var(--border-primary);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  fill: currentColor;
+}
+
+.canvas :global(.react-flow__controls-button:hover) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.canvas :global(.react-flow__controls-button:focus-visible) {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--link);
+  outline-offset: -2px;
+}
+
+.canvas :global(.react-flow__controls-button svg) { fill: currentColor; }
+.canvas :global(.react-flow__attribution) { display: none; }
+.canvas :global(.react-flow__node.selected) { outline: 1px solid var(--border-secondary); outline-offset: 2px; border-radius: 7px; }
+
+@media (max-width: 600px) {
+  .canvas { height: min(56vh, 460px); min-height: 340px; }
+}

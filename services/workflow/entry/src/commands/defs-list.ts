@@ -16,7 +16,7 @@ export default defineCommand<unknown, CLIInput<DefsListFlags>, unknown>({
       const outputJson = flags?.json ?? false;
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
         const workflows = await client.listWorkflows({
           source: flags?.source,
           status: flags?.status,

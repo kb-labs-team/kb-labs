@@ -27,7 +27,7 @@
 import type { IPlatformAdapters } from '@kb-labs/core-platform';
 import type { AdapterResponse, SerializableError } from '@kb-labs/core-platform/serializable';
 import { isAdapterCall, serialize, deserialize, IPC_PROTOCOL_VERSION } from '@kb-labs/core-platform/serializable';
-import { resolveIPCAdapter } from './adapter-route.js';
+import { resolveIPCAdapter, resolveIPCMethod } from './adapter-route.js';
 
 /**
  * IPC server for handling adapter calls from child processes.
@@ -135,14 +135,9 @@ export class IPCServer {
       const adapter = resolveIPCAdapter(this.platform, msg.adapter);
 
       // Get the method on the adapter
-      const method = (adapter as Record<string, unknown>)[msg.method];
+      const method = resolveIPCMethod(msg.adapter, adapter, msg.method);
 
-      if (typeof method !== 'function') {
-        throw new Error(
-          `Method '${msg.method}' not found on adapter '${msg.adapter}'. ` +
-            `Available methods: ${Object.getOwnPropertyNames(Object.getPrototypeOf(adapter)).join(', ')}`
-        );
-      }
+
 
       // Deserialize arguments
       const args = msg.args.map((arg) => deserialize(arg));

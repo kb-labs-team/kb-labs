@@ -1,0 +1,26 @@
+flowchart LR
+    User[Developer] --> Studio[Studio: sidebar selection]
+    User --> CLI[CLI: current working directory]
+    Client[MCP client] --> MCP[MCP: project-scoped connection]
+
+    Registry[(Project registry)]
+    Studio -->|selected project ID| Boundary
+    CLI -->|resolve project or worktree owner| Registry
+    CLI -->|resolved project ID| Boundary
+    MCP -->|project ID in connection URL| Boundary
+    Boundary[Platform entry boundary] -->|authenticate and authorize| Policy[Access policy]
+    Boundary --> Core[Core project scope and resolver]
+    Core -->|validate project identity| Registry
+    Boundary -->|validated project context| Runtime[Project runtime]
+    Boundary -->|validated project context| Host[Host-owned project operations]
+    CLI -->|validated context, local mode| Local[Local execution]
+    Runtime --> Services[Project services]
+    Runtime --> Plugins[Plugin execution]
+    Services --> Jobs[Jobs, schedules and async work]
+    Jobs -->|retain originating project context| Runtime
+    Services -->|propagate project context| Plugins
+    Runtime --> State[(Project-scoped configuration and state)]
+    Host --> State
+    Local --> State
+    Services --> State
+    Plugins --> State

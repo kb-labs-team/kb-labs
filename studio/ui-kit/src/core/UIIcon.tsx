@@ -28,6 +28,8 @@ export interface UIIconProps {
   spin?: boolean;
   /** Click handler */
   onClick?: () => void;
+  /** Accessible name when the icon is interactive. */
+  'aria-label'?: string;
   /** Additional CSS class */
   className?: string;
   /** Additional styles */
@@ -81,6 +83,7 @@ export function UIIcon({
   color = 'inherit',
   spin = false,
   onClick,
+  'aria-label': ariaLabel,
   className,
   style: customStyle,
 }: UIIconProps) {
@@ -122,6 +125,7 @@ export function UIIcon({
       style={customStyle}
       onClick={onClick}
       role={onClick ? 'button' : undefined}
+      aria-label={onClick ? ariaLabel : undefined}
       tabIndex={onClick ? 0 : undefined}
       onKeyDown={
         onClick

@@ -1,7 +1,7 @@
 ---
 title: "LLM Setup"
 description: "Configure an LLM adapter for commands that support AI features."
-updatedAt: "2026-09-30"
+updatedAt: "2026-12-15"
 order: 2
 ---
 
@@ -39,3 +39,33 @@ in the same shell and that the configured adapter package is installed.
 
 See [Configuration → kb.config](/configuration/kb-config) for config scopes
 and [Adapters](/adapters) for the available providers.
+
+## Configure usage pricing
+
+The platform records provider-reported USD charges when available. Otherwise,
+it uses configured model rates, followed by built-in rates. Calls without a
+known rate remain unpriced in spend reports. Rates are USD per million tokens.
+
+Add model rates to the platform configuration, for example:
+
+```json
+{
+  "platform": {
+    "core": {
+      "pricing": {
+        "llm": {
+          "gpt-4o-mini": { "input": 0.15, "output": 0.60, "cachedInput": 0.075 }
+        },
+        "embeddings": {
+          "text-embedding-3-small": { "input": 0.02 }
+        }
+      }
+    }
+  }
+}
+```
+
+Set rates to the prices applicable to your provider and contract. The
+`cachedInput` rate is optional and defaults to the input rate. Embedding
+estimates require provider-reported token counts. Analytics events include
+`pricingSource` and `pricedCount` so reports can distinguish unpriced calls.

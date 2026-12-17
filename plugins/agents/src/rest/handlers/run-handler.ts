@@ -4,7 +4,9 @@
  * Starts a new agent run via Orchestrator
  */
 
-import { defineHandler, rethrowForRest, useAnalytics, useCache, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
+import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
+import { materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
+import { defineHandler, rethrowForRest, useActivity, useAnalytics, useCache, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
 import { SessionManager, createCoreToolPack, bootstrapAgentSDK, createSessionMemoryBridge } from '../../core/index.js';
 import { createDefaultResponseRequirementsSelector } from '../../runtime/index.js';
 import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js';
@@ -22,7 +24,26 @@ import {
   AGENT_ANALYTICS_EVENTS,
 } from '../../contracts/index.js';
 import { RunManager } from '../run-manager.js';
+import { SessionControls } from '../session-controls.js';
+import { resolveModelSettings, selectInitialTier, validateTierLimit } from '../model-routing.js';
+import type { TurnModelInfo } from '../../contracts/index.js';
+import { validateEffort } from '../model-capabilities.js';
 import { agentSessionNotFound } from './session-errors.js';
+import { createProjectThreadService, type ThreadDelivery } from '../../tools/tools/threads/thread-service.js';
+import { createAgentActivityPublisher } from '../../activity/agent-activity.js';
+import { ProjectMcpService } from '../../mcp/project-service.js';
+import type { MCPToolPack } from '../../mcp/client/mcp-tool-pack.js';
+import { publishSession, sessionScope, sessionTransport } from '../session-transport.js';
+import { SessionEventPublisher } from '../session-event-publisher.js';
+
+// Internal metadata never comes from the REST body.
+const THREAD_DELIVERY = Symbol.for('kb.agents.thread-delivery');
+type ThreadDeliveryContext = { senderId: string; lineage: string[]; policy: 'ask' | 'auto' | 'full' };
+type InternalRunInput = RestInput<RunRequest> & { [THREAD_DELIVERY]?: ThreadDeliveryContext };
+
+function withThreadDelivery(input: RestInput<RunRequest>, delivery: ThreadDeliveryContext): InternalRunInput {
+  return Object.assign(input, { [THREAD_DELIVERY]: delivery });
+}
 
 const FOLLOW_UP_SCOPE_RE = /\b(глубже|подробнее|детал|слишком поверхност|deeper|more depth|details?)\b/i;
 
@@ -111,50 +132,71 @@ async function inferFollowUpWorkingDir(
   return pathExists(inferredDir) ? inferredDir : null;
 }
 
-export default defineHandler({
+const runHandler = defineHandler({
   async execute(
     ctx: PluginContextV3,
     input: RestInput<RunRequest>
   ): Promise<RunResponse> {
+    let reservedSession: string | undefined;
+    let handedOff = false;
+    let mcpPacks: MCPToolPack[] = [];
+    const release = () => {
+      if (reservedSession) { RunManager.releaseSession(ctx.cwd, reservedSession); reservedSession = undefined; }
+    };
+    const releaseOnFailure = () => { if (!handedOff) { release(); } };
     try {
     const body = input.body as RunRequest | undefined;
 
     if (!body?.task) {
       throw new Error('Task is required');
     }
+    if (body.mode && body.mode !== 'execute' && body.mode !== 'plan') {
+      throw new Error('Unsupported run mode');
+    }
+    let taskWithAttachments = body.task;
+    for (const attachment of body.attachments ?? []) {
+      if (!['text/plain', 'text/markdown'].includes(attachment.mimeType) ||
+          !attachment.dataUrl.startsWith(`data:${attachment.mimeType};base64,`) ||
+          !/^data:text\/(plain|markdown);base64,[A-Za-z0-9+/]*={0,2}$/.test(attachment.dataUrl) ||
+          attachment.dataUrl.length > 1_400_000 || typeof attachment.name !== 'string') {
+        throw new Error('Unsupported attachment. Only text/plain files up to 1 MB are supported.');
+      }
+      const content = Buffer.from(attachment.dataUrl.split(',')[1] ?? '', 'base64').toString('utf8');
+      taskWithAttachments += `\n\nAttachment: ${attachment.name.slice(0, 200)}\n${content}`;
+    }
 
     const analytics = useAnalytics();
+    const track = async (event: string, payload: Record<string, unknown>) => {
+      try { await analytics?.track(event, payload); }
+      catch (error) { ctx.platform.logger.error(`[run-handler] Analytics unavailable: ${String(error)}`); }
+    };
     const runId = RunManager.generateRunId();
+    if (body.workspace && (body.workspace.mode !== 'worktree' || body.workingDir)) {
+      throw new Error('Select a worktree or a working directory, and provide a supported workspace mode');
+    }
+    const isolatedWorkspace = body.workspace
+      ? await materializeAgentWorkspace(ctx.api.workspace, ctx.cwd, runId, body.workspace.sourceRef)
+      : undefined;
     const startTime = Date.now();
+    const activity = useActivity();
+    const activityPublisher = createAgentActivityPublisher(activity, runId);
 
     // Get or create session
     let sessionId = body.sessionId;
     let workingDir = body.workingDir || ctx.cwd;
-    let sessionManager = new SessionManager(workingDir);
+    const sessionStorageDir = ctx.cwd;
+    const sessionManager = new SessionManager(ctx.cwd);
     if (!sessionId) {
       // Create new session
       const session = await sessionManager.createSession({
-        mode: 'execute',
+        mode: body.mode ?? 'execute',
         task: body.task,
         agentId: body.agentId ?? 'orchestrator',
       });
       sessionId = session.id;
       ctx.platform.logger.info(`[run-handler] Created new session ${sessionId}`);
     } else {
-      // Verify session exists (from current manager first)
-      const existingSession = await sessionManager.loadSession(sessionId);
-      let resolvedSession = existingSession;
-
-      // Fallback: session may belong to a different root than current ctx.cwd
-      if (!resolvedSession && pathExists(ctx.cwd)) {
-        const fallbackManager = new SessionManager(ctx.cwd);
-        const fallbackSession = await fallbackManager.loadSession(sessionId);
-        if (fallbackSession) {
-          sessionManager = fallbackManager;
-          resolvedSession = fallbackSession;
-        }
-      }
-
+      const resolvedSession = await sessionManager.loadSession(sessionId);
       if (!resolvedSession) {
         throw agentSessionNotFound(sessionId);
       }
@@ -171,32 +213,71 @@ export default defineHandler({
         }
       }
 
-      // Rebind session manager to effective working directory
-      sessionManager = new SessionManager(workingDir);
+      // Keep session history in its original project even when execution uses a worktree.
       ctx.platform.logger.info(`[run-handler] Continuing session ${sessionId} (workingDir=${workingDir})`);
     }
 
+    if (!RunManager.reserveSession(ctx.cwd, sessionId)) {
+      throw new Error('This session already has a running task. Queue the message or stop the current run.');
+    }
+    reservedSession = sessionId;
+    const savedSettings = (await SessionControls.read(ctx.cwd, sessionId)).modelSettings;
+    const settings = resolveModelSettings({
+      tier: body.tier ?? savedSettings?.tier,
+      effort: body.effort ?? savedSettings?.effort,
+    });
+    const initial = selectInitialTier(settings.tier, body.task);
+    validateTierLimit(initial.tier, body.maxTier);
+    await validateEffort(initial.tier, settings.effort);
+    if (body.tier !== undefined || body.effort !== undefined) {
+      await SessionControls.saveModelSettings(ctx.cwd, sessionId, settings);
+    }
+    let modelInfo: TurnModelInfo = { ...initial, effort: settings.effort };
     ctx.platform.logger.info(`[run-handler] Starting run ${runId} for task: ${body.task}`);
 
     // Create user turn with task/question
-    const userTurn = await sessionManager.createUserTurn(sessionId, body.task, runId, body.clientId);
+    const threadDelivery = (input as InternalRunInput)[THREAD_DELIVERY];
+    const userTurn = await sessionManager.createUserTurn(sessionId, body.task, runId, body.clientId, threadDelivery?.senderId);
 
     // Track run started
-    await analytics?.track(AGENT_ANALYTICS_EVENTS.RUN_STARTED, {
+    await track(AGENT_ANALYTICS_EVENTS.RUN_STARTED, {
       runId,
       sessionId,
       taskLength: body.task.length,
-      tier: body.tier ?? 'medium',
+      tier: initial.tier,
       enableEscalation: body.enableEscalation ?? true,
       responseMode: body.responseMode ?? 'auto',
       verbose: body.verbose ?? false,
     });
 
     // Create tool registry with standard tools
-    const sessionMemory = createSessionMemoryBridge(workingDir, sessionId);
+    if (isolatedWorkspace) {
+      workingDir = isolatedWorkspace.rootPath;
+      await rememberAgentWorkspace(isolatedWorkspace);
+    }
+    // Filesystem tools resolve target paths through symlinks. Use the same
+    // canonical root for their containment checks.
+    workingDir = await fs.promises.realpath(workingDir);
+    const sessionMemory = createSessionMemoryBridge(sessionStorageDir, sessionId);
     const responseRequirementsSelector = createDefaultResponseRequirementsSelector();
+    const projectRoot = await fs.promises.realpath(ctx.cwd);
+    // Project MCP processes can act on the project checkout. Isolated runs
+    // cannot grant that broader scope.
+    const mcp = workingDir === projectRoot ? new ProjectMcpService(projectRoot) : undefined;
+    const policy = body.toolPolicy?.mode ?? 'auto';
+    // Sending to another thread executes in its project checkout. An isolated
+    // checkout cannot grant that broader scope to the target.
+    const threads = createProjectThreadService({
+      root: ctx.cwd, currentId: sessionId, runId, lineage: threadDelivery?.lineage,
+      ...(workingDir === projectRoot ? {
+        dispatch: (target: string, delivery: ThreadDelivery) =>
+          dispatchThreadMessage(ctx, target, delivery, policy),
+      } : {}),
+    });
     const toolRegistry = createToolRegistry({
       workingDir,
+      threads,
+      mcp,
       currentTask: body.task,
       sessionId,
       verbose: body.verbose,
@@ -216,27 +297,59 @@ export default defineHandler({
     const agentsConfig = await useConfig<AgentsPluginConfig>();
 
     const finalSessionId = sessionId; // Capture for closure
+    const eventPublisher = new SessionEventPublisher(async event => {
+      const deltas = await sessionManager.addEvent(finalSessionId, event);
+      await publishSession(ctx, finalSessionId, { kind: 'deltas', deltas });
+    }, error => ctx.platform.logger.error('[run-handler] Failed to persist session event: ' + String(error)));
     const traceDir = resolveTraceDir(workingDir);
     const traceWriter = new IncrementalTraceWriter(runId, {}, traceDir);
 
     // Create agent with event broadcasting and session persistence
-    const agent = new AgentSDK()
-      .register(createCoreToolPack(toolRegistry))
-      .createRunner({
+    const sdk = new AgentSDK().register(createCoreToolPack(toolRegistry));
+    mcpPacks = mcp ? await mcp.activePacks() : [];
+    for (const pack of mcpPacks) {
+      // The request owns these connections across tier attempts. The runner
+      // disposes its own packs at the end of each attempt.
+      sdk.register({
+        id: pack.id, namespace: pack.namespace, version: pack.version,
+        priority: pack.priority, conflictPolicy: pack.conflictPolicy,
+        source: pack.source, permissions: pack.permissions,
+        capabilities: pack.capabilities, tools: pack.tools,
+      });
+    }
+    const agent = sdk.createRunner({
         sessionId: finalSessionId,
+        runId,
         workingDir,
+        sessionStorageDir,
         maxIterations: 50,
         temperature: 0.1,
-        tier: body.tier ?? 'medium',
+        tier: initial.tier,
+        maxTier: body.maxTier,
+        enableEscalation: body.enableEscalation,
+        responseMode: body.responseMode,
+        reasoningEffort: settings.effort === 'default' ? undefined : settings.effort,
+        mode: body.mode === 'plan' ? { mode: 'plan', context: { mode: 'plan', task: body.task } } : undefined,
         tokenBudget: agentsConfig?.tokenBudget,
+        toolPolicy: {
+          mode: body.toolPolicy?.mode ?? 'auto',
+          confirm: createToolConfirmation(activity, () => activityPublisher.getRootId(), {
+            projectId: ctx.projectId ?? ctx.cwd, runId,
+          }),
+        },
         onEvent: (event) => {
+          if (!event.parentAgentId && event.metadata?.modelRouting) {
+            modelInfo = event.metadata.modelRouting as TurnModelInfo;
+          }
+          event = { ...event, metadata: { ...event.metadata, modelRouting: event.parentAgentId ? event.metadata?.modelRouting : modelInfo } };
+          if (event.type !== 'llm:stream') { activityPublisher.event(event); }
           // Persist FIRST, broadcast only once that's confirmed — deltas are
           // computed from what was actually written, so a WS listener can
           // never observe turn state that isn't safely on disk yet. This
           // ordering (previously reversed: broadcast raced ahead of persist)
           // was the root cause of the WS stream silently lagging one event
           // behind the true state.
-          void sessionManager.addEvent(finalSessionId, {
+          eventPublisher.publish({
             ...event,
             sessionId: finalSessionId,
             runId,
@@ -246,20 +359,38 @@ export default defineHandler({
               runId,
               workingDir,
             },
-          }).then((deltas) => {
-            RunManager.broadcastSessionDeltas(finalSessionId, deltas);
           });
         },
       });
 
     // Register run (session-level WS listeners are registered separately via addSessionListener)
-    const run = await RunManager.register(runId, body.task, agent, sessionManager);
+    const run = await RunManager.register(runId, body.task, agent, sessionManager, finalSessionId, ctx.cwd);
+    await SessionControls.startRun(ctx.cwd, finalSessionId, runId);
     await RunManager.updateStatus(runId, 'running');
+    const untrack = sessionTransport(ctx.platform.eventBus).track(sessionScope(ctx), finalSessionId, () =>
+      run.status === 'running' || run.status === 'stopping' ? { runId, status: run.status } : undefined);
+    await publishSession(ctx, finalSessionId, { kind: 'started', runId, userTurn });
 
     // Start execution in background (don't await)
+    handedOff = true;
     void (async () => {
       try {
-        const result = await agent.execute(body.task);
+        await activityPublisher.start(finalSessionId);
+        const result = await agent.execute(taskWithAttachments);
+        await eventPublisher.drain();
+        if (body.mode === 'plan' && result.success && result.plan) {
+          const planPath = sessionManager.getSessionPlanPath(finalSessionId);
+          const saved = JSON.parse(await fs.promises.readFile(planPath, 'utf8')) as typeof result.plan;
+          saved.executionOptions = {
+            workspace: isolatedWorkspace ? { mode: 'worktree', sourceRef: isolatedWorkspace.baseCommit } : undefined,
+            workingDir: isolatedWorkspace ? undefined : body.workingDir,
+            toolPolicy: body.toolPolicy ?? { mode: 'auto' },
+            tier: settings.tier,
+            effort: settings.effort,
+          };
+          await fs.promises.writeFile(planPath, JSON.stringify(saved, null, 2), 'utf8');
+        }
+        await activityPublisher.finish(result.success);
         const durationMs = Date.now() - startTime;
         const detailedTrace = traceWriter.getEntries() as unknown as Array<Record<string, unknown>>;
         await traceWriter.finalize?.();
@@ -274,7 +405,8 @@ export default defineHandler({
           await sessionManager.attachFileChangesToTurn(finalSessionId, runId, result.fileChanges);
         }
 
-        await RunManager.updateStatus(runId, result.success ? 'completed' : 'failed', {
+        const stopped = run.status === 'stopping';
+        await RunManager.updateStatus(runId, stopped ? 'stopped' : result.success ? 'completed' : 'failed', {
           completedAt: new Date().toISOString(),
           durationMs,
           summary: result.summary,
@@ -290,17 +422,30 @@ export default defineHandler({
         const finalTurns = await sessionManager.getTurns(finalSessionId);
         const finalTurn = finalTurns.find((t) => t.type === 'assistant' && t.metadata.runId === runId);
         const seq = await sessionManager.getCurrentSessionSeq(finalSessionId);
-        RunManager.broadcastRunCompleted(finalSessionId, {
+        await publishSession(ctx, finalSessionId, {
+          kind: 'run:completed',
           runId,
           success: result.success,
+          stopped,
           summary: result.summary,
           durationMs,
           seq,
           turn: finalTurn,
+          projectRoot: ctx.cwd,
         });
+        try { await SessionControls.finishRun(ctx.cwd, finalSessionId, runId, stopped ? 'stopped' : result.success ? 'completed' : 'failed'); }
+        catch (error) { ctx.platform.logger.error(`[run-handler] Could not settle run marker: ${String(error)}`); }
+        release();
+        if (!stopped && result.success) {
+          try {
+            await dispatchNext(ctx, finalSessionId, body);
+          } catch (error) {
+            ctx.platform.logger.error(`[run-handler] Could not dispatch queue: ${String(error)}`);
+          }
+        }
 
         // Track completion
-        await analytics?.track(
+        await track(
           result.success ? AGENT_ANALYTICS_EVENTS.RUN_COMPLETED : AGENT_ANALYTICS_EVENTS.RUN_FAILED,
           {
             runId,
@@ -312,6 +457,8 @@ export default defineHandler({
 
         ctx.platform.logger.info(`[run-handler] Run ${runId} completed: ${result.success}`);
       } catch (error) {
+        await eventPublisher.drain();
+        await activityPublisher.finish(false);
         const errorMsg = error instanceof Error ? error.message : String(error);
         const durationMs = Date.now() - startTime;
         const detailedTrace = traceWriter.getEntries() as unknown as Array<Record<string, unknown>>;
@@ -320,29 +467,38 @@ export default defineHandler({
           await sessionManager.storeTraceArtifacts(finalSessionId, runId, detailedTrace);
         }
 
-        await RunManager.updateStatus(runId, 'failed', {
+        const stopped = run.status === 'stopping';
+        await RunManager.updateStatus(runId, stopped ? 'stopped' : 'failed', {
           completedAt: new Date().toISOString(),
           durationMs,
           error: errorMsg,
         });
 
         const seq = await sessionManager.getCurrentSessionSeq(finalSessionId);
-        RunManager.broadcastRunCompleted(finalSessionId, {
+        await publishSession(ctx, finalSessionId, {
+          kind: 'run:completed',
           runId,
           success: false,
+          stopped,
           summary: errorMsg,
           durationMs,
           seq,
+          projectRoot: ctx.cwd,
         });
+        await SessionControls.finishRun(ctx.cwd, finalSessionId, runId, stopped ? 'stopped' : 'failed');
 
         // Track failure
-        await analytics?.track(AGENT_ANALYTICS_EVENTS.RUN_FAILED, {
+        await track(AGENT_ANALYTICS_EVENTS.RUN_FAILED, {
           runId,
           durationMs,
           error: errorMsg.slice(0, 200),
         });
 
         ctx.platform.logger.error(`[run-handler] Run ${runId} failed: ${errorMsg}`);
+      } finally {
+        untrack();
+        await Promise.allSettled(mcpPacks.map(pack => pack.dispose()));
+        release();
       }
     })();
 
@@ -359,7 +515,74 @@ export default defineHandler({
       userTurn,
     };
     } catch (err) {
+      if (!handedOff) { await Promise.allSettled(mcpPacks.map(pack => pack.dispose())); }
+      releaseOnFailure();
       rethrowForRest(err);
     }
   },
 });
+
+async function dispatchThreadMessage(
+  ctx: PluginContextV3, target: string, delivery: ThreadDelivery, policy: ThreadDeliveryContext['policy'],
+): Promise<{ status: 'started' | 'queued'; runId?: string }> {
+  const threadDelivery = { senderId: delivery.senderId, lineage: delivery.lineage, policy };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const active = RunManager.getActiveRunId(target, ctx.cwd);
+    if (active) {
+      if (RunManager.get(active)?.status !== 'running') { throw new Error('Target is stopping'); }
+      const result = await SessionControls.enqueue(ctx.cwd, target, {
+        id: delivery.id, text: delivery.message, threadDelivery,
+      }, active);
+      if (result.outcome === 'queued') {
+        await publishSession(ctx, target, { kind: 'queue', pendingMessages: result.pendingMessages, queueRevision: result.queueRevision });
+        return { status: 'queued' };
+      }
+      continue;
+    }
+    const input = withThreadDelivery({
+      params: {}, body: {
+        sessionId: target, task: delivery.message, clientId: delivery.id,
+        workingDir: ctx.cwd, toolPolicy: { mode: policy },
+      },
+    } as RestInput<RunRequest>, threadDelivery);
+    try {
+      const result = await runHandler.execute(ctx, input);
+      return { status: 'started', runId: result.runId };
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('already has a running task')) { continue; }
+      throw error;
+    }
+  }
+  throw new Error('Target is changing state; inspect it before retrying');
+}
+
+async function dispatchNext(ctx: PluginContextV3, sessionId: string, previous: RunRequest): Promise<void> {
+  const message = await SessionControls.claim(ctx.cwd, sessionId);
+  if (!message) { return; }
+  const state = await SessionControls.read(ctx.cwd, sessionId);
+  await publishSession(ctx, sessionId, { kind: 'queue', pendingMessages: state.pendingMessages, queueRevision: state.queueRevision });
+  try {
+    if (message.threadDelivery) {
+      const rank = { ask: 0, auto: 1, full: 2 };
+      const previousMode = previous.toolPolicy?.mode ?? 'auto';
+      const policy = rank[previousMode] < rank[message.threadDelivery.policy] ? previousMode : message.threadDelivery.policy;
+      await runHandler.execute(ctx, withThreadDelivery({
+        params: {}, body: { sessionId, task: message.text, clientId: message.id,
+          workingDir: ctx.cwd, toolPolicy: { mode: policy } },
+      } as RestInput<RunRequest>, { ...message.threadDelivery, policy }));
+    } else {
+      await runHandler.execute(ctx, {
+        params: {},
+        body: { ...previous, attachments: undefined, sessionId, task: message.text, clientId: message.id },
+      } as RestInput<RunRequest>);
+    }
+    await SessionControls.finishClaim(ctx.cwd, sessionId, message.id);
+    const updated = await SessionControls.read(ctx.cwd, sessionId);
+    await publishSession(ctx, sessionId, { kind: 'queue', pendingMessages: updated.pendingMessages, queueRevision: updated.queueRevision });
+  } catch (error) {
+    // The durable claim remains visible and cannot be dispatched again automatically.
+    ctx.platform.logger.error(`[run-handler] Queued message dispatch failed: ${String(error)}`);
+  }
+}
+
+export default runHandler;

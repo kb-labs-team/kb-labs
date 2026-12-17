@@ -38,7 +38,6 @@
     "@kb-labs/core-retry": "workspace:*",
     "@kb-labs/core-runtime": "workspace:*",
     "@kb-labs/core-sys": "workspace:*",
-    "@kb-labs/data-store": "workspace:*",
     "@kb-labs/gateway-auth": "workspace:*",
     "@kb-labs/gateway-contracts": "workspace:*",
     "@kb-labs/gateway-core": "workspace:*",

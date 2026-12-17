@@ -4,7 +4,7 @@
  * Uses event-driven UI rendering instead of simple loaders.
  */
 
-import { defineCommand, useAnalytics, useCache, useConfig, type CommandResult, type PluginCommandContextV3 } from '@kb-labs/sdk';
+import { defineCommand, useActivity, useAnalytics, useCache, useConfig, type CommandResult, type PluginCommandContextV3 } from '@kb-labs/sdk';
 import {
   SessionManager,
   PlanDocumentService,
@@ -20,6 +20,11 @@ import { createToolRegistry } from '../../tools/index.js';
 import type { AgentConfig, ModeConfig, AgentMode, AgentEvent, AgentsPluginConfig, KernelState, DetailedTraceEntry } from '../../contracts/index.js';
 import type { TaskPlan } from '../../contracts/index.js';
 import { promises as fs } from 'node:fs';
+import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
+import { createAgentActivityPublisher } from '../../activity/agent-activity.js';
+import { validateEffort } from '../../rest/model-capabilities.js';
+import { approvePlan, approvedExecutionTask, isApprovedRevision, readPlanSpec } from '../../rest/plan-revision.js';
+import type { TaskSpec } from '../../contracts/index.js';
 import { createEventRenderer, createMinimalRenderer, createDetailedRenderer, createDebugRenderer } from '../ui/index.js';
 
 // Register SDKAgentRunner as the RunnerFactory (idempotent — runs once per process)
@@ -35,8 +40,10 @@ type RunInput = {
   detailed?: boolean;
   sessionId?: string;
   tier?: 'small' | 'medium' | 'large';
+  'reasoning-effort'?: 'default' | 'low' | 'medium' | 'high';
   escalate?: boolean;
   mode?: AgentMode;
+  'tool-policy'?: 'ask' | 'auto' | 'full';
   complexity?: 'simple' | 'medium' | 'complex';
   files?: string[];
   trace?: string;
@@ -82,7 +89,7 @@ export default defineCommand({
         ? (input as { flags: RunInput }).flags
         : input;
 
-      const {
+      let {
         task,
         workingDir = ctx.cwd || process.cwd(),
         maxIterations = 200,
@@ -92,7 +99,9 @@ export default defineCommand({
         detailed: detailedRaw = false,
         sessionId,
         tier = 'medium',
+        'reasoning-effort': requestedEffort = 'default',
         mode = 'execute',
+        'tool-policy': toolPolicy = 'auto',
         complexity,
         files,
         trace,
@@ -105,6 +114,19 @@ export default defineCommand({
         budget: budgetOverride,
         json: jsonOutput = false,
       } = flags;
+
+      if (!['small', 'medium', 'large'].includes(tier) || !['default', 'low', 'medium', 'high'].includes(requestedEffort)) {
+        return { ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID', message: 'Invalid model tier or reasoning effort.',
+          hint: 'Use --tier small|medium|large and --reasoning-effort default|low|medium|high.' } };
+      }
+      try {
+        await validateEffort(tier, requestedEffort);
+      } catch (error) {
+        return { ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID',
+          message: error instanceof Error ? error.message : 'Reasoning effort is unavailable.',
+          hint: 'Choose a supported effort or omit --reasoning-effort.' } };
+      }
+      const reasoningEffort = requestedEffort === 'default' ? undefined : requestedEffort;
 
       const verbose = parseBooleanFlag(verboseRaw, true);
       const quiet = parseBooleanFlag(quietRaw, false);
@@ -143,6 +165,15 @@ export default defineCommand({
         }
       };
 
+      if (!task && executeAfterPlan && sessionId && !approve) {
+        const manager = new SessionManager(workingDir);
+        const plan = JSON.parse(await fs.readFile(manager.getSessionPlanPath(sessionId), 'utf8')) as TaskPlan;
+        const spec = await readPlanSpec(manager.getSessionSpecPath(sessionId)) as TaskSpec | undefined;
+        approvedExecutionTask(plan, plan.approvalRevision, spec);
+        task = plan.task;
+        mode = 'execute';
+      }
+
       // Allow --approve without --task when --session-id is provided (approve existing plan)
       if (!task) {
         if (approve && sessionId) {
@@ -151,13 +182,14 @@ export default defineCommand({
           try {
             const raw = await fs.readFile(planPath, 'utf-8');
             const plan: TaskPlan = JSON.parse(raw);
-            if (plan.status !== 'draft') {
+            if (plan.status !== 'draft' && plan.status !== 'spec_ready') {
               ctx.ui?.warn?.(`Plan is not in draft state (current: ${plan.status}). Nothing to approve.`);
               clearTimeout_();
               return { ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID', message: `Plan is not in draft state (current: ${plan.status}).`, hint: 'Use `kb agent run --session-id <id> --task "<task>"` to create a new draft plan.' } };
             }
-            const approvedAt = new Date().toISOString();
-            const approvedPlan = { ...plan, status: 'approved' as const, approvedAt, approvalComment: 'Approved via CLI --approve', updatedAt: approvedAt };
+            const spec = await readPlanSpec(sessionManager.getSessionSpecPath(sessionId as string));
+            const approvedPlan = approvePlan(plan, spec, 'Approved via CLI --approve');
+            const approvedAt = approvedPlan.approvedAt!;
             await fs.writeFile(planPath, JSON.stringify(approvedPlan, null, 2), 'utf-8');
             const planDocumentService = new PlanDocumentService(workingDir as string || ctx.cwd || process.cwd());
             const planDocPath = planDocumentService.getPlanPath(plan);
@@ -165,7 +197,12 @@ export default defineCommand({
             ctx.ui?.success?.(`Plan approved: ${approvedPlan.id} (session: ${sessionId})`);
             ctx.ui?.info?.(`Ready to execute: kb agent run --session-id=${sessionId}`);
             clearTimeout_();
-            return { sessionId: sessionId as string };
+            if (executeAfterPlan) {
+              task = approvedPlan.task;
+              mode = 'execute';
+            } else {
+              return { sessionId: sessionId as string };
+            }
           } catch {
             if (!jsonOutput) {
 
@@ -175,8 +212,10 @@ export default defineCommand({
           }
         }
 
-        clearTimeout_();
-        return { ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID', message: 'The --task flag is required.', hint: 'Rerun `kb agent run --task "<task>"` with the task to execute.' } };
+        if (!task) {
+          clearTimeout_();
+          return { ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID', message: 'The --task flag is required.', hint: 'Rerun `kb agent run --task "<task>"` with the task to execute.' } };
+        }
       }
 
       // Build mode config
@@ -212,8 +251,11 @@ export default defineCommand({
         });
       }
 
+      let activityPublisher: ReturnType<typeof createAgentActivityPublisher> | undefined;
       try {
         const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const activity = useActivity();
+        activityPublisher = createAgentActivityPublisher(activity, runId);
         const sessionManager = new SessionManager(workingDir);
         let effectiveSessionId = sessionId as string | undefined;
 
@@ -238,8 +280,22 @@ export default defineCommand({
           }
         }
 
+        let executionTask = task;
+        let claimedPlanPath: string | undefined;
+        if (mode === 'execute' && sessionId) {
+          const planPath = sessionManager.getSessionPlanPath(effectiveSessionId);
+          let plan: TaskPlan | undefined;
+          try { plan = JSON.parse(await fs.readFile(planPath, 'utf8')) as TaskPlan; }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { throw error; } }
+          if (plan) {
+            const spec = await readPlanSpec(sessionManager.getSessionSpecPath(effectiveSessionId)) as TaskSpec | undefined;
+            executionTask = approvedExecutionTask(plan, plan.approvalRevision, spec);
+            claimedPlanPath = planPath;
+            await fs.writeFile(planPath, JSON.stringify({ ...plan, status: 'in_progress', updatedAt: new Date().toISOString() }, null, 2), 'utf8');
+          }
+        }
         // Persist user turn first so timeline ordering is deterministic.
-        await sessionManager.createUserTurn(effectiveSessionId, task, runId);
+        await sessionManager.createUserTurn(effectiveSessionId, executionTask, runId);
 
         // Create shared file tracking (for edit protection)
         const filesRead = new Set<string>();
@@ -281,10 +337,12 @@ export default defineCommand({
           const planPath = sessionManager.getSessionPlanPath(effectiveSessionId);
           try {
             const planData = JSON.parse(await fs.readFile(planPath, 'utf-8')) as TaskPlan;
-            if (planData.status === 'approved' || planData.status === 'spec_ready') {
+            const currentSpec = await readPlanSpec(sessionManager.getSessionSpecPath(effectiveSessionId));
+            if (isApprovedRevision(planData, planData.approvalRevision, currentSpec)) {
               ctx.ui?.info?.(`Found approved plan: ${planData.id} (${planData.phases.length} phases). Generating spec directly...`);
               let pendingSessionWrite: Promise<void> = Promise.resolve();
               const specEventCallback = (event: AgentEvent) => {
+                activityPublisher?.event(event);
                 tracer.trace(event as unknown as DetailedTraceEntry);
                 eventRenderer(event);
                 pendingSessionWrite = pendingSessionWrite
@@ -312,13 +370,16 @@ export default defineCommand({
                 temperature: 0.1,
                 sessionId: effectiveSessionId,
                 tier,
+                reasoningEffort,
                 analytics,
                 tokenBudget: effectiveBudget,
                 onEvent: specEventCallback,
                 abortSignal: abortController?.signal,
               };
               const specHandler = new SpecModeHandler();
+              await activityPublisher?.start(effectiveSessionId);
               const specResult = await specHandler.execute(planData, specConfig, toolRegistry);
+              await activityPublisher?.finish(specResult.success);
               await pendingSessionWrite;
               await tracer.finalize();
               const detailedTrace = tracer.getEntries() as unknown as Array<Record<string, unknown>>;
@@ -356,6 +417,7 @@ export default defineCommand({
 
         // Create composite event callback that writes to tracer, renders UI, AND persists to session
         const compositeEventCallback = (event: AgentEvent) => {
+          activityPublisher?.event(event);
           // Write to tracer
           tracer.trace(event as unknown as DetailedTraceEntry);
           // Render UI
@@ -383,8 +445,15 @@ export default defineCommand({
           temperature,
           sessionId: effectiveSessionId,
           tier,
+          reasoningEffort,
           analytics,
           tokenBudget: effectiveBudget,
+          toolPolicy: {
+            mode: toolPolicy,
+            confirm: createToolConfirmation(activity, () => activityPublisher!.getRootId(), {
+              projectId: ctx.projectId ?? workingDir, runId,
+            }),
+          },
           mode: modeConfig,
           onEvent: compositeEventCallback,
           debug,
@@ -400,7 +469,14 @@ export default defineCommand({
         const sdk = new AgentSDK();
         sdk.register(createCoreToolPack(toolRegistry));
         const runner = sdk.createRunner(config);
-        let result = await runner.execute(task);
+        await activityPublisher.start(effectiveSessionId);
+        let result = await runner.execute(executionTask);
+        if (claimedPlanPath) {
+          const claimed = JSON.parse(await fs.readFile(claimedPlanPath, 'utf8')) as TaskPlan;
+          await fs.writeFile(claimedPlanPath, JSON.stringify({
+            ...claimed, status: result.success ? 'completed' : 'failed', updatedAt: new Date().toISOString(),
+          }, null, 2), 'utf8');
+        }
 
         // Execution finished — cancel the timer immediately so it doesn't fire.
         clearTimeout_();
@@ -475,16 +551,10 @@ export default defineCommand({
           } else if (!result.plan) {
             ctx.ui?.warn?.('No plan produced by plan mode, nothing to approve');
           } else {
-            const approvedAt = new Date().toISOString();
-            const approvedPlan = {
-              ...result.plan,
-              status: 'approved' as const,
-              approvedAt,
-              approvalComment: 'Approved via CLI --approve',
-              updatedAt: approvedAt,
-            };
-
             const sessionPlanPath = sessionManager.getSessionPlanPath(effectiveSessionId);
+            const currentSpec = await readPlanSpec(sessionManager.getSessionSpecPath(effectiveSessionId));
+            const approvedPlan = approvePlan(result.plan, currentSpec, 'Approved via CLI --approve');
+            const approvedAt = approvedPlan.approvedAt!;
             await fs.writeFile(sessionPlanPath, JSON.stringify(approvedPlan, null, 2), 'utf-8');
 
             const planDocumentService = new PlanDocumentService(workingDir);
@@ -496,22 +566,9 @@ export default defineCommand({
 
             ctx.ui?.success?.(`Plan approved: ${approvedPlan.id}`);
 
-            if (executeAfterPlan) {
-              // --execute: immediately run the approved plan in execute mode
-              ctx.ui?.info?.('Executing approved plan...');
-              const executeConfig: AgentConfig = {
-                ...config,
-                mode: { mode: 'execute' },
-              };
-              const executeSdk = new AgentSDK();
-              executeSdk.register(createCoreToolPack(toolRegistry));
-              const executeRunner = executeSdk.createRunner(executeConfig);
-              result = await executeRunner.execute(task);
-            } else {
-              ctx.ui?.info?.(`Execute: kb agent run --session-id=${effectiveSessionId}`);
-            }
 
-            // Optional: generate spec after auto-approve
+
+            // A generated specification changes the approved content.
             if (spec && approvedPlan) {
               ctx.ui?.info?.('Generating detailed specification from approved plan...');
               const specHandler = new SpecModeHandler();
@@ -523,6 +580,29 @@ export default defineCommand({
                 ctx.ui?.warn?.(`Spec generation failed: ${specResult.summary}`);
               }
             }
+
+
+            if (executeAfterPlan && spec) {
+              ctx.ui?.warn?.("Review and approve the generated specification before execution.");
+            } else if (executeAfterPlan) {
+              // --execute: immediately run the approved plan in execute mode
+              ctx.ui?.info?.('Executing approved plan...');
+              const executeConfig: AgentConfig = {
+                ...config,
+                mode: { mode: 'execute' },
+              };
+              const executeSdk = new AgentSDK();
+              executeSdk.register(createCoreToolPack(toolRegistry));
+              const executeRunner = executeSdk.createRunner(executeConfig);
+              const approvedTask = approvedExecutionTask(approvedPlan, approvedPlan.approvalRevision, currentSpec as TaskSpec | undefined);
+              await fs.writeFile(sessionPlanPath, JSON.stringify({ ...approvedPlan, status: 'in_progress' }, null, 2), 'utf-8');
+              result = await executeRunner.execute(approvedTask);
+              await fs.writeFile(sessionPlanPath, JSON.stringify({
+                ...approvedPlan, status: result.success ? 'completed' : 'failed', updatedAt: new Date().toISOString(),
+              }, null, 2), 'utf-8');
+            } else {
+              ctx.ui?.info?.(`Execute: kb agent run --session-id=${effectiveSessionId}`);
+            }
           }
         }
 
@@ -532,6 +612,7 @@ export default defineCommand({
         // Event renderer already showed the result via agent:end event
         // Just return the structured result
 
+        await activityPublisher.finish(result.success);
         const runSucceeded = result.success;
         const structuredResult = runSucceeded
           ? {
@@ -553,6 +634,7 @@ export default defineCommand({
 
         return structuredResult;
       } catch (error) {
+        await activityPublisher?.finish(false);
         clearTimeout_();
         // Surface a clear message when the timeout fired.
         if (abortController?.signal.aborted) {

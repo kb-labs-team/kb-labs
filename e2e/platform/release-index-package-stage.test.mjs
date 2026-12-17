@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { clearGeneratedReleasePackages } from './release-index-package-stage.mjs';
 import registryManifest from './registry-manifest.json' with { type: 'json' };
-import { releaseArtifactPackageNames } from 'kb-create/scripts/platform-release-config.mjs';
+import { readPlatformReleaseConfig, releaseFlowRootPackages } from 'kb-create/scripts/platform-release-config.mjs';
 
 const workspaceRoot = fileURLToPath(new URL('../../', import.meta.url));
 const packedFixtures = JSON.parse(readFileSync(new URL('../scripts/pack-extras.json', import.meta.url), 'utf8'));
@@ -38,11 +38,13 @@ test('clears only package tarballs listed by the previous release producer run',
   }
 });
 
-test('platform release roots include adapters and exclude plugin packages', () => {
-  const roots = new Set(releaseArtifactPackageNames(registryManifest, []));
-  assert.ok(roots.has('@kb-labs/fixture-adapter'));
-  for (const plugin of registryManifest.plugins) {
-    assert.equal(roots.has(plugin.pkg), false, `plugin ${plugin.pkg} must not be a platform release root`);
+// case: S-375.1
+test('platform release roots exclude Marketplace packages and Journey fixtures', () => {
+  const config = readPlatformReleaseConfig(join(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc'));
+  const roots = new Set(releaseFlowRootPackages(config));
+  for (const name of [...config.marketplacePackages, ...config.marketplacePlugins,
+    ...registryManifest.plugins.map(plugin => plugin.pkg), ...fixtureArtifacts.keys()]) {
+    assert.equal(roots.has(name), false, `${name} must not be a platform release root`);
   }
   const updatePlugin = fixtureArtifacts.get('fixture-compat');
   const updateAdapter = fixtureArtifacts.get('@kb-labs/fixture-adapter');

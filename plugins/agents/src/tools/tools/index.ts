@@ -13,6 +13,8 @@
 
 import type { ToolContext } from '../types.js';
 import { ToolRegistry } from '../registry.js';
+import { createMcpAgentTools } from '../../mcp/agent-tools.js';
+import { createThreadTools } from './threads/thread-tools.js';
 
 // ── Filesystem ──────────────────────────────────────────────────────────────
 
@@ -128,6 +130,18 @@ export function createToolRegistry(context: ToolContext): ToolRegistry {
   if (allow('ask_user')) {registry.register(createAskUserTool(context));}
   if (allow('ask_parent')) {registry.register(createAskParentTool(context));}
   if (allow('report')) {registry.register(createReportTool(context));}
+
+  if (context.mcp && context.sessionId) {
+    for (const tool of createMcpAgentTools(context.mcp, context.sessionId)) {
+      if (allow(tool.definition.function.name)) { registry.register(tool); }
+    }
+  }
+
+  if (context.threads) {
+    for (const tool of createThreadTools(context.threads)) {
+      if (allow(tool.definition.function.name)) { registry.register(tool); }
+    }
+  }
 
   return registry;
 }

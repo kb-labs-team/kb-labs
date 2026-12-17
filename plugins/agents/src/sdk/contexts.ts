@@ -93,9 +93,10 @@ export interface LLMCallPatch {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface LLMCallResult {
+  model?: string;
   content: string;
   toolCalls: Array<{ id: string; name: string; input: Record<string, unknown> }>;
-  usage?: { promptTokens: number; completionTokens: number };
+  usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number; costUsd?: number };
   /** LLM stop reason: 'end_turn' | 'tool_use' | 'max_tokens' | undefined */
   stopReason?: string;
 }

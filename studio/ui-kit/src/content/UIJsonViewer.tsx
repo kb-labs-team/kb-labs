@@ -21,6 +21,8 @@ export interface UIJsonViewerProps {
   indent?: number;
   /** Show line numbers */
   showLineNumbers?: boolean;
+  /** Wrap long lines within the viewer. */
+  wrapLines?: boolean;
   /** Additional CSS class */
   className?: string;
   /** Additional styles */
@@ -55,6 +57,7 @@ export function UIJsonViewer({
   collapsed: _collapsed = false,
   indent = 2,
   showLineNumbers = false,
+  wrapLines = false,
   className,
   style: customStyle,
 }: UIJsonViewerProps) {
@@ -78,6 +81,8 @@ export function UIJsonViewer({
     borderRadius: token.borderRadius,
     border: `1px solid ${token.colorBorder}`,
     overflow: 'auto',
+    minWidth: 0,
+    maxWidth: '100%',
     maxHeight: '600px',
     ...customStyle,
   };
@@ -89,7 +94,8 @@ export function UIJsonViewer({
     lineHeight: '1.6',
     padding: token.padding,
     margin: 0,
-    whiteSpace: 'pre',
+    whiteSpace: wrapLines ? 'pre-wrap' : 'pre',
+    ...(wrapLines ? { overflowWrap: 'anywhere' } : {}),
     color: token.colorText,
   };
 

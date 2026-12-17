@@ -1,7 +1,7 @@
 export const typography = {
   fontFamily: {
-    sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
-    mono: ['Fira Code', 'Courier New', 'monospace'],
+    sans: ['Geist Sans', 'Inter', 'system-ui', '-apple-system', 'sans-serif'],
+    mono: ['ui-monospace', 'SFMono-Regular', 'Fira Code', 'Courier New', 'monospace'],
   },
   
   fontSize: {

@@ -97,7 +97,10 @@ The catalog defaults to `docs/qa/scenarios`; set `qa.casesPath` to use another
 directory. Cases declare stable step ids, tests claim the steps they verify,
 and run results determine `PASS`, `FAIL`, `NOT RUN`, or `NOT COVERED`. Use
 `--mode local` or `--mode secured`; `--level release` exits nonzero until every
-active release case passes for that mode. Pass multiple result files as
+applicable `release: true` case is active and has passing journey/e2e results
+for every step. Planned cases block release even when their behavior steps
+pass; an empty applicable release matrix also fails closed.
+Pass multiple result files as
 comma-separated paths to `--run`.
 
 **Full command reference**

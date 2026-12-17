@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import json
+import base64
+import hashlib
 import tempfile
 from pathlib import Path
 from typing import Callable
 
+from commit_fixture import candidate_commit_fixture_version, commit_fixture_source_version
 from kb_invocation import kb_command
 from service_steps import Journey
 from invocations import (
@@ -38,15 +41,6 @@ def _find_plan(value: object) -> dict | None:
         plan = value.get("plan")
         if isinstance(plan, dict):
             return plan
-        for nested in value.values():
-            found = _find_plan(nested)
-            if found is not None:
-                return found
-    elif isinstance(value, list):
-        for nested in value:
-            found = _find_plan(nested)
-            if found is not None:
-                return found
     return None
 
 
@@ -139,7 +133,8 @@ def run_commit_first_use_steps(
         pin = lock.get("plugins", {}).get(PACKAGE)
         if (result.returncode or data.get("scope") != "project" or not isinstance(item, dict)
                 or item.get("version") != version or not isinstance(pin, dict)
-                or pin.get("version") != version or not pin.get("integrity")):
+                or pin.get("package") != PACKAGE or pin.get("version") != version
+                or not pin.get("integrity")):
             raise RuntimeError("S-350.1 did not install the exact Commit package identity and lock pin")
 
     journey.step("install Commit into the isolated project", "commit-first-use", install,
@@ -236,6 +231,57 @@ def run_commit_first_use_steps(
 
     journey.step("uninstall Commit and verify project command removal", "commit-first-use", remove,
                  cases=["S-350.5"], requires=("step:preview deterministic Commit plan without applying it",))
+
+    def install_candidate() -> None:
+        candidate_directory = Path(base_env["KB_JOURNEY_WORKSPACE_ROOT"]) / "e2e/packages"
+        workspace = Path(base_env["KB_JOURNEY_WORKSPACE_ROOT"])
+        candidate_version = candidate_commit_fixture_version(
+            candidate_directory, expected_version=commit_fixture_source_version(workspace))
+        candidate_tarball = candidate_directory / f"kb-labs-commit-{candidate_version}.tgz"
+        digest = hashlib.sha512()
+        with candidate_tarball.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        candidate_integrity = "sha512-" + base64.b64encode(digest.digest()).decode("ascii")
+
+        args = ["marketplace", "install", f"{PACKAGE}@{candidate_version}",
+                "--scope", "project", "--json"]
+        result = command(args, "S-350.6")
+        data = _payload(result, kb_command(args, executable=kb))
+        installed = data.get("installed")
+        item = next((entry for entry in installed if isinstance(entry, dict)
+                     and entry.get("id") == PACKAGE), None) if isinstance(installed, list) else None
+        lock = json.loads((project / ".kb" / "marketplace.lock").read_text(encoding="utf-8"))
+        pin = lock.get("plugins", {}).get(PACKAGE)
+        if (result.returncode or data.get("scope") != "project" or not isinstance(item, dict)
+                or item.get("version") != candidate_version or not isinstance(pin, dict)
+                or pin.get("package") != PACKAGE or pin.get("version") != candidate_version
+                or pin.get("integrity") != candidate_integrity):
+            raise RuntimeError("S-350.6 installed Commit does not match candidate package identity, version, or integrity")
+        before = _git_state(project, base_env, command_runner)
+        invoke_args = ["commit", "commit", "--dry-run", "--json"]
+        invoked = command(invoke_args, "S-350.6")
+        payload = _payload(invoked, kb_command(invoke_args, executable=kb))
+        plan = _find_plan(payload)
+        commits = plan.get("commits") if isinstance(plan, dict) else None
+        expected_commit = next((item for item in commits if isinstance(item, dict)
+                                and item.get("type") == "chore" and item.get("scope") == "e2e"
+                                and item.get("message") == PLAN_MESSAGE), None) if isinstance(commits, list) else None
+        if (invoked.returncode or payload.get("applied") is not False or not isinstance(plan, dict)
+                or plan.get("metadata", {}).get("llmUsed") is not True
+                or not isinstance(expected_commit, dict)):
+            raise RuntimeError("S-350.6 installed candidate Commit handler did not return the deterministic dry-run plan")
+        if _git_state(project, base_env, command_runner) != before:
+            raise RuntimeError("S-350.6 candidate Commit dry-run changed the commit, index, or working tree")
+        expected_files = state.get("source_files", {})
+        actual_files = {path.relative_to(project).as_posix(): path.read_bytes()
+                        for path in project.rglob("*") if path.is_file() and ".git" not in path.parts
+                        and ".kb" not in path.parts}
+        if actual_files != expected_files:
+            raise RuntimeError("S-350.6 candidate Commit install or dry-run changed project source files")
+
+    journey.step("install exact candidate Commit and invoke its handler", "commit-first-use", install_candidate,
+                 cases=["S-350.6"], requires=("step:uninstall Commit and verify project command removal",))
 
     try:
         # All S-350 checks use this disposable registration; shared fixtures are untouched.

@@ -1,9 +1,23 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { StateStore } from '../state-store.js';
+import { withLock } from '../lock.js';
 import type { WorkflowRun, JobRun } from '@kb-labs/workflow-contracts';
 import type { ICache } from '@kb-labs/core-platform';
 import { InMemoryStorage } from '@kb-labs/core-platform/inmemory';
 import { mockLogger } from '@kb-labs/shared-testing';
+
+// case: S-188.8
+it('does not mask a committed write when releasing the cache lock fails', async () => {
+  const cache = new MockCache();
+  let committed = false;
+  const result = await withLock(cache, 'fixture-lock', async () => {
+    committed = true;
+    vi.spyOn(cache, 'get').mockRejectedValueOnce(new Error('cache unavailable'));
+    return 'committed';
+  });
+  expect(committed).toBe(true);
+  expect(result).toBe('committed');
+});
 
 class MockCache implements ICache {
   private store = new Map<string, any>();

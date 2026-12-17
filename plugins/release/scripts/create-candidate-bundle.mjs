@@ -24,6 +24,7 @@ const provenance = createCandidateBundle({
   releaseIndexPath: process.env.RELEASE_INDEX_PATH,
   binaryManifestPath: process.env.BINARY_MANIFEST_PATH,
   binariesDir: process.env.BINARIES_DIR,
+  marketplaceArtifactsDir: process.env.FLOW === 'platform' ? required('MARKETPLACE_ARTIFACTS_DIR') : undefined,
 });
 
 const trustedIdentity = {

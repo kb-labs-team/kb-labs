@@ -22,7 +22,7 @@ import type {
  */
 export function useStateBrokerStats(source: ObservabilityDataSource) {
   return useQuery({
-    queryKey: ['observability', 'state-broker'],
+    queryKey: ['observability', source.projectId, 'state-broker'],
     queryFn: () => source.getStateBrokerStats(),
     refetchInterval: 5000, // Auto-refresh every 5s for real-time updates
     staleTime: 3000, // Consider data stale after 3s
@@ -37,7 +37,7 @@ export function useStateBrokerStats(source: ObservabilityDataSource) {
  */
 export function useDevKitHealth(source: ObservabilityDataSource) {
   return useQuery({
-    queryKey: ['observability', 'devkit'],
+    queryKey: ['observability', source.projectId, 'devkit'],
     queryFn: () => source.getDevKitHealth(),
     staleTime: 60000, // Cache for 1 minute
     gcTime: 300000, // Keep in cache for 5 minutes (React Query v5)
@@ -52,7 +52,7 @@ export function useDevKitHealth(source: ObservabilityDataSource) {
  */
 export function usePrometheusMetrics(source: ObservabilityDataSource) {
   return useQuery({
-    queryKey: ['observability', 'prometheus-metrics'],
+    queryKey: ['observability', source.projectId, 'prometheus-metrics'],
     queryFn: () => source.getPrometheusMetrics(),
     refetchInterval: 10000, // Auto-refresh every 10s
     staleTime: 8000, // Consider data stale after 8s
@@ -142,7 +142,7 @@ export function useLogStream(source: ObservabilityDataSource, filters?: LogQuery
  */
 export function useMetricsHistory(source: ObservabilityDataSource, query: MetricsHistoryQuery) {
   return useQuery({
-    queryKey: ['observability', 'metrics-history', query.metric, query.range, query.interval],
+    queryKey: ['observability', source.projectId, 'metrics-history', query.metric, query.range, query.interval],
     queryFn: () => source.getMetricsHistory(query),
     refetchInterval: 5000, // Auto-refresh every 5s
     staleTime: 3000, // Consider data stale after 3s
@@ -157,7 +157,7 @@ export function useMetricsHistory(source: ObservabilityDataSource, query: Metric
  */
 export function useMetricsHeatmap(source: ObservabilityDataSource, query: MetricsHeatmapQuery) {
   return useQuery({
-    queryKey: ['observability', 'metrics-heatmap', query.metric, query.days],
+    queryKey: ['observability', source.projectId, 'metrics-heatmap', query.metric, query.days],
     queryFn: () => source.getMetricsHeatmap(query),
     staleTime: 60000, // Cache for 1 minute
     gcTime: 300000, // Keep in cache for 5 minutes
@@ -172,7 +172,7 @@ export function useMetricsHeatmap(source: ObservabilityDataSource, query: Metric
  */
 export function useIncidents(source: ObservabilityDataSource, query?: IncidentQuery) {
   return useQuery({
-    queryKey: ['observability', 'incidents', query],
+    queryKey: ['observability', source.projectId, 'incidents', query],
     queryFn: () => source.queryIncidents(query),
     refetchInterval: 30000, // Auto-refresh every 30s
     staleTime: 20000, // Consider data stale after 20s

@@ -101,9 +101,6 @@ importers:
       '@kb-labs/adapters-state-broker':
         specifier: workspace:*
         version: link:adapters/state-broker
-      '@kb-labs/studio-app':
-        specifier: workspace:*
-        version: link:studio/app
       '@kb-labs/core-discovery':
         specifier: workspace:*
         version: link:core/discovery
@@ -116,6 +113,9 @@ importers:
       '@kb-labs/plugin-contracts':
         specifier: workspace:*
         version: link:core/plugin-contracts
+      '@kb-labs/studio-app':
+        specifier: workspace:*
+        version: link:studio/app
       '@types/node':
         specifier: ^24.3.3
         version: 24.12.2
@@ -227,7 +227,7 @@ importers:
   adapters/analytics-sqlite:
     dependencies:
       better-sqlite3:
-        specifier: ^13.0.3
+        specifier: 13.0.3
         version: 13.0.3
     devDependencies:
       '@kb-labs/devkit':
@@ -680,9 +680,9 @@ importers:
 
   adapters/service-transport-http:
     dependencies:
-      undici:
-        specifier: 7.30.2
-        version: 7.30.2
+      '@kb-labs/shared-http':
+        specifier: workspace:*
+        version: link:../../shared/http
     devDependencies:
       '@kb-labs/devkit':
         specifier: workspace:*
@@ -742,7 +742,7 @@ importers:
   adapters/sqlite:
     dependencies:
       better-sqlite3:
-        specifier: ^13.0.3
+        specifier: 13.0.3
         version: 13.0.3
     devDependencies:
       '@kb-labs/devkit':
@@ -998,6 +998,9 @@ importers:
       '@kb-labs/core-sys':
         specifier: workspace:*
         version: link:../../core/sys
+      '@kb-labs/core-workspace':
+        specifier: workspace:*
+        version: link:../../core/workspace
       '@kb-labs/llm-router':
         specifier: workspace:*
         version: link:../../core/llm-router
@@ -1007,6 +1010,9 @@ importers:
       '@kb-labs/plugin-runtime':
         specifier: workspace:*
         version: link:../../core/plugin-runtime
+      '@kb-labs/sdk':
+        specifier: workspace:*
+        version: link:../../sdk/sdk
       '@kb-labs/shared-cli-ui':
         specifier: workspace:*
         version: link:../../shared/cli-ui
@@ -1044,9 +1050,6 @@ importers:
       '@kb-labs/marketplace-core':
         specifier: workspace:*
         version: link:../../services/marketplace/core
-      '@kb-labs/sdk':
-        specifier: workspace:*
-        version: link:../../sdk/sdk
       '@types/node':
         specifier: ^24.3.3
         version: 24.12.2
@@ -1143,6 +1146,9 @@ importers:
       '@kb-labs/shared-command-kit':
         specifier: workspace:*
         version: link:../../shared/command-kit
+      '@kb-labs/shared-daemon':
+        specifier: workspace:*
+        version: link:../../shared/daemon
       '@kb-labs/workflow-artifacts':
         specifier: workspace:*
         version: link:../../services/workflow/artifacts
@@ -2778,6 +2784,12 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@kb-labs/adapters-workspace-worktree':
+        specifier: workspace:*
+        version: link:../../adapters/workspace-worktree
+      '@kb-labs/core-platform':
+        specifier: workspace:*
+        version: link:../../core/platform
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../infra/devkit
@@ -2817,6 +2829,64 @@ importers:
       typescript:
         specifier: ^5.6.3
         version: 5.9.3
+
+  plugins/analytics:
+    dependencies:
+      '@ant-design/icons':
+        specifier: ^5.4.0
+        version: 5.6.1(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
+      '@kb-labs/sdk':
+        specifier: workspace:*
+        version: link:../../sdk/sdk
+      '@tanstack/react-query':
+        specifier: ^5.0.0
+        version: 5.97.0(react@19.2.5)
+      antd:
+        specifier: ^5.21.0
+        version: 5.29.3(date-fns@3.6.0)(luxon@3.7.2)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
+      react:
+        specifier: ^19.0.0
+        version: 19.2.5
+      react-dom:
+        specifier: ^19.0.0
+        version: 19.2.5(react@19.2.5)
+      react-router-dom:
+        specifier: '>=7.18.1'
+        version: 7.18.1(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
+    devDependencies:
+      '@kb-labs/devkit':
+        specifier: workspace:*
+        version: link:../../infra/devkit
+      '@kb-labs/studio-plugin-tools':
+        specifier: workspace:*
+        version: link:../../studio/plugin-tools
+      '@rspack/cli':
+        specifier: ^2.2.8
+        version: 2.2.8(@rspack/core@2.2.8(@module-federation/runtime-tools@2.3.3))(@rspack/dev-server@2.1.0(@rspack/core@2.2.8(@module-federation/runtime-tools@2.3.3)))
+      '@rspack/core':
+        specifier: ^2.2.8
+        version: 2.2.8(@module-federation/runtime-tools@2.3.3)
+      '@types/node':
+        specifier: ^24.3.3
+        version: 24.19.0
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.2.14
+      '@types/react-dom':
+        specifier: ^19.0.0
+        version: 19.2.3(@types/react@19.2.14)
+      rimraf:
+        specifier: ^6.0.1
+        version: 6.1.4
+      tsup:
+        specifier: ^8.5.0
+        version: 8.5.1(@swc/core@1.15.33)(jiti@2.6.1)(postcss@8.5.33)(tsx@4.21.0)(typescript@5.9.3)(yaml@2.9.1)
+      typescript:
+        specifier: ^5.6.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.11
+        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@24.19.0)(@vitest/coverage-istanbul@4.1.11)(@vitest/coverage-v8@4.1.11)(@vitest/ui@4.1.11)(jsdom@27.4.0)(vite@7.3.7(@types/node@24.19.0)(jiti@2.6.1)(terser@5.51.3)(tsx@4.21.0)(yaml@2.9.1))
 
   plugins/clickup:
     dependencies:
@@ -3724,9 +3794,6 @@ importers:
       '@kb-labs/core-sys':
         specifier: workspace:*
         version: link:../../../core/sys
-      '@kb-labs/data-store':
-        specifier: workspace:*
-        version: link:../../../adapters/diskio
       '@kb-labs/gateway-auth':
         specifier: workspace:*
         version: link:../auth
@@ -4050,9 +4117,6 @@ importers:
 
   services/host/app:
     dependencies:
-      '@kb-labs/adapters-service-transport-http':
-        specifier: workspace:*
-        version: link:../../../adapters/service-transport-http
       '@kb-labs/core-config':
         specifier: workspace:*
         version: link:../../../core/config
@@ -4323,6 +4387,9 @@ importers:
       '@kb-labs/marketplace-api':
         specifier: workspace:*
         version: link:../api
+      '@kb-labs/marketplace-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@kb-labs/marketplace-core':
         specifier: workspace:*
         version: link:../core
@@ -4425,6 +4492,9 @@ importers:
       '@kb-labs/marketplace-contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@pnpm/deps.path':
+        specifier: 1100.0.5
+        version: 1100.0.5
       execa:
         specifier: ^9.5.3
         version: 9.6.1
@@ -4526,9 +4596,6 @@ importers:
 
   services/project-runtime/app:
     dependencies:
-      '@kb-labs/adapters-service-transport-http':
-        specifier: workspace:*
-        version: link:../../../adapters/service-transport-http
       '@kb-labs/core-contracts':
         specifier: workspace:*
         version: link:../../../core/contracts
@@ -4559,6 +4626,9 @@ importers:
       '@kb-labs/shared-daemon':
         specifier: workspace:*
         version: link:../../../shared/daemon
+      '@kb-labs/shared-http':
+        specifier: workspace:*
+        version: link:../../../shared/http
       '@kb-labs/workflow-daemon':
         specifier: workspace:*
         version: link:../../workflow/daemon
@@ -4617,6 +4687,9 @@ importers:
       '@kb-labs/core-platform':
         specifier: workspace:*
         version: link:../../../core/platform
+      '@kb-labs/core-project-registry':
+        specifier: workspace:*
+        version: link:../../../core/project-registry
       '@kb-labs/core-registry':
         specifier: workspace:*
         version: link:../../../core/registry
@@ -4986,6 +5059,9 @@ importers:
       '@kb-labs/gateway-auth':
         specifier: workspace:*
         version: link:../../gateway/auth
+      '@kb-labs/gateway-contracts':
+        specifier: workspace:*
+        version: link:../../gateway/contracts
       '@kb-labs/gateway-core':
         specifier: workspace:*
         version: link:../../gateway/core
@@ -5432,6 +5508,9 @@ importers:
       fastify-type-provider-zod:
         specifier: ^6.1.0
         version: 6.1.0(@fastify/swagger@9.7.0)(fastify@5.12.8)(openapi-types@12.1.3)(zod@4.6.7)
+      undici:
+        specifier: 7.30.2
+        version: 7.30.2
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -6386,6 +6465,9 @@ importers:
 
   studio/ui-kit:
     dependencies:
+      '@floating-ui/react-dom':
+        specifier: ^2.1.8
+        version: 2.1.8(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@kb-labs/studio-ui-core':
         specifier: workspace:*
         version: link:../ui-core
@@ -8544,6 +8626,22 @@ packages:
     resolution: {integrity: sha512-PG6q63nQg5c9rIi4/Z5lR5IVF7yU5MqmKaPOe0HSc0O2cX1fPi96sUQu5j7eo4gKCkB2AnNGoWt7y4/Xx3Kcqg==}
     engines: {node: '>=18'}
     hasBin: true
+
+  '@pnpm/crypto.hash@1100.0.1':
+    resolution: {integrity: sha512-Zq7m0/2wT/9BgXtk0ue5OC6MeHk+KpbDICmSKybeSy7NQ7sWreiDXhRBnipRLDo21vY7nLuXRsRLopk+3cCmoQ==}
+    engines: {node: '>=22.13'}
+
+  '@pnpm/deps.path@1100.0.5':
+    resolution: {integrity: sha512-Wsbxw5jFSe0PZEpBqfDFZAsLJiZhlSb6fa6mV/h4+dqnvL6FcsErNPBPqUvf/YEQ4zYfpX4oCgjWozaBcmBU0w==}
+    engines: {node: '>=22.13'}
+
+  '@pnpm/fs.graceful-fs@1100.1.0':
+    resolution: {integrity: sha512-sqz/s9GmCpMdTL1CP7lteu6EzV2FpAB2xBTztWh7ZCZUoM2MFQZlQI1OuCqdkn6VI3WRnhkUgV0pIOlbqFTCSw==}
+    engines: {node: '>=22.13'}
+
+  '@pnpm/types@1101.2.0':
+    resolution: {integrity: sha512-SO7vq09NqSQZliBRcrhgfoWkCk3IocbthS6a+lvrcqSSWfttuzhypMGFfnZfmNcNr/BgwUL22oP+eyRM4NMOfw==}
+    engines: {node: '>=22.13'}
 
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
@@ -13485,6 +13583,7 @@ packages:
 
   po-parser@2.1.1:
     resolution: {integrity: sha512-ECF4zHLbUItpUgE3OTtLKlPjeBN+fKEczj2zYjDfCGOzicNs0GK3Vg2IoAYwx7LH/XYw43fZQP6xnZ4TkNxSLQ==}
+    deprecated: Moved to @eloqnt/po-parser, which continues from 2.2.1 with the same API
 
   points-on-curve@0.2.0:
     resolution: {integrity: sha512-0mYKnYYe9ZcqMCWhUjItv/oHjvgEsfKvnUTg8sAtnHr3GVy7rGkXCb6d5cSyqrWqL4k81b9CPg3urd+T7aop3A==}
@@ -14479,6 +14578,10 @@ packages:
 
   sprintf-js@1.0.3:
     resolution: {integrity: sha512-D9cPgkvLlV3t3IzL0D0YLvGA9Ahk4PcvVwUbN0dSGr1aP0Nrt4AEnTUbuGvquEC0mA64Gqt1fzirlRs5ibXx8g==}
+
+  ssri@13.0.1:
+    resolution: {integrity: sha512-QUiRf1+u9wPTL/76GTYlKttDEBWV1ga9ZXW8BG6kfdeyyM8LGPix9gROyg9V2+P0xNyF3X2Go526xKFdMZrHSQ==}
+    engines: {node: ^20.17.0 || >=22.9.0}
 
   ssri@14.0.0:
     resolution: {integrity: sha512-jQxKI0yx0ZnTKrqjKkLDV2DXkBQn3k49JVmVqDGcDwKDtGDbImD/GXsq04KD0VVzCQQ9wZJYal3RwR1GzWTSow==}
@@ -17523,6 +17626,23 @@ snapshots:
   '@playwright/test@1.59.1':
     dependencies:
       playwright: 1.59.1
+
+  '@pnpm/crypto.hash@1100.0.1':
+    dependencies:
+      '@pnpm/fs.graceful-fs': 1100.1.0
+      ssri: 13.0.1
+
+  '@pnpm/deps.path@1100.0.5':
+    dependencies:
+      '@pnpm/crypto.hash': 1100.0.1
+      '@pnpm/types': 1101.2.0
+      semver: 7.8.6
+
+  '@pnpm/fs.graceful-fs@1100.1.0':
+    dependencies:
+      graceful-fs: 4.2.12
+
+  '@pnpm/types@1101.2.0': {}
 
   '@polka/url@1.0.0-next.29': {}
 
@@ -24625,6 +24745,10 @@ snapshots:
   split2@4.2.0: {}
 
   sprintf-js@1.0.3: {}
+
+  ssri@13.0.1:
+    dependencies:
+      minipass: 7.1.3
 
   ssri@14.0.0:
     dependencies:

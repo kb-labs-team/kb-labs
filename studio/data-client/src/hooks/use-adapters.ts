@@ -16,7 +16,7 @@ const DAILY_STATS = 'daily-stats';
  */
 export function useAdaptersLLMUsage(source: AdaptersDataSource, options?: DateRangeOptions) {
   return useQuery({
-    queryKey: ['adapters', 'llm', 'usage', options?.from, options?.to],
+    queryKey: ['adapters', source.projectId, 'llm', 'usage', options?.from, options?.to],
     queryFn: () => source.getLLMUsage(options),
     refetchInterval: 60000, // Auto-refresh every 60s (LLM stats change slower)
     staleTime: 50000,
@@ -32,7 +32,7 @@ export function useAdaptersLLMUsage(source: AdaptersDataSource, options?: DateRa
  */
 export function useAdaptersEmbeddingsUsage(source: AdaptersDataSource, options?: DateRangeOptions) {
   return useQuery({
-    queryKey: ['adapters', 'embeddings', 'usage', options?.from, options?.to],
+    queryKey: ['adapters', source.projectId, 'embeddings', 'usage', options?.from, options?.to],
     queryFn: () => source.getEmbeddingsUsage(options),
     refetchInterval: 60000,
     staleTime: 50000,
@@ -48,7 +48,7 @@ export function useAdaptersEmbeddingsUsage(source: AdaptersDataSource, options?:
  */
 export function useAdaptersLLMDailyStats(source: AdaptersDataSource, options?: DateRangeOptions) {
   return useQuery({
-    queryKey: ['adapters', 'llm', DAILY_STATS, options?.from, options?.to, options?.models],
+    queryKey: ['adapters', source.projectId, 'llm', DAILY_STATS, options?.from, options?.to, options?.models],
     queryFn: () => source.getLLMDailyStats(options),
     refetchInterval: 60000, // Daily stats change slower
     staleTime: 50000,
@@ -64,7 +64,7 @@ export function useAdaptersLLMDailyStats(source: AdaptersDataSource, options?: D
  */
 export function useAdaptersEmbeddingsDailyStats(source: AdaptersDataSource, options?: DateRangeOptions) {
   return useQuery({
-    queryKey: ['adapters', 'embeddings', DAILY_STATS, options?.from, options?.to],
+    queryKey: ['adapters', source.projectId, 'embeddings', DAILY_STATS, options?.from, options?.to],
     queryFn: () => source.getEmbeddingsDailyStats(options),
     refetchInterval: 60000,
     staleTime: 50000,

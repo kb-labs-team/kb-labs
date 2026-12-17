@@ -11,8 +11,8 @@
  *   - Enable button calls POST /api/auth/users/:id/enable
  */
 
-import { afterEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthContext } from '../../auth/guards.js';
@@ -21,7 +21,17 @@ import { AdminUsersPage } from '../admin-users-page.js';
 import { _setAuthClientForTesting } from '../../auth/shared-client.js';
 import type { AuthHttpClient } from '../../auth/http-client.js';
 
-afterEach(() => _setAuthClientForTesting(null));
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
+    matches: false, media: query, onchange: null,
+    addListener: vi.fn(), removeListener: vi.fn(),
+    addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+  })));
+});
+afterEach(() => {
+  _setAuthClientForTesting(null);
+  vi.unstubAllGlobals();
+});
 
 const USERS = [
   { userId: 'u1', email: 'alice@test.com', tenantId: 'kb-cloud', status: 'active', role: 'member' },
@@ -40,10 +50,13 @@ function makeAuth(permissions: string[] = ['users:read', 'users:write', 'invites
 
 function mockFetch(responses: Record<string, { status: number; body: unknown }>) {
   return vi.fn((url: string) => {
-    const match = Object.entries(responses).find(([k]) => String(url).includes(k));
+    const match = Object.entries(responses).find(([path]) => String(url) === path);
     if (!match) return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
     const [, { status, body }] = match;
-    return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
+    return Promise.resolve({
+      ok: status < 400, status,
+      json: () => Promise.resolve(status < 400 ? { ok: true, data: body } : body),
+    });
   });
 }
 
@@ -72,6 +85,18 @@ describe('AdminUsersPage', () => {
     expect(screen.getByRole('cell', { name: 'bob@test.com' })).toBeDefined();
   });
 
+  // case: S-106.1
+  it('keeps user actions and role controls in the matching table row', async () => {
+    vi.stubGlobal('fetch', mockFetch({ '/api/auth/users': { status: 200, body: { users: USERS } }, '/api/auth/invites': { status: 200, body: { invites: [] } } }));
+    renderPage();
+    const email = await screen.findByRole('cell', { name: 'alice@test.com' });
+    const row = email.closest('tr')!;
+    expect(within(row).getByRole('combobox', { name: 'Role for alice@test.com' })).toBeDefined();
+    expect(within(row).getByRole('button', { name: 'Disable' })).toBeDefined();
+    expect(within(row).getByRole('button', { name: 'Copy reset link' })).toBeDefined();
+  });
+
+  // case: S-106.6
   it('saves a role change through the role endpoint', async () => {
     const mockF = mockFetch({
       '/api/auth/users': { status: 200, body: { users: USERS } },
@@ -80,8 +105,9 @@ describe('AdminUsersPage', () => {
     });
     vi.stubGlobal('fetch', mockF);
     renderPage();
-    await waitFor(() => expect(screen.getByLabelText('Role for alice@test.com')).toBeDefined());
-    await act(async () => { fireEvent.change(screen.getByLabelText('Role for alice@test.com'), { target: { value: 'admin' } }); });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Role for alice@test.com' })).toBeDefined());
+    await act(async () => { fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Role for alice@test.com' })); });
+    await act(async () => { fireEvent.click(screen.getByText('Admin', { selector: '.ant-select-item-option-content' })); });
     expect(mockF.mock.calls.some(([url]) => String(url).includes('/api/auth/users/u1/role'))).toBe(true);
   });
 

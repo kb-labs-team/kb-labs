@@ -8,6 +8,7 @@ import { SessionManager, PlanDocumentService } from '../../core/index.js';
 import type { GetSessionPlanResponse, TaskPlan } from '../../contracts/index.js';
 import { promises as fs } from 'node:fs';
 import { agentSessionNotFound } from './session-errors.js';
+import { planRevision, readPlanSpec } from '../plan-revision.js';
 
 interface GetSessionPlanRequest {
   sessionId?: string;
@@ -61,9 +62,14 @@ export default defineHandler({
       const documentService = new PlanDocumentService(workingDir);
       const canonicalPath = documentService.getPlanPath(plan);
 
+      const spec = await readPlanSpec(manager.getSessionSpecPath(sessionId));
+      const specMarkdown = spec && typeof spec === 'object' && 'markdown' in spec && typeof spec.markdown === 'string'
+        ? spec.markdown : undefined;
       return {
         sessionId,
         plan,
+        specMarkdown,
+        revision: planRevision(plan, spec),
         planPath: await pathExists(canonicalPath) ? canonicalPath : undefined,
       };
     } catch (err) {

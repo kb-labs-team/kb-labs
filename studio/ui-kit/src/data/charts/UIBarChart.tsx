@@ -1,30 +1,9 @@
 import * as React from 'react';
 import { Bar } from '@ant-design/charts';
-import { theme } from 'antd';
 import type { BarConfig } from '@ant-design/charts';
 import { useChartColors } from './useChartColors';
 
-const { useToken } = theme;
-
-/**
- * Get chart theme from Ant Design tokens
- */
-function useChartTheme() {
-  const { token } = useToken();
-
-  return React.useMemo(
-    () => ({
-      defaultColor: token.colorPrimary,
-      styleSheet: {
-        backgroundColor: token.colorBgContainer,
-        fontFamily: token.fontFamily,
-        fontSize: token.fontSize,
-        color: token.colorText,
-      },
-    }),
-    [token],
-  );
-}
+import { useCartesianChartTheme, withChartTooltipTheme } from './useCartesianChartTheme';
 
 export interface UIBarChartProps extends Omit<BarConfig, 'theme'> {
   /**
@@ -66,7 +45,7 @@ export interface UIBarChartProps extends Omit<BarConfig, 'theme'> {
  * ```
  */
 export function UIBarChart({ colors, disableAutoColors, ...props }: UIBarChartProps) {
-  const chartTheme = useChartTheme();
+  const { theme: chartTheme, tooltipCss } = useCartesianChartTheme();
   const palette = useChartColors();
 
   // Auto-map colors if seriesField is provided and auto-colors are not disabled
@@ -89,5 +68,5 @@ export function UIBarChart({ colors, disableAutoColors, ...props }: UIBarChartPr
     };
   }, [props, colors, palette.colors, disableAutoColors]);
 
-  return <Bar {...enhancedProps} theme={chartTheme} />;
+  return <Bar {...withChartTooltipTheme(enhancedProps, tooltipCss)} theme={chartTheme} />;
 }

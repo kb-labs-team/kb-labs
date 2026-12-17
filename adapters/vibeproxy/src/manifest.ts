@@ -51,5 +51,10 @@ export const manifest: AdapterManifest = {
       default: 120000,
       description: "Request timeout in milliseconds",
     },
+    reasoningEffortSupported: {
+      type: "boolean",
+      default: false,
+      description: "Enable Messages output_config.effort when the proxy and all routed models support it",
+    },
   },
 };

@@ -153,11 +153,13 @@ describe('governance on assembled platform — logger and analytics', () => {
     expect(governed.logger).not.toBe(raw.logger);
   });
 
-  it('analytics is unchanged after governance (pass-through)', () => {
+  it('forwards analytics publication through governance', async () => {
     const raw = createMockPlatform();
     const assembled = assemblePlatform(raw, {}, makeMockBroker());
     const governed = applyPluginGovernance(assembled, {}, 'plugin');
-    expect(governed.analytics).toBe(assembled.analytics);
+    expect(governed.analytics).not.toBe(assembled.analytics);
+    await governed.analytics.track('plugin.event', { count: 1 });
+    expect(assembled.analytics.track).toHaveBeenCalledWith('plugin.event', { count: 1 });
   });
 });
 

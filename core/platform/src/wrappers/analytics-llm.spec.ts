@@ -5,45 +5,10 @@
 
 import { describe, it, expect } from 'vitest';
 
-/**
- * Extract estimateCost logic for testing
- * This mirrors the implementation in analytics-llm.ts
- */
-function estimateCost(model: string, promptTokens: number, completionTokens: number): number {
-  const modelLower = model.toLowerCase();
+import { buildUsageAnalytics } from './analytics-llm.js';
 
-  // Pricing map (input / output per 1M tokens)
-  const pricing: Record<string, { input: number; output: number }> = {
-    // OpenAI models (2025-01 pricing)
-    'gpt-4o-mini': { input: 0.15, output: 0.60 },
-    'gpt-4o': { input: 2.50, output: 10.00 },
-    'gpt-4-turbo': { input: 10.00, output: 30.00 },
-    'gpt-4': { input: 30.00, output: 60.00 },
-    'gpt-3.5-turbo': { input: 0.50, output: 1.50 },
-
-    // Claude models (2025-01 pricing)
-    'claude-3-opus': { input: 15.00, output: 75.00 },
-    'claude-3-sonnet': { input: 3.00, output: 15.00 },
-    'claude-3-haiku': { input: 0.25, output: 1.25 },
-  };
-
-  // Sort keys by length (longest first)
-  const sortedKeys = Object.keys(pricing).sort((a, b) => b.length - a.length);
-
-  // Find matching pricing
-  let modelPricing = pricing['gpt-4o-mini']!; // Default
-  for (const key of sortedKeys) {
-    if (modelLower.includes(key)) {
-      modelPricing = pricing[key]!;
-      break;
-    }
-  }
-
-  // Calculate cost (per 1M tokens)
-  const inputCost = (promptTokens / 1_000_000) * modelPricing.input;
-  const outputCost = (completionTokens / 1_000_000) * modelPricing.output;
-
-  return inputCost + outputCost;
+function estimateCost(model: string, promptTokens: number, completionTokens: number) {
+  return buildUsageAnalytics({ model, content: '', usage: { promptTokens, completionTokens } }).estimatedCost;
 }
 
 describe('AnalyticsLLM - Cost Estimation', () => {
@@ -98,12 +63,9 @@ describe('AnalyticsLLM - Cost Estimation', () => {
     });
   });
 
-  describe('Fallback for Unknown Models', () => {
-    it('should use gpt-4o-mini pricing for unknown models', () => {
-      const cost = estimateCost('unknown-model-xyz', 186, 138);
-      const expected = (186 / 1_000_000) * 0.15 + (138 / 1_000_000) * 0.60;
-      expect(cost).toBeCloseTo(expected, 8);
-    });
+  // case: S-121.9
+  it('does not assign a rate to an unknown model', () => {
+    expect(estimateCost('unknown-model-xyz', 186, 138)).toBeUndefined();
   });
 
   describe('Cost Calculation Precision', () => {

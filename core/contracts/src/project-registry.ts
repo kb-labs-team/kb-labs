@@ -10,6 +10,16 @@
 export type ProjectId = string;
 
 /**
+ * A project identity that has been resolved at a trusted execution boundary.
+ * `projectRoot` is local execution metadata and must not be sent to a remote
+ * service as proof of project identity or authorization.
+ */
+export interface ProjectExecutionContext {
+  projectId: ProjectId;
+  projectRoot: string;
+}
+
+/**
  * Lifecycle status stored in the registry.
  * `disabled` is reserved for the host (idle shutdown / runtime limit); nothing sets it yet.
  */
@@ -21,6 +31,8 @@ export type ProjectDeclarationState = 'present' | 'missing';
 /** One registered project as stored on disk. */
 export interface ProjectRecord {
   id: ProjectId;
+  /** Identifies this registration independently of the public, path-based project ID. */
+  registrationId?: string;
   /** Canonical absolute path (symlinks resolved). */
   path: string;
   /** Human alias, unique within the registry. */

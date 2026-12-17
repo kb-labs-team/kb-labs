@@ -42,7 +42,7 @@ export function runWithRequiredInputs(
 interface RunWorkflowModalBaseProps {
   open: boolean;
   onClose: () => void;
-  onRun: (workflowId: string, input: Record<string, unknown>) => void;
+  onRun: (workflowId: string, input: Record<string, unknown>) => void | Promise<void>;
   loading?: boolean;
 }
 
@@ -63,12 +63,14 @@ export function DynamicField({
   schema,
   value,
   error,
+  disabled,
   onChange,
 }: {
   name: string;
   schema: InputField;
   value: unknown;
   error?: string;
+  disabled?: boolean;
   onChange: (val: unknown) => void;
 }) {
   const inputId = `workflow-input-${name}`;
@@ -95,6 +97,7 @@ export function DynamicField({
         {label}
         <div>
           <UISwitch
+            disabled={disabled}
             id={inputId}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errorId : undefined}
@@ -112,6 +115,7 @@ export function DynamicField({
       <div style={{ marginBottom: 16 }}>
         {label}
         <UIInputNumber
+          disabled={disabled}
           id={inputId}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
@@ -129,6 +133,7 @@ export function DynamicField({
     <div style={{ marginBottom: 16 }}>
       {label}
       <UIInput
+        disabled={disabled}
         id={inputId}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
@@ -152,6 +157,10 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
   const [jsonError, setJsonError] = React.useState<string | null>(null);
   const [fieldValues, setFieldValues] = React.useState<Record<string, unknown>>({});
   const [requiredErrors, setRequiredErrors] = React.useState<Record<string, string>>({});
+  const [starting, setStarting] = React.useState(false);
+  const [launchError, setLaunchError] = React.useState<string | null>(null);
+  const launchLock = React.useRef(false);
+  const pending = starting || Boolean(loading);
 
   // Resolve the active workflow
   const activeWorkflow: WorkflowInfo | null = isMulti
@@ -164,6 +173,9 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
   // Reset form when modal opens or workflow changes
   React.useEffect(() => {
     if (open) {
+      setLaunchError(null);
+      setStarting(false);
+      launchLock.current = false;
       setJsonValue('{}');
       setJsonError(null);
       setRequiredErrors({});
@@ -218,21 +230,36 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
     }
   };
 
+  const submit = async (workflowId: string, values: Record<string, unknown>) => {
+    if (launchLock.current || pending) return;
+    launchLock.current = true;
+    setStarting(true);
+    setLaunchError(null);
+    try {
+      await onRun(workflowId, values);
+    } catch (error) {
+      setLaunchError(error instanceof Error ? error.message : 'The workflow could not be started. Please try again.');
+      launchLock.current = false;
+      setStarting(false);
+    }
+  };
+
   const handleRun = () => {
-    if (!activeWorkflow) {return;}
+    if (!activeWorkflow || launchLock.current || pending) {return;}
     if (hasSchema) {
-      const errors = runWithRequiredInputs(activeWorkflow.id, inputs!, fieldValues, onRun);
+      const errors = requiredInputErrors(inputs!, fieldValues);
       setRequiredErrors(errors);
+      if (Object.keys(errors).length === 0) void submit(activeWorkflow.id, fieldValues);
       return;
     } else {
       const trimmed = jsonValue.trim();
       if (!trimmed || trimmed === '{}') {
-        onRun(activeWorkflow.id, {});
+        void submit(activeWorkflow.id, {});
         return;
       }
       try {
         const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-        onRun(activeWorkflow.id, parsed);
+        void submit(activeWorkflow.id, parsed);
       } catch {
         setJsonError('Invalid JSON');
       }
@@ -241,17 +268,17 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
 
   const footer = (
     <UISpace style={{ justifyContent: 'flex-end' }}>
-      <UIButton onClick={onClose} disabled={loading}>
+      <UIButton onClick={() => { if (!pending) onClose(); }} disabled={pending}>
         Cancel
       </UIButton>
       <UIButton
         variant="primary"
-        icon={<UIIcon name="PlayCircleOutlined" />}
-        loading={loading}
-        disabled={!activeWorkflow || (!hasSchema && !!jsonError)}
+        style={{ minWidth: 100 }}
+        icon={pending ? undefined : <UIIcon name="PlayCircleOutlined" />}
+        disabled={pending || !activeWorkflow || (!hasSchema && !!jsonError)}
         onClick={handleRun}
       >
-        Run
+        {pending ? 'Starting…' : 'Run'}
       </UIButton>
     </UISpace>
   );
@@ -263,23 +290,25 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
   return (
     <UIModal
       open={open}
-      title={
-        <UISpace className="gap-item">
-          <UIIcon name="ThunderboltOutlined" />
-          <span>{title}</span>
-        </UISpace>
-      }
-      onCancel={onClose}
+      title={<h2 style={{ margin: 0, font: 'inherit' }}>{title}</h2>}
+      onCancel={() => { if (!pending) onClose(); }}
+      closable={!pending}
       footer={footer}
-      maskClosable={!loading}
+      maskClosable={!pending}
     >
+      {launchError && <div role="alert" style={{ color: 'var(--color-error)', marginBottom: 12, overflowWrap: 'anywhere' }}>
+        Could not start workflow. {launchError}
+      </div>}
+      {pending && <div role="status" style={{ position: 'absolute', width: 1, height: 1, padding: 0, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}>Starting workflow…</div>}
       {/* Workflow picker (multi mode only) */}
       {isMulti && (
-        <div style={{ marginTop: 16 }}>
-          <UITypographyText className="typo-label" style={{ display: 'block', marginBottom: 8 }}>
+        <div>
+          <label htmlFor="workflow-select" className="typo-label" style={{ display: 'block', marginBottom: 8 }}>
             Select Workflow
-          </UITypographyText>
+          </label>
           <UISelect
+            disabled={pending}
+            id="workflow-select"
             style={{ width: '100%' }}
             placeholder="Choose a workflow..."
             value={selectedId}
@@ -296,12 +325,13 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
 
       {/* Input form (shown when workflow is selected) */}
       {activeWorkflow && hasSchema && (
-        <div style={{ marginTop: 16 }}>
+        <div style={{ marginTop: isMulti ? 16 : undefined }}>
           {Object.entries(inputs!).map(([key, schema]) => (
             <DynamicField
               key={key}
               name={key}
               schema={schema}
+              disabled={pending}
               value={fieldValues[key]}
               error={requiredErrors[key]}
               onChange={(val) => {
@@ -318,11 +348,12 @@ export function RunWorkflowModal(props: RunWorkflowModalProps) {
       )}
 
       {activeWorkflow && !hasSchema && (
-        <div style={{ marginTop: 16 }}>
+        <div style={{ marginTop: isMulti ? 16 : undefined }}>
           <UITypographyText className="typo-label" style={{ display: 'block', marginBottom: 8 }}>
             Input payload (JSON)
           </UITypographyText>
           <UIInputTextArea
+            disabled={pending}
             value={jsonValue}
             onChange={handleJsonChange}
             rows={6}

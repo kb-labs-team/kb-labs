@@ -9,3 +9,6 @@ export * from './llm-gateway.js';
 export * from './telemetry.js';
 export * from './platform-api.js';
 export * from './webhook-history.js';
+
+export * from './activity-identity.js';
+export * from './activity-schema.js';

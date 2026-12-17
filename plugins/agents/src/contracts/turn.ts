@@ -70,6 +70,7 @@ export interface Turn {
 
   /** Metadata for debugging */
   metadata: {
+    model?: import('./types.js').TurnModelInfo;
     agentId: string;
     agentName?: string;
     taskId?: string;
@@ -84,6 +85,7 @@ export interface Turn {
      * reconcile its optimistic message by id instead of fuzzy text-matching.
      */
     clientId?: string;
+    threadSenderId?: string;
   };
 }
 
@@ -225,6 +227,7 @@ export interface SubAgentStep {
 /** Plain text output step */
 export interface TextStep {
   type: 'text';
+  purpose?: 'progress';
   id: string;
   timestamp: string;
   content: string;
@@ -240,4 +243,38 @@ export interface ErrorStep {
   code: string;
   message: string;
   details?: unknown;
+}
+
+/** Text emitted for a rejected report is superseded by the next attempt. */
+export function publicAssistantTextSteps(turn: Pick<Turn, 'steps'>): TextStep[] {
+  const visible: TextStep[] = [];
+  let segmentStart = 0;
+  for (const step of turn.steps) {
+    if (step.type === 'text' && (step.role === 'assistant' || !step.role)) {
+      visible.push(step);
+    } else if (step.type === 'tool_use' || step.type === 'tool_result') {
+      if (step.toolName === 'report' && (step.type === 'tool_result' ? !step.success : step.status === 'error' || step.success === false)) {
+        visible.splice(segmentStart);
+      }
+      segmentStart = visible.length;
+    }
+  }
+  return visible;
+}
+
+export function publicAssistantText(turn: Pick<Turn, 'steps'>): string | undefined {
+  const parts = publicAssistantTextSteps(turn).filter(step => step.purpose !== 'progress')
+    .map(step => step.content.trim()).filter(Boolean);
+  const answer = unstreamedReportAnswer(turn, parts);
+  if (answer) { parts.push(answer); }
+  return parts.length ? parts.join('\n\n') : undefined;
+}
+
+/** Include a successful report when its answer was not already streamed. */
+export function unstreamedReportAnswer(turn: Pick<Turn, 'steps'>, parts: string[]): string | undefined {
+  const report = [...turn.steps].reverse().find(step =>
+    step.type === 'tool_use' && step.toolName === 'report' && step.status === 'done' && step.success !== false
+  );
+  const answer = report?.type === 'tool_use' && typeof report.input.answer === 'string' ? report.input.answer.trim() : '';
+  return answer && answer !== parts.at(-1)?.trim() && answer !== parts.join('\n\n').trim() ? answer : undefined;
 }

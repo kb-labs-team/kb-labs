@@ -28,7 +28,6 @@ import {
 import type { AgentSDK, RuntimeProfile } from '../sdk/index.js';
 import { SessionArtifactStore } from '../store/index.js';
 import type { LLMMessage } from '@kb-labs/sdk';
-import { useLLM } from '@kb-labs/sdk/hooks';
 import { createDefaultPromptContextSelector } from './default-prompt-context-selector.js';
 import {
   createBuiltInRepositoryProbes,
@@ -60,7 +59,9 @@ export class RuntimeEngine {
   private repositoryModel: RepositoryModel | null = null;
   private activeToolCapabilities: ToolCapability[] = [];
   private readonly pendingToolInputs = new Map<string, { toolName: string; input: Record<string, unknown> }>();
+  private eventTail: Promise<void> = Promise.resolve();
   private lastResponseRequirements: RuntimeResponseRequirements | null = null;
+  private requirementsCache: { state: KernelState; messagesKey: string; result: RuntimeResponseRequirements } | null = null;
 
   constructor(
     private readonly sdk: AgentSDK,
@@ -73,6 +74,7 @@ export class RuntimeEngine {
     mode?: AgentMode;
     task: string;
   }): Promise<KernelState> {
+    this.requirementsCache = null;
     const existing = await this.store.loadKernelState(input.sessionId);
     const runtimeMode = resolveRuntimeMode(input.mode);
     const state = existing ?? createKernelState({
@@ -194,7 +196,19 @@ export class RuntimeEngine {
     });
   }
 
-  async recordEvent(event: AgentEvent): Promise<void> {
+  recordEvent(event: AgentEvent): Promise<void> {
+    if (event.type === 'llm:stream') { return Promise.resolve(); }
+    const next = this.eventTail.then(() => this.recordEventInOrder(event));
+    this.eventTail = next.catch(() => {});
+    return next;
+  }
+
+  /** Wait at report time for earlier tool evidence to be recorded. */
+  waitForEvidence(): Promise<void> {
+    return this.eventTail;
+  }
+
+  private async recordEventInOrder(event: AgentEvent): Promise<void> {
     if (!this.kernel?.sessionId) {
       return;
     }
@@ -357,7 +371,7 @@ export class RuntimeEngine {
       this.store.countArtifactLines(input.sessionId, 'turns.jsonl'),
       this.store.countArtifactLines(input.sessionId, 'tool-ledger.jsonl'),
     ]);
-    const narrativeSummary = await generateNarrativeRollupSummary(this.kernel, {
+    const narrativeSummary = generateNarrativeRollupSummary(this.kernel, {
       turnCount,
       toolCallCount,
     });
@@ -397,7 +411,6 @@ export class RuntimeEngine {
   }): Promise<TurnInterpretation | null> {
     const interpreters = [
       ...this.sdk.turnInterpreters.filter((interpreter) => interpreter.supports(input.mode)),
-      createDefaultTurnInterpreter(),
     ];
     let best: TurnInterpretation | null = null;
     for (const interpreter of interpreters) {
@@ -412,7 +425,7 @@ export class RuntimeEngine {
         return result;
       }
     }
-    return best;
+    return best ?? await createDefaultTurnInterpreter().interpret(input);
   }
 
   private async selectPromptContext(
@@ -423,8 +436,8 @@ export class RuntimeEngine {
     const selectors = [
       ...(this.activeProfile?.promptContextSelectors ?? []),
       ...this.sdk.promptContextSelectors,
-      createDefaultPromptContextSelector(),
     ];
+    if (selectors.length === 0) { selectors.push(createDefaultPromptContextSelector()); }
     let selected: PromptContextSelection | null = null;
     for (const selector of selectors) {
       const result = await selector.select({ state, messages, responseRequirements });
@@ -442,12 +455,17 @@ export class RuntimeEngine {
     state: KernelState,
     messages: LLMMessage[],
   ): Promise<RuntimeResponseRequirements> {
+    let messagesKey: string | null = null;
+    try { messagesKey = JSON.stringify(messages); } catch { /* Non-serializable messages cannot be cached. */ }
+    if (messagesKey !== null && this.requirementsCache?.state === state && this.requirementsCache.messagesKey === messagesKey) {
+      return this.requirementsCache.result;
+    }
     const task = getCurrentTaskForMessages(state, messages);
     const selectors = [
       ...(this.activeProfile?.responseRequirementsSelectors ?? []),
       ...this.sdk.responseRequirementsSelectors,
-      createDefaultResponseRequirementsSelector(),
     ];
+    if (selectors.length === 0) { selectors.push(createDefaultResponseRequirementsSelector()); }
     let selected: RuntimeResponseRequirements | null = null;
     for (const selector of selectors) {
       const result = await selector.select({ state, messages, task });
@@ -455,8 +473,7 @@ export class RuntimeEngine {
         selected = result;
       }
     }
-    this.lastResponseRequirements = selected;
-    return selected ?? {
+    const result = selected ?? {
       requirements: {
         allowsMemoryOnlyRecall: true,
         needsDirectToolEvidence: false,
@@ -466,6 +483,9 @@ export class RuntimeEngine {
       },
       rationale: 'Default runtime response requirements.',
     };
+    this.lastResponseRequirements = result;
+    this.requirementsCache = messagesKey === null ? null : { state, messagesKey, result };
+    return result;
   }
 
   private async describeRepository(input: {
@@ -835,43 +855,13 @@ function shouldRefreshKernelFromStore(toolName: string): boolean {
   return toolName === 'memory_correction' || toolName === 'memory_constraint';
 }
 
-async function generateNarrativeRollupSummary(
+function generateNarrativeRollupSummary(
   kernel: KernelState,
-  stats: {
-    turnCount: number;
-    toolCallCount: number;
-  },
-): Promise<string | undefined> {
-  if (!shouldGenerateNarrativeRollup(kernel, stats)) {
-    return undefined;
-  }
-
-  const fallback = createDeterministicNarrativeSummary(kernel, stats);
-  const llm = useLLM({ tier: 'small' });
-  if (!llm?.complete) {
-    return fallback;
-  }
-
-  try {
-    const response = await llm.complete(
-      buildRollupPrompt(kernel, stats),
-      {
-        systemPrompt: [
-          'Write a compact session rollup for an AI coding agent.',
-          'Use only the provided structured state.',
-          'Do not invent facts.',
-          'Mention only durable context that helps the next turn.',
-          'Keep it under 90 words.',
-        ].join(' '),
-        temperature: 0.1,
-        maxTokens: 140,
-      },
-    );
-    const text = response.content.trim();
-    return text || fallback;
-  } catch {
-    return fallback;
-  }
+  stats: { turnCount: number; toolCallCount: number },
+): string | undefined {
+  return shouldGenerateNarrativeRollup(kernel, stats)
+    ? createDeterministicNarrativeSummary(kernel, stats)
+    : undefined;
 }
 
 function shouldGenerateNarrativeRollup(
@@ -882,42 +872,6 @@ function shouldGenerateNarrativeRollup(
   },
 ): boolean {
   return stats.turnCount >= 8 || stats.toolCallCount >= 6 || kernel.memory.evidence.length >= 6;
-}
-
-function buildRollupPrompt(
-  kernel: KernelState,
-  stats: {
-    turnCount: number;
-    toolCallCount: number;
-  },
-): string {
-  const sections = [
-    `Objective: ${kernel.objective ?? kernel.currentTask}`,
-    `Session stats: ${stats.turnCount} turns, ${stats.toolCallCount} tool calls`,
-  ];
-
-  if (kernel.constraints.length > 0) {
-    sections.push(`Constraints:\n- ${kernel.constraints.join('\n- ')}`);
-  }
-  const corrections = kernel.memory.corrections.slice(-3).map((item) => item.content);
-  if (corrections.length > 0) {
-    sections.push(`Corrections:\n- ${corrections.join('\n- ')}`);
-  }
-  const decisions = kernel.memory.decisions.slice(-3).map((item) => item.content);
-  if (decisions.length > 0) {
-    sections.push(`Decisions:\n- ${decisions.join('\n- ')}`);
-  }
-  const evidence = kernel.memory.evidence
-    .slice(-4)
-    .map((item) => `${item.toolName ?? item.source}${item.toolInputSummary ? ` (${item.toolInputSummary})` : ''}: ${item.summary}`);
-  if (evidence.length > 0) {
-    sections.push(`Evidence:\n- ${evidence.join('\n- ')}`);
-  }
-  if (kernel.handoff?.summary) {
-    sections.push(`Latest handoff:\n${kernel.handoff.summary}`);
-  }
-
-  return sections.join('\n\n');
 }
 
 function createDeterministicNarrativeSummary(

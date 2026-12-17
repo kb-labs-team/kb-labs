@@ -32,6 +32,7 @@ import (
 	"github.com/kb-labs/create/v2/gateway"
 	"github.com/kb-labs/create/v2/host"
 	"github.com/kb-labs/create/v2/internal/testfixtures"
+	"github.com/kb-labs/create/v2/marketplace"
 	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/runtime"
 	"github.com/kb-labs/create/v2/secrets"
@@ -521,6 +522,133 @@ func TestExecuteInstallThenStatusUsesTheInstallRootIdentity(t *testing.T) {
 	active, receiptErr := receipt.Read(physicalRoot)
 	if err != nil || receiptErr != nil || len(roots) != 1 || roots[0].InstallationID != active.InstallationID || roots[0].URL != fmt.Sprintf("http://127.0.0.1:%d", port) {
 		t.Fatalf("Gateway index after rendered recovery = %#v, error=%v receipt=%v; want the installed row", roots, err, receiptErr)
+	}
+}
+
+type marketplaceFailureClient struct{ err error }
+
+func (client marketplaceFailureClient) Install(context.Context, string, []string) ([]contracts.MarketplaceInstallRecord, error) {
+	return nil, client.err
+}
+
+type recordingInstallHost struct{ started bool }
+
+func (host *recordingInstallHost) Start(context.Context, contracts.HostSpec) (func() error, error) {
+	host.started = true
+	return func() error { return nil }, nil
+}
+
+// case: S-268.13
+func TestInstallMarketplaceFailureWritesRedactedDossierAfterReceiptAndHostActivation(t *testing.T) {
+	const secret = "marketplace-install-private-cause-value"
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(host.KBHomeEnv, filepath.Join(os.Getenv("HOME"), ".kb"))
+	t.Setenv("KB_TEST_MARKETPLACE_SECRET", secret)
+	home := os.Getenv("HOME")
+	root := filepath.Join(home, "kb-platform")
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/health" {
+			http.NotFound(writer, request)
+			return
+		}
+		writer.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	launcher := filepath.Join(home, ".local", "bin", "kb-create")
+	if err := os.MkdirAll(filepath.Dir(launcher), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 0\n"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	port := freeAllocatedGatewayPortWithOffsets(t, 0)
+	source := testReleaseCatalog(t, "2.0.0")
+	recordingHost := &recordingInstallHost{}
+	source.Platforms[0].Host = &contracts.HostSpec{Command: "test-host", HealthURL: server.URL + "/health", ReadyTimeoutSeconds: 10, StopGraceSeconds: 5}
+	source.Platforms[0].Profiles = map[string]contracts.ServiceGraph{"default": {PlatformVersion: "2.0.0", Services: []contracts.Service{{ID: "gateway", Port: port}}}}
+	source.Platforms[0].Config = []catalog.ConfigRequirement{
+		{ID: "gateway.access.mode", Path: "/gateway/access/mode", Default: `"local"`},
+		{ID: "gateway.jwtSecret", Path: "/gateway/jwtSecret", Secret: true, Generate: true, Env: "GATEWAY_JWT_SECRET", Services: []string{"gateway"}},
+		{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: fmt.Sprintf(`{"serviceTransport":{"services":{"gateway":{"url":%q}}}}`, server.URL)},
+	}
+	source.Adapters = append(source.Adapters, catalog.Adapter{Component: catalog.Component{
+		ID: "state-broker", Version: "2.0.0", Package: "@kb-labs/state-broker", Tarball: "https://example.test/state-broker.tgz", SHA256: "state-broker",
+	}, Provides: []string{"cache"}})
+	release, err := sealTestCatalog(t, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexPath := filepath.Join(home, "release-index.json")
+	data, err := json.Marshal(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(indexPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verified, err := catalog.VerifyCatalog(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marketplaceErr := &marketplace.InstallFailure{Spec: "@kb-labs/commit", Source: "configured Marketplace sources",
+		Code: "KB_PLUGIN_NOT_FOUND", Message: "requested package was not published", Cause: errors.New("upstream response included " + secret)}
+	deps := commandDependencies{NodeCheck: func() error { return nil }, ArtifactRunner: operationLogTestRunner{}, Executable: launcher,
+		Marketplace: marketplaceFailureClient{err: marketplaceErr},
+		Runtime:     &runtime.Dependencies{Artifacts: installArtifacts{root: root, release: verified, runner: systemPnpmRunner{}}, Host: recordingHost}}
+	commandFactory := func(cmd *cobra.Command) commandDependencies { deps.Command = cmd; return deps }
+	var stdout, stderr bytes.Buffer
+	args := []string{"install", "--json", "--index", indexPath, "--platform-root", root, "--service-profile", "default", "--scenario", "commit",
+		"--secret-env", "gateway.jwtSecret=KB_TEST_MARKETPLACE_SECRET"}
+	code := clikitcommand.Execute(newRootCommandWithDependencyFactory(commandFactory), args, &stdout, &stderr)
+	if code.Code() != 1 {
+		t.Fatalf("install exit = %d; stdout=%s stderr=%s", code.Code(), stdout.String(), stderr.String())
+	}
+	lines := bytes.Split(bytes.TrimSpace(stdout.Bytes()), []byte("\n"))
+	var terminal struct {
+		OK    bool `json:"ok"`
+		Error struct {
+			Code    string         `json:"code"`
+			Cause   string         `json:"cause"`
+			Details map[string]any `json:"details"`
+		} `json:"error"`
+		Meta struct {
+			Stream struct {
+				Terminal bool `json:"terminal"`
+			} `json:"stream"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(lines[len(lines)-1], &terminal); err != nil {
+		t.Fatalf("terminal install record is invalid: %v: %s", err, lines[len(lines)-1])
+	}
+	if terminal.OK || !terminal.Meta.Stream.Terminal || terminal.Error.Code != contracts.CodeMarketplaceInstallFailed ||
+		!strings.Contains(terminal.Error.Cause, "KB_PLUGIN_NOT_FOUND") || strings.Contains(stdout.String()+stderr.String(), secret) {
+		t.Fatalf("terminal Marketplace failure lost contract or leaked secret: %s %s", stdout.String(), stderr.String())
+	}
+	logPath, _ := terminal.Error.Details["logPath"].(string)
+	dossierPath, _ := terminal.Error.Details["diagnosticPath"].(string)
+	if logPath == "" || dossierPath == "" {
+		t.Fatalf("Marketplace failure omitted log/dossier paths: %#v", terminal.Error.Details)
+	}
+	for _, path := range []string{logPath, dossierPath} {
+		content, err := os.ReadFile(path)
+		if err != nil || strings.Contains(string(content), secret) {
+			t.Fatalf("redacted diagnostic artifact %q is unavailable or leaked the secret: %v", path, err)
+		}
+		if path == dossierPath && !strings.Contains(string(content), "[REDACTED]") {
+			t.Fatalf("failure dossier did not mark the redacted cause: %s", content)
+		}
+	}
+	installed, err := receipt.Read(platformRootForTest(t, root))
+	if err != nil || installed.ID == "" || installed.Plan.Request.ScenarioID != "commit" {
+		t.Fatalf("verified receipt did not survive Marketplace failure: %#v, %v", installed, err)
+	}
+	response, healthErr := http.Get(server.URL + "/health")
+	if healthErr != nil {
+		t.Fatalf("host health after Marketplace failure: %v", healthErr)
+	}
+	_ = response.Body.Close()
+	if !recordingHost.started || response.StatusCode != http.StatusOK {
+		t.Fatalf("host state after Marketplace failure: start called=%t health status=%d", recordingHost.started, response.StatusCode)
 	}
 }
 

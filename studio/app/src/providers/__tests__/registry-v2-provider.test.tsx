@@ -20,7 +20,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, screen, waitFor } from '@testing-library/react';
+import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -96,6 +96,37 @@ describe('RegistryV2Provider — federation init race', () => {
     // The child's effect must observe initFederation() as already called —
     // not race ahead of it.
     expect(callCountsWhenChildEffectRuns[0]).toBe(1);
+  });
+
+  // case: S-120.16
+  it('refetches the selected project registry when refresh is requested', async () => {
+    const fetchMock = vi.fn(async (_url: string) => ({
+      ok: true,
+      json: async () => ({ data: REGISTRY_RESPONSE }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    function Consumer() {
+      const { refreshRegistry } = useRegistryV2();
+      return <button onClick={() => void refreshRegistry()}>Refresh</button>;
+    }
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RegistryV2Provider apiBaseUrl="/api/v1" projectId="project-a">
+          <Consumer />
+        </RegistryV2Provider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/projects/project-a/rest/studio/registry',
+      '/api/v1/projects/project-a/rest/studio/registry',
+    ]);
   });
 
   // case: S-123.2

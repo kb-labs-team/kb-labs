@@ -1,3 +1,4 @@
+import { Play, CalendarClock, ListChecks, Network } from 'lucide-react';
 import type { RouteObject } from 'react-router-dom';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import type { NavigationItem } from '@/components/ui';
@@ -23,9 +24,9 @@ export const workflowNavigation: NavigationItem = {
   label: 'Workflows',
   icon: <ThunderboltOutlined />,
   children: [
-    { key: 'workflows.runs', label: 'Runs', path: '/p/workflows/runs' },
-    { key: 'workflows.definitions', label: 'Definitions', path: '/p/workflows/definitions' },
-    { key: 'workflows.jobs', label: 'Jobs', path: '/p/workflows/jobs' },
-    { key: 'workflows.crons', label: 'Crons', path: '/p/workflows/crons' },
+    { key: 'workflows.runs', label: 'Runs', icon: <Play size={16} />, path: '/p/workflows/runs' },
+    { key: 'workflows.definitions', label: 'Definitions', icon: <Network size={16} />, path: '/p/workflows/definitions' },
+    { key: 'workflows.jobs', label: 'Jobs', icon: <ListChecks size={16} />, path: '/p/workflows/jobs' },
+    { key: 'workflows.crons', label: 'Crons', icon: <CalendarClock size={16} />, path: '/p/workflows/crons' },
   ],
 };

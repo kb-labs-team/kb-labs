@@ -35,19 +35,20 @@ import { handleLimitFlag } from "./limits";
 import { getDefaultMiddlewares } from "./middlewares";
 import { executePlugin, createSystemCommandContext } from "./plugin-executor";
 import { tryResolveGateway, resolveProjectRuntimeGateway, executeViaGateway, pluginCommandUnavailable } from "./gateway-executor";
-import { createProjectRegistry } from '@kb-labs/core-project-registry';
 import { loadEnvFile } from "./env-loader";
 import { initializePlatform, loadPlatformConfiguration, resolveProjectConfig } from "./platform-init";
 import { shouldShowLimits } from "./helpers/flags";
 import { hasNestedCommands } from "./help-routing";
 import { platform as runtimePlatform, resolvePlatformVersion, type PlatformContainer, type PlatformConfig } from "@kb-labs/core-runtime";
-import { createContextLogger, createErrorEnvelope, createProcessRootLogContext, isAgentDiagnosticsEnabled, type IServiceTransport } from "@kb-labs/core-platform";
+import { ErrorEnvelopeError, createContextLogger, createErrorEnvelope, createProcessRootLogContext, isAgentDiagnosticsEnabled, type IServiceTransport } from "@kb-labs/core-platform";
 import { isProjectRegistryError, projectErrorEnvelope } from "@kb-labs/core-project-registry";
 import { hasUsablePlatformAuth, resolveActiveGateway, resolveActiveGatewayAddress } from "@kb-labs/cli-runtime/gateway";
 import { dispatchWithPlatformAuthGate } from "./platform-auth-gate";
 import { isPlatformAuthExemptFlag } from "./platform-auth-policy";
 import { resolveProjectScope } from "./command-scope";
-import { shouldUseInstalledProjectRuntime } from './project-runtime-routing.js';
+import { resolveCliProjectOwnerId } from './project-owner.js';
+import { confirmConfiguredProjectGateway, matchesConfiguredGatewayUrl } from './configured-project-gateway.js';
+import { canBindResolvedProjectIdToGateway, shouldUseInstalledProjectRuntime } from './project-runtime-routing.js';
 import { handleExecutionError } from "./execution-error";
 import { runtimeContext } from "@kb-labs/plugin-contracts";
 import type { IEntityRegistry } from "@kb-labs/plugin-contracts";
@@ -241,6 +242,22 @@ async function executeCliInContext(
   const authExempt = !protection.requiresSession
     || isPlatformAuthExemptFlag("help") && global.help === true
     || isPlatformAuthExemptFlag("version") && global.version === true;
+  // An untrusted workflow override cannot receive a project ID. Reject it
+  // before the auth gate tries credentials for that unrelated Gateway.
+  if (cmdPath[0] === 'workflow' && global.gatewayUrl && !global.help && !global.version
+    && resolveProjectScope(authRoute, global, cmdPath, flagsObj, Boolean(loadedConfigBeforeGates?.sources.roots.project)) === 'required') {
+    try {
+      const configured = await configuredGatewayAddress(cwd, loadedConfig.platformRoot, env);
+      if (!matchesConfiguredGatewayUrl(configured.gatewayUrl, global.gatewayUrl)) {
+        const message = 'Workflow needs an explicit trusted project context. No project ID was sent to the selected Gateway.';
+        const hint = 'Use the configured local or verified installed Gateway without the override, then retry.';
+        return reportInitializationError(new ErrorEnvelopeError(createErrorEnvelope('KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED', { message, hint })),
+          global, jsonPresenterFactory, textPresenterFactory, correlationId);
+      }
+    } catch (error) {
+      return reportInitializationError(error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
+    }
+  }
   let gatewayTarget: Awaited<ReturnType<typeof configuredGatewayUrl>> | undefined;
   if (accessMode !== 'local' && !authExempt) {
     try {
@@ -279,27 +296,35 @@ async function executeCliInContext(
     flagsObj,
     Boolean(loadedConfigBeforeGates?.sources.roots.project),
   );
-  if (projectScope === "required") {
-    try {
-      loadedConfig = await resolveProjectConfig(cwd, options.moduleUrl);
-    } catch (error) {
-      return reportInitializationError(error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
-    }
-  }
-  let registeredProjectId: string | undefined;
-  const verifiedInstalledProjectRoute = shouldUseInstalledProjectRuntime({
+  let verifiedInstalledProjectRoute = shouldUseInstalledProjectRuntime({
     accessMode,
     projectScope,
     installationId: gatewayTarget?.installationId,
     explicitGatewayUrl: global.gatewayUrl,
   });
-  if (verifiedInstalledProjectRoute) {
+  let registeredProjectId: string | undefined;
+  if (projectScope === "required") {
     try {
-      const registered = await createProjectRegistry({ env }).findContainingPath(cwd);
-      if (!registered || registered.project.status !== 'active' || !registered.pathExists) {
-        throw new Error('Current project is not registered with the installed host.');
+      registeredProjectId = await resolveCliProjectOwnerId(cwd, env);
+      if ((accessMode === 'secured' || accessMode === 'local') && global.gatewayUrl && registeredProjectId) {
+        const configured = await configuredGatewayAddress(cwd, loadedConfig.platformRoot, env);
+        if (matchesConfiguredGatewayUrl(configured.gatewayUrl, global.gatewayUrl)) {
+          const target = await configuredGatewayUrl(cwd, loadedConfig.platformRoot, env);
+          verifiedInstalledProjectRoute = await confirmConfiguredProjectGateway({
+            target, explicitGatewayUrl: global.gatewayUrl, projectId: registeredProjectId, env,
+          });
+        }
       }
-      registeredProjectId = registered.project.id;
+    } catch (error) {
+      return reportInitializationError(error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
+    }
+  }
+  if (projectScope === "required") {
+    try {
+      loadedConfig = await resolveProjectConfig(cwd, options.moduleUrl, {
+        projectId: registeredProjectId,
+        env,
+      });
     } catch (error) {
       return reportInitializationError(error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
     }
@@ -342,6 +367,14 @@ async function executeCliInContext(
   // built-ins and plugin handlers. It must not become the CLI process's
   // execution-transport switch through process.env.
   const commandEnv: CliCommandEnv = { ...env, KB_GATEWAY_URL: commandGatewayAddress.gatewayUrl };
+  const canBindLocalProjectContext = accessMode === 'local' && canBindResolvedProjectIdToGateway({
+    gatewayUrl: commandGatewayAddress.gatewayUrl,
+    explicitGatewayUrl: global.gatewayUrl,
+    verifiedInstalledProjectRoute,
+  });
+  const projectIdForSystemContext = verifiedInstalledProjectRoute || canBindLocalProjectContext
+    ? registeredProjectId
+    : undefined;
 
   globalThis.__KB_PLATFORM_CONFIG__ = platformConfig;
   globalThis.__KB_RAW_CONFIG__ = rawConfig;
@@ -636,6 +669,7 @@ async function executeCliInContext(
           commandEnv,
           getPlatformVersion,
           resultWriter,
+          projectIdForSystemContext,
         );
         const { gatewayUrl: _gatewayUrl, ...commandGlobalFlags } = global;
         const commandFlags: Record<string, unknown> = { ...commandGlobalFlags, ...flagsObj };
@@ -700,7 +734,8 @@ async function executeCliInContext(
       try {
         return await dispatchPlugin({
           manifestCmd,
-          ...(verifiedInstalledProjectRoute && registeredProjectId ? { projectId: registeredProjectId } : {}),
+          ...(registeredProjectId ? { projectId: registeredProjectId } : {}),
+          ...(canBindLocalProjectContext ? { boundProjectId: registeredProjectId } : {}),
           ...(verifiedInstalledProjectRoute ? { installedGatewayUrl: gatewayTarget?.gatewayUrl } : {}),
           actualRest,
           env: commandEnv,
@@ -726,6 +761,7 @@ async function executeCliInContext(
 interface DispatchPluginParams {
   manifestCmd: RegisteredCommand;
   projectId?: string;
+  boundProjectId?: string;
   installedGatewayUrl?: string;
   actualRest: string[];
   env: CliCommandEnv;
@@ -782,6 +818,7 @@ async function dispatchPlugin(p: DispatchPluginParams): Promise<number> {
       return executeViaGateway(gatewayClient, {
         commandId,
         projectId: p.projectId,
+        cwd: p.cliContext.cwd,
         argv: p.actualRest,
         flags: typedCommandFlags,
         manifestCmd: p.manifestCmd,
@@ -811,6 +848,8 @@ async function dispatchPlugin(p: DispatchPluginParams): Promise<number> {
       manifestCmd: p.manifestCmd,
       platform: p.platform,
       platformRoot: p.platformRoot,
+      ...(p.boundProjectId ? { projectId: p.boundProjectId } : {}),
+      ...(accessMode === 'local' ? { tenantId: 'local' } : {}),
       resultWriter: p.resultWriter,
     });
 

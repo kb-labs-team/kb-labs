@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { canonicalizeProjectPath, createProjectRegistry } from "@kb-labs/core-project-registry";
 import { registry } from "@kb-labs/cli-commands";
+import { workflowGroup } from '../../../../../cli/commands/src/commands/system/workflow.js';
 import { createJsonPresenter } from "@kb-labs/cli-runtime";
 import type { LoadPlatformConfigResult } from "@kb-labs/core-runtime";
 
@@ -19,7 +20,11 @@ vi.mock("../platform-init.js", () => ({
   initializePlatform: mocks.initializePlatform,
 }));
 
-import { executeCli as executeCliBase } from "../bootstrap.js";
+// Exercise the current workflow handler without relying on a previously built dist.
+vi.mock('../../../../../services/workflow/entry/dist/index.js', async () =>
+  import('../../../../../services/workflow/entry/src/index.js'));
+
+import { executeCli as executeCliBase, type CliRuntimeOptions } from "../bootstrap.js";
 import { createPlatformConfigFixture } from './fixtures/platform-config.js';
 
 const executeCli: typeof executeCliBase = (args, options = {}) => executeCliBase(args, {
@@ -112,6 +117,7 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     const cwd = projectRoot;
     const platformConfig = await mockConfig(cwd);
     const projectConfig = await mockConfig(projectRoot, 'required');
+    const projectId = (await createProjectRegistry({ env: process.env }).get(cwd)).project.id;
     mocks.loadPlatformConfiguration.mockResolvedValue(platformConfig);
     mocks.resolveProjectConfig.mockResolvedValue(projectConfig);
     mockInitialization();
@@ -122,7 +128,10 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     });
 
     expect(mocks.loadPlatformConfiguration).toHaveBeenCalledExactlyOnceWith(cwd, undefined, "platform", { persistCatalogSnapshot: false });
-    expect(mocks.resolveProjectConfig).toHaveBeenCalledExactlyOnceWith(cwd, undefined);
+    expect(mocks.resolveProjectConfig).toHaveBeenCalledExactlyOnceWith(cwd, undefined, expect.objectContaining({
+      projectId,
+      env: process.env,
+    }));
     expect(mocks.initializePlatform).toHaveBeenCalledExactlyOnceWith(projectConfig, { skipAdapterInitialization: false, resultWriter: expect.any(Function) });
     expect(mocks.loadPlatformConfiguration.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.resolveProjectConfig.mock.invocationCallOrder[0]!,
@@ -133,6 +142,120 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     // initPlatform receives this projectRoot so built-in defaults resolve to
     // <KB_HOME>/state/<projectId>/ rather than platform-root state.
     expect(mocks.initializePlatform.mock.calls[0]![0].projectRoot).toBe(projectRoot);
+  });
+
+  // case: S-198.5
+  it('keeps config and the workflow system handler bound to cwd owner A when KB_PROJECT_ID names B', async () => {
+    const home = await isolateEnvironment();
+    const projectA = path.join(home, 'project-a');
+    const projectB = path.join(home, 'project-b');
+    await mkdir(projectA);
+    await mkdir(projectB);
+    const platformConfig = await mockConfig(projectA);
+    const projectRegistry = createProjectRegistry({ env: process.env });
+    const registeredA = (await projectRegistry.get(projectA)).project;
+    const registeredB = (await projectRegistry.add(projectB)).project;
+    process.env.KB_PROJECT_ID = registeredB.id;
+    const env = process.env;
+
+    const loadedA = await mockConfig(projectA, 'required');
+    const loadedB = await mockConfig(projectB, 'required');
+    const projectConfigA = {
+      ...loadedA,
+      sources: { ...loadedA.sources, projectConfig: path.join(home, 'state', registeredA.id, 'config.jsonc') },
+    };
+    const projectConfigB = {
+      ...loadedB,
+      sources: { ...loadedB.sources, projectConfig: path.join(home, 'state', registeredB.id, 'config.jsonc') },
+    };
+    mocks.loadPlatformConfiguration.mockResolvedValue(platformConfig);
+    mocks.resolveProjectConfig.mockImplementation(async (_cwd, _moduleUrl, options) =>
+      options?.projectId === registeredA.id ? projectConfigA : projectConfigB);
+    mockInitialization();
+
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      requests.push(String(input));
+      return new Response(JSON.stringify({ ok: true, data: { runs: [] } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }));
+    const createRuntime: NonNullable<CliRuntimeOptions['createRuntime']> = async () => ({
+      middleware: { execute: async (_context: unknown, run: () => Promise<number>) => run() },
+    } as unknown as Awaited<ReturnType<NonNullable<CliRuntimeOptions['createRuntime']>>>);
+
+    await executeCli(['workflow', 'runs', 'list', '--json'], {
+      cwd: projectA,
+      env,
+      createRuntime,
+      createJsonPresenter: () => createJsonPresenter(() => {}),
+      registerBuiltinCommands: () => { registry.registerGroup(workflowGroup); },
+    });
+
+    expect(mocks.resolveProjectConfig).toHaveBeenCalledExactlyOnceWith(projectA, undefined, expect.objectContaining({
+      projectId: registeredA.id,
+      env,
+    }));
+    expect(mocks.initializePlatform).toHaveBeenCalledExactlyOnceWith(projectConfigA, expect.any(Object));
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toContain(`/api/v1/projects/${registeredA.id}/workflow/`);
+    expect(requests[0]).not.toContain(registeredB.id);
+  });
+
+  // case: S-198.13
+  it('reports an actionable error for an explicit Gateway without a trusted project binding', async () => {
+    const home = await isolateEnvironment();
+    const project = path.join(home, 'project');
+    await mkdir(project);
+    const platformConfig = await mockConfig(project);
+    const projectConfig = await mockConfig(project, 'required');
+    mocks.loadPlatformConfiguration.mockResolvedValue(platformConfig);
+    mocks.resolveProjectConfig.mockResolvedValue(projectConfig);
+    mockInitialization();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const output: unknown[] = [];
+    const createRuntime: NonNullable<CliRuntimeOptions['createRuntime']> = async () => ({
+      middleware: { execute: async (_context: unknown, run: () => Promise<number>) => run() },
+    } as unknown as Awaited<ReturnType<NonNullable<CliRuntimeOptions['createRuntime']>>>);
+    const exitCode = await executeCli(['workflow', 'runs', 'list', '--gateway-url', 'http://127.0.0.1:4020', '--json'], {
+      cwd: project,
+      createRuntime,
+      createJsonPresenter: () => createJsonPresenter((value) => output.push(value)),
+      resultWriter: (value) => { output.push(value); },
+      registerBuiltinCommands: () => { registry.registerGroup(workflowGroup); },
+    });
+    expect(exitCode).not.toBe(0);
+    expect(JSON.stringify(output)).toContain('KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED');
+    expect(JSON.stringify(output)).toContain('without the override');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  // case: S-198.13
+  it('rejects an untrusted workflow gateway before attempting secured authentication', async () => {
+    const home = await isolateEnvironment();
+    const project = path.join(home, 'project');
+    const config = await mockConfig(project, 'required', {
+      gateway: { access: { mode: 'secured' } },
+      platform: { deployment: { topology: 'local' } },
+    });
+    mocks.loadPlatformConfiguration.mockResolvedValue(config);
+    mocks.resolveProjectConfig.mockResolvedValue(config);
+    mockInitialization();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const output: unknown[] = [];
+    const exitCode = await executeCli(['workflow', 'runs', 'list', '--gateway-url', 'https://untrusted.example.test', '--json'], {
+      cwd: project,
+      createJsonPresenter: () => createJsonPresenter((value) => output.push(value)),
+      resultWriter: (value) => { output.push(value); },
+      registerBuiltinCommands: () => { registry.registerGroup(workflowGroup); },
+    });
+    expect(exitCode).not.toBe(0);
+    expect(JSON.stringify(output)).toContain('KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED');
+    expect(JSON.stringify(output)).toContain('without the override');
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   // case: S-048.7
@@ -212,7 +335,10 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
       registerBuiltinCommands: () => {},
     });
 
-    expect(mocks.resolveProjectConfig).toHaveBeenCalledExactlyOnceWith(cwd, undefined);
+    expect(mocks.resolveProjectConfig).toHaveBeenCalledExactlyOnceWith(cwd, undefined, expect.objectContaining({
+      projectId: expect.any(String),
+      env: process.env,
+    }));
     expect(mocks.initializePlatform).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ projectRoot, projectScope: 'required' }),
       { skipAdapterInitialization: false, resultWriter: expect.any(Function) },
@@ -365,7 +491,10 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
 
     await executeCli(["commit", "plan", "show"], { cwd, registerBuiltinCommands });
 
-    expect(mocks.resolveProjectConfig).toHaveBeenCalledExactlyOnceWith(cwd, undefined);
+    expect(mocks.resolveProjectConfig).toHaveBeenCalledExactlyOnceWith(cwd, undefined, expect.objectContaining({
+      projectId: expect.any(String),
+      env: process.env,
+    }));
     expect(mocks.initializePlatform).toHaveBeenCalledWith(
       expect.objectContaining({ projectRoot, projectScope: 'required' }),
       { skipAdapterInitialization: false, resultWriter: expect.any(Function) },

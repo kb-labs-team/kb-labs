@@ -7,6 +7,8 @@ import { noBodySchema, withUxErrorResponses } from './route-schema.js';
  */
 
 import type { FastifyInstance } from "fastify";
+import { verifyActivityReferenceRequest } from "@kb-labs/shared-daemon";
+import { isLocalActivityMode, resolveActivityIdentity } from "./activity-identity.js";
 import type { RestApiConfig } from "@kb-labs/rest-api-core";
 import type { IEntityRegistry, RegistrySnapshot } from '@kb-labs/plugin-contracts';
 import type { ManifestV3 } from "@kb-labs/plugin-contracts";
@@ -61,8 +63,10 @@ export async function registerPluginRoutes(
   repoRoot: string,
   registry: IEntityRegistry,
   readiness?: ReadinessState,
+  projectId?: string,
 ): Promise<void> {
   const gatewayTimeoutMs = config.timeouts?.requestTimeout ?? 30_000;
+  const localActivityMode = isLocalActivityMode(await platform.config.getConfig("gateway"));
   // Stats aggregated from sequential mount results
   const stats = {
     mountedRoutes: 0,
@@ -243,6 +247,45 @@ export async function registerPluginRoutes(
       invalidHandlers: handlerAccessResults.filter((r) => !r.exists).length,
     });
 
+    if (projectId) {
+      server.post<{ Body: unknown }>('/api/v1/activity/references/resolve', async (request, reply) => {
+        const body = request.body;
+        const kind = body && typeof body === 'object' && 'reference' in body &&
+          body.reference && typeof body.reference === 'object' && 'entityRef' in body.reference &&
+          body.reference.entityRef && typeof body.reference.entityRef === 'object' &&
+          'kind' in body.reference.entityRef ? body.reference.entityRef.kind : undefined;
+        const matches = mountableManifests.flatMap(entry =>
+          (entry.manifest.activityReferences ?? []).filter(ref => ref.kind === kind).map(ref => ({ entry, ref })));
+        const match = matches.length === 1 ? matches[0] : undefined;
+        if (!match) { return reply.code(404).send({ ok: false }); }
+        const verified = verifyActivityReferenceRequest(request.headers, body, projectId, match.ref.permission);
+        const id = verified?.reference.entityRef?.id;
+        if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) { return reply.code(403).send({ ok: false }); }
+        const { manifest } = match.entry;
+        const route = match.ref.route;
+        if (!/^\/[a-zA-Z0-9/_-]+\/:[a-zA-Z][a-zA-Z0-9]*$/.test(route) ||
+            !manifest.rest?.routes?.some(item => item.method === 'GET' && item.path === route) ||
+            !/^\/p\/(?!\/)[a-zA-Z0-9/_-]+\?[^\\#]*\{id\}[^\\#]*$/.test(match.ref.href)) {
+          return reply.code(404).send({ ok: false });
+        }
+        const target = resolvePluginBasePath(manifest, 'rest', config.basePath) + route.replace(/:[a-zA-Z][a-zA-Z0-9]*$/, id);
+        const proof = request.headers['x-kb-activity-reference-proof'];
+        if (typeof proof !== 'string') { return reply.code(403).send({ ok: false }); }
+        const response = await server.inject({ method: 'GET', url: target, headers: {
+          'x-kb-activity-reference-proof': proof,
+          'x-kb-activity-reference-context': Buffer.from(JSON.stringify(body)).toString('base64'),
+        } });
+        if (response.statusCode !== 200) { return reply.code(404).send({ ok: false }); }
+        try {
+          const result: unknown = response.json();
+          if (result && typeof result === 'object' && 'ok' in result && result.ok === false) {
+            return reply.code(404).send({ ok: false });
+          }
+        } catch { return reply.code(404).send({ ok: false }); }
+        return reply.send({ ok: true, data: { available: true, href: match.ref.href.replace('{id}', encodeURIComponent(id)) } });
+      });
+    }
+
     // ── Phase 2: Sequential plugin mounting ──
     // Routes are registered in-memory on Fastify (~0.1ms per route).
     // Sequential mounting eliminates race conditions with zero performance cost.
@@ -420,6 +463,26 @@ export async function registerPluginRoutes(
           workspaceRoot,
           basePath: pluginBasePath,
           defaultTimeoutMs: gatewayTimeoutMs,
+          resolveIdentity: request => {
+            const encoded = request.headers['x-kb-activity-reference-context'];
+            if (request.method === 'GET' && typeof encoded === 'string' && encoded.length < 32768) {
+              try {
+                const body: unknown = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+                for (const ref of manifest.activityReferences ?? []) {
+                  const verified = verifyActivityReferenceRequest(request.headers, body, projectId, ref.permission);
+                  const entity = verified?.reference.entityRef;
+                  if (!entity || entity.kind !== ref.kind || !/^[a-zA-Z0-9_-]+$/.test(entity.id) ||
+                      !/^\/[a-zA-Z0-9/_-]+\/:[a-zA-Z][a-zA-Z0-9]*$/.test(ref.route)) { continue; }
+                  const target = pluginBasePath + ref.route.replace(/:[a-zA-Z][a-zA-Z0-9]*$/, entity.id);
+                  if (request.url === target && manifest.rest?.routes?.some(route => route.method === 'GET' && route.path === ref.route)) {
+                    return { projectId: verified!.context.projectId, tenantId: verified!.context.tenantId,
+                      permissions: verified!.context.permissions ?? [] };
+                  }
+                }
+              } catch { /* Invalid internal reference context. */ }
+            }
+            return resolveActivityIdentity(request.headers, projectId, localActivityMode, process.env.GATEWAY_INTERNAL_SECRET);
+          },
         });
 
         let streamsCount = 0;
@@ -496,6 +559,7 @@ export async function registerPluginRoutes(
             const wsResult = await mountWebSocketChannels(server, manifest, {
               backend: wsBackend,
               hostPlatform: platform,
+              resolveIdentity: request => resolveActivityIdentity(request.headers, projectId, localActivityMode, process.env.GATEWAY_INTERNAL_SECRET),
               pluginRoot: pluginDistRoot,
               workspaceRoot,
               basePath: wsBasePath,

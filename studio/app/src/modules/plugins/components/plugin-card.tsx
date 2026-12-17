@@ -31,8 +31,6 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
     <UICard
       hoverable
       onClick={onClick}
-      style={{ height: '100%', cursor: 'pointer' }}
-      styles={{ body: { display: 'flex', flexDirection: 'column', height: '100%' } }}
     >
       <UISpace direction="vertical" size="small" style={{ width: '100%', flex: 1 }}>
         {/* Header: Icon + Name */}
@@ -41,11 +39,11 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
             {display?.icon || <UIIcon name="AppstoreOutlined" />}
           </span>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <UITypographyText strong style={{ fontSize: 14 }}>
+            <UITypographyText strong>
               {display?.name || manifest.id}
             </UITypographyText>
             <br />
-            <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+            <UITypographyText type="secondary">
               v{manifest.version}
             </UITypographyText>
           </div>
@@ -55,11 +53,6 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
         {display?.description && (
           <UITypographyParagraph
             type="secondary"
-            style={{
-              fontSize: 13,
-              marginBottom: 8,
-              lineHeight: 1.4,
-            }}
             ellipsis={{ rows: 2, tooltip: display.description }}
           >
             {display.description}
@@ -70,12 +63,12 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
         {display?.tags && display.tags.length > 0 && (
           <div style={{ marginBottom: 8 }}>
             {display.tags.slice(0, 3).map((tag) => (
-              <UITag key={tag} style={{ fontSize: 11, marginBottom: 4 }}>
+              <UITag key={tag}>
                 {tag}
               </UITag>
             ))}
             {display.tags.length > 3 && (
-              <UITag style={{ fontSize: 11 }}>+{display.tags.length - 3}</UITag>
+              <UITag>+{display.tags.length - 3}</UITag>
             )}
           </div>
         )}
@@ -116,17 +109,17 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
         <UISpace wrap size={4} style={{ marginTop: 'auto' }}>
           {hasValidationErrors && (
             <UITooltip title={`${plugin.validation!.errors.length} validation error${plugin.validation!.errors.length > 1 ? 's' : ''}`}>
-              <UITag icon={<UIIcon name="CloseCircleOutlined" />} color="red" style={{ fontSize: 11 }}>Invalid</UITag>
+              <UITag icon={<UIIcon name="CloseCircleOutlined" />} color="red">Invalid</UITag>
             </UITooltip>
           )}
           {hasPermissions && (
             <UITooltip title="Requires permissions">
-              <UITag icon={<UIIcon name="WarningOutlined" />} color="gold" style={{ fontSize: 11 }}>Permissions</UITag>
+              <UITag icon={<UIIcon name="WarningOutlined" />} color="gold">Permissions</UITag>
             </UITooltip>
           )}
           {requiresPlatform && (
             <UITooltip title={`Requires: ${manifest.platform!.requires!.join(', ')}`}>
-              <UITag icon={<UIIcon name="CheckCircleOutlined" />} color="cyan" style={{ fontSize: 11 }}>Platform</UITag>
+              <UITag icon={<UIIcon name="CheckCircleOutlined" />} color="cyan">Platform</UITag>
             </UITooltip>
           )}
         </UISpace>

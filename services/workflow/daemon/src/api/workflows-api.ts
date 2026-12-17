@@ -3,6 +3,7 @@
  * REST API endpoints for managing workflow definitions
  */
 
+import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ILogger } from '@kb-labs/core-platform';
 import type { WorkflowRerunRequest, WorkflowRestartRequest, WorkflowRun, WorkflowRunRequest } from '@kb-labs/workflow-contracts';
@@ -126,7 +127,12 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
   }>('/api/v1/workflows/:id/runs', { schema: { tags: ['Workflows'], summary: 'Run a workflow' } }, async (request, reply) => {
     try {
       const { id } = request.params;
-      const response = await observability.observeOperation('workflow.run.start', () => hostService.runWorkflow(id, request.body || {}));
+      const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
+      if (process.env.GATEWAY_INTERNAL_SECRET && identity.kind !== 'identity') {
+        return reply.code(401).send({ error: 'Authenticated project identity is required.' });
+      }
+      const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
+      const response = await observability.observeOperation('workflow.run.start', () => hostService.runWorkflow(id, request.body || {}, tenantId));
       return ok(response);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to run workflow';

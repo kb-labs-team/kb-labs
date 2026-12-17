@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import DOMPurify from 'dompurify'
-import { UIButton } from '@kb-labs/studio-ui-kit';interface Props {
+import { UIButton, UIInputTextArea } from '@kb-labs/studio-ui-kit';
+interface Props {
   data: unknown
   editable?: boolean
   onEdit?: (v: unknown) => void
@@ -125,14 +126,11 @@ export function MarkdownViewer({ data, editable, onEdit }: Props) {
   if (editing && editable) {
     return (
       <div>
-        <textarea
+        <UIInputTextArea aria-label="Markdown content"
           value={editValue}
           onChange={e => setEditValue(e.target.value)}
           style={{
-            width: '100%', minHeight: 200, fontFamily: 'monospace', fontSize: 13,
-            padding: 12, border: '1px solid var(--border-primary)', borderRadius: 6,
-            background: 'var(--bg-primary)', color: 'var(--text-primary)',
-            resize: 'vertical', boxSizing: 'border-box',
+            minHeight: 200, fontFamily: 'monospace', fontSize: 13,
           }}
         />
         <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>

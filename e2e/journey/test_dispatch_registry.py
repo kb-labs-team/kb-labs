@@ -564,6 +564,52 @@ def _kb_create_journey_knowledge_violations(sources: dict[str, str]) -> list[str
 
 
 class DispatchRegistryTests(unittest.TestCase):
+    # case: S-298.1
+    def test_s298_explore_install_has_a_local_journey_owner(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/runner.py"
+        _, declaration = next(
+            (line, item) for line, item in _case_declarations(source, root).items()
+            if item.get("name") == "explore install exposes Marketplace Commit through Corepack"
+            and "S-298.1" in (item.get("cases") or ())
+        )
+        self.assertEqual(declaration["runners"], ["agent:explore"])
+        self.assertNotIn("agent:explore", runners_for_source(source, "local"))
+
+        coverage = [{"mode": "local", "cases": [{
+            "id": "S-298", "status": "active", "release": True, "steps": [{
+                "stepId": "S-298.1", "claims": [{
+                    "kind": "journey", "source": source,
+                    "line": next(line for line, item in _case_declarations(source, root).items()
+                                 if item is declaration),
+                }],
+            }],
+        }]}]
+        resolved = selection_from_coverage(coverage, "S-298.1", mode="local")
+        self.assertEqual(resolved["runners"], ["agent:explore"])
+
+    # case: S-270.4
+    def test_s2704_studio_browser_claim_resolves_for_local(self):
+        root = Path(__file__).resolve().parents[2]
+        source = "e2e/journey/runner.py"
+        line, declaration = next(
+            (line, item) for line, item in _case_declarations(source, root).items()
+            if item.get("name") == "Studio browser journey" and "S-270.4" in (item.get("cases") or ())
+        )
+        self.assertEqual(declaration["runners"], ["service-local:explore"])
+
+        local_coverage = [{"mode": "local", "cases": [{
+            "id": "S-270", "status": "active", "release": True, "steps": [{
+                "stepId": "S-270.4", "claims": [{
+                    "kind": "journey", "source": source, "line": line,
+                }],
+            }],
+        }]}]
+        resolved = selection_from_coverage(local_coverage, "S-270.4", mode="local")
+        self.assertEqual(resolved["runners"], ["service-local:explore"])
+        self.assertEqual(resolved["selectedOwningSteps"]["Studio late browser verdict"], ["S-270.4"])
+        self.assertIn("Studio late browser verdict", resolved["prerequisiteSteps"])
+
     def test_shared_project_and_auth_mutators_declare_state_invalidation(self):
         runner_source = Path(__file__).with_name("runner.py")
         tree = ast.parse(runner_source.read_text())

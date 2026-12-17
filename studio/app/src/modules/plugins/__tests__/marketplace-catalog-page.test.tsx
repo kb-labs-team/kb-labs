@@ -1,250 +1,79 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { DataSources } from '@kb-labs/studio-data-client';
+import { AuthContext } from '../../../auth/auth-provider';
 import { DataSourcesContext } from '../../../providers/data-sources-provider';
 import { ProjectContextProvider } from '../../../providers/project-context-provider';
-import { MarketplaceCatalogPage } from '../pages/marketplace-catalog-page';
-import { PluginsPage } from '../pages/marketplace-page';
+import { RegistryPackageDetailPage } from '../pages/registry-package-detail-page';
 
-const packageSummary = (primaryKind: 'plugin' | 'adapter') => ({
-  handle: 'kb-labs',
-  name: `${primaryKind}-one`,
-  fullName: 'kb-labs/display-name',
-  identity: `@kb-labs/canonical-${primaryKind}`,
-  version: '1.2.3',
-  primaryKind,
-  featured: false,
-  badges: [],
-  trust: 'trusted',
-  installs: 0,
+function renderDetail(kind: 'plugin' | 'adapter', trusted = true) {
+  const installPlugin = vi.fn().mockResolvedValue({});
+  const installAdapter = vi.fn().mockResolvedValue({});
+  const sources = {
+    projects: { listProjects: vi.fn().mockResolvedValue([{ id: 'project-a', name: 'Project A' }]) },
+    projectPlugins: { listPlugins: vi.fn().mockResolvedValue([]) },
+    marketplaceInventory: { listPlatformAdapters: vi.fn().mockResolvedValue([]) },
+    marketplaceRegistry: {
+      getPackage: vi.fn().mockResolvedValue({
+        name: 'display-name', authorHandle: 'kb-labs', primaryKind: kind,
+        meta: { name: 'Display Name', identity: `@kb-labs/canonical-${kind}`, version: '1.2.3', permissions: ['network.fetch'] },
+        versions: [{ version: '1.2.3', publishedAt: '2026-01-01', integrity: 'sha512-test' }],
+      }),
+      getStatus: vi.fn().mockResolvedValue({ trustedInstallAvailable: trusted }),
+      installPlugin, installAdapter,
+    },
+  } as unknown as DataSources;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={queryClient}>
+    <AuthContext.Provider value={{ status: 'authenticated', user: { userId: 'local-admin', email: 'local-admin', tenantId: 'local', namespaceId: 'local' },
+      permissions: new Set(['plugins:write', 'platform-settings:write']), login: async () => {}, logout: async () => {} }}>
+      <DataSourcesContext.Provider value={sources}>
+        <ProjectContextProvider>
+          <MemoryRouter initialEntries={['/marketplace/registry/kb-labs/display-name']}>
+            <Routes><Route path="/marketplace/registry/:handle/:name" element={<RegistryPackageDetailPage />} /></Routes>
+          </MemoryRouter>
+        </ProjectContextProvider>
+      </DataSourcesContext.Provider>
+    </AuthContext.Provider>
+  </QueryClientProvider>);
+  return { installPlugin, installAdapter };
+}
+
+afterEach(() => {
+  localStorage.clear();
+  vi.unstubAllGlobals();
 });
 
-describe('MarketplaceCatalogPage', () => {
-  afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); });
-
-  it('opens the Registry catalog from the installed Marketplace overview', async () => {
+describe('Registry package detail', () => {
+  // cases: S-342.2, S-342.3, S-342.4
+  it.each(['plugin', 'adapter'] as const)('reviews and installs a %s using the canonical identity', async (kind) => {
     localStorage.setItem('kb-studio-active-project', 'project-a');
-    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-    const listPackages = vi.fn().mockResolvedValue([packageSummary('plugin'), packageSummary('adapter')]);
-    const sources = {
-      marketplaceRegistry: { listPackages, getPackage: vi.fn(), getStatus: vi.fn().mockResolvedValue({ trustedInstallAvailable: true }), installPlugin: vi.fn(), installAdapter: vi.fn() },
-      projectPlugins: { listPlugins: vi.fn().mockResolvedValue([]) },
-    } as unknown as DataSources;
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <DataSourcesContext.Provider value={sources}>
-          <ProjectContextProvider>
-            <MemoryRouter initialEntries={['/marketplace']}>
-              <Routes>
-                <Route path="/marketplace" element={<PluginsPage />} />
-                <Route path="/marketplace/registry" element={<MarketplaceCatalogPage />} />
-              </Routes>
-            </MemoryRouter>
-          </ProjectContextProvider>
-        </DataSourcesContext.Provider>
-      </QueryClientProvider>,
-    );
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Open marketplace' }));
-
-    expect(await screen.findByRole('heading', { name: 'Marketplace catalog' })).toBeDefined();
-    expect(await screen.findByText('plugin-one')).toBeDefined();
-    expect(await screen.findByText('adapter-one')).toBeDefined();
-    expect(listPackages).toHaveBeenCalledWith('');
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
+      matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    const { installPlugin, installAdapter } = renderDetail(kind);
+    const install = await screen.findByRole('button', { name: `Install ${kind}` });
+    await waitFor(() => expect(install.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(install);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(`@kb-labs/canonical-${kind}`, { selector: 'code' })).toBeDefined();
+    expect(within(dialog).getByText('network.fetch')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm install' }));
+    await waitFor(() => kind === 'plugin'
+      ? expect(installPlugin).toHaveBeenCalledWith('project-a', '@kb-labs/canonical-plugin@1.2.3')
+      : expect(installAdapter).toHaveBeenCalledWith('@kb-labs/canonical-adapter@1.2.3'));
   });
 
-  it('lists Registry plugins and adapters', async () => {
-    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-    const adapter = packageSummary('adapter');
-    const sources = {
-      marketplaceRegistry: {
-        listPackages: vi.fn().mockResolvedValue([packageSummary('plugin'), adapter]),
-        getPackage: vi.fn(),
-        getStatus: vi.fn().mockResolvedValue({ trustedInstallAvailable: true }),
-        installPlugin: vi.fn(),
-        installAdapter: vi.fn(),
-      },
-    } as unknown as DataSources;
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <DataSourcesContext.Provider value={sources}>
-          <ProjectContextProvider>
-            <MemoryRouter initialEntries={['/marketplace/registry']}>
-              <Routes>
-                <Route path="/marketplace/registry" element={<MarketplaceCatalogPage />} />
-                <Route path="/marketplace/registry/:handle/:name" element={<MarketplaceCatalogPage />} />
-              </Routes>
-            </MemoryRouter>
-          </ProjectContextProvider>
-        </DataSourcesContext.Provider>
-      </QueryClientProvider>,
-    );
-
-    expect(await screen.findByText('plugin-one')).toBeDefined();
-    expect(await screen.findByText('adapter-one')).toBeDefined();
-    expect(sources.marketplaceRegistry.listPackages).toHaveBeenCalledWith('');
-  });
-
-  it('keeps the newest search result when earlier requests finish later', async () => {
-    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-    let resolveSlow: ((packages: ReturnType<typeof packageSummary>[]) => void) | undefined;
-    const listPackages = vi.fn((query: string) => {
-      if (query === 'slow') return new Promise<ReturnType<typeof packageSummary>[]>((resolve) => { resolveSlow = resolve; });
-      if (query === 'fast') return Promise.resolve([packageSummary('adapter')]);
-      return Promise.resolve([]);
-    });
-    const sources = { marketplaceRegistry: { listPackages, getPackage: vi.fn(), getStatus: vi.fn().mockResolvedValue({ trustedInstallAvailable: true }), installPlugin: vi.fn(), installAdapter: vi.fn() } } as unknown as DataSources;
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <DataSourcesContext.Provider value={sources}>
-          <ProjectContextProvider>
-            <MemoryRouter initialEntries={['/marketplace/registry']}>
-              <Routes><Route path="/marketplace/registry" element={<MarketplaceCatalogPage />} /></Routes>
-            </MemoryRouter>
-          </ProjectContextProvider>
-        </DataSourcesContext.Provider>
-      </QueryClientProvider>,
-    );
-
-    const search = await screen.findByLabelText('Search Marketplace Registry');
-    fireEvent.change(search, { target: { value: 'slow' } });
-    fireEvent.change(search, { target: { value: 'fast' } });
-    expect(await screen.findByText('adapter-one')).toBeDefined();
-
-    resolveSlow?.([packageSummary('plugin')]);
-    await waitFor(() => expect(screen.queryByText('plugin-one')).toBeNull());
-    expect(screen.getByText('adapter-one')).toBeDefined();
-  });
-
-  it('shows a retry action when the public Registry catalog is unavailable', async () => {
-    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-    const listPackages = vi.fn()
-      .mockRejectedValueOnce(new Error('Registry is unavailable'))
-      .mockResolvedValueOnce([packageSummary('plugin')]);
-    const sources = { marketplaceRegistry: { listPackages, getPackage: vi.fn(), getStatus: vi.fn().mockResolvedValue({ trustedInstallAvailable: false }), installPlugin: vi.fn(), installAdapter: vi.fn() } } as unknown as DataSources;
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <DataSourcesContext.Provider value={sources}>
-          <ProjectContextProvider>
-            <MemoryRouter initialEntries={['/marketplace/registry']}>
-              <Routes><Route path="/marketplace/registry" element={<MarketplaceCatalogPage />} /></Routes>
-            </MemoryRouter>
-          </ProjectContextProvider>
-        </DataSourcesContext.Provider>
-      </QueryClientProvider>,
-    );
-
-    expect(await screen.findByText('Registry is unavailable')).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText('plugin-one')).toBeDefined();
-    expect(listPackages).toHaveBeenCalledTimes(2);
-  });
-
-  it('installs an adapter using canonical meta.identity and the selected version', async () => {
-    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-    const adapter = packageSummary('adapter');
-    const installAdapter = vi.fn().mockResolvedValue({ installed: [] });
-    const getPackage = vi.fn().mockResolvedValue({ name: adapter.name, authorHandle: adapter.handle, primaryKind: 'adapter', versions: [{ version: '1.2.3', publishedAt: '2026-01-01', integrity: 'sha512-test' }], meta: { name: adapter.name, version: '1.2.3', identity: '@kb-labs/canonical-adapter' } });
-    const sources = {
-      marketplaceRegistry: { listPackages: vi.fn().mockResolvedValue([]), getPackage, getStatus: vi.fn().mockResolvedValue({ trustedInstallAvailable: true }), installPlugin: vi.fn(), installAdapter },
-    } as unknown as DataSources;
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <DataSourcesContext.Provider value={sources}>
-          <ProjectContextProvider>
-            <MemoryRouter initialEntries={['/marketplace/registry/kb-labs/adapter-one']}>
-              <Routes><Route path="/marketplace/registry/:handle/:name" element={<MarketplaceCatalogPage />} /></Routes>
-            </MemoryRouter>
-          </ProjectContextProvider>
-        </DataSourcesContext.Provider>
-      </QueryClientProvider>,
-    );
-
-    const installButton = await screen.findByRole('button', { name: 'Install adapter' });
-    fireEvent.click(installButton);
-
-    await waitFor(() => expect(installAdapter).toHaveBeenCalledWith('@kb-labs/canonical-adapter@1.2.3'));
-    expect(installAdapter).not.toHaveBeenCalledWith('kb-labs/display-name@1.2.3');
-    expect(await screen.findByText('@kb-labs/canonical-adapter')).toBeDefined();
-  });
-
-  it('installs a plugin to the selected project using canonical meta.identity', async () => {
-    localStorage.setItem('kb-studio-active-project', 'project-a');
-    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-    const plugin = packageSummary('plugin');
-    const installPlugin = vi.fn().mockResolvedValue({ installed: [] });
-    const sources = {
-      marketplaceRegistry: {
-        listPackages: vi.fn().mockResolvedValue([]),
-        getPackage: vi.fn().mockResolvedValue({ name: plugin.name, authorHandle: plugin.handle, primaryKind: 'plugin', versions: [{ version: '1.2.3', publishedAt: '2026-01-01', integrity: 'sha512-test' }], meta: { name: plugin.name, version: '1.2.3', identity: '@kb-labs/canonical-plugin' } }),
-        getStatus: vi.fn().mockResolvedValue({ trustedInstallAvailable: true }),
-        installPlugin,
-        installAdapter: vi.fn(),
-      },
-      projectPlugins: { listPlugins: vi.fn().mockResolvedValue([]) },
-    } as unknown as DataSources;
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <DataSourcesContext.Provider value={sources}>
-          <ProjectContextProvider>
-            <MemoryRouter initialEntries={['/marketplace/registry/kb-labs/plugin-one']}>
-              <Routes><Route path="/marketplace/registry/:handle/:name" element={<MarketplaceCatalogPage />} /></Routes>
-            </MemoryRouter>
-          </ProjectContextProvider>
-        </DataSourcesContext.Provider>
-      </QueryClientProvider>,
-    );
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Install plugin' }));
-
-    await waitFor(() => expect(installPlugin).toHaveBeenCalledWith('project-a', '@kb-labs/canonical-plugin@1.2.3'));
-    expect(installPlugin).not.toHaveBeenCalledWith('project-a', 'kb-labs/display-name@1.2.3');
-  });
-
-  it('keeps Registry packages browseable but blocks installation without trusted Registry config', async () => {
-    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-    const adapter = packageSummary('adapter');
-    const installAdapter = vi.fn();
-    const sources = {
-      marketplaceRegistry: {
-        listPackages: vi.fn().mockResolvedValue([]),
-        getPackage: vi.fn().mockResolvedValue({ name: adapter.name, authorHandle: adapter.handle, primaryKind: 'adapter', versions: [{ version: '1.2.3', publishedAt: '2026-01-01', integrity: 'sha512-test' }], meta: { name: adapter.name, version: '1.2.3', identity: '@kb-labs/canonical-adapter' } }),
-        getStatus: vi.fn().mockResolvedValue({ trustedInstallAvailable: false }),
-        installPlugin: vi.fn(),
-        installAdapter,
-      },
-    } as unknown as DataSources;
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <DataSourcesContext.Provider value={sources}>
-          <ProjectContextProvider>
-            <MemoryRouter initialEntries={['/marketplace/registry/kb-labs/adapter-one']}>
-              <Routes><Route path="/marketplace/registry/:handle/:name" element={<MarketplaceCatalogPage />} /></Routes>
-            </MemoryRouter>
-          </ProjectContextProvider>
-        </DataSourcesContext.Provider>
-      </QueryClientProvider>,
-    );
-
-    expect(await screen.findByText('@kb-labs/canonical-adapter')).toBeDefined();
-    expect(screen.getByText(/no trusted Marketplace Registry source configured/i)).toBeDefined();
+  // case: S-342.5
+  it('keeps untrusted packages browseable without allowing installation', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
+      matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    const { installAdapter } = renderDetail('adapter', false);
+    expect(await screen.findByText(/trusted Registry URL and signing key are required/i)).toBeDefined();
     expect(screen.getByRole('button', { name: 'Install adapter' }).hasAttribute('disabled')).toBe(true);
     expect(installAdapter).not.toHaveBeenCalled();
   });

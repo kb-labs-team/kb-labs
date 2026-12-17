@@ -13,15 +13,17 @@
  */
 
 import type { ToolPack, PackedTool, ToolPermissions, ToolConflictPolicy } from '../../contracts/index.js';
+import { createHash } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 // ═══════════════════════════════════════════════════════════════════════
 // Configuration
 // ═══════════════════════════════════════════════════════════════════════
 
-export type MCPTransportType = 'stdio' | 'sse';
+export type MCPTransportType = 'stdio' | 'sse' | 'http';
 
 export interface MCPServerConfig {
   /** Unique server name — used as namespace suffix: `mcp.<name>` */
@@ -32,6 +34,7 @@ export interface MCPServerConfig {
 
   /** For stdio: command to launch the MCP server process */
   command?: string;
+  cwd?: string;
   /** For stdio: args to the command */
   args?: string[];
   /** For stdio: env vars for the process */
@@ -39,12 +42,18 @@ export interface MCPServerConfig {
 
   /** For SSE: URL of the MCP server */
   url?: string;
+  /** Resolved by the host from approved secret references. */
+  headers?: Record<string, string>;
 
   /**
    * Tool allowlist. Only tools with names in this list are exposed.
    * If undefined/empty, ALL tools from the server are exposed.
    */
   allowedTools?: string[];
+  /** When true, an empty allowlist exposes no tools. */
+  restrictTools?: boolean;
+  /** Expose search and call tools for large approved catalogs. */
+  deferLargeCatalog?: boolean;
 
   /** Fields to strip from tool inputs before audit logging */
   redactInputFields?: string[];
@@ -61,6 +70,8 @@ export interface MCPServerConfig {
 }
 
 export interface MCPPackCallbacks {
+  /** Recheck a host-owned grant immediately before an invocation. */
+  canCall?: (toolName: string) => Promise<boolean>;
   /** Called before each tool execution (for audit trail) */
   onAudit?: (serverName: string, toolName: string, input: Record<string, unknown>) => void;
   /** Called when a tool is blocked by the allowlist */
@@ -84,6 +95,7 @@ export interface MCPPackCallbacks {
  *   await pack.dispose();           // clean disconnect
  */
 export class MCPToolPack implements ToolPack {
+  readonly source = 'mcp' as const;
   readonly id: string;
   readonly namespace: string;
   readonly version = '1.0.0';
@@ -96,6 +108,7 @@ export class MCPToolPack implements ToolPack {
   private readonly callbacks: MCPPackCallbacks;
   private client: Client | null = null;
   private _tools: PackedTool[] = [];
+  private _catalogTools: PackedTool[] | null = null;
   private _connected = false;
 
   constructor(config: MCPServerConfig, callbacks: MCPPackCallbacks = {}) {
@@ -112,7 +125,7 @@ export class MCPToolPack implements ToolPack {
   }
 
   get tools(): PackedTool[] {
-    return this._tools;
+    return this._catalogTools ?? this._tools;
   }
 
   get connected(): boolean {
@@ -134,11 +147,27 @@ export class MCPToolPack implements ToolPack {
       name: `kb-labs-agent-mcp-${this.config.name}`,
       version: '1.0.0',
     });
-    const transport = this.buildTransport();
-    await this.client.connect(transport);
-    await this.discoverTools();
-    this._connected = true;
-    this.callbacks.onConnected?.(this.config.name, this._tools.length);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const transport = this.buildTransport();
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('MCP connection timed out')), 6000);
+      });
+      await Promise.race([
+        (async () => {
+          await this.client!.connect(transport, { timeout: 5000 });
+          await this.discoverTools();
+        })(),
+        deadline,
+      ]);
+      this._connected = true;
+      this.callbacks.onConnected?.(this.config.name, this._tools.length);
+    } catch (error) {
+      await this.dispose();
+      throw error;
+    } finally {
+      if (timer) { clearTimeout(timer); }
+    }
   }
 
   async initialize(): Promise<void> {
@@ -150,12 +179,8 @@ export class MCPToolPack implements ToolPack {
   }
 
   async dispose(): Promise<void> {
-    if (this.client && this._connected) {
-      await this.client.close();
-      this._connected = false;
-      this.client = null;
-      this._tools = [];
-    }
+    try { await this.client?.close(); }
+    finally { this._connected = false; this.client = null; this._tools = []; this._catalogTools = null; }
   }
 
   enabled(): boolean {
@@ -164,7 +189,7 @@ export class MCPToolPack implements ToolPack {
 
   // ── Transport ────────────────────────────────────────────────────────
 
-  private buildTransport(): StdioClientTransport | SSEClientTransport {
+  private buildTransport(): StdioClientTransport | SSEClientTransport | StreamableHTTPClientTransport {
     if (this.config.transport === 'stdio') {
       if (!this.config.command) {
         throw new Error(`MCPToolPack "${this.config.name}": stdio transport requires "command"`);
@@ -172,7 +197,9 @@ export class MCPToolPack implements ToolPack {
       return new StdioClientTransport({
         command: this.config.command,
         args: this.config.args ?? [],
-        env: this.config.env,
+        env: this.config.env ? { ...getDefaultEnvironment(), ...this.config.env } : undefined,
+        cwd: this.config.cwd,
+        stderr: 'ignore',
       });
     }
 
@@ -180,7 +207,17 @@ export class MCPToolPack implements ToolPack {
       if (!this.config.url) {
         throw new Error(`MCPToolPack "${this.config.name}": sse transport requires "url"`);
       }
-      return new SSEClientTransport(new URL(this.config.url));
+      return new SSEClientTransport(new URL(this.config.url), {
+        requestInit: { headers: this.config.headers },
+        eventSourceInit: this.config.headers ? { fetch: (url, init) => fetch(url, {
+          ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), ...this.config.headers },
+        }) } : undefined,
+      });
+    }
+
+    if (this.config.transport === 'http') {
+      if (!this.config.url) { throw new Error('HTTP transport requires url'); }
+      return new StreamableHTTPClientTransport(new URL(this.config.url), { requestInit: { headers: this.config.headers } });
     }
 
     throw new Error(`MCPToolPack "${this.config.name}": unknown transport "${this.config.transport}"`);
@@ -193,7 +230,7 @@ export class MCPToolPack implements ToolPack {
       throw new Error('MCPToolPack: client not initialized');
     }
 
-    const response = await this.client.listTools();
+    const response = await this.client.listTools(undefined, { timeout: 5000 });
     const serverTools = response.tools;
     const allowlist = this.config.allowedTools;
 
@@ -202,13 +239,70 @@ export class MCPToolPack implements ToolPack {
       const toolName = serverTool.name;
 
       // Allowlist check: if allowedTools is set, only include listed tools
-      if (allowlist && allowlist.length > 0 && !allowlist.includes(toolName)) {
+      if (allowlist && (this.config.restrictTools || allowlist.length > 0) && !allowlist.includes(toolName)) {
         this.callbacks.onDenied?.(this.config.name, toolName, 'not in allowlist');
         continue;
       }
 
       this._tools.push(this.wrapTool(toolName, serverTool));
     }
+    if (this.config.deferLargeCatalog && this._tools.length > 32) {
+      this._catalogTools = this.createCatalogTools();
+    }
+  }
+
+  private createCatalogTools(): PackedTool[] {
+    const raw = this.config.name;
+    const normalized = raw.replace(/[^a-zA-Z0-9_]/g, '_');
+    const suffix = normalized !== raw || normalized.length > 42
+      ? '_' + createHash('sha256').update(raw).digest('hex').slice(0, 8) : '';
+    const prefix = 'mcp_' + normalized.slice(0, 42) + suffix;
+    const search: PackedTool = {
+      definition: { type: 'function', function: {
+        name: prefix + '_search',
+        description: 'Find approved tools in the ' + raw + ' MCP server by plugin, tool name or description. Returns up to 10 matching names and input schemas. Use the call tool with an exact returned name.',
+        parameters: { type: 'object', properties: { query: { type: 'string', description: 'Search terms or an exact tool name.' } }, required: ['query'] },
+      } },
+      readOnly: true, concurrencySafe: true, capability: 'mcp',
+      execute: async input => {
+        const first = this._tools[0];
+        if (!first || (this.callbacks.canCall && !await this.callbacks.canCall(first.definition.function.name))) {
+          return { success: false, error: 'MCP catalog permission has been revoked' };
+        }
+        if (typeof input.query !== 'string' || !input.query.trim()) { return { success: false, error: 'A search query is required' }; }
+        const query = input.query.trim().toLowerCase();
+        const terms = query.split(/\s+/);
+        const matches = this._tools.map(tool => tool.definition.function).filter(tool => {
+          const text = (tool.name + ' ' + tool.description).toLowerCase();
+          return terms.every(term => text.includes(term));
+        }).sort((a, b) => Number(b.name.toLowerCase() === query) - Number(a.name.toLowerCase() === query));
+        const tools = matches.slice(0, 10).map(tool => ({
+          name: tool.name, description: tool.description, inputSchema: tool.parameters,
+        }));
+        return { success: true, output: JSON.stringify({ tools, totalMatches: matches.length }) };
+      },
+    };
+    const call: PackedTool = {
+      definition: { type: 'function', function: {
+        name: prefix + '_call',
+        description: 'Call an approved ' + raw + ' MCP tool by its exact name and arguments. First use the search tool to inspect its input schema.',
+        parameters: { type: 'object', properties: {
+          name: { type: 'string', description: 'Exact approved tool name.' },
+          arguments: { type: 'object', description: 'Arguments matching the tool input schema.', additionalProperties: true },
+        }, required: ['name', 'arguments'] },
+      } },
+      readOnly: false, capability: 'mcp',
+      execute: async input => {
+        if (typeof input.name !== 'string' || !this._tools.some(tool => tool.definition.function.name === input.name)) {
+          return { success: false, error: 'Unknown or unapproved MCP tool' };
+        }
+        if (!input.arguments || typeof input.arguments !== 'object' || Array.isArray(input.arguments)) {
+          return { success: false, error: 'MCP tool arguments must be an object' };
+        }
+        return this.callTool(input.name, input.arguments as Record<string, unknown>);
+      },
+    };
+    return [search, call];
   }
 
   private wrapTool(
@@ -224,6 +318,7 @@ export class MCPToolPack implements ToolPack {
           name: toolName,
           description: serverTool.description ?? `MCP tool: ${toolName}`,
           parameters: {
+            ...schema,
             type: 'object' as const,
             properties: schema?.properties ?? {},
             ...(schema?.required ? { required: schema.required } : {}),
@@ -250,6 +345,10 @@ export class MCPToolPack implements ToolPack {
       };
     }
 
+    if (this.callbacks.canCall && !await this.callbacks.canCall(toolName)) {
+      return { success: false, error: 'MCP tool permission has been revoked' };
+    }
+
     // Audit logging (input redacted)
     if (this.permissions.auditTrail && this.callbacks.onAudit) {
       const auditInput = this.redactInput(input);
@@ -270,7 +369,7 @@ export class MCPToolPack implements ToolPack {
       }
 
       // Output redaction
-      output = this.redactOutput(output);
+      output = this.redactOutput(this.redactResolvedSecrets(output));
 
       const isError = result.isError === true;
       return {
@@ -279,7 +378,7 @@ export class MCPToolPack implements ToolPack {
         ...(isError ? { error: output } : {}),
       };
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
+      const msg = this.redactResolvedSecrets(error instanceof Error ? error.message : String(error));
       return {
         success: false,
         error: msg,
@@ -288,6 +387,11 @@ export class MCPToolPack implements ToolPack {
   }
 
   // ── Redaction ────────────────────────────────────────────────────────
+
+  private redactResolvedSecrets(value: string): string {
+    const secrets = [...Object.values(this.config.env ?? {}), ...Object.values(this.config.headers ?? {})];
+    return secrets.filter(Boolean).reduce((text, secret) => text.split(secret).join('[REDACTED]'), value);
+  }
 
   private redactInput(input: Record<string, unknown>): Record<string, unknown> {
     const fields = this.config.redactInputFields;

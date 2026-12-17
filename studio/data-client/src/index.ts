@@ -64,3 +64,5 @@ export * from './hooks/use-platform';
 export * from './hooks/types';
 export * from './hooks/use-job-events';
 export * from './hooks/use-notifications';
+
+export * from './sources/activity-source';

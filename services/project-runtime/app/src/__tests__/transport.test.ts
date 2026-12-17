@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
+import { HttpServiceTransport } from "@kb-labs/shared-http/service-transport";
 import type { IServiceTransport } from "@kb-labs/core-platform";
 import { RuntimeServiceTransport } from "../transport.js";
 
@@ -44,5 +44,22 @@ describe("RuntimeServiceTransport", () => {
     const transport = new RuntimeServiceTransport(generated);
     expect(transport.connectionInfo("rest")).toBeDefined();
     expect(transport.connectionInfo("workflow")).toBeUndefined();
+  });
+});
+
+describe('project-scoped Activity reference transport', () => {
+  it('resolves only generated services belonging to the selected project', async () => {
+    const generated = {
+      connectionInfo: (id: string) => id === 'workflow' ? { baseUrl: 'http://127.0.0.1:1234' } : undefined,
+    } as unknown as HttpServiceTransport;
+    const configured = {
+      resolveProjectService: async () => ({ baseUrl: 'http://other-project' }),
+    } as unknown as IServiceTransport;
+    const transport = new RuntimeServiceTransport(generated, configured, 'project-a');
+    expect(await transport.resolveProjectService('project-a', 'workflow')).toEqual({
+      baseUrl: 'http://127.0.0.1:1234', socketPath: undefined,
+    });
+    expect(await transport.resolveProjectService('project-b', 'workflow')).toBeUndefined();
+    expect(await transport.resolveProjectService('project-a', 'missing')).toBeUndefined();
   });
 });

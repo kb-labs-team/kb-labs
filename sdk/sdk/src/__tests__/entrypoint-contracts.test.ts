@@ -101,6 +101,7 @@ describe("SDK Entrypoint Contracts", () => {
       "useLogger",
       "useLoggerWithContext",
       "useStorage",
+      "useActivity",
       "useCache",
       "isCacheAvailable",
     ]);

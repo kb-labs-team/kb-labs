@@ -745,8 +745,10 @@ func TestSecuredInstallRerunsDoNotCallGatewayForEitherRecordedSpelling(t *testin
 	}
 	indexPath = registrationIndexPath
 	identityBefore.Plan.Host = registrationHost
+	identityBefore.Plan.ReleaseCatalog = registrationIndexBytes
 	identityBefore.Verification.HostHealthURL = registrationHost.HealthURL
 	unregistered.Plan.Host = registrationHost
+	unregistered.Plan.ReleaseCatalog = registrationIndexBytes
 	unregistered.Verification.HostHealthURL = registrationHost.HealthURL
 	logsAfter, err := os.ReadDir(activeLayout.OperationLogsDir())
 	if err != nil {

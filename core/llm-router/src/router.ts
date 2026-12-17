@@ -20,7 +20,9 @@ import type {
   ILogger,
   LLMRequestMetadata,
   LLMProtocolCapabilities,
+  LLMCapabilityOptions,
 } from '@kb-labs/core-platform';
+import { assertLLMReasoningEffort } from '@kb-labs/core-platform';
 import { TierResolver, CapabilityResolver } from './resolver.js';
 
 /**
@@ -489,7 +491,9 @@ export class LLMRouter implements ILLM, ILLMRouter {
    */
   async complete(prompt: string, options?: LLMOptions): Promise<LLMResponse> {
     const adapter = await this.ensureAdapter();
-    return adapter.complete(prompt, this.withModelAndMetadata(options));
+    const resolved = this.withModelAndMetadata(options);
+    await assertLLMReasoningEffort(adapter, resolved);
+    return adapter.complete(prompt, resolved);
   }
 
   /**
@@ -497,13 +501,15 @@ export class LLMRouter implements ILLM, ILLMRouter {
    */
   async *stream(prompt: string, options?: LLMOptions): AsyncIterable<string> {
     const adapter = await this.ensureAdapter();
-    yield* adapter.stream(prompt, this.withModelAndMetadata(options));
+    const resolved = this.withModelAndMetadata(options);
+    await assertLLMReasoningEffort(adapter, resolved);
+    yield* adapter.stream(prompt, resolved);
   }
 
   /**
    * Return protocol capabilities of the currently resolved adapter.
    */
-  async getProtocolCapabilities(): Promise<LLMProtocolCapabilities> {
+  async getProtocolCapabilities(options?: LLMCapabilityOptions): Promise<LLMProtocolCapabilities> {
     const adapter = await this.ensureAdapter();
     if (!adapter.getProtocolCapabilities) {
       return {
@@ -511,7 +517,7 @@ export class LLMRouter implements ILLM, ILLMRouter {
         stream: { supported: true },
       };
     }
-    return adapter.getProtocolCapabilities();
+    return adapter.getProtocolCapabilities({ model: options?.model ?? this.currentModel });
   }
 
   /**
@@ -525,7 +531,9 @@ export class LLMRouter implements ILLM, ILLMRouter {
     if (!adapter.chatWithTools) {
       throw new Error('Current adapter does not support chatWithTools');
     }
-    return adapter.chatWithTools(messages, this.withModelAndMetadata(options) as LLMToolCallOptions);
+    const resolved = this.withModelAndMetadata(options) as LLMToolCallOptions;
+    await assertLLMReasoningEffort(adapter, resolved);
+    return adapter.chatWithTools(messages, resolved);
   }
 
   /**

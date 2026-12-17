@@ -1,75 +1,38 @@
 /**
- * UICard component - Card container with header/footer
- *
- * Wraps Ant Design Card with additional features.
- * NO hardcoded colors, uses Ant Design theme.
-  * @demoArgs {"title":"Gateway service","subtitle":"Production environment","children":"Healthy · 3 instances","size":"default","bordered":true,"hoverable":true,"loading":false,"status":"success"}
+ * UICard - Shared Studio surface with an optional heading and actions.
+ * @demoArgs {"title":"Gateway service","subtitle":"Process resources","children":"Healthy · 3 instances","size":"default","bordered":true,"hoverable":true,"loading":false,"status":"success"}
  */
-
 import * as React from 'react';
-import { Card as AntCard, theme } from 'antd';
+import { Card as AntCard } from 'antd';
 import type { CardProps as AntCardProps } from 'antd';
 import clsx from 'clsx';
-import { UIBox } from '../primitives/UIBox';
-import { UIText } from '../primitives/UIText';
 import styles from './UICard.module.css';
 import type { UICompatibleSize } from './UISize';
 
-const { useToken } = theme;
-
 export type UICardVariant = 'default' | 'success' | 'warning' | 'error' | 'info';
 
-// Status reads as a short accent bar at the top-left, not a full-width border —
-// distinctive enough to scan at a glance without tinting the whole card.
-const variantTokens: Record<UICardVariant, { accent: string }> = {
-  default: { accent: 'var(--border-primary)' },
-  success: { accent: 'var(--success)' },
-  warning: { accent: 'var(--warning)' },
-  error:   { accent: 'var(--error)' },
-  info:    { accent: 'var(--info)' },
+const statusClass: Record<UICardVariant, string | undefined> = {
+  default: undefined,
+  success: styles.success,
+  warning: styles.warning,
+  error: styles.error,
+  info: styles.info,
 };
 
 export interface UICardProps extends Omit<AntCardProps, 'title' | 'bordered' | 'size'> {
-  /** Card title */
   title?: React.ReactNode;
-  /** Subtitle (below title) */
   subtitle?: string;
-  /** Extra content (top-right corner) */
   extra?: React.ReactNode;
-  /** Footer content */
   footer?: React.ReactNode;
-  /** Card content */
   children: React.ReactNode;
-  /** Card size */
   size?: UICompatibleSize;
-  /** Show border — false maps to variant="borderless" */
   bordered?: boolean;
-  /** Hoverable effect */
   hoverable?: boolean;
-  /** Loading state */
   loading?: boolean;
-  /** Status variant — adds colored top border + tinted background */
+  /** Semantic status indicated by the surface boundary. */
   status?: UICardVariant;
 }
 
-/**
- * UICard - Container with optional header/footer
- *
- * @example
- * ```tsx
- * <UICard title="User Profile" subtitle="Last updated today">
- *   <p>Card content</p>
- * </UICard>
- *
- * <UICard
- *   title="Analytics"
- *   extra={<Button>View All</Button>}
- *   footer={<p>Last 7 days</p>}
- * >
- *   <MetricChart />
- * </UICard>
- * ```
- */
 export function UICard({
   title,
   subtitle,
@@ -81,26 +44,16 @@ export function UICard({
   hoverable = false,
   loading = false,
   status = 'default',
+  className,
   ...rest
 }: UICardProps) {
-  const { token } = useToken();
-  const vt = variantTokens[status];
   const isSmall = size === 'sm' || size === 'small';
   const sizeClass = isSmall ? styles.sizeSm : size === 'lg' || size === 'large' ? styles.sizeLg : undefined;
-
-  // Custom title with subtitle
-  const cardTitle = (title || subtitle) ? (
-    <UIBox>
-      {title && (typeof title === 'string'
-        ? <UIText size="lg" weight="semibold" as="div">{title}</UIText>
-        : title
-      )}
-      {subtitle && (
-        <UIText size="sm" color="secondary" as="div" style={{ marginTop: token.marginXXS }}>
-          {subtitle}
-        </UIText>
-      )}
-    </UIBox>
+  const cardTitle = title || subtitle ? (
+    <div className={styles.titleGroup}>
+      {title && (typeof title === 'string' ? <div className={styles.title}>{title}</div> : title)}
+      {subtitle && <div className={styles.subtitle}>{subtitle}</div>}
+    </div>
   ) : undefined;
 
   return (
@@ -112,26 +65,10 @@ export function UICard({
       hoverable={false}
       loading={loading}
       {...rest}
-      className={clsx(
-        styles.card,
-        sizeClass,
-        hoverable && styles.hoverable,
-        status !== 'default' && styles.accented,
-        rest.className,
-      )}
-      style={{
-        borderColor: token.colorBorder,
-        overflow: 'hidden',
-        '--card-accent': vt.accent,
-        ...rest.style,
-      } as React.CSSProperties}
+      className={clsx(styles.card, sizeClass, hoverable && styles.hoverable, statusClass[status], className)}
     >
       {children}
-      {footer && (
-        <UIBox mt={3} pt={3} style={{ borderTop: `1px solid ${token.colorBorder}` }}>
-          {footer}
-        </UIBox>
-      )}
+      {footer && <div className={styles.footer}>{footer}</div>}
     </AntCard>
   );
 }

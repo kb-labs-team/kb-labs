@@ -24,12 +24,14 @@
 import * as net from 'net';
 import * as fs from 'fs';
 import * as os from 'os';
+import { withTransientEventBus } from '@kb-labs/core-platform';
 import type { IPlatformAdapters } from '@kb-labs/core-platform';
 import type { AdapterCall, AdapterResponse, SerializableError } from '@kb-labs/core-platform/serializable';
-import { serialize, deserialize, IPC_PROTOCOL_VERSION } from '@kb-labs/core-platform/serializable';
+import { serialize, deserialize, IPC_PROTOCOL_VERSION, isEventBusSubscribe, isEventBusUnsubscribe } from '@kb-labs/core-platform/serializable';
 import { BulkTransferHelper } from '../transport/bulk-transfer';
 import { DEFAULT_SOCKET_PATH } from '../socket-path';
-import { resolveIPCAdapter } from './adapter-route.js';
+import { resolveIPCAdapter, resolveIPCMethod } from './adapter-route.js';
+import { createLLMCallOptions } from './llm-delta-options.js';
 
 export interface UnixSocketServerConfig {
   /** Path to Unix socket file (default: /tmp/kb-ipc.sock) */
@@ -51,6 +53,7 @@ export interface UnixSocketServerConfig {
 export class UnixSocketServer {
   private server: net.Server | null = null;
   private clients = new Set<net.Socket>();
+  private readonly subscriptions = new Map<net.Socket, Map<string, () => void>>();
   private readonly inFlight = new Map<net.Socket, Map<string, AbortController>>();
   private socketPath: string;
   private authToken?: string;
@@ -133,6 +136,23 @@ export class UnixSocketServer {
           const message: unknown = JSON.parse(line);
           if (isAdapterCancel(message)) {
             this.handleCancel(socket, message);
+          } else if (isEventBusSubscribe(message) || isEventBusUnsubscribe(message)) {
+            const context = (message as { context?: { authToken?: string } }).context;
+            if (!this.authToken || context?.authToken === this.authToken) {
+              const subscriptions = this.subscriptions.get(socket) ?? new Map<string, () => void>();
+              this.subscriptions.set(socket, subscriptions);
+              subscriptions.get(message.subscriptionId)?.();
+              subscriptions.delete(message.subscriptionId);
+              if (isEventBusSubscribe(message)) {
+                const { subscriptionId, topic } = message;
+                const unsubscribe = withTransientEventBus(this.platform.eventBus).subscribe(topic, async payload => {
+                  if (!socket.destroyed) {
+                    socket.write(JSON.stringify({ type: 'eventbus:push', subscriptionId, topic, payload: serialize(payload) }) + '\n', 'utf8');
+                  }
+                });
+                subscriptions.set(subscriptionId, unsubscribe);
+              }
+            }
           } else {
             this.handleCall(socket, message as AdapterCall);
           }
@@ -145,6 +165,8 @@ export class UnixSocketServer {
     socket.on('close', () => {
       for (const controller of this.inFlight.get(socket)?.values() ?? []) { controller.abort(); }
       this.inFlight.delete(socket);
+      for (const unsubscribe of this.subscriptions.get(socket)?.values() ?? []) { unsubscribe(); }
+      this.subscriptions.delete(socket);
       this.clients.delete(socket);
     });
 
@@ -152,6 +174,8 @@ export class UnixSocketServer {
       this.platform.logger.warn('UnixSocketServer: client socket error', { error });
       for (const controller of this.inFlight.get(socket)?.values() ?? []) { controller.abort(); }
       this.inFlight.delete(socket);
+      for (const unsubscribe of this.subscriptions.get(socket)?.values() ?? []) { unsubscribe(); }
+      this.subscriptions.delete(socket);
       this.clients.delete(socket);
     });
   }
@@ -202,21 +226,16 @@ export class UnixSocketServer {
 
     try {
       // Get the adapter from platform
-      const adapter = resolveIPCAdapter(this.platform, call.adapter);
+      const adapter = call.adapter === 'eventBus'
+        ? withTransientEventBus(this.platform.eventBus)
+        : resolveIPCAdapter(this.platform, call.adapter);
 
       // Get the method on the adapter
       if (adapter === null || (typeof adapter !== 'object' && typeof adapter !== 'function')) {
         throw new Error(`Adapter '${call.adapter}' is not callable`);
       }
 
-      const method = Reflect.get(adapter, call.method);
-
-      if (typeof method !== 'function') {
-        throw new Error(
-          `Method '${call.method}' not found on adapter '${call.adapter}'. ` +
-            `Available methods: ${Object.getOwnPropertyNames(Object.getPrototypeOf(adapter)).join(', ')}`
-        );
-      }
+      const method = resolveIPCMethod(call.adapter, adapter, call.method);
 
       // Deserialize arguments (handle BulkTransfer)
       const args = await Promise.all(
@@ -230,11 +249,9 @@ export class UnixSocketServer {
       );
 
       if (call.adapter === 'llm' && (call.method === 'complete' || call.method === 'chatWithTools')) {
-        const options = args[1];
-        args[1] = {
-          ...(options && typeof options === 'object' ? options as Record<string, unknown> : {}),
-          signal: controller.signal,
-        };
+        args[1] = createLLMCallOptions(args[1], controller.signal, (delta) => {
+          if (!socket.destroyed) { socket.write(JSON.stringify(delta) + '\n', 'utf8'); }
+        });
       }
 
       // Execute method on adapter

@@ -65,6 +65,31 @@ def load_results(directory: str | Path) -> list[dict]:
     return results
 
 
+def secured_runner_results(path: str | Path) -> dict:
+    """Expose missing and failed secured selectors in the nightly capability report."""
+    try:
+        evidence = json.loads(Path(path).read_text(encoding="utf-8"))
+        runners = evidence["runners"]
+        if not isinstance(runners, list) or not isinstance(evidence.get("passed"), bool):
+            raise ValueError("invalid secured runner evidence")
+        steps = []
+        for runner in runners:
+            if (not isinstance(runner, dict) or not isinstance(runner.get("selector"), str)
+                    or not runner["selector"] or not isinstance(runner.get("status"), str)):
+                raise ValueError("invalid secured runner record")
+            status = runner["status"]
+            steps.append({"capability": "journey.secured-runner", "mode": "secured",
+                          "name": runner["selector"], "status": "PASS" if status == "success" else "FAIL",
+                          "message": f"secured selector {runner['selector']}: {status}", "duration_seconds": 0})
+        if not evidence["passed"] and not any(step["status"] == "FAIL" for step in steps):
+            raise ValueError("secured runner evidence failed without a failing selector")
+        return {"steps": steps}
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+        return {"steps": [{"capability": "journey.secured-runner", "mode": "secured",
+                           "name": "secured runner evidence", "status": "FAIL", "duration_seconds": 0,
+                           "message": f"could not read secured runner evidence: {error}"}]}
+
+
 def aggregate(results: list[dict], previous: list[dict] | None = None,
               profiles: dict[str, set[str]] | None = None,
               journey_exits: dict[str, int] | None = None,
@@ -227,6 +252,9 @@ def render_summary(report: dict, run_url: str = "") -> str:
         failure = item.get("first_failure") or {}
         lines.append(f"| {item['capability']} | {item['mode']} | {item['status']} | {item['duration_seconds']:.1f}s | {failure.get('name', '')}: {failure.get('message', '')} |")
     lines.extend(["", f"Overall: **{report.get('status', 'UNKNOWN')}**; duration {report.get('duration_seconds', 0):.1f}s."])
+    for failure in report.get("failures", []):
+        if failure.get("capability") == "journey.secured-runner":
+            lines.append(f"Secured runner `{failure.get('name')}`: {failure.get('message')}")
     for coverage in report.get("case_coverage", []):
         cases = coverage.get("cases", [])
         incomplete = sum(1 for item in cases if item.get("release") and item.get("status") == "active"
@@ -254,6 +282,7 @@ def main() -> int:
     parser.add_argument("--profile", action="append", choices=["local", "secured"], default=[])
     parser.add_argument("--journey-exit", action="append", default=[], metavar="MODE=CODE")
     parser.add_argument("--case-coverage", action="append", default=[], metavar="FILE")
+    parser.add_argument("--secured-runner-evidence", metavar="FILE")
     parser.add_argument("--json", default="nightly-report.json")
     parser.add_argument("--summary", default="nightly-report.md")
     parser.add_argument("--sync-issues", action="store_true")
@@ -277,7 +306,10 @@ def main() -> int:
             case_coverage.append({"schema": "kb.qa-case-coverage/v1", "mode": "unknown",
                                   "releasePassed": False, "cases": [],
                                   "diagnostics": [f"could not read case coverage {path}: {error}"]})
-    report = aggregate(load_results(args.results), load_results(args.previous) if args.previous else [],
+    results = load_results(args.results)
+    if args.secured_runner_evidence:
+        results.append(secured_runner_results(args.secured_runner_evidence))
+    report = aggregate(results, load_results(args.previous) if args.previous else [],
                        profiles, exits, case_coverage)
     Path(args.json).parent.mkdir(parents=True, exist_ok=True)
     Path(args.summary).parent.mkdir(parents=True, exist_ok=True)

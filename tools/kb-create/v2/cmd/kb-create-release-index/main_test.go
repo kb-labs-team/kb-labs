@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/kb-labs/create/v2/artifacts"
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
+	"github.com/kb-labs/create/v2/resolve"
 )
 
 func TestRunSealsNormalizedReleaseExport(t *testing.T) {
@@ -167,6 +169,10 @@ func validReleaseSealerFixture(t *testing.T) (input, output, manifestRoot string
 		{Component: catalog.Component{ID: "state-broker", Version: "2.0.0", Package: "@kb/state-broker", Tarball: "https://example.test/state-broker.tgz", SHA256: "state-broker"}, Provides: []string{"cache"}},
 		{Component: catalog.Component{ID: "sqlite-stores", Version: "2.0.0", Package: "@kb-labs/adapters-sqlite", Tarball: "https://example.test/adapters-sqlite.tgz", SHA256: "sqlite"}, Provides: []string{"documentDatabase", "kvStore"}},
 	}
+	source.Platforms[0].AdapterRefs = []catalog.AdapterRef{
+		{ID: "state-broker", Package: "@kb/state-broker", Version: "2.0.0", SHA256: "state-broker"},
+		{ID: "sqlite-stores", Package: "@kb-labs/adapters-sqlite", Version: "2.0.0", SHA256: "sqlite"},
+	}
 	export, err := json.Marshal(source)
 	if err != nil {
 		t.Fatal(err)
@@ -313,8 +319,74 @@ func TestMergeReleaseHistoryCarriesPlatformSDKAndCompatibilityEvidence(t *testin
 	}
 }
 
+func TestMergeReleaseHistoryRejectsConflictingMarketplaceIdentities(t *testing.T) {
+	adapter := catalog.Adapter{Component: catalog.Component{ID: "transport", Version: "2.0.0", Package: "@kb/transport", SHA256: "sha-a"}}
+	pin := contracts.MarketplacePackagePin{ID: "transport", Package: "@kb/transport", Version: "2.0.0", PlatformVersion: "2.0.0", SHA256: "sha-a"}
+	provenance := catalog.ArtifactProvenance{Package: "@kb/transport", Version: "2.0.0", ArtifactProvenance: contracts.ArtifactProvenance{SourceRevision: "rev-a"}}
+	tests := []struct {
+		name    string
+		target  catalog.Catalog
+		history catalog.Catalog
+	}{
+		{name: "adapter id and version", target: catalog.Catalog{Adapters: []catalog.Adapter{adapter}}, history: catalog.Catalog{
+			Platforms:           []catalog.PlatformBundle{{ID: "platform", Version: "1.0.0", AdapterRefs: []catalog.AdapterRef{{ID: "transport", Version: "2.0.0", Package: "@kb/transport", SHA256: "sha-b"}}}},
+			Adapters:            []catalog.Adapter{{Component: catalog.Component{ID: "transport", Version: "2.0.0", Package: "@kb/transport", SHA256: "sha-b"}}},
+			MarketplaceDefaults: []contracts.MarketplacePackagePin{{ID: "transport", Package: "@kb/transport", Version: "2.0.0", PlatformVersion: "1.0.0", SHA256: "sha-b"}},
+		}},
+		{name: "adapter package and version", target: catalog.Catalog{Adapters: []catalog.Adapter{adapter}}, history: catalog.Catalog{
+			Platforms:           []catalog.PlatformBundle{{ID: "platform", Version: "1.0.0", AdapterRefs: []catalog.AdapterRef{{ID: "renamed", Version: "2.0.0", Package: "@kb/transport", SHA256: "sha-a"}}}},
+			Adapters:            []catalog.Adapter{{Component: catalog.Component{ID: "renamed", Version: "2.0.0", Package: "@kb/transport", SHA256: "sha-a"}}},
+			MarketplaceDefaults: []contracts.MarketplacePackagePin{{ID: "renamed", Package: "@kb/transport", Version: "2.0.0", PlatformVersion: "1.0.0", SHA256: "sha-a"}},
+		}},
+		{name: "Marketplace pin platform and adapter id", target: catalog.Catalog{MarketplaceDefaults: []contracts.MarketplacePackagePin{pin}}, history: catalog.Catalog{MarketplaceDefaults: []contracts.MarketplacePackagePin{{ID: "transport", Package: "@kb/transport", Version: "2.0.0", PlatformVersion: "2.0.0", SHA256: "sha-b"}}}},
+		{name: "Marketplace pin platform and package", target: catalog.Catalog{MarketplaceDefaults: []contracts.MarketplacePackagePin{pin}}, history: catalog.Catalog{MarketplaceDefaults: []contracts.MarketplacePackagePin{{ID: "renamed", Package: "@kb/transport", Version: "2.0.0", PlatformVersion: "2.0.0", SHA256: "sha-a"}}}},
+		{name: "provenance package and version", target: catalog.Catalog{Provenance: []catalog.ArtifactProvenance{provenance}}, history: catalog.Catalog{Provenance: []catalog.ArtifactProvenance{{Package: "@kb/transport", Version: "2.0.0", ArtifactProvenance: contracts.ArtifactProvenance{SourceRevision: "rev-b"}}}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := mergeReleaseHistory(test.target, test.history); err == nil {
+				t.Fatal("conflicting historical Marketplace identity was accepted")
+			}
+		})
+	}
+}
+
+func TestMergeReleaseHistoryKeepsIdenticalCurrentOptionalAdapterMembership(t *testing.T) {
+	adapter := catalog.Adapter{Component: catalog.Component{ID: "transport", Version: "2.0.0", Package: "@kb/transport", SHA256: "sha-a"}}
+	ref := catalog.AdapterRef{ID: adapter.ID, Package: adapter.Package, Version: adapter.Version, SHA256: adapter.SHA256}
+	pin := contracts.MarketplacePackagePin{
+		ID: adapter.ID, Package: adapter.Package, Version: adapter.Version,
+		PlatformVersion: "2.0.0", SHA256: adapter.SHA256,
+	}
+	target := catalog.Catalog{
+		Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.1", AdapterRefs: []catalog.AdapterRef{ref}}},
+		Adapters:  []catalog.Adapter{adapter},
+	}
+	history := catalog.Catalog{
+		Platforms:           []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", AdapterRefs: []catalog.AdapterRef{ref}}},
+		Adapters:            []catalog.Adapter{adapter},
+		MarketplaceDefaults: []contracts.MarketplacePackagePin{pin},
+	}
+	merged, err := mergeReleaseHistory(target, history)
+	if err != nil {
+		t.Fatalf("merge identical adapter metadata across current optional and historical pinned releases: %v", err)
+	}
+	if len(merged.Adapters) != 1 {
+		t.Fatalf("identical global adapter metadata was duplicated: %#v", merged.Adapters)
+	}
+	for _, platform := range merged.Platforms {
+		if len(platform.AdapterRefs) != 1 || platform.AdapterRefs[0] != ref {
+			t.Fatalf("platform %s lost its independent optional/pinned membership row: %#v", platform.Version, platform.AdapterRefs)
+		}
+	}
+	if len(merged.MarketplaceDefaults) != 1 || merged.MarketplaceDefaults[0].PlatformVersion != "2.0.0" {
+		t.Fatalf("historical Marketplace pin was rebound while preserving optional membership: %#v", merged.MarketplaceDefaults)
+	}
+}
+
 func TestRunSealsThreeReleaseHistoryIndexesWithoutRebindingHistoricalSDKs(t *testing.T) {
 	input, _, manifestRoot := validReleaseSealerFixture(t)
+	addRequiredServiceTransportHistoryFixture(t, input, manifestRoot)
 	dir := t.TempDir()
 	first := filepath.Join(dir, "first.json")
 	update := filepath.Join(dir, "update.json")
@@ -327,7 +399,7 @@ func TestRunSealsThreeReleaseHistoryIndexesWithoutRebindingHistoricalSDKs(t *tes
 		case 0:
 			err = run(input, output, manifestRoot)
 		case 1:
-			err = run(input, output, manifestRoot, first)
+			err = run(input, output, manifestRoot)
 		case 2:
 			err = run(input, output, manifestRoot, first, update)
 		}
@@ -339,8 +411,46 @@ func TestRunSealsThreeReleaseHistoryIndexesWithoutRebindingHistoricalSDKs(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sealed.Platforms) != 3 || len(sealed.SDKs) != 3 {
-		t.Fatalf("jump index lost carried release history: platforms=%d SDKs=%d", len(sealed.Platforms), len(sealed.SDKs))
+	if len(sealed.Platforms) != 3 || len(sealed.SDKs) != 3 || len(sealed.MarketplaceDefaults) != 3 {
+		t.Fatalf("jump index lost carried release history: platforms=%d SDKs=%d Marketplace pins=%d", len(sealed.Platforms), len(sealed.SDKs), len(sealed.MarketplaceDefaults))
+	}
+	for _, id := range []string{"state-broker", "sqlite-stores"} {
+		for _, version := range []string{"2.120.1", "2.120.2", "2.120.3"} {
+			found := false
+			for _, adapter := range sealed.Adapters {
+				found = found || adapter.ID == id && adapter.Version == version
+			}
+			if !found {
+				t.Fatalf("platform-scoped optional adapter metadata %s@%s was not carried", id, version)
+			}
+		}
+	}
+	for _, version := range []string{"2.120.1", "2.120.2", "2.120.3"} {
+		found := false
+		for _, pin := range sealed.MarketplaceDefaults {
+			if pin.ID == "service-transport-http" && pin.PlatformVersion == version && pin.Version == version {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("jump index lost the exact serviceTransport Marketplace pin for platform %s: %#v", version, sealed.MarketplaceDefaults)
+		}
+		plan, err := resolve.PlanWith(contracts.InstallRequest{
+			PlatformRoot: t.TempDir(), Platform: contracts.VersionSelector{Version: version}, ServiceProfile: "default",
+		}, sealed, resolve.Options{OS: "darwin", Arch: "arm64"})
+		if err != nil {
+			t.Fatalf("resolve historical/current platform %s from jump index: %v", version, err)
+		}
+		if len(plan.ProviderBindings) != 1 || plan.ProviderBindings[0].Capability != "serviceTransport" ||
+			plan.ProviderBindings[0].AdapterID != "service-transport-http" || plan.ProviderBindings[0].Version != version {
+			t.Fatalf("platform %s resolved the wrong exact default provider: %#v", version, plan.ProviderBindings)
+		}
+	}
+	if _, err := resolve.PlanWith(contracts.InstallRequest{
+		PlatformRoot: t.TempDir(), Platform: contracts.VersionSelector{Version: "2.120.3"}, ServiceProfile: "default",
+		Adapters: []contracts.ComponentRequest{{ID: "state-broker", Version: contracts.VersionSelector{Version: "2.120.1"}}},
+	}, sealed, resolve.Options{}); err == nil || !strings.Contains(err.Error(), "not a member of platform") {
+		t.Fatalf("historical optional adapter selection error = %v; want platform membership rejection", err)
 	}
 	var sharedBinary catalog.CompatibilityLabel
 	for _, label := range sealed.Compatibility.Labels {
@@ -353,6 +463,59 @@ func TestRunSealsThreeReleaseHistoryIndexesWithoutRebindingHistoricalSDKs(t *tes
 		if !compatibilityRelationExists(sharedBinary.Requires, "platform@"+version) || !compatibilityRelationExists(sharedBinary.Requires, "sdk@"+version) {
 			t.Fatalf("shared binary label did not retain platform/SDK relation for %s: %#v", version, sharedBinary.Requires)
 		}
+	}
+}
+
+func addRequiredServiceTransportHistoryFixture(t *testing.T, inputPath, manifestRoot string) {
+	t.Helper()
+	data, err := os.ReadFile(inputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var source catalog.Catalog
+	if err := json.Unmarshal(data, &source); err != nil {
+		t.Fatal(err)
+	}
+	const adapterID = "service-transport-http"
+	const adapterPackage = "@kb-labs/adapters-service-transport-http"
+	const adapterSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	adapterIntegrity := "sha512-" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 64)))
+	source.Platforms[0].Requires = append(source.Platforms[0].Requires,
+		catalog.Requirement{Capability: "serviceTransport", RequiredBy: "platform"})
+	source.Adapters = append(source.Adapters, catalog.Adapter{
+		Component: catalog.Component{ID: adapterID, Version: "2.0.0", Package: adapterPackage,
+			Tarball: "https://example.test/service-transport.tgz", SHA256: adapterSHA},
+		Provides: []string{"serviceTransport"},
+	})
+	for i := range source.Adapters {
+		if source.Adapters[i].ID == adapterID {
+			source.Adapters[i].SHA256 = adapterSHA
+		} else {
+			source.Adapters[i].SHA256 = strings.Repeat("b", 64)
+		}
+	}
+	source.Platforms[0].AdapterRefs = nil
+	for _, adapter := range source.Adapters {
+		source.Platforms[0].AdapterRefs = append(source.Platforms[0].AdapterRefs, catalog.AdapterRef{
+			ID: adapter.ID, Package: adapter.Package, Version: adapter.Version, SHA256: adapter.SHA256,
+		})
+	}
+	source.MarketplaceDefaults = []contracts.MarketplacePackagePin{{
+		ID: adapterID, Package: adapterPackage, Version: "2.0.0", PlatformVersion: "2.0.0",
+		SHA256: adapterSHA, Integrity: adapterIntegrity,
+		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
+	}}
+	source.Provenance = nil
+	if err := os.MkdirAll(filepath.Join(manifestRoot, "node_modules", filepath.FromSlash(adapterPackage)), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	refreshFixtureProvenance(t, &source, manifestRoot)
+	encoded, err := json.Marshal(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inputPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -485,6 +648,15 @@ func writeSealerCandidate(t *testing.T, inputPath, manifestRoot, version string,
 	}
 	for i := range source.Adapters {
 		source.Adapters[i].Component.Version = version
+	}
+	for i := range source.Platforms {
+		for j := range source.Platforms[i].AdapterRefs {
+			source.Platforms[i].AdapterRefs[j].Version = version
+		}
+	}
+	for i := range source.MarketplaceDefaults {
+		source.MarketplaceDefaults[i].Version = version
+		source.MarketplaceDefaults[i].PlatformVersion = version
 	}
 	sdkID, platformID := "sdk@"+version, "platform@"+version
 	labels := []catalog.CompatibilityLabel{

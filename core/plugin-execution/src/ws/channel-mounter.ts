@@ -5,7 +5,7 @@
  * Follows the same pattern as route-mounter but for WebSocket channels.
  */
 
-import type { FastifyInstance, FastifyPluginCallback, RouteShorthandOptions } from 'fastify';
+import type { FastifyInstance, FastifyPluginCallback, FastifyRequest, RouteShorthandOptions } from 'fastify';
 import fastifyWebsocket, { type WebsocketHandler, type WebsocketPluginOptions } from '@fastify/websocket';
 import type {
   ManifestV3,
@@ -13,7 +13,7 @@ import type {
   WebSocketHostContext,
   WSInputReference,
 } from '@kb-labs/plugin-contracts';
-import { DEFAULT_PERMISSIONS } from '@kb-labs/plugin-contracts';
+import { DEFAULT_PERMISSIONS, restrictActivityPermissions, restrictAnalyticsReadPermissions } from '@kb-labs/plugin-contracts';
 import { ErrorEnvelopeError } from '@kb-labs/core-platform';
 import type { ExecutionBackend } from '../types.js';
 import { connectionRegistry } from './connection-registry.js';
@@ -52,6 +52,11 @@ export interface MountWebSocketChannelsOptions {
 
   /** Workspace root directory */
   workspaceRoot: string;
+
+  /** Resolve identity at the same trusted boundary as REST routes. */
+  resolveIdentity?: (request: FastifyRequest) => {
+    projectId: string; tenantId: string; permissions: readonly string[];
+  } | undefined;
 
   /** Base path prefix (optional, defaults to /v1/ws/plugins/{manifest.id}) */
   basePath?: string;
@@ -111,7 +116,8 @@ export async function mountWebSocketChannels(
         // Extract IDs for tracing
         const requestId = (typeof request.headers['x-request-id'] === 'string' ? request.headers['x-request-id'] : undefined) || createExecutionId();
         const traceId = (typeof request.headers['x-trace-id'] === 'string' ? request.headers['x-trace-id'] : undefined) || createExecutionId();
-        const tenantId = typeof request.headers['x-tenant-id'] === 'string' ? request.headers['x-tenant-id'] : undefined;
+        const identity = options.resolveIdentity?.(request);
+        const tenantId = identity?.tenantId;
         const connectionLogger = server.log.child({
           pluginId: manifest.id,
           requestId,
@@ -178,7 +184,11 @@ export async function mountWebSocketChannels(
           pluginId: manifest.id,
           pluginVersion: manifest.version,
           requestId,
-          permissions: channel.permissions || manifest.permissions || DEFAULT_PERMISSIONS,
+          ...(identity ? { projectId: identity.projectId, tenantId: identity.tenantId } : {}),
+          permissions: restrictAnalyticsReadPermissions(
+            restrictActivityPermissions(channel.permissions || manifest.permissions || DEFAULT_PERMISSIONS, identity?.permissions),
+            identity?.permissions,
+          ),
           hostContext,
         };
         Object.assign(descriptor as unknown as Record<string, unknown>, { traceId });

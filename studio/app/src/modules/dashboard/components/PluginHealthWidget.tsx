@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  UIBadge,
   UICard,
   UITag,
   UIEmptyState,
@@ -17,19 +18,9 @@ import { usePluginsRegistry } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import type { PluginManifestEntry } from '@kb-labs/studio-data-client';
 
-function StatusDot({ ok }: { ok: boolean }) {
-  return (
-    <span
-      style={{
-        display: 'inline-block',
-        width: 8,
-        height: 8,
-        borderRadius: '50%',
-        backgroundColor: ok ? 'var(--success)' : 'var(--error)',
-        flexShrink: 0,
-      }}
-    />
-  );
+function StatusDot({ ok }: { ok?: boolean }) {
+  const label = ok === undefined ? 'Validation not reported' : ok ? 'Validation passed' : 'Validation failed';
+  return <UIBadge variant={ok === undefined ? 'default' : ok ? 'success' : 'error'} title={label} aria-label={label} />;
 }
 
 function CapabilityTags({ entry }: { entry: PluginManifestEntry }) {
@@ -50,7 +41,7 @@ function CapabilityTags({ entry }: { entry: PluginManifestEntry }) {
   return (
     <UISpace size={4} wrap>
       {tags.map(({ label, icon }) => (
-        <UITag key={label} icon={icon} style={{ fontSize: 11, lineHeight: '18px', margin: 0 }}>
+        <UITag key={label} icon={icon}>
           {label}
         </UITag>
       ))}
@@ -60,7 +51,7 @@ function CapabilityTags({ entry }: { entry: PluginManifestEntry }) {
 
 export function PluginHealthWidget() {
   const sources = useDataSources();
-  const { data, isLoading } = usePluginsRegistry(sources.plugins);
+  const { data, isLoading, isError } = usePluginsRegistry(sources.plugins);
 
   const manifests = data?.manifests ?? [];
   const withRest = manifests.filter(m => (m.manifest.rest?.routes?.length ?? 0) > 0).length;
@@ -88,6 +79,11 @@ export function PluginHealthWidget() {
     <UICard title={title} style={{ height: '100%' }}>
       {isLoading ? (
         <UISkeleton active lines={5} />
+      ) : isError ? (
+        <UIEmptyState
+          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          description="Plugin registry unavailable"
+        />
       ) : manifests.length === 0 ? (
         <UIEmptyState
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
@@ -96,7 +92,7 @@ export function PluginHealthWidget() {
       ) : (
         <div>
           {manifests.map((entry) => {
-            const isValid = !entry.validation || entry.validation.valid;
+            const isValid = entry.validation?.valid;
             const name = entry.manifest.display?.name ?? entry.pluginId;
             const version = entry.manifest.version;
 
@@ -122,7 +118,7 @@ export function PluginHealthWidget() {
                 <div style={{ flex: 1 }}>
                   <CapabilityTags entry={entry} />
                 </div>
-                <UITag style={{ fontSize: 11, margin: 0, flexShrink: 0 }}>{version}</UITag>
+                <UITag>{version}</UITag>
               </div>
             );
           })}

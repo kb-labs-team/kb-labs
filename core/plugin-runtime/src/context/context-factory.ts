@@ -1,3 +1,4 @@
+import { bindPluginAnalytics } from '@kb-labs/core-platform';
 /**
  * Plugin Context Factory
  *
@@ -14,7 +15,7 @@ import type {
   ProcessIdentity,
 } from "@kb-labs/plugin-contracts";
 import { getLoggerMetadataFromHost } from "@kb-labs/plugin-contracts";
-import { createContextLogger, createErrorEnvelope } from "@kb-labs/core-platform";
+import { bindPluginActivity, createContextLogger, createErrorEnvelope } from "@kb-labs/core-platform";
 
 import { createId } from "../utils/index.js";
 import { createTraceContext } from "./trace.js";
@@ -181,8 +182,19 @@ export function createPluginContextV3<TConfig = unknown>(
   // 5. Apply adapter middlewares + permission governance to platform services.
   // Middlewares run first (in slot/priority order), governance wraps last.
   // IMPORTANT: Must be done BEFORE passing platform to handlers.
+  const scopedPlatform = Object.create(platform) as PlatformServices;
+  if (platform.analyticsReadHost && descriptor.analyticsReadScope) {
+    Object.defineProperty(scopedPlatform, 'analytics', {
+      value: bindPluginAnalytics(platform.analytics, platform.analyticsReadHost, descriptor.analyticsReadScope), enumerable: true,
+    });
+  }
+  if (platform.activityHost) {
+    Object.defineProperty(scopedPlatform, 'activity', {
+      value: bindPluginActivity(platform.activityHost, descriptor.activityScope ?? ''), enumerable: true,
+    });
+  }
   const governedPlatform = applyPluginGovernance(
-    platform,
+    scopedPlatform,
     descriptor.permissions,
     descriptor.pluginId,
     adapterMiddlewares ?? [],
@@ -286,6 +298,7 @@ export function createPluginContextV3<TConfig = unknown>(
     pluginId: descriptor.pluginId,
     pluginVersion: descriptor.pluginVersion,
     tenantId: descriptor.tenantId,
+    projectId: descriptor.projectId,
     cwd,
     outdir: finalOutdir,
     config: undefined, // Config comes from platform.config, not descriptor

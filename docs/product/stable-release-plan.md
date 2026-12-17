@@ -13,9 +13,17 @@ remaining work and does not replace the cases or their run evidence.
   eight component combinations required by S-348, including the user-visible
   operation of each selected component. Do not silently skip an unavailable
   profile. Keep the candidate identity and run artifacts with the results.
-- The current coverage command does not gate planned cases or model selected
-  components. Until it does, review planned release cases and profile evidence
-  explicitly; a green active-case report alone is not release readiness.
+- The coverage command gates planned release cases: passing step results do not
+  make a case release-ready until its status is `active`. It still does not
+  establish installed-candidate evidence across both operating systems or the
+  selected-component matrix by itself; review those installed profiles and
+  evidence explicitly before stable promotion.
+- Cross-platform Journey evidence must identify the same full source commit
+  and SHA-256 of the sealed release index on macOS and Linux. Require a local
+  PASS for every applicable release claim on each OS; missing OS evidence,
+  missing candidate identity, or a candidate mismatch fails closed. S-348.4's
+  PASS is valid only when all eight component selections pass on that OS.
+
 - The preliminary first-candidate package scope is the standalone Marketplace
   plugin `@kb-labs/commit` and the adapter package closure declared by
   `tools/kb-create/config/platform-release.jsonc` and adapter manifests:

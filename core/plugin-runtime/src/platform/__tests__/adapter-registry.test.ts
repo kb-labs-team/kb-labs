@@ -31,9 +31,9 @@ describe('ADAPTER_REGISTRY', () => {
     }
   });
 
-  it('pass-through governance returns adapter unchanged', () => {
+  it('wraps analytics to expose the permitted plugin surface', () => {
     const analyticsEntry = ADAPTER_REGISTRY['analytics'];
-    expect(analyticsEntry.governance.strategy).toBe('pass-through');
+    expect(analyticsEntry.governance.strategy).toBe('wrap');
   });
 
   it('wrap governance returns a different object', () => {

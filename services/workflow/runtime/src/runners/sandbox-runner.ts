@@ -293,6 +293,7 @@ export class SandboxRunner implements Runner {
     const invocationId = executionId
     const hostContext: HostContext = {
       host: 'workflow',
+      ...(context.activityId ? { activityId: context.activityId } : {}),
       workflowId: context.runId,
       runId: context.runId,
       jobId: context.jobId,
@@ -303,6 +304,8 @@ export class SandboxRunner implements Runner {
 
     const descriptor: PluginContextDescriptor = {
       hostType: 'workflow',
+      ...(context.projectId ? { projectId: context.projectId } : {}),
+      ...(context.tenantId ? { tenantId: context.tenantId } : {}),
       pluginId: resolution.pluginId,
       pluginVersion: resolution.pluginVersion,
       requestId,

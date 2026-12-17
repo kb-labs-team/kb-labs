@@ -11,15 +11,9 @@
  * disable anything.
  */
 
-export interface ProjectPluginEntry {
-  id: string;
-  version: string;
-  source: string;
-  primaryKind: string;
-  provides: string[];
-  enabled: boolean;
-  scope: 'platform' | 'project';
-}
+import type { MarketplaceInstalledPackage } from './marketplace-inventory-source';
+
+export type ProjectPluginEntry = MarketplaceInstalledPackage;
 
 export interface ProjectPluginsDataSource {
   listPlugins(projectId: string): Promise<ProjectPluginEntry[]>;

@@ -43,6 +43,7 @@ export interface WorkflowHostServiceOptions {
 export type WorkflowEngineMetrics = Awaited<ReturnType<WorkflowEngine['getMetrics']>>;
 
 export class WorkflowHostService {
+  private cronMutations: Promise<void> = Promise.resolve();
   constructor(private readonly options: WorkflowHostServiceOptions) {}
 
   getHealth(): { ok: boolean; service: string } {
@@ -259,6 +260,7 @@ export class WorkflowHostService {
   async runWorkflow(
     id: string,
     request: WorkflowRunRequest,
+    activityTenantId?: string,
   ): Promise<{ runId: string; status: string }> {
     const workflowService = this.requireWorkflowService();
     const workflow = await workflowService.get(id);
@@ -316,6 +318,7 @@ export class WorkflowHostService {
     }
 
     const run = await this.options.engine.runFromSpec(spec, {
+      ...(activityTenantId ? { activityTenantId } : {}),
       trigger: {
         type: triggerType,
         actor: request.trigger?.user,
@@ -364,6 +367,7 @@ export class WorkflowHostService {
     const resolvedInputs = (sourceRun.inputs ?? {}) as Record<string, unknown>;
 
     const run = await this.options.engine.runFromSpec(spec, {
+      ...(sourceRun.activityTenantId ? { activityTenantId: sourceRun.activityTenantId } : {}),
       trigger: {
         type: 'manual',
         actor: 'cli-rerun',
@@ -522,12 +526,22 @@ export class WorkflowHostService {
     return { crons, errors: this.options.cronDiscovery?.getDiagnostics() ?? [] };
   }
 
-  async setCronEnabled(id: string, enabled: boolean): Promise<{ enabled: boolean }> {
+  async setCronEnabled(id: string, enabled: boolean, tenantId?: string): Promise<{ enabled: boolean }> {
+    // Discovery replaces the scheduler's complete set of user schedules.
+    // Serialize writes so concurrent requests observe the effective state.
+    const operation = this.cronMutations.then(() => this.setCronEnabledOnce(id, enabled, tenantId));
+    this.cronMutations = operation.then(() => {}, () => {});
+    return operation;
+  }
+
+  private async setCronEnabledOnce(id: string, enabled: boolean, tenantId?: string): Promise<{ enabled: boolean }> {
     const job = this.requireCronScheduler().getJob(id);
     if (job?.source === 'plugin') { throw new CronMutationRefusedError(id); }
     if (!job) { throw new Error(`Cron not found: ${id}`); }
     if (!this.options.cronDiscovery) { throw new Error('Cron discovery is not available'); }
+    if (job.enabled === enabled) { return { enabled }; }
     await this.options.cronDiscovery.setUserCronEnabled(id, enabled);
+    await this.options.engine.publishCronChange(id, job.name ?? id, enabled, tenantId);
     return { enabled };
   }
 

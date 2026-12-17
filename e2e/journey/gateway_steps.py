@@ -152,6 +152,40 @@ def _install_error(result: CompletedProcess[str]) -> str:
     return (result.stderr or result.stdout).strip() or f"install exited with status {result.returncode}"
 
 
+def _verify_marketplace_lock_install(lock_path: Path, package: str,
+                                    install_result: dict[str, object]) -> str | None:
+    """Tie the installed lock entry to the exact package version returned by install."""
+    if install_result.get("scope") != "platform":
+        return "marketplace install result does not confirm platform scope"
+    installed = install_result.get("installed")
+    if not isinstance(installed, list):
+        return "marketplace install result does not contain an installed package list"
+    resolved = next((item for item in installed if isinstance(item, dict)
+                     and item.get("id") == package), None)
+    if not isinstance(resolved, dict) or not isinstance(resolved.get("version"), str) or not resolved["version"]:
+        return f"marketplace install result does not identify a resolved version for {package}"
+    if resolved.get("primaryKind") != "adapter":
+        return f"marketplace install result does not identify {package} as an adapter"
+    try:
+        lock = json.loads(lock_path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        return f"platform marketplace lock could not be read after VibeProxy install: {error}"
+    adapters = lock.get("adapters") if isinstance(lock, dict) else None
+    if not isinstance(adapters, dict):
+        return "platform marketplace lock does not contain an adapter map"
+    entry = adapters.get(package)
+    if not isinstance(entry, dict):
+        return "marketplace lock does not contain the installed VibeProxy adapter identity"
+    if entry.get("version") != resolved["version"]:
+        return (f"marketplace lock version {entry.get('version')!r} does not match install result "
+                f"{resolved['version']!r} for {package}")
+    if (entry.get("source") != "marketplace" or not entry.get("integrity")
+            or entry.get("marketplaceSource") not in {"npm", "registry"}
+            or not entry.get("resolvedPath")):
+        return f"marketplace lock has incomplete version or provenance for {package}: {entry!r}"
+    return None
+
+
 def _store_studio_llm_model(model: str | None) -> None:
     fixture_file = journey_value("KB_JOURNEY_STUDIO_FIXTURE_FILE", "")
     if not model or not fixture_file:
@@ -196,6 +230,51 @@ def run_llm_provider_steps(journey: Journey, *, project_id: str, project_root: s
             cleanup_error = f"platform LLM config could not be restored: {error}"
         journey.step("restore platform LLM journey fixture state", "gateway",
                      lambda: cleanup_error, role="lifecycle")
+
+
+def install_vibeproxy_adapter(project_root: str, *, runner=run_command,
+                              verify_lock: bool = True, step_id: str = "S-292.1") -> str | None:
+    """Install the platform VibeProxy adapter and optionally verify its exact lock provenance."""
+    package = "@kb-labs/adapters-vibeproxy"
+    command = kb_command(["marketplace", "install", package, "--scope", "platform", "--json"])
+    with invocation_context(step_id=step_id):
+        result = runner(command, cwd=project_root, env=os.environ.copy(), timeout=180,
+                        capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        return f"VibeProxy install failed: {_install_error(result)}"
+    if not verify_lock:
+        return None
+    try:
+        install_result = _json_object(result)
+    except ValueError as error:
+        return f"VibeProxy install returned an invalid UX result: {error}"
+    platform_root = active_platform_root(Path(journey_value(
+        "KB_JOURNEY_PLATFORM_ROOT", str(Path.home() / "kb-platform"))))
+    lock_path = platform_root / ".kb" / "marketplace.lock"
+    return _verify_marketplace_lock_install(lock_path, package, install_result)
+
+
+def _vibeproxy_lock_is_complete() -> bool:
+    package = "@kb-labs/adapters-vibeproxy"
+    try:
+        platform_root = active_platform_root(Path(journey_value(
+            "KB_JOURNEY_PLATFORM_ROOT", str(Path.home() / "kb-platform"))))
+        lock = json.loads((platform_root / ".kb" / "marketplace.lock").read_text())
+    except (OSError, ValueError):
+        return False
+    adapters = lock.get("adapters") if isinstance(lock, dict) else None
+    entry = adapters.get(package) if isinstance(adapters, dict) else None
+    return (isinstance(entry, dict) and isinstance(entry.get("version"), str) and bool(entry["version"])
+            and entry.get("source") == "marketplace" and bool(entry.get("integrity"))
+            and entry.get("marketplaceSource") in {"npm", "registry"} and bool(entry.get("resolvedPath")))
+
+
+def run_vibeproxy_install_step(journey: Journey, *, project_root: str,
+                               runner=run_command) -> None:
+    """Record the platform VibeProxy adapter installation as the S-292.1 owner step."""
+    journey.step("install VibeProxy adapter prerequisite", "gateway",
+                 lambda: install_vibeproxy_adapter(project_root, runner=runner),
+                 cases=["S-292.1"], runners=("service-local:explore",))
 
 
 def _run_llm_provider_steps(journey: Journey, *, project_id: str, project_root: str,
@@ -277,35 +356,13 @@ def _run_llm_provider_steps(journey: Journey, *, project_id: str, project_root: 
         else "both registered project roots must return the deterministic OpenAI mock response"
     ), cases=["S-018.2"])
 
-    vibeproxy_package = "@kb-labs/adapters-vibeproxy"
-    vibe_install = cli(kb_command([ "marketplace", "install", vibeproxy_package,
-                         "--scope", "platform", "--json"]), "setup-vibeproxy-install", runner)
-    install_error = _install_error(vibe_install) if vibe_install.returncode != 0 else ""
-
-    def verify_vibeproxy_marketplace_lock() -> str | None:
-        platform_root = active_platform_root(Path(journey_value(
-            "KB_JOURNEY_PLATFORM_ROOT", str(Path.home() / "kb-platform"))))
-        lock_path = platform_root / ".kb" / "marketplace.lock"
-        try:
-            lock = json.loads(lock_path.read_text())
-        except (OSError, json.JSONDecodeError) as error:
-            return f"platform marketplace lock could not be read after VibeProxy install: {error}"
-        entry = lock.get("adapters", {}).get(vibeproxy_package)
-        if not isinstance(entry, dict):
-            return "marketplace lock does not contain the installed VibeProxy adapter identity"
-        if (entry.get("source") != "marketplace" or not entry.get("version")
-                or not entry.get("integrity") or entry.get("marketplaceSource") not in {"npm", "registry"}
-                or not entry.get("resolvedPath")):
-            return f"marketplace lock has incomplete version or provenance for {vibeproxy_package}: {entry!r}"
-        return None
-
-    journey.step("install VibeProxy adapter prerequisite", "gateway", lambda: (
-        verify_vibeproxy_marketplace_lock() if vibe_install.returncode == 0
-        else f"VibeProxy install failed: {install_error}"
-    ), cases=["S-292.1"])
-    if vibe_install.returncode != 0:
+    vibe_install_error = None
+    if not _vibeproxy_lock_is_complete():
+        vibe_install_error = install_vibeproxy_adapter(
+            project_root, runner=runner, verify_lock=False, step_id="setup-vibeproxy-install")
+    if vibe_install_error:
         journey.step("switch to VibeProxy messages protocol in both projects", "gateway",
-                     lambda: f"prerequisite not met: {install_error}", cases=["S-018.3"])
+                     lambda: f"prerequisite not met: {vibe_install_error}", cases=["S-018.3"])
         return
 
     vibe_adapter = cli(kb_command([ "config", "set", "--scope", "platform", "platform.adapters.llm",
@@ -333,10 +390,11 @@ def _run_llm_provider_steps(journey: Journey, *, project_id: str, project_root: 
 
 def run_gateway_steps(journey: Journey, *, token: str, project_id: str, project_root: str,
                       project_b_id: str, project_b_root: str, runner=run_command,
-                      opener=urllib.request.urlopen) -> None:
+                      opener=urllib.request.urlopen, include_provider_steps: bool = True) -> None:
     """Run gateway-owned claims; credentials are always supplied by environment references."""
-    run_llm_provider_steps(journey, project_id=project_id, project_root=project_root,
-                           project_b_id=project_b_id, project_b_root=project_b_root, runner=runner)
+    if include_provider_steps:
+        run_llm_provider_steps(journey, project_id=project_id, project_root=project_root,
+                               project_b_id=project_b_id, project_b_root=project_b_root, runner=runner)
 
     base = journey_value("KB_JOURNEY_BASE_URL", "http://127.0.0.1:4000").rstrip("/")
     internal_path = f"/api/v1/projects/{project_id}/rest/internal/adapter-call"

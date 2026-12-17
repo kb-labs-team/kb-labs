@@ -96,7 +96,15 @@ function UITabsInner({
 
   const handleChange = (key: string) => {
     if (isSearch) {
-      setSearchParams(key === defaultKey ? {} : { tab: key });
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        if (key === defaultKey) {
+          next.delete('tab');
+        } else {
+          next.set('tab', key);
+        }
+        return next;
+      });
     } else if (isPath && typeof syncUrl === 'object') {
       const path = key === defaultKey ? syncUrl.basePath : `${syncUrl.basePath}/${key}`;
       navigate(path);

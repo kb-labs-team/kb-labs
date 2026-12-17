@@ -113,7 +113,7 @@ func Write(platformRoot string, receipt contracts.InstallReceipt) error {
 }
 
 func snapshotManagedPaths() []string {
-	return []string{".kb/v2/receipt.json", ".kb/v2/bin/kb-dev", contracts.GeneratedRuntimeConfigPath(), ".kb/install.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"}
+	return []string{".kb/v2/receipt.json", ".kb/v2/bin/kb-dev", ".kb/marketplace.lock", contracts.GeneratedRuntimeConfigPath(), ".kb/install.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"}
 }
 
 // CreateSnapshot captures only launcher-managed projections. It must run

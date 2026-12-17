@@ -151,6 +151,11 @@ func HostSpecDiagnostic(message, hint, reason string, cause error) *diag.Diag {
 	return failure
 }
 
+// PrivateDiagnosticState is carried to the local dossier outside public metadata.
+type PrivateDiagnosticState struct {
+	PostFailureResourceState map[string]bool
+}
+
 // MarketplaceInstallDiagnostic is the single scenario boundary that wraps a
 // Marketplace failure while preserving its original code, message and cause.
 func MarketplaceInstallDiagnostic(spec, source string, cause error) *diag.Diag {
@@ -165,6 +170,22 @@ func MarketplaceInstallDiagnostic(spec, source string, cause error) *diag.Diag {
 		panic(err)
 	}
 	failure.Meta = map[string]any{"package": spec, "scope": "platform", "source": source}
+	// The bootstrap boundary validates each value against its finite enum before
+	// exposing it. Keep only the declared fields in the structured diagnostic.
+	var details interface{ MarketplacePackageManagerDetails() map[string]string }
+	if errors.As(cause, &details) {
+		for key, value := range details.MarketplacePackageManagerDetails() {
+			switch key {
+			case "packageManagerDiagnostic", "packageManagerStage", "packageManagerErrno", "packageManagerSyscall", "packageManagerPathCategory":
+				failure.Meta[key] = value
+			}
+		}
+	}
+	// Keep the post-failure probe private to the diagnostic dossier.
+	var state interface{ PostFailureResourceState() map[string]bool }
+	if errors.As(cause, &state) && state.PostFailureResourceState() != nil {
+		failure.Data = PrivateDiagnosticState{PostFailureResourceState: state.PostFailureResourceState()}
+	}
 	return failure
 }
 

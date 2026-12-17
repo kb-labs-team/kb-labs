@@ -23,8 +23,6 @@ const PLAN_SCOPED_TOOL_NAMES = [
   'find_definition',
   'code_stats',
   'memory_get',
-  'memory_finding',
-  'memory_blocker',
   'archive_recall',
   'ask_user',
   'report',

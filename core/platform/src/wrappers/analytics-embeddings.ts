@@ -3,8 +3,9 @@
  * Analytics wrapper for IEmbeddings that tracks usage
  */
 
-import type { IEmbeddings } from '../adapters/embeddings.js';
+import type { IEmbeddings, EmbeddingUsageResult } from '../adapters/embeddings.js';
 import type { IAnalytics } from '../adapters/analytics.js';
+import { priceEmbeddingUsage, type UsagePricingConfig } from '../usage-pricing.js';
 
 /**
  * Generate unique request ID for tracking
@@ -14,28 +15,14 @@ function generateRequestId(): string {
 }
 
 /**
- * Estimate cost for embeddings based on text length and provider
- * OpenAI text-embedding-3-small: $0.00002 per 1K tokens (~750 chars)
- */
-function estimateCost(textLength: number, provider = 'openai'): number {
-  const pricing: Record<string, number> = {
-    openai: 0.00002, // per 1K tokens
-    cohere: 0.0001, // per 1K tokens
-  };
-
-  const pricePerK = pricing[provider] || pricing.openai!;
-  const estimatedTokens = Math.ceil(textLength / 750); // rough estimate: 1 token ≈ 0.75 chars
-  return (estimatedTokens / 1000) * pricePerK;
-}
-
-/**
  * Analytics wrapper for embeddings adapter.
  * Tracks all embedding operations to analytics.
  */
 export class AnalyticsEmbeddings implements IEmbeddings {
   constructor(
     private realEmbeddings: IEmbeddings,
-    private analytics: IAnalytics
+    private analytics: IAnalytics,
+    private pricing?: UsagePricingConfig
   ) {}
 
   get dimensions(): number {
@@ -58,7 +45,10 @@ export class AnalyticsEmbeddings implements IEmbeddings {
     });
 
     try {
-      const result = await this.realEmbeddings.embed(text);
+      const usage: EmbeddingUsageResult = this.realEmbeddings.embedWithUsage
+        ? await this.realEmbeddings.embedWithUsage(text)
+        : { vectors: [await this.realEmbeddings.embed(text)] };
+      const result = usage.vectors[0] ?? [];
       const durationMs = Date.now() - startTime;
 
       // Track completion
@@ -67,7 +57,9 @@ export class AnalyticsEmbeddings implements IEmbeddings {
         textLength: text.length,
         dimensions: result.length,
         durationMs,
-        estimatedCost: estimateCost(text.length),
+        model: usage.model,
+        totalTokens: usage.totalTokens,
+        ...priceEmbeddingUsage(usage, this.pricing),
         batchSize: 1,
       });
 
@@ -96,7 +88,10 @@ export class AnalyticsEmbeddings implements IEmbeddings {
     });
 
     try {
-      const results = await this.realEmbeddings.embedBatch(texts);
+      const usage: EmbeddingUsageResult = this.realEmbeddings.embedBatchWithUsage
+        ? await this.realEmbeddings.embedBatchWithUsage(texts)
+        : { vectors: await this.realEmbeddings.embedBatch(texts) };
+      const results = usage.vectors;
       const durationMs = Date.now() - startTime;
 
       // Track completion
@@ -106,8 +101,10 @@ export class AnalyticsEmbeddings implements IEmbeddings {
         batchSize: texts.length,
         dimensions: results[0]?.length ?? 0,
         durationMs,
-        estimatedCost: estimateCost(totalTextLength),
-        avgTextLength: Math.round(totalTextLength / texts.length),
+        model: usage.model,
+        totalTokens: usage.totalTokens,
+        ...priceEmbeddingUsage(usage, this.pricing),
+        avgTextLength: texts.length ? Math.round(totalTextLength / texts.length) : 0,
       });
 
       return results;

@@ -72,6 +72,7 @@ export interface DailyStats {
  * Platform adapter analytics data source
  */
 export interface AdaptersDataSource {
+  readonly projectId?: string;
   /**
    * Get LLM usage statistics
    * @param options - Optional date range filter

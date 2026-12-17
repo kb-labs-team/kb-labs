@@ -93,12 +93,15 @@ describe('applyPluginGovernance', () => {
     expect(calls).toContain('adapter-mw');
   });
 
-  it('pass-through adapters are unchanged (analytics)', () => {
+  it('forwards analytics publication without exposing ungranted reads', async () => {
     const raw = createMockPlatform();
     const permissions: PermissionSpec = {};
     const governed = applyPluginGovernance(raw, permissions, 'plugin');
-    // analytics has strategy pass-through, so should be the same reference
-    expect(governed.analytics).toBe(raw.analytics);
+    expect(governed.analytics).not.toBe(raw.analytics);
+    await governed.analytics.track('plugin.event', { count: 1 });
+    expect(raw.analytics.track).toHaveBeenCalledWith('plugin.event', { count: 1 });
+    expect(governed.analytics.getEvents).toBeUndefined();
+    expect(governed.analytics.getDailyStats).toBeUndefined();
   });
 });
 

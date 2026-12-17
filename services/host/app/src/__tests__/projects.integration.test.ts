@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createProjectRegistry } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
+import type { ProjectRegistryFile } from "@kb-labs/core-contracts";
 import { getCatalogEntry, renderTemplate } from "@kb-labs/core-platform";
 import { isPortListening, startTestHost, type HostFixtureConfig, type RunningHost } from "./harness.js";
 import {
@@ -290,6 +291,31 @@ describe("kb-host project routing", () => {
     expect(fromAAgain.pid).toBe(fromA.pid);
     // The declared REST rewrite restores its service-local API mount.
     expect(fromA.path).toBe("/rest/api/v1/whoami");
+  });
+
+  // case: S-198.20
+  it("binds a legacy project registration before launching and reuses that runtime", async () => {
+    const project = await registered();
+    const legacy = JSON.parse(await readFile(registry.filePath, "utf8")) as ProjectRegistryFile;
+    delete legacy.projects[0]!.registrationId;
+    await writeFile(registry.filePath, JSON.stringify(legacy));
+    const inner = createChildProcessLauncher({ entry: FAKE_RUNTIME_ENTRY, stopTimeoutMs: 1500 });
+    const launches: RuntimeProject[] = [];
+    const subject = await host({}, { launcher: {
+      launch: async (target) => {
+        const binding = (await registry.getById(target.id)).project.registrationId;
+        expect(binding).toEqual(expect.any(String));
+        expect(target.registrationId).toBe(binding);
+        launches.push(target);
+        return inner.launch(target);
+      },
+      probe: inner.probe,
+    } });
+
+    const first = await reply(subject, project.id, "/rest/whoami");
+    const second = await reply(subject, project.id, "/rest/whoami");
+    expect(second.pid).toBe(first.pid);
+    expect(launches).toHaveLength(1);
   });
 
   // case: S-226.3, S-124.13, S-192.1, S-192.2, S-192.3, S-192.4, S-191.2
@@ -675,7 +701,7 @@ describe("kb-host project routing", () => {
       const extensionStore = await import(pathToFileURL(extensionStorePath).href) as {
         createExtensionStore(options: { root: string; platformRoot?: string }): {
           resolve(request: { name: string; version: string; kind: "plugin"; spec: string; expectedIntegrity?: string }): Promise<{
-            entry: { integrity: string };
+            entry: { integrity: string; artifactSha256?: string };
             entryDir: string;
             packageRoot: string;
           }>;
@@ -697,6 +723,8 @@ describe("kb-host project routing", () => {
       const warmResolveMs = Math.round(performance.now() - warmStartedAt);
       expect(warmResolved.entryDir).toBe(installed.entryDir);
       expect(installed.packageRoot).toContain(join("store", "entries", "@kb-labs+commit@"));
+      const artifactSha256 = installed.entry.artifactSha256;
+      if (!artifactSha256) {throw new Error("Marketplace tarball fixture did not retain its verified archive digest");}
       console.info(`[S-311.1] isolated extension-store resolution: cold=${coldInstallMs}ms warm=${warmResolveMs}ms`);
 
       const discoveryPath = join(workspaceRoot, "core/discovery/dist/index.js");
@@ -705,6 +733,7 @@ describe("kb-host project routing", () => {
         createMarketplaceEntry(options: {
           version: string;
           integrity: string;
+          artifactSha256: string;
           source: "marketplace";
           package: string;
           primaryKind: "plugin";
@@ -721,6 +750,7 @@ describe("kb-host project routing", () => {
       lock.plugins["@kb-labs/commit"] = discovery.createMarketplaceEntry({
         version: packageJson.version,
         integrity: installed.entry.integrity,
+        artifactSha256,
         source: "marketplace",
         package: "@kb-labs/commit",
         primaryKind: "plugin",
@@ -1224,6 +1254,30 @@ describe("kb-host project routing", () => {
     expect(body.error.hint.length).toBeGreaterThan(0);
     const health = await readUxSuccessResult<HealthBody>(await subject.fetchGateway("/health"));
     expect(health.projectRuntimes.runtimes).toEqual([]);
+  });
+
+  // case: S-045.13
+  it("rejects an unregistered MCP project before invoking the runtime launcher", async () => {
+    let launches = 0;
+    const launcher: RuntimeLauncher = {
+      async launch() {
+        launches += 1;
+        throw new Error("An unregistered project must never launch a runtime");
+      },
+      probe: async () => false,
+    };
+    const subject = await host({}, { launcher });
+    const response = await subject.fetchGateway("/api/v1/projects/prj_0000000000000000/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+
+    expect(response.status).toBe(404);
+    const body = await response.json() as ErrorBody;
+    expect(body.error.code).toBe("KB_PROJECT_UNKNOWN");
+    expect(body).not.toHaveProperty("result");
+    expect(launches).toBe(0);
   });
 
   it("addresses projects by id only, not by registered name or path", async () => {

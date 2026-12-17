@@ -51,6 +51,53 @@ describe('resolveKbHome', () => {
 });
 
 describe('add / list / get / remove', () => {
+  // case: S-124.16
+  it('renames a project without changing its identity, folder or state', async () => {
+    const dir = makeProject('original', true);
+    const registry = createProjectRegistry({ root });
+    const { project } = await registry.add(dir);
+    const before = await registry.getById(project.id);
+
+    const renamed = await registry.rename(project.id, ' renamed ');
+
+    expect(renamed).toEqual({ ...before, project: { ...project, name: 'renamed' } });
+    expect(await registry.getById(project.id)).toEqual(renamed);
+    expect((await registry.list()).projects).toEqual([renamed]);
+    await expect(registry.get('original')).rejects.toMatchObject({ code: 'KB_PROJECT_UNKNOWN' });
+  });
+
+  // case: S-124.16
+  it('rejects invalid and taken names without changing the registry', async () => {
+    const registry = createProjectRegistry({ root });
+    const { project } = await registry.add(makeProject('first'));
+    await registry.add(makeProject('second'));
+    const before = readFileSync(registry.filePath, 'utf8');
+
+    for (const name of ['', '  ', '../invalid', 'a'.repeat(65)]) {
+      await expect(registry.rename(project.id, name)).rejects.toMatchObject({ code: 'KB_RUNTIME_INPUT_INVALID' });
+    }
+    await expect(registry.rename(project.id, 'second')).rejects.toMatchObject({ code: 'KB_PROJECT_NAME_TAKEN' });
+    expect(readFileSync(registry.filePath, 'utf8')).toBe(before);
+    expect((await registry.rename(project.id, 'first')).project).toEqual(project);
+  });
+
+  // case: S-124.16
+  it('serializes competing renames to the same name', async () => {
+    const registry = createProjectRegistry({ root });
+    const first = await registry.add(makeProject('first'));
+    const second = await registry.add(makeProject('second'));
+    const results = await Promise.allSettled([
+      registry.rename(first.project.id, 'shared'),
+      registry.rename(second.project.id, 'shared'),
+    ]);
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toMatchObject([
+      { reason: { code: 'KB_PROJECT_NAME_TAKEN' } },
+    ]);
+    expect((await registry.list()).projects.filter((entry) => entry.project.name === 'shared')).toHaveLength(1);
+  });
+
   // case: S-204.7
   it('resolves the deepest registered project containing cwd', async () => {
     const outer = makeProject('outer');
@@ -131,6 +178,7 @@ describe('add / list / get / remove', () => {
       name: 'alpha',
       status: 'active',
       addedAt: '2026-09-26T10:00:00.000Z',
+      registrationId: expect.any(String),
       lastUsedAt: null,
     });
     const onDisk = JSON.parse(readFileSync(registry.filePath, 'utf8')) as { schemaVersion: number };
@@ -318,6 +366,30 @@ describe('file lock', () => {
     });
     // Released afterwards: the same call now succeeds.
     await expect(registry.add(makeProject('blocked2'))).resolves.toBeDefined();
+  });
+
+  // case: S-198.11
+  it('rejects admission if a previous registry writer drops the registration identity', async () => {
+    const dir = makeProject('legacy-rewrite');
+    const registry = createProjectRegistry({ root, lock: { timeoutMs: 350, retryMs: 5 } });
+    const first = await registry.add(dir);
+    const binding = await registry.openRegistration(first.project.id, dir);
+    const snapshot = JSON.parse(readFileSync(registry.filePath, 'utf8')) as ProjectRegistryFile;
+    delete snapshot.projects[0]!.registrationId;
+    const action = () => { throw new Error('an unfenced callback ran'); };
+    await withFileLock(join(root, 'projects.json.lock'), async () => {
+      await expect(registry.withActiveRegistration(binding, action)).rejects.toMatchObject({
+        code: 'KB_PROJECT_REGISTRY_LOCKED',
+      });
+      writeFileSync(registry.filePath, JSON.stringify(snapshot));
+    });
+
+    await expect(registry.withActiveRegistration(binding, action)).rejects.toMatchObject({
+      code: 'KB_PROJECT_UNKNOWN',
+    });
+    const replacement = await registry.openRegistration(first.project.id, dir);
+    expect(replacement.registrationId).not.toBe(binding.registrationId);
+    expect(replacement.projectId).toBe(binding.projectId);
   });
 
   it('breaks a lock left behind by a dead process', async () => {

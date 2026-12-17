@@ -5,16 +5,14 @@
 
 import * as React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { UIMessage } from '@kb-labs/studio-ui-kit';
-import { useQueryClient } from '@tanstack/react-query';
+import { useUIMessage } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from './data-sources-provider';
-import { useSettings } from './settings-provider';
+import { useStudioTheme } from '@/hooks/use-studio-theme';
 import { useRegistryV2 } from './registry-v2-provider';
-import { getCommands, saveRecentCommand, getRecentCommands } from '@/utils/commands';
+import { useAuth } from '@/auth/auth-provider';
+import { getStudioAccess } from '@/auth/studio-access';
+import { getCommands, getPluginPaletteItems, saveRecentCommand, getRecentCommands } from '@/utils/commands';
 import { KBQuickSearch, type SearchableItem } from '@/components/ui';
-
-/** Route params (e.g. `/p/workflows/runs/:runId`) can't be navigated to directly. */
-const HAS_ROUTE_PARAM = /:[^/]+/;
 
 interface CommandPaletteContextValue {
   /** Open command palette */
@@ -33,48 +31,47 @@ const CommandPaletteContext = React.createContext<CommandPaletteContextValue | u
 
 export function CommandPaletteProvider({ children }: { children: React.ReactNode }) {
   const [isOpen, setIsOpen] = React.useState(false);
+  const [messageApi, contextHolder] = useUIMessage();
   const navigate = useNavigate();
-  const { settings, updateSettings } = useSettings();
-  const queryClient = useQueryClient();
-  const refresh = React.useCallback(
-    () => queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] }),
-    [queryClient],
-  );
+  const auth = useAuth();
+  const access = React.useMemo(() => getStudioAccess(auth), [auth]);
+  const { resolvedTheme, setTheme } = useStudioTheme();
   const sources = useDataSources();
-  const { registry } = useRegistryV2();
+  const { registry, registryUrl, refreshRegistry } = useRegistryV2();
+  const copyRegistryUrl = React.useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(new URL(registryUrl, window.location.origin).href);
+      messageApi.success('Registry URL copied');
+    } catch (error) {
+      messageApi.error(`Failed to copy registry URL: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }, [registryUrl, messageApi]);
 
-  // Plugin pages contributed via Module Federation (Studio V2)
-  const pluginItems = React.useMemo<SearchableItem[]>(() => {
-    return registry.plugins.flatMap((plugin) =>
-      plugin.pages
-        .filter((page) => !HAS_ROUTE_PARAM.test(page.route))
-        .map((page) => ({
-          id: `plugin-${plugin.pluginId}-${page.id}`,
-          title: page.title,
-          description: plugin.displayName ?? plugin.pluginId,
-          category: 'plugin' as const,
-          path: page.route,
-        }))
-    );
-  }, [registry]);
+  const pluginItems = React.useMemo(
+    () => getPluginPaletteItems(registry, auth.permissions),
+    [registry, auth.permissions],
+  );
 
   // Commands configuration
   const allCommands = React.useMemo(
     () =>
       getCommands({
+        access,
+        canInvalidateCache: auth.status === 'authenticated' && auth.permissions.has('users:read'),
+        copyRegistryUrl: registryUrl ? copyRegistryUrl : undefined,
         navigate,
+        resolvedTheme,
         toggleTheme: () => {
-          const currentTheme = settings.appearance.theme;
-          const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-          updateSettings({ appearance: { ...settings.appearance, theme: newTheme } });
-          UIMessage.success(`Switched to ${newTheme} mode`);
+          const newTheme = resolvedTheme === 'dark' ? 'light' : 'dark';
+          setTheme(newTheme);
+          messageApi.success(`Switched to ${newTheme} mode`);
         },
         refreshRegistry: async () => {
           try {
-            await refresh();
-            UIMessage.success('Registry refreshed successfully');
+            await refreshRegistry();
+            messageApi.success('Registry refreshed successfully');
           } catch (error) {
-            UIMessage.error(
+            messageApi.error(
               `Failed to refresh registry: ${error instanceof Error ? error.message : String(error)}`
             );
           }
@@ -82,68 +79,62 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
         invalidateCache: async () => {
           try {
             const result = await sources.cache.invalidateCache();
-            UIMessage.success(
+            messageApi.success(
               `Cache invalidated! Rev: ${result.previousRev ?? 'N/A'} → ${result.newRev}`
             );
+          } catch (error) {
+            messageApi.error(
+              `Failed to invalidate cache: ${error instanceof Error ? error.message : String(error)}`
+            );
+            return;
+          }
+          try {
             await refresh();
           } catch (error) {
-            UIMessage.error(
-              `Failed to invalidate cache: ${error instanceof Error ? error.message : String(error)}`
+            messageApi.error(
+              `Failed to refresh registry: ${error instanceof Error ? error.message : String(error)}`
             );
           }
         },
-        openQuickSearch: () => {
-          setIsOpen(true);
-        },
       }),
-    [navigate, settings, updateSettings, refresh, sources]
+    [access, auth, navigate, resolvedTheme, setTheme, refreshRegistry, sources, registryUrl, copyRegistryUrl, messageApi]
   );
 
   // Get recent commands and merge with all commands
   const items = React.useMemo(() => {
     const recentIds = getRecentCommands();
-    const recentCommands: SearchableItem[] = [];
-    const otherCommands: SearchableItem[] = [];
-
-    allCommands.forEach((cmd) => {
-      const item: SearchableItem = {
+    const seenPaths = new Set<string>();
+    const commandItems: SearchableItem[] = [...allCommands]
+      .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
+      .map((cmd) => ({
         id: cmd.id,
         title: cmd.title,
         description: cmd.description,
-        category: cmd.category as SearchableItem['category'],
-        path: cmd.path,
-        icon: undefined, // Explicitly set to undefined - icons will be rendered based on category
+        category: cmd.category,
+        path: cmd.action ? `command:${cmd.id}` : cmd.path,
+        icon: cmd.icon,
         badge: cmd.shortcut,
-      };
-
-      if (recentIds.includes(cmd.id)) {
-        recentCommands.push(item);
-      } else {
-        otherCommands.push(item);
-      }
+        keywords: cmd.tags,
+      }));
+    const unique = [...commandItems, ...pluginItems].filter(item => {
+      if (seenPaths.has(item.path)) { return false; }
+      seenPaths.add(item.path);
+      return true;
     });
-
-    // Sort recent by recency, others by priority
-    const sortedRecent = recentCommands.sort(
-      (a, b) => recentIds.indexOf(a.id) - recentIds.indexOf(b.id)
-    );
-
-    const sortedOthers = otherCommands.sort((a, b) => {
-      const cmdA = allCommands.find((c) => c.id === a.id);
-      const cmdB = allCommands.find((c) => c.id === b.id);
-      return (cmdB?.priority ?? 0) - (cmdA?.priority ?? 0);
-    });
-
-    return [...sortedRecent, ...sortedOthers, ...pluginItems];
-  }, [allCommands, pluginItems]);
+    const recent = recentIds.flatMap(id => unique.filter(item => item.id === id));
+    return [...recent, ...unique.filter(item => !recentIds.includes(item.id))];
+  }, [allCommands, pluginItems, isOpen]);
 
   // Handle command execution
   const handleNavigate = React.useCallback(
     (path: string) => {
-      const command = allCommands.find((cmd) => cmd.path === path);
+      const command = allCommands.find((cmd) => (cmd.action ? `command:${cmd.id}` : cmd.path) === path);
       if (!command) {
-        // Plugin-contributed page: no static command entry, navigate directly.
-        if (path) {navigate(path);}
+        const pluginItem = pluginItems.find(item => item.path === path);
+        if (pluginItem) {
+          saveRecentCommand(pluginItem.id);
+          navigate(pluginItem.path);
+        }
         setIsOpen(false);
         return;
       }
@@ -166,7 +157,7 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
 
       setIsOpen(false);
     },
-    [allCommands, navigate]
+    [allCommands, navigate, pluginItems]
   );
 
   // Keyboard shortcut: Cmd+K / Ctrl+K
@@ -194,13 +185,14 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
 
   return (
     <CommandPaletteContext.Provider value={value}>
+      {contextHolder}
       {children}
       <KBQuickSearch
         open={isOpen}
         onClose={() => setIsOpen(false)}
         items={items}
         onNavigate={handleNavigate}
-        placeholder="Search pages, run commands..."
+        placeholder="Search pages and commands…"
       />
     </CommandPaletteContext.Provider>
   );

@@ -443,6 +443,70 @@ func TestRollbackFailureIncludesOperationLogAndDiagnosticDossier(t *testing.T) {
 	}
 }
 
+// case: S-268.13
+func TestMarketplaceInstallFailureIncludesOperationLogAndDiagnosticDossier(t *testing.T) {
+	root := t.TempDir()
+	failure := contracts.MarketplaceInstallDiagnostic("@kb-labs/commit", "configured Marketplace sources", fmt.Errorf("KB_PLUGIN_NOT_FOUND: package was not found"))
+	result := operationDiagnostic(root, "marketplace-install-failure", filepath.Join(root, "operation.log"), failure, nil)
+	envelope, err := diag.ToEnvelope(result)
+	if err != nil {
+		t.Fatalf("Marketplace install diagnostic violates its catalog contract: %v", err)
+	}
+	if envelope.Code != contracts.CodeMarketplaceInstallFailed || !strings.Contains(envelope.Cause, "KB_PLUGIN_NOT_FOUND") {
+		t.Fatalf("Marketplace failure identity or cause was lost: %#v", envelope)
+	}
+	if envelope.Details["source"] != "configured Marketplace sources" {
+		t.Fatalf("Marketplace source detail = %#v", envelope.Details["source"])
+	}
+	for _, key := range []string{"logPath", "diagnosticPath"} {
+		path, _ := envelope.Details[key].(string)
+		if path == "" {
+			t.Fatalf("Marketplace failure omitted %s: %#v", key, envelope.Details)
+		}
+		if key == "diagnosticPath" {
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("failure dossier is unavailable: %v", err)
+			}
+		}
+	}
+}
+
+// case: S-268.13
+func TestMarketplaceDiagnosticWriteFailureRedactsFilesystemPathAndCause(t *testing.T) {
+	const secret = "filesystem-path-private-value"
+	root := filepath.Join(t.TempDir(), secret)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	layout, err := versionroot.ForPlatformPath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dossierDir := layout.FailureDossiersDir()
+	if err := os.MkdirAll(filepath.Dir(dossierDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dossierDir, []byte("block dossier directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failure := contracts.MarketplaceInstallDiagnostic("@kb-labs/commit", "configured Marketplace sources", fmt.Errorf("cause includes %s", secret))
+	result := applyDossier(root, "marketplace-write-failure", filepath.Join(root, "operation.log"), contracts.ResolvedInstallPlan{}, []string{secret}, failure)
+	envelope, err := diag.ToEnvelope(result)
+	if err != nil {
+		t.Fatalf("diagnostic-unavailable error violates its catalog contract: %v", err)
+	}
+	if envelope.Code != "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE" || !strings.Contains(envelope.Cause, "[REDACTED]") {
+		t.Fatalf("diagnostic write failure cause was not safely preserved: %#v", envelope)
+	}
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), secret) {
+		t.Fatalf("diagnostic write failure leaked a supplied secret: %s", encoded)
+	}
+}
+
 // case: S-223.3
 func TestLifecycleCommandsNeedAnInstallation(t *testing.T) {
 	t.Setenv(host.KBHomeEnv, t.TempDir())

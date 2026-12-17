@@ -23,6 +23,8 @@ import type { ToolDefinition, ToolResult } from './types.js';
 export interface ToolPack {
   /** Unique pack identifier */
   readonly id: string;
+  /** Marks tools supplied by an MCP server for context accounting. */
+  readonly source?: 'mcp';
   /** Namespace prefix for tool resolution (e.g., 'core', 'kb', 'mcp.github') */
   readonly namespace: string;
   /** Semver version */
@@ -129,6 +131,7 @@ export interface ResolvedTool {
   readonly shortName: string;
   /** Pack this tool belongs to */
   readonly packId: string;
+  readonly source?: 'mcp';
   /** Pack namespace */
   readonly namespace: string;
   /** The tool definition (with possibly updated name) */

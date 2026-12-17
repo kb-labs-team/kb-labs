@@ -20,6 +20,7 @@ import type {
   LLMToolCallOptions,
   LLMToolCallResponse,
   LLMProtocolCapabilities,
+  LLMCapabilityOptions,
 } from '../adapters/llm.js';
 import type {
   ILLMRouter,
@@ -61,11 +62,11 @@ export class PIIRedactionLLM implements ILLM {
 
   // ── ILLM interface ───────────────────────────────────────────────────────
 
-  async getProtocolCapabilities(): Promise<LLMProtocolCapabilities> {
+  async getProtocolCapabilities(options?: LLMCapabilityOptions): Promise<LLMProtocolCapabilities> {
     if (!this.realLLM.getProtocolCapabilities) {
       return { cache: { supported: false }, stream: { supported: true } };
     }
-    return this.realLLM.getProtocolCapabilities();
+    return this.realLLM.getProtocolCapabilities(options);
   }
 
   async complete(prompt: string, options?: LLMOptions): Promise<LLMResponse> {
@@ -144,12 +145,24 @@ export class PIIRedactionLLM implements ILLM {
     const redactedMessages = messages.map((msg) => this.redactMessage(msg, sharedMap));
 
     // Redact system prompt in options if present
-    const redactedOptions = this.redactOptions(options, sharedMap) as LLMToolCallOptions;
-    redactedOptions.tools = options.tools;
-    redactedOptions.toolChoice = options.toolChoice;
-
+    const redactedOptions = { ...this.redactOptions(options, sharedMap), tools: options.tools,
+      toolChoice: options.toolChoice } as LLMToolCallOptions;
+    let pending = '';
+    if (options.onTextDelta && this.mode === 'reversible' && sharedMap.size > 0) {
+      const emit = options.onTextDelta;
+      redactedOptions.onTextDelta = chunk => {
+        pending += chunk;
+        const open = pending.lastIndexOf('[');
+        const close = pending.lastIndexOf(']');
+        const split = open > close ? open : pending.length;
+        if (split > 0) {
+          emit(this.restoreText(pending.slice(0, split), sharedMap));
+          pending = pending.slice(split);
+        }
+      };
+    }
     const response = await this.realLLM.chatWithTools(redactedMessages, redactedOptions);
-
+    if (pending) { options.onTextDelta?.(this.restoreText(pending, sharedMap)); }
     return this.restoreToolResponse(response, sharedMap);
   }
 

@@ -26,6 +26,13 @@ export interface StudioConfig {
   pages: StudioPageEntry[];
   /** Navigation menu entries */
   menus?: StudioMenuEntry[];
+  panel?: StudioPanelEntry;
+}
+
+/** Optional remote modules for contextual navigation. */
+export interface StudioPanelEntry {
+  entry: string;
+  attentionEntry?: string;
 }
 
 /**
@@ -45,6 +52,8 @@ export interface StudioPageEntry {
   entry: string;
   /** Required permissions to access this page */
   permissions?: string[];
+  /** Query parameters accepted by panel navigation to this page. */
+  queryKeys?: string[];
   /** Render order in navigation */
   order?: number;
 }
@@ -695,6 +704,11 @@ export interface ManifestV3 {
   /** Display metadata */
   display?: DisplayMetadata;
 
+  /** Project-scoped references resolved through a declared GET route. */
+  activityReferences?: readonly {
+    kind: string; permission: string; route: string; href: string;
+  }[];
+
   /** Plugin-wide permission defaults */
   permissions?: PermissionSpec;
 
@@ -958,6 +972,9 @@ export interface ServiceManifest {
 
   /** Public URL identity and internal mount for a project-scoped service. */
   projectApi?: ProjectServiceApiDeclaration;
+
+  /** Activity reference kinds resolved by this project's service. */
+  activityReferences?: readonly { kind: string; permission: string }[];
 
   /** Commands exposed by this service through project MCP. */
   commands?: ServiceCommandDeclaration[];

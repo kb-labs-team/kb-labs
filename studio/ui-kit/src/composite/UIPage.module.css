@@ -1,0 +1,7 @@
+.page {
+  --ui-page-padding: 24px;
+}
+
+@media (max-width: 767px) {
+  .page { --ui-page-padding: 16px; }
+}

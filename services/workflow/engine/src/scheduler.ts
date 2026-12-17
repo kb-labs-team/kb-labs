@@ -12,6 +12,9 @@ export interface JobQueueEntry {
   enqueuedAt: string
   availableAt: number
   jobName: string
+  retryAttempt?: number
+  continuationSequence?: number
+  queuedSequence?: number
 }
 
 export interface SchedulerOptions {
@@ -80,6 +83,8 @@ export class Scheduler {
       priority,
       enqueuedAt: new Date().toISOString(),
       availableAt: now,
+      ...(job.status === 'running' ? { continuationSequence: job.eventSequence } : {}),
+      ...(job.status === 'queued' ? { queuedSequence: job.eventSequence } : {}),
     }
     await this.cache.zadd(
       `kb:jobqueue:${priority}`,
@@ -89,10 +94,11 @@ export class Scheduler {
     this.logger.debug('Job enqueued', { runId, jobId: job.id, priority })
   }
 
-  async dequeueJob(): Promise<JobQueueEntry | null> {
+  async dequeueJob(signal?: AbortSignal, beforePriority?: JobPriority): Promise<JobQueueEntry | null> {
     // Sequential check by priority order - must return first match respecting priority
     for (const priority of this.priorityOrder) {
-      const entry = await this.dequeueFromPriority(priority)
+      if (signal?.aborted || priority === beforePriority) { return null }
+      const entry = await this.dequeueFromPriority(priority, signal)
       if (entry) {
         return entry
       }
@@ -130,7 +136,7 @@ export class Scheduler {
    * one priority queue across every process sharing the same cache backend,
    * the same way `StateStore.updateRun` serializes writes to one run.
    */
-  private async dequeueFromPriority(priority: JobPriority): Promise<JobQueueEntry | null> {
+  private async dequeueFromPriority(priority: JobPriority, signal?: AbortSignal): Promise<JobQueueEntry | null> {
     const key = `kb:jobqueue:${priority}`
     const eligibleEntries = await this.cache.zrangebyscore(
       key,
@@ -158,14 +164,18 @@ export class Scheduler {
       if (typeof raw !== 'string') {
         return null
       }
+      let entry: JobQueueEntry
       try {
-        const entry = JSON.parse(raw) as JobQueueEntry
-        await this.cache.zrem(key, raw)
-        return entry
+        entry = JSON.parse(raw) as JobQueueEntry
       } catch (error) {
         this.logger.error('Failed to parse job queue entry', error instanceof Error ? error : undefined)
         return null
       }
+      // Once zrem is sent, the job is admitted and must be drained by the worker.
+      // There must be no await between this check and sending the removal.
+      if (signal?.aborted) { return null }
+      await this.cache.zrem(key, raw)
+      return entry
     })
   }
 

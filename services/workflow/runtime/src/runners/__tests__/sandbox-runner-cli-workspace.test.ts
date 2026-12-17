@@ -55,6 +55,25 @@ describe('SandboxRunner — CLI command workspace routing', () => {
     }
   }
 
+  // case: S-359.4
+  it('passes the trusted project and tenant identity with the step activity', async () => {
+    const { runner, execute } = createRunner()
+    const request = makeRequest({ json: true }, { KB_PROJECT_ID: 'untrusted-project' })
+    request.context = { ...request.context,
+      projectId: 'prj_0000000000000001',
+      tenantId: 'trusted-tenant',
+      activityId: 'act-step',
+    }
+
+    await runner.execute(request)
+
+    expect(execute.mock.calls[0]?.[0].descriptor).toMatchObject({
+      projectId: 'prj_0000000000000001',
+      tenantId: 'trusted-tenant',
+      hostContext: { host: 'workflow', activityId: 'act-step' },
+    })
+  })
+
   // case: S-327.1
   it('uses the task worktree for direct flags and existing CLI input objects', async () => {
     const { runner, execute } = createRunner()

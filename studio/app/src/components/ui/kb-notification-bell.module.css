@@ -1,8 +1,3 @@
-.bell {
-  display: flex;
-  align-items: center;
-}
-
 .panel {
   width: 400px;
   max-height: 500px;

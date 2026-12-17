@@ -238,6 +238,10 @@ exit 0
         self._script(self.bin / "batch-python", f'''#!/bin/sh
 case "$1" in
   *select_from_cases.py)
+    if [ "${{INVALID_SELECTION_PLAN:-}}" = "1" ]; then
+      printf '%s\\n' '{{"runners": [invalid]}}'
+      exit 0
+    fi
     if [ "${{2:-}}" = "--claim-step-ids-for-area" ]; then
       [ "${{3:-}}" = marketplace ] || exit 2
       case "${{4:-}}" in
@@ -521,6 +525,23 @@ exec "$REAL_TAR" "$@"
                 self.assertIn("next: node ./cli/bin/dist/bin.js qa cases list --json", result.stderr)
                 self.assertEqual(self.calls.read_text().splitlines(), calls_before,
                                  "an empty selection must not start a mode runner")
+
+    def test_invalid_claim_selection_plan_fails_before_running_journey(self):
+        producer = self.root / "producer"
+        prepared = subprocess.run(
+            [ENTRY_SHELL, str(self.root / "e2e/journey/batch.sh"), "prepare", str(producer)],
+            cwd=self.root, env=self.env, text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(prepared.returncode, 0, prepared.stderr + prepared.stdout)
+        result = subprocess.run(
+            [ENTRY_SHELL, str(self.root / "e2e/journey/batch.sh"), "mode", "secured",
+             str(producer), str(self.root / "secured-artifact"), "--cases", "S-045.7"],
+            cwd=self.root, env=dict(self.env, INVALID_SELECTION_PLAN="1"),
+            text=True, capture_output=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid claim selection plan", result.stderr)
+        self.assertFalse((self.root / "secured-artifact/secured/batch-metadata.json").exists())
 
     # case: S-262.8
     def test_mode_without_selected_claims_is_reported_as_partial_evidence(self):

@@ -84,9 +84,18 @@ export async function createServer(opts: CreateServerOptions): Promise<FastifyIn
         const scope = typeof body?.scope === 'string' ? body.scope : 'platform';
         const mapped = mapMarketplaceError(err, correlationId, scope);
         const capturedPackageManagerDiagnostics = collectPackageManagerDiagnostics(err);
-        const installFailureCodes = err instanceof PackageInstallError ? {
-          ...(err.primaryFailureCode ? { primaryInstallFailureCode: err.primaryFailureCode } : {}),
-          ...(err.recoveryFailureCode ? { packageManagerRecoveryFailureCode: err.recoveryFailureCode } : {}),
+        const packageInstallError = findPackageInstallError(err);
+        const packageManagerStage = packageInstallError ? safePackageManagerStage(packageInstallError.packageManagerStage) : undefined;
+        const packageManagerErrno = packageInstallError ? safePackageManagerErrno(packageInstallError.packageManagerErrno) : undefined;
+        const packageManagerSyscall = packageInstallError ? safePackageManagerSyscall(packageInstallError.packageManagerSyscall) : undefined;
+        const packageManagerPathCategory = packageInstallError ? safePackageManagerPathCategory(packageInstallError.packageManagerPathCategory) : undefined;
+        const installFailureCodes = packageInstallError ? {
+          ...(packageInstallError.primaryFailureCode ? { primaryInstallFailureCode: packageInstallError.primaryFailureCode } : {}),
+          ...(packageInstallError.recoveryFailureCode ? { packageManagerRecoveryFailureCode: packageInstallError.recoveryFailureCode } : {}),
+          ...(packageManagerStage ? { packageManagerStage } : {}),
+          ...(packageManagerErrno ? { packageManagerErrno } : {}),
+          ...(packageManagerSyscall ? { packageManagerSyscall } : {}),
+          ...(packageManagerPathCategory ? { packageManagerPathCategory } : {}),
         } : {};
         const packageManagerDiagnostics = capturedPackageManagerDiagnostics.length > 0
           ? logger.redactSensitiveValues(projectPackageManagerDiagnostics(capturedPackageManagerDiagnostics))
@@ -136,6 +145,24 @@ function collectPackageManagerDiagnostics(error: unknown): PackageInstallError['
   return diagnostics;
 }
 
+function findPackageInstallError(error: unknown): PackageInstallError | undefined {
+  const visited = new Set<unknown>();
+  const visit = (value: unknown): PackageInstallError | undefined => {
+    if (!value || typeof value !== 'object' || visited.has(value)) { return undefined; }
+    visited.add(value);
+    if (value instanceof PackageInstallError) { return value; }
+    if (value instanceof AggregateError) {
+      for (const nested of value.errors) {
+        const found = visit(nested);
+        if (found) { return found; }
+      }
+    }
+    if ('cause' in value) { return visit((value as { cause?: unknown }).cause); }
+    return undefined;
+  };
+  return visit(error);
+}
+
 function asError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
@@ -143,13 +170,33 @@ function asError(value: unknown): Error {
 function mapMarketplaceError(err: Error, correlationId: string, scope: string): { statusCode: number; envelope: ReturnType<typeof createErrorEnvelope> } {
   if (err instanceof MarketplaceInstallRollbackError) {
     const entry = getCatalogEntry('KB_MARKETPLACE_INSTALL_FAILED');
+    const packageInstallError = findPackageInstallError(err);
+    const packageManagerDiagnostics = packageInstallError
+      ? projectPackageManagerDiagnostics(packageInstallError.packageManagerDiagnostics)
+      : [];
+    const addDiagnostics = packageManagerDiagnostics.filter(item => item.operation === 'pnpm.add');
+    const packageManagerDiagnostic = addDiagnostics.find(item => item.output !== 'No recognized pnpm error code')?.output
+      ?? addDiagnostics[0]?.output;
+    const packageManagerStage = safePackageManagerStage(packageInstallError?.packageManagerStage);
+    const packageManagerErrno = safePackageManagerErrno(packageInstallError?.packageManagerErrno);
+    const packageManagerSyscall = safePackageManagerSyscall(packageInstallError?.packageManagerSyscall);
+    const packageManagerPathCategory = safePackageManagerPathCategory(packageInstallError?.packageManagerPathCategory);
     return {
       statusCode: entry?.httpStatus ?? 500,
       envelope: createErrorEnvelope('KB_MARKETPLACE_INSTALL_FAILED', {
         correlationId,
         message: err.message,
         hint: err.hint,
-        details: { package: err.packageId, scope: err.scope, source: err.source },
+        details: {
+          package: err.packageId,
+          scope: err.scope,
+          source: err.source,
+          ...(packageManagerDiagnostic ? { packageManagerDiagnostic } : {}),
+          ...(packageManagerStage ? { packageManagerStage } : {}),
+          ...(packageManagerErrno ? { packageManagerErrno } : {}),
+          ...(packageManagerSyscall ? { packageManagerSyscall } : {}),
+          ...(packageManagerPathCategory ? { packageManagerPathCategory } : {}),
+        },
         templateValues: { sourceName: err.source },
       }),
     };
@@ -197,12 +244,50 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
     } else if (err.code === 'RELEASE_TOO_FRESH') {
       diagnostic = { code: 'KB_MARKETPLACE_PACKAGE_TOO_FRESH', details: { package: err.spec, scope } };
     } else if (err.code === 'INTEGRITY_MISMATCH') {
-      diagnostic = { code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH', details: { package: err.spec, scope } };
+      const packageManagerStage = safePackageManagerStage(err.packageManagerStage);
+      const packageManagerErrno = safePackageManagerErrno(err.packageManagerErrno);
+      const packageManagerSyscall = safePackageManagerSyscall(err.packageManagerSyscall);
+      const packageManagerPathCategory = safePackageManagerPathCategory(err.packageManagerPathCategory);
+      diagnostic = {
+        code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH',
+        details: {
+          package: err.spec,
+          scope,
+          ...(packageManagerStage ? { packageManagerStage } : {}),
+          ...(packageManagerErrno ? { packageManagerErrno } : {}),
+          ...(packageManagerSyscall ? { packageManagerSyscall } : {}),
+          ...(packageManagerPathCategory ? { packageManagerPathCategory } : {}),
+        },
+      };
     } else {
       const cause = err.primaryFailureCode && err.recoveryFailureCode
         ? `Marketplace install failed (${err.primaryFailureCode}); package-manager recovery failed (${err.recoveryFailureCode}).`
         : `Package manager operation failed (${err.code}).`;
-      diagnostic = { code: 'KB_MARKETPLACE_INSTALL_FAILED', details: { package: err.spec, scope, source: 'npm' }, cause, templateValues: { sourceName: 'npm' } };
+      const packageManagerDiagnostics = projectPackageManagerDiagnostics(err.packageManagerDiagnostics);
+      const addDiagnostics = packageManagerDiagnostics.filter(item => item.operation === 'pnpm.add');
+      const packageManagerDiagnostic = addDiagnostics.find(item => item.output !== 'No recognized pnpm error code')?.output
+        ?? addDiagnostics[0]?.output
+        ?? packageManagerDiagnostics.find(item => item.output !== 'No recognized pnpm error code')?.output
+        ?? packageManagerDiagnostics[0]?.output;
+      const packageManagerStage = safePackageManagerStage(err.packageManagerStage);
+      const packageManagerErrno = safePackageManagerErrno(err.packageManagerErrno);
+      const packageManagerSyscall = safePackageManagerSyscall(err.packageManagerSyscall);
+      const packageManagerPathCategory = safePackageManagerPathCategory(err.packageManagerPathCategory);
+      diagnostic = {
+        code: 'KB_MARKETPLACE_INSTALL_FAILED',
+        details: {
+          package: err.spec,
+          scope,
+          source: 'npm',
+          ...(packageManagerDiagnostic ? { packageManagerDiagnostic } : {}),
+          ...(packageManagerStage ? { packageManagerStage } : {}),
+          ...(packageManagerErrno ? { packageManagerErrno } : {}),
+          ...(packageManagerSyscall ? { packageManagerSyscall } : {}),
+          ...(packageManagerPathCategory ? { packageManagerPathCategory } : {}),
+        },
+        cause,
+        templateValues: { sourceName: 'npm' },
+      };
     }
   } else if (err instanceof MarketplaceVersionError) {
     if (err.code === 'INTEGRITY_MISMATCH') {
@@ -240,4 +325,35 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
         ? createCatalogErrorEnvelope({ ...contextual, hint })
         : createCatalogErrorEnvelope(contextual);
   return { statusCode: entry.httpStatus, envelope };
+}
+
+const SAFE_PACKAGE_MANAGER_STAGES = new Set([
+  'pnpm-add', 'post-add-manifest', 'post-add-lockfile', 'post-add-integrity-check', 'post-add-content-hash',
+]);
+const SAFE_PACKAGE_MANAGER_ERRNOS = new Set([
+  'EACCES', 'EIO', 'EISDIR', 'EMFILE', 'ENFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM', 'EROFS',
+]);
+const SAFE_PACKAGE_MANAGER_SYSCALLS = new Set([
+  'access', 'chmod', 'chown', 'close', 'copyfile', 'fchmod', 'fchown', 'fdatasync', 'fstat', 'fsync', 'ftruncate', 'futimes',
+  'lchown', 'link', 'lstat', 'mkdir', 'mkdtemp', 'open', 'opendir', 'read', 'readdir', 'readlink', 'realpath', 'rename',
+  'rmdir', 'scandir', 'spawn', 'stat', 'symlink', 'truncate', 'unlink', 'utimes', 'write',
+]);
+const SAFE_PACKAGE_MANAGER_PATH_CATEGORIES = new Set([
+  'package-manager-executable', 'cache', 'store', 'project', 'native-addon', 'workspace', 'unknown',
+]);
+
+function safePackageManagerStage(value: unknown): string | undefined {
+  return typeof value === 'string' && SAFE_PACKAGE_MANAGER_STAGES.has(value) ? value : undefined;
+}
+
+function safePackageManagerErrno(value: unknown): string | undefined {
+  return typeof value === 'string' && SAFE_PACKAGE_MANAGER_ERRNOS.has(value) ? value : undefined;
+}
+
+function safePackageManagerSyscall(value: unknown): string | undefined {
+  return typeof value === 'string' && SAFE_PACKAGE_MANAGER_SYSCALLS.has(value) ? value : undefined;
+}
+
+function safePackageManagerPathCategory(value: unknown): string | undefined {
+  return typeof value === 'string' && SAFE_PACKAGE_MANAGER_PATH_CATEGORIES.has(value) ? value : undefined;
 }

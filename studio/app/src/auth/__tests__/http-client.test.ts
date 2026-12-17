@@ -21,7 +21,7 @@ import { createAuthHttpClient, type AuthHttpClientOptions } from '../http-client
 
 // ── Fake fetch helpers ────────────────────────────────────────────────────────
 
-function okResponse(body: unknown = { ok: true }, status = 200): Response {
+function okResponse(body: unknown = { ok: true, data: {} }, status = 200): Response {
   return {
     ok: status >= 200 && status < 300,
     status,
@@ -99,6 +99,49 @@ beforeEach(() => {
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+describe('success response decoding', () => {
+  it('unwraps Gateway user and invite results', async () => {
+    const mockFetch = vi.fn((url: unknown) => Promise.resolve(okResponse({
+      ok: true,
+      data: String(url).endsWith('/users') ? { users: [] } : { invites: [] },
+    })));
+    const { client } = buildClient({ _fetch: mockFetch });
+
+    await expect(client.fetch('/auth/users')).resolves.toEqual({ users: [] });
+    await expect(client.fetch('/auth/invites')).resolves.toEqual({ invites: [] });
+  });
+
+  it('rejects malformed Gateway success envelopes', async () => {
+    const { client } = buildClient({
+      _fetch: vi.fn(() => Promise.resolve(okResponse({ ok: true }))),
+    });
+
+    await expect(client.fetch('/data')).rejects.toThrow(/valid UX success envelope/);
+  });
+
+  it('rejects responses without a UX envelope', async () => {
+    const { client } = buildClient({
+      _fetch: vi.fn(() => Promise.resolve(okResponse({ value: 42 }))),
+    });
+
+    await expect(client.fetch('/data')).rejects.toThrow(/valid UX success envelope/);
+  });
+
+  it('unwraps the Gateway result after refreshing a session', async () => {
+    let calls = 0;
+    const mockFetch = vi.fn((url: unknown) => {
+      if (String(url).endsWith('/auth/refresh')) return Promise.resolve(okResponse());
+      calls++;
+      if (calls === 1) return Promise.resolve(errorResponse(401));
+      return Promise.resolve(okResponse({ ok: true, data: { users: [] } }));
+    });
+    const { client } = buildClient({ _fetch: mockFetch });
+
+    await expect(client.fetch('/auth/users')).resolves.toEqual({ users: [] });
+    expect(calls).toBe(2);
+  });
+});
+
 describe('CSRF header', () => {
   it('adds X-CSRF-Token on POST', async () => {
     let captured: RequestInit | undefined;
@@ -172,13 +215,13 @@ describe('401 → single-flight refresh → retry', () => {
       const path = String(url);
       calls.push(path);
       if (path.includes('/auth/refresh')) {
-        return Promise.resolve(okResponse({ ok: true }));
+        return Promise.resolve(okResponse({ ok: true, data: {} }));
       }
       // First call to /data → 401, second → 200
       if (path.includes('/data') && calls.filter((c) => c.includes('/data')).length === 1) {
         return Promise.resolve(errorResponse(401));
       }
-      return Promise.resolve(okResponse({ value: 42 }));
+      return Promise.resolve(okResponse({ ok: true, data: { value: 42 } }));
     });
 
     const { client } = buildClient({ _fetch: mockFetch });
@@ -198,14 +241,14 @@ describe('401 → single-flight refresh → retry', () => {
       const path = String(url);
       if (path.includes('/auth/refresh')) {
         refreshCallCount++;
-        return Promise.resolve(okResponse({ ok: true }));
+        return Promise.resolve(okResponse({ ok: true, data: {} }));
       }
       dataCallCount++;
       if (dataCallCount <= 2) {
         // First two data calls → 401
         return Promise.resolve(errorResponse(401));
       }
-      return Promise.resolve(okResponse({ value: dataCallCount }));
+      return Promise.resolve(okResponse({ ok: true, data: { value: dataCallCount } }));
     });
 
     const { client } = buildClient({ _fetch: mockFetch });
@@ -259,7 +302,7 @@ describe('multi-tab BroadcastChannel coordination', () => {
       }
       dataCallCount++;
       if (dataCallCount === 1) return Promise.resolve(errorResponse(401));
-      return Promise.resolve(okResponse({ done: true }));
+      return Promise.resolve(okResponse({ ok: true, data: { done: true } }));
     });
 
     // Use a very short broadcastTimeoutMs so the test doesn't take 2s.
@@ -299,11 +342,11 @@ describe('multi-tab BroadcastChannel coordination', () => {
     const mockFetch = vi.fn((url: unknown) => {
       const path = String(url);
       if (path.includes('/auth/refresh')) {
-        return Promise.resolve(okResponse({ ok: true }));
+        return Promise.resolve(okResponse({ ok: true, data: {} }));
       }
       dataCallCount++;
       if (dataCallCount === 1) return Promise.resolve(errorResponse(401));
-      return Promise.resolve(okResponse({ fallback: true }));
+      return Promise.resolve(okResponse({ ok: true, data: { fallback: true } }));
     });
 
     const { client } = buildClient({ _fetch: mockFetch, broadcastTimeoutMs: 100 });

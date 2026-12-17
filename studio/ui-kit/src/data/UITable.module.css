@@ -1,0 +1,45 @@
+.table :global(.ant-table) {
+  background: transparent;
+}
+
+.table :global(.ant-table-thead > tr > th) {
+  background: transparent;
+  color: var(--text-secondary, inherit);
+  font-size: 12px;
+  font-weight: 500;
+  border-color: var(--border-primary, currentColor);
+}
+
+.table :global(.ant-table-tbody > tr > td) {
+  border-color: var(--border-primary, currentColor);
+}
+
+.unbordered :global(.ant-table-thead > tr > th::before) {
+  display: none;
+}
+
+.unbordered :global(.ant-table-thead > tr > th),
+.unbordered :global(.ant-table-tbody > tr > td) {
+  border-inline-end: 0;
+}
+
+.table :global(.ant-table-tbody > tr > td.ant-table-cell-fix-left),
+.table :global(.ant-table-tbody > tr > td.ant-table-cell-fix-right) {
+  background: var(--bg-secondary, transparent);
+}
+
+.table :global(.ant-table-tbody > tr:hover > td),
+.table :global(.ant-table-tbody > tr > td.ant-table-cell-row-hover) {
+  background: var(--bg-tertiary, transparent);
+}
+
+.table :global(.ant-table-thead > tr > th.ant-table-cell-fix-left),
+.table :global(.ant-table-thead > tr > th.ant-table-cell-fix-right) {
+  background: var(--bg-secondary, transparent);
+}
+
+.table :global(.ant-table-tbody > tr.ant-table-row-selected > td),
+.table :global(.ant-table-tbody > tr.ant-table-row-selected:hover > td),
+.table :global(.ant-table-tbody > tr.ant-table-row-selected > td.ant-table-cell-row-hover) {
+  background: var(--accent-subtle, var(--bg-tertiary, transparent));
+}

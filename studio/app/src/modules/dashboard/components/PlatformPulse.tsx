@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { UICard } from '@kb-labs/studio-ui-kit';
+import { UIBadge, UICard } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { usePrometheusMetrics } from '@kb-labs/studio-data-client';
 import './PlatformPulse.css';
@@ -47,11 +47,10 @@ export function PlatformPulse() {
     : 0;
 
   return (
-    <UICard loading={metrics.isLoading} styles={{ body: { padding: '18px 24px' } }}>
+    <UICard loading={metrics.isLoading}>
       <div className="platform-pulse">
         <div className="platform-pulse__status">
-          <span className={`platform-pulse__dot platform-pulse__dot--${status}`} />
-          <span className="platform-pulse__status-label">{statusLabel}</span>
+          <UIBadge variant={status === 'healthy' ? 'success' : status === 'degraded' ? 'warning' : 'error'}>{statusLabel}</UIBadge>
         </div>
 
         <span className="platform-pulse__divider" />
@@ -75,8 +74,7 @@ export function PlatformPulse() {
         </div>
 
         <div className="platform-pulse__live">
-          <span className="platform-pulse__pulse-dot" />
-          LIVE
+          <UIBadge variant="info">LIVE</UIBadge>
         </div>
       </div>
     </UICard>

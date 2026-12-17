@@ -183,14 +183,15 @@ describe('publishPackagesProgrammatic — .npmrc registry auth', () => {
     vi.unstubAllEnvs();
   });
 
-  it('defaults to registry.npmjs.org when no registry is passed', async () => {
+  it('defaults to the KB Labs registry when no registry is passed', async () => {
     await publishPackagesProgrammatic({
       packages: [{ name: '@kb-labs/fixture', version: '1.0.0', path: pkgDir }],
       token: 'npm-token',
     });
 
     expect(capturedNpmrc).toHaveLength(1);
-    expect(capturedEnv[0]?.['npm_config_//registry.npmjs.org/:_authToken']).toBe('npm-token');
+    expect(capturedArgs[0]).toContain('--registry=https://npm.kblabs.ru');
+    expect(capturedEnv[0]?.['npm_config_//npm.kblabs.ru/:_authToken']).toBe('npm-token');
   });
 });
 
@@ -218,7 +219,7 @@ describe('publishPackagesProgrammatic — tarballPath (release artifact publish)
     });
 
     expect(capturedArgs).toHaveLength(1);
-    expect(capturedArgs[0]).toEqual(['publish', '--no-update-notifier', tarballPath, '--ignore-scripts']);
+    expect(capturedArgs[0]).toEqual(['publish', '--no-update-notifier', tarballPath, '--ignore-scripts', '--registry=https://npm.kblabs.ru']);
     expect(capturedShell).toEqual([false]);
   });
 
@@ -233,7 +234,7 @@ describe('publishPackagesProgrammatic — tarballPath (release artifact publish)
     });
 
     expect(capturedShell).toEqual([false]);
-    expect(capturedArgs[0]).toEqual(['publish', '--no-update-notifier', maliciousTarball, '--ignore-scripts']);
+    expect(capturedArgs[0]).toEqual(['publish', '--no-update-notifier', maliciousTarball, '--ignore-scripts', '--registry=https://npm.kblabs.ru']);
     expect(result.results[0]?.success).toBe(true);
     expect(JSON.stringify(result)).not.toContain(sentinel);
     expect(capturedNpmrc.join('\n')).not.toContain(sentinel);
@@ -262,7 +263,7 @@ describe('publishPackagesProgrammatic — tarballPath (release artifact publish)
       token: 'npm-token',
     });
 
-    expect(capturedArgs[0]).toEqual(['publish', '--no-update-notifier', '--no-git-checks']);
+    expect(capturedArgs[0]).toEqual(['publish', '--no-update-notifier', '--no-git-checks', '--registry=https://npm.kblabs.ru']);
   });
 });
 
@@ -286,9 +287,9 @@ describe('publishPackagesProgrammatic — permanent-failure diagnostics', () => 
   it('extracts npm\'s own error code and attaches an actionable hint for a 403 (real-world case: npm-side package restriction, not a token problem)', async () => {
     mockCloseCode = 1;
     mockStderr = [
-      'npm notice Publishing to https://registry.npmjs.org/ with tag latest and default access',
+      'npm notice Publishing to https://npm.kblabs.ru/ with tag latest and default access',
       'npm error code E403',
-      'npm error 403 403 Forbidden - PUT https://registry.npmjs.org/@kb-labs%2fadapters-fs',
+      'npm error 403 403 Forbidden - PUT https://npm.kblabs.ru/@kb-labs%2fadapters-fs',
       'npm error 403 In most cases, you or one of your dependencies are requesting',
       'npm error 403 a package version that is forbidden by your security policy, or',
       'npm error 403 on a server you do not have access to.',
@@ -303,7 +304,7 @@ describe('publishPackagesProgrammatic — permanent-failure diagnostics', () => 
     const [entry] = result.results;
     expect(entry!.success).toBe(false);
     expect(entry!.errorCode).toBe('E403');
-    expect(entry!.errorHint).toMatch(/npm-side restriction/);
+    expect(entry!.errorHint).toMatch(/restricted for this registry/);
   });
 
   it('leaves errorCode/errorHint undefined for an unrecognized failure message', async () => {

@@ -1,0 +1,4 @@
+interface:
+  display_name: "KB Labs Studio Visual Design"
+  short_description: "Design and review dense, readable Studio screens"
+  default_prompt: "Use $kb-labs-studio-visual to review this Studio screen for hierarchy, density, and brand consistency."

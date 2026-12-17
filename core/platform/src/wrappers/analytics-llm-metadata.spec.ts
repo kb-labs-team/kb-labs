@@ -46,6 +46,17 @@ describe('AnalyticsLLM - Metadata Tracking', () => {
     analyticsLLM = new AnalyticsLLM(mockLLM, mockAnalytics);
   });
 
+  // case: S-121.9
+  it('marks only covered model calls as priced', async () => {
+    await analyticsLLM.complete('hello');
+    vi.mocked(mockLLM.complete).mockResolvedValueOnce({ ...mockResponse, model: 'gpt-4.1-unknown' });
+    await analyticsLLM.complete('hello');
+    const [known, unknown] = trackedEvents.filter(e => e.event === 'llm.completion.completed');
+    expect(known?.properties).toMatchObject({ pricedCount: 1, pricedCostUsd: expect.any(Number) });
+    expect(unknown?.properties).toMatchObject({ pricedCount: 0, totalTokens: 15 });
+    expect(unknown?.properties).not.toHaveProperty('estimatedCost');
+  });
+
   describe('complete() - metadata in events', () => {
     it('should track tier in started and completed events', async () => {
       await analyticsLLM.complete('Hello', {

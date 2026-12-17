@@ -1,0 +1,35 @@
+.jobs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 10px;
+  margin: 0 0 14px;
+  scrollbar-width: thin;
+}
+
+.job {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex: 0 0 auto;
+  min-width: 190px;
+  max-width: 300px;
+  min-height: 54px;
+  text-align: left;
+}
+
+.mark { flex: 0 0 auto; color: var(--text-tertiary); font-size: 15px; line-height: 18px; }
+.failedMark { color: var(--error); }
+.copy { display: grid; min-width: 0; gap: 3px; }
+.name { overflow: hidden; color: inherit; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.meta { color: var(--text-tertiary); font-size: 11px; line-height: 15px; text-transform: capitalize; }
+
+@media (max-width: 560px) {
+  .job { min-width: 158px; }
+}
+
+
+.job[aria-pressed='true'] .meta,
+.job[aria-pressed='true'] .failedMark {
+  color: inherit;
+}

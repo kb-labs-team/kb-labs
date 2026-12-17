@@ -41,7 +41,7 @@ export default defineCommand<unknown, LogsInput, unknown>({
       }
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
 
         const logs = await client.getJobLogs(jobId);
         renderLogs(ctx, logs as LogEntry[], outputJson);

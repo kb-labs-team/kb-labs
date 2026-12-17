@@ -5,6 +5,7 @@
 import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
 import { SessionManager } from '../../core/index.js';
 import type { ListSessionsRequest, ListSessionsResponse } from '../../contracts/index.js';
+import { describeSession } from '../session-organization.js';
 
 export default defineHandler({
   async execute(
@@ -18,12 +19,14 @@ export default defineHandler({
       // List all sessions (optionally filtered by status)
       const result = await sessionManager.listSessions({
         status: query?.status,
-        limit: query?.limit ?? 50,
-        offset: query?.offset ?? 0,
       });
+      const sessions = await Promise.all(result.sessions.map(session => describeSession(ctx.cwd, session)));
+      sessions.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastActivityAt.localeCompare(a.lastActivityAt));
+      const offset = query?.offset ?? 0;
+      const limit = query?.limit ?? 50;
 
       return {
-        sessions: result.sessions,
+        sessions: sessions.slice(offset, offset + limit),
         total: result.total,
       };
     } catch (err) {

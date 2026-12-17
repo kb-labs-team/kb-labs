@@ -40,7 +40,7 @@ export default defineCommand<unknown, CLIInput<RunsStatusFlags>, unknown>({
       }
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
         const run = await client.getRun(runId);
 
         if (outputJson) {

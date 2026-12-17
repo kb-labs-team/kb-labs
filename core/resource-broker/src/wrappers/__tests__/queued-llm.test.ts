@@ -81,6 +81,12 @@ describe('QueuedLLM', () => {
       expect(enqueueCall!.resource).toBe('llm');
     });
 
+    // case: S-293.5
+    it('uses the registered default resource for the router default', async () => {
+      await queuedLLM.complete('Hello', { metadata: { resource: 'llm:default' } });
+      expect(enqueueCall!.resource).toBe('llm');
+    });
+
     it('should use metadata.resource when provided by LLMRouter', async () => {
       await queuedLLM.complete('Hello', {
         metadata: {

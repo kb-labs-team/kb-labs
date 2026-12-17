@@ -9,6 +9,7 @@ export type * from './events.js';
 export type * from './ws-messages.js';
 export type * from './verification.js';
 export type * from './turn.js';
+export { publicAssistantText, publicAssistantTextSteps } from './turn.js';
 export * from './schemas.js';
 export * from './routes.js';
 export * from './analytics.js';
@@ -73,3 +74,7 @@ export type {
 // ═══════════════════════════════════════════════════════════════════════
 
 export type * from './spawn.js';
+
+export type { McpServerConfig, McpOperation, McpProposal, McpDiscovery } from './project-mcp.js';
+
+export type { ProjectSkill, InstructionFile, EffectiveInstructions } from './project-settings.js';

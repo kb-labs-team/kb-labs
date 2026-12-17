@@ -40,6 +40,10 @@ function isZodSchema(value: unknown): value is z.ZodType {
 /** Convert only Zod portions of a route schema; keep plain JSON Schema intact. */
 function transformRouteSchema(input: Parameters<typeof jsonSchemaTransform>[0]) {
   const { schema } = input;
+  // Fastify also invokes the transform for routes registered without a schema.
+  if (!schema) {
+    return { schema: { hide: true }, url: input.url };
+  }
   const zodSchema = { ...schema };
 
   for (const key of ['body', 'querystring', 'params', 'headers'] as const) {

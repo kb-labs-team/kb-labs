@@ -12,6 +12,8 @@ import { studioConfig } from '../config/studio.config';
 
 interface RegistryV2ContextValue {
   registry: StudioRegistryV2;
+  registryUrl: string;
+  refreshRegistry: () => Promise<void>;
   loading: boolean;
   error: Error | null;
 }
@@ -25,6 +27,8 @@ const EMPTY_REGISTRY: StudioRegistryV2 = {
 
 const RegistryV2Context = React.createContext<RegistryV2ContextValue>({
   registry: EMPTY_REGISTRY,
+  registryUrl: '',
+  refreshRegistry: async () => undefined,
   loading: true,
   error: null,
 });
@@ -56,7 +60,7 @@ export function RegistryV2Provider({
 }) {
   const path = projectServicePath(projectId, 'rest', 'studio/registry');
   const url = `${apiBaseUrl.replace(/\/$/, '')}${path.slice('/api/v1'.length)}`;
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['studio-registry-v2', url],
     queryFn: ({ signal }) => fetchRegistryV2(url, signal, studioConfig.gatewayToken),
     staleTime: 10_000,
@@ -64,6 +68,9 @@ export function RegistryV2Provider({
     retry: 2,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 10_000),
   });
+  const refreshRegistry = React.useCallback(async () => {
+    await refetch({ throwOnError: true });
+  }, [refetch]);
 
   const federationInitialized = React.useRef(false);
   // Tracks whether initFederation() has actually run for the current `data`.
@@ -89,10 +96,12 @@ export function RegistryV2Provider({
   const value = React.useMemo<RegistryV2ContextValue>(
     () => ({
       registry: data ?? EMPTY_REGISTRY,
+      registryUrl: url,
+      refreshRegistry,
       loading: isLoading || Boolean(data?.plugins.length && !federationReady),
       error: error instanceof Error ? error : null,
     }),
-    [data, isLoading, error, federationReady],
+    [data, url, refreshRegistry, isLoading, error, federationReady],
   );
 
   return (

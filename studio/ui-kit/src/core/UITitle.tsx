@@ -7,13 +7,12 @@
  */
 
 import * as React from 'react';
-import { Typography, theme } from 'antd';
+import { Typography } from 'antd';
 import { UIBox } from '../primitives/UIBox';
 import { UIText } from '../primitives/UIText';
 import { spacing } from '@kb-labs/studio-ui-core';
 
 const { Title: AntTitle } = Typography;
-const { useToken } = theme;
 
 export type UITitleLevel = 1 | 2 | 3 | 4 | 5;
 
@@ -47,14 +46,23 @@ export function UITitle({
   className,
   style,
 }: UITitleProps) {
-  const { token: _token } = useToken();
+  const titleStyle: React.CSSProperties = {
+    marginBottom: subtitle ? 0 : spacing[3],
+    fontSize: level === 1 ? 20 : 15,
+    lineHeight: level === 1 ? '28px' : '22px',
+    fontWeight: 600,
+    ...style,
+  };
+  const heading = (
+    <AntTitle level={level} className={className} style={titleStyle}>
+      {children}
+    </AntTitle>
+  );
 
   if (subtitle) {
     return (
       <UIBox mb={subtitle ? 2 : 3}>
-        <AntTitle level={level} className={className} style={{ margin: 0, ...style }}>
-          {children}
-        </AntTitle>
+        {heading}
         <UIText
           size="base"
           color="secondary"
@@ -67,9 +75,5 @@ export function UITitle({
     );
   }
 
-  return (
-    <AntTitle level={level} className={className} style={{ marginBottom: spacing[3], ...style }}>
-      {children}
-    </AntTitle>
-  );
+  return heading;
 }

@@ -16,20 +16,21 @@ import (
 )
 
 type Dossier struct {
-	CorrelationID       string               `json:"correlationId"`
-	Error               *diag.Diag           `json:"error"`
-	PlanHash            string               `json:"planHash"`
-	ReleaseDigest       string               `json:"releaseDigest,omitempty"`
-	ScenarioStateDigest string               `json:"scenarioStateDigest,omitempty"`
-	ReceiptID           string               `json:"receiptId,omitempty"`
-	SnapshotID          string               `json:"snapshotId,omitempty"`
-	Stage               contracts.ErrorStage `json:"stage"`
-	Toolchain           map[string]string    `json:"toolchain,omitempty"`
-	ConfigHashes        map[string]string    `json:"configHashes,omitempty"`
-	ServiceGraph        []string             `json:"serviceGraph,omitempty"`
-	Journal             []string             `json:"journal,omitempty"`
-	Logs                []string             `json:"logs,omitempty"`
-	LogPath             string               `json:"logPath,omitempty"`
+	PostFailureResourceState map[string]bool      `json:"postFailureResourceState,omitempty"`
+	CorrelationID            string               `json:"correlationId"`
+	Error                    *diag.Diag           `json:"error"`
+	PlanHash                 string               `json:"planHash"`
+	ReleaseDigest            string               `json:"releaseDigest,omitempty"`
+	ScenarioStateDigest      string               `json:"scenarioStateDigest,omitempty"`
+	ReceiptID                string               `json:"receiptId,omitempty"`
+	SnapshotID               string               `json:"snapshotId,omitempty"`
+	Stage                    contracts.ErrorStage `json:"stage"`
+	Toolchain                map[string]string    `json:"toolchain,omitempty"`
+	ConfigHashes             map[string]string    `json:"configHashes,omitempty"`
+	ServiceGraph             []string             `json:"serviceGraph,omitempty"`
+	Journal                  []string             `json:"journal,omitempty"`
+	Logs                     []string             `json:"logs,omitempty"`
+	LogPath                  string               `json:"logPath,omitempty"`
 }
 
 const packageManagerStderrTailLimit = 4096
@@ -48,6 +49,13 @@ func Write(directory string, dossier Dossier, secrets []string) (string, error) 
 		return "", fmt.Errorf("diagnostic correlation ID is required")
 	}
 	if dossier.Error != nil {
+		if state, ok := dossier.Error.Data.(contracts.PrivateDiagnosticState); ok {
+			dossier.PostFailureResourceState = state.PostFailureResourceState
+		}
+		if state, ok := dossier.Error.Meta["postFailureResourceState"].(map[string]bool); ok {
+			dossier.PostFailureResourceState = state
+		}
+		delete(dossier.Error.Meta, "postFailureResourceState")
 		dossier.Error.Reason = diag.RedactText(Redact(dossier.Error.Reason, secrets))
 		dossier.Error.Cause = diag.RedactText(Redact(dossier.Error.Cause, secrets))
 		for key, value := range dossier.Error.Meta {

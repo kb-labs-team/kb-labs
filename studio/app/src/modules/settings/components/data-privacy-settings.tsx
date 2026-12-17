@@ -1,20 +1,9 @@
-import * as React from 'react';
-import {
-  UIButton,
-  UISpace,
-  UITypographyParagraph,
-  UITitle,
-  UIMessage,
-  UIUpload,
-  UIIcon,
-  UIPopconfirm,
-} from '@kb-labs/studio-ui-kit';
+import { UIButton, UIMessage, UIUpload, UIIcon, UIPopconfirm } from '@kb-labs/studio-ui-kit';
 import type { UploadProps } from 'antd/es/upload';
-import { theme } from 'antd';
 import { useSettings } from '@/providers/settings-provider';
+import styles from '../pages/settings.module.css';
 
 export function DataPrivacySettings() {
-  const { token } = theme.useToken();
   const { exportSettings, importSettings, resetSettings } = useSettings();
 
   const handleExport = () => {
@@ -26,17 +15,17 @@ export function DataPrivacySettings() {
     }
   };
 
-  const handleImport: UploadProps['beforeUpload'] = (file) => {
+  const handleImport: UploadProps['beforeUpload'] = file => {
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = event => {
       try {
-        const content = e.target?.result as string;
-        importSettings(content);
+        importSettings(String(event.target?.result ?? ''));
         UIMessage.success('Settings imported successfully');
       } catch (error) {
         UIMessage.error(`Failed to import settings: ${error instanceof Error ? error.message : String(error)}`);
       }
     };
+    reader.onerror = () => UIMessage.error('Failed to read settings file');
     reader.readAsText(file);
     return false;
   };
@@ -52,71 +41,30 @@ export function DataPrivacySettings() {
   };
 
   return (
-    <UISpace direction="vertical" size="large" style={{ width: '100%' }}>
-
-      <UITitle level={5}>Backup & Transfer</UITitle>
-
-      {/* Export Settings */}
-      <div>
-        <UITitle level={5} style={{ marginBottom: 8 }}>Export Settings</UITitle>
-        <UITypographyParagraph type="secondary" style={{ marginBottom: 12 }}>
-          Download your current settings as a JSON file. You can use this to backup your preferences
-          or transfer them to another device.
-        </UITypographyParagraph>
-        <UIButton icon={<UIIcon name="DownloadOutlined" />} onClick={handleExport}>
-          Export Settings
-        </UIButton>
-      </div>
-
-      {/* Import Settings */}
-      <div>
-        <UITitle level={5} style={{ marginBottom: 8 }}>Import Settings</UITitle>
-        <UITypographyParagraph type="secondary" style={{ marginBottom: 12 }}>
-          Restore your settings from a previously exported JSON file. This will overwrite your current settings.
-        </UITypographyParagraph>
-        <UIUpload accept=".json" showUploadList={false} beforeUpload={handleImport}>
-          <UIButton icon={<UIIcon name="UploadOutlined" />}>Import Settings</UIButton>
-        </UIUpload>
-      </div>
-
-      {/* Danger Zone */}
-      <div
-        style={{
-          marginTop: 8,
-          padding: token.paddingLG,
-          borderRadius: token.borderRadius,
-          border: `1px solid ${token.colorErrorBorder}`,
-          background: token.colorErrorBg,
-        }}
-      >
-        <UITitle level={5} style={{ color: token.colorError, marginBottom: 4 }}>
-          <UIIcon name="WarningOutlined" style={{ marginRight: 8 }} />
-          Danger Zone
-        </UITitle>
-        <UITypographyParagraph type="secondary" style={{ marginBottom: 16 }}>
-          These actions are irreversible. Please proceed with caution.
-        </UITypographyParagraph>
-
-        <div>
-          <UITitle level={5} style={{ marginBottom: 8 }}>Clear Local Data</UITitle>
-          <UITypographyParagraph type="secondary" style={{ marginBottom: 12 }}>
-            Clear all locally stored data including settings, cache, and preferences.
-            This will reset the application to its default state.
-          </UITypographyParagraph>
-          <UIPopconfirm
-            title="Clear all local data?"
-            description="This will reset all settings to defaults and cannot be undone."
-            onConfirm={handleClearData}
-            okText="Clear"
-            okButtonProps={{ danger: true }}
-          >
-            <UIButton icon={<UIIcon name="DeleteOutlined" />} variant="primary" danger>
-              Clear All Data
-            </UIButton>
+    <>
+      <section className={styles.section}>
+        <h2>Backup & Transfer</h2>
+        <div className={styles.row}>
+          <div><h3>Export Settings</h3><p>Download your current preferences as a JSON backup.</p></div>
+          <UIButton icon={<UIIcon name="DownloadOutlined" />} onClick={handleExport}>Export Settings</UIButton>
+        </div>
+        <div className={styles.row}>
+          <div><h3>Import Settings</h3><p>Restore preferences from a JSON file. This overwrites your current settings.</p></div>
+          <UIUpload accept=".json" showUploadList={false} beforeUpload={handleImport}>
+            <UIButton icon={<UIIcon name="UploadOutlined" />}>Import Settings</UIButton>
+          </UIUpload>
+        </div>
+      </section>
+      <section className={styles.section}>
+        <h2>Local data</h2>
+        <div className={styles.row}>
+          <div><h3>Clear Local Data</h3><p>Remove locally stored data and reset preferences. This cannot be undone.</p></div>
+          <UIPopconfirm title="Clear all local data?" description="This will reset all settings to defaults and cannot be undone."
+            onConfirm={handleClearData} okText="Clear" okButtonProps={{ danger: true }}>
+            <UIButton danger icon={<UIIcon name="DeleteOutlined" />}>Clear All Data</UIButton>
           </UIPopconfirm>
         </div>
-      </div>
-
-    </UISpace>
+      </section>
+    </>
   );
 }

@@ -98,6 +98,13 @@ def layout_relative(identity: str, suffix: str) -> str:
     return str(base / child)
 
 
+def saved_release_index(home: str | Path, environment: Mapping[str, str] | None = None) -> Path:
+    """Resolve install.sh's release-index path from the same XDG data root it uses."""
+    env = os.environ if environment is None else environment
+    data_root = Path(env.get("XDG_DATA_HOME") or (Path(home) / ".local" / "share"))
+    return data_root / "kb-create" / "release-index.json"
+
+
 def unused_loopback_gateway_url() -> str:
     """Select a currently unused loopback port for an isolated product fixture."""
     with socket.socket() as probe:
@@ -439,13 +446,25 @@ def configure_hermetic_cli_fixture(
 def install_fixture_root(root: Path, *, launcher: str, index: Path, run_command: Callable[..., CompletedProcess],
                          label: str, selection: tuple[str, str] | None = None,
                          gateway_url: str | None = None,
-                         marketplace_npm_url: str | None = None) -> Path:
+                         marketplace_npm_url: str | None = None,
+                         scenario_answers: dict[str, str] | None = None,
+                         registry: str | None = None,
+                         marketplace_registry: tuple[str, str, str] | None = None) -> Path:
     """Obtain a complete installation only through the product installer."""
     args = [launcher, "install", "--json", "--index", str(index), "--platform-root", str(root),
             "--service-profile", "default", "--scenario", "explore",
             "--secret-env", "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD"]
     if selection:
         args.extend(selection)
+    if scenario_answers is not None:
+        args.extend(("--scenario-answers", json.dumps(scenario_answers)))
+    if registry:
+        args.extend(("--registry", registry))
+    if marketplace_registry:
+        url, public_key_env, token_env = marketplace_registry
+        args.extend(("--marketplace-registry-url", url,
+                     "--marketplace-registry-public-key-env", public_key_env,
+                     "--marketplace-registry-token-env", token_env))
     if gateway_url:
         args.extend(("--gateway-url", gateway_url))
     if marketplace_npm_url:
@@ -489,12 +508,21 @@ def stop_fixture_host(root: Path, launcher: str, run_command: Callable[..., Comp
     from platform_update_steps import _json_command
 
     receipt_path = installed_path(root, "currentLink", ".kb/v2/receipt.json")
-    if receipt_path.is_file():
-        status = _json_command(run_command, [launcher, "status", "--platform-root", str(root), "--json"],
-                               f"host lifecycle status for {root}")
-        if status.get("host", {}).get("state") == "running":
-            _json_command(run_command, [launcher, "stop", "--platform-root", str(root), "--json"],
-                          f"stop fixture host for {root}")
+    if not receipt_path.is_file():
+        return
+    status_args = [launcher, "status", "--platform-root", str(root), "--json"]
+    stop_args = [launcher, "stop", "--platform-root", str(root), "--json"]
+    status = _json_command(run_command, status_args, f"host lifecycle status for {root}")
+    initial_host = status.get("host")
+    if (status.get("running") is True
+            or isinstance(initial_host, dict) and initial_host.get("state") == "running"):
+        _json_command(run_command, stop_args, f"stop fixture host for {root}")
+        status = _json_command(run_command, status_args, f"verify stopped fixture host for {root}")
+    pid_record = root / layout_value("hostStateDirectory") / "host.pid"
+    host = status.get("host")
+    if (status.get("running") is not False or not isinstance(host, dict)
+            or host.get("state") != "stopped" or pid_record.exists()):
+        raise RuntimeError(f"host status did not confirm stopped fixture at {root}")
 
 
 def cleanup_fixture_root(root: Path, launcher: str, run_command: Callable[..., CompletedProcess]) -> None:
@@ -518,10 +546,16 @@ def cleanup_fixture_root(root: Path, launcher: str, run_command: Callable[..., C
 @contextmanager
 def installed_fixture(root: Path, *, launcher: str, index: Path,
                       run_command: Callable[..., CompletedProcess], label: str,
-                      selection: tuple[str, str] | None = None) -> Iterator[Path]:
+                      selection: tuple[str, str] | None = None,
+                      gateway_url: str | None = None, scenario_answers: dict[str, str] | None = None,
+                      registry: str | None = None, marketplace_npm_url: str | None = None,
+                      marketplace_registry: tuple[str, str, str] | None = None) -> Iterator[Path]:
     try:
         receipt_path = install_fixture_root(root, launcher=launcher, index=index,
-                                            run_command=run_command, label=label, selection=selection)
+                                            run_command=run_command, label=label, selection=selection,
+                                            gateway_url=gateway_url, scenario_answers=scenario_answers,
+                                            registry=registry, marketplace_npm_url=marketplace_npm_url,
+                                            marketplace_registry=marketplace_registry)
         yield receipt_path
     except BaseException:
         cleanup_fixture_root(root, launcher, run_command)

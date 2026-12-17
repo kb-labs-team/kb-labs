@@ -5,8 +5,9 @@ const harness = vi.hoisted(() => ({
   runnerConfig: undefined as { tokenBudget?: { enabled?: boolean; maxTokens?: number } } | undefined,
 }));
 
-vi.mock('@kb-labs/sdk', () => ({
-  defineCommand: (command: unknown) => command,
+vi.mock('@kb-labs/sdk', async importOriginal => ({
+  ...await importOriginal<typeof import('@kb-labs/sdk')>(),
+  useActivity: () => undefined,
   useAnalytics: () => null,
   useCache: () => null,
   useConfig: async () => harness.config,
@@ -68,7 +69,7 @@ describe('agent run token budget CLI precedence', () => {
   // case: S-299.1
   it('passes the CLI budget override to the regular runner ahead of plugin config', async () => {
     harness.config = { tokenBudget: { enabled: true, maxTokens: 42_000 } };
-    await runCommand.handler.execute({ cwd: process.cwd() } as never, {
+    await runCommand.execute({ host: 'cli', cwd: process.cwd() } as never, {
       task: 'inspect only', budget: 12_000, json: true,
     } as never);
     expect(harness.runnerConfig?.tokenBudget).toEqual({ enabled: true, maxTokens: 12_000 });
@@ -77,13 +78,13 @@ describe('agent run token budget CLI precedence', () => {
   // case: S-299.2
   it('passes the configured budget when the CLI does not override it', async () => {
     harness.config = { tokenBudget: { enabled: true, maxTokens: 42_000 } };
-    await runCommand.handler.execute({ cwd: process.cwd() } as never, { task: 'inspect only', json: true } as never);
+    await runCommand.execute({ host: 'cli', cwd: process.cwd() } as never, { task: 'inspect only', json: true } as never);
     expect(harness.runnerConfig?.tokenBudget).toEqual({ enabled: true, maxTokens: 42_000 });
   });
 
   // case: S-299.3
   it('leaves the budget unset when neither CLI nor plugin config provides one', async () => {
-    await runCommand.handler.execute({ cwd: process.cwd() } as never, { task: 'inspect only', json: true } as never);
+    await runCommand.execute({ host: 'cli', cwd: process.cwd() } as never, { task: 'inspect only', json: true } as never);
     expect(harness.runnerConfig?.tokenBudget).toBeUndefined();
   });
 });

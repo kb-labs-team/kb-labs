@@ -1,0 +1,4 @@
+.drawer:global(.ant-drawer-content) {
+  border-radius: 12px;
+  overflow: hidden;
+}

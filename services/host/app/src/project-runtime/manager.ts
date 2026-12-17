@@ -21,6 +21,7 @@
  */
 
 import type { IContextLogger } from "@kb-labs/core-platform";
+import type { ProjectRegistry } from "@kb-labs/core-project-registry";
 import type { ActiveWorkItem } from "@kb-labs/shared-daemon";
 import {
   RUNTIME_ACTIVE_WORK_PATH,
@@ -37,6 +38,7 @@ export interface RuntimeProject {
   id: string;
   /** Canonical absolute project root. */
   root: string;
+  registrationId?: string;
   /** Enabled workflow cron triggers that require this runtime to stay warm. */
   keptRunningSchedules?: number;
 }
@@ -145,6 +147,8 @@ export interface ProjectRuntimeManagerOptions {
   onStarted?: (project: RuntimeProject) => void;
   /** Fingerprints every input that determines the project's discovered plugin set. */
   getPluginSetDigest?: (project: RuntimeProject) => Promise<string>;
+  bindRegistration?: ProjectRegistry["openRegistration"];
+  withActiveRegistration?: ProjectRegistry["withActiveRegistration"];
   /** Clock, injectable for tests. */
   now?: () => number;
 }
@@ -250,6 +254,11 @@ function oneLine(text: string, max = 400): string {
 
 export class ProjectRuntimeManager {
   private readonly entries = new Map<string, Entry>();
+  private readonly controls = new Map<string, {
+    kind: "start" | "restart";
+    registrationId: string | undefined;
+    task: Promise<void>;
+  }>();
   private readonly failures = new Map<string, FailureRecord>();
   private readonly options: ProjectRuntimeManagerOptions;
   private readonly restartPolicy: RestartPolicy;
@@ -283,6 +292,25 @@ export class ProjectRuntimeManager {
    * request counts as in flight until `release()`.
    */
   async acquire(project: RuntimeProject): Promise<RuntimeLease> {
+    const bound = await this.bindRegistration(project);
+    return this.acquireBound(bound);
+  }
+
+  private async bindRegistration(project: RuntimeProject): Promise<RuntimeProject> {
+    if (this.closed) { throw runtimeStartFailed(project.id, "the host is shutting down"); }
+    if (project.registrationId !== undefined || !this.options.bindRegistration) { return project; }
+    const { registrationId } = await this.options.bindRegistration(project.id, project.root, null);
+    return { ...project, registrationId };
+  }
+
+  private async authorize<T>(project: RuntimeProject, operation: () => T): Promise<T> {
+    const { id, root, registrationId } = project;
+    if (!this.options.withActiveRegistration) { return operation(); }
+    if (registrationId === undefined) { throw runtimeStartFailed(id, "the project registration is missing"); }
+    return this.options.withActiveRegistration({ projectId: id, projectRoot: root, registrationId }, operation);
+  }
+
+  private async acquireBound(project: RuntimeProject): Promise<RuntimeLease> {
     for (;;) {
       if (this.closed) {
         throw runtimeStartFailed(project.id, "the host is shutting down");
@@ -298,6 +326,15 @@ export class ProjectRuntimeManager {
         continue;
       }
       const entry = existing;
+      if (entry.project.registrationId !== project.registrationId) {
+        const retiring = await this.authorize(project, () => ({
+          stopped: this.entries.get(project.id) === entry
+            ? this.stopEntry(entry, "registration changed", true)
+            : undefined,
+        }));
+        await retiring.stopped;
+        continue;
+      }
       switch (entry.state) {
         case "ready": {
           let digest: string | undefined;
@@ -309,17 +346,23 @@ export class ProjectRuntimeManager {
               `could not read the plugin-set digest: ${error instanceof Error ? error.message : String(error)}`,
             );
           }
-          if (
-            this.entries.get(project.id) !== entry ||
-            entry.state !== "ready"
-          ) {
-            continue;
-          }
-          if (digest !== undefined && digest !== entry.pluginSetDigest) {
-            await this.reload(entry, digest);
-            continue;
-          }
-          return this.lease(entry);
+          const acquired: { lease?: RuntimeLease } = {};
+          const result = await this.authorize(project, () => {
+            if (this.entries.get(project.id) !== entry || entry.state !== "ready" || this.closed) {
+              return undefined;
+            }
+            if (digest !== undefined && digest !== entry.pluginSetDigest) {
+              return { reloading: this.reload(entry, digest) };
+            }
+            acquired.lease = this.lease(entry);
+            return undefined;
+          }).catch((error: unknown) => {
+            acquired.lease?.release();
+            throw error;
+          });
+          if (acquired.lease) { return acquired.lease; }
+          await result?.reloading;
+          continue;
         }
         case "starting":
         case "restarting":
@@ -339,19 +382,24 @@ export class ProjectRuntimeManager {
   async syncScheduledProjects(projects: RuntimeProject[]): Promise<void> {
     const schedules = new Map(projects.map((project) => [project.id, project]));
     for (const entry of this.entries.values()) {
-      entry.project.keptRunningSchedules =
-        schedules.get(entry.project.id)?.keptRunningSchedules ?? 0;
+      const scheduled = schedules.get(entry.project.id);
+      if (!scheduled || scheduled.registrationId !== entry.project.registrationId) {
+        entry.project.keptRunningSchedules = 0;
+      }
     }
-    for (const project of projects) {
+    await Promise.all(projects.map(async (project) => {
       const existing = this.entries.get(project.id);
-      if (existing) {
-        existing.project.keptRunningSchedules =
-          project.keptRunningSchedules ?? 0;
-        continue;
+      if (existing && existing.project.registrationId === project.registrationId) {
+        await this.authorize(project, () => {
+          if (this.entries.get(project.id) === existing) {
+            existing.project.keptRunningSchedules = project.keptRunningSchedules ?? 0;
+          }
+        });
+        return;
       }
       const lease = await this.acquire(project);
       lease.release();
-    }
+    }));
   }
 
   async listActiveWork(): Promise<ActiveWorkItem[]> {
@@ -454,6 +502,48 @@ export class ProjectRuntimeManager {
     }
   }
 
+  /** Start a project and wait for its runtime to become ready. */
+  startProject(project: RuntimeProject): Promise<void> {
+    return this.controlProject(project, "start");
+  }
+
+  /** Restart a project and wait for its replacement runtime to become ready. */
+  restartProject(project: RuntimeProject): Promise<void> {
+    return this.controlProject(project, "restart");
+  }
+
+  private async controlProject(project: RuntimeProject, kind: "start" | "restart"): Promise<void> {
+    const bound = await this.bindRegistration(project);
+    const pending = this.controls.get(bound.id);
+    if (pending) {
+      if (pending.registrationId === bound.registrationId && (pending.kind === kind || kind === "start")) {
+        return pending.task;
+      }
+      await pending.task.catch(() => undefined);
+      return this.controlProject(bound, kind);
+    }
+    const task = Promise.resolve().then(async () => {
+      const { scheduled, stopped } = await this.authorize(bound, () => {
+        const current = this.entries.get(bound.id);
+        const replacing = current && current.project.registrationId !== bound.registrationId;
+        const scheduled = bound.keptRunningSchedules ?? (replacing ? undefined : current?.project.keptRunningSchedules);
+        const stopped = kind === "restart" && current
+          ? this.stopEntry(current, replacing ? "registration changed" : "requested", replacing)
+          : undefined;
+        return { scheduled, stopped };
+      });
+      await stopped;
+      const lease = await this.acquireBound({ ...bound, keptRunningSchedules: scheduled });
+      lease.release();
+    }).finally(() => {
+      if (this.controls.get(bound.id)?.task === task) {
+        this.controls.delete(bound.id);
+      }
+    });
+    this.controls.set(bound.id, { kind, registrationId: bound.registrationId, task });
+    return task;
+  }
+
   /** Stops every runtime and waits until all processes are gone. */
   async stopAll(): Promise<void> {
     this.closed = true;
@@ -496,16 +586,21 @@ export class ProjectRuntimeManager {
       this.entries.size >= this.options.maxActiveProjects &&
       (project.keptRunningSchedules ?? 0) === 0
     ) {
-      const victim = this.leastRecentlyUsedIdle();
-      if (!victim) {
-        throw runtimeLimitReached(this.options.maxActiveProjects);
-      }
-      this.options.logger.info("Evicting idle project runtime to make room", {
-        evictedProjectId: victim.project.id,
-        forProjectId: project.id,
-        limit: this.options.maxActiveProjects,
+      const { stopped } = await this.authorize(project, () => {
+        if (this.closed || this.entries.size < this.options.maxActiveProjects) { return { stopped: undefined }; }
+        const victim = this.leastRecentlyUsedIdle();
+        if (!victim) {
+          throw runtimeLimitReached(this.options.maxActiveProjects);
+        }
+        this.options.logger.info("Evicting idle project runtime to make room", {
+          evictedProjectId: victim.project.id,
+          forProjectId: project.id,
+          limit: this.options.maxActiveProjects,
+        });
+        return { stopped: this.stopEntry(victim, "evicted") };
       });
-      await this.stopEntry(victim, "evicted");
+      if (this.closed) { return undefined; }
+      await stopped;
     }
     this.failures.delete(project.id);
     let pluginSetDigest: string | undefined;
@@ -741,10 +836,18 @@ export class ProjectRuntimeManager {
     previousExitCause?: string,
   ): Promise<void> {
     const project = entry.project;
-    const runtime = await this.options.launcher.launch(
-      project,
-      previousExitCause,
-    );
+    const starting: { launch?: Promise<RuntimeProcess> } = {};
+    await this.authorize(project, () => {
+      if (this.isState(entry, "stopping") || this.closed) { return; }
+      starting.launch = this.options.launcher.launch(project, previousExitCause);
+      // Startup can fail before the registry lock finishes releasing.
+      void starting.launch.catch(() => undefined);
+    }).catch(async (error: unknown) => {
+      await starting.launch?.then((runtime) => runtime.stop()).catch(() => undefined);
+      throw error;
+    });
+    if (!starting.launch) { return; }
+    const runtime = await starting.launch;
     entry.process = runtime;
     if (this.isState(entry, "stopping")) {
       return;
@@ -922,8 +1025,9 @@ export class ProjectRuntimeManager {
 
   // ── stop ───────────────────────────────────────────────────────────
 
-  private stopEntry(entry: Entry, reason: string): Promise<void> {
+  private stopEntry(entry: Entry, reason: string, drain = false): Promise<void> {
     if (entry.stopped) {
+      if (!drain) { entry.drained?.resolve(); }
       return entry.stopped;
     }
     this.options.logger.info("Stopping project runtime", {
@@ -931,12 +1035,18 @@ export class ProjectRuntimeManager {
       reason,
       inflight: entry.inflight,
     });
+    const reloading = entry.state === "reloading";
     entry.state = "stopping";
     this.clearHealthMonitor(entry);
     entry.wake?.();
-    entry.drained?.resolve();
+    if (drain && entry.inflight > 0) {
+      if (!reloading || !entry.drained) { entry.drained = deferred(); }
+    } else {
+      entry.drained?.resolve();
+    }
     entry.stopped = (async () => {
       try {
+        await entry.drained?.promise;
         // Let a start/restart in progress notice the state change first.
         await entry.task;
         await entry.reloadTask?.catch(() => undefined);

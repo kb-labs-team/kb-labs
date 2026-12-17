@@ -181,10 +181,11 @@ export class KBLabsGatewayLLM implements ILLM {
     });
   }
 
-  getProtocolCapabilities(): LLMProtocolCapabilities {
+  getProtocolCapabilities(_options?: { model?: string }): LLMProtocolCapabilities {
     return {
       cache: { supported: false },
       stream: { supported: false },
+      reasoningEfforts: [],
     };
   }
 
@@ -204,6 +205,7 @@ export class KBLabsGatewayLLM implements ILLM {
   }
 
   async complete(prompt: string, options?: LLMOptions): Promise<LLMResponse> {
+    if (options?.reasoningEffort) { throw new Error('KB Labs Gateway does not support reasoning effort'); }
     await this.ensureToken();
     const model = options?.model ?? this.defaultModel;
 
@@ -236,6 +238,7 @@ export class KBLabsGatewayLLM implements ILLM {
     messages: LLMMessage[],
     options: LLMToolCallOptions,
   ): Promise<LLMToolCallResponse> {
+    if (options.reasoningEffort) { throw new Error('KB Labs Gateway does not support reasoning effort'); }
     await this.ensureToken();
     const model = options?.model ?? this.defaultModel;
 

@@ -108,7 +108,7 @@ export abstract class RemoteAdapter<T> {
    * return this.callRemote('upsert', [vectors], 120000); // 2 min timeout
    * ```
    */
-  protected async callRemote(method: string, args: unknown[], timeout?: number): Promise<unknown> {
+  protected async callRemote(method: string, args: unknown[], timeout?: number, signal?: AbortSignal): Promise<unknown> {
     // Generate unique request ID
     const requestId = randomUUID();
 
@@ -125,7 +125,7 @@ export abstract class RemoteAdapter<T> {
     };
 
     // Send via transport and await response
-    const response = await this.transport.send(call);
+    const response = await this.transport.send(call, signal);
 
     // Check for error in response
     if (response.error) {

@@ -11,7 +11,7 @@ import { SubprocessBackend } from './backends/subprocess.js';
 import { WorkerPoolBackend } from './backends/worker-pool/backend.js';
 import { SubprocessRunnerAdapter } from './adapters/index.js';
 import { BrokeredProcessExecutor, createDefaultProcessExecutor } from '@kb-labs/plugin-runtime';
-import { LOG_PERSISTENCE_ERROR_FLUSH_TIMEOUT_MS, logDiagnosticEvent, type IPlatformAdapters } from '@kb-labs/core-platform';
+import { AnalyticsReadHost, ActivityHost, LOG_PERSISTENCE_ERROR_FLUSH_TIMEOUT_MS, logDiagnosticEvent, type IPlatformAdapters } from '@kb-labs/core-platform';
 import { isUxResultCandidate } from '@kb-labs/core-platform/ux-result';
 import type { IResourceBroker } from '@kb-labs/core-resource-broker';
 import type { ILogger } from '@kb-labs/core-platform';
@@ -19,6 +19,8 @@ import { normalizePluginHandlerFailure } from './plugin-handler-failure.js';
 import { brandNormalizedExecutionResult, isFactoryNormalizedExecutionResult } from './normalized-result.js';
 import type { NormalizedExecutionResult } from './normalized-result.js';
 import { normalizeExecutionFailure } from './utils.js';
+import { resolveAnalyticsReadScope } from './analytics-read-scope.js';
+import { resolveActivityScope } from './activity-scope.js';
 
 export function ensureHostProcessExecutor(platform: BackendOptions['platform']): void {
   const host = platform as BackendOptions['platform'] & IPlatformAdapters & {
@@ -59,6 +61,24 @@ export function ensureHostProcessExecutor(platform: BackendOptions['platform']):
  * ```
  */
 export function createExecutionBackend(options: BackendOptions): ExecutionBackend {
+  const host = options.platform as typeof options.platform & {
+    activityHost?: IPlatformAdapters['activityHost'];
+    analyticsReadHost?: IPlatformAdapters['analyticsReadHost'];
+    setAdapter?: (key: string, value: unknown) => void;
+  };
+  if (!host.analyticsReadHost) {
+    const analyticsReadHost = new AnalyticsReadHost(host.analytics);
+    if (host.setAdapter) { host.setAdapter('analyticsReadHost', analyticsReadHost); }
+    else { Object.defineProperty(host, 'analyticsReadHost', { value: analyticsReadHost, enumerable: true, configurable: true }); }
+  }
+  if (!host.activityHost && host.documentDatabase) {
+    const activityHost = new ActivityHost(host.documentDatabase, host.config);
+    if (host.setAdapter) {
+      host.setAdapter('activityHost', activityHost);
+    } else {
+      Object.defineProperty(host, 'activityHost', { value: activityHost, enumerable: true, configurable: true });
+    }
+  }
   // Install the single host-owned executor before creating any backend. Worker
   // and subprocess platforms already expose a proxy and therefore are left
   // untouched; they forward execution to this host over IPC.
@@ -125,7 +145,10 @@ class NormalizingExecutionBackend implements ExecutionBackend {
   async execute(request: ExecutionRequest, options?: Parameters<ExecutionBackend['execute']>[1]): Promise<NormalizedExecutionResult> {
     let result: ExecutionResult;
     try {
-      result = await this.backend.execute(request, options);
+      const descriptor = request.descriptor;
+      const activityScope = resolveActivityScope(descriptor);
+      const analyticsReadScope = resolveAnalyticsReadScope(descriptor);
+      result = await this.backend.execute({ ...request, descriptor: { ...descriptor, activityScope, analyticsReadScope } }, options);
     } catch (error) {
       const failure = normalizeExecutionFailure(error, request);
       result = {
@@ -182,6 +205,10 @@ class NormalizingExecutionBackend implements ExecutionBackend {
       pluginVersion: descriptor.pluginVersion,
       command: request.context?.commandPath ?? request.handlerRef,
       correlationId,
+      executionId: request.executionId,
+      runId: request.descriptor?.hostContext?.host === 'workflow'
+        ? request.descriptor.hostContext.runId
+        : undefined,
       logger: this.logger,
       diagnosticStack: executionDiagnostics?.errorStack,
       workerDiagnostic: executionDiagnostics?.worker,

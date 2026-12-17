@@ -456,6 +456,7 @@ class Journey:
             "schema": "kb.qa-case-run/v2",
             "runId": self.run_id,
             "mode": self.mode,
+            "runnerSelector": self.runner_selector,
             "claims": [{"claimId": case_id, "kind": "journey", "status": result} for case_id, result in sorted(claims.items())],
         }
         if self.selection:
@@ -878,6 +879,8 @@ def _step_dict(step: StepResult) -> dict[str, Any]:
 
 def record_runner_failure(path: str | Path, mode: str, failure: str) -> JourneyResult:
     """Preserve a pre-service runner failure in the capability result file."""
+    if not isinstance(failure, str) or not failure:
+        failure = "journey failed before capability checks"
     name, separator, message = failure.partition(": ")
     journey = Journey(mode, f"runner-{mode}")
     journey.step(name if separator else "journey runner", "journey.install",

@@ -102,7 +102,7 @@ export function assemblePlatform(
     const rbf = 'resourceBrokerFactory' in def
       ? (def.resourceBrokerFactory as F1) : undefined;
     const af = ('analyticsFactory' in def && !!analytics)
-      ? (def.analyticsFactory as F1) : undefined;
+      ? (def.analyticsFactory as (r: unknown, a: unknown, c: unknown) => unknown) : undefined;
     const rf = ('routerFactory' in def && config[key] !== undefined)
       ? (def.routerFactory as F1) : undefined;
     const paf = ('postAssemblyFactory' in def && config[key] !== undefined)
@@ -117,7 +117,8 @@ export function assemblePlatform(
     // Stage 1: resource broker (innermost — executor captures raw adapter at registration time)
     applyStage('resourceBrokerFactory', rbf, broker);
     // Stage 2: analytics (wraps queue so tracking fires for every complete() call)
-    applyStage('analyticsFactory', af, analytics);
+    if (af) { adapter = af(adapter, analytics, config[key]); }
+    if (diagLogger) { trace.push({ adapter: adapterKey, stage: 'analyticsFactory', applied: af !== undefined }); }
     // Stage 3: router (e.g. LLMRouter injects tier/provider metadata seen by analytics)
     applyStage('routerFactory', rf, config[key]);
     // Stage 4: outermost wrap (e.g. PII redaction)

@@ -281,6 +281,7 @@ func TestAllocateIgnoresUnboundServiceGraphPorts(t *testing.T) {
 	}
 }
 
+// case: PC-001.16, PC-001.20
 func TestAllocateDoesNotRejectGatewayDueToDerivedPortRange(t *testing.T) {
 	base := t.TempDir()
 	rootA, _, _ := installedRootSpellings(t, filepath.Join(base, "a"))

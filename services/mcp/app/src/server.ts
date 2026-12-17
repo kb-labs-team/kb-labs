@@ -32,17 +32,18 @@ import {
   type CallToolResult,
 } from '@modelcontextprotocol/sdk/types.js';
 import { can, type Policy, type Identity } from '@kb-labs/core-policy';
-import { PlatformAuditStore, isErrorCode, type ICache, type ILogger, type IServiceTransport } from '@kb-labs/core-platform';
+import { ACTIVITY_OPERATIONS, ActivityError, activityErrorEnvelope, activityPermissionForOperation, PlatformAuditStore, isErrorCode, type ICache, type ILogger, type IServiceTransport } from '@kb-labs/core-platform';
 import type { PlatformContainer } from '@kb-labs/core-runtime';
 import { normalizeServiceCommandInput } from '@kb-labs/plugin-contracts';
 import type { IEntityRegistry, RegisteredServiceCommandOperation, ServiceManifest } from '@kb-labs/plugin-contracts';
 import { createDaemonServer, getListenOptions, type ObservabilityCollectorLike } from '@kb-labs/shared-http';
-import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
+import { createSurfaceActivityService } from '@kb-labs/shared-daemon';
+import { activityIdentity, activityInputSchema, localActivityIdentity, readForwardedIdentity } from '@kb-labs/gateway-contracts';
 import { toIdentity, actionForOperation, type Permits } from './mcp/authz.js';
 import { buildServiceTools, validateManifests, validateServiceOperations, type McpServiceTool } from './mcp/tool-builder.js';
 import { callRegisteredServiceOperation, callServiceTool } from './mcp/service-tool-router.js';
 import { type PlatformResolver } from './mcp/tool-router.js';
-import { resolveVisibleTools, executeToolCall, invalidMcpToolArguments, mcpToolError, mcpToolSuccess, unexpectedMcpResult, validateToolArguments } from './mcp/request-handler.js';
+import { resolveVisibleTools, executeToolCall, invalidMcpToolArguments, mcpToolError, mcpToolErrorEnvelope, mcpToolSuccess, mcpToolSuccessValue, unexpectedMcpResult, validateToolArguments } from './mcp/request-handler.js';
 import { McpObservabilityCollector } from './observability/collector.js';
 import type { ToolBuildDiagnostic } from './mcp/tool-builder.js';
 import { isMcpCorsPreflight, mcpCorsPreflightResponse, mcpUnauthenticatedResponse, rejectsUnauthenticatedRequest, type McpAuthMode } from './mcp/auth-mode.js';
@@ -76,6 +77,8 @@ export interface McpDaemonServerOptions {
   resolvePlatform?: PlatformResolver;
   /** Workspace root used to initialize the entity registry. */
   projectRoot: string;
+  /** Registered project selected by the host. */
+  projectId?: string;
   /** Platform installation root (installed mode); merges platform-level plugins. */
   platformRoot?: string;
   /** Authorization policy. Permit-all default until the platform supplies a real one. */
@@ -204,7 +207,9 @@ export class McpDaemonServer {
       const authHeader = request.headers.authorization;
       const forwardedIdentity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
       const authCtx = forwardedIdentity.kind === 'identity' ? forwardedIdentity.auth : null;
-      const securedTokenIdentity = (this.opts.authMode ?? 'secured') === 'local' || Boolean(authCtx?.tokenId);
+      const localGatewayIdentity = authCtx?.type === 'machine' && authCtx.userId === 'local-admin'
+        && authCtx.namespaceId === 'local' && !authCtx.tokenId;
+      const securedTokenIdentity = (this.opts.authMode ?? 'secured') === 'local' || Boolean(authCtx?.tokenId) || localGatewayIdentity;
       if (rejectsUnauthenticatedRequest(this.opts.authMode ?? 'secured', securedTokenIdentity)) {
         const unauthenticated = mcpUnauthenticatedResponse(
           this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? '<url>',
@@ -228,10 +233,14 @@ export class McpDaemonServer {
           ? () => true
           : null;
 
+      const callerPermissions = localGatewayIdentity || (!authCtx && this.opts.authMode === 'local')
+        ? ['*'] : authCtx?.permissions ?? [];
+
       // 2. Resolve the visible tool list (cached per identity). The cache is a
       //    listing optimization ONLY — executeToolCall re-checks the live policy.
       const visibleTools = await resolveVisibleTools({
         permits,
+        callerPermissions,
         authHeader,
         cacheScope: this.opts.projectRoot,
         registry: this.registry!,
@@ -240,6 +249,13 @@ export class McpDaemonServer {
         collector: this.collector,
         tenantId,
       });
+
+      const activityContext = this.opts.projectId && permits
+        ? authCtx ? activityIdentity(authCtx, this.opts.projectId) : localActivityIdentity(this.opts.projectId)
+        : undefined;
+      const activityAllowed = (operation: typeof ACTIVITY_OPERATIONS[number]) =>
+        !!activityContext && (activityContext.permissions.includes('*') ||
+          activityContext.permissions.includes(activityPermissionForOperation(operation)));
 
       // 3. Build a stateless per-request MCP server.
       const mcp = new McpServer(
@@ -255,6 +271,11 @@ export class McpDaemonServer {
             inputSchema: t.inputSchema as { type: 'object' },
           })),
           ...this.serviceTools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema as { type: 'object' } })),
+          ...(activityContext ? ACTIVITY_OPERATIONS.filter(activityAllowed).map(operation => ({
+            name: `kb-labs__${operation.replaceAll('.', '_')}`,
+            description: `Run ${operation} in the selected project.`,
+            inputSchema: activityInputSchema(operation),
+          })) : []),
           // Authenticated callers only — mirrors the visibility gate above.
           ...(permits ? [DIAGNOSTICS_TOOL] : []),
         ],
@@ -276,6 +297,39 @@ export class McpDaemonServer {
               result = validationError
                 ? invalidMcpToolArguments(validationError)
                 : mcpToolSuccess(renderManifestDiagnostics(this.collector.getManifestDiagnostics()));
+            }
+          } else if (params.name.startsWith('kb-labs__activity_')) {
+            const operation = ACTIVITY_OPERATIONS.find(op => `kb-labs__${op.replaceAll('.', '_')}` === params.name);
+            if (!permits || !this.opts.projectId) {
+              result = mcpToolError({ code: 'KB_AUTH_REQUIRED', details: {
+                gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? '<url>',
+              } });
+            } else if (!operation) {
+              result = mcpToolError({ code: 'KB_ACTIVITY_INVALID_INPUT' });
+            } else if (!activityAllowed(operation)) {
+              result = mcpToolError({ code: 'KB_ACTIVITY_FORBIDDEN' });
+            } else {
+              const args = (params.arguments ?? {}) as Record<string, unknown>;
+              const invalid = validateToolArguments(activityInputSchema(operation), args);
+              if (invalid) {
+                result = invalidMcpToolArguments(invalid);
+              } else {
+                const context = authCtx
+                  ? activityIdentity(authCtx, this.opts.projectId)
+                  : localActivityIdentity(this.opts.projectId);
+                try {
+                  const service = await createSurfaceActivityService({
+                    docs: this.opts.platform.documentDatabase, config: this.opts.platform.config,
+                    transport: this.opts.platform.getAdapter<IServiceTransport>('serviceTransport'),
+                    manifests: this.opts.serviceManifests,
+                  });
+                  const value = await service.execute(context, operation, args);
+                  result = mcpToolSuccessValue(value);
+                } catch (error) {
+                  if (!(error instanceof ActivityError)) { throw error; }
+                  result = mcpToolErrorEnvelope(activityErrorEnvelope(error));
+                }
+              }
             }
           } else {
             const serviceTool = this.serviceTools.find((tool) => tool.name === params.name);
@@ -316,6 +370,8 @@ export class McpDaemonServer {
               args: (params.arguments ?? {}) as Record<string, unknown>,
               visibleTools,
               permits,
+              callerPermissions,
+              projectId: this.opts.projectId,
               tenantId,
               resolvePlatform: this.resolvePlatform,
               analytics: this.opts.platform.analytics,

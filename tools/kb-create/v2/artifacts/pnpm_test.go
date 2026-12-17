@@ -6,6 +6,8 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,18 +40,21 @@ type call struct {
 }
 
 func TestPnpmUsesVerifiedTarballInsteadOfRegistrySpec(t *testing.T) {
-	payload := []byte("package-bytes")
+	payload := packageTarball(t, "@kb/platform", "2.0.0", nil)
 	sum := fmt.Sprintf("%x", sha256.Sum256(payload))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(payload) }))
 	defer server.Close()
 	root := t.TempDir()
 	cacheRoot := t.TempDir()
-	items, runner := sealedTestRunner(t, contracts.Artifact{ID: "platform", Package: "@kb/platform", Version: "2.0.0", SHA256: sum, Tarball: server.URL, ResolvedURL: server.URL})
+	item := sealArtifactTarball(t, contracts.Artifact{ID: "platform", Package: "@kb/platform", Version: "2.0.0", SHA256: sum, Tarball: server.URL, ResolvedURL: server.URL}, payload)
+	items := []contracts.Artifact{item}
+	runner := &fakeRunner{packages: items}
 	if err := (mustPnpm(t, PnpmConfig{Root: root, CacheRoot: cacheRoot, Runner: runner, ReleaseCatalog: testReleaseCatalog(t, items...)})).Install(items); err != nil {
 		t.Fatal(err)
 	}
 	want := "file:" + filepath.Join(cacheRoot, "packages", sum+".tgz")
-	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, []string{"add", "--dir", root, "--reporter=append-only", want}) {
+	storeFlag := "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager"))
+	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, []string{"add", "--dir", root, "--reporter=append-only", storeFlag, want}) {
 		t.Fatalf("calls = %#v", runner.calls)
 	}
 }
@@ -147,6 +152,7 @@ func TestPnpmCommandKeepsPackageManagerStateInsideInstallRoot(t *testing.T) {
 	}
 	before := snapshotTestTree(t, home, root)
 	manager := mustPnpm(t, PnpmConfig{Root: root, CacheRoot: cacheRoot, PackageManagerRoot: filepath.Join(root, "state", "package-manager")})
+	t.Setenv("PNPM_STORE_DIR", filepath.Join(home, "foreign-pnpm-store"))
 	if err := manager.prepare(); err != nil {
 		t.Fatal(err)
 	}
@@ -164,6 +170,17 @@ func TestPnpmCommandKeepsPackageManagerStateInsideInstallRoot(t *testing.T) {
 	if err := manager.run("add", "file:"+fixture); err != nil {
 		t.Fatalf("pnpm add local artifact: %#v", err)
 	}
+	// Marketplace invokes pnpm with an explicit --store-dir. Exercise that
+	// same second-writer path after the installer has created node_modules.
+	marketplaceFixture := filepath.Join(t.TempDir(), "marketplace-fixture.tgz")
+	if err := os.WriteFile(marketplaceFixture, packageTarball(t, "@kb-labs/marketplace-fixture", "1.0.0", nil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storeDir := contracts.PackageManagerPnpmStoreDirectory(manager.config.PackageManagerRoot)
+	marketplaceRunner := CommandRunner{environment: manager.packageManagerEnvironment(), corepackHome: manager.corepackHome()}
+	if err := marketplaceRunner.Run(context.Background(), io.Discard, "pnpm", "add", "--dir", root, "--reporter=append-only", "--store-dir="+storeDir, "file:"+marketplaceFixture); err != nil {
+		t.Fatalf("Marketplace-style pnpm add with the shared explicit store: %v", err)
+	}
 	for _, command := range []string{"install", "remove"} {
 		args := []string(nil)
 		if command == "remove" {
@@ -177,14 +194,21 @@ func TestPnpmCommandKeepsPackageManagerStateInsideInstallRoot(t *testing.T) {
 		t.Fatalf("pnpm install without a separate artifact cache root: %v", err)
 	}
 	assertOutsideTestRootUnchanged(t, before, snapshotTestTree(t, home, root))
-	managerRoot := filepath.Join(root, "state", "package-manager")
-	for _, path := range []string{
-		filepath.Join(managerRoot, "xdg-cache", "pnpm", "lockfile-verified.jsonl"),
-		filepath.Join(managerRoot, "xdg-data", "pnpm", "store", "v11", "index.db"),
-	} {
+	for _, path := range []string{filepath.Join(root, "node_modules", ".modules.yaml")} {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("package-manager state %q was not created inside the install root: %v", path, err)
 		}
+	}
+	modulesYAML, err := os.ReadFile(filepath.Join(root, "node_modules", ".modules.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modules map[string]any
+	if err := yaml.Unmarshal(modulesYAML, &modules); err != nil {
+		t.Fatalf("parse pnpm modules metadata: %v", err)
+	}
+	if got, _ := modules["storeDir"].(string); got != filepath.Join(storeDir, "v11") {
+		t.Fatalf("pnpm node_modules storeDir = %q, want shared install-owned pnpm v11 store %q", got, filepath.Join(storeDir, "v11"))
 	}
 }
 
@@ -555,6 +579,9 @@ func sealedArtifact(t *testing.T, version string, tarball []byte) contracts.Arti
 
 func sealArtifactTarball(t *testing.T, item contracts.Artifact, tarball []byte) contracts.Artifact {
 	t.Helper()
+	if item.SHA256 == "" {
+		item.SHA256 = fmt.Sprintf("%x", sha256.Sum256(tarball))
+	}
 	packagesDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(packagesDir, "artifact.tgz"), tarball, 0o600); err != nil {
 		t.Fatal(err)
@@ -674,27 +701,33 @@ func TestPnpmSealedArtifactOverridesFollowInstallUpdateAndRollback(t *testing.T)
 	root := t.TempDir()
 	cacheRoot := t.TempDir()
 	workspace := filepath.Join(root, "pnpm-workspace.yaml")
-	if err := os.WriteFile(workspace, []byte("autoInstallPeers: false\noverrides:\n  lodash: 4.17.21\n"), 0o600); err != nil {
+	marketplaceRuntimeSHA := strings.Repeat("a", 64)
+	if err := os.WriteFile(workspace, []byte("autoInstallPeers: false\noverrides:\n  lodash: 4.17.21\n  \"@kb-labs/old-runtime\": file:.kb/v2/cache/marketplace/packages/"+marketplaceRuntimeSHA+".tgz\n  stale-marketplace-relative: file:.kb/v2/cache/marketplace/packages/old.tgz\n  stale-marketplace-canonical: file:/private/tmp/install/.kb/v2/cache/marketplace/packages/old.tgz\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	packageJSON := filepath.Join(root, "package.json")
-	packageData := []byte("{\"name\":\"kb-platform\",\"dependencies\":{\"@kb-labs/extra-plugin\":\"file:plugins/extra-plugin\"}}\n")
+	packageData := []byte("{\"name\":\"kb-platform\",\"dependencies\":{\"@kb-labs/extra-plugin\":\"file:plugins/extra-plugin\",\"@kb-labs/old-runtime\":\"file:.kb/v2/cache/marketplace/packages/" + marketplaceRuntimeSHA + ".tgz\",\"@kb-labs/user-lookalike\":\"file:/tmp/.kb/v2/cache/marketplace/packages/user.tgz\"},\"optionalDependencies\":{\"@kb-labs/user-lookalike\":\"file:/tmp/.kb/v2/cache/marketplace/packages/user.tgz\"},\"kbCreateMarketplaceRuntimeProviders\":{\"@kb-labs/old-runtime\":\"file:.kb/v2/cache/marketplace/packages/" + marketplaceRuntimeSHA + ".tgz\"},\"kbCreateMarketplaceRuntimeOverrides\":{\"@kb-labs/old-runtime\":\"file:.kb/v2/cache/marketplace/packages/" + marketplaceRuntimeSHA + ".tgz\"}}\n")
 	if err := os.WriteFile(packageJSON, packageData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sealed := sealedTestArtifacts(t,
-		contracts.Artifact{ID: "platform", Kind: "platform-member", Package: "@kb/platform", Version: "2.0.0", SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("old"))), Tarball: "https://registry.test/platform-old.tgz"},
-		contracts.Artifact{ID: "runtime", Kind: "core", Package: "@kb/runtime", Version: "2.0.0", SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("old-runtime"))), Tarball: "https://registry.test/runtime-old.tgz"},
-		contracts.Artifact{ID: "platform", Kind: "platform-member", Package: "@kb/platform", Version: "2.1.0", SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("new"))), Tarball: "https://registry.test/platform-new.tgz"},
-	)
+	oldPlatformBytes := packageTarball(t, "@kb/platform", "2.0.0", nil)
+	oldRuntimeBytes := packageTarball(t, "@kb/runtime", "2.0.0", nil)
+	newPlatformBytes := packageTarball(t, "@kb/platform", "2.1.0", nil)
+	sealed := []contracts.Artifact{
+		sealArtifactTarball(t, contracts.Artifact{ID: "platform", Kind: "platform-member", Package: "@kb/platform", Version: "2.0.0", Tarball: "https://registry.test/platform-old.tgz"}, oldPlatformBytes),
+		sealArtifactTarball(t, contracts.Artifact{ID: "runtime", Kind: "core", Package: "@kb/runtime", Version: "2.0.0", Tarball: "https://registry.test/runtime-old.tgz"}, oldRuntimeBytes),
+		sealArtifactTarball(t, contracts.Artifact{ID: "platform", Kind: "platform-member", Package: "@kb/platform", Version: "2.1.0", Tarball: "https://registry.test/platform-new.tgz"}, newPlatformBytes),
+	}
 	old, oldRuntime, updated := sealed[0], sealed[1], sealed[2]
-	for _, payload := range [][]byte{[]byte("old"), []byte("old-runtime"), []byte("new"), []byte("new-runtime")} {
-		sum := fmt.Sprintf("%x", sha256.Sum256(payload))
+	for _, pair := range []struct {
+		artifact contracts.Artifact
+		payload  []byte
+	}{{old, oldPlatformBytes}, {oldRuntime, oldRuntimeBytes}, {updated, newPlatformBytes}} {
 		cache := filepath.Join(cacheRoot, "packages")
 		if err := os.MkdirAll(cache, 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(cache, sum+".tgz"), payload, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(cache, pair.artifact.SHA256+".tgz"), pair.payload, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -703,7 +736,29 @@ func TestPnpmSealedArtifactOverridesFollowInstallUpdateAndRollback(t *testing.T)
 	if err := pm.Install([]contracts.Artifact{old, oldRuntime}); err != nil {
 		t.Fatalf("initial install: %v", err)
 	}
+	cleanedPackageData, err := os.ReadFile(packageJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cleanedPackage struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	if err := json.Unmarshal(cleanedPackageData, &cleanedPackage); err != nil {
+		t.Fatal(err)
+	}
+	if cleanedPackage.Dependencies["@kb-labs/extra-plugin"] != "file:plugins/extra-plugin" || cleanedPackage.Dependencies["@kb-labs/old-runtime"] != "" || cleanedPackage.Dependencies["@kb-labs/user-lookalike"] == "" {
+		t.Fatalf("initial install did not remove only the outgoing Marketplace provider: %#v", cleanedPackage.Dependencies)
+	}
+	var cleanedPackageDetails map[string]json.RawMessage
+	if err := json.Unmarshal(cleanedPackageData, &cleanedPackageDetails); err != nil {
+		t.Fatal(err)
+	}
+	var optionalDependencies map[string]string
+	if err := json.Unmarshal(cleanedPackageDetails["optionalDependencies"], &optionalDependencies); err != nil || optionalDependencies["@kb-labs/user-lookalike"] == "" {
+		t.Fatalf("prune removed a user optional dependency that merely contains the reserved cache text: %#v err=%v", optionalDependencies, err)
+	}
 	assertSealedArtifactOverrides(t, workspace, cacheRoot, []contracts.Artifact{old, oldRuntime})
+	assertUnownedMarketplaceRuntimeOverridesPreserved(t, workspace)
 	runner.packages = []contracts.Artifact{updated}
 	if err := pm.Install([]contracts.Artifact{updated}); err != nil {
 		t.Fatalf("update: %v", err)
@@ -716,7 +771,7 @@ func TestPnpmSealedArtifactOverridesFollowInstallUpdateAndRollback(t *testing.T)
 	if err := pm.Restore([]contracts.Artifact{old, oldRuntime}); err != nil {
 		t.Fatalf("rollback package restore: %v", err)
 	}
-	if got, err := os.ReadFile(packageJSON); err != nil || string(got) != string(packageData) {
+	if got, err := os.ReadFile(packageJSON); err != nil || string(got) != string(cleanedPackageData) {
 		t.Fatalf("rollback changed extra registered plugin specs: data=%q err=%v", got, err)
 	}
 	workspaceData, err := os.ReadFile(workspace)
@@ -730,6 +785,7 @@ func TestPnpmSealedArtifactOverridesFollowInstallUpdateAndRollback(t *testing.T)
 	if err := yaml.Unmarshal(workspaceData, &workspaceConfig); err != nil || workspaceConfig.AutoInstallPeers == nil || *workspaceConfig.AutoInstallPeers || workspaceConfig.Overrides["lodash"] != "4.17.21" {
 		t.Fatalf("rollback lost unrelated workspace settings: config=%#v err=%v", workspaceConfig, err)
 	}
+	assertUnownedMarketplaceRuntimeOverridesPreserved(t, workspace)
 	got := runner.calls[len(runner.calls)-1]
 	containsPurgeConfirmation := false
 	containsFrozenLockfile := false
@@ -745,6 +801,376 @@ func TestPnpmSealedArtifactOverridesFollowInstallUpdateAndRollback(t *testing.T)
 		t.Fatalf("rollback install args = %#v, want non-interactive frozen pnpm modules rebuild", got)
 	}
 	assertSealedArtifactOverrides(t, workspace, cacheRoot, []contracts.Artifact{old, oldRuntime})
+}
+
+func TestPnpmRestoreWithRuntimePreservesMarketplaceSnapshotForFrozenOfflineInstall(t *testing.T) {
+	root, cacheRoot := t.TempDir(), t.TempDir()
+	marketplaceSHA := strings.Repeat("c", 64)
+	marketplaceSpec := "file:.kb/v2/cache/marketplace/packages/" + marketplaceSHA + ".tgz"
+	workspace := filepath.Join(root, "pnpm-workspace.yaml")
+	if err := os.WriteFile(workspace, []byte("autoInstallPeers: false\noverrides:\n  \"@kb-labs/adapter-helper\": "+marketplaceSpec+"\n  lodash: 4.17.21\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	packageJSON := filepath.Join(root, "package.json")
+	if err := os.WriteFile(packageJSON, []byte("{\"name\":\"kb-platform\",\"dependencies\":{\"@kb-labs/adapter-helper\":\""+marketplaceSpec+"\"}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pnpm-lock.yaml"), []byte("lockfileVersion: '9.0'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	platformBytes := packageTarball(t, "@kb/platform", "2.0.0", nil)
+	platform := sealArtifactTarball(t, contracts.Artifact{ID: "platform", Kind: "platform-member", Package: "@kb/platform", Version: "2.0.0"}, platformBytes)
+	if err := os.MkdirAll(filepath.Join(cacheRoot, "packages"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheRoot, "packages", platform.SHA256+".tgz"), platformBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{restore: []contracts.Artifact{platform}}
+	pm := mustPnpm(t, PnpmConfig{Root: root, CacheRoot: cacheRoot, Runner: runner, Offline: true, ReleaseCatalog: testReleaseCatalog(t, platform)})
+	if err := pm.RestoreWithRuntime([]contracts.Artifact{platform}, nil, nil); err != nil {
+		t.Fatalf("restore frozen offline snapshot: %v", err)
+	}
+	workspaceData, err := os.ReadFile(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workspaceConfig struct {
+		Overrides map[string]string `yaml:"overrides"`
+	}
+	if err := yaml.Unmarshal(workspaceData, &workspaceConfig); err != nil {
+		t.Fatal(err)
+	}
+	if workspaceConfig.Overrides["@kb-labs/adapter-helper"] != marketplaceSpec || workspaceConfig.Overrides["lodash"] != "4.17.21" {
+		t.Fatalf("rollback did not retain target Marketplace/user overrides: %#v", workspaceConfig.Overrides)
+	}
+	var manifest struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	manifestData, err := os.ReadFile(packageJSON)
+	if err != nil || json.Unmarshal(manifestData, &manifest) != nil {
+		t.Fatalf("read restored target package manifest: err=%v", err)
+	}
+	if manifest.Dependencies["@kb-labs/adapter-helper"] != marketplaceSpec {
+		t.Fatalf("rollback pruned target Marketplace provider: %#v", manifest.Dependencies)
+	}
+	frozen := false
+	if len(runner.calls) == 1 {
+		for _, arg := range runner.calls[0].args {
+			if arg == "--frozen-lockfile" {
+				frozen = true
+			}
+		}
+	}
+	if len(runner.calls) != 1 || runner.calls[0].name != "pnpm" || runner.calls[0].args[0] != "install" || !frozen {
+		t.Fatalf("restore did not use frozen install: %#v", runner.calls)
+	}
+}
+
+func TestPnpmRuntimeInventoryChecksSHA256AndSRIFromTheSameArchiveBytes(t *testing.T) {
+	root := t.TempDir()
+	cacheRoot := t.TempDir()
+	archive := packageTarball(t, "@kb-labs/runtime-helper", "2.1.0", nil)
+	archiveSHA := fmt.Sprintf("%x", sha256.Sum256(archive))
+	runtimeArtifact := sealArtifactTarball(t, contracts.Artifact{
+		ID: "runtime-helper", Kind: "platform-runtime-dependency", Package: "@kb-labs/runtime-helper", Version: "2.1.0", SHA256: archiveSHA, Tarball: "https://registry.test/runtime-helper.tgz",
+	}, archive)
+	cache := filepath.Join(cacheRoot, "packages")
+	if err := os.MkdirAll(cache, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, runtimeArtifact.SHA256+".tgz"), archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pm := Pnpm{config: PnpmConfig{Root: root, CacheRoot: cacheRoot}}
+	if _, err := pm.verifyTarballs([]contracts.Artifact{runtimeArtifact}); err != nil {
+		t.Fatalf("verify exact platform runtime archive: %v", err)
+	}
+	runtimeArtifact.Provenance.Integrity = "sha512-" + base64.StdEncoding.EncodeToString(make([]byte, sha512.Size))
+	if _, err := pm.verifyTarballs([]contracts.Artifact{runtimeArtifact}); err == nil || !strings.Contains(err.Error(), "SRI integrity") {
+		t.Fatalf("verify archive with mismatched SRI = %v; want integrity failure", err)
+	}
+}
+
+// case: S-375.7
+func TestPnpmRuntimeInventoryJoinsExactOverridesAndPreservesUserOverrides(t *testing.T) {
+	root, cacheRoot := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "pnpm-workspace.yaml"), []byte("autoInstallPeers: false\noverrides:\n  lodash: 4.17.21\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	platform := contracts.Artifact{ID: "platform", Kind: "platform", Package: "@kb-labs/platform", Version: "2.0.0", SHA256: strings.Repeat("a", 64), Tarball: "https://registry.test/platform.tgz"}
+	helper := contracts.Artifact{ID: "helper", Kind: "platform-runtime-dependency", Package: "@kb-labs/helper", Version: "2.0.1", SHA256: strings.Repeat("b", 64), Tarball: "https://registry.test/helper.tgz"}
+	pm := Pnpm{config: PnpmConfig{Root: root, CacheRoot: cacheRoot}}
+	if err := pm.mergeSealedArtifactOverrides([]contracts.Artifact{platform, helper}); err != nil {
+		t.Fatalf("merge root and transitive platform pins: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "pnpm-workspace.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workspace struct {
+		Overrides map[string]string `yaml:"overrides"`
+	}
+	if err := yaml.Unmarshal(data, &workspace); err != nil {
+		t.Fatal(err)
+	}
+	if workspace.Overrides["@kb-labs/helper"] != "file:"+filepath.ToSlash(filepath.Join(cacheRoot, "packages", helper.SHA256+".tgz")) {
+		t.Fatalf("platform runtime helper override = %#v", workspace.Overrides)
+	}
+	if workspace.Overrides["lodash"] != "4.17.21" {
+		t.Fatalf("unrelated user override was changed: %#v", workspace.Overrides)
+	}
+}
+
+// case: S-375.7
+func TestPnpmRuntimePackageRejectsConflictingUserOverride(t *testing.T) {
+	root, cacheRoot := t.TempDir(), t.TempDir()
+	workspace := filepath.Join(root, "pnpm-workspace.yaml")
+	original := []byte("overrides:\n  '@kb-labs/runtime-helper': 2.0.0\n")
+	if err := os.WriteFile(workspace, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtime := contracts.Artifact{ID: "runtime-helper", Kind: "platform-runtime-dependency", Package: "@kb-labs/runtime-helper", Version: "1.0.0", SHA256: strings.Repeat("a", 64), Tarball: "https://registry.test/runtime-helper.tgz"}
+	pm := Pnpm{config: PnpmConfig{Root: root, CacheRoot: cacheRoot}}
+	err := pm.mergeSealedArtifactOverridesWithRuntime([]contracts.Artifact{runtime}, []contracts.Artifact{runtime}, false)
+	if err == nil || !strings.Contains(err.Error(), "conflicts with a user pnpm override") {
+		t.Fatalf("merge conflicting runtime override = %v, want fail closed", err)
+	}
+	if got, err := os.ReadFile(workspace); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("conflicting override was mutated: %q err=%v", got, err)
+	}
+}
+
+func TestPnpmRuntimePackageRejectsConflictingOptionalAndDevDependencies(t *testing.T) {
+	for _, section := range []string{"optionalDependencies", "devDependencies"} {
+		t.Run(section, func(t *testing.T) {
+			root := t.TempDir()
+			packagePath := filepath.Join(root, "package.json")
+			manifest, err := json.Marshal(map[string]any{
+				"name": "kb-platform", section: map[string]string{"@kb-labs/runtime-helper": "2.0.0"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(packagePath, manifest, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "pnpm-workspace.yaml"), []byte("overrides: {}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			runtime := contracts.Artifact{ID: "runtime-helper", Kind: "platform-runtime-dependency", Package: "@kb-labs/runtime-helper", Version: "1.0.0", SHA256: strings.Repeat("a", 64), Tarball: "https://registry.test/runtime-helper.tgz"}
+			pm := Pnpm{config: PnpmConfig{Root: root, CacheRoot: filepath.Join(root, ".kb", "v2", "cache")}}
+			err = pm.mergeSealedArtifactOverridesWithRuntime([]contracts.Artifact{runtime}, []contracts.Artifact{runtime}, false)
+			if err == nil || !strings.Contains(err.Error(), "conflicts with an explicit user "+section+" entry") {
+				t.Fatalf("merge conflicting runtime pin = %v, want fail closed", err)
+			}
+			got, err := os.ReadFile(packagePath)
+			if err != nil || !bytes.Equal(got, manifest) {
+				t.Fatalf("rejected runtime pin changed user manifest: %s err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestPnpmRuntimePackageAcceptsExactRelativeSealedCacheSpec(t *testing.T) {
+	root := t.TempDir()
+	cacheRoot := filepath.Join(root, "state", "cache")
+	archive := []byte("versioned install exact runtime archive")
+	sha := fmt.Sprintf("%x", sha256.Sum256(archive))
+	packageName := "@kb-labs/runtime-helper"
+	relativeSpec := "file:.kb/v2/cache/packages/" + sha + ".tgz"
+	runtime := contracts.Artifact{ID: "runtime-helper", Kind: "platform-runtime-dependency", Package: packageName, Version: "1.0.0", SHA256: sha, Tarball: "https://registry.test/runtime-helper.tgz"}
+	archivePath := filepath.Join(cacheRoot, "packages", sha+".tgz")
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archivePath, archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workspace := filepath.Join(root, "pnpm-workspace.yaml")
+	if err := os.WriteFile(workspace, []byte("overrides:\n  '@kb-labs/runtime-helper': "+relativeSpec+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	packagePath := filepath.Join(root, "package.json")
+	manifest := []byte("{\"name\":\"kb-platform\",\"dependencies\":{\"" + packageName + "\":\"" + relativeSpec + "\"}}\n")
+	if err := os.WriteFile(packagePath, manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pm := Pnpm{config: PnpmConfig{Root: root, CacheRoot: cacheRoot}}
+	if err := pm.mergeSealedArtifactOverridesWithRuntime([]contracts.Artifact{runtime}, []contracts.Artifact{runtime}, false); err != nil {
+		t.Fatalf("accept exact relative sealed archive pin: %v", err)
+	}
+	if got, err := os.ReadFile(packagePath); err != nil || !bytes.Equal(got, manifest) {
+		t.Fatalf("exact relative dependency was rewritten: %s err=%v", got, err)
+	}
+	absoluteProviderSpec := "file:" + filepath.ToSlash(archivePath)
+	absoluteManifest := []byte("{\"name\":\"kb-platform\",\"dependencies\":{\"" + packageName + "\":\"" + absoluteProviderSpec + "\"}}\n")
+	if err := os.WriteFile(packagePath, absoluteManifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := pm.mergePlatformRuntimePeerProviders([]contracts.Artifact{runtime}, []string{packageName}); err != nil {
+		t.Fatalf("accept exact absolute peer provider through versioned cache projection: %v", err)
+	}
+	if got, err := os.ReadFile(packagePath); err != nil || !bytes.Equal(got, absoluteManifest) {
+		t.Fatalf("exact absolute provider was rewritten: %s err=%v", got, err)
+	}
+}
+
+// case: S-375.7
+func TestPnpmRuntimePackagePreservesUserDirectDependencyWithRealPnpm(t *testing.T) {
+	_, pnpmScript, err := toolchain.PnpmExecutable()
+	if err != nil {
+		t.Skipf("real pnpm runtime conflict regression requires the pinned pnpm cache: %v", err)
+	}
+	home := t.TempDir()
+	root := filepath.Join(home, "kb-platform")
+	if err := os.MkdirAll(filepath.Join(root, "plugins", "user-helper"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const helper = "@kb-labs/runtime-helper"
+	userManifest := []byte(`{"name":"@kb-labs/runtime-helper","version":"2.0.0","main":"index.js"}`)
+	if err := os.WriteFile(filepath.Join(root, "plugins", "user-helper", "package.json"), userManifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "plugins", "user-helper", "index.js"), []byte("module.exports = {};\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	packageManifest := []byte(`{"name":"kb-platform","private":true,"dependencies":{"@kb-labs/runtime-helper":"file:plugins/user-helper"}}`)
+	if err := os.WriteFile(filepath.Join(root, "package.json"), packageManifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pnpm-workspace.yaml"), []byte("packages: []\nautoInstallPeers: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtimeBytes := packageTarball(t, helper, "1.0.0", nil)
+	runtime := sealArtifactTarball(t, contracts.Artifact{
+		ID: "runtime-helper", Kind: "platform-runtime-dependency", Package: helper, Version: "1.0.0",
+		Tarball: "https://registry.test/runtime-helper-1.0.0.tgz",
+	}, runtimeBytes)
+	cacheRoot := filepath.Join(root, ".kb", "v2", "cache")
+	archiveDir := filepath.Join(cacheRoot, "packages")
+	if err := os.MkdirAll(archiveDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(archiveDir, runtime.SHA256+".tgz"), runtimeBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pm := mustPnpm(t, PnpmConfig{
+		Root: root, CacheRoot: cacheRoot, PackageManagerRoot: filepath.Join(root, "state", "package-manager"),
+		Registry: "https://registry.test", DefaultRegistry: "https://registry.test",
+		ReleaseCatalog: testReleaseCatalog(t, runtime),
+	})
+	if err := pm.prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(filepath.Join(pm.corepackHome(), "v1", "pnpm", toolchain.SupportedPnpm), os.DirFS(filepath.Dir(filepath.Dir(pnpmScript)))); err != nil {
+		t.Fatal(err)
+	}
+	if err := pm.run("install"); err != nil {
+		t.Fatalf("materialize real pnpm user dependency: %v", err)
+	}
+	installedManifest, err := os.ReadFile(filepath.Join(root, "node_modules", filepath.FromSlash(helper), "package.json"))
+	if err != nil || !bytes.Contains(installedManifest, []byte(`"version":"2.0.0"`)) {
+		t.Fatalf("real pnpm fixture did not install the user's exact dependency: %s err=%v", installedManifest, err)
+	}
+	if err := pm.InstallWithRuntime(nil, []contracts.Artifact{runtime}, nil); err == nil || !strings.Contains(err.Error(), "conflicts with an explicit user dependencies entry") {
+		t.Fatalf("runtime pin replacing the user's package was not rejected: %v", err)
+	}
+	workspaceData, err := os.ReadFile(filepath.Join(root, "pnpm-workspace.yaml"))
+	if err != nil || bytes.Contains(workspaceData, []byte(helper+":")) {
+		t.Fatalf("runtime override mutated user workspace after conflict: %s err=%v", workspaceData, err)
+	}
+	installedManifest, err = os.ReadFile(filepath.Join(root, "node_modules", filepath.FromSlash(helper), "package.json"))
+	if err != nil || !bytes.Contains(installedManifest, []byte(`"version":"2.0.0"`)) {
+		t.Fatalf("user package changed after rejected runtime pin: %s err=%v", installedManifest, err)
+	}
+}
+
+func TestPnpmRuntimePeerProvidersReconcileOnlyReleaseOwnedDependencies(t *testing.T) {
+	root := t.TempDir()
+	cacheRoot := filepath.Join(root, "state", "cache")
+	manifestPath := filepath.Join(root, "package.json")
+	oldSpec := "file:.kb/v2/cache/packages/" + strings.Repeat("a", 64) + ".tgz"
+	userSpec := "file:plugins/user-helper"
+	initial := map[string]any{
+		"name":                             "kb-platform",
+		"dependencies":                     map[string]string{"@kb-labs/old-helper": oldSpec, "@vendor/user-helper": userSpec},
+		platformRuntimeProviderMetadataKey: map[string]string{"@kb-labs/old-helper": oldSpec},
+	}
+	data, err := json.Marshal(initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pm := Pnpm{config: PnpmConfig{Root: root, CacheRoot: cacheRoot}}
+	newRuntime := contracts.Artifact{Package: "@kb-labs/new-helper", Version: "2.1.0", SHA256: strings.Repeat("b", 64)}
+	if err := pm.mergePlatformRuntimePeerProviders([]contracts.Artifact{newRuntime}, []string{newRuntime.Package}); err != nil {
+		t.Fatalf("reconcile update peer provider: %v", err)
+	}
+	var updated struct {
+		Dependencies map[string]string `json:"dependencies"`
+		Managed      map[string]string `json:"kbCreatePlatformRuntimeProviders"`
+	}
+	updatedBytes, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(updatedBytes, &updated); err != nil {
+		t.Fatal(err)
+	}
+	newSpec := "file:" + filepath.ToSlash(filepath.Join(cacheRoot, "packages", newRuntime.SHA256+".tgz"))
+	if _, exists := updated.Dependencies["@kb-labs/old-helper"]; exists || updated.Dependencies[newRuntime.Package] != newSpec ||
+		updated.Dependencies["@vendor/user-helper"] != userSpec || updated.Managed[newRuntime.Package] != newSpec {
+		t.Fatalf("reconciled package manifest lost user data or mishandled owned providers: %#v", updated)
+	}
+	if err := pm.mergePlatformRuntimePeerProviders([]contracts.Artifact{newRuntime}, nil); err != nil {
+		t.Fatalf("remove outgoing release-owned provider: %v", err)
+	}
+	var restored struct {
+		Dependencies map[string]string `json:"dependencies"`
+		Managed      map[string]string `json:"kbCreatePlatformRuntimeProviders"`
+	}
+	updatedBytes, err = os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(updatedBytes, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if len(restored.Managed) != 0 || restored.Dependencies[newRuntime.Package] != "" || restored.Dependencies["@vendor/user-helper"] != userSpec {
+		t.Fatalf("outgoing provider cleanup changed unrelated user dependencies: %#v", restored)
+	}
+}
+
+// case: S-375.7
+func TestPnpmRuntimePeerProviderConflictLeavesExplicitUserDependencyUntouched(t *testing.T) {
+	root := t.TempDir()
+	manifestPath := filepath.Join(root, "package.json")
+	userSpec := "^1.0.0"
+	data, _ := json.Marshal(map[string]any{"name": "kb-platform", "dependencies": map[string]string{"@kb-labs/helper": userSpec}})
+	if err := os.WriteFile(manifestPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pm := Pnpm{config: PnpmConfig{Root: root, CacheRoot: filepath.Join(root, "state", "cache")}}
+	runtimeArtifact := contracts.Artifact{Package: "@kb-labs/helper", Version: "2.1.0", SHA256: strings.Repeat("c", 64)}
+	if err := pm.mergePlatformRuntimePeerProviders([]contracts.Artifact{runtimeArtifact}, []string{runtimeArtifact.Package}); err == nil || !strings.Contains(err.Error(), "conflicts with an explicit user dependency") {
+		t.Fatalf("runtime peer provider conflict = %v; want a preactivation conflict", err)
+	}
+	var actual struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	actualBytes, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(actualBytes, &actual); err != nil {
+		t.Fatal(err)
+	}
+	if actual.Dependencies[runtimeArtifact.Package] != userSpec {
+		t.Fatalf("user dependency was overwritten: %#v", actual.Dependencies)
+	}
 }
 
 // case: S-318.2
@@ -1000,6 +1426,24 @@ func assertSealedArtifactOverrides(t *testing.T, workspace, cacheRoot string, ar
 	}
 }
 
+func assertUnownedMarketplaceRuntimeOverridesPreserved(t *testing.T, workspace string) {
+	t.Helper()
+	data, err := os.ReadFile(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Overrides map[string]string `yaml:"overrides"`
+	}
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		t.Fatalf("parse pnpm workspace config: %v", err)
+	}
+	if config.Overrides["stale-marketplace-relative"] != "file:.kb/v2/cache/marketplace/packages/old.tgz" ||
+		config.Overrides["stale-marketplace-canonical"] != "file:/private/tmp/install/.kb/v2/cache/marketplace/packages/old.tgz" {
+		t.Fatalf("prune changed unowned Marketplace lookalike overrides: %#v", config.Overrides)
+	}
+}
+
 func TestPnpmReportsSignalTerminationAsLikelyMemoryFailure(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("signal termination is only available on Unix")
@@ -1027,6 +1471,7 @@ func (run runnerFunc) Run(ctx context.Context, output io.Writer, name string, ar
 // — confirmed directly against that pnpm version. The fix moves the
 // approval list into pnpm-workspace.yaml's `allowBuilds` map instead, which
 // handles scoped names correctly since it's YAML, not a CLI string.
+// case: S-348.5
 func TestPnpmWritesWorkspaceAllowBuildsList(t *testing.T) {
 	root := t.TempDir()
 	items, runner := sealedTestRunner(t, contracts.Artifact{ID: "a", Package: "@kb/a", Version: "1.0.0"})
@@ -1049,8 +1494,99 @@ func TestPnpmWritesWorkspaceAllowBuildsList(t *testing.T) {
 			t.Fatalf("pnpm-workspace.yaml = %q, missing %q", got, want)
 		}
 	}
+	var workspace struct {
+		AllowBuilds map[string]bool `yaml:"allowBuilds"`
+	}
+	if err := yaml.Unmarshal(data, &workspace); err != nil {
+		t.Fatalf("parse generated allowBuilds policy: %v", err)
+	}
+	for _, version := range prebuiltNativeBuildVersions["better-sqlite3"] {
+		if got := workspace.AllowBuilds["better-sqlite3@"+version]; got {
+			t.Fatalf("prebuilt better-sqlite3@%s must skip pnpm's injected node-gyp build: %s", version, data)
+		}
+	}
+	if !workspace.AllowBuilds["better-sqlite3"] {
+		t.Fatalf("package-wide better-sqlite3 approval must remain for older versions that require a build: %s", data)
+	}
 	if strings.Contains(got, "@kb-labs/devkit") {
 		t.Fatalf("pnpm-workspace.yaml must not approve @kb-labs/devkit build scripts: %q", got)
+	}
+}
+
+// case: S-348.5
+func TestSQLiteAdaptersPinTheVerifiedBetterSqliteBuildPolicyVersion(t *testing.T) {
+	want := prebuiltNativeBuildVersions["better-sqlite3"]
+	if len(want) != 1 {
+		t.Fatalf("expected one verified prebuilt version, got %#v", want)
+	}
+	var policyVersion string
+	for _, version := range want {
+		policyVersion = version
+	}
+	for _, adapter := range []string{"sqlite", "analytics-sqlite"} {
+		path := filepath.Join("..", "..", "..", "..", "adapters", adapter, "package.json")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s manifest: %v", adapter, err)
+		}
+		var manifest struct {
+			Dependencies map[string]string `json:"dependencies"`
+		}
+		if err := json.Unmarshal(data, &manifest); err != nil {
+			t.Fatalf("parse %s manifest: %v", adapter, err)
+		}
+		if got := manifest.Dependencies["better-sqlite3"]; got != policyVersion {
+			t.Fatalf("%s better-sqlite3 dependency = %q, want exact prebuilt policy pin %q", adapter, got, policyVersion)
+		}
+	}
+}
+
+func TestPnpmMergesSQLitePrebuiltBuildPolicyIntoExistingMarketplaceWorkspace(t *testing.T) {
+	root := t.TempDir()
+	workspacePath := filepath.Join(root, "pnpm-workspace.yaml")
+	previous := []byte("autoInstallPeers: false\nallowBuilds:\n  better-sqlite3: true\n  esbuild: false\n  custom-native-package: true\nminimumReleaseAgeExclude:\n  - '@kb-labs/custom@1.2.3'\n")
+	if err := os.WriteFile(workspacePath, previous, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager := Pnpm{config: PnpmConfig{Root: root}}
+	if err := manager.prepareWorkspaceYAML(); err != nil {
+		t.Fatalf("merge native build policy into Marketplace workspace: %v", err)
+	}
+	data, err := os.ReadFile(workspacePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workspace struct {
+		AllowBuilds              map[string]bool `yaml:"allowBuilds"`
+		MinimumReleaseAgeExclude []string        `yaml:"minimumReleaseAgeExclude"`
+	}
+	if err := yaml.Unmarshal(data, &workspace); err != nil {
+		t.Fatalf("parse merged Marketplace workspace: %v", err)
+	}
+	if !workspace.AllowBuilds["better-sqlite3"] || workspace.AllowBuilds["esbuild"] || !workspace.AllowBuilds["custom-native-package"] {
+		t.Fatalf("merged allowBuilds policy = %#v", workspace.AllowBuilds)
+	}
+	if _, exists := workspace.AllowBuilds["unrs-resolver"]; exists {
+		t.Fatalf("existing workspace gained a package-wide build approval: %#v", workspace.AllowBuilds)
+	}
+	for _, version := range prebuiltNativeBuildVersions["better-sqlite3"] {
+		if workspace.AllowBuilds["better-sqlite3@"+version] {
+			t.Fatalf("merged policy must skip node-gyp for better-sqlite3@%s: %#v", version, workspace.AllowBuilds)
+		}
+	}
+	if !reflect.DeepEqual(workspace.MinimumReleaseAgeExclude, []string{"@kb-labs/custom@1.2.3"}) {
+		t.Fatalf("Marketplace release-age policy changed: %#v", workspace.MinimumReleaseAgeExclude)
+	}
+	first := append([]byte(nil), data...)
+	if err := manager.prepareWorkspaceYAML(); err != nil {
+		t.Fatalf("repeat native build policy merge: %v", err)
+	}
+	second, err := os.ReadFile(workspacePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatal("an already synchronized Marketplace workspace was rewritten")
 	}
 }
 
@@ -1370,7 +1906,7 @@ func TestPnpmUninstallRemovesInstalledArtifactsByPackageName(t *testing.T) {
 	if err := (mustPnpm(t, PnpmConfig{Root: root, Runner: runner})).Uninstall(items); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"remove", "--dir", root, "--reporter=append-only", "--config.minimumReleaseAge=0", "@kb/platform"}
+	want := []string{"remove", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--config.minimumReleaseAge=0", "@kb/platform"}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, want) {
 		t.Fatalf("calls = %#v", runner.calls)
 	}
@@ -1382,7 +1918,7 @@ func TestPnpmUninstallUsesRegistryConfigWithoutUnsupportedFlag(t *testing.T) {
 	if err := (mustPnpm(t, PnpmConfig{Root: root, Registry: "https://registry.test", Runner: runner})).Uninstall([]contracts.Artifact{{ID: "platform", Package: "@kb/platform", Version: "2.0.0"}}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"remove", "--dir", root, "--reporter=append-only", "--config.minimumReleaseAge=0", "@kb/platform"}
+	want := []string{"remove", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--config.minimumReleaseAge=0", "@kb/platform"}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, want) {
 		t.Fatalf("calls = %#v, want %q", runner.calls, want)
 	}
@@ -1446,7 +1982,7 @@ func TestPnpmExcludesExactPlanVersionsAndPreservesWorkspaceEntries(t *testing.T)
 	if err := os.WriteFile(filepath.Join(installedDir, "package.json"), []byte(`{"name":"@kb/runtime","version":"2.0.0"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	payload := []byte("verified-file-artifact")
+	payload := packageTarball(t, "@kb/new-file", "1.5.0", nil)
 	sum := fmt.Sprintf("%x", sha256.Sum256(payload))
 	cache := filepath.Join(root, ".kb", "v2", "cache", "packages")
 	if err := os.MkdirAll(cache, 0o750); err != nil {
@@ -1657,7 +2193,7 @@ func TestPnpmInstallsSortedExactArtifactBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"add", "--dir", root, "--reporter=append-only", "@kb/a@1.0.0", "@kb/b@2.0.0"}
+	want := []string{"add", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "@kb/a@1.0.0", "@kb/b@2.0.0"}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, want) {
 		t.Fatalf("calls = %#v, want %q", runner.calls, want)
 	}
@@ -1872,7 +2408,7 @@ func TestPnpmUsesOfflineModeWhenRequested(t *testing.T) {
 	if err := (mustPnpm(t, PnpmConfig{Root: root, Offline: true, Runner: runner, ReleaseCatalog: testReleaseCatalog(t, items...)})).Install(items); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"add", "--dir", root, "--reporter=append-only", "--offline", "@kb/platform@2.0.0"}
+	want := []string{"add", "--dir", root, "--reporter=append-only", "--store-dir=" + contracts.PackageManagerPnpmStoreDirectory(filepath.Join(root, ".kb", "v2", "package-manager")), "--offline", "@kb/platform@2.0.0"}
 	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0].args, want) {
 		t.Fatalf("calls = %#v", runner.calls)
 	}
@@ -2024,7 +2560,7 @@ func TestReleaseAgeRemovesPreviousCatalogContributions(t *testing.T) {
 // case: S-284.20
 func TestStagedWorkspacePreservesExistingReleaseAgeSettings(t *testing.T) {
 	active, stage := t.TempDir(), t.TempDir()
-	config := "minimumReleaseAgeExclude:\n  - '@kb-labs/marketplace-pin@1.0.0'\ncustomSetting: true\n"
+	config := "minimumReleaseAgeExclude:\n  - '@kb-labs/marketplace-pin@1.0.0'\ncustomSetting: true\nallowBuilds:\n  user-package: true\n"
 	if err := os.WriteFile(filepath.Join(active, "pnpm-workspace.yaml"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -2036,8 +2572,24 @@ func TestStagedWorkspacePreservesExistingReleaseAgeSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != config {
-		t.Fatalf("staged workspace = %q, want %q", got, config)
+	var workspace struct {
+		Exclude       []string        `yaml:"minimumReleaseAgeExclude"`
+		CustomSetting bool            `yaml:"customSetting"`
+		AllowBuilds   map[string]bool `yaml:"allowBuilds"`
+	}
+	if err := yaml.Unmarshal(got, &workspace); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(workspace.Exclude, []string{"@kb-labs/marketplace-pin@1.0.0"}) || !workspace.CustomSetting || !workspace.AllowBuilds["user-package"] {
+		t.Fatalf("staged workspace lost existing settings: %+v", workspace)
+	}
+	for name, versions := range prebuiltNativeBuildVersions {
+		for _, version := range versions {
+			key := name + "@" + version
+			if allowed, ok := workspace.AllowBuilds[key]; !ok || allowed {
+				t.Errorf("allowBuilds[%q] = %v (present %v), want false", key, allowed, ok)
+			}
+		}
 	}
 }
 

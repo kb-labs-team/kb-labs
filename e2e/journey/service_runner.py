@@ -5,7 +5,7 @@ from __future__ import annotations
 from mcp_tool_names import DEFAULT_ENABLED_SERVICES, commit_tool, service_family_tool_names, service_tool_names
 
 from kb_invocation import kb_command
-from installed_fixture import layout_relative, layout_value
+from installed_fixture import active_platform_root, layout_relative, layout_value
 from journey_values import MissingJourneyState, journey_value
 
 from project_service_path import project_service_path
@@ -55,12 +55,19 @@ from marketplace_steps import (prepare_commit_project_fixture, prepare_registry_
 from marketplace_steps import _registry_version, _output
 from dispatch_registry import MARKETPLACE_REGISTRY_LANE, lane_for_runner
 from adapter_defaults_steps import _config_difference_keys, run_adapter_default_steps
+from activity_steps import activity_cross_clients, activity_publication
+from activity_plugin_fixture import activity_plugin_journey, activity_plugin_workflow
+from activity_lifecycle_steps import (activity_child_lifecycle, activity_recovery,
+    activity_filtered_pagination, activity_retry, activity_unsubscribe)
 from analytics_steps import run_analytics_steps
-from gateway_steps import run_adapter_catalog_step, run_gateway_steps
+from gateway_steps import (run_adapter_catalog_step, run_gateway_steps, run_llm_provider_steps,
+                           run_vibeproxy_install_step)
 from installed_cli_contract_steps import run_installed_cli_contract_steps
 from worktree_steps import run_worktree_steps
+from configured_project_gateway_steps import run_configured_project_gateway_step
 from project_identity_steps import (run_project_identity_steps, run_project_registration_case_steps,
-                                    run_project_registry_corruption_case_step, run_project_registry_steps)
+                                    run_project_registry_corruption_case_step, run_project_registry_steps,
+                                    run_mcp_project_identity_step)
 from workspace_steps import (record_workspace_checkout_preflight,
                              record_workspace_cli_blocked_claims, run_workspace_cli_steps)
 from plugin_isolation_steps import run_project_plugin_availability_steps
@@ -71,11 +78,16 @@ from mcp_project_steps import (
     cli_mcp_read_parity,
     invalid_arguments,
     local_auth,
+    machine_token_mcp_catalog,
+    inactive_and_revoked_user_mcp,
     mcp_ux_result_contract,
     opaque_host_credential_mcp_rejection,
+    project_catalog_isolation_with_unknown,
     project_isolation,
     project_plugin_catalog_isolation,
     project_readonly_tool_isolation,
+    project_runtime_mcp_without_workflow,
+    PROJECT_B_MCP_FIXTURES,
     run_agent_session_steps,
     secured_auth,
     secured_project_catalog_isolation,
@@ -1046,6 +1058,9 @@ def _checks(mode: str, graph: FlowGraph | None = None):
     yield service_check("project-scoped MCP tools/list", "mcp", lambda: mcp_probe(
         pid(), auth_token(), DEFAULT_ENABLED_SERVICES),
                         cases=["S-045.2"])
+    yield service_check("project runtime MCP catalog omits disabled workflow", "mcp",
+                        lambda: project_runtime_mcp_without_workflow(),
+                        cases=["S-045.11"])
     yield service_check("project-scoped MCP diagnostics", "mcp", lambda: mcp_diagnostics(pid(), auth_token()),
                         cases=["S-045.3"])
     if mode == "local":
@@ -1059,12 +1074,49 @@ def _checks(mode: str, graph: FlowGraph | None = None):
         yield service_check("project MCP refuses host-registration credentials", "mcp",
                             lambda: opaque_host_credential_mcp_rejection(pid(), auth_token()),
                             cases=["S-045.10"], runners=("service-secured:explore",))
+        yield service_check("project MCP accepts machine credentials", "mcp",
+                            lambda: machine_token_mcp_catalog(pid(), auth_token()),
+                            cases=["S-045.8"], runners=("service-secured:explore",))
+        yield service_check("project MCP rejects inactive and revoked user sessions", "mcp",
+                            lambda: inactive_and_revoked_user_mcp(pid(), auth_token()),
+                            cases=["S-045.7"], runners=("service-secured:explore",))
     project_root = (service_project(graph)["root"]
                     if graph is not None and graph.states.get("project-registered", {}).get("passed") is True
                     else "")
     yield service_check("project MCP commit schema", "mcp", lambda: commit_tool_schema(pid(), auth_token()),
                         cases=["S-140.1"])
+    if project_root and graph is not None and graph.states.get("fixtures-installed", {}).get("passed") is True:
+        project_b_root = service_project_b(graph).get("projectBRoot", "")
+        if project_b_root:
+            yield service_check("Native Activity plugin publication and project isolation", "plugins",
+                                lambda: activity_plugin_journey(Path(project_root), Path(project_b_root), dict(os.environ)),
+                                cases=["S-359.1", "S-359.3", "S-359.5", "S-359.6", "S-359.7"], runners=("service-local:explore",))
+    if project_root and graph is not None and graph.states.get("workflow-ready", {}).get("passed") is True:
+        yield service_check("Native Activity plugin workflow parent propagation", "workflow",
+                            lambda: activity_plugin_workflow(Path(project_root), dict(os.environ)),
+                            cases=["S-359.4"], runners=("service-local:explore",))
     if project_root:
+        yield service_check("Activity publication across CLI processes", "projects",
+                            lambda: activity_publication(project_root),
+                            cases=["S-353.1", "S-353.2"], runners=("service-local:explore",))
+        yield service_check("Activity child lifecycle and stale update", "projects",
+                            lambda: activity_child_lifecycle(project_root),
+                            cases=["S-353.4"], runners=("service-local:explore",))
+        yield service_check("Activity reconnect and replay through MCP", "mcp",
+                            lambda: activity_recovery(project_root, pid(), auth_token() or ""),
+                            cases=["S-356.1", "S-356.2"], runners=("service-local:explore",))
+        yield service_check("Activity filtered snapshot pagination", "projects",
+                            lambda: activity_filtered_pagination(project_root),
+                            cases=["S-356.6"], runners=("service-local:explore",))
+        yield service_check("Activity retry preserves original failure", "projects",
+                            lambda: activity_retry(project_root),
+                            cases=["S-358.2"], runners=("service-local:explore",))
+        yield service_check("Activity unsubscribe before completion", "mcp",
+                            lambda: activity_unsubscribe(project_root, pid(), auth_token() or ""),
+                            runners=("service-local:explore",))
+        yield service_check("Activity CLI MCP and REST parity", "mcp",
+                            lambda: activity_cross_clients(project_root, pid(), auth_token() or ""),
+                            cases=["S-353.3"], runners=("service-local:explore",))
         yield service_check("project MCP and CLI read parity", "mcp",
                             lambda: cli_mcp_read_parity(pid(), auth_token(), project_root), cases=["S-140.8"])
     else:
@@ -1112,6 +1164,9 @@ def _checks(mode: str, graph: FlowGraph | None = None):
     project_b_id = project_b.get("projectBId", "")
     project_b_root = project_b.get("projectBRoot", "")
     if project_b_id and project_b_root:
+        yield service_check("project MCP catalogs reject unknown project IDs", "mcp",
+                            lambda: project_catalog_isolation_with_unknown(pid(), project_b_id, auth_token()),
+                            cases=["S-045.13"])
         yield service_check("project MCP cross-project isolation", "mcp",
                             lambda: project_isolation(pid(), project_b_id, project_b_root, auth_token()),
                             cases=["S-140.5"])
@@ -1126,6 +1181,9 @@ def _checks(mode: str, graph: FlowGraph | None = None):
                                 lambda: secured_project_catalog_isolation(pid(), project_b_id, auth_token()),
                                 cases=["S-199.5"], runners=("service-secured:explore",))
     else:
+        yield service_check("project MCP catalogs reject unknown project IDs", "mcp",
+                            lambda: "BLOCKED: fixtures-installed state did not provide a registered project B",
+                            cases=["S-045.13"])
         yield service_check("project MCP cross-project isolation", "mcp",
                             lambda: "BLOCKED: fixtures-installed state did not provide a registered project B",
                             cases=["S-140.5"])
@@ -1339,6 +1397,18 @@ SERVICE_GROUPS = {
                               "depends_on": ("host-running", "project-registered", "marketplace-available", "service-api-session")},
     "commit-first-use": {"capabilities": {"commit-plugin"},
                          "depends_on": ("host-running", "project-registered", "marketplace-available", "fixtures-installed", "service-api-session")},
+    "adapter-author": {"capabilities": {"adapter-author"},
+                       "depends_on": ("host-running", "project-registered", "marketplace-available"),
+                       "cases": tuple(f"S-346.{step}" for step in range(1, 7)),
+                       "steps": (
+                           "scaffold standalone local adapter",
+                           "install dependencies and build generated adapter",
+                           "implement deterministic Commit plan in ILLM adapter",
+                           "build link bind and restart local adapter",
+                           "prepare isolated project with S-350 Commit fixture",
+                           "run Commit dry-run through the generated platform adapter",
+                           "verify resolved adapter and remaining slots",
+                       )},
     "marketplace-registry": {"capabilities": {"marketplace-registry"},
                              "depends_on": ("host-running", "project-registered", "service-api-session")},
     "marketplace-fixtures": {"capabilities": set(),
@@ -1346,8 +1416,10 @@ SERVICE_GROUPS = {
                              "produces": ("fixtures-installed",)},
     "mcp": {"capabilities": {"mcp"}, "depends_on": ("host-running", "project-registered", "fixtures-installed", "service-api-session")},
     "studio": {"capabilities": {"studio"}, "depends_on": ("host-running", "project-registered", "service-api-session")},
-    "analytics": {"capabilities": {"analytics"}, "depends_on": ("host-running", "project-registered", "fixtures-installed", "service-api-session")},
+    "analytics": {"capabilities": {"analytics"}, "cases": ("S-347.1", "S-347.2"),
+                  "depends_on": ("host-running", "project-registered", "fixtures-installed", "service-api-session")},
     "gateway-extra": {"capabilities": {"gateway-extra"}, "depends_on": ("host-running", "session", "service-api-session")},
+    "vibeproxy-install": {"capabilities": set(), "depends_on": ("host-running",)},
     "agent-session": {"capabilities": {"agent-session"},
                        "depends_on": ("host-running", "project-registered", "agent-plugin-installed", "service-api-session"),
                        "produces": ("agent-plugin-installed",)},
@@ -1362,6 +1434,8 @@ SERVICE_GROUPS = {
     "plugin-author": {"capabilities": {"plugin-author"},
                        "depends_on": ("host-running", "project-registered", "fixtures-installed", "session")},
     "worktree": {"capabilities": {"worktree"}, "depends_on": ("host-running", "project-registered")},
+    "configured-project-gateway": {"capabilities": {"workflow"}, "cases": ("S-198.14",),
+                                   "depends_on": ("host-running", "project-registered", "service-api-session")},
 }
 
 
@@ -1494,7 +1568,7 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
         "unexpected-error-trail",
         "cli",
         lambda: run_unexpected_error_steps(journey, mode=journey.mode, env=env),
-        cases=["S-203.26"],
+        cases=["S-203.26", "S-270.1", "S-270.2", "S-270.3", "S-270.5"],
         record_empty_success=False,
     )
     project_id = service_project(graph)["id"]
@@ -1537,11 +1611,20 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
                                               Path.home() / ".local/bin/kb", registry,
                                               base_env=env),
                cases=["S-014.1", "S-015.1", "S-003.1"], record_empty_success=False)
+    def run_worktree_identity_flows() -> None:
+        run_worktree_steps(journey, Path.home() / ".local/bin/kb",
+                           platform_root=str(active_platform_root(Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)))),
+                           mode=journey.mode, registry=registry, env=env)
+        run_mcp_project_identity_step(journey, resource_root())
+
     graph.flow("worktree workflow identity flow", "worktree", "workflow",
-               lambda: run_worktree_steps(journey, Path.home() / ".local/bin/kb",
-                                          platform_root=os.environ.get("KB_PLATFORM_ROOT", str(Path.home() / "kb-platform")),
-                                          env=env),
-               cases=["S-198.5"], record_empty_success=False)
+               run_worktree_identity_flows,
+               cases=["S-198.5", "S-198.6", "S-198.7", "S-196.7"], record_empty_success=False)
+    graph.flow("configured Host project identity", "configured-project-gateway", "workflow",
+               lambda: run_configured_project_gateway_step(
+                   journey, cli_path, platform_root=str(active_platform_root(Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)))),
+                   gateway_url=BASE_URL, env=env),
+               cases=["S-198.13", "S-198.14"], record_empty_success=False)
 
 
 def _find_project_id(payload: object) -> str:
@@ -1793,6 +1876,26 @@ def prepare_mcp_projects(project_root: str, registry: str, env: dict[str, str],
         raise RuntimeError("project B plugin list returned no entries while preparing MCP isolation fixture")
     if any(isinstance(entry, dict) and entry.get("id") == review_package for entry in project_entries):
         raise RuntimeError("MCP isolation fixture Review plugin is installed in project B")
+    platform_ids = {entry.get("id") for entry in platform_entries if isinstance(entry, dict)}
+    project_a_lock = json.loads((project_a / ".kb" / "marketplace.lock").read_text())
+    project_a_ids = set(project_a_lock.get("plugins", {}))
+    fixture_package = next((package for package in PROJECT_B_MCP_FIXTURES
+                            if package not in platform_ids and package not in project_a_ids), None)
+    if not fixture_package:
+        raise RuntimeError("MCP isolation needs a plugin not installed at platform scope or in Project A")
+    fixture_version = _registry_version(fixture_package, registry, project_b, env, runner)
+    install_b = kb_command(["marketplace", "install", f"{fixture_package}@{fixture_version}",
+                            "--scope", "project", "--json"])
+    installed_b = runner(install_b, cwd=str(project_b), env=env, capture_output=True, text=True, timeout=300)
+    _output(installed_b, install_b)
+    project_list_result = runner(project_list, cwd=str(project_b), env=env, capture_output=True,
+                                 text=True, timeout=120)
+    project_plugins = decode_ux_success_result(read_ux_cli_result(project_list_result))
+    project_entries = project_plugins.get("entries") if isinstance(project_plugins, dict) else None
+    if not isinstance(project_entries, list) or not any(
+        isinstance(entry, dict) and entry.get("id") == fixture_package for entry in project_entries
+    ):
+        raise RuntimeError("MCP isolation Project B did not install its distinct fixture plugin")
     lock_path = project_b / ".kb" / "marketplace.lock"
     if lock_path.exists():
         lock = json.loads(lock_path.read_text())
@@ -1946,6 +2049,22 @@ def main() -> int:
         graph.flow("Commit plugin first use", "commit-first-use", "commit-plugin",
                    commit_first_use, record_empty_success=False)
 
+        def adapter_author() -> None:
+            if not project_root:
+                raise RuntimeError("project-registered state did not provide a root for the adapter author loop")
+            if not isinstance(fixture_entry, dict):
+                raise RuntimeError("S-350 Commit fixture was not prepared before the adapter author loop")
+            from adapter_author_steps import run_adapter_author_steps
+            adapter_env = env.copy()
+            adapter_env["KB_JOURNEY_PLATFORM_ROOT"] = journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)
+            adapter_env["KB_JOURNEY_REGISTRY"] = registry
+            run_adapter_author_steps(journey, adapter_env["KB_JOURNEY_PLATFORM_ROOT"],
+                                     Path.home() / ".local/bin/kb", registry,
+                                     run_command, adapter_env, fixture_entry)
+
+        graph.flow("Local adapter author loop", "adapter-author", "adapter-author",
+                   adapter_author, record_empty_success=False)
+
         def registry_marketplace_lane() -> str | None:
             if not project_root:
                 return "project-registered state did not provide the Registry lane project root"
@@ -2021,7 +2140,22 @@ def main() -> int:
                                      if graph.states.get("fixtures-installed", {}).get("passed") is True else ""),
                        project_b_root=(service_project_b(graph).get("projectBRoot", "")
                                        if graph.states.get("fixtures-installed", {}).get("passed") is True else "")),
-                   cases=["S-191.1", "S-201.3"], record_empty_success=False)
+                   cases=["S-191.1", "S-201.3", "S-347.1", "S-347.2"], record_empty_success=False)
+        graph.flow("install VibeProxy adapter prerequisite", "vibeproxy-install", "gateway",
+                   lambda: run_vibeproxy_install_step(
+                       journey, project_root=project_root or str(Path.cwd())),
+                   cases=["S-292.1"], runners=("service-local:explore",),
+                   record_empty_success=False)
+        graph.flow("gateway provider extras", "gateway-extra", "gateway-extra",
+                   lambda: run_llm_provider_steps(
+                       journey, project_id=project_id, project_root=project_root,
+                       project_b_id=(service_project_b(graph).get("projectBId", "")
+                                     if graph.states.get("fixtures-installed", {}).get("passed") is True else ""),
+                       project_b_root=(service_project_b(graph).get("projectBRoot", "")
+                                       if graph.states.get("fixtures-installed", {}).get("passed") is True else "")),
+                   cases=["S-017.1", "S-017.2", "S-017.3", "S-017.4", "S-017.5",
+                          "S-018.1", "S-018.2", "S-018.3"],
+                   record_empty_success=False)
         graph.flow("gateway extras", "gateway-extra", "gateway-extra",
                    lambda: run_gateway_steps(
                        journey, token=service_api_token(graph), project_id=project_id,
@@ -2029,9 +2163,9 @@ def main() -> int:
                        project_b_id=(service_project_b(graph).get("projectBId", "")
                                      if graph.states.get("fixtures-installed", {}).get("passed") is True else ""),
                        project_b_root=(service_project_b(graph).get("projectBRoot", "")
-                                       if graph.states.get("fixtures-installed", {}).get("passed") is True else "")),
-                   cases=["S-017.1", "S-017.2", "S-017.3", "S-017.4", "S-017.5",
-                          "S-018.1", "S-018.2", "S-018.3", "S-189.2",
+                                       if graph.states.get("fixtures-installed", {}).get("passed") is True else ""),
+                       include_provider_steps=False),
+                   cases=["S-189.2",
                           "S-189.3", "S-189.4", "S-189.5", "S-189.6", "S-189.7", "S-190.1", "S-190.2"],
                    record_empty_success=False)
         graph.dispatch_step("discover platform adapter method catalog", "gateway-extra", "gateway-extra",

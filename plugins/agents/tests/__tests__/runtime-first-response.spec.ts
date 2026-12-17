@@ -1,0 +1,144 @@
+import { createDefaultPromptContextSelector } from '../../src/runtime/default-prompt-context-selector.js';
+import { createDefaultResponseRequirementsSelector } from '../../src/runtime/default-response-requirements-selector.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RuntimeEngine } from '../../src/runtime/index.js';
+import { AgentSDK } from '../../src/sdk/sdk.js';
+import { SessionArtifactStore } from '../../src/store/index.js';
+import { describe, expect, it, vi } from 'vitest';
+import { createDefaultTurnInterpreter } from '../../src/runtime/default-turn-interpreter.js';
+import { createKernelState } from '../../src/kernel/index.js';
+
+const calls = vi.hoisted(() => ({ complete: vi.fn(), chatWithTools: vi.fn() }));
+vi.mock('@kb-labs/sdk/hooks', () => ({ useLLM: () => calls }));
+
+describe('first response preparation', () => {
+  // case: S-364.20
+  it('prepares arbitrary turns without auxiliary provider requests', async () => {
+    const state = createKernelState({ sessionId: 'session', workingDir: '/tmp/project', mode: 'execute', task: 'Investigate the unexpected behavior in the service' });
+    await createDefaultTurnInterpreter().interpret({ mode: 'assistant', message: 'Investigate the unexpected behavior in the service', kernel: state });
+    const requirements = await createDefaultResponseRequirementsSelector().select({ state, messages: [], task: 'Investigate the unexpected behavior in the service' });
+    await createDefaultPromptContextSelector().select({ state, messages: [{ role: 'user', content: 'Investigate the unexpected behavior in the service' }], responseRequirements: requirements });
+    expect(calls.chatWithTools).not.toHaveBeenCalled();
+    expect(calls.complete).not.toHaveBeenCalled();
+  });
+  // case: S-364.20
+  it('reuses requirements for direct-answer checks and prompt projection in the same turn', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agent-selector-cache-'));
+    try {
+      const sdk = new AgentSDK();
+      const select = vi.fn(async () => ({
+        requirements: { allowsMemoryOnlyRecall: true, needsDirectToolEvidence: false,
+          needsFileBackedClaims: false, allowsInference: true, maxUnsupportedClaims: 0 },
+        rationale: 'Test',
+      }));
+      sdk.registerResponseRequirementsSelector({ id: 'test-selector', select });
+      const runtime = new RuntimeEngine(sdk, new SessionArtifactStore(dir));
+      await runtime.loadOrCreateKernel({ sessionId: 'session', workingDir: dir, mode: 'execute', task: 'Investigate the unexpected behavior in the service' });
+      await runtime.tryResolveDirectAnswer([]);
+      await runtime.projectPrompt([]);
+      expect(select).toHaveBeenCalledTimes(1);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+  // case: S-364.20
+  it('uses the registered prompt selector instead of overwriting it with the default', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agent-selector-precedence-'));
+    try {
+      const sdk = new AgentSDK();
+      const select = vi.fn(async () => ({
+        includeObjective: false, includeSessionRollup: false, includeConstraints: false,
+        includeRoutingHints: false, includeCorrections: false, includeDecisions: false,
+        includeEvidence: false, includePreviousRunToolUsage: false, includePreviousRunHandoff: false,
+        includeWorkingSummary: false, includePendingActions: false, correctionWindow: 0,
+        decisionWindow: 0, evidenceWindow: 0, toolUsageWindow: 0, pendingActionWindow: 0,
+        rationale: 'Custom selection',
+      }));
+      sdk.registerPromptContextSelector({ id: 'custom', select });
+      const runtime = new RuntimeEngine(sdk, new SessionArtifactStore(dir));
+      await runtime.loadOrCreateKernel({ sessionId: 'session', workingDir: dir, mode: 'execute', task: 'Discuss the result' });
+      const prompt = await runtime.projectPrompt([]);
+      expect(select).toHaveBeenCalledOnce();
+      expect(prompt).not.toContain('# Objective');
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  // case: S-364.20
+  it('preserves working context for ordinary follow-ups while retaining recall selection', async () => {
+    const state = createKernelState({ sessionId: 'session', workingDir: '/tmp/project', mode: 'assistant', task: 'Tell me more' });
+    const selector = createDefaultPromptContextSelector();
+    const requirements = await createDefaultResponseRequirementsSelector().select({ state, messages: [], task: 'Tell me more' });
+    const ordinary = await selector.select({ state, messages: [{ role: 'user', content: 'Tell me more' }], responseRequirements: requirements });
+    expect(ordinary.includeWorkingSummary).toBe(true);
+    const recall = await selector.select({ state, messages: [{ role: 'user', content: 'Which files did you read?' }],
+      responseRequirements: await createDefaultResponseRequirementsSelector().select({ state, messages: [], task: 'Which files did you read?' }) });
+    expect(recall.includeWorkingSummary).toBe(false);
+    expect(recall.includeEvidence).toBe(true);
+  });
+  // case: S-364.20
+  it('uses custom response requirements when provided', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agent-requirements-precedence-'));
+    try {
+      const sdk = new AgentSDK();
+      sdk.registerResponseRequirementsSelector({ id: 'custom', select: () => ({
+        requirements: { allowsMemoryOnlyRecall: false, needsDirectToolEvidence: false,
+          needsFileBackedClaims: false, allowsInference: true, maxUnsupportedClaims: 3 },
+        rationale: 'Custom requirements',
+      }) });
+      const runtime = new RuntimeEngine(sdk, new SessionArtifactStore(dir));
+      await runtime.loadOrCreateKernel({ sessionId: 'session', workingDir: dir, mode: 'execute', task: 'Explain architecture' });
+      await runtime.projectPrompt([]);
+      expect(runtime.getLastResponseRequirements()?.rationale).toBe('Custom requirements');
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+  // case: S-364.20
+  it('uses the default turn interpreter only when registered interpreters decline', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agent-interpreter-precedence-'));
+    try {
+      const sdk = new AgentSDK();
+      sdk.registerTurnInterpreter({ id: 'custom', supports: () => true, interpret: () => ({
+        kind: 'follow_up', shouldPersist: false, confidence: 0.4, rationale: 'Custom interpretation',
+      }) });
+      const runtime = new RuntimeEngine(sdk, new SessionArtifactStore(dir));
+      const state = await runtime.loadOrCreateKernel({ sessionId: 'session', workingDir: dir, mode: 'execute', task: 'From now on do not change files' });
+      expect(state.memory.pendingActions).toHaveLength(0);
+      expect(state.constraints).toHaveLength(0);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+  // case: S-364.20
+  it('compacts long sessions without a hidden model request on completion', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agent-rollup-latency-'));
+    try {
+      const store = new SessionArtifactStore(dir);
+      const runtime = new RuntimeEngine(new AgentSDK(), store);
+      await runtime.loadOrCreateKernel({ sessionId: 'session', workingDir: dir, mode: 'execute', task: 'Discuss the result' });
+      vi.spyOn(store, 'countArtifactLines').mockImplementation(async (_id, name) => name === 'turns.jsonl' ? 8 : 0);
+      await runtime.completeRun({ sessionId: 'session', mode: 'execute', summary: 'Completed' });
+      expect(calls.complete).not.toHaveBeenCalled();
+      expect(runtime.getKernel()?.rollup?.summary).toBeTruthy();
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+  // case: S-364.20
+  it('does not persist incidental words in ordinary follow-ups as lasting instructions', async () => {
+    const interpreter = createDefaultTurnInterpreter();
+    for (const message of ['Теперь расскажи только про второй вариант', 'Do not include the first example in this answer.']) {
+      const result = await interpreter.interpret({ mode: 'assistant', message, kernel: null });
+      expect(result?.shouldPersist).toBe(false);
+    }
+    const explicit = await interpreter.interpret({ mode: 'assistant', message: 'From now on, do not modify files without asking.', kernel: null });
+    expect(explicit).toMatchObject({ shouldPersist: true, persistenceKind: 'constraint' });
+  });
+  // case: S-364.18
+  it('does not persist kernel state for each streamed chunk', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agent-stream-state-'));
+    try {
+      const store = new SessionArtifactStore(dir);
+      const runtime = new RuntimeEngine(new AgentSDK(), store);
+      await runtime.loadOrCreateKernel({ sessionId: 'session', workingDir: dir, mode: 'execute', task: 'hello' });
+      const save = vi.spyOn(store, 'saveKernelState');
+      await runtime.recordEvent({ type: 'llm:stream', agentId: 'agent', sessionId: 'session',
+        timestamp: new Date().toISOString(), data: { chunk: 'Hello' } });
+      expect(save).not.toHaveBeenCalled();
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+});

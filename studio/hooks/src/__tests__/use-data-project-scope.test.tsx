@@ -26,6 +26,56 @@ function createWrapper(projectId: string | null) {
 }
 
 describe('Studio plugin REST project scope', () => {
+  // case: S-121.8
+  it('shows an opted-out read failure without retrying', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: false, error: {
+        code: 'KB_ANALYTICS_STATS_UNSUPPORTED', message: 'Statistics unavailable', hint: 'Configure analytics',
+      } }), { status: 501 }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 2, retryDelay: 1 } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    try {
+      const { result } = renderHook(() => useData('/v1/plugins/analytics/overview', { retry: false }), { wrapper });
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(result.current.error?.message).toContain('KB_ANALYTICS_STATS_UNSUPPORTED');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchMock.mockRestore();
+      client.clear();
+    }
+  });
+  it('surfaces public mutation errors and falls back without exposing arbitrary response bodies', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, error: { message: 'Message rejected by host' } }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ secret: 'private diagnostic' }), { status: 500, statusText: 'Server Error' }));
+    try {
+      const { result } = renderHook(() => useMutateData<{ message: string }, unknown>('/v1/plugins/commit/generate'), { wrapper: createWrapper('project-a') });
+      await expect(result.current.mutateAsync({ message: 'hello' })).rejects.toThrow('Message rejected by host');
+      await expect(result.current.mutateAsync({ message: 'hello' })).rejects.toThrow('failed: 500 Server Error');
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+  // case: S-121.8
+  it('surfaces public catalog guidance for failed reads and hides arbitrary response bodies', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, error: {
+        code: 'KB_ANALYTICS_STATS_UNSUPPORTED', message: 'Statistics unavailable', hint: 'Configure analytics',
+      } }), { status: 501 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ secret: 'private diagnostic' }), { status: 500 }));
+    try {
+      const first = renderHook(() => useData('/v1/plugins/analytics/overview'), { wrapper: createWrapper('project-a') });
+      await waitFor(() => expect(first.result.current.error?.message).toContain('KB_ANALYTICS_STATS_UNSUPPORTED'));
+      expect(first.result.current.error?.message).toContain('Configure analytics');
+      const second = renderHook(() => useData('/v1/plugins/analytics/overview'), { wrapper: createWrapper('project-b') });
+      await waitFor(() => expect(second.result.current.isError).toBe(true));
+      expect(second.result.current.error?.message).not.toContain('private diagnostic');
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
   it('routes plugin reads through the active project and keeps global reads unscoped', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ options: [] }), { status: 200 }));
     try {

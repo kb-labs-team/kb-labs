@@ -8,6 +8,7 @@ import {
   type IServiceTransport,
 } from "@kb-labs/core-platform";
 import { requireProjectContext, resolveDeploymentTopology } from "@kb-labs/core-runtime";
+import { loadEffectiveConfig } from "@kb-labs/core-config";
 import {
   createInMemoryDocumentDatabase,
   createInMemoryKVStore,
@@ -515,6 +516,7 @@ export async function startGateway(
     options.projectServices,
     options.projectServiceTransport,
     options.readinessControlAddress,
+    (await loadEffectiveConfig({ platformRoot }))?.data,
   );
 
   // 11. Listen

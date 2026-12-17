@@ -29,6 +29,11 @@ export const manifest: AdapterManifest = {
     },
   },
   configSchema: {
+    reasoningEffortSupported: {
+      type: "boolean",
+      default: false,
+      description: "Enable reasoning effort for a compatible configured model",
+    },
     apiKey: {
       type: "string",
       required: true,

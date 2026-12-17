@@ -5,7 +5,7 @@ import { loadPageComponent } from './widget-loader.js';
 import { PageErrorBoundary } from './page-error-boundary.js';
 import { PluginErrorUI } from './plugin-error-ui.js';
 import { normalizeStudioFailure, recordStudioFailure, type StudioFailure } from './error-contract.js';
-import { PageContextProvider, ProjectScopeProvider, type PageContext, getAntDesignTokens, getAntDesignComponents } from '@kb-labs/studio-hooks';
+import { PageContextProvider, ProjectScopeProvider, type PageContext, createStudioTheme } from '@kb-labs/studio-hooks';
 import { EventBusProvider } from '@kb-labs/studio-event-bus';
 
 export interface PageContainerProps {
@@ -48,10 +48,7 @@ export function PageContainer({
   const [loading, setLoading] = useState(true);
   const [retryKey, setRetryKey] = useState(0);
 
-  const themeConfig = useMemo(() => ({
-    token: getAntDesignTokens(),
-    components: getAntDesignComponents(),
-  }), []);
+  const themeConfig = useMemo(createStudioTheme, []);
 
   useEffect(() => {
     let cancelled = false;

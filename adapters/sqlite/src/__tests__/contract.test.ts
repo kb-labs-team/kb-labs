@@ -11,6 +11,12 @@
  * to have in `core/platform`, not here.
  */
 
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import type { BaseDocument } from '@kb-labs/sdk';
+
 import {
   runDocumentDatabaseContract,
   runKVStoreContract,
@@ -37,4 +43,75 @@ runKVStoreContract({
       filename: ':memory:',
       ttlSweepIntervalMs: 0,
     }),
+});
+
+it.each(['commit', 'rollback'])('keeps later document writes atomic after transaction %s', async (outcome) => {
+  interface TestDocument extends BaseDocument {
+    name: string;
+  }
+
+  const db = await createSqliteDocumentDatabase({ filename: ':memory:', ttlSweepIntervalMs: 0 });
+  const collection = 'transaction_exit';
+  try {
+    await db.ensureCollection(collection, { indexes: [{ path: 'name', unique: true }] });
+    await db.insertOne<TestDocument>(collection, { name: 'one' });
+    await db.insertOne<TestDocument>(collection, { name: 'two' });
+    const transaction = db.transaction(async (tx) => {
+      await tx.count(collection, {});
+      if (outcome === 'rollback') { throw new Error('test rollback'); }
+    });
+    if (outcome === 'rollback') {
+      await expect(transaction).rejects.toThrow('test rollback');
+    } else {
+      await transaction;
+    }
+
+    await expect(db.updateMany<TestDocument>(collection, {}, { $set: { name: 'duplicate' } })).rejects.toThrow();
+    const remaining = await db.find<TestDocument>(collection, {}, { sort: { name: 1 } });
+    expect(remaining.map((record) => record.name)).toEqual(['one', 'two']);
+  } finally {
+    await db.close();
+  }
+});
+
+it.each([true, false])('commits conditional writes independently of a rolled-back transaction (same client: %s)', async (sameClient) => {
+  interface TestDocument extends BaseDocument {
+    status: string;
+  }
+
+  const root = await mkdtemp(join(tmpdir(), 'kb-doc-cas-'));
+  const config = { filename: join(root, 'test.sqlite'), ttlSweepIntervalMs: 0 };
+  const db = createSqliteDocumentDatabase(config);
+  const writer = sameClient ? db : createSqliteDocumentDatabase(config);
+  const collection = 'transaction_cas';
+  let enter!: () => void;
+  let resume!: () => void;
+  const entered = new Promise<void>((resolve) => { enter = resolve; });
+  const held = new Promise<void>((resolve) => { resume = resolve; });
+  try {
+    await db.ensureCollection(collection);
+    const record = await db.insertOne<TestDocument>(collection, { status: 'pending' });
+    const transaction = db.transaction(async (tx) => {
+      await tx.updateOne<TestDocument>(collection, { id: record.id }, { $set: { status: 'uncommitted' } });
+      enter();
+      await held;
+      throw new Error('test rollback');
+    });
+    const rolledBack = expect(transaction).rejects.toThrow('test rollback');
+    await Promise.race([entered, transaction]);
+    const update = writer.updateOne<TestDocument>(collection,
+      { id: record.id, status: 'pending' },
+      { $set: { status: 'claimed' } },
+    );
+    const committed = expect(update).resolves.toMatchObject({ status: 'claimed' });
+    resume();
+
+    await Promise.all([rolledBack, committed]);
+    await expect(db.findById<TestDocument>(collection, record.id)).resolves.toMatchObject({ status: 'claimed' });
+  } finally {
+    resume();
+    if (!sameClient) { await writer.close(); }
+    await db.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });

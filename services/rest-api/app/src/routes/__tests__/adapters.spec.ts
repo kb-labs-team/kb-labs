@@ -72,7 +72,8 @@ beforeEach(() => {
 
 describe('Adapter Analytics Routes - Date Range Support', () => {
   describe('GET /api/v1/adapters/llm/usage', () => {
-    it('should return LLM usage stats without date range', async () => {
+    // case: S-121.3
+    it('should return LLM usage stats with model breakdown after HTTP serialization', async () => {
       const completedEvents = [
         createMockEvent('llm.completion.completed', '2026-01-15T10:00:00Z', {
           model: 'gpt-4',
@@ -129,6 +130,9 @@ describe('Adapter Analytics Routes - Date Range Support', () => {
       expect(payload.data.totalRequests).toBe(2);
       expect(payload.data.totalTokens).toBe(450);
       expect(payload.data.totalCost).toBe(0.03);
+      expect(payload.data.byModel).toMatchObject({
+        'gpt-4': { requests: 2, totalTokens: 450 },
+      });
       expect(payload.data.errors).toBe(1);
       expect(mockAnalytics.getEvents).toHaveBeenCalledWith(
         expect.objectContaining({

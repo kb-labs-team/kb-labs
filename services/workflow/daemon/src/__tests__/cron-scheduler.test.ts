@@ -97,3 +97,34 @@ describe('CronScheduler project handler targets', () => {
     }));
   });
 });
+
+it('stops cron admission and waits for an already submitted invocation', async () => {
+  let entered!: () => void
+  let release!: () => void
+  const inside = new Promise<void>((resolve) => { entered = resolve })
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const submit = vi.fn(async () => { entered(); await gate; return { id: 'run' } })
+  const scheduler = new CronScheduler({
+    jobBroker: { submit } as unknown as JobBroker,
+    workflowEngine: {} as WorkflowEngine, logger: new NoOpLogger(),
+  })
+  scheduler.registerUserCron({
+    id: 'review', schedule: '0 2 * * *', handler: 'fixture', enabled: true,
+  } as UserCron)
+  const invocation = scheduler.triggerNow('review')
+  try {
+    await inside
+    let stopped = false
+    const stopping = scheduler.stop().then(() => { stopped = true })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(stopped).toBe(false)
+    release()
+    await Promise.all([invocation, stopping])
+    await expect(scheduler.triggerNow('review')).rejects.toThrow(/stopping|stopped/i)
+    expect(submit).toHaveBeenCalledOnce()
+  } finally {
+    release()
+    await invocation
+    await scheduler.stop()
+  }
+})

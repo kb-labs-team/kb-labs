@@ -69,7 +69,10 @@ describe('Registry adapter installation', () => {
       verificationKey: publicKey,
       resolveIdentity: vi.fn(async () => ({ status: 'found' as const, package: resolved })),
       resolve: vi.fn(async () => resolved),
-      install: vi.fn(async (): Promise<InstalledPackage> => ({ id: packageName, version, packageRoot, integrity })),
+      install: vi.fn(async (): Promise<InstalledPackage> => ({
+        id: packageName, version, packageRoot, integrity,
+        artifactSha256: createHash('sha256').update('artifact bytes').digest('hex'),
+      })),
       remove: vi.fn(async () => undefined),
       commitInstall: vi.fn(async () => undefined),
       rollbackInstall: vi.fn(async () => undefined),
@@ -186,6 +189,7 @@ describe('Registry adapter installation', () => {
     const priorEntry = createMarketplaceEntry({
       source: 'marketplace', version: '1.0.0', integrity: 'sha256-prior', primaryKind: 'adapter',
       provides: ['adapter'], package: packageName, resolvedPath: path.join('node_modules', packageName),
+      artifactSha256: 'a'.repeat(64),
       marketplaceSource: 'registry', signatureStatus: 'verified', trust: 'trusted',
     });
     await addToMarketplaceLock(root, canonicalIdentity, priorEntry);

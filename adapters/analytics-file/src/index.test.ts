@@ -24,6 +24,42 @@ describe("FileAnalytics - Manifest-based Context Injection", () => {
     }
   });
 
+  // case: S-370.4
+  it("isolates agent run categories and counts known usage", async () => {
+    const analytics = createAdapter({ baseDir: testDir }, {}) as IAnalytics;
+    await analytics.track('llm.completion.completed', { runId: 'run-a', usageCategory: 'main', totalTokens: 10 });
+    await analytics.track('llm.completion.completed', { runId: 'run-a', usageCategory: 'safety' });
+    await analytics.track('llm.completion.completed', { runId: 'run-b', usageCategory: 'child', totalTokens: 100 });
+    const rows = await analytics.getDailyStats!({ type: 'llm.completion.completed', payloadRunId: 'run-a',
+      groupBy: 'day', breakdownBy: 'payload.usageCategory', metrics: ['totalTokens', 'usageCount'] });
+    expect(rows.reduce((count, row) => count + row.count, 0)).toBe(2);
+    expect(rows.find(row => row.breakdown === 'main')?.metrics).toMatchObject({ totalTokens: 10, usageCount: 1 });
+    expect(rows.find(row => row.breakdown === 'safety')?.metrics?.usageCount).toBe(0);
+  });
+
+  // case: S-121.9
+  it("aggregates the full UTC period with explicit pricing coverage", async () => {
+    const analytics = createAdapter({ baseDir: testDir }, {}) as IAnalytics;
+    for (let i = 0; i < 101; i++) {
+      await analytics.track("llm.completion.completed", { model: "A", pricedCount: 1, pricedCostUsd: 2 });
+    }
+    const rows = await analytics.getDailyStats!({ type: "llm.completion.completed", breakdownBy: "payload.model",
+      metrics: ["pricedCount", "pricedCostUsd"], groupBy: "day" });
+    expect(rows.reduce((n, r) => n + r.count, 0)).toBe(101);
+    expect(rows[0]?.metrics).toMatchObject({ pricedCount: 101, pricedCostUsd: 202 });
+  });
+
+  // case: S-121.13
+  it("aggregates explicit embedding pricing and token coverage", async () => {
+    const analytics = createAdapter({ baseDir: testDir }, {}) as IAnalytics;
+    await analytics.track("embeddings.embed.completed", { totalTokens: 10, pricedCount: 1, pricedCostUsd: 0 });
+    await analytics.track("embeddings.embed.completed", { totalTokens: 20, pricedCount: 1, pricedCostUsd: 2 });
+    await analytics.track("embeddings.embed.completed", { pricedCount: 0 });
+    const rows = await analytics.getDailyStats!({ type: "embeddings.embed.completed",
+      metrics: ["pricedCount", "pricedCostUsd", "totalTokens"], groupBy: "day" });
+    expect(rows[0]?.metrics).toMatchObject({ pricedCount: 2, pricedCostUsd: 2, totalTokens: 30 });
+  });
+
   // case: S-211.5
   it("surfaces analytics directory read errors instead of returning empty data", async () => {
     const invalidDir = path.join(testDir, 'not-a-directory');

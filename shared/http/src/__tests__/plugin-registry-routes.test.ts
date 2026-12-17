@@ -71,7 +71,8 @@ describe('plugin registry routes', () => {
         studio: {
           version: 2,
           remoteName: 'testPlugin',
-          pages: [{ id: 'test.home', title: 'Test', route: '/p/test', entry: './Test' }],
+          panel: { entry: './Panel', attentionEntry: './Attention' },
+          pages: [{ id: 'test.home', title: 'Test', route: '/p/test', entry: './Test', queryKeys: ['filter'] }],
           menus: [{ id: 'test', label: 'Test', target: 'test.home' }],
         },
       },
@@ -93,7 +94,8 @@ describe('plugin registry routes', () => {
       displayName: 'Test Plugin',
       pluginVersion: '1.2.3',
       remoteName: 'testPlugin',
-      pages: [{ id: 'test.home', route: '/p/test' }],
+      panel: { entry: './Panel', attentionEntry: './Attention' },
+      pages: [{ id: 'test.home', route: '/p/test', queryKeys: ['filter'] }],
     });
     expect('widgetBundleDir' in studioRegistry.plugins[0]!).toBe(false);
 

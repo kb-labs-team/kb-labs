@@ -72,6 +72,8 @@ export interface GatewayProjectCommandRequest {
   pluginId: string;
   /** Canonical command path selected from the host's project catalog. */
   commandPath: string;
+  /** Absolute CLI working directory, independently verified against the selected project by the Host. */
+  cwd?: string;
   /** Bounded positional arguments and declared flags. */
   input: { argv: string[]; flags: Record<string, unknown> };
   timeoutMs?: number;

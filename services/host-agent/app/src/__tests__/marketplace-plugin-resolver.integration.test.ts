@@ -7,6 +7,8 @@ import { createEmptyLock, createMarketplaceEntry, writeMarketplaceLock } from '@
 import { createExtensionStore, PnpmInstaller } from '@kb-labs/core-extension-store';
 import { LocalPluginResolver } from '../handlers/local-plugin-resolver.js';
 
+const FIXTURE_ARTIFACT_SHA256 = 'a'.repeat(64);
+
 describe('Host Agent Marketplace command resolver', () => {
   let root: string | undefined;
   const previousKbHome = process.env.KB_HOME;
@@ -61,6 +63,7 @@ describe('Host Agent Marketplace command resolver', () => {
     lock.plugins[pluginId] = createMarketplaceEntry({
       version,
       integrity: installed.entry.integrity,
+      artifactSha256: installed.entry.artifactSha256 ?? FIXTURE_ARTIFACT_SHA256,
       source: 'marketplace',
       package: pluginId,
       primaryKind: 'plugin',

@@ -53,6 +53,7 @@
     "@kb-labs/plugin-execution": "workspace:*",
     "@kb-labs/plugin-runtime": "workspace:*",
     "@kb-labs/shared-cli-ui": "workspace:*",
+    "@kb-labs/shared-daemon": "workspace:*",
     "@kb-labs/shared-command-kit": "workspace:*",
     "@kb-labs/sdk": "workspace:*",
     "@kb-labs/workflow-artifacts": "workspace:*",

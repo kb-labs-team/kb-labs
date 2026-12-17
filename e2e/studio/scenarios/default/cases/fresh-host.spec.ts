@@ -35,21 +35,22 @@ test('Studio lists and loads the selected project’s Commit contribution @S-123
     if (pathname.endsWith('/studio/registry')) { registryRequests.push(pathname) }
   })
   await openAdminStudio(page)
-  const activeProject = page.getByRole('combobox', { name: 'Active project' })
-  await activeProject.press('ArrowDown')
-  await page.locator('.ant-select-dropdown:visible').getByText(projectAName!, { exact: true }).click()
+  const activeProject = page.getByRole('button', { name: /Active project:/ })
+  await activeProject.click()
+  await page.getByRole('menuitem', { name: projectAName!, exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Apps', exact: true }).click()
   await expect(page.getByRole('menuitem', { name: 'Commit', exact: true })).toHaveCount(0)
   await expect(page.getByRole('menuitem', { name: 'Agent', exact: true })).toBeVisible()
-  await activeProject.press('ArrowDown')
-  await page.locator('.ant-select-dropdown:visible').getByText(projectBName!, { exact: true }).click()
-  await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectBName! }).first()).toHaveText(projectBName!)
+  await activeProject.click()
+  await page.getByRole('menuitem', { name: projectBName!, exact: true }).click()
+  await expect(page.getByRole('button', { name: `Active project: ${projectBName!}` })).toBeVisible()
   const widget = page.waitForResponse(response => new URL(response.url()).pathname ===
     projectServicePath(projectBId!, 'rest', 'plugins/@kb-labs/commit/widgets/remoteEntry.js'))
   await page.getByRole('menuitem', { name: 'Commit', exact: true }).click()
   expect((await widget).ok()).toBe(true)
   await expect(page.getByRole('tab', { name: 'Commit Plan', exact: true })).toBeVisible()
-  await activeProject.press('ArrowDown')
-  await page.locator('.ant-select-dropdown:visible').getByText(projectAName!, { exact: true }).click()
+  await activeProject.click()
+  await page.getByRole('menuitem', { name: projectAName!, exact: true }).click()
   await expect(page.getByRole('menuitem', { name: 'Commit', exact: true })).toHaveCount(0)
   await expect(page.getByRole('tab', { name: 'Commit Plan', exact: true })).toHaveCount(0)
   expect(registryRequests).toContain(projectServicePath(projectBId!, 'rest', 'studio/registry'))
@@ -68,7 +69,7 @@ test('local Studio opens Dashboard @S-020.1 @S-125.1', async ({ page }) => {
   await page.goto(`${GATEWAY}/`)
   await expect(page).not.toHaveURL(/\/login$/)
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
-  for (const item of ['Dashboard', 'Projects', 'Workflows', 'Marketplace', 'Analytics', 'Observability']) {
+  for (const item of ['Dashboard', 'Projects', 'Workflows', 'Marketplace', 'Observability']) {
     await expect(page.getByRole('menuitem', { name: new RegExp(`${item}$`) })).toBeVisible()
   }
 })
@@ -112,7 +113,7 @@ test('secured admin login opens Dashboard @S-020.3 @S-125.3', async ({ page }) =
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: /Projects$/ })).toBeVisible()
   await expect(page.getByText(process.env.KB_STUDIO_ADMIN_EMAIL!, { exact: true }).first()).toBeVisible()
-  await expect(page.getByRole('combobox', { name: 'Active project' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Active project:/ })).toBeVisible()
   await expect(page.getByText(projectName!, { exact: true }).first()).toBeVisible()
 })
 
@@ -139,18 +140,75 @@ test('Studio navigation opens first-tier pages @S-020.6 @S-125.2', async ({ page
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
   expect(projectName, 'KB_STUDIO_PROJECT_NAME must identify the registered project').toBeTruthy()
-  await page.addInitScript((id) => localStorage.setItem('kb.workflow.projectId', id), projectId)
+  await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId)
   await openAdminStudio(page)
   for (const [route, heading] of [
     ['/projects', 'Projects'],
     ['/p/workflows/definitions', 'Workflow Definitions'],
     ['/marketplace', 'Marketplace'],
-    ['/analytics/overview', 'Analytics Overview'],
+    ['/p/analytics/overview', 'Analytics Overview'],
     ['/observability/logs', 'Logs'],
   ]) {
     await page.goto(`${GATEWAY}${route}`)
     await expect(page.getByRole('heading', { name: heading, exact: true }).first()).toBeVisible()
     await expect(page.getByText(projectName!, { exact: true }).first()).toBeVisible()
+  }
+})
+
+test('Studio filters the installed plugin failure record @S-270.4', async ({ page }) => {
+  test.skip(!enabled, 'Enabled by the fresh-host journey hook')
+  const pluginId = process.env.KB_STUDIO_LOG_PLUGIN_ID
+  const executionId = process.env.KB_STUDIO_LOG_EXECUTION_ID
+  const correlationId = process.env.KB_STUDIO_LOG_CORRELATION_ID
+  const runId = process.env.KB_STUDIO_LOG_RUN_ID
+  const message = process.env.KB_STUDIO_LOG_MESSAGE
+  expect(pluginId, 'The installed Journey must pass the real plugin ID').toBeTruthy()
+  expect(executionId, 'The installed Journey must pass the real execution ID').toBeTruthy()
+  expect(correlationId, 'The installed Journey must pass the real correlation ID').toBeTruthy()
+  expect(message, 'The installed Journey must pass the real log message').toBeTruthy()
+  expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
+  await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId)
+  await openAdminStudio(page)
+
+  const query = new URLSearchParams({
+    mode: 'history',
+    projectId: projectId!,
+    executionId: executionId!,
+    ...(runId ? { runId } : {}),
+  })
+  const initialQuery = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname.endsWith('/rest/logs')
+      && url.searchParams.get('executionId') === executionId
+      && url.searchParams.get('runId') === (runId || null)
+  })
+  await page.goto(`${GATEWAY}/observability/logs?${query}`)
+  await initialQuery
+  await expect(page.getByRole('heading', { name: 'Logs', exact: true })).toBeVisible()
+
+  const filteredQuery = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname.endsWith('/rest/logs')
+      && url.searchParams.get('plugin') === pluginId
+      && url.searchParams.get('executionId') === executionId
+      && url.searchParams.get('runId') === (runId || null)
+      && url.searchParams.get('level') === 'error'
+  })
+  await page.getByText('All levels', { exact: true }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('Error', { exact: true }).click()
+  await page.getByText('All plugins', { exact: true }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText(pluginId!, { exact: true }).click()
+
+  const response = await filteredQuery
+  expect(response.ok()).toBe(true)
+  await expect(page.getByText('Historical Logs', { exact: true })).toBeVisible()
+  const matchingRow = page.getByRole('button').filter({ hasText: message! }).first()
+  await expect(matchingRow).toBeVisible()
+  await matchingRow.click()
+  await expect(page.getByText(correlationId!, { exact: false }).last()).toBeVisible()
+  await expect(page.getByText(executionId!, { exact: false }).last()).toBeVisible()
+  if (runId) {
+    await expect(page.getByText(runId, { exact: false }).last()).toBeVisible()
   }
 })
 
@@ -161,11 +219,13 @@ test('fresh-host analytics uses durable default history @S-121.6', async ({ page
   await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId)
   await openAdminStudio(page)
 
-  const statsResponse = page.waitForResponse(response => response.url().includes('/analytics/stats'))
-  await page.goto(`${GATEWAY}/analytics/overview`)
+  const statsResponse = page.waitForResponse(response => response.url().includes('/plugins/analytics/overview'))
+  await page.getByRole('menuitem', { name: 'Apps', exact: true }).click()
+  await expect(page.getByRole('menu', { name: 'Apps' }).getByText('Analytics', { exact: true })).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Overview', exact: true }).click()
   const stats = await (await statsResponse).json()
-  expect(stats.data.totalEvents).toEqual(expect.any(Number))
-  expect(stats.data.persistence).toEqual({ kind: 'durable' })
+  expect(stats.data.stats.totalEvents).toEqual(expect.any(Number))
+  expect(stats.data.stats.persistence).toEqual({ kind: 'durable' })
   await expect(page.getByRole('heading', { name: 'Analytics Overview', exact: true })).toBeVisible()
   await expect(page.getByText('Total Events', { exact: true })).toBeVisible()
   await expect(page.getByText(analyticsPersistenceNotice!.message, { exact: true })).toHaveCount(0)
@@ -187,9 +247,28 @@ test('member lacks user administration navigation @S-108.1', async ({ browser })
   const context = await browser.newContext()
   const memberPage = await context.newPage()
   await signIn(memberPage, process.env.KB_STUDIO_MEMBER_EMAIL!, process.env.KB_STUDIO_MEMBER_PASSWORD!)
-  await expect(memberPage.getByRole('menuitem', { name: /Settings$/ })).toHaveCount(0)
+  await expect(memberPage.getByRole('menuitem', { name: /Settings$/ })).toBeVisible()
+  await memberPage.getByRole('menuitem', { name: /Settings$/ }).click()
+  await expect(memberPage).toHaveURL(/\/settings$/)
+  await expect(memberPage.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
+  await expect(memberPage.getByRole('menuitem', { name: /Administration$/ })).toHaveCount(0)
   await expect(memberPage.getByRole('menuitem', { name: /Users$/ })).toHaveCount(0)
   await expect(memberPage.getByRole('menuitem', { name: /Invites$/ })).toHaveCount(0)
+  const platformRequests: string[] = []
+  memberPage.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (/\/api\/v1\/admin\/(?:platform\/config|routes)(?:\/|$)/.test(path)) platformRequests.push(path)
+  })
+  for (const route of ['/admin/platform/configuration', '/admin/api-routes']) {
+    await memberPage.goto(`${GATEWAY}${route}`)
+    await expect(memberPage.getByTestId('forbidden-page')).toBeVisible()
+    await expect(memberPage.getByText('You do not have permission to view this page.')).toBeVisible()
+  }
+  expect(platformRequests).toEqual([])
+  for (const route of ['/api/v1/admin/platform/config', '/api/v1/admin/routes']) {
+    const response = await memberPage.request.get(`${GATEWAY}${route}`)
+    expect([401, 403]).toContain(response.status())
+  }
   await context.close()
 })
 
@@ -220,7 +299,7 @@ test('member retains project access @S-108.3', async ({ browser }) => {
 async function assertSelectedProjectDashboard(page: import('@playwright/test').Page) {
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
   expect(projectName, 'KB_STUDIO_PROJECT_NAME must identify the registered project').toBeTruthy()
-  await page.addInitScript((id) => localStorage.setItem('kb.workflow.projectId', id), projectId)
+  await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId)
   await openAdminStudio(page)
   await expect(page.getByText(projectName!, { exact: true }).first()).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Intelligence Dashboard', exact: true })).toBeVisible()
@@ -234,6 +313,27 @@ async function assertSelectedProjectDashboard(page: import('@playwright/test').P
 test('local selected project keeps dashboard platform scoped @S-120.2', async ({ page }) => {
   test.skip(!enabled || mode !== 'local', 'Enabled in the local fresh-host journey')
   await assertSelectedProjectDashboard(page)
+})
+
+test('Studio-only profile selects a registered project from the dashboard @S-348.4', async ({ page }) => {
+  test.skip(process.env.KB_STUDIO_COMPONENT_SELECTION_PROFILE !== 'studio-only',
+    'Enabled for the installed Studio-only component profile')
+  const projectId = process.env.KB_STUDIO_PROJECT_ID
+  const projectName = process.env.KB_STUDIO_PROJECT_NAME
+  const otherProjectId = process.env.KB_STUDIO_OTHER_PROJECT_ID
+  expect(projectId, 'the installed project ID must be provided').toBeTruthy()
+  expect(projectName, 'the installed project name must be provided').toBeTruthy()
+  expect(otherProjectId, 'a second registered project must make project selection observable').toBeTruthy()
+  await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), otherProjectId!)
+  await page.goto(`${GATEWAY}/`)
+  const selector = page.getByRole('button', { name: /Active project:/ })
+  await expect(selector).toBeVisible()
+  await selector.click()
+  await page.getByRole('menuitem', { name: projectName!, exact: true }).click()
+  await expect(page.getByRole('button', { name: `Active project: ${projectName!}` })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Intelligence Dashboard', exact: true })).toBeVisible()
+  await expect(page.getByText('Gateway health', { exact: true })).toBeVisible()
+  await expect(page.getByText('Healthy', { exact: true })).toBeVisible()
 })
 
 test('secured selected project keeps dashboard platform scoped @S-120.4', async ({ page }) => {
@@ -278,7 +378,7 @@ test('dashboard explains degraded and not-ready gateway states @S-120.5', async 
 test('notifications show empty and error log states @S-120.6', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project').toBeTruthy()
-  await page.addInitScript((id) => localStorage.setItem('kb.workflow.projectId', id), projectId)
+  await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId)
   let sendError = false
   await page.route('**/logs/stream**', route => {
     const event = sendError
@@ -313,7 +413,7 @@ test('notifications show empty and error log states @S-120.6', async ({ page }) 
   await expect(page).toHaveURL(/\/observability\/logs\/fixture-log-1206$/)
 })
 
-test('project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3', async ({ page }) => {
+test('project selector scopes data and restores the active project @S-046.1 @S-046.2 @S-046.3 @S-196.5', async ({ page }) => {
   test.skip(!enabled, 'Enabled by the fresh-install journey hook')
   expect(projectId, 'KB_STUDIO_PROJECT_ID must identify the registered project A').toBeTruthy()
   const projectBId = process.env.KB_STUDIO_PROJECT_B_ID
@@ -322,11 +422,16 @@ test('project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3', as
   expect(projectBId, 'KB_STUDIO_PROJECT_B_ID must identify the registered project B').toBeTruthy()
   expect(projectAName, 'KB_STUDIO_PROJECT_A_NAME must come from real fixture setup').toBeTruthy()
   expect(projectBName, 'KB_STUDIO_PROJECT_B_NAME must come from real fixture setup').toBeTruthy()
+  const registryRequests: string[] = []
+  page.on('request', request => {
+    const { pathname } = new URL(request.url())
+    if (request.method() === 'GET' && pathname.endsWith('/rest/studio/registry')) registryRequests.push(pathname)
+  })
   await openAdminStudio(page)
-  const activeProject = page.getByRole('combobox', { name: 'Active project' })
-  await activeProject.press('ArrowDown')
-  await page.locator('.ant-select-dropdown:visible').getByText(projectAName!, { exact: true }).click()
-  await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectAName! }).first()).toHaveText(projectAName!)
+  const activeProject = page.getByRole('button', { name: /Active project:/ })
+  await activeProject.click()
+  await page.getByRole('menuitem', { name: projectAName!, exact: true }).click()
+  await expect(page.getByRole('button', { name: `Active project: ${projectAName!}` })).toBeVisible()
   await page.goto(`${GATEWAY}/plugins`)
   await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
   await expect(page.getByText('@kb-labs/agents', { exact: true })).toBeVisible()
@@ -334,9 +439,9 @@ test('project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3', as
   await expect(page.getByText(projectAName!, { exact: true }).first()).toBeVisible()
   await expect(page.getByRole('row')).toHaveCount(2)
   await expect(page.getByText(/adapter settings/i)).toHaveCount(0)
-  await activeProject.press('ArrowDown')
-  await page.locator('.ant-select-dropdown:visible').getByText(projectBName!, { exact: true }).click()
-  await expect(page.locator('.ant-select-selection-item').filter({ hasText: projectBName! }).first()).toHaveText(projectBName!)
+  await activeProject.click()
+  await page.getByRole('menuitem', { name: projectBName!, exact: true }).click()
+  await expect(page.getByRole('button', { name: `Active project: ${projectBName!}` })).toBeVisible()
   await page.goto(`${GATEWAY}/plugins`)
   await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
   await expect(page.getByText('@kb-labs/agents', { exact: true })).toBeVisible()
@@ -344,6 +449,25 @@ test('project selector scopes plugin attachments @S-046.1 @S-046.2 @S-046.3', as
   await expect(page.getByText(projectBName!, { exact: true }).first()).toBeVisible()
   await expect(page.getByRole('row')).toHaveCount(3)
   await expect(page.getByText(/adapter settings/i)).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe(projectBId)
+
+  const projectBRegistry = page.waitForResponse(response => new URL(response.url()).pathname ===
+    projectServicePath(projectBId!, 'rest', 'studio/registry'))
+  await page.reload()
+  await projectBRegistry
+  await expect(page.getByRole('button', { name: `Active project: ${projectBName!}` })).toBeVisible()
+  await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
+  expect(registryRequests).toContain(projectServicePath(projectBId!, 'rest', 'studio/registry'))
+
+  await page.evaluate(() => localStorage.setItem('kb-studio-active-project', 'stale-project-id'))
+  const projectARegistry = page.waitForResponse(response => new URL(response.url()).pathname ===
+    projectServicePath(projectId!, 'rest', 'studio/registry'))
+  await page.reload()
+  await projectARegistry
+  await expect(page.getByRole('button', { name: `Active project: ${projectAName!}` })).toBeVisible()
+  await expect(page.getByText('@kb-labs/commit', { exact: true })).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe(projectId)
+  expect(registryRequests).toContain(projectServicePath(projectId!, 'rest', 'studio/registry'))
 })
 
 test('Agents WebSocket follows the selected project @S-337.1 @S-337.2 @S-337.3', async ({ page }) => {
@@ -369,9 +493,9 @@ test('Agents WebSocket follows the selected project @S-337.1 @S-337.2 @S-337.3',
   await openAdminStudio(page)
   const sessionA = await createAgentsSession(page, projectId!, `scope-a-${Date.now()}`)
   const sessionB = await createAgentsSession(page, projectBId!, `scope-b-${Date.now()}`)
-  const activeProject = page.getByRole('combobox', { name: 'Active project' })
-  await activeProject.press('ArrowDown')
-  await page.locator('.ant-select-dropdown:visible').getByText(projectAName!, { exact: true }).click()
+  const activeProject = page.getByRole('button', { name: /Active project:/ })
+  await activeProject.click()
+  await page.getByRole('menuitem', { name: projectAName!, exact: true }).click()
 
   const { socket: socketA, receivedFrames: framesA } = await openAgentsSessionSocket(page, projectId!, sessionA)
   await expectAgentsSnapshot(framesA, sessionA)
@@ -379,8 +503,8 @@ test('Agents WebSocket follows the selected project @S-337.1 @S-337.2 @S-337.3',
   expect(agentsRestPaths.some(path => path.startsWith('/api/v1/plugins/agents/'))).toBe(false)
 
   const closedA = socketA.waitForEvent('close')
-  await activeProject.press('ArrowDown')
-  await page.locator('.ant-select-dropdown:visible').getByText(projectBName!, { exact: true }).click()
+  await activeProject.click()
+  await page.getByRole('menuitem', { name: projectBName!, exact: true }).click()
   await closedA
   const { socket: socketB, receivedFrames: framesB } = await openAgentsSessionSocket(page, projectBId!, sessionB)
   await expectAgentsSnapshot(framesB, sessionB)
@@ -388,8 +512,8 @@ test('Agents WebSocket follows the selected project @S-337.1 @S-337.2 @S-337.3',
   expect(agentsRestPaths.some(path => path.startsWith('/api/v1/plugins/agents/'))).toBe(false)
 
   const closedB = socketB.waitForEvent('close')
-  await activeProject.press('ArrowDown')
-  await page.locator('.ant-select-dropdown:visible').getByText(projectAName!, { exact: true }).click()
+  await activeProject.click()
+  await page.getByRole('menuitem', { name: projectAName!, exact: true }).click()
   await closedB
   const { receivedFrames: framesAAgain } = await openAgentsSessionSocket(page, projectId!, sessionA)
   await expectAgentsSnapshot(framesAAgain, sessionA)
@@ -445,7 +569,7 @@ async function expectAgentsSnapshot(receivedFrames: string[], sessionId: string)
 
 async function openGreetDefinitions(page: import('@playwright/test').Page) {
   expect(process.env.KB_STUDIO_GREET_WORKFLOW_ID, 'Studio fixture must install greet').toBe('greet')
-  await page.addInitScript((id) => localStorage.setItem('kb.workflow.projectId', id), projectId)
+  await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId)
   await openAdminStudio(page)
   await page.goto(`${GATEWAY}/p/workflows/definitions`)
   return page.getByRole('row').filter({ hasText: 'greet' })
@@ -481,13 +605,16 @@ test('greet details show Ada input and successful output @S-022.3', async ({ pag
   await expect(page).toHaveURL(/\/p\/workflows\/runs\/.+/, { timeout: 30_000 })
   const runId = new URL(page.url()).pathname.split('/').at(-1)!
   await expect(page.getByRole('heading', { name: 'greet', exact: true })).toBeVisible()
-  await expect(page.getByText(`Run ${runId.slice(0, 12)}...`, { exact: true })).toBeVisible()
-  await expect(page.getByText('Success', { exact: true })).toBeVisible({ timeout: 60_000 })
-  await page.getByRole('button', { name: 'Engineering', exact: true }).click()
-  await expect(page.getByRole('tab', { name: 'Inputs', exact: true })).toBeVisible()
-  await page.getByRole('tab', { name: 'Inputs', exact: true }).click()
-  await expect(page.getByText(/name\s*:?\s*Ada/i)).toBeVisible()
-  await expect(page.getByText('Ada', { exact: false }).last()).toBeVisible()
+  await page.getByRole('button', { name: 'Details', exact: true }).click()
+  await expect(page.getByTitle(runId, { exact: true })).toBeVisible()
+  const details = page.getByRole('dialog', { name: 'Run details' })
+  const inputs = details.getByLabel('Submitted inputs')
+  await expect(inputs.getByText('name:', { exact: true })).toBeVisible()
+  await expect(inputs.getByText('Ada', { exact: true })).toBeVisible()
+  await details.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByLabel('Run header').getByText('SUCCESS', { exact: true })).toBeVisible({ timeout: 60_000 })
+  await page.getByRole('tab', { name: 'Logs', exact: true }).click()
+  await expect(page.getByLabel('Logs', { exact: true }).getByText('Ada', { exact: false }).last()).toBeVisible()
 })
 
 test('greet keeps form open and creates no run with empty name @S-022.4', async ({ page }) => {
@@ -507,7 +634,7 @@ test('greet keeps form open and creates no run with empty name @S-022.4', async 
 
 async function openCrons(page: import('@playwright/test').Page) {
   await page.addInitScript((selectedProjectId: string | undefined) => {
-    if (selectedProjectId) localStorage.setItem('kb.workflow.projectId', selectedProjectId)
+    if (selectedProjectId) localStorage.setItem('kb-studio-active-project', selectedProjectId)
   }, projectId)
   await page.goto(`${GATEWAY}/`)
   if (mode === 'secured') {
@@ -596,7 +723,8 @@ test('Studio schedules @S-055.4 isolates schedules by project', async ({ page })
   const projectBCronId = process.env.KB_STUDIO_PROJECT_B_CRON_ID!
   expect((process.env.KB_STUDIO_PROJECT_B_USER_CRON_IDS ?? '').split(',').filter(Boolean))
     .toContain(projectBCronId)
-  await page.getByLabel('Workflow project').selectOption(process.env.KB_STUDIO_PROJECT_B_ID!)
+  await page.getByRole('button', { name: /Active project:/ }).click()
+  await page.getByRole('menuitem', { name: process.env.KB_STUDIO_PROJECT_B_NAME!, exact: true }).click()
   await expect(page.locator(`tr[data-row-key=${JSON.stringify(projectBCronId)}]`)).toBeVisible()
   for (const cronId of projectAUserCronIds) {
     await expect(page.locator(`tr[data-row-key=${JSON.stringify(cronId)}]`)).toHaveCount(0)

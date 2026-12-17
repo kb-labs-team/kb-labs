@@ -22,6 +22,19 @@ const runFlags = {
     type: 'string',
     description: 'Task description',
   },
+  'tool-policy': {
+    type: 'string',
+    description: 'Tool authority: ask, auto (default), or full',
+    default: 'auto',
+  },
+  tier: {
+    type: 'string',
+    description: 'Model tier: small, medium, or large',
+  },
+  'reasoning-effort': {
+    type: 'string',
+    description: 'Reasoning effort: default, low, medium, or high, when supported by the selected model',
+  },
   mode: {
     type: 'string',
     description: 'Agent mode: execute (default), plan, edit, debug',
@@ -92,6 +105,8 @@ const buildPluginPermissions = () => combinePermissions()
     allow: ['.agent-memory/**', '**/*'], // Allow filesystem operations in working dir
   })
   .withPlatform({
+    activity: { publish: true, update: true },
+    workspace: { materialize: true, read: true },
     llm: true,  // Full LLM access for agent execution
     cache: ['agent:'], // Cache namespace prefix
     analytics: true,  // Track agent usage
@@ -387,6 +402,7 @@ export const manifest = {
 
   capabilities: [],
 
+  activityReferences: [{ kind: 'agent-session', permission: 'agents:read', route: '/sessions/:sessionId', href: '/p/agent?session={id}' }],
   permissions: pluginPermissions,
 
   // REST API for Agent UI
@@ -396,11 +412,46 @@ export const manifest = {
       timeoutMs: 1800000, // 30 min for long-running tasks
     },
     routes: [
+      { method: 'GET', path: '/settings/skills', description: 'skillsHandler',
+        handler: './rest/handlers/project-settings-handler.js#skillsHandler', security: ['none'] },
+      { method: 'GET', path: '/settings/skills/:name', description: 'skillHandler',
+        handler: './rest/handlers/project-settings-handler.js#skillHandler', security: ['none'] },
+      { method: 'PUT', path: '/settings/skills/:name', description: 'setSkillHandler',
+        handler: './rest/handlers/project-settings-handler.js#setSkillHandler', security: ['none'] },
+      { method: 'GET', path: '/settings/instructions', description: 'instructionsHandler',
+        handler: './rest/handlers/project-settings-handler.js#instructionsHandler', security: ['none'] },
+      { method: 'GET', path: '/settings/instructions/file', description: 'instructionHandler',
+        handler: './rest/handlers/project-settings-handler.js#instructionHandler', security: ['none'] },
+      { method: 'PUT', path: '/settings/instructions/file', description: 'saveInstructionHandler',
+        handler: './rest/handlers/project-settings-handler.js#saveInstructionHandler', security: ['none'] },
+      { method: 'GET', path: '/settings/instructions/effective', description: 'effectiveInstructionHandler',
+        handler: './rest/handlers/project-settings-handler.js#effectiveInstructionHandler', security: ['none'] },
+      { method: 'GET', path: '/settings/mcp/servers', description: 'mcpServersHandler',
+        handler: './rest/handlers/project-settings-handler.js#mcpServersHandler', security: ['none'] },
+      { method: 'PUT', path: '/settings/mcp/servers', description: 'saveMcpServerHandler',
+        handler: './rest/handlers/project-settings-handler.js#saveMcpServerHandler', security: ['none'] },
+      { method: 'DELETE', path: '/settings/mcp/servers/:id', description: 'removeMcpServerHandler',
+        handler: './rest/handlers/project-settings-handler.js#removeMcpServerHandler', security: ['none'] },
+      { method: 'POST', path: '/settings/mcp/test', description: 'testMcpServerHandler',
+        handler: './rest/handlers/project-settings-handler.js#testMcpServerHandler', security: ['none'] },
+      { method: 'GET', path: '/settings/mcp/proposals', description: 'mcpProposalsHandler',
+        handler: './rest/handlers/project-settings-handler.js#mcpProposalsHandler', security: ['none'] },
+      { method: 'POST', path: '/settings/mcp/proposals/:id/approve', description: 'approveMcpProposalHandler',
+        handler: './rest/handlers/project-settings-handler.js#approveMcpProposalHandler', security: ['none'] },
+      { method: 'POST', path: '/settings/mcp/proposals/:id/decline', description: 'declineMcpProposalHandler',
+        handler: './rest/handlers/project-settings-handler.js#declineMcpProposalHandler', security: ['none'] },
       {
         method: 'POST',
         path: AGENTS_ROUTES.RUN,
         description: 'Start a new agent run',
         handler: './rest/handlers/run-handler.js',
+        security: ['none'],
+      },
+      {
+        method: 'GET',
+        path: '/run/:runId/diff',
+        description: 'Inspect the isolated workspace diff for a run',
+        handler: './rest/handlers/workspace-diff-handler.js',
         security: ['none'],
       },
       {
@@ -425,6 +476,97 @@ export const manifest = {
         security: ['none'],
       },
       // Session management routes
+      { method: 'GET', path: AGENTS_ROUTES.SESSION_CONTEXT, description: 'Inspect conversation context',
+        handler: './rest/handlers/session-context-handler.js#contextHandler', security: ['none'] },
+      { method: 'GET', path: AGENTS_ROUTES.SESSION_CONTEXT_SETTINGS, description: 'Read context settings',
+        handler: './rest/handlers/session-context-handler.js#getContextSettingsHandler', security: ['none'] },
+      { method: 'PATCH', path: AGENTS_ROUTES.SESSION_CONTEXT_SETTINGS, description: 'Save context settings',
+        handler: './rest/handlers/session-context-handler.js#contextSettingsHandler', security: ['none'] },
+      { method: 'POST', path: AGENTS_ROUTES.SESSION_COMPACTION, description: 'Propose conversation compaction',
+        handler: './rest/handlers/session-context-handler.js#proposeCompactionHandler', security: ['none'] },
+      { method: 'POST', path: AGENTS_ROUTES.SESSION_COMPACTION_DECISION, description: 'Apply or decline compaction',
+        handler: './rest/handlers/session-context-handler.js#decideCompactionHandler', security: ['none'] },
+      { method: 'POST', path: AGENTS_ROUTES.SESSION_BRANCH, description: 'Branch a conversation',
+        handler: './rest/handlers/session-context-handler.js#branchHandler', security: ['none'] },
+      { method: 'GET', path: AGENTS_ROUTES.SESSION_USAGE, description: 'Read categorized run usage',
+        handler: './rest/handlers/session-context-handler.js#usageHandler', security: ['none'] },
+      {
+        method: 'GET',
+        path: AGENTS_ROUTES.MODEL_CAPABILITIES,
+        description: 'List supported model routing settings',
+        handler: './rest/handlers/model-settings-handler.js#capabilitiesHandler',
+        security: ['none'],
+      },
+      {
+        method: 'GET',
+        path: AGENTS_ROUTES.SESSION_SETTINGS,
+        description: 'Read chat model settings',
+        handler: './rest/handlers/model-settings-handler.js#getSettingsHandler',
+        security: ['none'],
+      },
+      {
+        method: 'PATCH',
+        path: AGENTS_ROUTES.SESSION_SETTINGS,
+        description: 'Save chat model settings',
+        handler: './rest/handlers/model-settings-handler.js#saveSettingsHandler',
+        security: ['none'],
+      },
+      {
+        method: 'GET',
+        path: AGENTS_ROUTES.SESSION_UNREAD_COUNT,
+        description: 'Count unread active chats',
+        handler: './rest/handlers/session-organization-handler.js#unreadCountHandler',
+        security: ['none'],
+      },
+      {
+        method: 'PATCH',
+        path: AGENTS_ROUTES.SESSION_ORGANIZATION,
+        description: 'Organize a chat',
+        handler: './rest/handlers/session-organization-handler.js#organizeHandler',
+        security: ['none'],
+      },
+      {
+        method: 'POST',
+        path: AGENTS_ROUTES.SESSION_READ,
+        description: 'Mark a chat as read',
+        handler: './rest/handlers/session-organization-handler.js#readHandler',
+        security: ['none'],
+      },
+      {
+        method: 'GET',
+        path: AGENTS_ROUTES.SESSION_RUNS,
+        description: 'List the nested agent work in a chat',
+        handler: './rest/handlers/session-runs-handler.js#listRunsHandler',
+        security: ['none'],
+      },
+      {
+        method: 'GET',
+        path: AGENTS_ROUTES.SESSION_RUN,
+        description: 'Inspect an agent run in a chat',
+        handler: './rest/handlers/session-runs-handler.js#getRunHandler',
+        security: ['none'],
+      },
+      {
+        method: 'POST',
+        path: AGENTS_ROUTES.SESSION_QUEUE,
+        description: 'Queue a message for the running session',
+        handler: './rest/handlers/session-queue-handler.js#enqueueHandler',
+        security: ['none'],
+      },
+      {
+        method: 'PATCH',
+        path: AGENTS_ROUTES.SESSION_QUEUE_ITEM,
+        description: 'Edit a pending message',
+        handler: './rest/handlers/session-queue-handler.js#editHandler',
+        security: ['none'],
+      },
+      {
+        method: 'DELETE',
+        path: AGENTS_ROUTES.SESSION_QUEUE_ITEM,
+        description: 'Delete a pending message',
+        handler: './rest/handlers/session-queue-handler.js#deleteHandler',
+        security: ['none'],
+      },
       {
         method: 'GET',
         path: AGENTS_ROUTES.SESSIONS_LIST,
@@ -465,6 +607,13 @@ export const manifest = {
         path: AGENTS_ROUTES.SESSION_PLAN_APPROVE,
         description: 'Approve current session plan',
         handler: './rest/handlers/approve-session-plan-handler.js',
+        security: ['none'],
+      },
+      {
+        method: 'POST',
+        path: AGENTS_ROUTES.SESSION_PLAN_DECLINE,
+        description: 'Revoke approval for a plan',
+        handler: './rest/handlers/decline-session-plan-handler.js',
         security: ['none'],
       },
       {
@@ -548,6 +697,7 @@ export const manifest = {
   studio: {
     version: 2 as const,
     remoteName: 'agentPlugin',
+    panel: { entry: './NavigationPanel', attentionEntry: './Attention' },
     pages: [
       {
         id: 'agent.overview',
@@ -555,6 +705,7 @@ export const manifest = {
         icon: 'RobotOutlined',
         route: '/p/agent',
         entry: './AgentsPage',
+        queryKeys: ['session', 'run', 'view'],
         order: 1,
       },
     ],

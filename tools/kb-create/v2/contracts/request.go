@@ -69,10 +69,14 @@ type MarketplaceSources struct {
 // resolved manifest identity and source after the host becomes ready.
 type MarketplaceInstallRecord struct {
 	ID              string `json:"id"`
+	Package         string `json:"package,omitempty"`
 	Spec            string `json:"spec"`
 	Version         string `json:"version"`
+	SHA256          string `json:"sha256,omitempty"`
+	Integrity       string `json:"integrity,omitempty"`
 	PrimaryKind     string `json:"primaryKind"`
 	Source          string `json:"source"`
+	SourceURL       string `json:"sourceUrl,omitempty"`
 	SignatureStatus string `json:"signatureStatus"`
 }
 

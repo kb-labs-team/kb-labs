@@ -1,3 +1,4 @@
+import { withTransientEventBus } from '@kb-labs/core-platform';
 import type { IPlatformAdapters } from '@kb-labs/core-platform';
 import type { AdapterCall, AdapterResponse, SerializableError } from '@kb-labs/core-platform/serializable';
 import {
@@ -7,7 +8,8 @@ import {
   serialize,
   deserialize,
 } from '@kb-labs/core-platform/serializable';
-import { resolveIPCAdapter } from './adapter-route';
+import { resolveIPCAdapter, resolveIPCMethod } from './adapter-route';
+import { createLLMCallOptions } from './llm-delta-options';
 
 function serializeError(error: unknown): SerializableError {
   return serialize(error) as SerializableError;
@@ -34,7 +36,7 @@ export class PlatformRPCDispatcher {
     if (isEventBusSubscribe(message)) {
       if (!this.platform.eventBus) { return; }
       const { subscriptionId, topic } = message;
-      const unsubscribe = this.platform.eventBus.subscribe(topic, async (payload) => {
+      const unsubscribe = withTransientEventBus(this.platform.eventBus).subscribe(topic, async (payload) => {
         await this.send({ type: 'eventbus:push', subscriptionId, topic, payload: serialize(payload) });
       });
       this.eventBusSubs.set(subscriptionId, unsubscribe);
@@ -61,16 +63,16 @@ export class PlatformRPCDispatcher {
     const controller = new AbortController();
     this.inFlight.set(message.requestId, controller);
     try {
-      const adapter = resolveIPCAdapter(this.platform, message.adapter);
-      const method = (adapter as Record<string, unknown>)[message.method];
-      if (typeof method !== 'function') {
-        throw new Error(`Method '${message.method}' not found on adapter '${message.adapter}'`);
-      }
+      const adapter = message.adapter === 'eventBus'
+        ? withTransientEventBus(this.platform.eventBus)
+        : resolveIPCAdapter(this.platform, message.adapter);
+      const method = resolveIPCMethod(message.adapter, adapter, message.method);
+
       const args = message.args.map((arg) => deserialize(arg));
       if (message.adapter === 'llm' && (message.method === 'complete' || message.method === 'chatWithTools')) {
-        const optionsIndex = 1;
-        const options = args[optionsIndex];
-        args[optionsIndex] = { ...(options && typeof options === 'object' ? options as Record<string, unknown> : {}), signal: controller.signal };
+        args[1] = createLLMCallOptions(args[1], controller.signal, (delta) => {
+          void Promise.resolve(this.send(delta)).catch(() => {});
+        });
       }
       const result = await method.apply(adapter, args);
       await this.send({

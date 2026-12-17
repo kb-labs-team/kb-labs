@@ -32,6 +32,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
+    "@floating-ui/react-dom": "^2.1.8",
     "@kb-labs/studio-ui-core": "workspace:*",
     "clsx": "^2.1.1",
     "dompurify": "^3.4.17",

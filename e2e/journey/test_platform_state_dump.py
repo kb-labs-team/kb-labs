@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from platform_state_dump import (MAX_DUMP_BYTES, MAX_FILE_BYTES, PlatformStateDumpOnce,
+                                 _safe_package_manager_diagnostic,
                                  _write_auth_state_probe, _write_state_fingerprints, archive_service_logs,
                                  dump_platform_state,
                                  )
@@ -18,6 +19,18 @@ from test_install_layout import create_test_install_container, move_test_platfor
 
 
 class PlatformStateDumpTests(unittest.TestCase):
+    def test_package_manager_diagnostics_require_every_line_to_be_allowlisted(self):
+        safe = "PNPM_OBSERVED_HTTP_503\nPNPM_OBSERVED_TLS_CERTIFICATE_ERROR\nPNPM_OBSERVED_ECONNRESET"
+        self.assertTrue(_safe_package_manager_diagnostic(safe))
+        self.assertTrue(_safe_package_manager_diagnostic("PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDOUT_NDJSON_STACK"))
+        self.assertTrue(_safe_package_manager_diagnostic("PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDERR_CWD"))
+        self.assertTrue(_safe_package_manager_diagnostic("PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDERR_PLAIN_EMBEDDED_LONG"))
+        self.assertFalse(_safe_package_manager_diagnostic("PNPM_ENOENT_STDOUT_NDJSON_STACK private"))
+        for value in (safe + "\n", safe + "\nAuthorization: Bearer private-value", "", "\ud800",
+                      "\n".join(["PNPM_OPERATION_TIMEOUT"] * 10)):
+            with self.subTest(value=value):
+                self.assertFalse(_safe_package_manager_diagnostic(value))
+
     def test_invalid_install_root_is_recorded_without_crashing_failure_report(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -38,6 +51,45 @@ class PlatformStateDumpTests(unittest.TestCase):
                              'kb-create install --json: exit 1; '
                              '{"error":{"code":"KB_INSTALL_LAYOUT_UNSUPPORTED"}}')
             self.assertIn("current is not a symlink", diagnosis["layoutError"])
+
+    def test_failed_install_keeps_redacted_installer_evidence_before_activation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            platform = base / "platform"
+            platform.mkdir()
+            diagnostics = installer_record_path(platform, "failureDossiers")
+            logs = installer_record_path(platform, "operationLogs")
+            diagnostics.mkdir(parents=True)
+            logs.mkdir(parents=True)
+            (diagnostics / "apply.json").write_text(json.dumps({
+                "stage": "apply", "error": {"code": "KB_MARKETPLACE_INSTALL_FAILED",
+                "reason": "PNPM_OBSERVED_ERRNO_ENOENT Authorization: Bearer private-value",
+                "hint": "Cookie: session=private-value", "details": {"packageManagerStage": "pnpm-add",
+                "packageManagerErrno": "ENOENT", "packageManagerDiagnostic": "PNPM_OBSERVED_ERRNO_ENOENT",
+                "packageManagerPathCategory": "store Authorization: Bearer private-value", "token": "private-value"}},
+                "postFailureResourceState": {"stageRootAccessible": True, "nodeAccessible": False,
+                    "scriptAccessible": "private-value", "token": "private-value"},
+            }))
+            (diagnostics / "broken.json").write_text('{"error": "Authorization: Bearer private-value')
+            (diagnostics / "nested.json").write_text("[" * 2000 + '"private-value"' + "]" * 2000)
+            (logs / "apply.log").write_text("Authorization: Bearer private-value\n")
+
+            destination = dump_platform_state(platform, base / "reports", mode="local", front="agent",
+                                              scenario="explore", variant="default", first_failure="install failed")
+
+            files = list((destination / "installer/diagnostics").glob("*.json"))
+            self.assertEqual(len(files), 1)
+            dossier = files[0].read_text()
+            self.assertEqual(json.loads(dossier), {
+                "schema": "kb.journey.installer-failure-summary/v1", "stage": "apply",
+                "errorCode": "KB_MARKETPLACE_INSTALL_FAILED", "packageManager": {
+                    "packageManagerStage": "pnpm-add", "packageManagerErrno": "ENOENT",
+                    "packageManagerDiagnostic": "PNPM_OBSERVED_ERRNO_ENOENT",
+                },
+                "postFailureResourceState": {"stageRootAccessible": True, "nodeAccessible": False},
+            })
+            self.assertNotIn("private-value", dossier)
+            self.assertFalse((destination / "installer/logs").exists())
 
     def test_auth_state_probe_reports_aggregate_status_and_database_identity_without_tokens(self):
         with tempfile.TemporaryDirectory(prefix="journey-auth-probe-") as temporary:

@@ -305,7 +305,7 @@ export const manifest = {
         flags: defineCommandFlags({
           tarball: { type: 'string', description: 'Path to the packed tarball to install' },
           name: { type: 'string', description: 'Package name to import after install' },
-          registry: { type: 'string', description: 'Registry override for ALL dependency resolution (default: real npm) — e.g. a local staging Verdaccio' },
+          registry: { type: 'string', description: 'Registry override for ALL dependency resolution (default: KB Labs registry) — e.g. a local staging Verdaccio' },
           json: { type: 'boolean', description: 'Output in JSON format' },
           'additional-tarballs': {
             type: 'string',
@@ -345,7 +345,7 @@ export const manifest = {
           scope: { type: 'string', description: 'Package scope (glob pattern)' },
           flow: { type: 'string', description: 'Named flow — selects packages the same way `release run --flow` does (e.g. excludes sdk from platform)' },
           tag: { type: 'string', description: 'npm dist-tag override (default: config.publish.stableTag, falls back to "latest")' },
-          registry: { type: 'string', description: 'Destination registry URL (default: config.publish.npmRegistry)' },
+          registry: { type: 'string', description: 'Destination registry URL (default: config.registry, then https://npm.kblabs.ru)' },
           otp: { type: 'string', description: 'One-time password (optional, will prompt if needed)' },
           'dry-run': { type: 'boolean', description: 'Simulate promote without actually publishing' },
           access: {
@@ -405,7 +405,7 @@ export const manifest = {
         }),
 
         examples: [
-          'kb release artifact publish --flow platform --bundle-dir .kb/release/bundle --expected-digest "$EXPECTED_DIGEST" --candidate-id "$CANDIDATE_ID" --commit "$COMMIT" --version "$VERSION" --target npm',
+          'kb release artifact publish --flow platform --bundle-dir .kb/release/bundle --expected-digest "$EXPECTED_DIGEST" --candidate-id "$CANDIDATE_ID" --commit "$COMMIT" --version "$VERSION" --target kblabs',
         ],
       },
 
@@ -449,7 +449,7 @@ export const manifest = {
         category: 'Utilities',
         describe: 'Show what is actually stable vs. candidate for a flow (git tag, npm dist-tags, recent candidate CI)',
         operationType: 'read' as const,
-        longDescription: 'Cross-checks the latest stable git tag against real npm dist-tags and recent candidate CI runs, and flags drift — a tag or npm publish existing is not the same as a verified, promoted release.',
+        longDescription: 'Cross-checks the latest stable git tag against configured registry dist-tags and recent candidate CI runs, and flags drift — a tag or npm publish existing is not the same as a verified, promoted release.',
 
         handler: './cli/commands/status.js#default',
 

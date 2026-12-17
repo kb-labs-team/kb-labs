@@ -161,6 +161,13 @@ const positiveInt = z.number().int().positive();
 /** `core`: platform feature switches. Sub-sections not listed are passed through. */
 export const CoreFeaturesConfigSchema = z
   .object({
+    pricing: z.object({
+      llm: z.record(z.string().min(1), z.object({
+        input: z.number().nonnegative(), output: z.number().nonnegative(),
+        cachedInput: z.number().nonnegative().optional(),
+      }).strict()).optional(),
+      embeddings: z.record(z.string().min(1), z.object({ input: z.number().nonnegative() }).strict()).optional(),
+    }).strict().optional(),
     resources: z.object({}).passthrough().optional(),
     jobs: z
       .object({ maxConcurrent: positiveInt.optional(), pollInterval: positiveInt.optional() })

@@ -30,7 +30,7 @@ export interface UIBadgeProps extends Omit<AntBadgeProps, 'status' | 'color'> {
  * <Badge variant="error">Failed</Badge>
  * ```
  */
-export function UIBadge({ variant = 'default', children, ...props }: UIBadgeProps) {
+export function UIBadge({ variant = 'default', children, count, dot, ...props }: UIBadgeProps) {
   const { token } = useToken();
 
   // Map semantic variants to Ant Design status
@@ -50,6 +50,10 @@ export function UIBadge({ variant = 'default', children, ...props }: UIBadgeProp
     info: token.colorInfo,
     default: token.colorTextSecondary,
   };
+
+  if (count !== undefined || dot) {
+    return <AntBadge count={count} dot={dot} color={colorMap[variant]} {...props}>{children}</AntBadge>;
+  }
 
   if (children) {
     // Text badge

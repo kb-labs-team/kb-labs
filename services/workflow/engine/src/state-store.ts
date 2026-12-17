@@ -1,5 +1,5 @@
 import type { JobRun, StepRun, WorkflowRun } from '@kb-labs/workflow-contracts'
-import type { ICache, IStorage } from '@kb-labs/core-platform'
+import type { ICache, IDocumentDatabase, IStorage } from '@kb-labs/core-platform'
 import {
   isActive,
   assertTransition,
@@ -8,6 +8,7 @@ import {
 } from '@kb-labs/workflow-constants'
 import type { EngineLogger } from './types'
 import { withLock } from './lock'
+import { WorkflowRunConflictError, WorkflowRunDocuments } from './run-documents'
 import { requireWorkflowProjectId } from './project-scoped-cache.js'
 import { isSafeWorkflowRunId, workflowProjectRunPrefix, workflowRunRecordPath } from './project-run-storage.js'
 
@@ -55,17 +56,22 @@ export class StateStore {
   private readonly pendingRecords: Map<string, Promise<void>>
   private readonly projectId: string
   private readonly projectRunPrefix: string
+  private readonly documents?: WorkflowRunDocuments
+  private readonly historicalRuns = new WeakSet<WorkflowRun>()
+  private ownerLeaseRenewal: Promise<void> = Promise.resolve()
 
   constructor(
     cache: ICache,
     storage: IStorage,
     private readonly logger: EngineLogger,
     projectId: string,
+    documentDatabase?: IDocumentDatabase,
   ) {
     this.cache = cache
     this.storage = storage
     this.projectId = requireWorkflowProjectId(projectId)
     this.projectRunPrefix = workflowProjectRunPrefix(this.projectId)
+    if (documentDatabase) { this.documents = new WorkflowRunDocuments(documentDatabase, this.projectId) }
     this.pendingRecords = recordQueues.get(storage) ?? new Map()
     recordQueues.set(storage, this.pendingRecords)
   }
@@ -87,6 +93,10 @@ export class StateStore {
 
   async saveRun(run: WorkflowRun): Promise<void> {
     const path = workflowRunRecordPath(this.projectId, run.id)
+    if (this.documents) {
+      await this.documents.create(run)
+      return
+    }
     this.logger.debug('Persisting workflow run', { runId: run.id, path })
     const data = Buffer.from(JSON.stringify(run), 'utf8')
     await this.accessRecord(path, () => this.storage.write(path, data))
@@ -102,12 +112,29 @@ export class StateStore {
 
   async getRun(runId: string): Promise<WorkflowRun | null> {
     const path = workflowRunRecordPath(this.projectId, runId)
+    const document = await this.documents?.find(runId)
+    if (document) { return this.decodeRun(runId, document.payload) }
     const payload = await this.accessRecord(path, () => this.storage.read(path))
-    if (!payload) {
-      return null
-    }
+    const run = payload ? this.decodeRun(runId, payload.toString('utf8')) : null
+    if (run && this.documents) { this.historicalRuns.add(run) }
+    return run
+  }
+
+  isHistoricalRun(run: WorkflowRun): boolean {
+    return this.historicalRuns.has(run)
+  }
+
+  async getDueRetryRuns(registrationId: string | undefined, now: number): Promise<WorkflowRun[]> {
+    const documents = await this.documents?.due(registrationId, now) ?? []
+    return documents.flatMap((document) => {
+      const run = this.decodeRun(document.runId, document.payload)
+      return run ? [run] : []
+    })
+  }
+
+  private decodeRun(runId: string, payload: string): WorkflowRun | null {
     try {
-      const run: unknown = JSON.parse(payload.toString('utf8'))
+      const run: unknown = JSON.parse(payload)
       if (!run || typeof run !== 'object' || Array.isArray(run)
           || !('id' in run) || run.id !== runId || !('jobs' in run) || !Array.isArray(run.jobs)) {
         this.logger.error('Stored workflow run does not match its storage key', undefined, { runId })
@@ -115,15 +142,18 @@ export class StateStore {
       }
       return run as WorkflowRun
     } catch (error) {
-      this.logger.error('Failed to parse stored workflow run', error instanceof Error ? error : undefined, {
-        runId,
-      })
+      this.logger.error('Failed to parse stored workflow run', error instanceof Error ? error : undefined, { runId })
       return null
     }
   }
 
   async deleteRun(runId: string): Promise<void> {
     const path = workflowRunRecordPath(this.projectId, runId)
+    if (this.documents) {
+      const document = await this.documents.find(runId)
+      if (document) { await this.documents.delete(document) }
+      return
+    }
     await this.accessRecord(path, () => this.storage.delete(path))
     try {
       await this.cache.zrem('workflow:runs:index', runId)
@@ -142,6 +172,17 @@ export class StateStore {
       const match = /^([^/]+)\.json$/.exec(scopedPath)
       return match?.[1] && isSafeWorkflowRunId(match[1]) ? [match[1]] : []
     })
+    if (this.documents) {
+      const documents = await this.documents.list()
+      const rows = new Map(documents.map((document) => [document.runId, this.decodeRun(document.runId, document.payload)?.createdAt]))
+      await Promise.all(ids.filter((id) => !rows.has(id)).map(async (id) => {
+        const path = workflowRunRecordPath(this.projectId, id)
+        const payload = await this.accessRecord(path, () => this.storage.read(path))
+        if (payload) { rows.set(id, this.decodeRun(id, payload.toString('utf8'))?.createdAt) }
+      }))
+      return [...rows].filter((row): row is [string, string] => typeof row[1] === 'string')
+        .sort((left, right) => left[1].localeCompare(right[1])).map(([id]) => id)
+    }
     let indexed: string[] = []
     try {
       indexed = [...new Set(await this.cache.zrangebyscore('workflow:runs:index', -Infinity, Infinity) ?? [])]
@@ -198,13 +239,17 @@ export class StateStore {
     return sorted.map(({ id }) => id)
   }
 
-  async listActiveWork(): Promise<ActiveWorkflowWork> {
+  async getStartedRetryRunIds(): Promise<string[]> {
+    return this.documents ? (await this.documents.startedRetries()).map((document) => document.runId) : []
+  }
+
+  async listActiveWork(include?: (run: WorkflowRun) => boolean): Promise<ActiveWorkflowWork> {
     const runIds = await this.getAllRunIds()
     const runs = await Promise.all(runIds.map((id) => this.getRun(id)))
     const activeRuns: string[] = []
     const activeJobs: string[] = []
     for (const run of runs) {
-      if (!run) { continue }
+      if (!run || this.isHistoricalRun(run) || (include && !include(run))) { continue }
       if (isActive(run.status, 'run')) { activeRuns.push(run.id) }
       for (const job of run.jobs) {
         if (isActive(job.status, 'job')) { activeJobs.push(job.id) }
@@ -241,8 +286,24 @@ export class StateStore {
    * lapses while it's genuinely alive.
    */
   async writeDaemonLease(instanceId: string): Promise<void> {
+    await this.writeDaemonOwnerLease(instanceId)
+    // Document-backed runtimes use the durable owner lease. The cache can be
+    // unavailable without delaying its renewal.
+    if (this.documents) { return }
     const lease: DaemonLease = { instanceId, heartbeatAt: new Date().toISOString() }
     await this.cache.set(DAEMON_LEASE_KEY, JSON.stringify(lease), DAEMON_LEASE_TTL_MS)
+  }
+
+  async writeDaemonOwnerLease(instanceId: string): Promise<void> {
+    if (!this.documents) { return }
+    const renewal = this.ownerLeaseRenewal.catch(() => {}).then(() =>
+      this.documents!.renewOwner(instanceId, Date.now() + DAEMON_LEASE_TTL_MS))
+    this.ownerLeaseRenewal = renewal
+    await renewal
+  }
+
+  async hasDaemonOwnerLease(instanceId: string): Promise<boolean> {
+    return !this.documents || !(await this.documents.ownerExpired(instanceId, Date.now()))
   }
 
   /**
@@ -272,41 +333,59 @@ export class StateStore {
     runId: string,
     mutator: (draft: WorkflowRun) => boolean,
   ): Promise<WorkflowRun | null> {
-    return withLock(this.cache, `kb:lock:run:${runId}`, async () => {
-      const run = await this.getRun(runId)
-      if (!run) { return null }
+    return this.updateRunRecord(runId, (draft) => mutator(draft) ? draft : false, false)
+  }
 
-      const draft = clone(run)
-      draft.eventSequence = run.eventSequence + 1
-      if (!mutator(draft)) { return null }
-      if (run.status !== draft.status && isTerminal(draft.status, 'run')) {
-        throw new Error(`Workflow run status "${draft.status}" can only be written by the terminal transition owner`)
-      }
-      await this.saveRun(draft)
-      return draft
-    })
+  /** Retry a synchronous, side effect free mutation against the latest revision. */
+  async updateRunIfRetrying(
+    runId: string,
+    mutator: (draft: WorkflowRun) => boolean,
+  ): Promise<WorkflowRun | null> {
+    return this.updateRunRecord(runId, (draft) => mutator(draft) ? draft : false, false, true)
   }
 
   private async updateRunRecord(
     runId: string,
-    mutator: (draft: WorkflowRun) => WorkflowRun | void,
+    mutator: (draft: WorkflowRun) => WorkflowRun | false | void,
     terminalTransitionOwner: boolean,
+    retryConflicts = false,
+    allowRejectedAfterConflict = false,
   ): Promise<WorkflowRun | null> {
     return withLock(this.cache, `kb:lock:run:${runId}`, async () => {
-      const run = await this.getRun(runId)
-      if (!run) {
-        return null
-      }
+      let conflict: WorkflowRunConflictError | undefined
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const document = await this.documents?.find(runId)
+        const run = this.documents
+          ? document && this.decodeRun(runId, document.payload)
+          : await this.getRun(runId)
+        if (!run) {
+          if (conflict && !allowRejectedAfterConflict) { throw conflict }
+          return null
+        }
 
-      const draft = clone(run)
-      draft.eventSequence = run.eventSequence + 1
-      const result = mutator(draft)
-      const next = (result ?? draft) as WorkflowRun
-      if (!terminalTransitionOwner && run.status !== next.status && isTerminal(next.status, 'run')) {
-        throw new Error(`Workflow run status "${next.status}" can only be written by the terminal transition owner`)
+        const draft = clone(run)
+        draft.eventSequence = run.eventSequence + 1
+        const result = mutator(draft)
+        // Earlier attempts may have populated the caller's result variables.
+        if (result === false) {
+          if (conflict && !allowRejectedAfterConflict) { throw conflict }
+          return null
+        }
+        const next = result ?? draft
+        if (!terminalTransitionOwner && run.status !== next.status && isTerminal(next.status, 'run')) {
+          throw new Error(`Workflow run status "${next.status}" can only be written by the terminal transition owner`)
+        }
+        try {
+          if (document && this.documents) { await this.documents.write(document, next) }
+          else { await this.saveRun(next) }
+        } catch (error) {
+          if (!retryConflicts || !(error instanceof WorkflowRunConflictError)) { throw error }
+          conflict = error
+          continue
+        }
+        return next
       }
-      await this.saveRun(next)
-      return next
+      throw conflict ?? new WorkflowRunConflictError(runId)
     })
   }
 
@@ -317,7 +396,8 @@ export class StateStore {
   ): Promise<JobRun | null> {
     let updatedJob: JobRun | null = null
 
-    await this.updateRun(runId, (run) => {
+    await this.updateRunRecord(runId, (run) => {
+      updatedJob = null
       const index = run.jobs.findIndex((job: JobRun) => job.id === jobId)
       if (index === -1) {
         return
@@ -332,7 +412,7 @@ export class StateStore {
       nextJob.eventSequence = run.eventSequence
       run.jobs[index] = nextJob
       updatedJob = nextJob
-    })
+    }, false, true)
 
     return updatedJob
   }
@@ -345,7 +425,8 @@ export class StateStore {
   ): Promise<StepRun | null> {
     let updatedStep: StepRun | null = null
 
-    await this.updateRun(runId, (run) => {
+    await this.updateRunRecord(runId, (run) => {
+      updatedStep = null
       const jobIndex = run.jobs.findIndex((job) => job.id === jobId)
       if (jobIndex === -1) {
         return
@@ -370,7 +451,7 @@ export class StateStore {
       nextStep.eventSequence = run.eventSequence
       job.steps[stepIndex] = nextStep
       updatedStep = nextStep
-    })
+    }, false, true)
 
     return updatedStep
   }
@@ -394,6 +475,20 @@ export class StateStore {
       draft.status = to
       mutate(draft)
     }, isTerminal(to, 'run'))
+  }
+
+  /** Finalize only once, retrying unrelated concurrent writes before committing. */
+  async finishRun(
+    runId: string,
+    to: WorkflowRun['status'],
+    mutate: (draft: WorkflowRun) => WorkflowRun | void,
+  ): Promise<WorkflowRun | null> {
+    return this.updateRunRecord(runId, (draft) => {
+      if (isTerminal(draft.status, 'run')) { return false }
+      assertTransition('run', draft.status, to)
+      draft.status = to
+      return mutate(draft)
+    }, true, true, true)
   }
 
   /** Job-level counterpart of `transitionRun` — see its docblock. */
@@ -434,7 +529,7 @@ export class StateStore {
   ): Promise<JobRun[]> {
     let resolved: JobRun[] = []
 
-    await this.updateRun(runId, (run) => {
+    await this.updateRunIfRetrying(runId, (run) => {
       resolved = []
       if (resolution.outcome === 'success') {
         for (const job of run.jobs) {
@@ -443,12 +538,13 @@ export class StateStore {
           const remaining = pending.filter((dependency) => dependency !== upstreamJobName)
           if (remaining.length === pending.length) { continue }
           job.pendingDependencies = remaining
+          job.eventSequence = run.eventSequence
           if (remaining.length === 0) {
             job.blocked = false
             resolved.push(clone(job))
           }
         }
-        return
+        return true
       }
 
       const failedNames = new Set([upstreamJobName])
@@ -467,6 +563,7 @@ export class StateStore {
           changed = true
         }
       }
+      return true
     })
 
     return resolved

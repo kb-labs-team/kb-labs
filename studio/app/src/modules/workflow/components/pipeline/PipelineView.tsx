@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom'
 /**
  * Pipeline visualization.
  * Steps are rows, not cards — clean and scannable.
@@ -5,13 +6,16 @@
  * Phases collapse when done, animate open/close.
  */
 
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import type { WorkflowRun, StepRun } from '@kb-labs/workflow-contracts'
 import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api'
 import { usePipelineModel } from '../../hooks/use-pipeline-graph'
 import type { PipelineStep, PipelinePhase } from '../../hooks/use-pipeline-graph'
 import { StepDetailDrawer } from './StepDetailDrawer'
+import { UIButton } from '@kb-labs/studio-ui-kit';
 import { useElapsedTimer } from '@kb-labs/studio-hooks';
+import { JobSelector } from '../shared/JobSelector'
+import styles from './pipeline.module.css'
 // ─── CSS ──────────────────────────────────────────────────────────────────────
 
 const ANIM_CSS = `
@@ -218,9 +222,12 @@ interface StepRowProps {
   onClick: () => void
   rowRef?: (el: HTMLDivElement | null) => void
   reducedMotion?: boolean
+  selected?: boolean
+  onDetails?: () => void
+  events?: WorkflowLogEvent[]
 }
 
-function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepName, onClick, rowRef, reducedMotion }: StepRowProps) {
+function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepName, onClick, rowRef, reducedMotion, selected, onDetails, events = [] }: StepRowProps) {
   const { stepRun, stepType, iteration } = step
   const status    = stepRun.status
   const isWaiting = status === 'waiting_approval'
@@ -250,6 +257,14 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
     <>
       <div
         ref={rowRef}
+        className={styles.stepRow}
+        role="button"
+        tabIndex={0}
+        aria-label={`${stepRun.name}, ${S_LABEL[status] ?? status}${formatDuration(stepRun.durationMs) ? `, ${formatDuration(stepRun.durationMs)}` : ''}`}
+        aria-pressed={selected}
+        onKeyDown={event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick() }
+        }}
         onClick={onClick}
         style={{
           display: 'flex',
@@ -364,6 +379,34 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
         </div>
       </div>
 
+      {selected && (
+        <div className={styles.inlineDetail} aria-label={`${stepRun.name} execution details`}>
+          <div className={styles.inlineMeta}>
+            <span>{S_LABEL[status] ?? status}</span>
+            {stepRun.startedAt && <span>Started {new Date(stepRun.startedAt).toLocaleString()}</span>}
+            {stepRun.finishedAt && <span>Finished {new Date(stepRun.finishedAt).toLocaleString()}</span>}
+            {formatDuration(stepRun.durationMs) && <span>{formatDuration(stepRun.durationMs)}</span>}
+          </div>
+          {stepRun.error?.message && <div className={styles.inlineError}>{stepRun.error.message}</div>}
+          {(() => {
+            const outputs = stepRun.outputs ?? {}
+            const stdout = typeof outputs.stdout === 'string' ? outputs.stdout : ''
+            const stderr = typeof outputs.stderr === 'string' ? outputs.stderr : ''
+            const streamed = events.flatMap(event => {
+              const payload = event.payload as Record<string, unknown> | undefined
+              const message = payload?.message ?? payload?.line ?? payload?.text
+              return typeof message === 'string' ? [message] : []
+            }).join('\n')
+            const log = [stdout, stderr].filter(Boolean).join('\n') || streamed
+            const structured = Object.fromEntries(Object.entries(outputs).filter(([key]) => key !== 'stdout' && key !== 'stderr'))
+            if (log) return <pre className={styles.inlineLog}>{log}</pre>
+            if (Object.keys(structured).length) return <pre className={styles.inlineLog}>{JSON.stringify(outputs, null, 2)}</pre>
+            return <span className={styles.noOutput}>{status === 'queued' ? 'Not started yet' : 'No output captured'}</span>
+          })()}
+          {onDetails && <UIButton size="small" variant="link" onClick={onDetails}>Open step details</UIButton>}
+        </div>
+      )}
+
       {/* Gate decision inline — shows why it restarted and where */}
       {showBanner && (
         <GateDecisionBanner stepRun={stepRun} targetStepName={targetStepName} />
@@ -426,6 +469,9 @@ interface PhaseSectionProps {
   onStepClick: (step: StepRun) => void
   rowRefs: Map<string, HTMLDivElement>
   reducedMotion: boolean
+  selectedStepId?: string
+  onDetails: () => void
+  events: WorkflowLogEvent[]
 }
 
 function PhaseSection({
@@ -437,6 +483,9 @@ function PhaseSection({
   onStepClick,
   rowRefs,
   reducedMotion,
+  selectedStepId,
+  onDetails,
+  events,
 }: PhaseSectionProps) {
   const color = PHASE_COLOR[phase.label] ?? 'var(--text-tertiary)'
 
@@ -447,31 +496,16 @@ function PhaseSection({
   const doneCount = phase.steps.filter(s => s.stepRun.status === 'success').length
   const totalDuration = phase.steps.reduce((acc, s) => acc + (s.stepRun.durationMs ?? 0), 0)
 
-  // Start open if active or not yet done; start collapsed if all done
-  const [open, setOpen] = useState(!isAllDone || isActive)
+  // Keep the execution sequence visible by default, including completed runs.
+  const [open, setOpen] = useState(true)
   const [measuredHeight, setMeasuredHeight] = useState(0)
   const bodyRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
-  const activeRowRef = useRef<HTMLDivElement>(null)
-
-  // Auto-collapse when phase finishes (500ms delay so user sees completion)
-  useEffect(() => {
-    if (!isAllDone) {return}
-    const timer = setTimeout(() => setOpen(false), 500)
-    return () => clearTimeout(timer)
-  }, [isAllDone])
 
   // Keep open while active
   useEffect(() => {
     if (isActive) {setOpen(true)}
   }, [isActive])
-
-  // Scroll active step into view
-  useEffect(() => {
-    if (isActive && activeRowRef.current) {
-      activeRowRef.current.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'nearest' })
-    }
-  }, [isActive, reducedMotion])
 
   const toggle = useCallback(() => setOpen(v => !v), [])
 
@@ -507,6 +541,12 @@ function PhaseSection({
     <div style={{ marginBottom: 16 }}>
       {/* Phase header — always visible, clickable */}
       <div
+        className={styles.phaseHeader}
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        aria-label={`${phase.label} phase, ${doneCount} of ${phase.steps.length} complete`}
+        onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle() } }}
         onClick={toggle}
         style={{
           display: 'flex', alignItems: 'center', gap: 8,
@@ -580,7 +620,6 @@ function PhaseSection({
           {phase.steps.map(step => {
             const flatIdx = flatSteps.indexOf(step)
             const isGateWithLoop = reworkLoop?.gateIndex === flatIdx
-            const isActiveStep = step.stepRun.status === 'running' || step.stepRun.status === 'waiting_approval'
 
             return (
               <StepRow
@@ -591,12 +630,12 @@ function PhaseSection({
                 reworkActive={reworkLoop?.isActive ?? false}
                 targetStepName={isGateWithLoop ? targetStep?.stepRun.name : undefined}
                 onClick={() => onStepClick(step.stepRun)}
+                selected={selectedStepId === step.stepRun.id}
+                onDetails={selectedStepId === step.stepRun.id ? onDetails : undefined}
+                events={events.filter(event => event.stepId === step.stepRun.id && (!event.jobId || event.jobId === step.stepRun.jobId))}
                 rowRef={el => {
                   if (el) {rowRefs.set(step.stepRun.id, el)}
                   else {rowRefs.delete(step.stepRun.id)}
-                  if (isActiveStep) {
-                    activeRowRef.current = el
-                  }
                 }}
                 reducedMotion={reducedMotion}
               />
@@ -617,8 +656,33 @@ interface PipelineViewProps {
 }
 
 export function PipelineView({ run, events, onApprove }: PipelineViewProps) {
-  const model = usePipelineModel(run)
-  const [selected, setSelected] = useState<StepRun | null>(null)
+  const [searchParams] = useSearchParams()
+  const requestedStep = searchParams.get('stepId')
+  const [selectedJobId, setSelectedJobId] = useState(() =>
+    run.jobs?.find(job => job.steps.some(step => step.id === requestedStep))?.id ?? run.jobs?.[0]?.id ?? '')
+  const selectedJob = run.jobs?.find(job => job.id === selectedJobId) ?? run.jobs?.[0]
+  const selectedRun = useMemo(() => selectedJob ? { ...run, jobs: [selectedJob] } : run, [run, selectedJob])
+  const model = usePipelineModel(selectedRun)
+  const [selectedStepId, setSelectedStepId] = useState<string | null>(() => {
+    const steps = model.steps.map(item => item.stepRun)
+    return (steps.find(step => step.id === requestedStep) ?? steps.find(step => step.status === 'failed') ?? steps.find(step => step.status === 'running' || step.status === 'waiting_approval') ?? steps[0])?.id ?? null
+  })
+  const selected = selectedJob?.steps.find(step => step.id === selectedStepId) ?? null
+  const [detailsOpen, setDetailsOpen] = useState(() => Boolean(requestedStep && selected))
+  const appliedStep = useRef<string | null>(null)
+  useEffect(() => {
+    if (!requestedStep) {
+      appliedStep.current = null
+      return
+    }
+    if (appliedStep.current === requestedStep) { return }
+    const job = run.jobs?.find(item => item.steps.some(step => step.id === requestedStep))
+    if (!job) { return }
+    appliedStep.current = requestedStep
+    setSelectedJobId(job.id)
+    setSelectedStepId(requestedStep)
+    setDetailsOpen(true)
+  }, [requestedStep, run.jobs])
   const containerRef = useRef<HTMLDivElement | null>(null)
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const reducedMotion = useReducedMotion()
@@ -630,10 +694,17 @@ export function PipelineView({ run, events, onApprove }: PipelineViewProps) {
   const { reworkLoop } = model
   const gateStep   = reworkLoop ? (model.steps[reworkLoop.gateIndex] ?? null)   : null
   const targetStep = reworkLoop ? (model.steps[reworkLoop.targetIndex] ?? null) : null
-  const stepEvents = events.filter(e => e.stepId === selected?.id)
+  const stepEvents = events.filter(e => e.stepId === selected?.id && (!e.jobId || e.jobId === selected?.jobId))
 
   return (
-    <div ref={containerRef} style={{ position: 'relative', paddingLeft: 10 }}>
+    <div style={{ marginTop: 14 }}>
+      {run.jobs?.length > 1 && <JobSelector jobs={run.jobs} selectedJobId={selectedJob?.id ?? ''} onSelect={id => {
+        setSelectedJobId(id)
+        const job = run.jobs?.find(item => item.id === id)
+        setSelectedStepId((job?.steps.find(step => step.status === 'failed') ?? job?.steps.find(step => step.status === 'running' || step.status === 'waiting_approval') ?? job?.steps[0])?.id ?? null)
+        setDetailsOpen(false)
+      }} />}
+      <div ref={containerRef} style={{ position: 'relative', paddingLeft: 10 }}>
       {reworkLoop && gateStep && targetStep && (
         <ReworkBracket
           gateEl={rowRefs.current.get(gateStep.stepRun.id) ?? null}
@@ -651,20 +722,24 @@ export function PipelineView({ run, events, onApprove }: PipelineViewProps) {
           reworkLoop={reworkLoop}
           gateStep={gateStep}
           targetStep={targetStep}
-          onStepClick={step => setSelected(step)}
+          onStepClick={step => { setSelectedStepId(step.id); setDetailsOpen(false) }}
+          selectedStepId={selected?.id}
+          onDetails={() => setDetailsOpen(true)}
+          events={events}
           rowRefs={rowRefs.current}
           reducedMotion={reducedMotion}
         />
       ))}
+      </div>
 
       <StepDetailDrawer
         step={selected}
         events={stepEvents}
-        open={selected !== null}
-        onClose={() => setSelected(null)}
+        open={detailsOpen && selected !== null}
+        onClose={() => setDetailsOpen(false)}
         onApprove={
           selected?.status === 'waiting_approval' && onApprove
-            ? () => { onApprove(selected); setSelected(null) }
+            ? () => { onApprove(selected); setDetailsOpen(false) }
             : undefined
         }
       />

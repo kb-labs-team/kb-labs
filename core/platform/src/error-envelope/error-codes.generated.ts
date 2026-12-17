@@ -5,6 +5,14 @@ import type { ErrorAction, ErrorEnvelope, PlatformDiagnostic } from './types.js'
  */
 export type CatalogErrorCode =
   | "ACQUIRE_TIMEOUT"
+  | "KB_ACTIVITY_CONFLICT"
+  | "KB_ACTIVITY_EXPIRED"
+  | "KB_ACTIVITY_FORBIDDEN"
+  | "KB_ACTIVITY_INVALID_INPUT"
+  | "KB_ACTIVITY_NOT_FOUND"
+  | "KB_ACTIVITY_RESYNC_REQUIRED"
+  | "KB_ACTIVITY_UNAUTHENTICATED"
+  | "KB_ACTIVITY_UNAVAILABLE"
   | "KB_ADAPTER_CONFIG_REQUIRED"
   | "KB_ADAPTER_CREDENTIALS_MISSING"
   | "KB_ADAPTER_MANIFEST_LOAD"
@@ -136,6 +144,7 @@ export type CatalogErrorCode =
   | "KB_MARKETPLACE_INSTALL_FAILED"
   | "KB_MARKETPLACE_INTEGRITY_MISMATCH"
   | "KB_MARKETPLACE_LOCK_INVALID"
+  | "KB_MARKETPLACE_MUTATION_BUSY"
   | "KB_MARKETPLACE_PACKAGE_INVALID"
   | "KB_MARKETPLACE_PACKAGE_TOO_FRESH"
   | "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING"
@@ -297,6 +306,14 @@ export type CatalogErrorCode =
 
 export interface CatalogTemplateParameters {
   "ACQUIRE_TIMEOUT": { "acquireTimeoutMs": string };
+  "KB_ACTIVITY_CONFLICT": Record<never, never>;
+  "KB_ACTIVITY_EXPIRED": Record<never, never>;
+  "KB_ACTIVITY_FORBIDDEN": Record<never, never>;
+  "KB_ACTIVITY_INVALID_INPUT": Record<never, never>;
+  "KB_ACTIVITY_NOT_FOUND": Record<never, never>;
+  "KB_ACTIVITY_RESYNC_REQUIRED": Record<never, never>;
+  "KB_ACTIVITY_UNAUTHENTICATED": Record<never, never>;
+  "KB_ACTIVITY_UNAVAILABLE": Record<never, never>;
   "KB_ADAPTER_CONFIG_REQUIRED": { "nextCommand": string; "path": string };
   "KB_ADAPTER_CREDENTIALS_MISSING": { "command": string; "credential": string; "path": string; "service": string };
   "KB_ADAPTER_MANIFEST_LOAD": Record<never, never>;
@@ -428,6 +445,7 @@ export interface CatalogTemplateParameters {
   "KB_MARKETPLACE_INSTALL_FAILED": { "package": string; "scope": string; "sourceName": string };
   "KB_MARKETPLACE_INTEGRITY_MISMATCH": { "package": string; "scope": string };
   "KB_MARKETPLACE_LOCK_INVALID": { "path": string; "reason": string; "scope": string };
+  "KB_MARKETPLACE_MUTATION_BUSY": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": { "package": string; "scope": string };
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<never, never>;
@@ -589,6 +607,14 @@ export interface CatalogTemplateParameters {
 
 export interface CatalogProducerInputFor {
   "ACQUIRE_TIMEOUT": CatalogProducerCommon & ({ details: { "acquireTimeoutMs": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "acquireTimeoutMs": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "acquireTimeoutMs"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "acquireTimeoutMs"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_ACTIVITY_CONFLICT": CatalogProducerCommon & ({ details?: { "currentVersion"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "currentVersion"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "currentVersion"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "currentVersion"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_ACTIVITY_EXPIRED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_ACTIVITY_FORBIDDEN": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_ACTIVITY_INVALID_INPUT": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_ACTIVITY_NOT_FOUND": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_ACTIVITY_RESYNC_REQUIRED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_ACTIVITY_UNAUTHENTICATED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_ACTIVITY_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_ADAPTER_CONFIG_REQUIRED": CatalogProducerCommon & ({ details: { "nextCommand": string; "path": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "nextCommand"?: string; "path": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "nextCommand": string; "path"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "nextCommand"?: string; "path"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_ADAPTER_CREDENTIALS_MISSING": CatalogProducerCommon & ({ details: { "command": string; "credential": string; "path": string; "service": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "command"?: string; "credential": string; "path"?: string; "service": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "command": string; "credential": string; "path": string; "service"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "command"?: string; "credential"?: string; "path"?: string; "service"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_ADAPTER_MANIFEST_LOAD": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -717,9 +743,10 @@ export interface CatalogProducerInputFor {
   "KB_MARKETPLACE_ADAPTER_SELECTED": CatalogProducerCommon & ({ details: { "package": string; "slot": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "package": string; "slot": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package"?: string; "slot": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "slot"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_AUTH_FAILED": CatalogProducerCommon & ({ details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_IDENTITY_RESERVED": CatalogProducerCommon & ({ details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
-  "KB_MARKETPLACE_INSTALL_FAILED": CatalogProducerCommon & ({ details: { "package": string; "scope": string; "source"?: string }; templateValues?: { "sourceName"?: string }; message?: never; hint?: never } | { details: { "package": string; "scope"?: string; "source"?: string }; templateValues?: { "sourceName"?: string }; message?: never; hint: string } | { details: { "package": string; "scope": string; "source"?: string }; templateValues?: { "sourceName"?: string }; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string; "source"?: string }; templateValues?: { "sourceName"?: string }; message: string; hint: string });
-  "KB_MARKETPLACE_INTEGRITY_MISMATCH": CatalogProducerCommon & ({ details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MARKETPLACE_INSTALL_FAILED": CatalogProducerCommon & ({ details: { "package": string; "scope": string; "source"?: string; "packageManagerDiagnostic"?: string; "packageManagerStage"?: string; "packageManagerErrno"?: string; "packageManagerSyscall"?: string; "packageManagerPathCategory"?: string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: { "sourceName"?: string }; message?: never; hint?: never } | { details: { "package": string; "scope"?: string; "source"?: string; "packageManagerDiagnostic"?: string; "packageManagerStage"?: string; "packageManagerErrno"?: string; "packageManagerSyscall"?: string; "packageManagerPathCategory"?: string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: { "sourceName"?: string }; message?: never; hint: string } | { details: { "package": string; "scope": string; "source"?: string; "packageManagerDiagnostic"?: string; "packageManagerStage"?: string; "packageManagerErrno"?: string; "packageManagerSyscall"?: string; "packageManagerPathCategory"?: string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: { "sourceName"?: string }; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string; "source"?: string; "packageManagerDiagnostic"?: string; "packageManagerStage"?: string; "packageManagerErrno"?: string; "packageManagerSyscall"?: string; "packageManagerPathCategory"?: string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: { "sourceName"?: string }; message: string; hint: string });
+  "KB_MARKETPLACE_INTEGRITY_MISMATCH": CatalogProducerCommon & ({ details: { "package": string; "scope": string; "packageManagerStage"?: string; "packageManagerErrno"?: string; "packageManagerSyscall"?: string; "packageManagerPathCategory"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string; "scope"?: string; "packageManagerStage"?: string; "packageManagerErrno"?: string; "packageManagerSyscall"?: string; "packageManagerPathCategory"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package": string; "scope": string; "packageManagerStage"?: string; "packageManagerErrno"?: string; "packageManagerSyscall"?: string; "packageManagerPathCategory"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string; "packageManagerStage"?: string; "packageManagerErrno"?: string; "packageManagerSyscall"?: string; "packageManagerPathCategory"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_LOCK_INVALID": CatalogProducerCommon & ({ details: { "path": string; "reason": string; "scope": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "path": string; "reason": string; "scope"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "path"?: string; "reason"?: string; "scope": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "path"?: string; "reason"?: string; "scope"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MARKETPLACE_MUTATION_BUSY": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_PACKAGE_INVALID": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": CatalogProducerCommon & ({ details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -883,6 +910,14 @@ export interface CatalogProducerCommon { cause?: string; correlationId?: string;
 
 export interface CatalogDetailsFor {
   "ACQUIRE_TIMEOUT": { "acquireTimeoutMs": string };
+  "KB_ACTIVITY_CONFLICT": { "currentVersion"?: string };
+  "KB_ACTIVITY_EXPIRED": Record<string, never>;
+  "KB_ACTIVITY_FORBIDDEN": Record<string, never>;
+  "KB_ACTIVITY_INVALID_INPUT": Record<string, never>;
+  "KB_ACTIVITY_NOT_FOUND": Record<string, never>;
+  "KB_ACTIVITY_RESYNC_REQUIRED": Record<string, never>;
+  "KB_ACTIVITY_UNAUTHENTICATED": Record<string, never>;
+  "KB_ACTIVITY_UNAVAILABLE": Record<string, never>;
   "KB_ADAPTER_CONFIG_REQUIRED": { "nextCommand": string; "path": string };
   "KB_ADAPTER_CREDENTIALS_MISSING": { "command": string; "credential": string; "path": string; "service": string };
   "KB_ADAPTER_MANIFEST_LOAD": Record<string, never>;
@@ -1011,9 +1046,10 @@ export interface CatalogDetailsFor {
   "KB_MARKETPLACE_ADAPTER_SELECTED": { "package": string; "slot": string };
   "KB_MARKETPLACE_AUTH_FAILED": { "package": string; "scope": string };
   "KB_MARKETPLACE_IDENTITY_RESERVED": { "package": string; "scope": string };
-  "KB_MARKETPLACE_INSTALL_FAILED": { "package": string; "scope": string; "source"?: string };
-  "KB_MARKETPLACE_INTEGRITY_MISMATCH": { "package": string; "scope": string };
+  "KB_MARKETPLACE_INSTALL_FAILED": { "package": string; "scope": string; "source"?: string; "packageManagerDiagnostic"?: string; "packageManagerStage"?: string; "packageManagerErrno"?: string; "packageManagerSyscall"?: string; "packageManagerPathCategory"?: string; "diagnosticPath"?: string; "logPath"?: string };
+  "KB_MARKETPLACE_INTEGRITY_MISMATCH": { "package": string; "scope": string; "packageManagerStage"?: string; "packageManagerErrno"?: string; "packageManagerSyscall"?: string; "packageManagerPathCategory"?: string };
   "KB_MARKETPLACE_LOCK_INVALID": { "path": string; "reason": string; "scope": string };
+  "KB_MARKETPLACE_MUTATION_BUSY": Record<string, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<string, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": { "package": string; "scope": string };
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<string, never>;
@@ -1204,6 +1240,14 @@ export const catalogEnvironmentVariables = {
 
 export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode, readonly string[]>> = {
   "ACQUIRE_TIMEOUT": ["acquireTimeoutMs"],
+  "KB_ACTIVITY_CONFLICT": [],
+  "KB_ACTIVITY_EXPIRED": [],
+  "KB_ACTIVITY_FORBIDDEN": [],
+  "KB_ACTIVITY_INVALID_INPUT": [],
+  "KB_ACTIVITY_NOT_FOUND": [],
+  "KB_ACTIVITY_RESYNC_REQUIRED": [],
+  "KB_ACTIVITY_UNAUTHENTICATED": [],
+  "KB_ACTIVITY_UNAVAILABLE": [],
   "KB_ADAPTER_CONFIG_REQUIRED": ["nextCommand","path"],
   "KB_ADAPTER_CREDENTIALS_MISSING": ["command","credential","path","service"],
   "KB_ADAPTER_MANIFEST_LOAD": [],
@@ -1335,6 +1379,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_MARKETPLACE_INSTALL_FAILED": ["package","scope"],
   "KB_MARKETPLACE_INTEGRITY_MISMATCH": ["package","scope"],
   "KB_MARKETPLACE_LOCK_INVALID": ["path","reason","scope"],
+  "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": ["package","scope"],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
@@ -1496,6 +1541,14 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
 
 export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogErrorCode, readonly string[]>> = {
   "ACQUIRE_TIMEOUT": ["acquireTimeoutMs"],
+  "KB_ACTIVITY_CONFLICT": [],
+  "KB_ACTIVITY_EXPIRED": [],
+  "KB_ACTIVITY_FORBIDDEN": [],
+  "KB_ACTIVITY_INVALID_INPUT": [],
+  "KB_ACTIVITY_NOT_FOUND": [],
+  "KB_ACTIVITY_RESYNC_REQUIRED": [],
+  "KB_ACTIVITY_UNAUTHENTICATED": [],
+  "KB_ACTIVITY_UNAVAILABLE": [],
   "KB_ADAPTER_CONFIG_REQUIRED": ["path"],
   "KB_ADAPTER_CREDENTIALS_MISSING": ["credential","service"],
   "KB_ADAPTER_MANIFEST_LOAD": [],
@@ -1627,6 +1680,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_MARKETPLACE_INSTALL_FAILED": ["package"],
   "KB_MARKETPLACE_INTEGRITY_MISMATCH": [],
   "KB_MARKETPLACE_LOCK_INVALID": ["path","reason"],
+  "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": [],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
@@ -1788,6 +1842,14 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
 
 export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogErrorCode, readonly string[]>> = {
   "ACQUIRE_TIMEOUT": [],
+  "KB_ACTIVITY_CONFLICT": [],
+  "KB_ACTIVITY_EXPIRED": [],
+  "KB_ACTIVITY_FORBIDDEN": [],
+  "KB_ACTIVITY_INVALID_INPUT": [],
+  "KB_ACTIVITY_NOT_FOUND": [],
+  "KB_ACTIVITY_RESYNC_REQUIRED": [],
+  "KB_ACTIVITY_UNAUTHENTICATED": [],
+  "KB_ACTIVITY_UNAVAILABLE": [],
   "KB_ADAPTER_CONFIG_REQUIRED": ["nextCommand"],
   "KB_ADAPTER_CREDENTIALS_MISSING": ["command","credential","path"],
   "KB_ADAPTER_MANIFEST_LOAD": [],
@@ -1919,6 +1981,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_MARKETPLACE_INSTALL_FAILED": ["package","scope"],
   "KB_MARKETPLACE_INTEGRITY_MISMATCH": ["package","scope"],
   "KB_MARKETPLACE_LOCK_INVALID": ["scope"],
+  "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": ["package","scope"],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
@@ -2080,6 +2143,14 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
 
 export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, readonly string[]>> = {
   "ACQUIRE_TIMEOUT": ["acquireTimeoutMs"],
+  "KB_ACTIVITY_CONFLICT": [],
+  "KB_ACTIVITY_EXPIRED": [],
+  "KB_ACTIVITY_FORBIDDEN": [],
+  "KB_ACTIVITY_INVALID_INPUT": [],
+  "KB_ACTIVITY_NOT_FOUND": [],
+  "KB_ACTIVITY_RESYNC_REQUIRED": [],
+  "KB_ACTIVITY_UNAUTHENTICATED": [],
+  "KB_ACTIVITY_UNAVAILABLE": [],
   "KB_ADAPTER_CONFIG_REQUIRED": ["nextCommand","path"],
   "KB_ADAPTER_CREDENTIALS_MISSING": ["command","credential","path","service"],
   "KB_ADAPTER_MANIFEST_LOAD": [],
@@ -2211,6 +2282,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_MARKETPLACE_INSTALL_FAILED": ["package","scope","sourceName"],
   "KB_MARKETPLACE_INTEGRITY_MISMATCH": ["package","scope"],
   "KB_MARKETPLACE_LOCK_INVALID": ["path","reason","scope"],
+  "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": ["package","scope"],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
@@ -2372,6 +2444,14 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
 
 export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorCode, readonly string[]>> = {
   "ACQUIRE_TIMEOUT": ["acquireTimeoutMs"],
+  "KB_ACTIVITY_CONFLICT": [],
+  "KB_ACTIVITY_EXPIRED": [],
+  "KB_ACTIVITY_FORBIDDEN": [],
+  "KB_ACTIVITY_INVALID_INPUT": [],
+  "KB_ACTIVITY_NOT_FOUND": [],
+  "KB_ACTIVITY_RESYNC_REQUIRED": [],
+  "KB_ACTIVITY_UNAUTHENTICATED": [],
+  "KB_ACTIVITY_UNAVAILABLE": [],
   "KB_ADAPTER_CONFIG_REQUIRED": ["path"],
   "KB_ADAPTER_CREDENTIALS_MISSING": ["credential","service"],
   "KB_ADAPTER_MANIFEST_LOAD": [],
@@ -2503,6 +2583,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_MARKETPLACE_INSTALL_FAILED": ["package","sourceName"],
   "KB_MARKETPLACE_INTEGRITY_MISMATCH": [],
   "KB_MARKETPLACE_LOCK_INVALID": ["path","reason"],
+  "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": [],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
@@ -2664,6 +2745,14 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
 
 export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode, readonly string[]>> = {
   "ACQUIRE_TIMEOUT": [],
+  "KB_ACTIVITY_CONFLICT": [],
+  "KB_ACTIVITY_EXPIRED": [],
+  "KB_ACTIVITY_FORBIDDEN": [],
+  "KB_ACTIVITY_INVALID_INPUT": [],
+  "KB_ACTIVITY_NOT_FOUND": [],
+  "KB_ACTIVITY_RESYNC_REQUIRED": [],
+  "KB_ACTIVITY_UNAUTHENTICATED": [],
+  "KB_ACTIVITY_UNAVAILABLE": [],
   "KB_ADAPTER_CONFIG_REQUIRED": ["nextCommand"],
   "KB_ADAPTER_CREDENTIALS_MISSING": ["command","credential","path"],
   "KB_ADAPTER_MANIFEST_LOAD": [],
@@ -2795,6 +2884,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_MARKETPLACE_INSTALL_FAILED": ["package","scope"],
   "KB_MARKETPLACE_INTEGRITY_MISMATCH": ["package","scope"],
   "KB_MARKETPLACE_LOCK_INVALID": ["scope"],
+  "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": ["package","scope"],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
@@ -2956,6 +3046,14 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
 
 export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, readonly string[]>> = {
   "ACQUIRE_TIMEOUT": [],
+  "KB_ACTIVITY_CONFLICT": ["currentVersion"],
+  "KB_ACTIVITY_EXPIRED": [],
+  "KB_ACTIVITY_FORBIDDEN": [],
+  "KB_ACTIVITY_INVALID_INPUT": [],
+  "KB_ACTIVITY_NOT_FOUND": [],
+  "KB_ACTIVITY_RESYNC_REQUIRED": [],
+  "KB_ACTIVITY_UNAUTHENTICATED": [],
+  "KB_ACTIVITY_UNAVAILABLE": [],
   "KB_ADAPTER_CONFIG_REQUIRED": [],
   "KB_ADAPTER_CREDENTIALS_MISSING": [],
   "KB_ADAPTER_MANIFEST_LOAD": [],
@@ -3084,9 +3182,10 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_MARKETPLACE_ADAPTER_SELECTED": ["package","slot"],
   "KB_MARKETPLACE_AUTH_FAILED": [],
   "KB_MARKETPLACE_IDENTITY_RESERVED": [],
-  "KB_MARKETPLACE_INSTALL_FAILED": ["source"],
-  "KB_MARKETPLACE_INTEGRITY_MISMATCH": ["package","scope"],
+  "KB_MARKETPLACE_INSTALL_FAILED": ["source","packageManagerDiagnostic","packageManagerStage","packageManagerErrno","packageManagerSyscall","packageManagerPathCategory","diagnosticPath","logPath"],
+  "KB_MARKETPLACE_INTEGRITY_MISMATCH": ["package","scope","packageManagerStage","packageManagerErrno","packageManagerSyscall","packageManagerPathCategory"],
   "KB_MARKETPLACE_LOCK_INVALID": [],
+  "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": [],
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
@@ -3248,6 +3347,14 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
 
 export interface CatalogMessageTemplateParameters {
   "ACQUIRE_TIMEOUT": { "acquireTimeoutMs": string };
+  "KB_ACTIVITY_CONFLICT": Record<never, never>;
+  "KB_ACTIVITY_EXPIRED": Record<never, never>;
+  "KB_ACTIVITY_FORBIDDEN": Record<never, never>;
+  "KB_ACTIVITY_INVALID_INPUT": Record<never, never>;
+  "KB_ACTIVITY_NOT_FOUND": Record<never, never>;
+  "KB_ACTIVITY_RESYNC_REQUIRED": Record<never, never>;
+  "KB_ACTIVITY_UNAUTHENTICATED": Record<never, never>;
+  "KB_ACTIVITY_UNAVAILABLE": Record<never, never>;
   "KB_ADAPTER_CONFIG_REQUIRED": { "path": string };
   "KB_ADAPTER_CREDENTIALS_MISSING": { "credential": string; "service": string };
   "KB_ADAPTER_MANIFEST_LOAD": Record<never, never>;
@@ -3379,6 +3486,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_MARKETPLACE_INSTALL_FAILED": { "package": string };
   "KB_MARKETPLACE_INTEGRITY_MISMATCH": Record<never, never>;
   "KB_MARKETPLACE_LOCK_INVALID": { "path": string; "reason": string };
+  "KB_MARKETPLACE_MUTATION_BUSY": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": Record<never, never>;
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<never, never>;
@@ -3540,6 +3648,14 @@ export interface CatalogMessageTemplateParameters {
 
 export interface CatalogHintTemplateParameters {
   "ACQUIRE_TIMEOUT": Record<never, never>;
+  "KB_ACTIVITY_CONFLICT": Record<never, never>;
+  "KB_ACTIVITY_EXPIRED": Record<never, never>;
+  "KB_ACTIVITY_FORBIDDEN": Record<never, never>;
+  "KB_ACTIVITY_INVALID_INPUT": Record<never, never>;
+  "KB_ACTIVITY_NOT_FOUND": Record<never, never>;
+  "KB_ACTIVITY_RESYNC_REQUIRED": Record<never, never>;
+  "KB_ACTIVITY_UNAUTHENTICATED": Record<never, never>;
+  "KB_ACTIVITY_UNAVAILABLE": Record<never, never>;
   "KB_ADAPTER_CONFIG_REQUIRED": { "nextCommand": string };
   "KB_ADAPTER_CREDENTIALS_MISSING": { "command": string; "credential": string; "path": string };
   "KB_ADAPTER_MANIFEST_LOAD": Record<never, never>;
@@ -3671,6 +3787,7 @@ export interface CatalogHintTemplateParameters {
   "KB_MARKETPLACE_INSTALL_FAILED": { "package": string; "scope": string };
   "KB_MARKETPLACE_INTEGRITY_MISMATCH": { "package": string; "scope": string };
   "KB_MARKETPLACE_LOCK_INVALID": { "scope": string };
+  "KB_MARKETPLACE_MUTATION_BUSY": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": { "package": string; "scope": string };
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<never, never>;
@@ -3832,6 +3949,14 @@ export interface CatalogHintTemplateParameters {
 
 export interface CatalogRuntimeTemplateParameters {
   "ACQUIRE_TIMEOUT": Record<never, never>;
+  "KB_ACTIVITY_CONFLICT": Record<never, never>;
+  "KB_ACTIVITY_EXPIRED": Record<never, never>;
+  "KB_ACTIVITY_FORBIDDEN": Record<never, never>;
+  "KB_ACTIVITY_INVALID_INPUT": Record<never, never>;
+  "KB_ACTIVITY_NOT_FOUND": Record<never, never>;
+  "KB_ACTIVITY_RESYNC_REQUIRED": Record<never, never>;
+  "KB_ACTIVITY_UNAUTHENTICATED": Record<never, never>;
+  "KB_ACTIVITY_UNAVAILABLE": Record<never, never>;
   "KB_ADAPTER_CONFIG_REQUIRED": Record<never, never>;
   "KB_ADAPTER_CREDENTIALS_MISSING": Record<never, never>;
   "KB_ADAPTER_MANIFEST_LOAD": Record<never, never>;
@@ -3963,6 +4088,7 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_MARKETPLACE_INSTALL_FAILED": { "sourceName"?: string };
   "KB_MARKETPLACE_INTEGRITY_MISMATCH": Record<never, never>;
   "KB_MARKETPLACE_LOCK_INVALID": Record<never, never>;
+  "KB_MARKETPLACE_MUTATION_BUSY": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": Record<never, never>;
   "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<never, never>;

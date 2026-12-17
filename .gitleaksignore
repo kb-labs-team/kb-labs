@@ -10,3 +10,8 @@ cd178551d1ab1eda47634be8373d36e878ebb9da:plugins/agents/core/tests/tracer/increm
 cd178551d1ab1eda47634be8373d36e878ebb9da:plugins/agents/mcp/src/__tests__/mcp-tool-pack.test.ts:generic-api-key:211
 16f342a89e00450654586e320d265dae68bd683e:plugins/agents/core/tests/tracer/incremental-trace-writer.test.ts:generic-api-key:111
 16f342a89e00450654586e320d265dae68bd683e:plugins/agents/mcp/src/__tests__/mcp-tool-pack.test.ts:generic-api-key:211
+
+# Historical values used only by the loopback MCP probe and the snapshot-redaction unit test.
+3bb6bd60ca1d97a79708c6c614e029e0ae3ef574:e2e/journey/project_runtime_mcp_without_workflow.mjs:generic-api-key:28
+8b46c408596127ff620a7a28d859a6e0226c4210:e2e/journey/project_runtime_mcp_without_workflow.mjs:generic-api-key:17
+6e75c7f0a1697d7635102a766c1f4ef8a4297218:e2e/journey/test_invocations.py:generic-api-key:559

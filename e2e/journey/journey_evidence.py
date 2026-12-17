@@ -6,13 +6,285 @@ import json
 import os
 import platform
 import re
+import urllib.request
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
+from dispatch_registry import RUNNERS, runner_installs_platform
 from invocations import probe_harness_command, write_report_text
 from redaction import redact_report_value, redact_text
 
 _DIGEST = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
+_FULL_COMMIT = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
+
+
+def fetch_verified_release_candidate_identity(*, expected_source_commit: str,
+                                              actual_source_commit: str,
+                                              expected_release_index_sha256: str,
+                                              download_base_url: str,
+                                              opener=urllib.request.urlopen) -> dict[str, str]:
+    """Fetch and verify the exact sealed index served to an installed Journey."""
+    base_url = download_base_url.rstrip("/")
+    if not base_url.startswith(("http://", "https://")):
+        raise ValueError("release candidate download base URL must be HTTP or HTTPS")
+    request = urllib.request.Request(
+        f"{base_url}/journey-candidate/release-index.json",
+        headers={"Accept": "application/json"},
+    )
+    try:
+        with opener(request, timeout=10) as response:
+            payload = response.read(8 * 1024 * 1024 + 1)
+    except Exception as error:
+        raise ValueError(f"release candidate index could not be fetched: {error}") from error
+    if len(payload) > 8 * 1024 * 1024:
+        raise ValueError("release candidate index exceeds the 8 MiB verification limit")
+    return verify_release_candidate_identity(
+        expected_source_commit=expected_source_commit,
+        actual_source_commit=actual_source_commit,
+        expected_release_index_sha256=expected_release_index_sha256,
+        release_index_bytes=payload,
+    )
+
+
+def verify_release_candidate_identity(*, expected_source_commit: str, actual_source_commit: str,
+                                      expected_release_index_sha256: str,
+                                      release_index_bytes: bytes) -> dict[str, str]:
+    """Verify the checked-out source and downloaded sealed index against the run input."""
+    if not _FULL_COMMIT.fullmatch(expected_source_commit) or not _FULL_COMMIT.fullmatch(actual_source_commit):
+        raise ValueError("release candidate source commit must be a full 40-character SHA")
+    if actual_source_commit.casefold() != expected_source_commit.casefold():
+        raise ValueError("release candidate source commit does not match the expected source commit")
+    if not _DIGEST.fullmatch(expected_release_index_sha256):
+        raise ValueError("expected release index identity must be a SHA-256 digest")
+    if not isinstance(release_index_bytes, bytes) or not release_index_bytes:
+        raise ValueError("release candidate release index is missing or empty")
+    actual_index_digest = hashlib.sha256(release_index_bytes).hexdigest()
+    if actual_index_digest.casefold() != expected_release_index_sha256.casefold():
+        raise ValueError("release candidate release index does not match the expected release index")
+    return {
+        "sourceCommit": actual_source_commit.casefold(),
+        "releaseIndexSha256": actual_index_digest,
+    }
+
+
+def bind_release_candidate_to_report(report: Mapping[str, Any],
+                                     identity: Mapping[str, str], *, os_name: str,
+                                     require_installed_receipt: bool = True) -> dict[str, Any]:
+    """Attach verified candidate and host profile metadata without changing claim verdicts."""
+    source_commit = identity.get("sourceCommit")
+    index_digest = identity.get("releaseIndexSha256")
+    source_tree = identity.get("sourceTree")
+    inventory_digest = identity.get("inventorySha256")
+    release_digest = identity.get("releaseDigest")
+    if not isinstance(source_commit, str) or not _FULL_COMMIT.fullmatch(source_commit):
+        raise ValueError("release candidate source commit identity is invalid")
+    if not isinstance(index_digest, str) or not _DIGEST.fullmatch(index_digest):
+        raise ValueError("release candidate release index identity is invalid")
+    if not isinstance(source_tree, str) or not _FULL_COMMIT.fullmatch(source_tree):
+        raise ValueError("release candidate source tree identity is invalid")
+    if not isinstance(inventory_digest, str) or not _DIGEST.fullmatch(inventory_digest):
+        raise ValueError("release candidate inventory identity is invalid")
+    if not isinstance(release_digest, str) or not _DIGEST.fullmatch(release_digest):
+        raise ValueError("release candidate sealed digest is invalid")
+    normalized_os = os_name.casefold()
+    if normalized_os not in {"linux", "darwin"}:
+        raise ValueError("release candidate evidence supports only Linux and macOS")
+    case_run = report.get("case_run")
+    if not isinstance(case_run, Mapping):
+        raise ValueError("Journey report has no case_run object for candidate evidence")
+
+    result = dict(report)
+    bound_case_run = dict(case_run)
+    if (require_installed_receipt
+            and bound_case_run.get("installedReleaseDigest") != release_digest):
+        raise ValueError("Journey report is not bound to the installed candidate receipt")
+    profile = case_run.get("profile")
+    bound_profile = dict(profile) if isinstance(profile, Mapping) else {}
+    bound_profile["os"] = normalized_os
+    bound_case_run["profile"] = bound_profile
+    bound_case_run["releaseCandidate"] = {
+        "sourceCommit": source_commit.casefold(),
+        "sourceTree": source_tree.casefold(),
+        "releaseIndexSha256": index_digest.casefold(),
+        "releaseDigest": release_digest.casefold(),
+        "inventorySha256": inventory_digest.casefold(),
+    }
+    result["case_run"] = bound_case_run
+    return result
+
+
+def release_candidate_matrix_problems(
+    reports: Iterable[Mapping[str, Any]], *, required_claims: Iterable[str],
+    expected_source_commit: str, expected_release_index_sha256: str,
+    expected_source_tree: str, expected_release_digest: str, expected_inventory_sha256: str,
+    required_os: Iterable[str] = ("linux", "darwin"),
+) -> list[str]:
+    """Fail closed unless required local Journey claims use one candidate on every OS."""
+    problems: set[str] = set()
+    if not _FULL_COMMIT.fullmatch(expected_source_commit):
+        problems.add("expected source commit must be a full 40-character SHA")
+    if not _DIGEST.fullmatch(expected_release_index_sha256):
+        problems.add("expected release index identity must be a SHA-256 digest")
+    if not _FULL_COMMIT.fullmatch(expected_source_tree):
+        problems.add("expected source tree must be a full 40-character Git identity")
+    for label, value in (("release digest", expected_release_digest),
+                         ("inventory digest", expected_inventory_sha256)):
+        if not _DIGEST.fullmatch(value):
+            problems.add(f"expected candidate {label} must be a SHA-256 digest")
+    claims = tuple(sorted(set(required_claims)))
+    if not claims:
+        problems.add("release candidate matrix has no required claims")
+    oses = tuple(sorted(set(value.casefold() for value in required_os)))
+    if not oses or any(value not in {"linux", "darwin"} for value in oses):
+        problems.add("release candidate matrix requires supported OS identities")
+
+    observed_os: set[str] = set()
+    statuses: dict[tuple[str, str], set[str]] = {}
+    for report_index, report in enumerate(reports, start=1):
+        case_run = report.get("case_run") if isinstance(report, Mapping) else None
+        if not isinstance(case_run, Mapping) or case_run.get("mode") != "local":
+            continue
+
+        report_label = f"local Journey report {report_index}"
+        if report.get("schema") != "kb.service-journey/v1":
+            problems.add(f"{report_label} has an unsupported Journey report schema")
+            continue
+        if report.get("status") != "PASS":
+            problems.add(f"{report_label} did not complete with PASS")
+            continue
+        steps = report.get("steps")
+        if not isinstance(steps, list) or any(
+                not isinstance(step, Mapping)
+                or step.get("status") not in {"PASS", "FAIL", "BLOCKED", "SKIPPED"}
+                or step.get("status") in {"FAIL", "BLOCKED"}
+                for step in steps):
+            problems.add(f"{report_label} has malformed, unknown, or failing Journey steps")
+            continue
+        step_statuses: dict[str, list[str]] = {}
+        for step in steps:
+            if not isinstance(step, Mapping):
+                continue
+            case_ids = step.get("cases")
+            if not isinstance(case_ids, list):
+                continue
+            for case_id in case_ids:
+                if isinstance(case_id, str):
+                    step_statuses.setdefault(case_id, []).append(str(step.get("status", "")))
+        case_schema = case_run.get("schema")
+        if case_schema not in {"kb.qa-case-run/v2", "kb.qa-case-run/v3"}:
+            problems.add(f"{report_label} has an unsupported case-run schema")
+            continue
+        if not isinstance(case_run.get("runId"), str) or not case_run.get("runId"):
+            problems.add(f"{report_label} has no case-run identity")
+            continue
+        runner_selector = case_run.get("runnerSelector")
+        runner = RUNNERS.get(runner_selector) if isinstance(runner_selector, str) else None
+        if runner is None or runner.mode != "local":
+            problems.add(f"{report_label} is missing a registered local runner identity")
+            continue
+        profile = case_run.get("profile")
+        os_name = profile.get("os") if isinstance(profile, Mapping) else None
+        if not isinstance(os_name, str) or os_name.casefold() not in oses:
+            problems.add(f"{report_label} is missing a supported OS profile")
+            os_name = None
+        else:
+            os_name = os_name.casefold()
+            observed_os.add(os_name)
+
+        candidate = case_run.get("releaseCandidate")
+        if not isinstance(candidate, Mapping):
+            problems.add(f"{report_label} is missing candidate identity")
+            continue
+        source_commit = candidate.get("sourceCommit")
+        source_tree = candidate.get("sourceTree")
+        index_digest = candidate.get("releaseIndexSha256")
+        release_digest = candidate.get("releaseDigest")
+        artifact_inventory = candidate.get("inventorySha256")
+        if not isinstance(source_commit, str) or not _FULL_COMMIT.fullmatch(source_commit):
+            problems.add(f"{report_label} has an invalid candidate source commit")
+            continue
+        if not isinstance(index_digest, str) or not _DIGEST.fullmatch(index_digest):
+            problems.add(f"{report_label} has an invalid release index digest")
+            continue
+        if not isinstance(source_tree, str) or not _FULL_COMMIT.fullmatch(source_tree):
+            problems.add(f"{report_label} has an invalid candidate source tree")
+            continue
+        if not isinstance(release_digest, str) or not _DIGEST.fullmatch(release_digest):
+            problems.add(f"{report_label} has an invalid installed release digest")
+            continue
+        if not isinstance(artifact_inventory, str) or not _DIGEST.fullmatch(artifact_inventory):
+            problems.add(f"{report_label} has an invalid candidate inventory digest")
+            continue
+        if source_commit.casefold() != expected_source_commit.casefold():
+            problems.add(f"{report_label} candidate source commit does not match the expected commit")
+            continue
+        if source_tree.casefold() != expected_source_tree.casefold():
+            problems.add(f"{report_label} candidate source tree does not match the expected tree")
+            continue
+        if index_digest.casefold() != expected_release_index_sha256.casefold():
+            problems.add(f"{report_label} candidate release index does not match the expected release index")
+            continue
+        if release_digest.casefold() != expected_release_digest.casefold():
+            problems.add(f"{report_label} candidate sealed digest does not match the expected digest")
+            continue
+        candidate_id = case_run.get("candidateId")
+        if (case_schema == "kb.qa-case-run/v3" and candidate_id is not None
+                and candidate_id != f"sha256:{release_digest.casefold()}"):
+            problems.add(f"{report_label} case-run candidateId does not match the installed release digest")
+            continue
+        if artifact_inventory.casefold() != expected_inventory_sha256.casefold():
+            problems.add(f"{report_label} candidate inventory does not match the expected inventory")
+            continue
+        try:
+            requires_installed_receipt = runner_installs_platform(runner_selector)
+        except ValueError:
+            problems.add(f"{report_label} is missing a registered local runner identity")
+            continue
+        installed_digest = case_run.get("installedReleaseDigest")
+        if requires_installed_receipt and release_digest.casefold() != str(installed_digest).casefold():
+            problems.add(f"{report_label} installed receipt digest does not match candidate release digest")
+            continue
+        execution = report.get("execution")
+        if (not isinstance(execution, Mapping) or type(execution.get("exitCode")) is not int
+                or execution.get("exitCode") != 0
+                or execution.get("runnerSelector") != runner_selector):
+            problems.add(f"{report_label} has no successful matching runner execution record")
+            continue
+        if os_name == "darwin":
+            native_execution = report.get("nativeExecution")
+            if (not isinstance(native_execution, Mapping) or type(native_execution.get("exitCode")) is not int
+                    or native_execution.get("exitCode") != 0
+                    or native_execution.get("runnerSelector") != runner_selector
+                    or not isinstance(native_execution.get("runId"), str)
+                    or not native_execution.get("runId")):
+                problems.add(f"{report_label} has no successful native runner execution record")
+                continue
+        if os_name is None:
+            continue
+
+        rows = case_run.get("claims")
+        if not isinstance(rows, list):
+            problems.add(f"{report_label} has no structured claim rows")
+            continue
+        for row in rows:
+            if not isinstance(row, Mapping) or row.get("kind") != "journey":
+                problems.add(f"{report_label} has a malformed or unsupported claim row")
+                continue
+            claim_id = row.get("claimId")
+            if claim_id in claims:
+                observed_steps = step_statuses.get(claim_id, [])
+                if row.get("status") == "PASS" and (not observed_steps or any(
+                        step_status != "PASS" for step_status in observed_steps)):
+                    problems.add(f"{report_label} claim {claim_id} has no exclusively passing Journey step evidence")
+                statuses.setdefault((os_name, claim_id), set()).add(str(row.get("status", "")))
+
+    for os_name in oses:
+        if os_name not in observed_os:
+            problems.add(f"required release evidence is missing for OS {os_name}")
+        for claim in claims:
+            if statuses.get((os_name, claim)) != {"PASS"}:
+                problems.add(f"required claim {claim} did not pass on OS {os_name}")
+    return sorted(problems)
 
 
 def clean_install_evidence_profile() -> dict[str, str]:

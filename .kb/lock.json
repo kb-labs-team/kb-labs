@@ -1,9 +1,9 @@
 {
   "$schema": "https://schemas.kb-labs.dev/lockfile.schema.json",
-  "generatedAt": "2026-08-17T20:11:19.848Z",
+  "generatedAt": "2026-12-15T17:26:07.327Z",
   "hashes": {
-    "review": "a60781005f23c5d9a32a23894c2e32387d40d041f4ddbe06bb5ec58c382dfe16",
-    "restApi": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d"
+    "restApi": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+    "review": "a60781005f23c5d9a32a23894c2e32387d40d041f4ddbe06bb5ec58c382dfe16"
   },
   "schemaVersion": "1.0"
 }

@@ -161,6 +161,12 @@ describe('combine()', () => {
     });
   });
 
+  it('preserves the declared analytics read types separately from publishing', () => {
+    const result = combine().withPlatform({ analytics: true, analyticsRead: { types: ['llm.completion.completed'] } }).build();
+    expect(result.platform?.analytics).toBe(true);
+    expect(result.platform?.analyticsRead).toEqual({ types: ['llm.completion.completed'] });
+  });
+
   describe('withPlatform()', () => {
     it('should add platform permissions with booleans', () => {
       const result = combine()

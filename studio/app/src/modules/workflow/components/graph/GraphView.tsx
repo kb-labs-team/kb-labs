@@ -8,14 +8,16 @@
  */
 
 import { useState, useMemo } from 'react'
-import ReactFlow, { Background, Controls, type NodeMouseHandler } from 'reactflow'
+import ReactFlow, { Background, BackgroundVariant, Controls, type NodeMouseHandler } from 'reactflow'
 import 'reactflow/dist/style.css'
 import type { WorkflowRun, StepRun } from '@kb-labs/workflow-contracts'
 import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api'
 import { useWorkflowGraph } from '../../hooks/use-workflow-graph'
 import { StepNode } from './StepNode'
 import { WorkflowEdge } from './WorkflowEdge'
+import styles from './graph.module.css'
 import { StepDetailDrawer } from '../pipeline/StepDetailDrawer'
+import { JobSelector } from '../shared/JobSelector'
 
 const nodeTypes = { workflowStep: StepNode }
 const edgeTypes = { workflowEdge: WorkflowEdge }
@@ -27,10 +29,14 @@ interface GraphViewProps {
 }
 
 export function GraphView({ run, events, onApprove }: GraphViewProps) {
-  const jobIndex = 0
+  const [selectedJobId, setSelectedJobId] = useState(run.jobs?.[0]?.id ?? '')
+  const jobIndex = Math.max(0, run.jobs?.findIndex(job => job.id === selectedJobId) ?? 0)
   const job = run.jobs?.[jobIndex]
   const { nodes, edges } = useWorkflowGraph(run, jobIndex)
-  const [selected, setSelected] = useState<StepRun | null>(null)
+  const [selectedStepId, setSelectedStepId] = useState<string | null>(null)
+  const selected = job?.steps.find(step => step.id === selectedStepId) ?? null
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const selectableNodes = useMemo(() => nodes.map(node => ({ ...node, selected: node.data.stepRun.id === selectedStepId })), [nodes, selectedStepId])
   // Branch/loop arcs (restartFrom, skipTo) are dimmed by default — with
   // several gates in one run they'd otherwise all stack on top of each
   // other with no way to tell which arc belongs to which gate. Hovering
@@ -57,11 +63,13 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
 
   const stepIdFromNode = (nodeId: string) => nodeId.replace(/^step:/, '')
 
-  const handleNodeClick: NodeMouseHandler = (_evt, node) => {
-    const stepId = stepIdFromNode(node.id)
+  const activateNode = (nodeId: string) => {
+    const stepId = stepIdFromNode(nodeId)
     const step = job.steps.find(s => s.id === stepId)
-    if (step) {setSelected(step)}
+    if (step) {setSelectedStepId(step.id); setDetailsOpen(true)}
   }
+
+  const handleNodeClick: NodeMouseHandler = (_evt, node) => activateNode(node.id)
 
   const handleNodeMouseEnter: NodeMouseHandler = (_evt, node) => {
     setFocusStepId(stepIdFromNode(node.id))
@@ -71,11 +79,12 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
     setFocusStepId(null)
   }
 
-  const stepEvents = events.filter(e => e.stepId === selected?.id)
+  const stepEvents = events.filter(e => e.stepId === selected?.id && (!e.jobId || e.jobId === selected?.jobId))
   const hasArcs = edges.some(e => e.data?.kind === 'restartFrom' || e.data?.kind === 'skipTo')
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div style={{ position: 'relative', marginTop: 14 }}>
+      {run.jobs?.length > 1 && <JobSelector jobs={run.jobs} selectedJobId={job?.id ?? ''} onSelect={id => { setSelectedJobId(id); setSelectedStepId(null); setDetailsOpen(false) }} />}
       {hasArcs && (
         <div style={{
           display: 'flex', alignItems: 'center', gap: 16,
@@ -98,29 +107,43 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
       )}
       <div
         key={job.id}
+        className={styles.canvas}
+        role="region"
+        aria-label={`Execution graph for ${job.jobName}`}
+        tabIndex={0}
+        onKeyDownCapture={event => {
+          if (event.key !== 'Enter' && event.key !== ' ') return
+          const node = (event.target as HTMLElement).closest<HTMLElement>('.react-flow__node')
+          if (!node?.dataset.id) return
+          event.preventDefault()
+          event.stopPropagation()
+          activateNode(node.dataset.id)
+        }}
         style={{
-          height: 640,
           border: '1px solid var(--border-primary)',
           borderRadius: 8,
           background: 'var(--bg-primary)',
         }}
       >
         <ReactFlow
-          nodes={nodes}
+          nodes={selectableNodes}
           edges={styledEdges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           onNodeClick={handleNodeClick}
+          onPaneClick={() => { setSelectedStepId(null); setDetailsOpen(false) }}
           onNodeMouseEnter={handleNodeMouseEnter}
           onNodeMouseLeave={handleNodeMouseLeave}
           nodesDraggable={false}
           nodesConnectable={false}
           elementsSelectable
           fitView
-          fitViewOptions={{ padding: 0.2 }}
+          fitViewOptions={{ padding: 0.16, maxZoom: 1 }}
+          minZoom={0.25}
+          maxZoom={1}
           proOptions={{ hideAttribution: true }}
         >
-          <Background gap={24} color="var(--border-primary)" />
+          <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="color-mix(in srgb, var(--text-tertiary) 18%, transparent)" />
           <Controls showInteractive={false} />
         </ReactFlow>
       </div>
@@ -128,11 +151,11 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
       <StepDetailDrawer
         step={selected}
         events={stepEvents}
-        open={selected !== null}
-        onClose={() => setSelected(null)}
+        open={detailsOpen && selected !== null}
+        onClose={() => setDetailsOpen(false)}
         onApprove={
           selected?.status === 'waiting_approval' && onApprove
-            ? () => { onApprove(selected); setSelected(null) }
+            ? () => { onApprove(selected); setDetailsOpen(false) }
             : undefined
         }
       />

@@ -7,13 +7,14 @@ import * as React from 'react';
 import { useMutateData } from '@kb-labs/studio-hooks';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  UISkeleton, UITag, UISpace, UITypographyText, UICard, UITable, UIButton, UIIcon, UIEmptyState, useUIMessage } from '@kb-labs/studio-ui-kit';
+  UISkeleton, UITag, UISpace, UITypographyText, UITable, UIButton, UIIcon, UIEmptyState, useUIMessage } from '@kb-labs/studio-ui-kit';
 import { useData } from '@kb-labs/studio-hooks';
 import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRunInfo, WorkflowInfo } from '@kb-labs/workflow-contracts';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
 import { RunWorkflowModal } from '../components/RunWorkflowModal';
-import { useWorkflowProject } from '../components/shared/WorkflowProjectPicker';
+import { useProjectContext } from '@/providers/project-context-provider';
+import styles from './workflow-collections.module.css';
 
 const STATUS_COLORS: Record<string, string> = {
   queued: 'default',
@@ -66,7 +67,9 @@ export default function WorkflowDefinitionDetail() {
 
   const workflowId = encodedId ? decodeURIComponent(encodedId) : '';
   const [runModalOpen, setRunModalOpen] = React.useState(false);
-  const { projectId, picker, hasProjects } = useWorkflowProject();
+  const { projectId: selectedProjectId } = useProjectContext();
+  const projectId = selectedProjectId ?? '';
+  const hasProjects = Boolean(selectedProjectId);
 
   const { data: workflowDef, isLoading: workflowLoading } = useData<WorkflowInfo>(
     projectWorkflowEndpoint(projectId, workflowId ? `workflows/${encodeURIComponent(workflowId)}` : 'workflows/__none__'),
@@ -81,6 +84,7 @@ export default function WorkflowDefinitionDetail() {
   const runWorkflowMutation = useMutateData<Record<string, unknown>, { runId: string }>(
     projectWorkflowEndpoint(projectId, `workflows/${encodeURIComponent(workflowId)}/runs`),
   );
+
 
   const runsColumns = [
     {
@@ -178,7 +182,7 @@ export default function WorkflowDefinitionDetail() {
       {contextHolder}
       <UIPageHeader
         title={workflowDef.name}
-        description={workflowDef.description}
+        description={workflowDef.description?.trim() === workflowDef.name.trim() ? undefined : workflowDef.description}
         breadcrumbs={[
           { title: 'Home', href: '/' },
           { title: 'Workflows', href: '/workflows' },
@@ -187,7 +191,6 @@ export default function WorkflowDefinitionDetail() {
         ]}
         actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          {picker}
           <UIButton
             variant="primary"
             icon={<UIIcon name="PlayCircleOutlined" />}
@@ -199,46 +202,45 @@ export default function WorkflowDefinitionDetail() {
         }
       />
 
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 14,
-        padding: '8px 16px',
-        background: 'var(--bg-secondary)',
-        border: '1px solid var(--border-primary)',
-        borderRadius: 8,
-        flexWrap: 'wrap',
-        marginBottom: 'var(--spacing-section)',
-      }}>
+      <div className={styles.definitionMeta}>
         {workflowDef.status && (
-          <UITag color={workflowDef.status === 'active' ? 'success' : 'default'}>
-            {workflowDef.status.toUpperCase()}
-          </UITag>
+          <UITypographyText className="typo-caption text-secondary">{workflowDef.status.toUpperCase()}</UITypographyText>
         )}
-        <UITypographyText code className="typo-caption">{workflowDef.id}</UITypographyText>
-        <UITag color={workflowDef.source === 'manifest' ? 'blue' : 'green'}>
-          {workflowDef.source === 'manifest' ? 'Plugin' : 'Standalone'}
-        </UITag>
+        <UITypographyText code className="typo-caption text-tertiary" title={workflowDef.id}>{workflowDef.id}</UITypographyText>
+        <UITypographyText className="typo-caption text-secondary">{workflowDef.source === 'manifest' || workflowDef.source === 'plugin' ? 'Plugin' : 'Standalone'}</UITypographyText>
         {workflowDef.pluginId && (
           <UITypographyText className="typo-caption text-tertiary">{workflowDef.pluginId}</UITypographyText>
         )}
+        {workflowDef.version && <UITypographyText className="typo-caption text-tertiary">v{workflowDef.version}</UITypographyText>}
         {workflowDef.tags && workflowDef.tags.length > 0 && (
           <>
             <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--border-primary)' }} />
             <UISpace className="gap-tight">
               {workflowDef.tags.map((tag) => (
-                <UITag key={tag}>{tag}</UITag>
+            <UITypographyText key={tag} className="typo-caption text-secondary">{tag}</UITypographyText>
               ))}
             </UISpace>
           </>
         )}
       </div>
 
-      <UICard
-        title={
-          <UITypographyText className="typo-card-title">Recent Runs</UITypographyText>
-        }
-      >
+      <section aria-labelledby="workflow-inputs-heading" className={styles.definitionInputs}>
+        <UITypographyText id="workflow-inputs-heading" className="typo-card-title" style={{ display: 'block', marginBottom: 8 }}>Inputs</UITypographyText>
+        {Object.entries(workflowDef.inputs ?? {}).length === 0
+          ? <UITypographyText className="typo-caption text-secondary">No declared inputs</UITypographyText>
+          : Object.entries(workflowDef.inputs ?? {}).map(([name, input]) => (
+            <div className={styles.inputRow} key={name}>
+              <div>
+                <UITypographyText className="typo-body" strong>{name}</UITypographyText>
+                <UITypographyText className="typo-caption text-tertiary" style={{ marginLeft: 8 }}>{input.type}{input.required ? ' · required' : ''}</UITypographyText>
+              </div>
+              <UITypographyText className="typo-caption text-secondary">{input.description ?? (input.default === undefined ? '—' : `Default: ${typeof input.default === 'string' ? input.default : JSON.stringify(input.default)}`)}</UITypographyText>
+            </div>
+          ))}
+      </section>
+
+      <section>
+        <UITypographyText className="typo-card-title" style={{ display: 'block', marginBottom: 8 }}>Recent Runs</UITypographyText>
         <UITable
           dataSource={runsData?.runs ?? []}
           columns={runsColumns}
@@ -248,26 +250,18 @@ export default function WorkflowDefinitionDetail() {
           pagination={{ pageSize: 20 }}
           onRow={(record: WorkflowRunInfo) => ({
             style: { cursor: 'pointer' },
-            onClick: () => navigate(`/p/workflows/runs/${record.id}`),
+            onClick: () => navigate(`/p/workflows/runs/${encodeURIComponent(record.id)}`, { state: { workflowName: workflowDef.name } }),
           })}
         />
-      </UICard>
+      </section>
 
       <RunWorkflowModal
         open={runModalOpen}
         workflow={workflowDef}
-        loading={runWorkflowMutation.isLoading}
         onClose={() => setRunModalOpen(false)}
-        onRun={(_workflowId, input) => {
-          runWorkflowMutation.mutate(input, {
-            onSuccess: (data) => {
-              setRunModalOpen(false);
-              navigate(`/p/workflows/runs/${data.runId}`);
-            },
-            onError: (err) => {
-              messageApi.error(`Failed to start workflow "${workflowId}": ${err.message}`);
-            },
-          });
+        onRun={async (_workflowId, input) => {
+          const result = await runWorkflowMutation.mutateAsync({ inputs: input });
+          navigate(`/p/workflows/runs/${encodeURIComponent(result.runId)}`, { state: { workflowName: workflowDef.name } });
         }}
       />
     </UIPage>

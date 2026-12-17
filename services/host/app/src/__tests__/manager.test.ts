@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { createProjectRegistry } from "@kb-labs/core-project-registry";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PlatformComponent } from "@kb-labs/core-contracts";
 import { createChildProcessLauncher } from "../project-runtime/launcher.js";
@@ -106,6 +108,21 @@ describe("ProjectRuntimeManager (real child processes, fake runtime script)", ()
   afterEach(async () => {
     await Promise.all(managers.splice(0).map((m) => m.stopAll()));
     await Promise.all(projects.splice(0).map((p) => p.cleanup()));
+  });
+
+  // case: S-124.17
+  it("coalesces concurrent restarts and retains scheduled holds", async () => {
+    const a = { ...(await project()), keptRunningSchedules: 2 };
+    const launcher = countingLauncher();
+    const subject = manager({}, launcher);
+    await subject.startProject(a);
+    const originalPid = pidOf(subject, a.id);
+    await Promise.all([subject.restartProject(a), subject.restartProject(a)]);
+    expect(launcher.launches).toBe(2);
+    expect(pidOf(subject, a.id)).not.toBe(originalPid);
+    expect(subject.status().runtimes).toContainEqual(expect.objectContaining({
+      projectId: a.id, state: "ready", keptRunningSchedules: 2,
+    }));
   });
 
   it("starts a runtime lazily on the first request and answers as that project", async () => {
@@ -220,6 +237,57 @@ describe("ProjectRuntimeManager (real child processes, fake runtime script)", ()
     expect(new Set(leases.map((lease) => lease.address.port)).size).toBe(1);
     expect(isAlive(oldPid)).toBe(false);
     for (const lease of leases) {lease.release();}
+  });
+
+  // case: S-198.11
+  it("drains a removed registration and rejects delayed requests before leasing its replacement", async () => {
+    const a = await project();
+    const registry = createProjectRegistry({ root: join(a.root, ".registry-fixture") });
+    const { project: first } = await registry.add(a.root);
+    const old = { ...a, registrationId: first.registrationId };
+    const launcher = countingLauncher();
+    let delayDigest = false;
+    let enteredDigest!: () => void;
+    let releaseDigest!: () => void;
+    const digestEntered = new Promise<void>((resolve) => { enteredDigest = resolve; });
+    const digestReleased = new Promise<void>((resolve) => { releaseDigest = resolve; });
+    const subject = manager({
+      bindRegistration: registry.openRegistration,
+      withActiveRegistration: registry.withActiveRegistration,
+      async getPluginSetDigest() {
+        if (delayDigest) {
+          delayDigest = false;
+          enteredDigest();
+          await digestReleased;
+        }
+        return "unchanged";
+      },
+    }, launcher);
+    const lease = await subject.acquire(old);
+    const oldPid = pidOf(subject, a.id);
+    try {
+      delayDigest = true;
+      const stale = expect(subject.acquire(old)).rejects.toMatchObject({ code: "KB_PROJECT_UNKNOWN" });
+      await digestEntered;
+      await registry.remove(a.id);
+      const { project: replacement } = await registry.add(a.root);
+      releaseDigest();
+      await stale;
+      const next = subject.acquire({ ...a, registrationId: replacement.registrationId });
+      await waitFor(() => subject.status().runtimes[0]?.state === "stopping", "old registration to begin draining");
+      expect(launcher.launches).toBe(1);
+      expect(isAlive(oldPid)).toBe(true);
+      expect((await callRuntime(lease, "/rest/whoami")).status).toBe(200);
+      lease.release();
+      const current = await next;
+      current.release();
+      await expect(subject.acquire(a)).rejects.toMatchObject({ code: "KB_PROJECT_UNKNOWN" });
+      expect(launcher.launches).toBe(2);
+      expect(isAlive(oldPid)).toBe(false);
+    } finally {
+      releaseDigest();
+      lease.release();
+    }
   });
 
   // case: S-192.2

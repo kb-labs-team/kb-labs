@@ -36,7 +36,7 @@ export default defineCommand<unknown, CLIInput<RunsRestartFlags>, unknown>({
       const fromStepId = flags?.['from-step'];
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
         const result = await client.restartRun(runId, { fromStepId });
 
         if (outputJson) {

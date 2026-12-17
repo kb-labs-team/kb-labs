@@ -9,6 +9,7 @@ const forbiddenBuiltins = new Set(builtinModules.flatMap((name) => [name, name.r
 
 function importsOf(source: string): string[] {
   return [...source.matchAll(/(?:import|export)\s+(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/g)]
+    .filter((match) => !/^(?:import|export)\s+type\b/.test(match[0]))
     .map((match) => match[1] ?? '');
 }
 

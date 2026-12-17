@@ -22,7 +22,7 @@ export class StdioPlatformServer {
         await channel.send({ type: 'platform:response', requestId: value.requestId, payload: message });
         return;
       }
-      if (value.type === 'eventbus:push') {
+      if (value.type === 'eventbus:push' || value.type === 'llm:delta') {
         await channel.send({ type: 'platform:push', payload: message });
         return;
       }

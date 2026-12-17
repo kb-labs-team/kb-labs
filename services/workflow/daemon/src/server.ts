@@ -10,6 +10,9 @@ import {
   metricLine,
 } from '@kb-labs/shared-http';
 import type { FastifyInstance } from 'fastify';
+import { verifyActivityReferenceRequest } from '@kb-labs/shared-daemon';
+import { createUxSuccessResult } from '@kb-labs/core-platform/ux-result';
+import { resolveWorkflowActivityReference } from './activity-references.js';
 import type { WorkflowEngine, WorkflowService } from '@kb-labs/workflow-engine';
 import type { ILogger } from '@kb-labs/core-platform';
 import type { ObservabilityCheck, ServiceHealthStatus, ServiceOperationSample } from '@kb-labs/core-contracts';
@@ -23,14 +26,18 @@ import { registerCronAPI } from './api/cron-api.js';
 import { registerWorkflowsAPI } from './api/workflows-api.js';
 import { registerApprovalsAPI } from './api/approvals-api.js';
 import { registerStatsAPI } from './api/stats-api.js';
+import type { WorkflowAdmission } from './workflow-admission.js';
 
 export interface CreateServerOptions {
+  projectId?: string;
   engine: WorkflowEngine;
   jobBroker: JobBroker;
   workflowService?: WorkflowService;
   cronScheduler?: CronScheduler;
   cronDiscovery?: CronDiscovery;
   logger: ILogger;
+  isStopping?: () => boolean;
+  admission?: WorkflowAdmission;
 }
 
 /**
@@ -68,6 +75,11 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
     logger,
     observability,
     bodyLimit: 1048576,
+    onRequest: async (_request, reply) => {
+      if (options.isStopping?.() || options.admission?.isOpen === false) {
+        await reply.code(503).send({ ok: false, error: 'Workflow daemon is stopping' });
+      }
+    },
     skipStandardRoutes: true,
     openapi: {
       title: 'KB Labs Workflow Daemon',
@@ -84,6 +96,31 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
     },
 
     registerRoutes: async (server) => {
+      const admission = options.admission;
+      if (admission) {
+        server.addHook('onRoute', (route) => {
+          const methods = Array.isArray(route.method) ? route.method : [route.method];
+          if (!methods.some((method) => !['GET', 'HEAD', 'OPTIONS'].includes(method))) { return; }
+          const handler = route.handler;
+          route.handler = function (request, reply) {
+            // A request can pass onRequest before shutdown and enter its
+            // handler afterwards. Check again immediately before side effects.
+            if (!admission.isOpen) {
+              return reply.code(503).send({ ok: false, error: 'Workflow daemon is stopping' });
+            }
+            return admission.run(async () => handler.call(this, request, reply));
+          };
+        });
+      }
+
+      server.post('/api/v1/activity/references/resolve', async (request, reply) => {
+        const verified = verifyActivityReferenceRequest(request.headers, request.body, options.projectId, 'workflows:read');
+        if (!verified || !['workflow-run', 'workflow-step', 'workflow-cron'].includes(verified.reference.entityRef?.kind ?? '')) {
+          return reply.code(403).send({ ok: false });
+        }
+        const result = await resolveWorkflowActivityReference(verified.reference, verified.context, async id => engine.getRun(id), id => cronScheduler?.getJob(id));
+        return createUxSuccessResult(result);
+      });
 
       // Business routes
       registerJobsAPI({ server, hostService, logger, observability });
@@ -93,7 +130,7 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
         registerWorkflowsAPI({ server, hostService, engine, workflowService, logger, observability });
       }
 
-      registerApprovalsAPI({ server, hostService, engine, logger, observability });
+      registerApprovalsAPI({ server, hostService, engine, logger, observability, projectId: options.projectId });
       registerStatsAPI({ server, hostService, cronScheduler, logger });
 
       // Custom observability routes (workflow-specific data from hostService)

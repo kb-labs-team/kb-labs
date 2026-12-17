@@ -12,6 +12,7 @@ import type { ExpandableConfig } from 'antd/es/table/interface';
 import { UISkeletonTable } from '../feedback/UISkeleton';
 import { UISpinIndicator } from '../feedback/UISpin';
 import { toAntSize } from '../core/UISize';
+import styles from './UITable.module.css';
 import type { UICompatibleSize } from '../core/UISize';
 
 export interface UITableColumn<T = any> extends ColumnType<T> {
@@ -40,6 +41,8 @@ export interface UITableColumn<T = any> extends ColumnType<T> {
 }
 
 export interface UITableProps<T = any> {
+  /** Accessible name of the data table. */
+  ariaLabel?: string;
   /** Table columns */
   columns: UITableColumn<T>[];
   /** Table data */
@@ -107,6 +110,7 @@ export interface UITableProps<T = any> {
  * ```
  */
 export function UITable<T extends Record<string, any> = any>({
+  ariaLabel,
   columns,
   dataSource,
   rowKey = 'id',
@@ -129,6 +133,7 @@ export function UITable<T extends Record<string, any> = any>({
 
   return (
     <AntTable<T>
+      aria-label={ariaLabel}
       columns={columns}
       dataSource={dataSource}
       rowKey={rowKey}
@@ -142,7 +147,7 @@ export function UITable<T extends Record<string, any> = any>({
       size={toAntSize(size)}
       bordered={bordered}
       expandable={expandable}
-      className={className}
+      className={[styles.table, !bordered && styles.unbordered, className].filter(Boolean).join(' ')}
       style={style}
       scroll={scroll}
     />

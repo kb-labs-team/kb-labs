@@ -3,9 +3,11 @@
  * Bootstrap workflow daemon - initialize platform, engine, worker, and HTTP server
  */
 
+import { createConfiguredActivityService } from "@kb-labs/core-platform";
 import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
 import {
   WorkflowEngine,
+  WorkflowRuntimeLeaseLostError,
   WorkflowService,
   DAEMON_LEASE_HEARTBEAT_INTERVAL_MS,
   createDefaultSecretProvider,
@@ -20,11 +22,15 @@ import { CronDiscovery } from "./cron-discovery.js";
 import { WorkflowFileWatcher } from "./file-watcher.js";
 import { createServer } from "./server.js";
 import { requireProjectContext } from "@kb-labs/core-runtime";
+import { createProjectRegistry, PROJECT_RUNTIME_REGISTRATION_ENV } from "@kb-labs/core-project-registry";
+import { createProjectWorkflowAdmission } from "./project-workflow-admission.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createWorkflowActiveWorkProvider } from "./active-work.js";
 import { importLegacyWorkflowHistory } from "./legacy-history-importer.js";
 import { inspectLegacyProjectStorageOrigin } from "./legacy-storage-origin.js";
+import { shutdownWorkflowComponents } from "./shutdown-components.js";
+import { WorkflowAdmission } from "./workflow-admission.js";
 
 /**
  * Bootstrap workflow daemon.
@@ -69,6 +75,9 @@ export async function setup({
   const projectId = requireWorkflowProjectId(contextProjectId);
   // KB_PROJECT_ROOT is injected by kb-dev when invoked from a project dir with separate platform.
   const workspaceRoot = requireProjectContext(process.env["KB_PROJECT_ROOT"] ?? projectRoot);
+  const projectAdmission = await createProjectWorkflowAdmission(
+    createProjectRegistry(), projectId, workspaceRoot, process.env[PROJECT_RUNTIME_REGISTRATION_ENV],
+  );
 
   const startupRequestId = `workflow-startup-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
   const startupTraceId = randomUUID();
@@ -164,9 +173,16 @@ export async function setup({
 
   bootstrapLogger.info("Creating WorkflowEngine");
   const secretProvider = createDefaultSecretProvider();
+  const activityService = await createConfiguredActivityService(platform.documentDatabase, platform.config);
+  const activityProducers = new WorkflowAdmission();
+  const leaseRenewals = new WorkflowAdmission();
   const engine = new WorkflowEngine({
+    activityService,
+    // Standalone local installations have a single trusted namespace.
+    ...(process.env.GATEWAY_INTERNAL_SECRET ? {} : { activityTenantId: "local" }),
     cache: platform.cache,
     storage: platform.storage,
+    documentDatabase: platform.documentDatabase,
     events: platform.eventBus,
     logger: createWorkflowLogger("engine", "workflow.engine"),
     analytics: platform.analytics,
@@ -174,10 +190,22 @@ export async function setup({
     snapshotManager: platform.snapshotManager,
     workspaceRoot,
     projectId,
+    projectAdmission,
   });
+  await engine.recoverActivityApprovals();
+  const activityDelivery = setInterval(() => {
+    if (!activityProducers.isOpen) { return; }
+    activityProducers.run(async () => {
+      await engine.deliverActivityControls();
+      await engine.deliverActivityApprovals();
+    }).catch(error => {
+      bootstrapLogger.warn("Workflow Activity delivery failed", { err: error instanceof Error ? error.message : String(error) });
+    });
+  }, 5000);
+  activityDelivery.unref();
   const unregisterActiveWork = activeWork.register(
     "workflow",
-    createWorkflowActiveWorkProvider(engine.getStateStore()),
+    createWorkflowActiveWorkProvider(engine.getStateStore(), projectAdmission.registrationId),
   );
 
   bootstrapLogger.info(
@@ -190,12 +218,29 @@ export async function setup({
   // against this same store, including a stray/duplicate one) uses a
   // still-fresh lease under a different instanceId as its sole signal
   // that it must not touch this daemon's runs.
+  let leaseFailureReported = false;
+  let renewalRunning = false;
+  let reconciliationRunning = false;
   const leaseHeartbeat = setInterval(() => {
-    engine.renewDaemonLease().catch((error) => {
+    if (!leaseRenewals.isOpen || renewalRunning) { return; }
+    renewalRunning = true;
+    leaseRenewals.run(() => engine.renewDaemonLease()).then(() => {
+      if (!leaseRenewals.isOpen || reconciliationRunning) { return; }
+      reconciliationRunning = true;
+      void leaseRenewals.run(() => engine.reconcileAbandonedRuns()).catch((error) => {
+        bootstrapLogger.warn("Workflow recovery will be retried", {
+          err: error instanceof Error ? error.message : String(error),
+        });
+      }).finally(() => { reconciliationRunning = false; });
+    }).catch((error) => {
       bootstrapLogger.warn("Failed to renew daemon liveness lease", {
         err: error instanceof Error ? error.message : String(error),
       });
-    });
+      if (error instanceof WorkflowRuntimeLeaseLostError && !leaseFailureReported) {
+        leaseFailureReported = true;
+        process.kill(process.pid, "SIGTERM");
+      }
+    }).finally(() => { renewalRunning = false; });
   }, DAEMON_LEASE_HEARTBEAT_INTERVAL_MS);
   leaseHeartbeat.unref?.();
 
@@ -266,13 +311,16 @@ export async function setup({
   });
 
   bootstrapLogger.info("Creating HTTP server");
+  const admission = new WorkflowAdmission();
   const server = await createServer({
+    projectId,
     engine,
     jobBroker,
     workflowService,
     cronScheduler,
     cronDiscovery,
     logger: createWorkflowLogger("api", "workflow.api"),
+    admission,
   });
 
   await server.listen(getListenOptions(port, host));
@@ -312,12 +360,29 @@ export async function setup({
 
   return async () => {
     bootstrapLogger.warn("Stopping workflow daemon components");
-    unregisterActiveWork();
-    clearInterval(leaseHeartbeat);
-    fileWatcher.close();
-    await cronScheduler.stop();
-    await worker.stop();
-    await server.close();
+    await shutdownWorkflowComponents({
+      closeAdmission: async () => {
+        admission.close();
+        activityProducers.close();
+        clearInterval(activityDelivery);
+      },
+      stopCron: async () => {
+        fileWatcher.close();
+        await cronScheduler.stop();
+      },
+      stopWorker: () => worker.stop(),
+      drainHttp: async () => { await Promise.all([admission.drain(), activityProducers.drain()]); },
+      drainWorker: () => worker.waitForDrain(),
+      disposeEngine: () => engine.dispose(),
+      closeServer: () => server.close(),
+      releaseLiveness: async () => {
+        leaseRenewals.close();
+        clearInterval(leaseHeartbeat);
+        await leaseRenewals.drain();
+        unregisterActiveWork();
+      },
+      onTimeout: () => bootstrapLogger.error("Workflow shutdown deadline exceeded; waiting for active work"),
+    });
     // Platform shutdown is owned by runService after this callback returns.
   };
 }

@@ -13,7 +13,7 @@ import { createCatalogErrorEnvelope, type CatalogErrorRequest, type ICache, type
 import type { ErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import { createUxFailureResult, createUxSuccessResult } from '@kb-labs/core-platform/ux-result';
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
-import { filterTools, type McpTool } from './tool-builder.js';
+import { canUseAnalyticsTool, filterTools, type McpTool } from './tool-builder.js';
 import { callTool, type PlatformResolver } from './tool-router.js';
 import { actionForOperation, type Permits } from './authz.js';
 import type { McpObservabilityCollector } from '../observability/collector.js';
@@ -167,6 +167,8 @@ export interface ResolveVisibleToolsArgs {
   analytics?: IAnalytics | null;
   /** Observability collector — records mcp.tools.list operation. Optional for tests. */
   collector?: McpObservabilityCollector;
+  /** Authenticated caller grants, checked again when a tool is invoked. */
+  callerPermissions?: readonly string[];
   /** Tenant ID for analytics context. */
   tenantId?: string;
 }
@@ -195,7 +197,7 @@ export async function resolveVisibleTools(args: ResolveVisibleToolsArgs): Promis
       cached: true,
       durationMs,
     }).catch(() => {});
-    return cached;
+    return cached.filter(tool => canUseAnalyticsTool(tool, args.callerPermissions));
   }
 
   const tools = permits ? filterTools(registry.snapshot(), permits) : [];
@@ -210,7 +212,7 @@ export async function resolveVisibleTools(args: ResolveVisibleToolsArgs): Promis
     durationMs,
   }).catch(() => {});
 
-  return tools;
+  return tools.filter(tool => canUseAnalyticsTool(tool, args.callerPermissions));
 }
 
 export interface ExecuteToolCallArgs {
@@ -221,6 +223,8 @@ export interface ExecuteToolCallArgs {
   permits: Permits | null;
   tenantId: string;
   resolvePlatform: PlatformResolver;
+  callerPermissions?: readonly string[];
+  projectId?: string;
   /** Request logger receives unexpected stacks with their correlation ID. */
   logger: ILogger;
   /** Platform analytics — emits mcp.tool.call events. Optional for tests. */
@@ -253,6 +257,9 @@ export async function executeToolCall(args: ExecuteToolCallArgs): Promise<CallTo
   // Authoritative gate — independent of the cached visibility list. When the
   // platform supplies a real policy, a tool that became forbidden after it was
   // cached is rejected here with no server code change.
+  if (!canUseAnalyticsTool(tool, args.callerPermissions)) {
+    return mcpToolError({ code: 'KB_AUTH_FORBIDDEN', details: { permission: 'analytics:read' } });
+  }
   if (!permits(tool.operationType, tool.pluginId)) {
     return mcpToolError({ code: 'KB_AUTH_FORBIDDEN', details: { permission: actionForOperation(tool.operationType) } });
   }
@@ -270,7 +277,7 @@ export async function executeToolCall(args: ExecuteToolCallArgs): Promise<CallTo
 
   let result: Awaited<ReturnType<typeof callTool>>;
   try {
-    result = await callTool(tool, args.args, tenantId, resolvePlatform);
+    result = await callTool(tool, args.args, tenantId, resolvePlatform, args.callerPermissions, args.projectId);
   } catch (error) {
     const durationMs = Date.now() - t0;
     collector?.recordOp('mcp.tool.call', durationMs, false);

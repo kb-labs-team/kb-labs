@@ -35,9 +35,9 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     colorSuccessBgHover: 'var(--bg-tertiary, #F3F4F6)',
     colorSuccessBorder: 'var(--success, #16A34A)',
     colorSuccessBorderHover: 'var(--success, #16A34A)',
-    colorSuccessText: 'var(--success, #16A34A)',
-    colorSuccessTextHover: 'var(--success, #16A34A)',
-    colorSuccessTextActive: 'var(--success, #16A34A)',
+    colorSuccessText: 'var(--success-text, #16A34A)',
+    colorSuccessTextHover: 'var(--success-text, #16A34A)',
+    colorSuccessTextActive: 'var(--success-text, #16A34A)',
 
     // ============ Warning Colors ============
     colorWarning: 'var(--warning, #F59E0B)',
@@ -47,9 +47,9 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     colorWarningBgHover: 'var(--bg-tertiary, #F3F4F6)',
     colorWarningBorder: 'var(--warning, #F59E0B)',
     colorWarningBorderHover: 'var(--warning, #F59E0B)',
-    colorWarningText: 'var(--warning, #F59E0B)',
-    colorWarningTextHover: 'var(--warning, #F59E0B)',
-    colorWarningTextActive: 'var(--warning, #F59E0B)',
+    colorWarningText: 'var(--warning-text, #F59E0B)',
+    colorWarningTextHover: 'var(--warning-text, #F59E0B)',
+    colorWarningTextActive: 'var(--warning-text, #F59E0B)',
     colorWarningOutline: 'rgba(245, 158, 11, 0.2)', // NEW: Warning outline
 
     // ============ Error Colors ============
@@ -60,9 +60,9 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     colorErrorBgHover: 'var(--bg-tertiary, #F3F4F6)',
     colorErrorBorder: 'var(--error, #DC2626)',
     colorErrorBorderHover: 'var(--error, #DC2626)',
-    colorErrorText: 'var(--error, #DC2626)',
-    colorErrorTextHover: 'var(--error, #DC2626)',
-    colorErrorTextActive: 'var(--error, #DC2626)',
+    colorErrorText: 'var(--error-text, #DC2626)',
+    colorErrorTextHover: 'var(--error-text, #DC2626)',
+    colorErrorTextActive: 'var(--error-text, #DC2626)',
     colorErrorOutline: 'rgba(220, 38, 38, 0.2)', // NEW: Error outline
 
     // ============ Info Colors ============
@@ -73,9 +73,9 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     colorInfoBgHover: 'var(--bg-tertiary, #F3F4F6)',
     colorInfoBorder: 'var(--info, #0EA5E9)',
     colorInfoBorderHover: 'var(--info, #0EA5E9)',
-    colorInfoText: 'var(--info, #0EA5E9)',
-    colorInfoTextHover: 'var(--info, #0EA5E9)',
-    colorInfoTextActive: 'var(--info, #0EA5E9)',
+    colorInfoText: 'var(--info-text, #0EA5E9)',
+    colorInfoTextHover: 'var(--info-text, #0EA5E9)',
+    colorInfoTextActive: 'var(--info-text, #0EA5E9)',
 
     // ============ Background Colors ============
     colorBgContainer: 'var(--bg-secondary, #FFFFFF)',
@@ -122,22 +122,18 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     colorWhite: '#FFFFFF', // Always white
 
     // ============ Shadow ============
-    // Soft, diffuse shadows (matches kblabs.ru marketing site) instead of antd's tighter default stack
-    boxShadow: '0 2px 24px rgba(0,0,0,0.07)',
-    boxShadowSecondary: '0 4px 32px rgba(0,0,0,0.08)',
-    boxShadowTertiary: '0 8px 48px rgba(0,0,0,0.10)',
+    boxShadow: '0 4px 16px var(--shadow)',
+    boxShadowSecondary: '0 8px 24px var(--shadow)',
+    boxShadowTertiary: '0 2px 8px var(--shadow)',
 
-    // ============ Border Radius ============
-    // Matches kblabs.ru radius scale (8/10/12/16/20/24/999) instead of antd's default 6/8/4
-    borderRadius: 10,
-    borderRadiusLG: 16,
-    borderRadiusSM: 8,
-    borderRadiusXS: 6,
-    borderRadiusOuter: 8,
+    borderRadius: 6,
+    borderRadiusLG: 8,
+    borderRadiusSM: 4,
+    borderRadiusXS: 2,
+    borderRadiusOuter: 6,
 
-    // ============ Control Heights ============
-    controlHeight: 36,
-    controlHeightLG: 40,
+    controlHeight: 32,
+    controlHeightLG: 36,
     controlHeightSM: 28,
     controlHeightXS: 22,
 
@@ -149,11 +145,11 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     fontSizeLG: 16,
     fontSizeSM: 12,
     fontSizeXL: 20,
-    fontSizeHeading1: 38,
-    fontSizeHeading2: 30,
-    fontSizeHeading3: 24,
-    fontSizeHeading4: 20,
-    fontSizeHeading5: 16,
+    fontSizeHeading1: 28,
+    fontSizeHeading2: 24,
+    fontSizeHeading3: 20,
+    fontSizeHeading4: 18,
+    fontSizeHeading5: 15,
     fontSizeIcon: 12,
 
     // ============ Font Weights ============
@@ -177,9 +173,9 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     marginXXS: 4,
 
     // ============ Motion ============
-    motionDurationFast: '0.1s',
-    motionDurationMid: '0.2s',
-    motionDurationSlow: '0.3s',
+    motionDurationFast: '0.12s',
+    motionDurationMid: '0.18s',
+    motionDurationSlow: '0.18s',
     motionEaseInOut: 'cubic-bezier(0.645, 0.045, 0.355, 1)',
     motionEaseOut: 'cubic-bezier(0.215, 0.61, 0.355, 1)',
 
@@ -220,9 +216,18 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
 export function getAntDesignComponents(): ThemeConfig['components'] {
   return {
     Table: {
+      cellFontSize: 13,
+      cellFontSizeMD: 13,
+      cellFontSizeSM: 13,
+      cellPaddingBlock: 10,
+      cellPaddingBlockMD: 8,
+      cellPaddingBlockSM: 6,
+      cellPaddingInline: 12,
+      cellPaddingInlineMD: 12,
+      cellPaddingInlineSM: 8,
       // Colors
       headerBg: 'var(--bg-tertiary)',
-      headerColor: 'var(--text-primary)',
+      headerColor: 'var(--text-secondary)',
       borderColor: 'var(--border-primary)',
       colorText: 'var(--text-primary)',
       colorTextHeading: 'var(--text-primary)',
@@ -250,18 +255,23 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       footerColor: 'var(--text-primary)', // NEW: Footer text color
 
       // Sizing
-      selectionColumnWidth: 60,
+      selectionColumnWidth: 40,
       stickyScrollBarBg: 'var(--bg-tertiary)',
       stickyScrollBarBorderRadius: 4,
     },
     Tag: {
+      borderRadiusSM: 4,
+      colorSuccessBorder: 'var(--border-primary)',
+      colorErrorBorder: 'var(--border-primary)',
+      colorWarningBorder: 'var(--border-primary)',
+      colorInfoBorder: 'var(--border-primary)',
       defaultBg: 'var(--bg-tertiary)',
       defaultColor: 'var(--text-primary)',
       colorBorder: 'var(--border-primary)',
-      colorSuccess: 'var(--success)',
-      colorError: 'var(--error)',
-      colorWarning: 'var(--warning)',
-      colorInfo: 'var(--info)',
+      colorSuccess: 'var(--success-text)',
+      colorError: 'var(--error-text)',
+      colorWarning: 'var(--warning-text)',
+      colorInfo: 'var(--info-text)',
     },
     Badge: {
       colorError: 'var(--error)',
@@ -300,6 +310,11 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorInfoBorder: 'var(--info)', // NEW: Info alert border
     },
     Card: {
+      headerFontSize: 15,
+      headerHeight: 44,
+      headerPadding: 16,
+      bodyPadding: 16,
+      boxShadowTertiary: 'none',
       // Colors
       colorText: 'var(--text-primary)',
       colorTextHeading: 'var(--text-primary)',
@@ -318,23 +333,27 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorBorder: 'var(--border-primary)',
     },
     Button: {
+      contentFontSize: 13,
+      contentFontSizeLG: 14,
+      fontWeight: 500,
+      paddingInline: 12,
       // ============ Base colors ============
       colorText: 'var(--text-primary)',
       colorBgContainer: 'var(--bg-secondary)',
       colorBorder: 'var(--border-primary)',
 
       // ============ Primary button ============
-      colorPrimary: 'var(--link)',
-      colorPrimaryHover: 'var(--link-hover)',
-      colorPrimaryActive: 'var(--link-hover)',
-      primaryColor: '#FFFFFF',
-      primaryShadow: '0 2px 0 rgba(12, 102, 255, 0.15)',
+      colorPrimary: 'var(--text-primary)',
+      colorPrimaryHover: 'var(--action-hover)',
+      colorPrimaryActive: 'var(--action-active)',
+      primaryColor: 'var(--bg-primary)',
+      primaryShadow: 'none',
 
       // ============ Default button (filled style) ============
-      defaultBg: 'var(--bg-secondary)',
+      defaultBg: 'transparent',
       defaultColor: 'var(--text-primary)',
-      defaultBorderColor: 'var(--border-primary)',
-      defaultShadow: '0 2px 0 rgba(0, 0, 0, 0.015)',
+      defaultBorderColor: 'var(--border-secondary)',
+      defaultShadow: 'none',
 
       // Default button - hover states (IMPORTANT for dark theme)
       defaultHoverBg: 'var(--bg-hover)',
@@ -362,7 +381,7 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       textTextColor: 'var(--text-secondary)', // Base text color for text buttons (icons!)
       textTextHoverColor: 'var(--text-primary)', // Text button hover (icon hover!)
       textTextActiveColor: 'var(--text-primary)', // Text button active (icon active!)
-      textHoverBg: 'var(--accent-subtle)', // Text button hover background
+      textHoverBg: 'var(--bg-hover)',
 
       // ============ Link button (looks like a link) ============
       linkHoverBg: 'transparent',
@@ -371,11 +390,11 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorLinkActive: 'var(--link-hover)',
 
       // ============ Solid button (filled buttons) ============
-      solidTextColor: '#FFFFFF', // Text color for solid buttons
+      solidTextColor: 'var(--bg-primary)',
 
       // ============ Danger button ============
       dangerColor: '#FFFFFF', // Keep solid danger button text legible on the error fill
-      dangerShadow: '0 2px 0 rgba(220, 38, 38, 0.1)',
+      dangerShadow: 'none',
 
       // Danger ghost button
       colorErrorBg: 'transparent', // Ghost danger background
@@ -417,9 +436,9 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
 
       // ============ Options/items (IMPORTANT for selection feedback) ============
       optionSelectedBg: 'var(--accent-subtle)', // Selected option background
-      optionSelectedColor: 'var(--link)', // Selected option text color
+      optionSelectedColor: 'var(--text-primary)',
       optionActiveBg: 'var(--bg-hover)', // Option hover background
-      optionSelectedFontWeight: 600, // Bold for selected items
+      optionSelectedFontWeight: 500,
 
       // ============ Multiple select (tags mode) ============
       multipleItemBg: 'var(--bg-tertiary)', // Tag background
@@ -458,6 +477,11 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       controlPaddingHorizontal: 12, // Horizontal padding for items
     },
     Menu: {
+      itemHeight: 32,
+      fontSize: 13,
+      iconSize: 16,
+      iconMarginInlineEnd: 8,
+      itemMarginBlock: 2,
       // ============ Base colors ============
       colorText: 'var(--text-primary)',
       colorTextSecondary: 'var(--text-secondary)', // NEW: Secondary text in menu items
@@ -466,28 +490,28 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorSplit: 'var(--border-primary)', // NEW: Divider color
 
       // ============ Item colors (IMPORTANT for visibility) ============
-      itemColor: 'var(--text-primary)', // NEW: Default item text color
+      itemColor: 'var(--text-secondary)',
       itemBg: 'var(--bg-secondary)', // NEW: Item background
 
       // ============ Hover states (IMPORTANT for feedback) ============
       itemHoverBg: 'var(--bg-hover)', // Item hover background
-      itemHoverColor: 'var(--link)', // Item hover text color
+      itemHoverColor: 'var(--text-primary)',
 
       // ============ Selected states ============
       // Accent as a point (thin left bar, see .ant-menu-item-selected override in kb-sidebar.module.css)
       // not a filled pill — matches the rest of the kit's "no tinted background" rule
-      itemSelectedBg: 'transparent',
-      itemSelectedColor: 'var(--link)', // Selected item text color
+      itemSelectedBg: 'var(--bg-tertiary)',
+      itemSelectedColor: 'var(--text-primary)',
 
       // ============ Active states ============
-      itemActiveBg: 'transparent',
+      itemActiveBg: 'var(--bg-tertiary)',
 
       // ============ Dark theme specific ============
       darkItemBg: 'var(--bg-secondary)', // NEW: Dark mode item background
-      darkItemColor: 'var(--text-primary)', // NEW: Dark mode item text
+      darkItemColor: 'var(--text-secondary)',
       darkItemHoverBg: 'var(--bg-hover)', // NEW: Dark mode hover
-      darkItemSelectedBg: 'transparent', // Dark mode selected — accent line, not a fill
-      darkItemSelectedColor: 'var(--link)', // Dark mode selected text
+      darkItemSelectedBg: 'var(--bg-tertiary)',
+      darkItemSelectedColor: 'var(--text-primary)',
       darkSubMenuItemBg: 'var(--bg-secondary)', // NEW: Dark mode submenu background
 
       // ============ SubMenu (dropdown menus) ============
@@ -506,13 +530,16 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       groupTitleFontSize: 11,
 
       // ============ Item border radius ============
-      itemBorderRadius: 8,
+      itemBorderRadius: 6,
       subMenuItemBorderRadius: 6,
 
       // ============ Padding ============
-      itemPaddingInline: 12,
+      itemPaddingInline: 10,
     },
     Tabs: {
+      titleFontSize: 13,
+      horizontalItemGutter: 20,
+      horizontalItemPadding: '8px 0',
       // Base colors
       colorText: 'var(--text-secondary)',
       colorTextHeading: 'var(--text-primary)',
@@ -521,13 +548,16 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
 
       // Interactive states (IMPORTANT for tab navigation feedback)
       colorPrimary: 'var(--link)',
-      itemHoverColor: 'var(--link)', // Tab hover color
-      itemSelectedColor: 'var(--link)', // Selected tab color
+      itemHoverColor: 'var(--text-primary)',
+      itemSelectedColor: 'var(--text-primary)',
       itemActiveColor: 'var(--link)', // Active tab color
       inkBarColor: 'var(--link)', // Active tab underline
 
     },
     Modal: {
+      borderRadiusLG: 12,
+      titleFontSize: 15,
+      titleLineHeight: '22px',
       // Content colors
       colorText: 'var(--text-primary)',
       colorTextHeading: 'var(--text-primary)',
@@ -536,7 +566,7 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
 
       // Header & Footer
       headerBg: 'var(--bg-secondary)', // NEW: Modal header background
-      footerBg: 'var(--bg-tertiary)', // NEW: Modal footer background
+      footerBg: 'var(--bg-secondary)',
       contentBg: 'var(--bg-secondary)', // NEW: Modal content background
 
       // Close icon (IMPORTANT for visibility)
@@ -613,6 +643,8 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorIconHover: 'var(--text-primary)', // NEW: Calendar icon hover
     },
     Form: {
+      itemMarginBottom: 16,
+      labelFontSize: 13,
       colorText: 'var(--text-primary)',
       colorTextLabel: 'var(--text-secondary)',
       colorError: 'var(--error)',
@@ -625,10 +657,10 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorBgContainer: 'var(--bg-secondary)',
 
       // Interactive states (IMPORTANT for navigation feedback)
-      colorPrimary: 'var(--link)', // Active page background
+      colorPrimary: 'var(--text-primary)',
       colorPrimaryHover: 'var(--link-hover)', // Active page hover
       itemBg: 'var(--bg-secondary)', // NEW: Page item background
-      itemActiveBg: 'var(--link)', // NEW: Active page background
+      itemActiveBg: 'var(--bg-tertiary)',
       itemActiveBgDisabled: 'var(--bg-tertiary)', // NEW: Disabled active page
       itemInputBg: 'var(--bg-secondary)', // NEW: Quick jumper input background
       itemLinkBg: 'var(--bg-secondary)', // NEW: Page link background
@@ -728,7 +760,7 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorTextLabel: 'var(--text-secondary)',
       colorBgLayout: 'var(--bg-tertiary)',
       itemSelectedBg: 'var(--bg-secondary)',
-      itemSelectedColor: 'var(--link)',
+      itemSelectedColor: 'var(--text-primary)',
       itemHoverBg: 'var(--bg-hover)',
     },
     Rate: {
@@ -759,6 +791,8 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorBgMask: 'rgba(0, 0, 0, 0.45)',
     },
     Statistic: {
+      titleFontSize: 12,
+      contentFontSize: 20,
       colorText: 'var(--text-primary)',
       colorTextDescription: 'var(--text-secondary)',
     },
@@ -813,4 +847,15 @@ export function getThemeAlgorithm(theme: 'light' | 'dark' | 'auto' = 'light'): M
     : theme;
 
   return actualTheme === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm;
+}
+
+// Ant's color derivation cannot resolve CSS variables. Keep its geometry
+// calculations and restore explicit tokens for both host and remote pages.
+export function createStudioTheme(): ThemeConfig {
+  const token = getAntDesignTokens();
+  return {
+    token,
+    components: getAntDesignComponents(),
+    algorithm: seed => ({ ...antdTheme.defaultAlgorithm(seed), ...token }),
+  };
 }

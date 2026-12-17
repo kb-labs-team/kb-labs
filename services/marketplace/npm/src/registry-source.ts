@@ -9,8 +9,10 @@ import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { extract } from 'tar';
 import * as os from 'node:os';
-import type { MarketplaceSource, ResolvedPackage, InstalledPackage } from '@kb-labs/marketplace-contracts';
+import type { MarketplaceSource, ResolvedPackage, InstalledPackage, MarketplaceInstallOptions, MarketplaceBootstrapRuntimeDependency, MarketplaceBootstrapRequest } from '@kb-labs/marketplace-contracts';
+import { assertArchiveMatchesInstalledPackage, assertSealedPlatformOverrides, verifyInstalledRuntimeDependencyEdges, type VerifiedPhysicalPackageRoot } from './npm-source.js';
 import { registryEndpointUrl } from './registry-url.js';
+import { readCachedArtifact, writeCachedArtifact } from './artifact-cache.js';
 
 export class RegistryPackageError extends Error {
   readonly code: string;
@@ -32,21 +34,27 @@ export interface RegistrySourceOptions {
   shareToken?: string;
   /** Ed25519 public key (PEM) for signature verification */
   signingPublicKey: string;
+  artifactCacheRoot?: string;
 }
 
 export class RegistryPackageSource implements MarketplaceSource {
   readonly kind = 'registry' as const;
+  readonly sourceUrl: string;
   readonly verificationKey: string;
   readonly registrySourceUrl: string;
   private readonly baseUrl: string;
   private readonly authToken?: string;
   private readonly shareToken?: string;
-  private readonly pendingInstalls = new Map<string, { packageRoot: string; backupPath?: string }>();
+  private readonly pendingInstalls = new Map<string, { packageRoot: string; backupPath?: string; previousPin?: VerifiedPhysicalPackageRoot }>();
+  private readonly verifiedPhysicalRoots = new Map<string, VerifiedPhysicalPackageRoot>();
+  private readonly artifactCacheRoot?: string;
 
   constructor(opts: RegistrySourceOptions) {
     this.baseUrl = opts.registryUrl.replace(/\/$/, '');
     this.registrySourceUrl = this.baseUrl;
+    this.sourceUrl = sanitizeSourceUrl(this.baseUrl);
     this.authToken = opts.authToken;
+    this.artifactCacheRoot = opts.artifactCacheRoot;
     this.shareToken = opts.shareToken;
     if (!opts.signingPublicKey) {
       throw new RegistryPackageError('KB_CONFIG_SECRET_MISSING', 'Registry signing public key is required by marketplace.sources.', 'unknown');
@@ -87,25 +95,96 @@ export class RegistryPackageSource implements MarketplaceSource {
     return { ...result.package, source: 'marketplace' };
   }
 
-  async install(pkg: ResolvedPackage, root: string): Promise<InstalledPackage> {
-    if (!pkg.downloadUrl) {
+  async verifyArtifact(pkg: ResolvedPackage, expectedSha256: string, options?: { offline?: boolean }): Promise<void> {
+    if (!/^[a-f0-9]{64}$/.test(expectedSha256) || !pkg.integrity) {
+      throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Candidate artifact pins are incomplete', pkg.id);
+    }
+    const cached = await readCachedArtifact(this.artifactCacheRoot, expectedSha256);
+    let tarball = cached;
+    if (!tarball) {
+      if (options?.offline) { throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Verified Marketplace archive is missing from the offline cache.', pkg.id); }
+      if (!pkg.downloadUrl) {
+        throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Candidate artifact pins are incomplete', pkg.id);
+      }
+      const url = this.resolveDownloadUrl(pkg.downloadUrl, pkg.id);
+      const response = await this.fetch(url, pkg.id);
+      if (!response.ok) {
+        throw new RegistryPackageError(response.status === 401 || response.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${response.status}`, pkg.id);
+      }
+      tarball = Buffer.from(await response.arrayBuffer());
+    }
+    verifyArchivePins(tarball, pkg, expectedSha256);
+    await writeCachedArtifact(this.artifactCacheRoot, expectedSha256, tarball);
+  }
+
+  async rehydrateArtifactSha256(pkg: ResolvedPackage, installedPackageRoot: string, options?: { offline?: boolean; expectedSha256?: string }): Promise<string> {
+    if (!pkg.integrity || !pkg.downloadUrl) {
+      throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Source integrity or archive URL is unavailable for verified digest rehydration', pkg.id);
+    }
+    const expectedSha256 = options?.expectedSha256;
+    if (expectedSha256 !== undefined && !/^[a-f0-9]{64}$/.test(expectedSha256)) {
+      throw new RegistryPackageError('INTEGRITY_MISMATCH', 'The expected Marketplace artifact SHA-256 is invalid', pkg.id);
+    }
+    const cached = expectedSha256 ? await readCachedArtifact(this.artifactCacheRoot, expectedSha256) : undefined;
+    let tarball = cached;
+    if (!tarball) {
+      if (options?.offline) {
+        throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Verified Marketplace archive is missing from the offline cache.', pkg.id);
+      }
+      const url = this.resolveDownloadUrl(pkg.downloadUrl, pkg.id);
+      const response = await this.fetch(url, pkg.id);
+      if (!response.ok) {
+        throw new RegistryPackageError(response.status === 401 || response.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${response.status}`, pkg.id);
+      }
+      tarball = Buffer.from(await response.arrayBuffer());
+    }
+    verifyArchivePins(tarball, pkg, expectedSha256);
+    await assertArchiveMatchesInstalledPackage(tarball, installedPackageRoot, `${pkg.id}@${pkg.version}`);
+    const sha256 = createHash('sha256').update(tarball).digest('hex');
+    await writeCachedArtifact(this.artifactCacheRoot, sha256, tarball);
+    return sha256;
+  }
+
+  async verifyBootstrapStage(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies: MarketplaceBootstrapRuntimeDependency[] = [], platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts'] = [], platformRuntimeCacheRoot = path.join(root, '.kb', 'v2', 'cache')): Promise<void> {
+    const first = sealedArtifacts[0];
+    if (!first) { throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Candidate has no sealed platform artifacts', 'bootstrap'); }
+    const expected = [...sealedArtifacts, ...platformRuntimeArtifacts.map(item => ({ ...item, cacheScope: 'packages' as const }))];
+    await assertSealedPlatformOverrides(root, first.package, first.version, expected, platformRuntimeCacheRoot);
+    const rootPrefix = `${path.resolve(root)}\0`;
+    const verifiedRoots = [...this.verifiedPhysicalRoots.entries()]
+      .filter(([key]) => key.startsWith(rootPrefix))
+      .map(([, pin]) => pin);
+    await verifyInstalledRuntimeDependencyEdges(root, runtimeDependencies, platformRuntimeCacheRoot, verifiedRoots);
+  }
+
+  private async resolveVerifiedPackageRoot(root: string, packageRoot: string): Promise<string> {
+    const modulesRoot = await fs.realpath(path.join(root, 'node_modules'));
+    const realPackageRoot = await fs.realpath(packageRoot);
+    const relativeRoot = path.relative(modulesRoot, realPackageRoot);
+    if (relativeRoot === '..' || relativeRoot.startsWith(`..${path.sep}`) || path.isAbsolute(relativeRoot)) {
+      throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Installed Registry package root escaped node_modules.', packageRoot);
+    }
+    return realPackageRoot;
+  }
+
+  async install(pkg: ResolvedPackage, root: string, opts?: MarketplaceInstallOptions): Promise<InstalledPackage> {
+    const cached = opts?.bootstrap ? await readCachedArtifact(this.artifactCacheRoot, opts.bootstrap.sha256) : undefined;
+    if (!pkg.downloadUrl && !cached) {
       throw new RegistryPackageError('RESOLUTION_FAILED', 'Missing downloadUrl in ResolvedPackage', pkg.id);
     }
 
-    const downloadUrl = this.resolveDownloadUrl(pkg.downloadUrl, pkg.id);
-    const resp = await this.fetch(downloadUrl, pkg.id);
-    if (!resp.ok) {
-      throw new RegistryPackageError(resp.status === 401 || resp.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${resp.status}`, pkg.id);
+    let tarball = cached;
+    if (!tarball) {
+      const downloadUrl = this.resolveDownloadUrl(pkg.downloadUrl!, pkg.id);
+      const resp = await this.fetch(downloadUrl, pkg.id);
+      if (!resp.ok) {
+        throw new RegistryPackageError(resp.status === 401 || resp.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${resp.status}`, pkg.id);
+      }
+      tarball = Buffer.from(await resp.arrayBuffer());
     }
 
-    const tarball = Buffer.from(await resp.arrayBuffer());
-
-    // Verify integrity
-    if (!pkg.integrity) { throw new RegistryPackageError('INTEGRITY_MISMATCH', `Registry did not provide an integrity pin for ${pkg.id}@${pkg.version}`, pkg.id); }
-    const actualIntegrity = `sha256-${createHash('sha256').update(tarball).digest('base64')}`;
-    if (actualIntegrity !== pkg.integrity) {
-      throw new RegistryPackageError('INTEGRITY_MISMATCH', `Integrity mismatch for ${pkg.id}@${pkg.version}`, pkg.id);
-    }
+    const actualIntegrity = verifyArchivePins(tarball, pkg, opts?.bootstrap?.sha256);
+    await writeCachedArtifact(this.artifactCacheRoot, createHash('sha256').update(tarball).digest('hex'), tarball);
 
     // Extract to node_modules (write tarball to temp file first — tar requires a path)
     const packageRoot = path.join(root, 'node_modules', pkg.id);
@@ -120,12 +199,20 @@ export class RegistryPackageSource implements MarketplaceSource {
     } catch (error) {
       if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') {throw error;}
     }
-    this.pendingInstalls.set(key, { packageRoot, ...(hadPrevious ? { backupPath } : {}) });
+    const previousPin = this.verifiedPhysicalRoots.get(key);
+    this.pendingInstalls.set(key, { packageRoot, ...(hadPrevious ? { backupPath } : {}), ...(previousPin ? { previousPin } : {}) });
     const tmpFile = path.join(os.tmpdir(), `kb-registry-${Date.now()}.tgz`);
+    const archiveSha256 = createHash('sha256').update(tarball).digest('hex');
     try {
       await fs.mkdir(packageRoot, { recursive: true });
       await fs.writeFile(tmpFile, tarball);
       await extract({ file: tmpFile, cwd: packageRoot, strip: 1 });
+      this.verifiedPhysicalRoots.set(key, {
+        package: pkg.id,
+        version: pkg.version,
+        root: await this.resolveVerifiedPackageRoot(root, packageRoot),
+        sha256: archiveSha256,
+      });
     } catch (error) {
       try {
         await this.rollbackInstall(pkg.id, root);
@@ -137,7 +224,7 @@ export class RegistryPackageSource implements MarketplaceSource {
       await fs.rm(tmpFile, { force: true });
     }
 
-    return { id: pkg.id, version: pkg.version, packageRoot, integrity: actualIntegrity };
+    return { id: pkg.id, version: pkg.version, packageRoot, integrity: actualIntegrity, artifactSha256: archiveSha256 };
   }
 
   /** Resolve path references at the configured source and refuse cross-origin tarball targets. */
@@ -180,6 +267,7 @@ export class RegistryPackageSource implements MarketplaceSource {
       authToken: this.authToken,
       shareToken: token,
       signingPublicKey: this.verificationKey,
+      artifactCacheRoot: this.artifactCacheRoot,
     });
   }
 
@@ -193,6 +281,7 @@ export class RegistryPackageSource implements MarketplaceSource {
 
   async remove(packageId: string, root: string): Promise<void> {
     await fs.rm(path.join(root, 'node_modules', packageId), { recursive: true, force: true });
+    this.verifiedPhysicalRoots.delete(`${path.resolve(root)}\0${packageId}`);
   }
 
   async commitInstall(packageId: string, root: string): Promise<void> {
@@ -212,6 +301,8 @@ export class RegistryPackageSource implements MarketplaceSource {
       await fs.cp(pending.backupPath, pending.packageRoot, { recursive: true, dereference: false });
       await fs.rm(pending.backupPath, { recursive: true, force: true });
     }
+    if (pending.previousPin) { this.verifiedPhysicalRoots.set(key, pending.previousPin); }
+    else { this.verifiedPhysicalRoots.delete(key); }
     this.pendingInstalls.delete(key);
   }
 
@@ -237,6 +328,33 @@ export class RegistryPackageSource implements MarketplaceSource {
     }
   }
 
+}
+
+function verifyArchivePins(tarball: Buffer, pkg: ResolvedPackage, expectedSha256?: string): string {
+  if (!pkg.integrity) { throw new RegistryPackageError('INTEGRITY_MISMATCH', `Registry did not provide an integrity pin for ${pkg.id}@${pkg.version}`, pkg.id); }
+  const expected = pkg.integrity.split(/\s+/).map(token => {
+    const separator = token.indexOf('-');
+    return [token.slice(0, separator), token.slice(separator + 1)] as const;
+  });
+  const strengths: Record<string, number> = { sha1: 1, sha256: 2, sha384: 3, sha512: 4 };
+  const strongest = Math.max(...expected.map(([algorithm]) => strengths[algorithm] ?? 0));
+  const integrityMatches = strongest > 0 && expected.some(([algorithm, digest]) =>
+    strengths[algorithm] === strongest && createHash(algorithm).update(tarball).digest('base64') === digest);
+  const actualSha256 = createHash('sha256').update(tarball).digest('hex');
+  if (!integrityMatches || (expectedSha256 && actualSha256 !== expectedSha256)) {
+    throw new RegistryPackageError('INTEGRITY_MISMATCH', `Integrity mismatch for ${pkg.id}@${pkg.version}`, pkg.id);
+  }
+  return pkg.integrity;
+}
+
+function sanitizeSourceUrl(value: string): string {
+  const url = new URL(value);
+  url.username = '';
+  url.password = '';
+  url.search = '';
+  url.hash = '';
+  url.pathname = url.pathname.replace(/\/+$/, '');
+  return url.toString().replace(/\/$/, '');
 }
 
 function splitIdentityVersion(spec: string): { identity: string; version?: string } {

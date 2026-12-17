@@ -21,15 +21,20 @@
  * round-trip badly as URL-encoded path segments.
  */
 
+import { realpath } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { createErrorEnvelope, isErrorEnvelope, toErrorEnvelope, type ErrorEnvelope } from "@kb-labs/core-platform";
-import { isProjectId, projectErrorEnvelope, showProject } from "@kb-labs/core-project-registry";
+import { createErrorEnvelope, isErrorEnvelope, toErrorEnvelope, type ActivityService, type ErrorEnvelope } from "@kb-labs/core-platform";
+import { activityIdentity } from "@kb-labs/gateway-contracts";
+import { projectErrorEnvelope, resolveProjectExecutionContext } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import type { HostRoutes } from "@kb-labs/gateway-app";
 import { invalidBody, sendData, sendEnvelope } from "./envelope.js";
 import { MarketplaceClientError, type MarketplaceClient } from "./marketplace-client.js";
+import { trackMarketplaceInstall } from "./marketplace-install-activity.js";
 
 export interface PluginsRoutesOptions {
+  platformRoot?: string;
+  activity?: ActivityService;
   registry: IProjectRegistry;
   marketplace: MarketplaceClient;
 }
@@ -51,8 +56,8 @@ interface InstallRegistryBody {
 
 /** Resolves a registered project id to its absolute path. */
 async function resolveProjectRoot(registry: IProjectRegistry, projectId: string): Promise<string> {
-  const summary = await showProject(registry, projectId);
-  return summary.path;
+  const context = await resolveProjectExecutionContext(registry, projectId);
+  return context.projectRoot;
 }
 
 /** Marketplace enable/disable throws a plain `Error` for an unknown package id (500). */
@@ -94,7 +99,12 @@ function requireString(
  * {@link HostRoutes} via `GatewayEmbedOptions.hostRoutes`.
  */
 export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
-  const { registry, marketplace } = options;
+  const { registry, marketplace, activity } = options;
+
+  function installContext(request: FastifyRequest & { authContext?: Parameters<typeof activityIdentity>[0] }, projectId: string) {
+    if (!request.authContext) { return undefined; }
+    return activityIdentity(request.authContext, projectId);
+  }
 
   async function setEnabled(
     request: FastifyRequest<{ Body: EnableDisableBody }>,
@@ -127,7 +137,12 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
         }
         try {
           const projectRoot = await resolveProjectRoot(registry, projectId);
-          const data = await marketplace.listPackages({ kind: "plugin", scope: "project", projectRoot });
+          // A development checkout can own both roles. Its shared lock belongs
+          // to the platform (S-179.36). Never promote a project write to it.
+          const shared = options.platformRoot && await realpath(options.platformRoot) === projectRoot;
+          const data = await marketplace.listPackages(shared
+            ? { kind: "plugin", scope: "platform" }
+            : { kind: "plugin", scope: "project", projectRoot });
           return sendData(reply, data.entries);
         } catch (error) {
           if (error instanceof MarketplaceClientError) {
@@ -155,7 +170,8 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
       }
       try {
         const projectRoot = await resolveProjectRoot(registry, projectId);
-        const result = await marketplace.installPackages({ specs: [spec], scope: "project", projectRoot });
+        const result = await trackMarketplaceInstall(activity, installContext(request, projectId), spec,
+          () => marketplace.installPackages({ specs: [spec], scope: "project", projectRoot }));
         return sendData(reply, result, 201);
       } catch (error) {
         if (error instanceof MarketplaceClientError) {
@@ -170,13 +186,10 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
       if (!requireString(reply, projectId, "projectId") || !requireString(reply, spec, "spec")) {
         return reply;
       }
-      if (!isProjectId(projectId)) {
-        sendEnvelope(reply, invalidBody("projectId", "must be a registered project id"));
-        return reply;
-      }
       try {
         const projectRoot = await resolveProjectRoot(registry, projectId);
-        const result = await marketplace.installRegistryPackage({ spec, scope: "project", projectRoot });
+        const result = await trackMarketplaceInstall(activity, installContext(request, projectId), spec,
+          () => marketplace.installRegistryPackage({ spec, scope: "project", projectRoot }));
         return sendData(reply, result, 201);
       } catch (error) {
         if (error instanceof MarketplaceClientError) {

@@ -8,6 +8,11 @@ export const manifest: ServiceManifest = {
   version: '1.2.0',
   description: 'Workflow orchestration daemon — runs, schedules, cron',
   projectApi: { serviceId: 'workflow', rewritePrefix: '/api/v1' },
+  activityReferences: [
+    { kind: 'workflow-run', permission: 'workflows:read' },
+    { kind: 'workflow-step', permission: 'workflows:read' },
+    { kind: 'workflow-cron', permission: 'workflows:read' },
+  ],
   commands: Object.values(workflowServiceCommands.commands),
   runtime: {
     entry: 'dist/bin.js',

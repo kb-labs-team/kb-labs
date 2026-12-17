@@ -5,12 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node
 import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import registryManifest from './registry-manifest.json' with { type: 'json' };
-import { readPlatformReleaseConfig, releaseArtifactPackageNames } from 'kb-create/scripts/platform-release-config.mjs';
-
-function releasePlatformMembers(workspaceRoot) {
-  return readPlatformReleaseConfig(join(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc')).platformMembers;
-}
+import { releaseFlowRoots } from '../../tools/kb-create/scripts/release-flow-roots.mjs';
 
 export function buildCommand(packageName) {
   return `corepack pnpm -r --filter "${packageName}..." --workspace-concurrency=2 build`;
@@ -98,9 +93,9 @@ function workspacePaths(directory, root = directory, paths = []) {
   return paths;
 }
 
-export function validateReleaseBuildOutputs(packages, releaseManifest = registryManifest, platformMembers) {
+export function validateReleaseBuildOutputs(packages, packageNames = [...packages.keys()]) {
   const failures = [];
-  for (const name of releaseArtifactPackageNames(releaseManifest, platformMembers)) {
+  for (const name of packageNames) {
     const source = packages.get(name);
     if (!source) throw new Error(`release package is not registered in the workspace: ${name}`);
     const paths = workspacePaths(source.directory);
@@ -111,6 +106,17 @@ export function validateReleaseBuildOutputs(packages, releaseManifest = registry
     }
   }
   return failures;
+}
+
+export function releaseArtifactPackageNames(packages, releaseConfigPath) {
+  const packageManifests = new Map([...packages].map(([name, source]) => [name, source.manifest]));
+  const names = new Set();
+  for (const flow of ['platform', 'marketplace']) {
+    for (const name of releaseFlowRoots({ configPath: releaseConfigPath, flow, workspacePackages: packageManifests })) {
+      names.add(name);
+    }
+  }
+  return [...names].sort();
 }
 
 function stableJson(value) {
@@ -326,11 +332,12 @@ async function main() {
       process.stderr.write('Usage: validate-package-outputs.mjs --build-outputs <workspace-root>\n');
       return 2;
     }
-    const platformMembers = releasePlatformMembers(workspaceRoot);
-    const failures = validateReleaseBuildOutputs(workspacePackages(workspaceRoot), registryManifest, platformMembers);
+    const packages = workspacePackages(workspaceRoot);
+    const packageNames = releaseArtifactPackageNames(packages, join(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc'));
+    const failures = validateReleaseBuildOutputs(packages, packageNames);
     for (const failure of failures) process.stderr.write(`${failure.message}\n`);
     if (failures.length > 0) return 1;
-    process.stdout.write(`Validated declared build outputs for ${releaseArtifactPackageNames(registryManifest, platformMembers).length} release packages\n`);
+    process.stdout.write(`Validated declared build outputs for ${packageNames.length} release packages\n`);
     return 0;
   }
   const directory = process.argv[2];

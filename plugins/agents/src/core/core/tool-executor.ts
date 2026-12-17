@@ -12,14 +12,18 @@
  */
 
 import type { ToolCallInput, ToolOutput, ToolExecCtx, ToolGuard, OutputProcessor, InputNormalizer, RunContext } from '../../sdk/index.js';
+import { collectProjectInstructions } from '../prompt/project-instructions.js';
 import type { ToolManager } from '../tools/tool-manager.js';
 
 export class ToolExecutor {
+  private readonly seenInstructions = new Set<string>();
+
   constructor(
     private readonly toolManager: ToolManager,
     private readonly guards: ReadonlyArray<ToolGuard>,
     private readonly processors: ReadonlyArray<OutputProcessor>,
     private readonly normalizers: ReadonlyArray<InputNormalizer> = [],
+    private readonly workingDir?: string,
   ) {}
 
   getToolManager(): ToolManager {
@@ -63,6 +67,24 @@ export class ToolExecutor {
           output: `[guard:${guard.name}] Input rejected: ${result.reason}`,
           success: false,
           error: result.reason,
+        };
+      }
+    }
+
+    if (this.workingDir && /^(fs_|mass_replace)/.test(call.name) && typeof input.path === 'string') {
+      const instructions = collectProjectInstructions(this.workingDir, input.path)
+        .filter(item => item.path !== 'AGENTS.md' && !this.seenInstructions.has(item.path));
+      if (instructions.length) {
+        for (const item of instructions) { this.seenInstructions.add(item.path); }
+        const fragments = instructions.map((item, index) =>
+          (index === 0 ? 'Read these applicable instructions before retrying the tool call: ' : '\n') +
+          `--- ${item.path} ---\n${item.content}`);
+        return {
+          toolCallId: call.id, success: false,
+          output: fragments.join(''),
+          metadata: { instructionSections: instructions.map((item, index) => ({
+            name: item.path, characters: fragments[index]!.length,
+          })) },
         };
       }
     }

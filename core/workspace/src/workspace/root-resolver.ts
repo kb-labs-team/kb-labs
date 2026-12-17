@@ -111,14 +111,14 @@ async function findRegisteredProject(
   const registry = createProjectRegistry({ env })
   const containing = await findProjectContainingPath(registry, current)
   if (containing) {
-    return { rootDir: containing.project.path, source: 'registry', cwdDir: current }
+    return { projectId: containing.project.id, rootDir: containing.project.path, source: 'registry', cwdDir: current }
   }
 
   const mappedPath = await gitCheckoutMapping(current, gitExec)
   if (!mappedPath) {return undefined}
   const mappedProject = await findProjectContainingPath(registry, mappedPath)
   if (!mappedProject) {return undefined}
-  return { rootDir: mappedProject.project.path, source: 'worktree', cwdDir: current }
+  return { projectId: mappedProject.project.id, rootDir: mappedProject.project.path, source: 'worktree', cwdDir: current }
 }
 
 /**

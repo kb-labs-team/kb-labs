@@ -105,7 +105,7 @@ export default defineCommand<unknown, CLIInput<WorkflowRunFlagsInput>, unknown>(
           request.target = target;
         }
 
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
         const result = await client.runWorkflow(workflowId, request);
 
         if (outputJson) {

@@ -54,6 +54,7 @@ import { registerExecuteRoutes } from "./execute/routes.js";
 import { registerLLMGatewayRoutes } from "./llm/routes.js";
 import { registerTelemetryRoutes } from "./telemetry/routes.js";
 import { registerPlatformRoutes } from "./platform/routes.js";
+import { registerGatewayAdminRoutes } from "./platform/admin-routes.js";
 import { registerAggregatedDocsRoutes } from "./docs/routes.js";
 import { HostRegistry } from "./hosts/registry.js";
 import { attachGatewayWs, type SocketWsUpstream } from "./ws/gateway-ws.js";
@@ -147,6 +148,7 @@ export async function createServer(
   projectServices?: readonly ProjectServiceDeclaration[],
   projectServiceTransport?: Pick<IServiceTransport, "resolveProjectService">,
   readinessControlAddress?: string,
+  platformConfig?: Record<string, unknown>,
 ) {
   const gatewayLogger = createHttpLogger(logger, {
     serviceId: "gateway",
@@ -889,6 +891,11 @@ export async function createServer(
       scope as unknown as Parameters<typeof registerPlatformRoutes>[0],
       logger,
     );
+    registerGatewayAdminRoutes(scope as unknown as Parameters<typeof registerGatewayAdminRoutes>[0], {
+      platformConfig,
+      executionMode: platform.hasExecutionBackend ? platform.executionBackend.executionMode : 'unavailable',
+      getDocument: () => (app as unknown as { swagger(): { paths?: Record<string, unknown> } }).swagger(),
+    });
 
     // Aggregated docs — /openapi-merged.json + /docs-all
     registerAggregatedDocsRoutes(

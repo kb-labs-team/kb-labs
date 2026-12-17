@@ -1,23 +1,28 @@
-import React, { useState, useEffect } from 'react';
-import { theme } from 'antd';
+import React, { useState, useEffect, useRef } from 'react';
+import { BranchTurn } from './ContextInspector';
 import type { Turn, TurnStep, FileChangeSummary, ToolUseStep } from '../../contracts/index.js';
+import { unstreamedReportAnswer, publicAssistantText, publicAssistantTextSteps } from '../../contracts/turn.js';
 import {
+  useUITheme,
   useMutateData,
   useData,
   UISpin,
   UISkeleton,
   UIMarkdownViewer,
   UIModalConfirm,
+  UIPopover,
+  UITooltip,
   UITag,
   UITypographyText,
   UIFlex,
+  UIList,
+  UIListItem,
   UIIcon,
   UIButton,
+  UIShimmerText,
 } from '@kb-labs/sdk/studio';
 
-const { useToken } = theme;
-
-type Token = ReturnType<typeof useToken>['token'];
+type Token = ReturnType<typeof useUITheme>['token'];
 
 interface ConversationViewProps {
   turns: Turn[];
@@ -25,10 +30,11 @@ interface ConversationViewProps {
   isError?: boolean;
   onRetry?: () => void;
   sessionId?: string | null;
+  onBranch?: (id: string) => void;
 }
 
-export function ConversationView({ turns, isLoading, isError, onRetry, sessionId }: ConversationViewProps) {
-  const { token } = useToken();
+export function ConversationView({ turns, isLoading, isError, onRetry, sessionId, onBranch }: ConversationViewProps) {
+  const { token } = useUITheme();
 
   if (isLoading) {
     return (
@@ -47,25 +53,15 @@ export function ConversationView({ turns, isLoading, isError, onRetry, sessionId
   }
 
   if (turns.length === 0) {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 320, gap: 10 }}>
-        <div style={{
-          width: 40, height: 40, borderRadius: '50%',
-          background: token.colorFillTertiary,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-        }}>
-          <UIIcon name="RobotOutlined" style={{ fontSize: 18, color: token.colorTextSecondary }} />
-        </div>
-        <UITypographyText style={{ fontSize: 15, fontWeight: 500 }}>What are we working on?</UITypographyText>
-        <UITypographyText type="secondary" style={{ fontSize: 13 }}>Ask anything to get started</UITypographyText>
-      </div>
-    );
+    return <div style={{ padding: '24px 20px' }}>
+      <UITypographyText type="secondary">No messages in this chat yet.</UITypographyText>
+    </div>;
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', padding: '16px 16px 40px', gap: 24 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', padding: '12px 20px 24px', gap: 24 }}>
       {turns.map((turn) => (
-        <TurnView key={turn.id} turn={turn} sessionId={sessionId} token={token} />
+        <TurnView key={turn.id} turn={turn} sessionId={sessionId} token={token} onBranch={onBranch} />
       ))}
     </div>
   );
@@ -73,106 +69,132 @@ export function ConversationView({ turns, isLoading, isError, onRetry, sessionId
 
 // ---------- TurnView ----------
 
-function TurnView({ turn, sessionId, token }: { turn: Turn; sessionId?: string | null; token: Token }) {
-  if (turn.type === 'user') {
-    const text = turn.steps.find((s) => s.type === 'text');
-    return (
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-        <span style={{
-          maxWidth: '70%',
-          background: token.colorFillTertiary,
-          borderRadius: token.borderRadiusLG,
-          padding: '9px 14px',
-          fontSize: 14,
-          lineHeight: 1.55,
-          color: token.colorText,
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word',
-        }}>
-          {text?.type === 'text' ? text.content : ''}
-        </span>
-      </div>
-    );
-  }
-
+const TurnView = React.memo(function TurnView({ turn, sessionId, token, onBranch }: {
+  turn: Turn; sessionId?: string | null; token: Token; onBranch?: (id: string) => void;
+}) {
+  const isUser = turn.type === 'user';
   const isStreaming = turn.status === 'streaming';
-
-  const textSteps = turn.steps.filter((s) => s.type === 'text');
+  const textSteps = isUser ? turn.steps.filter((s) => s.type === 'text') : publicAssistantTextSteps(turn);
   const visibleTextSteps = textSteps.filter(
-    (s) => !isInternalProgressText(s.content ?? '') && s.content?.trim(),
+    (s) => s.content?.trim() && (isUser || !isInternalProgressText(s.content)),
   );
-
-  const reportStep = turn.steps.find(
-    (s) => s.type === 'tool_use' && (s as ToolUseStep).toolName === 'report',
-  ) as ToolUseStep | undefined;
-  const reportAnswer = (reportStep?.input as Record<string, unknown> | null)?.answer as string | undefined;
-
+  const answer = !isUser ? unstreamedReportAnswer(turn, visibleTextSteps.map(s => s.content.trim())) : undefined;
+  const message = [...visibleTextSteps.map(s => s.content), ...(answer ? [answer] : [])].join('\n\n');
+  const copyMessage = isUser ? message : publicAssistantText(turn);
+  const errorSteps = turn.steps.filter(s => s.type === 'error');
+  const failureMessage = turn.error?.message ?? errorSteps[0]?.message;
+  const showFailure = turn.status === 'failed' || !!turn.error;
   const actionSteps = turn.steps.filter(
-    (s) => s.type !== 'text' && !(s.type === 'tool_use' && (s as ToolUseStep).toolName === 'report'),
+    (s) => s.type !== 'text' && s.type !== 'thinking' && !(s.type === 'tool_use' && s.toolName === 'report')
+      && !(showFailure && s.type === 'error' && s.message === failureMessage),
   );
-
-  const hasActions = actionSteps.length > 0;
-  const showThinkingLoader = isStreaming && actionSteps.length === 0
-    && textSteps.every((s) => isInternalProgressText(s.content ?? ''));
-  const answerContent = reportAnswer ?? null;
+  const completedActions = actionSteps.filter(step =>
+    (step.type === 'tool_use' && step.status === 'done')
+    || (step.type === 'subagent' && step.status === 'completed')).length;
+  const lastActivity = [...turn.steps].reverse().find(step =>
+    (step.type === 'text' && visibleTextSteps.includes(step))
+    || (step.type === 'tool_use' && step.toolName !== 'report')
+    || step.type === 'subagent');
+  const pendingActivity = [...actionSteps].reverse().find(step =>
+    (step.type === 'tool_use' && step.status === 'pending')
+    || (step.type === 'subagent' && step.status === 'running'));
+  const textActivity = lastActivity?.type === 'text' ? `${lastActivity.id}:${lastActivity.content.length}` : '';
   const fileChanges = turn.metadata?.fileChanges;
   const runId = turn.metadata?.runId;
   const showFileChanges = !isStreaming && fileChanges && fileChanges.length > 0 && !!sessionId && !!runId;
-
   const sectionStyle: React.CSSProperties = {
-    display: 'flex',
-    flexDirection: 'column',
+    display: 'flex', flexDirection: 'column', minWidth: 0,
+    color: token.colorText, fontSize: 14, lineHeight: 1.65,
   };
 
-  const statusLabel = isStreaming ? 'Running' : turn.status === 'failed' ? 'Failed' : null;
-  const statusColor = isStreaming ? token.colorPrimary : token.colorError;
-
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {/* Assistant header */}
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-        <UITypographyText type="secondary" style={{ fontSize: 12, fontWeight: 500 }}>Agent</UITypographyText>
-        <UITypographyText type="secondary" style={{ fontSize: 11 }}>· {formatRelativeTime(turn.startedAt)}</UITypographyText>
-        {statusLabel && (
-          <UITypographyText style={{ fontSize: 11, color: statusColor }}>· {statusLabel}</UITypographyText>
-        )}
-      </div>
-
-      {/* Actions group */}
-      {hasActions && (
-        <div style={sectionStyle}>
-          <ToolGroup steps={actionSteps} isStreaming={isStreaming} token={token} />
-        </div>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: isUser ? 'flex-end' : 'stretch', gap: 5, minWidth: 0 }}>
+      {isUser ? (
+        <div style={{
+          maxWidth: 'min(85%, 640px)', background: token.colorFill,
+          border: `1px solid ${token.colorBorderSecondary}`,
+          borderRadius: token.borderRadiusLG, padding: '8px 13px',
+          fontSize: 14, lineHeight: 1.55, color: token.colorText,
+          whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
+        }}>{message}</div>
+      ) : (
+        <>
+          {actionSteps.length > 0 && <ToolGroup steps={actionSteps} isStreaming={isStreaming} token={token} />}
+          {showFailure && <div role="alert" style={{
+            display: 'flex', alignItems: 'flex-start', gap: 8, padding: '10px 12px',
+            color: token.colorText, background: token.colorErrorBg,
+            border: `1px solid ${token.colorErrorBorder}`, borderRadius: token.borderRadius,
+          }}>
+            <UIIcon name="ExclamationCircleOutlined" style={{ fontSize: 15, marginTop: 3, color: token.colorError }} />
+            <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+              <strong>Response failed</strong>
+              {failureMessage && <div>{failureMessage}</div>}
+            </div>
+          </div>}
+          {visibleTextSteps.map((step) => (
+            <div key={step.id} style={sectionStyle}>
+              <LiveMarkdown content={step.content} streaming={isStreaming} />
+            </div>
+          ))}
+          {answer && <div style={sectionStyle}><LiveMarkdown content={answer} streaming={isStreaming} /></div>}
+          {isStreaming && <ThinkingRow token={token} activity={textActivity} startedAt={turn.startedAt}
+            lastActivity={lastActivity} pendingActivity={pendingActivity} completedActions={completedActions} />}
+          {showFileChanges && <FileChangesBlock sessionId={sessionId!} runId={runId!}
+            turnId={turn.id} fileChanges={fileChanges!} token={token} />}
+        </>
       )}
-      {!hasActions && showThinkingLoader && <ThinkingRow token={token} />}
-
-      {/* Final answer */}
-      {answerContent && (
-        <div style={sectionStyle}>
-          <UIMarkdownViewer content={answerContent} style={{ padding: 0 }} />
-        </div>
-      )}
-      {!answerContent && visibleTextSteps.map((step) => (
-        step.type === 'text' && step.content?.trim() ? (
-          <div key={step.id} style={sectionStyle}>
-            <UIMarkdownViewer content={step.content} style={{ padding: 0 }} />
-          </div>
-        ) : null
-      ))}
-
-      {/* File changes */}
-      {showFileChanges && (
-        <div style={sectionStyle}>
-          <FileChangesBlock
-            sessionId={sessionId!}
-            runId={runId!}
-            fileChanges={fileChanges!}
-            token={token}
-          />
+      {!isStreaming && (message || (!isUser && turn.metadata?.model) || (sessionId && onBranch)) && (
+        <div role="group" aria-label="Message actions" style={{ display: 'flex', alignItems: 'center', gap: 2, color: token.colorTextSecondary }}>
+          {copyMessage && <CopyMessage message={copyMessage} />}
+          {!isUser && turn.metadata?.model && <ResponseDetails turn={turn} />}
+          {sessionId && onBranch && <BranchTurn sessionId={sessionId} turnId={turn.id} onBranch={onBranch} />}
         </div>
       )}
     </div>
   );
+});
+
+const LiveMarkdown = React.memo(function LiveMarkdown({ content }: { content: string; streaming: boolean }) {
+  return <UIMarkdownViewer content={content} style={{ padding: 0 }} />;
+});
+
+function CopyMessage({ message }: { message: string }) {
+  const [feedback, setFeedback] = useState<'copied' | 'failed' | null>(null);
+  useEffect(() => {
+    if (!feedback) { return; }
+    const timer = setTimeout(() => setFeedback(null), 2200);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message);
+      setFeedback('copied');
+    } catch { setFeedback('failed'); }
+  };
+  return <>
+    <UITooltip title="Copy message" trigger={['hover', 'focus']}>
+      <UIButton size="small" variant="text" aria-label="Copy message"
+        icon={<UIIcon name={feedback === 'copied' ? 'CheckOutlined' : 'CopyOutlined'} />}
+        onClick={() => void copy()} />
+    </UITooltip>
+    <span role="status" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}>{feedback === 'copied' ? 'Copied' : feedback === 'failed' ? 'Could not copy' : ''}</span>
+  </>;
+}
+
+function ResponseDetails({ turn }: { turn: Turn }) {
+  const [open, setOpen] = useState(false);
+  const model = turn.metadata.model;
+  if (!model) { return null; }
+  const date = new Date(turn.startedAt);
+  return <UIPopover trigger="click" placement="topLeft" title="Response details" destroyTooltipOnHide open={open} onOpenChange={setOpen}
+    content={<dl style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '6px 12px', margin: 0, fontSize: 13 }}>
+      <dt>Model</dt><dd style={{ margin: 0 }}>{model.model ?? model.tier}</dd>
+      <dt>Effort</dt><dd style={{ margin: 0 }}>{model.effort}</dd>
+      <dt>Routing reason</dt><dd style={{ margin: 0 }}>{model.reason}</dd>
+      {!Number.isNaN(date.getTime()) && <><dt>Started</dt><dd style={{ margin: 0 }}>{date.toLocaleString()}</dd></>}
+    </dl>}>
+    <UIButton size="small" variant="text" aria-label="Response details" onKeyDown={event => { if (event.key === 'Escape') { setOpen(false); } }} icon={<UIIcon name="InfoCircleOutlined" />} />
+  </UIPopover>;
 }
 
 // ---------- ToolGroup ----------
@@ -189,98 +211,100 @@ function summarizeTools(steps: TurnStep[]): Record<string, number> {
 }
 
 function ToolGroup({ steps, isStreaming, token }: { steps: TurnStep[]; isStreaming: boolean; token: Token }) {
-  const [open, setOpen] = useState(isStreaming);
-
-  useEffect(() => {
-    if (isStreaming) { setOpen(true); }
-  }, [isStreaming]);
-
-  const toolCounts = summarizeTools(steps);
-  const summaryParts = Object.entries(toolCounts).map(([k, v]) => v > 1 ? `${k} ×${v}` : k);
-  const totalDurationMs = steps.reduce(
-    (s, t) => s + (t.type === 'tool_use' ? ((t as ToolUseStep).durationMs ?? 0) : 0),
-    0,
+  const [open, setOpen] = useState(false);
+  const visible = steps.filter((step) => step.type !== 'thinking' || !isNoisyThinking(step.content));
+  const actions = visible.filter((step) => step.type === 'tool_use' || step.type === 'subagent');
+  const failedCount = visible.filter((step) => step.type === 'error'
+    || (step.type === 'tool_use' && (step.status === 'error' || step.success === false))
+    || (step.type === 'tool_result' && !step.success)
+    || (step.type === 'subagent' && step.status === 'failed')).length;
+  const runningCount = visible.filter(step => (step.type === 'tool_use' && step.status === 'pending')
+    || (step.type === 'subagent' && step.status === 'running')).length;
+  const expanded = open;
+  const errors = visible.flatMap(step => step.type === 'tool_use' && step.status === 'error' && step.error ? [step.error] : []);
+  if (!visible.length) { return null; }
+  const summaryParts = Object.entries(summarizeTools(visible)).map(([name, count]) => count > 1 ? `${name} ×${count}` : name);
+  const totalDurationMs = visible.reduce(
+    (sum, step) => sum + (step.type === 'tool_use' ? (step.durationMs ?? 0) : 0), 0,
   );
-
-  const toggleStyle: React.CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 5,
-    background: 'none',
-    border: 'none',
-    padding: '2px 0',
-    cursor: 'pointer',
-    fontSize: 12,
-    color: token.colorTextSecondary,
-    fontFamily: 'inherit',
-  };
-
-  return (
-    <div>
-      <button style={toggleStyle} onClick={() => setOpen((v) => !v)}>
-        <UIIcon
-          name={open ? 'DownOutlined' : 'RightOutlined'}
-          style={{ fontSize: 9, color: token.colorTextTertiary }}
-        />
-        {isStreaming
-          ? <UIIcon name="LoadingOutlined" style={{ fontSize: 11, color: token.colorTextTertiary }} />
-          : null}
-        <span style={{ fontWeight: 500, color: token.colorText }}>
-          {steps.length} {steps.length === 1 ? 'action' : 'actions'}
-        </span>
-        {!open && summaryParts.length > 0 && (
-          <span style={{ color: token.colorTextTertiary }}>— {summaryParts.join('  ')}</span>
-        )}
-        {!open && totalDurationMs > 0 && (
-          <span style={{ color: token.colorTextTertiary }}>· {(totalDurationMs / 1000).toFixed(1)}s</span>
-        )}
-      </button>
-
-      {open && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 4 }}>
-          {steps.map((step, i) => (
-            <StepRow
-              key={step.id}
-              step={step}
-              isLast={false}
-              isStreaming={isStreaming && i === steps.length - 1}
-              token={token}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
+  const compact = isStreaming && actions.length === 1 && failedCount === 0;
+  return <div style={{ minWidth: 0 }}>
+    <UIButton size="small" variant="text" aria-expanded={expanded}
+      onClick={() => setOpen(value => !value)}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: token.colorTextSecondary, paddingInline: 4, height: 'auto', minHeight: 28, whiteSpace: 'normal', textAlign: 'left' }}>
+      <UIIcon name={expanded ? 'DownOutlined' : 'RightOutlined'} style={{ fontSize: 10 }} />
+      <span>{actions.length ? `${actions.length} ${actions.length === 1 ? 'action' : 'actions'}` : 'Activity'}</span>
+      {!compact && !expanded && summaryParts.length > 0 && <span style={{ color: token.colorTextTertiary }}>· {summaryParts.join(' · ')}</span>}
+      {!compact && !expanded && totalDurationMs > 0 && <span style={{ color: token.colorTextTertiary }}>· {(totalDurationMs / 1000).toFixed(1)}s</span>}
+      {!compact && (runningCount > 0 || failedCount > 0) && <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+        <span aria-hidden="true">·</span>
+        {runningCount > 0 && <span>{runningCount} running</span>}
+        {runningCount > 0 && failedCount > 0 && <span>·</span>}
+        {failedCount > 0 && <span style={{ color: token.colorError }}>{failedCount} failed</span>}
+      </span>}
+    </UIButton>
+    {!expanded && errors.map((error, index) => <div key={index} style={{ color: token.colorError, fontSize: 13, paddingLeft: 8, overflowWrap: 'anywhere', maxHeight: 80, overflow: 'auto' }}>{error}</div>)}
+    {expanded && <div style={{ display: 'flex', flexDirection: 'column', gap: 8, margin: '4px 0 4px 8px', paddingLeft: 12, borderLeft: `1px solid ${token.colorBorderSecondary}` }}>
+      {visible.map((step, index) => <StepRow key={step.id} step={step} isLast={index === visible.length - 1}
+        isStreaming={isStreaming && index === visible.length - 1} token={token} />)}
+    </div>}
+  </div>;
 }
 
 // ---------- ThinkingRow ----------
 
-const THINKING_WORDS = [
-  'Thinking', 'Pondering', 'Reasoning', 'Mulling', 'Puzzling',
-  'Cogitating', 'Percolating', 'Ruminating', 'Noodling', 'Working',
-];
+function actionLabel(step: TurnStep): string {
+  if (step.type === 'subagent') { return 'Waiting for agent…'; }
+  if (step.type !== 'tool_use') { return 'Thinking…'; }
+  const name = step.toolName.trim().toLowerCase().replace(/[: -]/g, '_');
+  if (['fs_read', 'read_file'].includes(name)) {
+    const input = step.input as Record<string, unknown> | null | undefined;
+    const path = input?.path ?? input?.filePath ?? input?.file_path ?? input?.file;
+    const basename = typeof path === 'string' ? path.split(/[\\/]/).pop() : undefined;
+    // Only display ordinary filenames. Avoid paths, shell syntax and sensitive files.
+    const safe = basename && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(basename)
+      && !/secret|token|password|credential|private|key|env/i.test(basename);
+    return safe ? `Reading ${basename}` : 'Reading files…';
+  }
+  if (['grep_search', 'glob_search', 'fs_list', 'list_files'].includes(name)) { return 'Searching files…'; }
+  if (['bash', 'shell', 'shell_exec', 'exec_command', 'run_command'].includes(name)) { return 'Running command…'; }
+  if (['fs_write', 'fs_patch', 'fs_replace', 'edit_file', 'write_file'].includes(name)) { return 'Editing files…'; }
+  if (['thread_send', 'agent_wait', 'delegate'].includes(name)) { return 'Waiting for agent…'; }
+  return 'Running tool…';
+}
 
-function ThinkingRow({ token }: { token: Token }) {
-  const [word, setWord] = useState(
-    () => THINKING_WORDS[Math.floor(Math.random() * THINKING_WORDS.length)],
-  );
-
+function ThinkingRow({ token, activity, startedAt, lastActivity, pendingActivity, completedActions }: {
+  token: Token; activity: string; startedAt: string; lastActivity?: TurnStep; pendingActivity?: TurnStep; completedActions: number;
+}) {
+  const fallbackStart = useRef(Date.now());
+  const parsedStart = Date.parse(startedAt);
+  const start = Number.isFinite(parsedStart) ? parsedStart : fallbackStart.current;
+  const [now, setNow] = useState(Date.now);
+  const [pausedActivity, setPausedActivity] = useState('');
   useEffect(() => {
-    const id = setInterval(() => {
-      setWord((prev) => {
-        const options = THINKING_WORDS.filter((w) => w !== prev);
-        return options[Math.floor(Math.random() * options.length)];
-      });
-    }, 2200);
-    return () => clearInterval(id);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
   }, []);
-
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-      <UIIcon name="LoadingOutlined" style={{ fontSize: 11, color: token.colorTextTertiary }} />
-      <UITypographyText type="secondary" style={{ fontSize: 13 }}>{word}...</UITypographyText>
-    </div>
-  );
+  useEffect(() => {
+    if (!activity) { return; }
+    const timer = setTimeout(() => setPausedActivity(activity), 1800);
+    return () => clearTimeout(timer);
+  }, [activity]);
+  const elapsed = Math.max(0, Math.floor((now - start) / 1000));
+  if (activity && pausedActivity !== activity) { return null; }
+  const completedLabel = lastActivity?.type === 'tool_use' && lastActivity.status === 'done' && lastActivity.success !== false
+    ? actionLabel(lastActivity).replace(/^Reading /, 'Read ').replace(/^Searching /, 'Searched ')
+      .replace(/^Running /, 'Ran ').replace(/^Editing /, 'Edited ').replace(/…$/, '')
+    : undefined;
+  const label = activity ? 'Continuing…' : pendingActivity ? actionLabel(pendingActivity)
+    : lastActivity?.type === 'tool_use' && (lastActivity.status === 'error' || lastActivity.success === false) ? 'Tool failed · Continuing…'
+    : completedLabel ? `${completedLabel} · Continuing…` : completedActions ? 'Continuing…' : 'Thinking…';
+  return <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: token.colorTextSecondary }}>
+    <span role="status">
+      <UIShimmerText color={token.colorTextSecondary} highlight={token.colorText}>{label}</UIShimmerText>
+    </span>
+    {elapsed >= 2 && <span aria-hidden="true" style={{ color: token.colorTextTertiary }}>· {elapsed < 60 ? `${elapsed}s` : `${Math.floor(elapsed / 60)}m ${String(elapsed % 60).padStart(2, '0')}s`}</span>}
+  </div>;
 }
 
 // ---------- StepRow ----------
@@ -376,25 +400,22 @@ function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming:
   return (
     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
       <UIIcon
-        name={isPending && isStreaming ? 'LoadingOutlined' : toolIconName(step.toolName)}
+        name={toolIconName(step.toolName)}
         style={{ fontSize: 13, marginTop: 2, color: iconColor, flexShrink: 0 }}
       />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <button
+        <UIButton variant="text" size="small" aria-expanded={canExpand ? open : undefined}
           onClick={() => canExpand && setOpen((v) => !v)}
           disabled={!canExpand}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
             gap: 6,
-            background: 'none',
-            border: 'none',
             padding: 0,
-            cursor: canExpand ? 'pointer' : 'default',
             fontSize: 13,
             color: token.colorText,
             flexWrap: 'wrap',
-            fontFamily: 'inherit',
+            height: 'auto',
           }}
         >
           <span style={{ fontWeight: 500 }}>{formatToolName(step.toolName)}</span>
@@ -419,13 +440,14 @@ function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming:
               {m?.linesRemoved != null && m.linesRemoved > 0 ? ` -${m.linesRemoved}` : ''}
             </span>
           )}
+          {isPending && <span style={{ fontSize: 11, color: token.colorTextSecondary }}>{isStreaming ? 'Running' : 'Pending'}</span>}
           {!isPending && step.durationMs !== undefined && (
             <span style={{ fontSize: 11, color: token.colorTextTertiary }}>{step.durationMs}ms</span>
           )}
           {canExpand && (
             <UIIcon name={open ? 'UpOutlined' : 'DownOutlined'} style={{ fontSize: 9, color: token.colorTextTertiary }} />
           )}
-        </button>
+        </UIButton>
 
         {meta.summary && (
           <p style={{ margin: '2px 0 0', fontSize: 12, color: token.colorTextSecondary }}>
@@ -547,23 +569,21 @@ function DiffView({ diff, token }: { diff: string; token: Token }) {
 // ---------- CopyPath ----------
 
 function CopyPath({ path, label, token }: { path: string; label: string; token: Token }) {
-  const [copied, setCopied] = useState(false);
-  const handleClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    void navigator.clipboard.writeText(path).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  };
-  return (
-    <span
-      onClick={handleClick}
-      title={path}
-      style={{ cursor: 'pointer', color: copied ? token.colorSuccess : token.colorTextSecondary, fontFamily: 'monospace', fontSize: 12 }}
-    >
-      {label}{copied ? ' ✓' : ''}
-    </span>
-  );
+  const [feedback, setFeedback] = useState<'copied' | 'failed' | null>(null);
+  useEffect(() => {
+    if (!feedback) { return; }
+    const timer = setTimeout(() => setFeedback(null), 2000);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+  return <span>
+    <UIButton size="small" variant="text" aria-label={`Copy path ${path}`} title={path}
+      style={{ fontFamily: token.fontFamilyCode, color: token.colorTextSecondary, paddingInline: 0 }}
+      onClick={async () => {
+        try { await navigator.clipboard.writeText(path); setFeedback('copied'); }
+        catch { setFeedback('failed'); }
+      }}>{path || label}</UIButton>
+    <span role="status" style={{ fontSize: 12 }}>{feedback === 'copied' ? 'Copied' : feedback === 'failed' ? 'Could not copy' : ''}</span>
+  </span>;
 }
 
 // ---------- FileChangesBlock ----------
@@ -571,11 +591,12 @@ function CopyPath({ path, label, token }: { path: string; label: string; token: 
 interface FileChangesBlockProps {
   sessionId: string;
   runId: string;
+  turnId: string;
   fileChanges: FileChangeSummary[];
   token: Token;
 }
 
-function FileChangesBlock({ sessionId, runId, fileChanges, token }: FileChangesBlockProps) {
+function FileChangesBlock({ sessionId, runId, turnId, fileChanges, token }: FileChangesBlockProps) {
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const rollback = useMutateData<{ runId?: string; changeIds?: string[] }, { rolledBack: number; skipped: number; conflicts: unknown[] }>(
     `/v1/plugins/agents/sessions/${sessionId}/rollback`, 'POST',
@@ -626,31 +647,24 @@ function FileChangesBlock({ sessionId, runId, fileChanges, token }: FileChangesB
             {visible.length} {pluralFiles(visible.length)} changed
           </UITypographyText>
           <UIFlex gap={4}>
-            <button
-              onClick={() => void handleApprove()}
-              disabled={approve.isLoading || rollback.isLoading}
-              title="Approve all"
-              style={{ background: token.colorSuccessBg, border: `1px solid ${token.colorSuccessBorder}`, color: token.colorSuccess, borderRadius: token.borderRadius, padding: '2px 8px', fontSize: 12, cursor: 'pointer' }}
-            >✓</button>
-            <button
-              onClick={handleRollback}
-              disabled={rollback.isLoading || approve.isLoading}
-              title="Rollback all"
-              style={{ background: token.colorErrorBg, border: `1px solid ${token.colorErrorBorder}`, color: token.colorError, borderRadius: token.borderRadius, padding: '2px 8px', fontSize: 12, cursor: 'pointer' }}
-            >✕</button>
+            <UIButton size="small" variant="text" aria-label="Approve all" title="Approve all"
+              onClick={() => void handleApprove()} disabled={approve.isLoading || rollback.isLoading}
+              icon={<UIIcon name="CheckOutlined" color="success" />} />
+            <UIButton size="small" variant="text" danger aria-label="Rollback all" title="Rollback all"
+              onClick={handleRollback} disabled={rollback.isLoading || approve.isLoading}
+              icon={<UIIcon name="CloseOutlined" />} />
           </UIFlex>
         </div>
-        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {visible.map((change) => (
+        <UIList size="small" split={false} dataSource={visible} rowKey="changeId" renderItem={(change) => (
             <FileChangeRow
               key={change.changeId}
               change={change}
               sessionId={sessionId}
+              turnId={turnId}
               onDismiss={() => setDismissed((prev) => new Set([...prev, change.changeId]))}
               token={token}
             />
-          ))}
-        </ul>
+          )} />
       </div>
     </div>
   );
@@ -661,11 +675,12 @@ function FileChangesBlock({ sessionId, runId, fileChanges, token }: FileChangesB
 interface FileChangeRowProps {
   change: FileChangeSummary;
   sessionId: string;
+  turnId: string;
   onDismiss: () => void;
   token: Token;
 }
 
-function FileChangeRow({ change, sessionId, onDismiss, token }: FileChangeRowProps) {
+function FileChangeRow({ change, sessionId, turnId, onDismiss, token }: FileChangeRowProps) {
   const [open, setOpen] = useState(false);
   const rollback = useMutateData<{ changeIds: string[] }, { rolledBack: number; skipped: number; conflicts: unknown[] }>(
     `/v1/plugins/agents/sessions/${sessionId}/rollback`, 'POST',
@@ -674,8 +689,8 @@ function FileChangeRow({ change, sessionId, onDismiss, token }: FileChangeRowPro
     `/v1/plugins/agents/sessions/${sessionId}/approve`, 'POST',
   );
 
-  const diffUrl = open ? `/v1/plugins/agents/sessions/${sessionId}/changes/${encodeURIComponent(change.changeId)}/diff` : '';
-  const { data: diffData, isLoading: diffLoading, isError: diffError } = useData<{ diff: string }>(diffUrl, { enabled: open });
+  const diffUrl = open ? `/v1/plugins/agents/sessions/${sessionId}/changes/${encodeURIComponent(change.changeId)}/diff?turnId=${encodeURIComponent(turnId)}` : '';
+  const { data: diffData, isLoading: diffLoading, isError: diffError, refetch: refetchDiff } = useData<{ diff: string }>(diffUrl, { enabled: open });
 
   const handleRollback = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -710,9 +725,8 @@ function FileChangeRow({ change, sessionId, onDismiss, token }: FileChangeRowPro
     : <UITag color="blue">mod</UITag>;
 
   return (
-    <li>
+    <UIListItem style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', padding: '2px 0' }}>
       <div
-        onClick={() => setOpen((v) => !v)}
         style={{
           display: 'flex', alignItems: 'center', gap: 6,
           fontSize: 12, cursor: 'pointer', padding: '2px 4px',
@@ -720,6 +734,9 @@ function FileChangeRow({ change, sessionId, onDismiss, token }: FileChangeRowPro
           background: open ? token.colorFillSecondary : 'transparent',
         }}
       >
+        <UIButton variant="text" size="small" aria-expanded={open} aria-label={`View diff for ${change.filePath}`}
+          onClick={() => setOpen(value => !value)}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0, paddingInline: 0, textAlign: 'left', height: 'auto' }}>
         {opTag}
         <span style={{ flex: 1, fontFamily: 'monospace', color: token.colorTextSecondary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {change.filePath.split('/').pop() ?? change.filePath}
@@ -727,12 +744,13 @@ function FileChangeRow({ change, sessionId, onDismiss, token }: FileChangeRowPro
         <span style={{ color: token.colorTextTertiary, fontFamily: 'monospace', fontSize: 11 }}>
           {change.filePath.includes('/') ? change.filePath.slice(0, change.filePath.lastIndexOf('/')) : ''}
         </span>
+        </UIButton>
         {!change.approved && (
           <div style={{ display: 'flex', gap: 4 }} onClick={(e: React.MouseEvent) => e.stopPropagation()}>
-            <button onClick={handleApprove} disabled={approve.isLoading} title="Approve"
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: token.colorSuccess, fontSize: 13, padding: '0 2px' }}>✓</button>
-            <button onClick={handleRollback} disabled={rollback.isLoading} title="Rollback"
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: token.colorError, fontSize: 13, padding: '0 2px' }}>✕</button>
+            <UIButton size="small" variant="text" onClick={handleApprove} disabled={approve.isLoading}
+              aria-label="Approve" title="Approve" icon={<UIIcon name="CheckOutlined" color="success" />} />
+            <UIButton size="small" variant="text" danger onClick={handleRollback} disabled={rollback.isLoading}
+              aria-label="Rollback" title="Rollback" icon={<UIIcon name="CloseOutlined" />} />
           </div>
         )}
       </div>
@@ -740,10 +758,10 @@ function FileChangeRow({ change, sessionId, onDismiss, token }: FileChangeRowPro
         <div style={{ marginTop: 4, marginLeft: 4 }}>
           {diffLoading && <UISpin size="small" />}
           {diffData?.diff && <DiffView diff={diffData.diff} token={token} />}
-          {diffError && <span style={{ color: token.colorError, fontSize: 12 }}>Failed to load diff</span>}
+          {diffError && <span style={{ color: token.colorError, fontSize: 12 }}>Failed to load diff <UIButton size="small" onClick={() => void refetchDiff()}>Retry diff</UIButton></span>}
         </div>
       )}
-    </li>
+    </UIListItem>
   );
 }
 
@@ -776,9 +794,8 @@ function TodoView({ todoList, token }: { todoList?: TodoListData; token: Token }
       <div style={{ fontSize: 11, color: token.colorTextTertiary, marginBottom: 6, fontWeight: 500 }}>
         {completed}/{todoList.items.length}
       </div>
-      <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {todoList.items.map((item) => (
-          <li key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, lineHeight: 1.5, padding: '2px 0' }}>
+      <UIList size="small" split={false} dataSource={todoList.items} rowKey="id" renderItem={(item) => (
+          <UIListItem style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, lineHeight: 1.5, padding: '2px 0' }}>
             <span style={{ fontSize: 12, flexShrink: 0, width: 14, textAlign: 'center', lineHeight: 1 }}>
               {TODO_STATUS_ICON[item.status] ?? '○'}
             </span>
@@ -792,9 +809,8 @@ function TodoView({ todoList, token }: { todoList?: TodoListData; token: Token }
             {item.priority !== 'medium' && (
               <UITypographyText type="secondary" style={{ fontSize: 11, flexShrink: 0 }}>{item.priority}</UITypographyText>
             )}
-          </li>
-        ))}
-      </ul>
+          </UIListItem>
+        )} />
     </div>
   );
 }
@@ -874,20 +890,6 @@ function formatToolName(name: string): string {
     .replace(/[_-]/g, ' ')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
-function formatRelativeTime(dateStr: string): string {
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  const diffHours = Math.floor(diffMs / 3600000);
-  const diffDays = Math.floor(diffMs / 86400000);
-  if (diffMins < 1) { return 'just now'; }
-  if (diffMins < 60) { return `${diffMins}m ago`; }
-  if (diffHours < 24) { return `${diffHours}h ago`; }
-  if (diffDays < 7) { return `${diffDays}d ago`; }
-  return date.toLocaleDateString();
 }
 
 function isNoisyThinking(content: string): boolean {

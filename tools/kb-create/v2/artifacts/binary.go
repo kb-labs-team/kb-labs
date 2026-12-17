@@ -124,12 +124,22 @@ type Composite struct {
 type stagedComposite struct {
 	composite Composite
 	items     []contracts.Artifact
+	runtime   []contracts.Artifact
+	providers []string
 	root      string
 	binaries  []verifiedBinary
 	packages  map[string][]byte
 }
 
 func (c Composite) Prepare(items []contracts.Artifact) (contracts.PreparedArtifacts, error) {
+	return c.prepare(items, nil, nil)
+}
+
+func (c Composite) PreparePlan(plan contracts.ResolvedInstallPlan) (contracts.PreparedArtifacts, error) {
+	return c.prepare(plan.Artifacts, plan.PlatformRuntimeArtifacts, plan.PlatformRuntimeProviders)
+}
+
+func (c Composite) prepare(items, runtimeItems []contracts.Artifact, runtimeProviders []string) (contracts.PreparedArtifacts, error) {
 	layout, err := versionroot.ForPlatformPath(c.Binaries.Root)
 	if err != nil {
 		return nil, fmt.Errorf("resolve install-root artifact staging owner: %w", err)
@@ -162,12 +172,13 @@ func (c Composite) Prepare(items []contracts.Artifact) (contracts.PreparedArtifa
 		}
 		verifiedBinaries[index].data = staged
 	}
-	verifiedPackages, err := c.Packages.verifyTarballs(items)
+	allPackages := append(append([]contracts.Artifact(nil), items...), runtimeItems...)
+	verifiedPackages, err := c.Packages.verifyTarballs(allPackages)
 	if err != nil {
 		return cleanup(err)
 	}
-	for index, item := range items {
-		data, ok := verifiedPackages[item.ID]
+	for index, item := range allPackages {
+		data, ok := verifiedPackages[item.SHA256]
 		if !ok {
 			continue
 		}
@@ -185,14 +196,14 @@ func (c Composite) Prepare(items []contracts.Artifact) (contracts.PreparedArtifa
 		if actual := fmt.Sprintf("%x", sha256.Sum256(staged)); actual != item.SHA256 {
 			return cleanup(fmt.Errorf("staged package %s checksum mismatch", item.ID))
 		}
-		verifiedPackages[item.ID] = staged
+		verifiedPackages[item.SHA256] = staged
 	}
 	return &stagedComposite{composite: c, items: append([]contracts.Artifact(nil), items...), root: root,
-		binaries: verifiedBinaries, packages: verifiedPackages}, nil
+		runtime: append([]contracts.Artifact(nil), runtimeItems...), providers: append([]string(nil), runtimeProviders...), binaries: verifiedBinaries, packages: verifiedPackages}, nil
 }
 
 func (s *stagedComposite) Install(progress func(string, bool) error) error {
-	return s.composite.installVerified(s.items, s.binaries, s.packages, progress)
+	return s.composite.installVerifiedWithRuntime(s.items, s.runtime, s.providers, s.binaries, s.packages, progress)
 }
 
 func (s *stagedComposite) Close() error {
@@ -217,7 +228,25 @@ func (c Composite) InstallWithProgress(items []contracts.Artifact, progress func
 	return c.installVerified(items, verifiedBinaries, verifiedPackages, progress)
 }
 
+func (c Composite) InstallPlanWithProgress(plan contracts.ResolvedInstallPlan, progress func(string, bool) error) error {
+	verifiedBinaries, err := c.Binaries.verify(plan.Artifacts)
+	if err != nil {
+		return err
+	}
+	allPackages := append(append([]contracts.Artifact(nil), plan.Artifacts...), plan.PlatformRuntimeArtifacts...)
+	verifiedPackages, err := c.Packages.verifyTarballs(allPackages)
+	if err != nil {
+		return err
+	}
+	return c.installVerifiedWithRuntime(plan.Artifacts, plan.PlatformRuntimeArtifacts, plan.PlatformRuntimeProviders, verifiedBinaries, verifiedPackages, progress)
+}
+
 func (c Composite) installVerified(items []contracts.Artifact, verifiedBinaries []verifiedBinary,
+	verifiedPackages map[string][]byte, progress func(string, bool) error) error {
+	return c.installVerifiedWithRuntime(items, nil, nil, verifiedBinaries, verifiedPackages, progress)
+}
+
+func (c Composite) installVerifiedWithRuntime(items, runtimeItems []contracts.Artifact, runtimeProviders []string, verifiedBinaries []verifiedBinary,
 	verifiedPackages map[string][]byte, progress func(string, bool) error) error {
 	if progress != nil {
 		if err := progress("Download and verify artifacts", true); err != nil {
@@ -245,7 +274,7 @@ func (c Composite) installVerified(items []contracts.Artifact, verifiedBinaries 
 			return errors.Join(fmt.Errorf("report artifact progress: %w", err), removeErr)
 		}
 	}
-	if err := c.Packages.installVerified(items, verifiedPackages); err != nil {
+	if err := c.Packages.installVerifiedWithRuntime(items, runtimeItems, runtimeProviders, verifiedPackages); err != nil {
 		if progress != nil {
 			if progressErr := progress("Install packages", false); progressErr != nil {
 				err = errors.Join(err, fmt.Errorf("report artifact progress: %w", progressErr))
@@ -279,7 +308,7 @@ func (c Composite) Restore(plan, previous contracts.ResolvedInstallPlan) error {
 	if err != nil {
 		return err
 	}
-	return packages.Restore(plan.Artifacts)
+	return packages.RestoreWithRuntime(plan.Artifacts, plan.PlatformRuntimeArtifacts, plan.PlatformRuntimeProviders)
 }
 func (c Composite) Uninstall(items []contracts.Artifact) error {
 	if err := c.Packages.Uninstall(items); err != nil {

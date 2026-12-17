@@ -67,6 +67,8 @@ export class UnixSocketTransport implements ITransport {
   private connectionWaiters = 0;
   private buffer = '';
   private reconnectAttempts = 0;
+  private controlTail: Promise<void> = Promise.resolve();
+  private readonly pushHandlers = new Set<(message: unknown) => void>();
 
   constructor(private config: UnixSocketConfig = {}) {}
 
@@ -151,6 +153,7 @@ export class UnixSocketTransport implements ITransport {
   }
 
   async send(call: AdapterCall, signal?: AbortSignal): Promise<AdapterResponse> {
+    await this.controlTail;
     if (signal?.aborted) { throw createTransportAbortError(signal); }
     if (this.closed) {
       throw new TransportError('Transport is closed');
@@ -273,8 +276,8 @@ export class UnixSocketTransport implements ITransport {
   }
 
   private handleMessage(msg: unknown): void {
-    // Ignore non-response messages
     if (!isAdapterResponse(msg)) {
+      for (const handler of this.pushHandlers) { handler(msg); }
       return;
     }
 
@@ -319,6 +322,7 @@ export class UnixSocketTransport implements ITransport {
 
     // Reject all pending requests
     this.rejectPending(new TransportError('Transport closed'));
+    this.pushHandlers.clear();
   }
 
   isClosed(): boolean {
@@ -326,14 +330,23 @@ export class UnixSocketTransport implements ITransport {
   }
 
   sendMessage(msg: unknown): void {
-    // Unix socket transport: serialize and write as a JSON line to the socket.
-    // Push messages are not yet supported over Unix sockets; ignore silently.
-    void msg;
+    // Preserve control-message order even when the first operation opens the socket.
+    this.controlTail = this.controlTail.then(async () => {
+      if (this.closed) { return; }
+      await this.connect();
+      const socket = this.socket;
+      if (!socket || socket.destroyed) { return; }
+      const message = this.config.authToken && typeof msg === 'object' && msg !== null
+        ? { ...msg, context: { authToken: this.config.authToken } } : msg;
+      await new Promise<void>((resolve, reject) => {
+        socket.write(JSON.stringify(message) + '\n', 'utf8', error => error ? reject(error) : resolve());
+      });
+    }).catch(() => undefined);
   }
 
-  onPushMessage(_handler: (msg: unknown) => void): () => void {
-    // Push messages are not supported over Unix socket transport.
-    return () => {};
+  onPushMessage(handler: (msg: unknown) => void): () => void {
+    this.pushHandlers.add(handler);
+    return () => { this.pushHandlers.delete(handler); };
   }
 }
 

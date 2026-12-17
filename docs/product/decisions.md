@@ -1,5 +1,132 @@
 # Product decisions log
 
+## 2026-12-13
+
+### Marketplace defaults are separate release artifacts
+
+A clean local Release 1 install still resolves its standard adapter defaults
+without user bindings or adapter options. The platform candidate contains the
+platform core, services, binaries, and the shared runtime packages required by
+those platform packages. It does not contain Marketplace adapter or plugin
+package roots, or packages used only by those extension artifacts. Shared
+packages required by the platform remain in its candidate even when
+Marketplace extensions also depend on them. Candidate verification rejects
+adapter/plugin roots and extension-only artifacts in the platform artifact
+set; it does not reject shared platform dependencies.
+
+The platform declares the default provider identities, and installation
+obtains their package artifacts from Marketplace automatically. The
+Marketplace installation record must retain source, resolved version, and
+integrity provenance. OpenAI remains the default LLM and embeddings provider;
+its missing external credential is a warning during install/startup, and a
+request that needs it returns the typed missing-credentials error without
+sending a request. Default local providers require no external credentials.
+Release 1's clean-install proof includes a useful installed operation: the
+default filesystem provider persists the successful `e2e-hello` Workflow run
+without adapter configuration. Provider bindings, adapter options, and
+replacement are opt-in user choices; installation does not silently write
+them. The OpenAI-backed LLM and embeddings rows remain unavailable to requests
+until the user supplies the external credential, even though installation and
+host startup succeed.
+
+Marketplace plugins and adapters, including `@kb-labs/commit`, are separate
+release artifacts and are not platform package members. This is a logical and
+artifact boundary; it does not decide their physical installation location or
+the format used to represent provider declarations. Marketplace package
+versioning is also outside this decision. Journey fixtures remain test-only and
+are not production package roots.
+
+This decision supersedes the 2026-12-12 preliminary combined package scope and
+"bundled adapter defaults" wording, the historical built-in-adapter packaging
+statement, and the earlier statement that platform adapters remain in the
+sealed platform package graph. Those earlier entries remain as decision
+history. Cases: S-054.1, S-348.5, S-375, S-350.1, PC-001.4.
+
+
+## 2026-12-15
+
+### Agent tool discovery
+
+Agent runs start with a small set of common tools and a compact catalog.
+Plan tools are available in Plan mode. The agent can discover permitted
+tools by name or group for subsequent requests in the same run. Each run
+and thread starts independently. Existing authorization applies to discovery
+and execution. Small MCP catalogs remain directly available and large
+catalogs retain their search and call interface. Context inspection
+separates base, loaded and MCP definitions. Cases S-370.9–10 and S-374.6.
+
+### Project Agent settings
+
+Studio exposes project skills, MCP servers and applicable instructions in one
+settings page. Skills can be enabled per project and referenced with $ in chat.
+MCP changes proposed by an agent require a human decision in the originating
+chat. Starting a connection or enabling a server requires confirmation.
+Credentials use platform secret references. See [S-374](../qa/scenarios/S-374-agent-project-settings.md).
+
+
+### Agents conversations and execution policy
+
+The first migration uses one conversation per view and project-scoped nested
+runs. Studio uses UI Kit and renders plugin controls through SDK panels.
+Agents exposes run controls, model and reasoning selection, bounded automatic
+escalation, plan approval, tool access modes and confirmations. Context
+inspection, guided and automatic compaction, branching and usage attribution
+are visible through the relevant views and Analytics. Ephemeral workers are
+sufficient for this migration.
+
+The follow-up considers durable domain heads and leads with ephemeral workers
+and explicit recovery boundaries. See [S-363 through S-371](../plans/2026-12-15-agent-migration.md)
+for sequencing and [ADR-0058](../adr/0058-agent-execution-policy.md) for the
+proposed execution policy. These decisions do not add a release commitment.
+
+The Studio transcript prioritizes message content. Effective model and routing
+information is available through Response details. Users can copy message text
+and inspect tool activity and failures through compact controls. Chat header
+actions retain accessible labels and tooltips. See [S-364](../qa/scenarios/S-364-studio-agent-chats.md).
+
+
+### Workflow reports progress and accepts controls through Activity
+
+Workflow owns execution and confirms actions after applying them. Pause
+stops new work at safe boundaries. Retry preserves the failed run and links
+one new attempt. Schedule changes publish project events. Plugin sessions
+remain reachable through generic references. See [S-361](../qa/scenarios/S-361-workflow-activity.md).
+
+### Project Activity is available to people and external agents
+
+The target release includes project activity, standalone events and requests
+for user input. CLI users can publish and inspect work without Studio. When
+selected, MCP and Studio use the same project permissions and work identities.
+Publishers link work through the platform. Studio requires no knowledge of
+individual publishers. Notification read state is independent of task state
+and pending decisions. Test publishers demonstrate these contracts without
+adding marketplace plugins to the install.
+
+Studio exposes a dedicated Activity section. Owners can offer pause, resume,
+cancel and retry where supported. Requests cover confirmation, choice, text,
+forms and acknowledgement. Clients can subscribe to important changes.
+Keep unfinished work visible and mark stale updates. A machine may respond
+only within its authority. Human-only actions require verified human identity
+even before full RBAC is available.
+
+History retention is configurable and defaults to 14 days.
+
+Each producer decides what to publish and when. Workflow, Marketplace,
+plugins and external clients use the same Activity contract and authorization
+rules. Source labels confer no privileges. The host can propagate an existing
+activity context without creating a record. Publication is explicit.
+
+Plugin handlers use `useActivity()` or `ctx.platform.activity`. The host
+supplies the project, publisher identity and any parent activity. The standard
+plugin manifest grants publication, updates and reading separately. Reading
+other publishers requires an explicit source allowlist or project wildcard.
+Handlers need no separate Gateway credentials. The Agents plugin publishes run and
+child progress without copying prompts or replies into Activity. Losing
+telemetry must never cause the agent to execute a task twice.
+
+Cases: S-353 through S-359 and optional Agents case S-360. [ADR-0056](../adr/0056-activity-and-interactions.md)
+describes the architecture. Release verification remains outstanding.
+
 ## 2026-12-12
 
 ### Release 1 requires a no-configuration local install and bundled adapter defaults
@@ -35,12 +162,11 @@ S-348 is `planned` and `release: true`, so its clean-install and no-config
 adapter obligations remain outstanding. PC-001 and S-054 are deliberately not
 promoted wholesale: their larger case scopes include secured installation,
 updates, provider replacement, and other behavior outside this focused gate.
-The coverage command currently gates active release cases only; planned
-release cases remain obligations and must be reviewed explicitly until their
-installed journeys pass and the cases can be activated. Release cases:
+Release cases:
 S-348.1, S-348.2, S-348.5, S-350.1–S-350.5. Related non-gating
 provider-credential contracts remain in S-054.5, S-054.8, S-054.24, and
 S-054.25.
+
 
 ## 2026-12-11
 
@@ -81,15 +207,23 @@ decisions remain in force unless they conflict with this scope.
 Case applicability describes where a case applies, not which optional
 components every installation contains. A selected component's release cases
 must be verified using a profile that includes it, while the CLI-only profile
-must also work. Planned release cases are outstanding product obligations, not
-evidence of implementation or a passing release. The current coverage tooling
-gates active release cases and does not by itself enforce completion of planned
-obligations or component selection; release readiness must review both until
-the tooling supports those dimensions.
+must also work. Every applicable `release: true` case is a release obligation
+regardless of whether it is active or planned; each step needs a passing
+journey/e2e result and the case must be active before the coverage verdict can
+pass. Planned release cases are outstanding product obligations, not evidence
+of implementation or a passing release. Mark a case active only after installed
+journey evidence verifies its user-visible behavior. Coverage continues to rely
+on explicitly selected component profiles; it does not infer a selected
+component matrix from case frontmatter.
 
 Cases: S-003, S-010, S-043, S-196, S-270, S-292, S-346, S-347,
 S-348, S-349. The case frontmatter and steps define the complete current set;
 this list highlights the new or central obligations rather than replacing it.
+
+Safe uninstall remains covered by S-050, including confirmation, preservation
+of project files and foreign entries, and ownership of the CLI shim. PC-001
+and PC-002 retain the broader installer and host lifecycle contracts outside
+the release gate.
 
 ### Filesystem storage publishes durable file replacements atomically
 
@@ -457,7 +591,7 @@ diagnosed by the index owner. Cases: PC-001.10, PC-001.12, PC-001.16, S-025.8.
 
 ### Marketplace npm endpoints come from platform source configuration
 
-The npm source URL is explicit in the installed platform configuration: Release 1 declares npmjs, and `kb-create --marketplace-npm-url` replaces it for a mirror. When no Marketplace-specific npm URL is supplied, an explicit `--registry` also selects the Marketplace npm source, as described by S-285.14. Ambient npmrc, `npm_config_registry`, and `NPM_CONFIG_REGISTRY` settings affect package-manager operations only; they must not silently change the source used to resolve Marketplace identities. This keeps the URL visible in status/doctor and stable across updates. Cases: S-268.6, S-268.12, S-285.14.
+The npm source URL is explicit in the installed platform configuration: Fresh Release 1 installs declare https://npm.kblabs.ru, and `kb-create --marketplace-npm-url` replaces it for a mirror. When no Marketplace-specific npm URL is supplied, an explicit `--registry` also selects the Marketplace npm source, as described by S-285.14. Ambient npmrc, `npm_config_registry`, and `NPM_CONFIG_REGISTRY` settings affect package-manager operations only; they must not silently change the source used to resolve Marketplace identities. This keeps the URL visible in status/doctor and stable across updates. Cases: S-268.6, S-268.12, S-285.14.
 
 ## 2026-10-22
 
@@ -1477,3 +1611,128 @@ selects the alternate location before any file is created. Ordinary projects
 continue to use `.kb/marketplace.lock`, and same-root project operations retain
 the established platform-owned behavior. `kb-create` continues to manage only
 the canonical platform lock. Cases: S-179.36, S-179.50–S-179.51.
+
+## 2026-12-15
+
+### Resolve project context at the entry boundary
+
+The target is one project identity and registry across Studio, CLI and MCP.
+Studio uses its shared project selector, the CLI resolves the registered project
+from its working directory, and an MCP connection identifies its project in the
+project-scoped endpoint. The platform validates the identity and access and
+passes project context to execution; services, plugins and asynchronous work
+retain that context rather than independently choosing another project.
+Platform-scoped operations do not require a project. A project-scoped operation
+must fail clearly if the project cannot be resolved. This is a target contract;
+existing paths still need migration and verification. The interaction diagram,
+scope and migration notes are in [project context flow](../architecture/project-context-flow.md).
+Cases: S-021, S-043, S-045, S-124, S-196, S-198, S-337.
+
+The owner requires the project-context migration cases to gate the release,
+including Studio workflows, Marketplace, CLI/MCP, background work, analytics
+and Agents. Case implementation status and release evidence are tracked
+separately; planned or failing behavior is not treated as verified.
+Cases: S-021, S-045, S-182, S-196, S-198, S-201, S-337.
+
+### Studio separates personal, project and installation scope (2026-12-15)
+
+Settings belongs to the current user. A project maintainer sets project rules
+and plugin overrides in the selected project's context. Developers use plugin
+features in the workspace alongside dashboards, Activity, logs and metrics.
+Administration owns platform configuration, including adapter bindings,
+installation diagnostics and secured tenant user management. Use existing
+permissions for each capability. These responsibilities introduce no new roles.
+
+Local Studio offers platform diagnostics. Its local identity cannot manage
+human accounts. Hide unsupported links and explain the limitation on direct
+entry before fetching records. Preserve existing diagnostic URLs. Only expose
+tools that are available. Project rule editors and platform configuration
+forms have their own delivery schedules.
+
+Platform overview, adapter bindings, configuration and the Gateway API
+catalog require `platform-settings:read` in both Studio and the Gateway.
+The installation supplies these read-only views. The selected project cannot
+override their contents. The Gateway returns only approved display options
+and withholds other values before sending the response. The catalog displays
+documented methods and paths without running them.
+
+Cases: S-106, S-108, S-120, S-183, S-196, S-362.
+
+### Marketplace separates discovery from installation scope (2026-12-15)
+
+Installed and Discover replace the separate browse entry points. Keep source
+identity and trust checks when presenting one search across catalogs. Package
+kind determines the target, available actions and detail fields. A plugin
+belongs to the selected project. An adapter installs on the platform and
+requires separate configuration. Unsupported kinds have no install action.
+Add future kinds through the same model when their delivery contracts exist.
+Preserve existing links and selection across detail navigation.
+
+Cases: S-120.9, S-182, S-342. This supersedes the December 10 browse controls.
+
+For the shared development root in S-179.36, the plugin inventory reads
+the platform-owned lock and retains platform scope on every entry. This
+read projection grants no mutation rights. Distinct project roots keep
+their independent lock rules. Case: S-182.13.
+
+### Studio uses a section rail and a contextual panel (2026-12-15)
+
+The project switcher and global destinations stay on the rail when the
+panel closes. The panel groups related destinations and plugin pages.
+Selecting a section opens its last available destination for the current
+user and project, or its first accessible page. The URL determines the active
+section and panel, including after reload and browser navigation.
+
+Home contains Dashboard, Activity and Projects. Workflows, Observability
+and Analytics keep their own pages. System Events remain under Administration.
+Only Apps groups the pages contributed by manifests. Saved custom categories
+apply inside Apps. Marketplace keeps catalog destinations and recent packages
+in its panel and type filters in the page.
+
+Settings contains personal preferences. Platform configuration belongs to
+Administration. Both use the same section navigation. Tabs within an object
+can switch views of that object. Help lives in the panel. Studio has no global
+status bar. Gateway issues remain visible in the health banner.
+
+See S-362.1–9, S-120.1–4 and S-182.1.
+
+### 2026-12-15 · Project reports and pinned apps
+
+The Analytics plugin owns spend comparisons and presents the same report
+through Studio, CLI, REST and MCP. Publishing telemetry grants no read
+permission. A plugin can request bounded aggregates for declared event types.
+The project plugin owns the Analytics pages and replaces the former Studio routes once their cases are covered. S-121.1–10.
+
+Users can pin accessible manifest applications to the rail through Navigation
+settings. Unpinned applications retain their saved categories in Apps.
+A pin never grants access or creates a second destination. S-362.10.
+
+### 2026-12-15 · Analytics belongs to the project plugin
+
+The Analytics plugin contributes Overview, Events, LLM and Embeddings to the project Apps navigation. Its pages use the selected project and shared Studio controls. The former /analytics routes are retired. Event type trends compare the last seven UTC days against the preceding seven days. Durable and volatile persistence notices retain their existing meaning. Cases: S-121.1–8, S-275.1.
+
+### 2026-12-15 · Project thread tools
+
+[ADR-0060](../adr/0060-agent-thread-tools.md) defines ordinary agent tools
+for authorized session inspection, messaging and reviewed compaction. Studio
+and the tools share a project-scoped context projection. Inspection never
+starts work. The project-shared pilot uses platform project scope and existing tool policy
+in all modes. Per-thread access control and multi-user ownership are outside
+the pilot.
+Cases: S-373.1–6, S-370.7.
+
+### 2026-12-15 · Agent report completion
+
+Ordinary agent reports complete without a separate model judgment of answer claims. Required reads, corrections and plans remain enforced deterministically. Studio shows working feedback during execution. Cases: S-364.22, S-364.24.
+
+### 2026-12-15 · Sparse public agent updates
+
+For complex tasks, agents may share up to two short, distinct public findings
+and next directions in their existing model responses. Simple answers need no
+update. Private reasoning stays hidden. Updates require no additional model
+requests and the final answer remains available for copying.
+Cases: S-364.27.
+
+## KB Labs packages use the KB Labs npm registry
+
+Platform releases and Marketplace-owned `@kb-labs/*` packages publish to and resolve from `https://npm.kblabs.ru`. Fresh installed defaults use that registry. External packages use its npmjs uplink. Never fall back to npmjs for @kb-labs/* packages. Explicit registry overrides and historical sealed URLs remain supported. Cases: S-300.1, S-375.1, S-375.6, S-285.14.

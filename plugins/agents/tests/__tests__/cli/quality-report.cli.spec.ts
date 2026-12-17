@@ -3,8 +3,8 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveRuntimeStatePath } from '@kb-labs/sdk';
+import { getHandlerPermissions } from '@kb-labs/sdk/contracts';
 import { manifest } from '../../../src/manifest.js';
-import { getHandlerPermissions } from '../../../../../core/plugin-contracts/src/manifest.js';
 
 import qualityReportCommand from '../../../src/cli/commands/quality-report.js';
 

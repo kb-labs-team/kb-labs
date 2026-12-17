@@ -25,9 +25,9 @@ from installer_case_steps import (commit_marketplace_install_record,
                                   first_admin_credential_disclosed_once,
                                   requested_commit_marketplace_install_satisfied)
 import runner
-from runner import (REGISTRY, _healthy_workflow_run_detail, journey_component_install_args,
-                    marketplace_install_flags,
-                    read_apply_result, registry_gateway_url_from_plan, registry_install_config)
+from runner import (REGISTRY, journey_component_install_args, _healthy_workflow_run_detail, marketplace_install_flags,
+                    read_apply_result, registry_gateway_url_from_plan, registry_install_config,
+                    studio_analytics_fixture_environment)
 import journey_resources
 
 
@@ -92,6 +92,25 @@ class HealthyWorkflowRunLookupTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "KB_RUNTIME_WORKFLOW_UNAVAILABLE"):
             _healthy_workflow_run_detail(result)
+
+
+class StudioAnalyticsFixtureEnvironmentTests(unittest.TestCase):
+    def test_event_fixture_does_not_require_optional_model_usage(self):
+        fixture = {"eventType": "case.analytics.persist", "source": "case-fixture",
+                   "eventId": "event-123"}
+
+        self.assertEqual(studio_analytics_fixture_environment(fixture), {
+            "KB_STUDIO_ANALYTICS_EVENT_TYPE": "case.analytics.persist",
+            "KB_STUDIO_ANALYTICS_SOURCE": "case-fixture",
+            "KB_STUDIO_ANALYTICS_EVENT_ID": "event-123",
+        })
+        self.assertEqual(studio_analytics_fixture_environment({**fixture, "model": "gpt-test"}), {
+            "KB_STUDIO_ANALYTICS_EVENT_TYPE": "case.analytics.persist",
+            "KB_STUDIO_ANALYTICS_SOURCE": "case-fixture",
+            "KB_STUDIO_ANALYTICS_EVENT_ID": "event-123",
+            "KB_STUDIO_ANALYTICS_MODEL": "gpt-test",
+        })
+        self.assertEqual(studio_analytics_fixture_environment({"eventType": "incomplete"}), {})
 
 
 class JourneyComponentInstallArgsTests(unittest.TestCase):
@@ -826,6 +845,53 @@ thread.join()
         with self.assertRaisesRegex(PtyReadinessUnsupported, "not supported on Darwin"):
             module.pty_terminal_read_ready(os.getpid(), "/dev/pts/0")
 
+    def test_pty_prompt_answers_use_portable_output_readiness_on_darwin(self):
+        runner = importlib.import_module("runner")
+        from invocations import run_pty_command
+        responder = runner.OrderedPromptResponder([
+            (r"Project directory", "/tmp/native-project"),
+            (r"Platform channel", "stable"),
+        ])
+        child = (
+            "import sys, time; sys.stdout.write('Project dire'); sys.stdout.flush(); time.sleep(0.03); "
+            "sys.stdout.write('ctory: '); sys.stdout.flush(); "
+            "assert input() == '/tmp/native-project'; "
+            "print('Platform channel: ', end='', flush=True); "
+            "assert input() == 'stable'; print('WIZARD DONE', flush=True)"
+        )
+
+        with patch("invocations.sys.platform", "darwin"):
+            result, _ = run_pty_command(
+                [sys.executable, "-c", child], timeout=10,
+                on_read_ready=responder, start_new_session=True,
+            )
+
+        responder.finish(result.stdout)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("WIZARD DONE", result.stdout)
+
+    def test_pty_delayed_first_prompt_waits_through_initial_select_timeout_on_darwin(self):
+        runner = importlib.import_module("runner")
+        from invocations import run_pty_command
+        responder = runner.OrderedPromptResponder([
+            (r"Delayed project directory", "/tmp/native-project"),
+        ])
+        child = (
+            "import sys, time; time.sleep(0.15); "
+            "print('Delayed project directory: ', end='', flush=True); "
+            "assert input() == '/tmp/native-project'; print('WIZARD DONE', flush=True)"
+        )
+
+        with patch("invocations.sys.platform", "darwin"):
+            result, _ = run_pty_command(
+                [sys.executable, "-c", child], timeout=10,
+                on_read_ready=responder, start_new_session=True,
+            )
+
+        responder.finish(result.stdout)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("WIZARD DONE", result.stdout)
+
     def test_secured_commit_scenario_installs_commit_through_marketplace_and_checks_its_group(self):
         runner = importlib.import_module("runner")
         setup = runner.runner_scenario("commit", secured=True)
@@ -1174,7 +1240,9 @@ thread.join()
         receipt_path.parent.mkdir(parents=True)
         install_receipt = {
             "id": "receipt-main",
-            "plan": {"request": {"scenarioId": "commit"},
+            "plan": {"request": {"scenarioId": "commit", "marketplaceInstallSpecs": ["@kb-labs/commit@1.0.0"]},
+                     "host": {"healthUrl": "http://127.0.0.1:4000/health"},
+                     "releaseDigest": "a" * 64,
                      "serviceGraph": {"platformVersion": "2.120.1"},
                      "artifacts": [{"id": "fixture-package", "kind": "plugin",
                                     "package": "@kb-labs/fixture-package", "version": "1.0.0"}]},
@@ -1187,7 +1255,7 @@ thread.join()
             selected_owners = {
                 "PC-001.2,PC-002.3,PC-002.8": {
                     "candidate provenance": ["PC-001.2", "PC-002.3", "PC-002.8"],
-                    "clean install leaves a running host and reports its resolved plan": ["PC-001.2"],
+                    "report package-manager stderr when exact-artifact apply fails": ["PC-001.2"],
                     "platform readiness (gateway + baseline project and selected services)": ["PC-002.3"],
                     "registered project runtime identity": ["PC-002.8"],
                 },
@@ -1423,6 +1491,8 @@ thread.join()
             stack.enter_context(patch.object(
                 runner, "run_command", side_effect=lambda command, **kwargs: fake_run(command, **kwargs)[0]))
             stack.enter_context(patch.object(runner, "open_http", side_effect=fake_http))
+            stack.enter_context(patch.object(runner, "_listener_pids_for_port", return_value={"4242"}))
+            stack.enter_context(patch.object(runner, "_listener_process_details", return_value=(str(platform), str(platform))))
             stack.enter_context(patch.object(runner, "write_scoreboards"))
             if extra_update_group:
                 original_outer_selection_groups = runner.outer_selection_groups
@@ -1441,8 +1511,13 @@ thread.join()
                 events.append(name)
                 journey = Journey(mode, name)
                 if claim:
-                    journey.step("selected isolated installer claim", "platform.install",
+                    step_name = ("report package-manager stderr when exact-artifact apply fails"
+                                 if claim == "PC-001.2" else "selected isolated installer claim")
+                    journey.step(step_name, "platform.install",
                                  lambda: None, cases=[claim])
+                if name == "run_installer_case_steps" and not selection:
+                    journey.step("report package-manager stderr when exact-artifact apply fails",
+                                 "platform.install", lambda: None, cases=["PC-001.2"])
                 return journey
 
             def fake_doctor_root_isolation_step(**kwargs):
@@ -1468,9 +1543,9 @@ thread.join()
                 ("runner.create_studio_access_tokens", {"return_value": (
                     "admin-token-value-123", "member-token-value-456")}),
                 ("runner.verify_broken_install_doctor", {}),
-                ("runner.verify_listener_ownership", {}),
+                ("runner.verify_listener_ownership", {"return_value": None}),
                 ("runner.run_installer_case_steps", {"side_effect": lambda **_kwargs:
-                    fixture_result("run_installer_case_steps", "PC-001.4")}),
+                    fixture_result("run_installer_case_steps", "PC-001.2" if "PC-001.2" in selection else "PC-001.4")}),
                 ("runner.run_apply_scenario_step", {"side_effect": lambda **_kwargs:
                     fixture_result("run_apply_scenario_step")}),
                 ("runner.run_invalid_request_step", {"side_effect": lambda **_kwargs:
@@ -1521,13 +1596,16 @@ thread.join()
                 self.assertIn("SKIPPED workflow execution journey: not selected", summary)
                 self.assertIn("SKIPPED platform update journey: not selected", summary)
                 self.assertIn("SKIPPED installed platform bootstrap: not selected; the install operation ran earlier; this flow is only a selection marker", summary)
-                self.assertEqual(observed["fixture_calls"], [])
-                self.assertEqual(observed["host_cycle"], ["stop", "start"])
-                self.assertEqual(observed["events"], ["host:stop", "host:start"])
+                self.assertEqual(observed["fixture_calls"], ["run_installer_case_steps"])
+                self.assertEqual(observed["host_cycle"], ["stop", "start", "stop", "start"])
+                self.assertEqual(observed["events"], [
+                    "host:stop", "host:start", "host:stop", "run_installer_case_steps", "host:start",
+                ])
+                unselected_groups = [group for group in isolated_groups if group != "run_installer_case_steps"]
                 skipped_groups = [group for group in isolated_groups
                                   if f"SKIPPED {group}: not selected" in summary]
-                self.assertEqual(skipped_groups, isolated_groups)
-                for group in isolated_groups:
+                self.assertEqual(skipped_groups, unselected_groups)
+                for group in unselected_groups:
                     self.assertEqual(summary.count(f"SKIPPED {group}: not selected"), 1)
                 self.assertIn({"claimId": "PC-001.2", "kind": "journey", "status": "PASS"},
                               outer["case_run"]["claims"])
@@ -2415,19 +2493,14 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             root = Path(temp)
             platform = root / "platform"
             current = platform / "current"
-            active = platform / "versions" / "2.120.1"
-            active.mkdir(parents=True)
-            current.symlink_to(Path("versions") / "2.120.1")
             receipt = current / ".kb/v2/receipt.json"
-            secret_state = active / runner.layout_value(
-                "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
-            decoy_secret_state = platform / runner.layout_value(
-                "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+            secret_state = current / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+            decoy_secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
             project = root / "project"
             note = project / "note.txt"
             receipt.parent.mkdir(parents=True)
             secret_state.parent.mkdir(parents=True, exist_ok=True)
-            decoy_secret_state.parent.mkdir(parents=True)
+            decoy_secret_state.parent.mkdir(parents=True, exist_ok=True)
             project.mkdir()
             receipt.write_text('{"receipt":"test"}', encoding="utf-8")
             secret = "doctor-test-secret-sentinel"
@@ -2461,16 +2534,44 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                     json.dumps({"ok": True, "data": {"installed": True, "running": True,
                         "reachable": True, "platform": {"ok": True}}}), ""), 0.0),
             ]
+            expected_commands = [
+                ["kb-create", "doctor", "--platform-root", str(platform), "--json"],
+                ["kb-create", "doctor", "--platform-root", str(platform)],
+                ["kb-create", "doctor", "--platform-root", str(platform), "--json"],
+            ]
+            hidden_receipt = receipt.with_name("receipt.journey-hidden.json")
+            run_calls = []
+
+            def checked_run(args, *, env, timeout):
+                index = len(run_calls)
+                self.assertLess(index, len(expected_commands), "unexpected extra doctor invocation")
+                self.assertEqual(args, expected_commands[index])
+                self.assertEqual(timeout, 120)
+                self.assertEqual(env.get("KB_JOURNEY_DOCTOR_SECRET"), secret)
+                self.assertNotIn(secret, args, "the configured secret must not be passed in CLI arguments")
+                self.assertEqual(json.loads(secret_state.read_text(encoding="utf-8"))
+                                 .get("requirements", {}).get("gateway.internalSecret"), secret)
+                if index < 2:
+                    self.assertFalse(receipt.exists(), "doctor must run after the active receipt is hidden")
+                    self.assertEqual(hidden_receipt.read_bytes(), b'{"receipt":"test"}')
+                else:
+                    self.assertTrue(receipt.is_file(), "recovery doctor must run after receipt restoration")
+                    self.assertFalse(hidden_receipt.exists())
+                run_calls.append(args)
+                return responses[index]
+
             with (patch.object(runner, "PLATFORM", platform),
                   patch.object(runner, "PLATFORM_CURRENT", current),
                   patch.object(runner, "PROJECT", project),
-                  patch.object(runner, "run", side_effect=responses),
+                  patch.object(runner, "run", side_effect=checked_run),
                   patch.object(runner, "fail", side_effect=failures.append),
                   patch.object(runner, "record_case", side_effect=lambda *args, **kwargs:
                                recorded.append((args, kwargs)))):
                 runner.verify_broken_install_doctor("kb-create", {"KB_JOURNEY_DOCTOR_SECRET": secret})
 
             self.assertEqual(failures, [])
+            self.assertEqual(run_calls, expected_commands)
+
             self.assertEqual(note.read_bytes(), b"journey first value\n")
             self.assertTrue(receipt.is_file())
             claims = {case_id for _, kwargs in recorded for case_id in kwargs.get("cases", [])}
@@ -2478,32 +2579,30 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
             self.assertIn("S-349.2", claims)
             base_claim = next(args for args, kwargs in recorded if kwargs.get("cases") == ["PC-003.2", "S-203.11"])
             self.assertTrue(base_claim[1])
-            s349_details = next(kwargs["details"] for _, kwargs in recorded
-                                if kwargs.get("cases") == ["S-349.2"])
-            self.assertEqual(s349_details["secretSetup"]["failureStage"], "already_configured")
-            self.assertTrue(s349_details["secretSetup"]["alreadyConfigured"])
-            self.assertTrue(s349_details["correlationIdsDistinct"])
-            self.assertNotIn(secret, json.dumps(s349_details))
 
     def test_base_claim_is_independent_of_secret_and_s349_claim_detects_leaks(self):
         runner = importlib.import_module("runner")
-        for secret_value, leak in ((None, False), ("doctor-test-secret-sentinel", True)):
-            with self.subTest(secret_configured=secret_value is not None, leak=leak):
+        secret = "doctor-test-secret-sentinel"
+        scenarios = (
+            (None, None),
+            (secret, None),
+            (secret, "json.stdout"),
+            (secret, "json.stderr"),
+            (secret, "human.stdout"),
+            (secret, "human.stderr"),
+        )
+        for secret_value, leak_location in scenarios:
+            with self.subTest(secret_configured=secret_value is not None, leak_location=leak_location):
                 with tempfile.TemporaryDirectory(prefix="journey-doctor-claims-") as temp:
                     root = Path(temp)
                     platform, current = root / "platform", root / "platform/current"
-                    active = platform / "versions" / "2.120.1"
-                    active.mkdir(parents=True)
-                    current.symlink_to(Path("versions") / "2.120.1")
                     receipt = current / ".kb/v2/receipt.json"
                     project, note = root / "project", root / "project/note.txt"
-                    secret_state = active / runner.layout_value(
-                        "sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
-                    decoy_secret_state = platform / runner.layout_value(
-                        "sharedRuntimePaths.kb_v2_secret-state_json.statePath")
+                    secret_state = current / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.platformPath")
+                    decoy_secret_state = platform / runner.layout_value("sharedRuntimePaths.kb_v2_secret-state_json.statePath")
                     receipt.parent.mkdir(parents=True)
                     secret_state.parent.mkdir(parents=True, exist_ok=True)
-                    decoy_secret_state.parent.mkdir(parents=True)
+                    decoy_secret_state.parent.mkdir(parents=True, exist_ok=True)
                     project.mkdir()
                     receipt.write_text('{"receipt":"test"}', encoding="utf-8")
                     note.write_bytes(b"project remains intact\n")
@@ -2521,16 +2620,27 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                     hint = "Run `kb-create install` to create the platform, then retry `kb-create doctor`."
                     human_text = (
                         "KB_INSTALL_RECEIPT_UNAVAILABLE: No active installation receipt was found.\n"
-                        f"Hint: {hint}\ncorrelationId: human-corr-test\n"
+                        f"Hint: {hint}\n  ↳ Correlation ID: human-corr-test\n"
                     )
-                    if leak:
-                        human_text += f"debug value: {secret_value}\n"
+                    json_error = {"ok": False, "error": {
+                        "code": "KB_INSTALL_RECEIPT_UNAVAILABLE",
+                        "message": "No active installation receipt was found.",
+                        "hint": hint, "correlationId": "json-corr-test"}}
+                    json_stdout = json.dumps(json_error)
+                    json_stderr = ""
+                    human_stdout, human_stderr = human_text, ""
+                    if leak_location == "json.stdout":
+                        json_error["meta"] = {"diagnosticFixture": secret_value}
+                        json_stdout = json.dumps(json_error)
+                    elif leak_location == "json.stderr":
+                        json_stderr = f"debug value: {secret_value}\n"
+                    elif leak_location == "human.stdout":
+                        human_stdout += f"debug value: {secret_value}\n"
+                    elif leak_location == "human.stderr":
+                        human_stderr = f"debug value: {secret_value}\n"
                     responses = [
-                        (subprocess.CompletedProcess(["doctor", "--json"], 1, json.dumps({"ok": False, "error": {
-                            "code": "KB_INSTALL_RECEIPT_UNAVAILABLE",
-                            "message": "No active installation receipt was found.",
-                            "hint": hint, "correlationId": "json-corr-test"}}), ""), 0.0),
-                        (subprocess.CompletedProcess(["doctor"], 1, human_text, ""), 0.0),
+                        (subprocess.CompletedProcess(["doctor", "--json"], 1, json_stdout, json_stderr), 0.0),
+                        (subprocess.CompletedProcess(["doctor"], 1, human_stdout, human_stderr), 0.0),
                         (subprocess.CompletedProcess(["doctor", "--json"], 0, json.dumps({"ok": True, "data": {
                             "installed": True, "running": True, "reachable": True, "platform": {"ok": True}}}), ""), 0.0),
                     ]
@@ -2547,7 +2657,7 @@ class BrokenInstallDoctorEvidenceTests(unittest.TestCase):
                     base = next(args for args, kwargs in recorded if kwargs.get("cases") == ["PC-003.2", "S-203.11"])
                     s349 = next(args for args, kwargs in recorded if kwargs.get("cases") == ["S-349.2"])
                     self.assertTrue(base[1])
-                    self.assertEqual(s349[1], bool(secret_value) and not leak)
+                    self.assertEqual(s349[1], bool(secret_value) and leak_location is None)
 
 
 class DoctorStackTraceDetectionTests(unittest.TestCase):
@@ -2569,3 +2679,156 @@ class DoctorStackTraceDetectionTests(unittest.TestCase):
         ):
             with self.subTest(output_kind=output.splitlines()[0]):
                 self.assertFalse(runner.contains_stack_trace(output))
+
+
+class JourneyNativePortOwnershipTests(unittest.TestCase):
+    # case: S-261.2
+    def test_gateway_listener_check_uses_only_receipt_port_and_owned_process_metadata(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-native-owner-") as temporary:
+            root = Path(temporary)
+            current = root / "current"
+            receipt = current / ".kb/v2/receipt.json"
+            receipt.parent.mkdir(parents=True)
+            receipt.write_text(json.dumps({"plan": {"host": {
+                "healthUrl": "http://127.0.0.1:41417/health",
+            }}}))
+            responses = {
+                "lsof": subprocess.CompletedProcess([], 0, "p4242\nn*:41417\n", ""),
+                "ps": subprocess.CompletedProcess([], 0, f"{root}/platform/current/.kb/v2/bin/kb-host\n", ""),
+                "cwd": subprocess.CompletedProcess([], 0, f"p4242\nfcwd\nn{root}/platform/current\n", ""),
+            }
+            calls = []
+
+            def invoke(args, **_kwargs):
+                calls.append(args)
+                if args[0] == "lsof" and "-iTCP:41417" in args:
+                    return responses["lsof"], 0.0
+                if args[0] == "ps":
+                    return responses["ps"], 0.0
+                if args[0] == "lsof":
+                    return responses["cwd"], 0.0
+                raise AssertionError(f"unexpected process query: {args}")
+
+            with patch.object(runner, "PLATFORM", root / "platform"), \
+                 patch.object(runner, "PLATFORM_CURRENT", current), \
+                 patch.object(runner, "run", side_effect=invoke), \
+                 patch.object(runner, "fail") as failure:
+                runner.verify_listener_ownership()
+
+            self.assertEqual(failure.call_count, 0)
+            self.assertIn(["lsof", "-nP", "-iTCP:41417", "-sTCP:LISTEN", "-Fpn"], calls)
+            self.assertFalse(any(args[0] == "ss" for args in calls))
+
+    # case: S-261.2
+    def test_unrelated_listeners_are_not_counted_as_platform_owned(self):
+        runner = importlib.import_module("runner")
+        process_details = {
+            "100": ("unrelated-service", "/tmp/unrelated"),
+            "200": ("kb-host", "/tmp/platform/current/.kb/v2/bin"),
+        }
+        with patch.object(runner, "_listener_pids_for_port", return_value={"100", "200"}), \
+             patch.object(runner, "_listener_process_details",
+                          side_effect=lambda pid: process_details[pid]):
+            owned = runner.platform_listener_pids(4000, Path("/tmp/platform"))
+        self.assertEqual(owned, {"200"})
+
+    # case: S-261.2
+    def test_native_host_probe_refuses_foreign_gateway_before_cli_or_http_contact(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-foreign-gateway-") as temporary:
+            current = Path(temporary) / "platform/current"
+            receipt = current / ".kb/v2/receipt.json"
+            receipt.parent.mkdir(parents=True)
+            receipt.write_text(json.dumps({"plan": {"host": {
+                "healthUrl": "http://127.0.0.1:41417/health",
+            }}}))
+            with patch.object(runner, "PLATFORM", Path(temporary) / "platform"), \
+                 patch.object(runner, "PLATFORM_CURRENT", current), \
+                 patch.object(runner, "_listener_pids_for_port", return_value={"4321"}), \
+                 patch.object(runner, "_listener_process_details",
+                              return_value=("user-kb-dev-gateway", "/Users/example/kb-dev")), \
+                 patch.object(runner, "run") as contacted:
+                failure = runner.host_running_probe({}, "/temporary/kb-create")
+            self.assertIn("refusing to contact Gateway", failure)
+            contacted.assert_not_called()
+
+    # case: S-261.2
+    def test_native_host_probe_rejects_receipt_port_other_than_fixed_gateway_before_contact(self):
+        runner = importlib.import_module("runner")
+        with patch.object(runner, "BASE_ENV", {"KB_JOURNEY_NATIVE_ROOT": "/tmp/native-run"}), \
+             patch.object(runner, "platform_gateway_port", return_value=41417), \
+             patch.object(runner, "_listener_pids_for_port") as listeners, \
+             patch.object(runner, "run") as contacted:
+            failure = runner.host_running_probe({}, "/temporary/kb-create")
+        self.assertIn("requires the installed Gateway receipt to bind port 4000", failure)
+        listeners.assert_not_called()
+        contacted.assert_not_called()
+
+    def test_installed_candidate_digest_is_read_from_receipt_plan_before_teardown(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-receipt-digest-") as temporary:
+            receipt = Path(temporary) / "receipt.json"
+            receipt.write_text(json.dumps({"plan": {"releaseDigest": "F" * 64}}))
+            self.assertEqual(runner.installed_receipt_release_digest(receipt), "f" * 64)
+            receipt.write_text(json.dumps({"releaseDigest": "f" * 64}))
+            with self.assertRaisesRegex(ValueError, "receipt plan"):
+                runner.installed_receipt_release_digest(receipt)
+
+    def test_install_and_apply_handoff_snapshot_must_match_saved_receipt(self):
+        runner = importlib.import_module("runner")
+        with tempfile.TemporaryDirectory(prefix="journey-apply-receipt-") as temporary:
+            current = Path(temporary) / "current"
+            receipt_path = current / ".kb/v2/receipt.json"
+            receipt_path.parent.mkdir(parents=True)
+            digest = "f" * 64
+            receipt_path.write_text(json.dumps({"plan": {"releaseDigest": digest}}))
+            with patch.object(runner, "PLATFORM_CURRENT", current), \
+                 patch.object(runner, "BASE_ENV", {"KB_JOURNEY_EXPECTED_RELEASE_DIGEST": digest}):
+                self.assertEqual(runner.capture_installed_receipt_digest(
+                    {"plan": {"releaseDigest": digest}}), digest)
+                with self.assertRaisesRegex(ValueError, "does not match the installed receipt"):
+                    runner.capture_installed_receipt_digest({"plan": {"releaseDigest": "a" * 64}})
+
+    def test_native_install_plan_must_target_the_fixed_gateway_port(self):
+        runner = importlib.import_module("runner")
+        self.assertIsNone(runner.native_gateway_port_problem(
+            {"plan": {"host": {"healthUrl": "http://127.0.0.1:4000/health"}}}))
+        self.assertIn("requires Gateway port 4000", runner.native_gateway_port_problem(
+            {"plan": {"host": {"healthUrl": "http://127.0.0.1:41417/health"}}}))
+        self.assertIn("omitted a valid Gateway health port", runner.native_gateway_port_problem(
+            {"plan": {"host": {"healthUrl": "not-a-url"}}}))
+
+    def test_native_install_plan_gate_resolves_plan_before_apply(self):
+        runner = importlib.import_module("runner")
+        result = subprocess.CompletedProcess(
+            ["kb-create", "plan"], 0,
+            json.dumps({"ok": True, "data": {"plan": {"host": {
+                "healthUrl": "http://127.0.0.1:41417/health"}}}}), "")
+        with patch.object(runner, "run", return_value=(result, 0.0)) as invoke:
+            problem = runner.native_install_plan_problem(
+                ["/run/kb-create", "install", "--json", "--platform-root", "/run/platform"], {})
+        self.assertIn("requires Gateway port 4000", problem)
+        self.assertEqual(invoke.call_args.args[0][1], "plan")
+
+    def test_listener_ownership_failure_is_returned_for_fail_closed_dispatch(self):
+        runner = importlib.import_module("runner")
+        with patch.object(runner, "platform_gateway_port", return_value=4000), \
+             patch.object(runner, "_listener_pids_for_port", return_value={"4321"}), \
+             patch.object(runner, "_listener_process_details",
+                          return_value=("foreign-gateway", "/tmp/foreign")):
+            problem = runner.verify_listener_ownership()
+        self.assertIn("is not running from this platform root", problem)
+
+    # case: S-261.2
+    def test_native_pnpm_memory_probe_uses_host_process_table_without_procfs(self):
+        runner = importlib.import_module("runner")
+        process_table = subprocess.CompletedProcess(
+            ["ps"], 0, "100  2048 /usr/bin/node /usr/local/bin/pnpm install\n"
+                         "101  4096 /usr/bin/node other-command\n", "")
+        with (patch.object(runner, "Path") as path,
+              patch.object(runner, "probe_harness_command", return_value=process_table) as probe):
+            path.return_value.is_dir.return_value = False
+            measured = runner.sample_pnpm_rss(100)
+        probe.assert_called_once_with(["ps", "-axo", "pid=,rss=,command="], timeout=5)
+        self.assertEqual(measured, 2.0)

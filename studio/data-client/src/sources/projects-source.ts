@@ -22,6 +22,10 @@ export interface CreateProjectParams {
   name?: string;
 }
 
+export type ProjectManagementAction =
+  | { type: 'rename'; name: string }
+  | { type: 'start' | 'restart' };
+
 export interface ProjectsDataSource {
   /** Opens a folder chooser on Host; null means that the user cancelled. */
   pickFolder(): Promise<string | null>;
@@ -29,5 +33,6 @@ export interface ProjectsDataSource {
   getProject(id: string): Promise<ProjectEntry>;
   createProject(params: CreateProjectParams): Promise<ProjectEntry>;
   addProject(params: AddProjectParams): Promise<ProjectEntry>;
+  manageProject(id: string, action: ProjectManagementAction): Promise<ProjectEntry>;
   removeProject(id: string): Promise<{ id: string }>;
 }

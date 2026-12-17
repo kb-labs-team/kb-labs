@@ -19,6 +19,7 @@ FROM node:24-bookworm AS release-index-builder
 ARG SOURCE_REVISION
 
 WORKDIR /src
+RUN npm install --no-save --ignore-scripts --no-audit --no-fund semver@7.8.5
 COPY e2e/packages /src/packages
 COPY e2e/platform/registry-manifest.json /src/registry-manifest.json
 COPY e2e/platform/prepare-release-index.mjs /src/prepare-release-index.mjs
@@ -27,13 +28,13 @@ COPY e2e/platform/release-index-package-stage.mjs /src/release-index-package-sta
 COPY e2e/platform/binary-manifest-map.mjs /src/binary-manifest-map.mjs
 COPY e2e/platform/release-provenance.mjs /src/release-provenance.mjs
 COPY e2e/platform/journey-update-packages.mjs /src/journey-update-packages.mjs
+COPY e2e/platform/marketplace-release-stage.mjs /src/marketplace-release-stage.mjs
+COPY tools/kb-create/scripts/marketplace-release-artifact.mjs /src/marketplace-release-artifact.mjs
 COPY e2e/platform/release-index-version.mjs /src/release-index-version.mjs
-COPY tools/kb-create/scripts/prepare-binary-manifest.mjs /src/tools/kb-create/scripts/prepare-binary-manifest.mjs
-COPY scripts/prepare-candidate-binaries.sh /src/scripts/prepare-candidate-binaries.sh
-COPY dist /src/dist
 COPY .journey/e2e-platform-binaries /out/binaries
 COPY tools/kb-create/scripts/prepare-release-index.mjs /src/kb-create/scripts/prepare-release-index.mjs
 COPY tools/kb-create/scripts/platform-release-config.mjs /src/kb-create/scripts/platform-release-config.mjs
+COPY tools/kb-create/scripts/marketplace-release-artifact.mjs tools/kb-create/scripts/marketplace-release-manifest.mjs /src/kb-create/scripts/
 COPY tools/kb-create/package.json /src/node_modules/kb-create/package.json
 COPY tools/kb-create/scripts/package-provenance.mjs /src/node_modules/kb-create/scripts/package-provenance.mjs
 COPY tools/kb-create/scripts/platform-release-config.mjs /src/node_modules/kb-create/scripts/platform-release-config.mjs
@@ -43,14 +44,12 @@ RUN cp /out/binaries/kb-create-release-index /usr/local/bin/kb-create-release-in
     cp /out/binaries/binary-manifest.json /out/binary-manifest.json && \
     BINARY_VERSION="$(node -e 'const fs=require("node:fs"); const {execFileSync}=require("node:child_process"); const file=fs.readdirSync("/src/packages").find(name=>name.startsWith("kb-labs-core-runtime-") && name.endsWith(".tgz")); if (!file) throw new Error("@kb-labs/core-runtime tarball is missing"); process.stdout.write(JSON.parse(execFileSync("tar", ["-xOzf", `/src/packages/${file}`, "package/package.json"], {encoding:"utf8"})).version)')" && \
     node /src/prepare-release-index.mjs \
+      --base-only \
       --packages-dir /src/packages \
       --registry-manifest /src/registry-manifest.json \
       --sealer /usr/local/bin/kb-create-release-index \
       --binary-dir /out/binaries \
       --binary-manifest /out/binary-manifest.json \
-      --binary-manifest-tool /src/scripts/prepare-candidate-binaries.sh \
-      --binary-artifacts /src/dist/artifacts.json \
-      --binary-checksums /src/dist/checksums.txt \
       --release-config /src/platform-release.jsonc \
       --binary-version "$BINARY_VERSION" \
       --source-revision "$SOURCE_REVISION" \

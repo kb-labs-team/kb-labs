@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
+python3 "$ROOT/e2e/journey/native_source_clean.py" --root "$ROOT"
 source "$ROOT/e2e/compose-owner.sh"
 source "$ROOT/e2e/journey/candidate-services.sh"
 source "$ROOT/e2e/journey/phase-timing.sh"
@@ -13,6 +14,11 @@ OUT="$ROOT/.journey"
 PACKAGES="$ROOT/e2e/packages"
 TAG="journey-candidate"
 TARGET="$OUT/release/$TAG"
+SOURCE_COMMIT="$(git rev-parse HEAD)"
+if [[ -n "${SOURCE_REVISION:-}" && "$SOURCE_REVISION" != "$SOURCE_COMMIT" ]]; then
+  printf 'Journey source revision does not match the candidate checkout.\n' >&2
+  exit 1
+fi
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)"
 
 journey_phase_start "check-frozen-lockfile"
@@ -70,7 +76,7 @@ node --input-type=module -e 'import { verifyManifestBinaryFiles, verifyNativeBin
 journey_phase_end
 
 journey_phase_start "prepare-provisional-release-indexes"
-journey_prepare_candidate_indexes "$ROOT" "$PACKAGES" "$OUT" "$TARGET" "$BINARY_VERSION" "$COMMIT"
+journey_prepare_candidate_indexes "$ROOT" "$PACKAGES" "$OUT" "$TARGET" "$BINARY_VERSION" "$SOURCE_COMMIT"
 journey_phase_end
 
 journey_phase_start "build-versioned-journey-binaries"
@@ -85,7 +91,7 @@ while IFS= read -r filename; do BINARY_FILES+=("$filename"); done < <(node --inp
 journey_phase_end
 
 journey_phase_start "seal-versioned-release-indexes"
-journey_prepare_candidate_indexes "$ROOT" "$PACKAGES" "$OUT" "$TARGET" "$BINARY_VERSION" "$COMMIT"
+journey_prepare_candidate_indexes "$ROOT" "$PACKAGES" "$OUT" "$TARGET" "$BINARY_VERSION" "$SOURCE_COMMIT"
 journey_phase_end
 
 # kb-create applies the configured binary source to the final two URL path
@@ -129,5 +135,13 @@ journey_phase_start "write-candidate-checksums"
     shasum -a 256 "${BINARY_FILES[@]}" release-index.json release-index-update.json release-index-update-jump.json release-index-update-minor.json release-index-update-failed-host.json release-index-update-healthy-host.json release-index-update-bad-checksum.json release-index-update-config-failure.json release-index-update-doctor-failure.json release-index-canary.json > checksums.txt
   fi
 )
+journey_phase_end
+SOURCE_TREE="$(git -C "$ROOT" rev-parse "${SOURCE_COMMIT}^{tree}")"
+journey_phase_start "stage-release-test-tools"
+python3 "$ROOT/e2e/journey/stage_release_test_tools.py" "$ROOT" "$TARGET/journey-test-tools"
+journey_phase_end
+journey_phase_start "write-candidate-provenance-manifest"
+python3 "$ROOT/e2e/journey/candidate_provenance.py" create \
+  --root "$ROOT" --source-commit "$SOURCE_COMMIT" --source-tree "$SOURCE_TREE"
 journey_phase_end
 echo "Prepared $TARGET"

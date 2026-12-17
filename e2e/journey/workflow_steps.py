@@ -459,6 +459,21 @@ def _run_id(result: object) -> str:
     return _contract_string(_workflow_run_start_data(result), "runId", "kb workflow run --json")
 
 
+def _workflow_failure_log_records(envelope: dict, *, plugin_id: str, run_id: str) -> list[dict]:
+    command_data = envelope.get("data")
+    query_data = command_data.get("data") if isinstance(command_data, dict) else None
+    records = query_data.get("logs") if isinstance(query_data, dict) else None
+    if not isinstance(records, list) or not records or any(not isinstance(record, dict) for record in records):
+        raise AssertionError("workflow run log query omitted its data.logs object records")
+    if any(record.get("pluginId") != plugin_id or record.get("runId") != run_id
+           or record.get("level") != "error" for record in records):
+        raise AssertionError("workflow run log filter returned records outside the selected plugin/run/error scope")
+    if any(not isinstance(record.get("executionId"), str) or not record["executionId"]
+           or record["executionId"] == run_id for record in records):
+        raise AssertionError("workflow run log query omitted step execution IDs distinct from the run ID")
+    return records
+
+
 def _terminal_run(run_id: str, *, env: dict[str, str], cwd: Path,
                   timeout_seconds: int = 180, clock: Callable[[], float] = time.monotonic,
                   sleep: Callable[[float], None] = time.sleep) -> dict:
@@ -647,6 +662,10 @@ def _logs(run_id: str, *, env: dict[str, str], cwd: Path) -> str:
     return (result.stdout or "") + (result.stderr or "")
 
 
+def _workflow_input_marker_present(logs: str, expected: str) -> bool:
+    return f"journey-input={expected}" in logs.splitlines()
+
+
 def _write_workflows(project: Path) -> None:
     workflows = project / ".kb" / "workflows"
     workflows.mkdir(parents=True, exist_ok=True)
@@ -655,7 +674,7 @@ def _write_workflows(project: Path) -> None:
         "inputs:\n  message:\n    type: string\n    required: true\n"
         "on:\n  manual: true\njobs:\n  smoke:\n    runsOn: local\n    steps:\n"
         "      - name: Echo supplied message\n        id: echo-message\n        uses: builtin:shell\n"
-        "        with:\n          command: 'echo ${{ inputs.message }} && echo \"::kb-output::{\\\"commit\\\":\\\"studio-artifact-visible\\\"}\"'\n"
+        "        with:\n          command: 'echo journey-input=${{ inputs.message }} && echo \"::kb-output::{\\\"commit\\\":\\\"studio-artifact-visible\\\"}\"'\n"
         "        artifacts:\n          commit:\n            type: json\n            source: steps.echo-message.outputs.commit\n            label: Studio artifact commit\n"
         "          all-outputs:\n            type: json\n            source: steps.echo-message.outputs\n            label: Studio artifact outputs\n",
         encoding="utf-8",
@@ -724,6 +743,27 @@ def prepare_workflow_fixtures(project: Path, *, include_command_fixture: bool = 
     if include_command_fixture:
         _write_workflow_command_fixture(project)
     workflows = project / ".kb" / "workflows"
+    (workflows / "journey-activity.yml").write_text(
+        "name: journey-activity\nversion: 1.0.0\non:\n  manual: true\n"
+        "jobs:\n  main:\n    runsOn: local\n    steps:\n"
+        "      - id: prepare\n        name: Prepare\n        uses: builtin:shell\n"
+        "        with:\n          command: 'sleep 8 && echo prepared'\n"
+        "      - id: approve\n        name: Approve\n        uses: builtin:approval\n"
+        "      - id: finish\n        name: Finish\n        uses: builtin:shell\n"
+        "        with:\n          command: 'sleep 1 && echo finished'\n", encoding="utf-8")
+    (workflows / "journey-controls.yml").write_text(
+        "name: journey-controls\nversion: 1.0.0\non:\n  manual: true\n"
+        "jobs:\n  main:\n    runsOn: local\n    steps:\n"
+        "      - id: wait\n        name: Wait for gate\n        uses: builtin:shell\n"
+        "        with:\n          command: 'while [ ! -f .kb/workflow-control-gate ]; do sleep 1; done; echo first >> .kb/workflow-control-first; sleep 1'\n"
+        "      - id: approve\n        name: Approve\n        uses: builtin:approval\n"
+        "      - id: finish\n        name: Finish\n        uses: builtin:shell\n"
+        "        with:\n          command: 'sleep 1 && echo finished >> .kb/workflow-control-finish'\n", encoding="utf-8")
+    (workflows / "journey-control-failure.yml").write_text(
+        "name: journey-control-failure\nversion: 1.0.0\non:\n  manual: true\n"
+        "jobs:\n  main:\n    runsOn: local\n    steps:\n"
+        "      - id: fail\n        name: Fail safely\n        uses: builtin:shell\n"
+        "        with:\n          command: 'sleep 1 && exit 1'\n", encoding="utf-8")
     (workflows / "journey-cron-target.yml").write_text(
         "name: journey-cron-target\nversion: 1.0.0\n"
         "inputs:\n  message:\n    type: string\n    required: true\n"
@@ -942,9 +982,10 @@ def _rerun_case(journey: Journey, *, env: dict[str, str], project: Path,
 
 
 def _wait_for_workflow_fixtures(*, env: dict[str, str], cwd: Path,
-                                clock: Callable[[], float], sleep: Callable[[float], None]) -> None:
+                                clock: Callable[[], float], sleep: Callable[[float], None],
+                                additional_ids: tuple[str, ...] = ()) -> None:
     deadline = clock() + 30
-    expected = {"journey-hello", "journey-fails", "journey-signal-fails", "journey-cron-target"}
+    expected = {"journey-hello", "journey-fails", "journey-signal-fails", "journey-cron-target", *additional_ids}
     observed_ids: list[str] = []
     last_error_type: str | None = None
     while clock() < deadline:
@@ -1244,6 +1285,256 @@ def _legacy_history_import_case(journey: Journey, *, env: dict[str, str], projec
                  cases=["S-198.9"], requires=("step:discover installed project workflow definitions",))
 
 
+def _workflow_activity_case(journey: Journey, *, env: dict[str, str], project: Path,
+                            clock: Callable[[], float], sleep: Callable[[float], None],
+                            restart_host: Callable[[], None]) -> None:
+    def cli(case: str, *args: str):
+        flags = [] if any(arg.startswith("--json") for arg in args) else ["--json"]
+        return _case_json_cli(case, [*args, *flags], env=env, cwd=project)
+
+    def activity(case: str, operation: str, data: dict):
+        return cli(case, "activity", operation, "--input", json.dumps(data))
+
+    def follow_progress() -> None:
+        started = cli("S-361.1", "workflow", "run", "--workflow-id=journey-activity")
+        run_id = _contract_string(started, "runId", "workflow run")
+
+        def wait_for(predicate, seconds: int) -> dict:
+            deadline = clock() + seconds
+            while clock() < deadline:
+                detail = cli("S-361.1", "workflow", "runs", "view", run_id, "--json=all")
+                if predicate(detail):
+                    return detail
+                sleep(0.5)
+            raise AssertionError("workflow activity did not reach the expected execution state")
+
+        running = wait_for(lambda run: any(step.get("status") == "running"
+            for job in run.get("jobs", []) for step in job.get("steps", [])), 30)
+        root_id = _contract_string(running, "activityId", "workflow runs view")
+        root = activity("S-361.1", "read", {"id": root_id})["record"]
+        if root.get("progress", {}).get("total") != 3 or root.get("progress", {}).get("completed") != 0:
+            raise AssertionError("live workflow activity did not report its actual step count")
+        waiting = wait_for(lambda run: any(step.get("status") == "waiting_approval" and step.get("approvalInteractionId")
+            for job in run.get("jobs", []) for step in job.get("steps", [])), 40)
+        root = activity("S-361.1", "read", {"id": root_id})["record"]
+        children = activity("S-361.1", "children", {"parentId": root_id})["records"]
+        if root.get("status") != "waiting" or root.get("progress", {}).get("completed") != 1:
+            raise AssertionError("workflow activity did not report approval and completed progress")
+        steps = [step for job in waiting["jobs"] for step in job["steps"] if step.get("activityId")]
+        if {step["activityId"] for step in steps} != {child["id"] for child in children}:
+            raise AssertionError("workflow step activities do not match their run steps")
+        for step in steps:
+            child = next(item for item in children if item["id"] == step["activityId"])
+            if not any(ref.get("entityRef") == {"kind": "workflow-step", "id": step["id"]}
+                       for ref in child.get("references", [])):
+                raise AssertionError("workflow step activity omitted its matching reference")
+        inbox = activity("S-361.1", "snapshot", {"view": "inbox", "pageSize": 100})["records"]
+        approval_ids = {step.get("approvalInteractionId") for step in steps if step.get("approvalInteractionId")}
+        if len(approval_ids) != 1 or sum(item["id"] in approval_ids for item in inbox) != 1:
+            raise AssertionError("workflow approval did not appear exactly once")
+        cli("S-361.1", "workflow", "runs", "approve", run_id)
+        done = wait_for(lambda run: run.get("status") in {"success", "failed", "cancelled"}
+            and activity("S-361.1", "read", {"id": root_id})["record"].get("status") in {"completed", "failed", "cancelled"}, 40)
+        root = activity("S-361.1", "read", {"id": root_id})["record"]
+        children = activity("S-361.1", "children", {"parentId": root_id})["records"]
+        if done.get("status") != "success" or root.get("status") != "completed" or root.get("progress", {}).get("completed") != 3:
+            raise AssertionError("workflow activity did not finish with all three steps")
+        if len(children) != 3 or any(child.get("status") != "completed" for child in children):
+            raise AssertionError("workflow step activities remained active after completion")
+
+    journey.step("follow workflow activity through approval and completion", "workflow", follow_progress, cases=["S-361.1"])
+
+    def wait_control(case: str, run_id: str, predicate, seconds: int = 60) -> dict:
+        deadline = clock() + seconds
+        while clock() < deadline:
+            detail = cli(case, "workflow", "runs", "view", run_id, "--json=all")
+            if predicate(detail):
+                return detail
+            sleep(1)
+        raise AssertionError(f"{case}: workflow did not reach expected state")
+
+    def send_control(case: str, root_id: str, action: str, key: str | None = None) -> dict:
+        import uuid
+        record = activity(case, "read", {"id": root_id})["record"]
+        return activity(case, "control", {"id": root_id, "action": action,
+            "expectedVersion": record["version"], "requestKey": key or str(uuid.uuid4())})
+
+    def wait_receipt(case: str, root_id: str, receipt_id: str) -> dict:
+        deadline = clock() + 60
+        while clock() < deadline:
+            result = activity(case, "read", {"id": root_id})
+            receipt = result.get("lastControl", {})
+            if receipt.get("id") == receipt_id and receipt.get("status") in {"acknowledged", "rejected"}:
+                if receipt["status"] != "acknowledged":
+                    raise AssertionError(f"{case}: control was rejected")
+                return receipt
+            sleep(1)
+        raise AssertionError(f"{case}: control was not acknowledged")
+
+    def pause_resume() -> None:
+        gate = project / ".kb" / "workflow-control-gate"
+        first = project / ".kb" / "workflow-control-first"
+        finish = project / ".kb" / "workflow-control-finish"
+        for path in (gate, first, finish):
+            path.unlink(missing_ok=True)
+        try:
+            run_id = cli("S-361.2", "workflow", "run", "--workflow-id=journey-controls")["runId"]
+            running = wait_control("S-361.2", run_id, lambda r: any(s.get("status") == "running"
+                for j in r["jobs"] for s in j["steps"]))
+            root_id = running["activityId"]
+            pause = send_control("S-361.2", root_id, "pause")
+            wait_control("S-361.2", run_id, lambda r: r.get("activityControlState") == "paused")
+            gate.touch()
+            wait_receipt("S-361.2", root_id, pause["id"])
+            if not first.exists() or finish.exists():
+                raise AssertionError("Pause did not stop at the step boundary")
+            resume = send_control("S-361.2", root_id, "resume")
+            wait_receipt("S-361.2", root_id, resume["id"])
+            wait_control("S-361.2", run_id, lambda r: any(s.get("status") == "waiting_approval" and s.get("approvalInteractionId")
+                for j in r["jobs"] for s in j["steps"]))
+            cli("S-361.2", "workflow", "runs", "approve", run_id)
+            done = wait_control("S-361.2", run_id, lambda r: r["status"] in {"success", "failed", "cancelled"})
+            if done["status"] != "success" or first.read_text().splitlines() != ["first"] or finish.read_text().splitlines() != ["finished"]:
+                raise AssertionError("Resume did not continue exactly once")
+        finally:
+            gate.touch()
+            for path in (gate, first, finish):
+                path.unlink(missing_ok=True)
+
+    journey.step("pause and resume at a workflow boundary", "workflow", pause_resume, cases=["S-361.2"])
+
+    def cancel_controls() -> None:
+        gate = project / ".kb" / "workflow-control-gate"
+        finish = project / ".kb" / "workflow-control-finish"
+        gate.unlink(missing_ok=True)
+        finish.unlink(missing_ok=True)
+        try:
+            run_id = cli("S-361.3", "workflow", "run", "--workflow-id=journey-controls")["runId"]
+            running = wait_control("S-361.3", run_id, lambda r: any(s.get("status") == "running"
+                for j in r["jobs"] for s in j["steps"]))
+            cancel = send_control("S-361.3", running["activityId"], "cancel")
+            wait_receipt("S-361.3", running["activityId"], cancel["id"])
+            done = wait_control("S-361.3", run_id, lambda r: r["status"] == "cancelled")
+            if finish.exists() or any(s.get("status") == "running" for j in done["jobs"] for s in j["steps"]):
+                raise AssertionError("Cancellation left running work")
+            gate.touch()
+            run_id = cli("S-361.3", "workflow", "run", "--workflow-id=journey-controls")["runId"]
+            waiting = wait_control("S-361.3", run_id, lambda r: any(s.get("status") == "waiting_approval" and s.get("approvalInteractionId")
+                for j in r["jobs"] for s in j["steps"]))
+            request_id = next(s["approvalInteractionId"] for j in waiting["jobs"] for s in j["steps"]
+                              if s.get("approvalInteractionId"))
+            cancel = send_control("S-361.3", waiting["activityId"], "cancel")
+            wait_receipt("S-361.3", waiting["activityId"], cancel["id"])
+            import uuid
+            late = _case_cli("S-361.3", ["activity", "interaction-answer", "--input", json.dumps({
+                "id": request_id, "expectedVersion": 1, "answer": {"action": "approve"},
+                "requestKey": str(uuid.uuid4())}), "--json"], env=env, cwd=project)
+            if late.returncode == 0 or finish.exists():
+                raise AssertionError("Late approval resumed a cancelled workflow")
+        finally:
+            gate.touch()
+            gate.unlink(missing_ok=True)
+
+    journey.step("cancel running and approval-waiting workflows", "workflow", cancel_controls, cases=["S-361.3"])
+
+    def retry_controls() -> None:
+        import uuid
+        run_id = cli("S-361.4", "workflow", "run", "--workflow-id=journey-control-failure")["runId"]
+        failed = wait_control("S-361.4", run_id, lambda r: r["status"] == "failed")
+        root_id = failed["activityId"]
+        record = activity("S-361.4", "read", {"id": root_id})["record"]
+        command = {"id": root_id, "action": "retry", "expectedVersion": record["version"], "requestKey": str(uuid.uuid4())}
+        receipt = activity("S-361.4", "control", command)
+        repeated = activity("S-361.4", "control", command)
+        if receipt["id"] != repeated["id"]:
+            raise AssertionError("Retry did not reuse the command receipt")
+        result = wait_receipt("S-361.4", root_id, receipt["id"])
+        children = activity("S-361.4", "children", {"parentId": root_id})["records"]
+        attempts = [c for c in children if any(ref.get("entityRef", {}).get("kind") == "workflow-run" for ref in c.get("references", []))]
+        if len(attempts) != 1 or attempts[0]["id"] != result.get("attemptId"):
+            raise AssertionError("Retry did not publish exactly one linked workflow")
+        attempt_run = next(ref["entityRef"]["id"] for ref in attempts[0]["references"]
+                           if ref.get("entityRef", {}).get("kind") == "workflow-run")
+        if attempt_run == run_id or cli("S-361.4", "workflow", "runs", "view", run_id, "--json=all")["status"] != "failed":
+            raise AssertionError("Retry replaced the original failure")
+        wait_control("S-361.4", attempt_run, lambda r: r["status"] in {"failed", "success", "cancelled"})
+
+    journey.step("retry a failed workflow once", "workflow", retry_controls, cases=["S-361.4"])
+
+    def recover_controls() -> None:
+        import uuid
+        run_id = cli("S-361.6", "workflow", "run", "--workflow-id=journey-control-failure")["runId"]
+        failed = wait_control("S-361.6", run_id, lambda r: r["status"] == "failed")
+        root_id = failed["activityId"]
+        receipt = send_control("S-361.6", root_id, "retry")
+        restart_host()
+        result = wait_receipt("S-361.6", root_id, receipt["id"])
+        children = activity("S-361.6", "children", {"parentId": root_id})["records"]
+        attempts = [c for c in children if c["id"] == result.get("attemptId")]
+        if len(attempts) != 1:
+            raise AssertionError("Restart lost the retry attempt")
+        record = activity("S-361.6", "read", {"id": root_id})["record"]
+        for action, version in (("pause", record["version"]), ("retry", 1)):
+            rejected = _case_cli("S-361.6", ["activity", "control", "--input", json.dumps({
+                "id": root_id, "action": action, "expectedVersion": version, "requestKey": str(uuid.uuid4())}), "--json"],
+                env=env, cwd=project)
+            if rejected.returncode == 0:
+                raise AssertionError("Stale or unsupported control was accepted")
+        with tempfile.TemporaryDirectory(prefix="kb-control-other-", dir=env.get("HOME")) as directory:
+            other = Path(directory)
+            initialized = run_command(["git", "init", "--quiet", str(other)], cwd=project, env=env)
+            if initialized.returncode:
+                raise AssertionError("Could not initialize second project")
+            registered = _case_json_cli("S-361.6", ["project", "add", str(other), "--json"], env=env, cwd=project)
+            try:
+                denied = _case_cli("S-361.6", ["activity", "control", "--input", json.dumps({
+                    "id": root_id, "action": "retry", "expectedVersion": record["version"],
+                    "requestKey": str(uuid.uuid4())}), "--json"], env=env, cwd=other)
+                if denied.returncode == 0:
+                    raise AssertionError("Another project controlled the workflow")
+            finally:
+                _case_json_cli("S-361.6", ["project", "remove", registered["project"]["id"], "--yes", "--json"], env=env, cwd=project)
+
+    journey.step("reconcile workflow controls after restart", "workflow", recover_controls, cases=["S-361.6"])
+
+    def schedule_events() -> None:
+        def events(cwd: Path) -> dict:
+            result = _case_json_cli("S-361.5", ["activity", "snapshot", "--input",
+                '{"view":"history","pageSize":100}', "--json"], env=env, cwd=cwd)
+            return {item["id"]: item for item in result["records"]
+                    if item.get("type") in {"workflow.cron.enabled", "workflow.cron.disabled"}}
+
+        before = events(project)
+        cli("S-361.5", "workflow", "crons", "enable", "journey-cron")
+        cli("S-361.5", "workflow", "crons", "disable", "journey-cron")
+        cli("S-361.5", "workflow", "crons", "disable", "journey-cron")
+        listed = cli("S-361.5", "workflow", "crons", "list")["crons"]
+        plugin = next((item for item in listed if item.get("source") == "plugin"), None)
+        denied_id = plugin["id"] if plugin else "missing-journey-schedule"
+        denied = _case_cli("S-361.5", ["workflow", "crons", "disable", denied_id, "--json"], env=env, cwd=project)
+        if denied.returncode == 0:
+            raise AssertionError("read-only schedule accepted a change")
+        added = {key: value for key, value in events(project).items() if key not in before}
+        if sorted(item.get("summary") for item in added.values()) != [
+            "Schedule journey-cron disabled", "Schedule journey-cron enabled"
+        ]:
+            raise AssertionError("schedule history did not contain exactly the effective changes")
+        with tempfile.TemporaryDirectory(prefix="kb-activity-other-", dir=env.get("HOME")) as directory:
+            other = Path(directory)
+            initialized = run_command(["git", "init", "--quiet", str(other)], cwd=project, env=env)
+            if initialized.returncode:
+                raise AssertionError("could not initialize second project")
+            registered = _case_json_cli("S-361.5", ["project", "add", str(other), "--json"], env=env, cwd=project)
+            project_id = registered["project"]["id"]
+            try:
+                if events(other):
+                    raise AssertionError("schedule events appeared in another project")
+            finally:
+                _case_json_cli("S-361.5", ["project", "remove", project_id, "--yes", "--json"], env=env, cwd=project)
+
+    journey.step("inspect schedule changes in project activity history", "workflow", schedule_events, cases=["S-361.5"])
+
+
 def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path,
                          restart_host: Callable[[], None],
                          clock: Callable[[], float] = time.monotonic,
@@ -1321,8 +1612,8 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
     def inspect_success_logs() -> None:
         with invocation_context(step_id="S-007.3"):
             logs = _logs(successful_id, env=env, cwd=project)
-        if "hello" not in logs:
-            raise AssertionError("workflow logs did not contain the submitted value hello")
+        if not _workflow_input_marker_present(logs, "hello"):
+            raise AssertionError("workflow logs did not contain the step output journey-input=hello")
     journey.step("verify input appears in workflow log", "workflow", inspect_success_logs, cases=["S-007.3", "S-351.3"])
 
     def start_failure() -> None:
@@ -1382,10 +1673,14 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
     journey.step("inspect failing command logs", "workflow", inspect_failure_logs,
                  cases=["S-029.3"])
 
+    structured_command_run_id = ""
+
     def inspect_structured_command_failure() -> None:
+        nonlocal structured_command_run_id
         result = _case_json_cli("S-029.4", ["workflow", "run", "--workflow-id=journey-command-fails", "--json"],
                                env=env, cwd=project)
-        detail = _case_terminal_run("S-029.4", _run_id(result), env=env, cwd=project, clock=clock, sleep=sleep)
+        structured_command_run_id = _run_id(result)
+        detail = _case_terminal_run("S-029.4", structured_command_run_id, env=env, cwd=project, clock=clock, sleep=sleep)
         steps = [step for job in _workflow_run_jobs(detail, "kb workflow runs view --json=all")
                  for step in job["steps"] if (step.get("spec") or {}).get("id") == "command-failure"]
         if detail["status"] != "failed" or len(steps) != 1 or steps[0].get("status") != "failed":
@@ -1400,10 +1695,27 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
         outputs = steps[0].get("outputs")
         if outputs != {"stdout": "partial workflow report", "stderr": "workflow failure details", "exitCode": 23}:
             raise AssertionError(f"run detail did not retain the captured command outputs: {outputs!r}")
+        query = _case_cli("S-029.4", [
+            "logs", "query", "--plugin-id", "@kb-labs/journey-workflow-command",
+            "--run-id", structured_command_run_id, "--level", "error", "--json",
+        ], env=env, cwd=project)
+        if query.returncode != 0:
+            raise AssertionError(f"workflow run log query exited {query.returncode}: {query.stdout[-500:]}")
+        log_envelope = read_ux_cli_result(query)
+        log_records = _workflow_failure_log_records(
+            log_envelope, plugin_id="@kb-labs/journey-workflow-command", run_id=structured_command_run_id)
+        env["KB_STUDIO_LOG_RUN_ID"] = structured_command_run_id
+        env["KB_STUDIO_LOG_PLUGIN_ID"] = "@kb-labs/journey-workflow-command"
+        env["KB_STUDIO_LOG_EXECUTION_ID"] = str(log_records[0].get("executionId", ""))
+        env["KB_STUDIO_LOG_CORRELATION_ID"] = str(log_records[0].get("correlationId", ""))
+        structured_failure_log_evidence[:] = log_records
 
+    structured_failure_log_evidence: list[dict] = []
     journey.step("inspect persisted command diagnostics and outputs", "workflow", inspect_structured_command_failure,
-                 cases=["S-029.4"], requires=("step:install plugin cron fixture",
-                                               "step:discover installed project workflow definitions"),
+                 cases=["S-029.4", "S-270.6"],
+                 details=lambda: {"workflowFailureLogRecords": list(structured_failure_log_evidence)},
+                 requires=("step:install plugin cron fixture",
+                           "step:discover installed project workflow definitions"),
                  runners=("service-local:explore", "service-secured:explore"))
 
     def inspect_signal_terminated_failure() -> None:
@@ -1485,6 +1797,8 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
                  inspect_history_after_restart, cases=["S-056.3"])
 
     try:
+        if journey.mode == "local":
+            _workflow_activity_case(journey, env=env, project=project, clock=clock, sleep=sleep, restart_host=restart_host)
         _cron_case(journey, env=env, cwd=project, clock=clock, sleep=sleep)
     finally:
         cleanup_workflow_cron_fixture(project)

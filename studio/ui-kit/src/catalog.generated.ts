@@ -345,6 +345,14 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": []
       },
       {
+        "name": "wrapLines",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Wrap long lines within the viewer.",
+        "kind": "boolean",
+        "options": []
+      },
+      {
         "name": "className",
         "type": "string | undefined",
         "required": false,
@@ -373,6 +381,78 @@ export const uiKitCatalog: UIComponentManifest[] = [
       "collapsed": false,
       "indent": 2,
       "showLineNumbers": true
+    }
+  },
+  {
+    "name": "UIMarkdownEditor",
+    "category": "content",
+    "description": "UIMarkdownEditor",
+    "source": "content/UIMarkdownEditor.tsx",
+    "props": [
+      {
+        "name": "value",
+        "type": "string",
+        "required": true,
+        "description": "Controlled Markdown source.",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "onChange",
+        "type": "(value: string) => void",
+        "required": true,
+        "description": "Called when the source changes.",
+        "kind": "callback",
+        "options": []
+      },
+      {
+        "name": "aria-label",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Accessible name of the source field.",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "placeholder",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Placeholder for the source field.",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "preview",
+        "type": "\"toggle\" | \"split\" | undefined",
+        "required": false,
+        "description": "Show the preview alongside the source or switch between views.",
+        "kind": "enum",
+        "options": [
+          "toggle",
+          "split"
+        ]
+      },
+      {
+        "name": "disabled",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Prevent editing the source.",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "rows",
+        "type": "number | undefined",
+        "required": false,
+        "description": "Initial number of source rows.",
+        "kind": "number",
+        "options": []
+      }
+    ],
+    "examples": [],
+    "args": {
+      "value": "# Project notes\n\nWrite **Markdown** here.",
+      "preview": "split"
     }
   },
   {
@@ -554,14 +634,14 @@ export const uiKitCatalog: UIComponentManifest[] = [
   {
     "name": "UICard",
     "category": "core",
-    "description": "UICard component - Card container with header/footer",
+    "description": "UICard",
     "source": "core/UICard.tsx",
     "props": [
       {
         "name": "title",
         "type": "ReactNode",
         "required": false,
-        "description": "Card title",
+        "description": "",
         "kind": "node",
         "options": []
       },
@@ -569,7 +649,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "subtitle",
         "type": "string | undefined",
         "required": false,
-        "description": "Subtitle (below title)",
+        "description": "",
         "kind": "string",
         "options": []
       },
@@ -577,7 +657,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "extra",
         "type": "ReactNode",
         "required": false,
-        "description": "Extra content (top-right corner)",
+        "description": "",
         "kind": "node",
         "options": []
       },
@@ -585,7 +665,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "footer",
         "type": "ReactNode",
         "required": false,
-        "description": "Footer content",
+        "description": "",
         "kind": "node",
         "options": []
       },
@@ -593,7 +673,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "children",
         "type": "ReactNode",
         "required": true,
-        "description": "Card content",
+        "description": "",
         "kind": "node",
         "options": []
       },
@@ -601,7 +681,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "size",
         "type": "UICompatibleSize | undefined",
         "required": false,
-        "description": "Card size",
+        "description": "",
         "kind": "enum",
         "options": [
           "sm",
@@ -613,7 +693,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "bordered",
         "type": "boolean | undefined",
         "required": false,
-        "description": "Show border — false maps to variant=\"borderless\"",
+        "description": "",
         "kind": "boolean",
         "options": []
       },
@@ -621,7 +701,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "hoverable",
         "type": "boolean | undefined",
         "required": false,
-        "description": "Hoverable effect",
+        "description": "",
         "kind": "boolean",
         "options": []
       },
@@ -629,7 +709,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "loading",
         "type": "boolean | undefined",
         "required": false,
-        "description": "Loading state",
+        "description": "",
         "kind": "boolean",
         "options": []
       },
@@ -637,7 +717,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "status",
         "type": "UICardVariant | undefined",
         "required": false,
-        "description": "Status variant — adds colored top border + tinted background",
+        "description": "Semantic status indicated by the surface boundary.",
         "kind": "enum",
         "options": [
           "success",
@@ -648,12 +728,10 @@ export const uiKitCatalog: UIComponentManifest[] = [
         ]
       }
     ],
-    "examples": [
-      "<UICard title=\"User Profile\" subtitle=\"Last updated today\">\n  <p>Card content</p>\n</UICard>\n\n<UICard\n  title=\"Analytics\"\n  extra={<Button>View All</Button>}\n  footer={<p>Last 7 days</p>}\n>\n  <MetricChart />\n</UICard>"
-    ],
+    "examples": [],
     "args": {
       "title": "Gateway service",
-      "subtitle": "Production environment",
+      "subtitle": "Process resources",
       "children": "Healthy · 3 instances",
       "size": "default",
       "bordered": true,
@@ -759,6 +837,14 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "required": false,
         "description": "Click handler",
         "kind": "callback",
+        "options": []
+      },
+      {
+        "name": "aria-label",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Accessible name when the icon is interactive.",
+        "kind": "string",
         "options": []
       },
       {
@@ -875,7 +961,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "color",
         "type": "string | undefined",
         "required": false,
-        "description": "Direct color override (Ant Design color name or hex)",
+        "description": "Direct color override (legacy status presets map to semantic tones; custom colors are preserved)",
         "kind": "string",
         "options": []
       },
@@ -1521,6 +1607,59 @@ export const uiKitCatalog: UIComponentManifest[] = [
     }
   },
   {
+    "name": "UIChoiceGroup",
+    "category": "form",
+    "description": "UIChoiceGroup",
+    "source": "form/UIChoiceGroup.tsx",
+    "props": [
+      {
+        "name": "label",
+        "type": "string",
+        "required": true,
+        "description": "",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "value",
+        "type": "string",
+        "required": true,
+        "description": "",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "options",
+        "type": "UIChoiceOption[]",
+        "required": true,
+        "description": "",
+        "kind": "json",
+        "options": []
+      },
+      {
+        "name": "onChange",
+        "type": "(value: string) => void",
+        "required": true,
+        "description": "",
+        "kind": "callback",
+        "options": []
+      },
+      {
+        "name": "layout",
+        "type": "\"cards\" | \"compact\" | undefined",
+        "required": false,
+        "description": "",
+        "kind": "enum",
+        "options": [
+          "cards",
+          "compact"
+        ]
+      }
+    ],
+    "examples": [],
+    "args": {}
+  },
+  {
     "name": "UIDatePicker",
     "category": "form",
     "description": "UIDatePicker component - Date/time picker",
@@ -1614,6 +1753,82 @@ export const uiKitCatalog: UIComponentManifest[] = [
       "showTime": false,
       "size": "middle"
     }
+  },
+  {
+    "name": "UIDropzone",
+    "category": "form",
+    "description": "UIDropzone wraps content with file drop and an accessible file picker action.",
+    "source": "form/UIDropzone.tsx",
+    "props": [
+      {
+        "name": "children",
+        "type": "ReactNode | ((actions: UIDropzoneActions) => ReactNode)",
+        "required": true,
+        "description": "Content receiving file drops. A render function can expose a picker button.",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "onFiles",
+        "type": "(files: File[]) => void",
+        "required": true,
+        "description": "Called once for each nonempty selection or drop.",
+        "kind": "callback",
+        "options": []
+      },
+      {
+        "name": "label",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Text displayed while files are dragged over the content.",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "disabled",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Disable file drops and the picker action.",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "accept",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Native file picker hint. The caller validates both picked and dropped files.",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "multiple",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Allow selecting multiple files in the native picker.",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "className",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Additional class on the wrapper.",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "style",
+        "type": "CSSProperties | undefined",
+        "required": false,
+        "description": "Additional styles on the wrapper.",
+        "kind": "json",
+        "options": []
+      }
+    ],
+    "examples": [
+      "<UIDropzone onFiles={files => attach(files)} accept=\"text/plain\" multiple>\n  {({ openFilePicker }) => <UIButton onClick={openFilePicker}>Attach</UIButton>}\n</UIDropzone>"
+    ],
+    "args": {}
   },
   {
     "name": "UIForm",
@@ -2028,6 +2243,22 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "required": true,
         "description": "Select options",
         "kind": "json",
+        "options": []
+      },
+      {
+        "name": "wrapLabels",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Wrap long selected labels and options within the control and popup.",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "fullWidth",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Fill the available width of the containing column.",
+        "kind": "boolean",
         "options": []
       },
       {
@@ -2882,6 +3113,48 @@ export const uiKitCatalog: UIComponentManifest[] = [
     }
   },
   {
+    "name": "UICommandPalette",
+    "category": "overlay",
+    "description": "UICommandPalette",
+    "source": "overlay/UICommandPalette.tsx",
+    "props": [
+      {
+        "name": "open",
+        "type": "boolean",
+        "required": true,
+        "description": "",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "onClose",
+        "type": "() => void",
+        "required": true,
+        "description": "",
+        "kind": "callback",
+        "options": []
+      },
+      {
+        "name": "items",
+        "type": "UICommandPaletteItem[]",
+        "required": true,
+        "description": "",
+        "kind": "json",
+        "options": []
+      },
+      {
+        "name": "placeholder",
+        "type": "string | undefined",
+        "required": false,
+        "description": "",
+        "kind": "string",
+        "options": []
+      }
+    ],
+    "examples": [],
+    "args": {}
+  },
+  {
     "name": "UIDrawer",
     "category": "overlay",
     "description": "UIDrawer component - Side panel overlay",
@@ -3258,7 +3531,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
       },
       {
         "name": "trigger",
-        "type": "\"click\" | \"hover\" | \"focus\" | undefined",
+        "type": "\"click\" | \"hover\" | \"focus\" | (\"click\" | \"hover\" | \"focus\")[] | undefined",
         "required": false,
         "description": "Trigger mode",
         "kind": "enum",

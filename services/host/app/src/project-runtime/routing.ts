@@ -11,6 +11,7 @@ import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import {
   isProjectRegistryError,
   projectErrorEnvelope,
+  resolveProjectExecutionContext,
 } from "@kb-labs/core-project-registry";
 import {
   ProjectRoutingError,
@@ -26,7 +27,7 @@ import { ProjectRuntimeError } from "./errors.js";
 import type { ProjectRuntimeManager } from "./manager.js";
 
 export interface ProjectRoutingOptions {
-  registry: Pick<IProjectRegistry, "get" | "list">;
+  registry: Pick<IProjectRegistry, "getById">;
   manager: ProjectRuntimeManager;
   logger: IContextLogger;
 }
@@ -47,50 +48,25 @@ export function createProjectRouting(
 
   return {
     async acquire(projectId: string): Promise<ProjectUpstream> {
-      // Exact id only: the registry's own lookup also accepts names and paths,
-      // which must not be addressable through a URL.
-      let views;
+      let context: Awaited<ReturnType<typeof resolveProjectExecutionContext>>;
       try {
-        views = (await registry.list()).projects;
+        context = await resolveProjectExecutionContext(registry, projectId);
       } catch (error) {
         if (isProjectRegistryError(error)) {
+          if (error.code === "KB_PROJECT_UNKNOWN") {
+            throw unknownProject(projectId, error.message);
+          }
           logger.error("Project registry unavailable", undefined, { code: error.code });
           throw new ProjectRoutingError(projectErrorEnvelope(error));
         }
         throw error;
       }
-      const view = views.find((candidate) => candidate.project.id === projectId);
-      if (!view) {
-        try {
-          await registry.get(projectId);
-        } catch (error) {
-          if (isProjectRegistryError(error)) {
-            if (error.code !== "KB_PROJECT_UNKNOWN") {
-              logger.error("Project registry contains an invalid project record", undefined, {
-                code: error.code,
-              });
-              throw new ProjectRoutingError(projectErrorEnvelope(error));
-            }
-          } else {
-            throw error;
-          }
-        }
-        throw unknownProject(projectId, "no such project id in the registry");
-      }
-      if (view.project.status !== "active") {
-        throw unknownProject(projectId, `the project is ${view.project.status}`);
-      }
-      if (!view.pathExists) {
-        throw unknownProject(
-          projectId,
-          "the registered folder does not exist (moved or deleted)",
-        );
-      }
 
       try {
         const lease = await manager.acquire({
-          id: view.project.id,
-          root: view.project.path,
+          id: context.projectId,
+          root: context.projectRoot,
+          ...(context.registrationId !== undefined ? { registrationId: context.registrationId } : {}),
         });
         return {
           host: lease.address.host,
@@ -104,6 +80,9 @@ export function createProjectRouting(
       } catch (error) {
         if (error instanceof ProjectRuntimeError) {
           throw new ProjectRoutingError(error.envelope);
+        }
+        if (isProjectRegistryError(error)) {
+          throw new ProjectRoutingError(projectErrorEnvelope(error));
         }
         throw error;
       }

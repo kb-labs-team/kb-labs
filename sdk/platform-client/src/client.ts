@@ -40,6 +40,7 @@ import { LLMProxy } from './adapters/llm.js';
 import { CacheProxy } from './adapters/cache.js';
 import { VectorStoreProxy } from './adapters/vector-store.js';
 import { AnalyticsProxy } from './adapters/analytics.js';
+import { ActivityClient } from './adapters/activity.js';
 
 export class KBPlatform {
   private readonly endpoint: string;
@@ -75,6 +76,11 @@ export class KBPlatform {
       5000,  // flushIntervalMs
       options.onError,
     );
+  }
+
+  /** Create a client bound to one registered project. */
+  activity(projectId: string): ActivityClient {
+    return new ActivityClient(this.endpoint, this.apiKey, projectId);
   }
 
   /**

@@ -6,7 +6,7 @@ import {
   kvStoreIPCOperations,
   platformAdapterTransportPolicy,
 } from '../ipc/adapter-contract.js';
-import { IPC_ADAPTER_ROUTES, resolveIPCAdapter } from '../ipc/adapter-route.js';
+import { IPC_ADAPTER_ROUTES, resolveIPCAdapter, resolveIPCMethod } from '../ipc/adapter-route.js';
 import { DocumentDatabaseProxy } from '../proxy/document-database-proxy.js';
 import { KVStoreProxy } from '../proxy/kv-store-proxy.js';
 import { createProxyPlatform } from '../proxy/create-proxy-platform.js';
@@ -77,6 +77,8 @@ describe('IPC adapter routes', () => {
     ) as Record<AdapterType, { adapterType: string }>;
 
     const platform = {
+      activityHost: adapters.activityHost,
+      analyticsReadHost: adapters.analyticsReadHost,
       vectorStore: adapters.vectorStore,
       cache: adapters.cache,
       config: adapters.config,
@@ -97,6 +99,16 @@ describe('IPC adapter routes', () => {
     for (const adapterType of Object.keys(IPC_ADAPTER_ROUTES) as AdapterType[]) {
       expect(resolveIPCAdapter(platform, adapterType)).toBe(adapters[adapterType]);
     }
+  });
+
+  it('limits analytics wire calls to publication methods and the governed read endpoint', () => {
+    const analytics = { track: () => {}, identify: () => {}, flush: () => {}, getEvents: () => {}, getDailyStats: () => {} };
+    expect(resolveIPCMethod('analytics', analytics, 'track')).toBe(analytics.track);
+    expect(() => resolveIPCMethod('analytics', analytics, 'getEvents')).toThrow();
+    expect(() => resolveIPCMethod('analytics', analytics, 'getDailyStats')).toThrow();
+    expect(() => resolveIPCMethod('analytics', analytics, 'setSource')).toThrow();
+    expect(resolveIPCMethod('analyticsReadHost', analytics, 'getEvents')).toBe(analytics.getEvents);
+    expect(() => resolveIPCMethod('analyticsReadHost', analytics, 'setSource')).toThrow();
   });
 
   it('fails explicitly when an optional adapter is not configured', () => {

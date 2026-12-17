@@ -35,4 +35,11 @@ describe('UIHeader', () => {
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
     expect(screen.queryByText('subtitle')).not.toBeInTheDocument();
   });
+
+  it('uses the shared page heading scale and keeps actions available on narrow layouts', () => {
+    render(<UIHeader title="Dashboard" actions={<UIButton>Create</UIButton>} />);
+    const heading = screen.getByRole('heading', { name: 'Dashboard' });
+    expect(heading).toHaveStyle({ fontSize: '20px', fontWeight: '600', lineHeight: '28px' });
+    expect(screen.getByRole('button', { name: 'Create' }).parentElement).toHaveStyle({ maxWidth: '100%' });
+  });
 });

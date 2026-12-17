@@ -5,12 +5,13 @@
 
 JOURNEY_HOST_PIDS=()
 JOURNEY_HOST_STATE=""
-JOURNEY_HOSTS_ADDED=0
 JOURNEY_PUBLISHER_ID=""
 JOURNEY_REGISTRY_HOST_URL=""
+JOURNEY_NATIVE_ORIGIN_URL=""
 JOURNEY_REGISTRY_STARTED=0
 JOURNEY_NATIVE_REGISTRY_PID=""
 JOURNEY_NATIVE_REGISTRY_STATE=""
+JOURNEY_NATIVE_REGISTRY_CHILD_PID_FILE=""
 # Same Verdaccio major as the `verdaccio` image in e2e/docker-compose.yml
 # (test_journey_compose.py keeps them equal).
 JOURNEY_NATIVE_VERDACCIO_SPEC="verdaccio@5"
@@ -19,23 +20,41 @@ JOURNEY_NATIVE_VERDACCIO_SPEC="verdaccio@5"
 # Verdaccio and the same e2e/verdaccio/config.yaml as a host process, with its
 # storage under a run-owned temp directory.
 journey_start_native_registry() {
-  local root="$KB_JOURNEY_WORKSPACE_SOURCE" temp_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}" port attempt
-  if [[ -n "$JOURNEY_NATIVE_REGISTRY_PID" ]] && kill -0 "$JOURNEY_NATIVE_REGISTRY_PID" 2>/dev/null; then
-    return 0
+  local root="$KB_JOURNEY_WORKSPACE_SOURCE" temp_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}" port attempt owner_state
+  if [[ -n "$JOURNEY_NATIVE_REGISTRY_PID" ]]; then
+    if journey_native_registry_owner_running "$JOURNEY_NATIVE_REGISTRY_PID"; then return 0; fi
+    owner_state="$(ps -p "$JOURNEY_NATIVE_REGISTRY_PID" -o stat= 2>/dev/null)"
+    owner_state="${owner_state//[[:space:]]/}"
+    if kill -0 "$JOURNEY_NATIVE_REGISTRY_PID" 2>/dev/null && [[ "$owner_state" != Z* ]]; then
+      echo "Refusing to reuse an unverified native registry owner process." >&2
+      return 1
+    fi
+    if ! journey_stop_native_registry; then return 1; fi
   fi
   JOURNEY_NATIVE_REGISTRY_STATE=$(mktemp -d "$temp_root/kb-journey-native-registry.XXXXXX")
   mkdir -p "$JOURNEY_NATIVE_REGISTRY_STATE/storage"
+  JOURNEY_NATIVE_REGISTRY_CHILD_PID_FILE="$JOURNEY_NATIVE_REGISTRY_STATE/verdaccio.pid"
   sed "s#/verdaccio/storage#$JOURNEY_NATIVE_REGISTRY_STATE/storage#g" "$root/e2e/verdaccio/config.yaml" \
     > "$JOURNEY_NATIVE_REGISTRY_STATE/config.yaml"
-  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-  npx --yes "$JOURNEY_NATIVE_VERDACCIO_SPEC" --config "$JOURNEY_NATIVE_REGISTRY_STATE/config.yaml" \
-    --listen "127.0.0.1:$port" > "$JOURNEY_NATIVE_REGISTRY_STATE/verdaccio.log" 2>&1 &
+  python3 "$root/e2e/journey/native_registry.py" \
+    --config "$JOURNEY_NATIVE_REGISTRY_STATE/config.yaml" \
+    --log "$JOURNEY_NATIVE_REGISTRY_STATE/verdaccio.log" \
+    --pid-file "$JOURNEY_NATIVE_REGISTRY_CHILD_PID_FILE" \
+    --port-file "$JOURNEY_NATIVE_REGISTRY_STATE/verdaccio.port" -- \
+    npx --yes "$JOURNEY_NATIVE_VERDACCIO_SPEC" --config "$JOURNEY_NATIVE_REGISTRY_STATE/config.yaml" \
+    --listen "127.0.0.1:0" &
   JOURNEY_NATIVE_REGISTRY_PID=$!
   for attempt in {1..90}; do
-    if curl --fail --silent "http://127.0.0.1:$port/-/ping" >/dev/null; then
+    if [[ -s "$JOURNEY_NATIVE_REGISTRY_STATE/verdaccio.port" ]]; then
+      port="$(cat "$JOURNEY_NATIVE_REGISTRY_STATE/verdaccio.port")"
+    else
+      port=""
+    fi
+    if [[ "$port" =~ ^[0-9]+$ ]] && kill -0 "$JOURNEY_NATIVE_REGISTRY_PID" 2>/dev/null \
+        && curl --fail --silent "http://127.0.0.1:$port/-/ping" >/dev/null; then
       JOURNEY_REGISTRY_HOST_URL="http://127.0.0.1:$port"
       export JOURNEY_REGISTRY_HOST_URL
-      echo "Journey registry: $JOURNEY_REGISTRY_HOST_URL (native Verdaccio, run-owned storage)." >&2
+      echo "Journey registry: $JOURNEY_REGISTRY_HOST_URL (owned Verdaccio process, loopback, run-owned storage)." >&2
       return 0
     fi
     if ! kill -0 "$JOURNEY_NATIVE_REGISTRY_PID" 2>/dev/null; then
@@ -48,13 +67,54 @@ journey_start_native_registry() {
   return 1
 }
 
+journey_native_registry_owner_running() {
+  local pid="$1" state command expected_owner="${2:-}"
+  if [[ -z "$expected_owner" ]]; then
+    expected_owner="$KB_JOURNEY_WORKSPACE_SOURCE/e2e/journey/native_registry.py"
+  fi
+  kill -0 "$pid" 2>/dev/null || return 1
+  state="$(ps -p "$pid" -o stat= 2>/dev/null)"
+  state="${state//[[:space:]]/}"
+  case "$state" in Z*|'') return 1 ;; esac
+  command="$(ps -p "$pid" -o command= 2>/dev/null)"
+  [[ "$command" == *"$expected_owner"* ]] || return 1
+  return 0
+}
+
 journey_stop_native_registry() {
-  local status=0 wait_status
+  local status=0 wait_status attempt owner_state
   if [[ -n "$JOURNEY_NATIVE_REGISTRY_PID" ]]; then
-    if kill -0 "$JOURNEY_NATIVE_REGISTRY_PID" 2>/dev/null && ! kill "$JOURNEY_NATIVE_REGISTRY_PID"; then
-      printf 'Could not stop native Verdaccio process %s. Next: kill -KILL %s\n' \
-        "$JOURNEY_NATIVE_REGISTRY_PID" "$JOURNEY_NATIVE_REGISTRY_PID" >&2
-      status=1
+    if journey_native_registry_owner_running "$JOURNEY_NATIVE_REGISTRY_PID"; then
+      if ! kill -TERM "$JOURNEY_NATIVE_REGISTRY_PID"; then
+        printf 'Could not signal the verified native registry owner process %s.\n' \
+          "$JOURNEY_NATIVE_REGISTRY_PID" >&2
+        return 1
+      fi
+    elif kill -0 "$JOURNEY_NATIVE_REGISTRY_PID" 2>/dev/null; then
+      owner_state="$(ps -p "$JOURNEY_NATIVE_REGISTRY_PID" -o stat= 2>/dev/null)"
+      owner_state="${owner_state//[[:space:]]/}"
+      case "$owner_state" in
+        Z*) : ;; # This is our unreaped direct child; wait reaps it without signalling its PID.
+        *)
+          printf 'Refusing to signal unverified native registry process %s.\n' \
+            "$JOURNEY_NATIVE_REGISTRY_PID" >&2
+          return 1
+          ;;
+      esac
+    fi
+    for attempt in {1..100}; do
+      if ! journey_native_registry_owner_running "$JOURNEY_NATIVE_REGISTRY_PID"; then break; fi
+      owner_state="$(ps -p "$JOURNEY_NATIVE_REGISTRY_PID" -o stat= 2>/dev/null)"
+      owner_state="${owner_state//[[:space:]]/}"
+      case "$owner_state" in Z*) break ;; esac
+      sleep 0.1
+    done
+    if journey_native_registry_owner_running "$JOURNEY_NATIVE_REGISTRY_PID" \
+        || kill -0 "$JOURNEY_NATIVE_REGISTRY_PID" 2>/dev/null \
+           && [[ "$(ps -p "$JOURNEY_NATIVE_REGISTRY_PID" -o stat= 2>/dev/null)" != *Z* ]]; then
+      printf 'Native registry owner did not finish its owned process-tree teardown; preserving %s.\n' \
+        "$JOURNEY_NATIVE_REGISTRY_STATE" >&2
+      return 1
     fi
     if wait "$JOURNEY_NATIVE_REGISTRY_PID" 2>/dev/null; then
       :
@@ -67,6 +127,13 @@ journey_stop_native_registry() {
     fi
     JOURNEY_NATIVE_REGISTRY_PID=""
   fi
+  if [[ -n "$JOURNEY_NATIVE_REGISTRY_CHILD_PID_FILE" \
+        && -e "$JOURNEY_NATIVE_REGISTRY_CHILD_PID_FILE" ]]; then
+    printf 'Native registry owner exited without removing its child identity record; preserving %s.\n' \
+      "$JOURNEY_NATIVE_REGISTRY_STATE" >&2
+    return 1
+  fi
+  JOURNEY_NATIVE_REGISTRY_CHILD_PID_FILE=""
   if [[ -n "$JOURNEY_NATIVE_REGISTRY_STATE" ]]; then
     rm -rf "$JOURNEY_NATIVE_REGISTRY_STATE"
     JOURNEY_NATIVE_REGISTRY_STATE=""
@@ -246,33 +313,93 @@ journey_stop_container_services() {
   return "$status"
 }
 
+journey_start_native_origin() {
+  local root port_file port attempt
+  journey_compose_require_workspace_source || return
+  root="$KB_JOURNEY_WORKSPACE_SOURCE"
+  if [[ -n "$JOURNEY_HOST_STATE" ]] && (( ${#JOURNEY_HOST_PIDS[@]} > 0 )) \
+      && kill -0 "${JOURNEY_HOST_PIDS[0]}" 2>/dev/null; then
+    return 0
+  fi
+  if [[ ! -s "$root/.journey/release/journey-candidate/release-index.json" ]]; then
+    echo "Journey candidate release index is missing under $root/.journey/release." >&2
+    return 1
+  fi
+  JOURNEY_HOST_STATE=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kb-journey-native-origin.XXXXXX")
+  port_file="$JOURNEY_HOST_STATE/origin.port"
+  python3 "$root/e2e/journey/native_origin.py" \
+    --root "$root/.journey/release" --port-file "$port_file" \
+    > "$JOURNEY_HOST_STATE/origin.log" 2>&1 &
+  JOURNEY_HOST_PIDS=("$!")
+
+  for attempt in {1..60}; do
+    if [[ -s "$port_file" ]]; then
+      port="$(cat "$port_file")"
+      if [[ "$port" =~ ^[0-9]+$ ]] \
+          && curl --fail --silent "http://127.0.0.1:$port/journey-candidate/release-index.json" >/dev/null; then
+        JOURNEY_NATIVE_ORIGIN_URL="http://127.0.0.1:$port"
+        export JOURNEY_NATIVE_ORIGIN_URL
+        export KB_CREATE_DOWNLOAD_BASE_URL="$JOURNEY_NATIVE_ORIGIN_URL"
+        echo "Journey candidate origin: $JOURNEY_NATIVE_ORIGIN_URL (loopback only)." >&2
+        return 0
+      fi
+    fi
+    if ! kill -0 "${JOURNEY_HOST_PIDS[0]}" 2>/dev/null; then
+      break
+    fi
+    sleep 1
+  done
+  echo "Native candidate origin did not become ready." >&2
+  printf 'Next: cat %q\n' "$JOURNEY_HOST_STATE/origin.log" >&2
+  journey_stop_native_origin || true
+  return 1
+}
+
+journey_stop_native_origin() {
+  local status=0 pid wait_status
+  for pid in ${JOURNEY_HOST_PIDS[@]+"${JOURNEY_HOST_PIDS[@]}"}; do
+    if kill -0 "$pid" 2>/dev/null && ! kill "$pid" 2>/dev/null; then
+      printf 'Could not stop native candidate origin process %s.\n' "$pid" >&2
+      status=1
+      continue
+    fi
+    if wait "$pid" 2>/dev/null; then
+      :
+    else
+      wait_status=$?
+      if (( wait_status != 143 && wait_status != 127 )); then
+        printf 'Native candidate origin exited with status %s.\n' "$wait_status" >&2
+        status=1
+      fi
+    fi
+  done
+  JOURNEY_HOST_PIDS=()
+  if [[ -n "$JOURNEY_HOST_STATE" ]]; then
+    rm -rf "$JOURNEY_HOST_STATE"
+    JOURNEY_HOST_STATE=""
+  fi
+  JOURNEY_NATIVE_ORIGIN_URL=""
+  unset JOURNEY_NATIVE_ORIGIN_URL KB_CREATE_DOWNLOAD_BASE_URL
+  return "$status"
+}
+
 journey_start_host_services() {
   local root
   journey_compose_require_workspace_source || return
   root="$KB_JOURNEY_WORKSPACE_SOURCE"
-  local temp_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
-  local host_line="127.0.0.1 origin"
   journey_start_registry
-  JOURNEY_HOST_STATE=$(mktemp -d "$temp_root/kb-journey-host-services.XXXXXX")
-
-  if ! sudo grep -Fqx "$host_line" /etc/hosts; then
-    sudo python3 -c 'from pathlib import Path; p=Path("/etc/hosts"); p.write_text(p.read_text()+"127.0.0.1 origin\n")'
-    JOURNEY_HOSTS_ADDED=1
-  fi
-
-  python3 -m http.server 8080 --directory "$root/.journey/release" > "$JOURNEY_HOST_STATE/origin.log" 2>&1 &
-  JOURNEY_HOST_PIDS+=("$!")
+  journey_start_native_origin || return
 
   local attempt
   for attempt in {1..60}; do
-    if curl --fail --silent http://127.0.0.1:8080/journey-candidate/release-index.json >/dev/null \
+    if curl --fail --silent "$JOURNEY_NATIVE_ORIGIN_URL/journey-candidate/release-index.json" >/dev/null \
       && curl --fail --silent "$JOURNEY_REGISTRY_HOST_URL/-/ping" >/dev/null; then
       PUBLISH_PACKAGES_DIR="$root/e2e/packages" VERDACCIO_URL="$JOURNEY_REGISTRY_HOST_URL" sh "$root/e2e/publisher/publish.sh"
       return
     fi
-    if ! kill -0 "${JOURNEY_HOST_PIDS[0]}" 2>/dev/null; then
+    if [[ -z "$JOURNEY_HOST_STATE" ]] || ! kill -0 "${JOURNEY_HOST_PIDS[0]}" 2>/dev/null; then
       echo "Candidate origin stopped before readiness." >&2
-      printf 'Next: cat %q\n' "$JOURNEY_HOST_STATE/origin.log" >&2
+      [[ -n "$JOURNEY_HOST_STATE" ]] && printf 'Next: cat %q\n' "$JOURNEY_HOST_STATE/origin.log" >&2
       return 1
     fi
     sleep 1
@@ -283,37 +410,11 @@ journey_start_host_services() {
 }
 
 journey_stop_host_services() {
-  local status=0 pid wait_status
-  for pid in ${JOURNEY_HOST_PIDS[@]+"${JOURNEY_HOST_PIDS[@]}"}; do
-    if kill -0 "$pid" 2>/dev/null; then
-      if ! kill "$pid" 2>/dev/null; then
-        printf 'Could not stop candidate service process %s. Next: kill -KILL %s\n' "$pid" "$pid" >&2
-        status=1
-        continue
-      fi
-    fi
-    if wait "$pid" 2>/dev/null; then
-      :
-    else
-      wait_status=$?
-      if (( wait_status != 143 && wait_status != 127 )); then
-        echo "Candidate service process $pid exited with status $wait_status." >&2
-        status=1
-      fi
-    fi
-  done
-  JOURNEY_HOST_PIDS=()
+  local status=0
+  if ! journey_stop_native_origin; then status=1; fi
   if ! journey_stop_registry; then
     echo "Could not stop the journey registry. Next: e2e/journey/run.sh --down" >&2
     status=1
-  fi
-  if (( JOURNEY_HOSTS_ADDED )); then
-    sudo python3 -c 'from pathlib import Path; p=Path("/etc/hosts"); line="127.0.0.1 origin"; p.write_text("".join(row for row in p.read_text().splitlines(keepends=True) if row.rstrip("\n") != line))'
-    JOURNEY_HOSTS_ADDED=0
-  fi
-  if [[ -n "$JOURNEY_HOST_STATE" ]]; then
-    rm -rf "$JOURNEY_HOST_STATE"
-    JOURNEY_HOST_STATE=""
   fi
   JOURNEY_REGISTRY_HOST_URL=""
   return "$status"

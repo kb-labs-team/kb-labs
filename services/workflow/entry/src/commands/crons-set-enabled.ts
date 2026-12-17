@@ -22,7 +22,7 @@ export function createCronEnabledCommand(enabled: boolean) {
           return workflowCommandError('KB_RUNTIME_INPUT_INVALID', normalized.message, `Run kb workflow crons ${action} --help to see the required arguments.`, { details: { field: normalized.field } });
         }
         try {
-          const client = new WorkflowDaemonClient();
+          const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
           const result = await setWorkflowCronEnabled(normalized.value, (request) => client.requestServiceOperation(request));
           if (!outputJson) {ctx.ui?.success?.(`Cron ${id} ${enabled ? 'enabled' : 'disabled'}`);}
           return result;

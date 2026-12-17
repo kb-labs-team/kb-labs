@@ -30,6 +30,8 @@ export function createAsyncTaskToolPack(taskMw: TaskMiddleware): ToolPack {
               description: { type: 'string', description: 'Short description of the task (for tracking).' },
               task: { type: 'string', description: 'Detailed task description for the sub-agent.' },
               preset: { type: 'string', enum: ['research', 'execute', 'review'], description: 'Sub-agent preset (default: "research").' },
+              tier: { type: 'string', enum: ['small', 'medium', 'large'], description: 'Requested model tier within the run limit.' },
+              reasoningEffort: { type: 'string', enum: ['low', 'medium', 'high'], description: 'Requested reasoning effort, when supported.' },
               budgetPercent: { type: 'number', description: 'Percent of remaining budget to allocate (1-100, default: 50).' },
             },
             required: ['description', 'task'],
@@ -44,6 +46,14 @@ export function createAsyncTaskToolPack(taskMw: TaskMiddleware): ToolPack {
         const presetId = (input.preset as SubAgentPreset) ?? 'research';
         const budgetPercent = (input.budgetPercent as number | undefined) ?? 50;
         const budgetFraction = Math.min(1, Math.max(0, budgetPercent / 100));
+        const tier = input.tier;
+        const reasoningEffort = input.reasoningEffort;
+        if (tier !== undefined && tier !== 'small' && tier !== 'medium' && tier !== 'large') {
+          return { success: false, error: 'Unsupported model tier' };
+        }
+        if (reasoningEffort !== undefined && reasoningEffort !== 'low' && reasoningEffort !== 'medium' && reasoningEffort !== 'high') {
+          return { success: false, error: 'Unsupported reasoning effort' };
+        }
 
         try {
           const asyncTask = await taskMw.submit(description, {
@@ -51,6 +61,8 @@ export function createAsyncTaskToolPack(taskMw: TaskMiddleware): ToolPack {
             preset: presetId,
             maxIterations: PRESET_MAX_ITERS[presetId] ?? 15,
             budgetFraction,
+            tier,
+            reasoningEffort,
           });
           return {
             success: true,

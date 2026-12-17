@@ -9,6 +9,7 @@
 import * as React from 'react';
 import { theme } from 'antd';
 import { UIBox } from '../primitives/UIBox';
+import styles from './UIPage.module.css';
 
 const { useToken } = theme;
 
@@ -70,18 +71,19 @@ export function UIPage({
   const style: React.CSSProperties = {
     maxWidth: maxWidthMap[width],
     margin: '0 auto',
-    padding: token.padding,
+    padding: 'var(--ui-page-padding, 24px)',
     ...(isDocument && {
       backgroundColor: token.colorBgContainer,
       borderRadius: token.borderRadiusLG,
-      boxShadow: token.boxShadow,
+      border: `1px solid ${token.colorBorderSecondary}`,
+      boxShadow: 'none',
     }),
     minHeight: isDocument ? undefined : '100%',
     ...customStyle,
   };
 
   return (
-    <UIBox as="main" className={className} style={style}>
+    <UIBox as="main" className={[styles.page, className].filter(Boolean).join(' ')} style={style}>
       {children}
     </UIBox>
   );

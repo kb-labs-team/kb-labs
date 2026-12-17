@@ -112,6 +112,7 @@ export function UIPageHeader({
           alignItems: 'flex-start',
           justifyContent: 'space-between',
           gap: token.marginSM,
+          flexWrap: 'wrap',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: token.marginSM, minWidth: 0 }}>
@@ -134,11 +135,11 @@ export function UIPageHeader({
                 style={{
                   margin: 0,
                   fontFamily: 'var(--font-heading)',
-                  fontSize: token.fontSizeHeading3,
-                  fontWeight: 700,
-                  letterSpacing: '-0.02em',
+                  fontSize: 20,
+                  fontWeight: 600,
+                  lineHeight: '28px',
+                  overflowWrap: 'anywhere',
                   color: token.colorTextHeading,
-                  lineHeight: 1.2,
                 }}
               >
                 {title}
@@ -161,7 +162,7 @@ export function UIPageHeader({
         </div>
 
         {actions && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: token.marginXS, flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: token.marginXS, flexShrink: 1, flexWrap: 'wrap', maxWidth: '100%' }}>
             {actions}
           </div>
         )}

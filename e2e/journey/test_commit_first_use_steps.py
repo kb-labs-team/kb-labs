@@ -6,11 +6,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from commit_first_use_steps import run_commit_first_use_steps
+from commit_first_use_steps import _find_plan, run_commit_first_use_steps
 from service_steps import Journey
 
 
 class CommitFirstUseJourneyTests(unittest.TestCase):
+    def test_preview_plan_must_be_the_top_level_commit_run_output_field(self):
+        plan = {"metadata": {"llmUsed": True}, "commits": []}
+
+        self.assertIs(_find_plan({"plan": plan, "applied": False}), plan)
+        self.assertIsNone(_find_plan({"diagnostics": {"plan": plan}, "applied": False}))
+        self.assertIsNone(_find_plan({"diagnostics": [{"plan": plan}], "applied": False}))
+
     def test_isolated_flow_claims_install_discovery_preview_and_removal(self):
         version = "2.120.1"
         calls = []
@@ -35,7 +42,8 @@ class CommitFirstUseJourneyTests(unittest.TestCase):
                 return result(command, 0, {"project": {"id": "prj_s350_test"}})
             if args[:2] == ["marketplace", "install"]:
                 lock["plugins"]["@kb-labs/commit"] = {
-                    "version": version, "integrity": "sha512-test", "enabled": True,
+                    "package": "@kb-labs/commit", "version": version,
+                    "integrity": "sha512-test", "enabled": True,
                 }
                 lock_path.write_text(json.dumps(lock), encoding="utf-8")
                 return result(command, 0, {"scope": "project", "installed": [

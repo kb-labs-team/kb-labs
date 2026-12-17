@@ -43,7 +43,7 @@ export default defineCommand<unknown, CLIInput<RunsApproveFlags>, unknown>({
       }
 
       try {
-        const client = new WorkflowDaemonClient();
+        const client = new WorkflowDaemonClient({ projectId: ctx.projectId });
 
         // Explicit target: --job-id + --step-id supplied directly.
         let jobId = flags?.['job-id'];

@@ -31,6 +31,7 @@ export interface RunCompletedMessage {
   payload: {
     runId: string;
     success: boolean;
+    stopped?: boolean;
     summary: string;
     durationMs: number;
     /** Session-wide cursor value for this event, for gap detection. */
@@ -65,6 +66,9 @@ export interface CorrectionAckMessage {
   type: 'correction:ack';
   payload: {
     correctionId: string;
+    runId: string;
+    sessionId: string;
+    applied: boolean;
     routedTo: string[]; // Agent IDs that received the correction
     reason: string;
   };
@@ -104,6 +108,12 @@ export interface ConversationSnapshotMessage {
     completedTurns: Turn[];
     /** Currently streaming turns */
     activeTurns: Turn[];
+    /** Live run owned by this session, when it can be stopped. */
+    activeRunId?: string;
+    runStatus?: 'running' | 'stopping';
+    recoveryStatus?: 'interrupted';
+    pendingMessages: PendingMessage[];
+    queueRevision: number;
     /** Total turns in session */
     totalTurns: number;
     /** Session-wide cursor value this snapshot was taken at. */
@@ -114,10 +124,37 @@ export interface ConversationSnapshotMessage {
   timestamp: number;
 }
 
+export interface PendingMessage {
+  id: string;
+  text: string;
+  /** Present only for a delivery created by the project thread tool. */
+  threadDelivery?: { senderId: string; lineage: string[]; policy: 'ask' | 'auto' | 'full' };
+}
+
+export interface QueueMutationResult {
+  outcome: 'queued' | 'updated' | 'deleted' | 'dispatching' | 'not_found' | 'unavailable';
+  pendingMessages: PendingMessage[];
+  queueRevision: number;
+}
+
+export interface SessionQueueMessage {
+  type: 'session:queue';
+  payload: { sessionId: string; pendingMessages: PendingMessage[]; queueRevision: number };
+  timestamp: number;
+}
+
+export interface SessionRunMessage {
+  type: 'session:run';
+  payload: { sessionId: string; runId: string; runStatus: 'running'; userTurn: Turn };
+  timestamp: number;
+}
+
 /**
  * Union of all server → client messages
  */
 export type ServerMessage =
+  | SessionQueueMessage
+  | SessionRunMessage
   | ConnectionReadyMessage
   | RunCompletedMessage
   | ErrorMessage
@@ -182,6 +219,7 @@ export type ClientMessage =
  * Request body for POST /run
  */
 export interface RunRequest {
+  mode?: 'execute' | 'plan';
   /** Task description */
   task: string;
   /** Agent ID to use (optional, defaults to orchestrator) */
@@ -190,10 +228,15 @@ export interface RunRequest {
   sessionId?: string;
   /** Working directory (optional) */
   workingDir?: string;
+  /** Materialize an isolated checkout for this run. */
+  workspace?: { mode: 'worktree'; sourceRef?: string };
+  toolPolicy?: { mode: 'ask' | 'auto' | 'full' };
   /** Verbose output */
   verbose?: boolean;
   /** LLM tier (small/medium/large) */
-  tier?: 'small' | 'medium' | 'large';
+  tier?: 'auto' | 'small' | 'medium' | 'large';
+  maxTier?: 'small' | 'medium' | 'large';
+  effort?: import('./types.js').ModelSettings['effort'];
   /** Auto escalate to higher tier when agent is stuck */
   enableEscalation?: boolean;
   /** Adaptive elevation of helper LLM nodes (small -> medium on risk signals) */
@@ -206,6 +249,7 @@ export interface RunRequest {
    * can reconcile its optimistic turn by id instead of text-matching.
    */
   clientId?: string;
+  attachments?: Array<{ name: string; mimeType: string; dataUrl: string }>;
 }
 
 /**
@@ -274,7 +318,7 @@ export interface StopResponse {
   /** Run ID */
   runId: string;
   /** Final status */
-  finalStatus: 'stopped' | 'already_completed' | 'not_found';
+  finalStatus: 'stopping' | 'already_completed' | 'not_found';
 }
 
 /**
@@ -284,7 +328,7 @@ export interface RunStatusResponse {
   /** Run ID */
   runId: string;
   /** Current status */
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'stopped';
+  status: 'pending' | 'running' | 'stopping' | 'completed' | 'failed' | 'stopped';
   /** Task description */
   task: string;
   /** Start time */

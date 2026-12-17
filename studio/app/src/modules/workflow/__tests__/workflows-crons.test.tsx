@@ -5,7 +5,7 @@ import WorkflowsCrons from '../pages/WorkflowsCrons.js';
 const hooks = vi.hoisted(() => ({
   useData: vi.fn(),
   useMutateData: vi.fn(),
-  useWorkflowProject: vi.fn(),
+  useProjectContext: vi.fn(),
   component: (name: string) => Object.assign(() => null, { displayName: name }),
 }));
 
@@ -17,8 +17,8 @@ vi.mock('@kb-labs/studio-ui-kit', () => ({
 }));
 vi.mock('@kb-labs/studio-hooks', () => ({ useData: hooks.useData, useMutateData: hooks.useMutateData }));
 
-vi.mock('../components/shared/WorkflowProjectPicker.js', () => ({
-  useWorkflowProject: hooks.useWorkflowProject,
+vi.mock('@/providers/project-context-provider', () => ({
+  useProjectContext: hooks.useProjectContext,
 }));
 
 type Cron = {
@@ -34,8 +34,7 @@ type Cron = {
 function cronTable(): { columns: Array<{ key: string; render: (...args: never[]) => React.ReactNode }> } {
   const root = WorkflowsCrons() as React.ReactElement<{ children: React.ReactNode }>;
   const children = React.Children.toArray(root.props.children) as React.ReactElement[];
-  const tableCard = children[2] as React.ReactElement<{ children: React.ReactNode }>;
-  const table = React.Children.toArray(tableCard.props.children)[0] as React.ReactElement;
+  const table = children[1] as React.ReactElement;
   return table.props as ReturnType<typeof cronTable>;
 }
 
@@ -49,7 +48,7 @@ function childText(node: React.ReactNode): string {
 describe('WorkflowsCrons', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    hooks.useWorkflowProject.mockReturnValue({ projectId: 'project-a', picker: null, hasProjects: true });
+    hooks.useProjectContext.mockReturnValue({ projectId: 'project-a' });
     hooks.useData.mockReturnValue({ data: { crons: [] }, isLoading: false, refetch: vi.fn() });
   });
 
@@ -63,12 +62,27 @@ describe('WorkflowsCrons', () => {
       nextFireAt: '2026-01-02T02:00:00Z',
     };
 
-    expect(childText(find('schedule').render(pluginCron.schedule as never))).toContain('0 2 * * *');
-    expect(childText(find('target').render(pluginCron.target as never))).toContain('release:publish');
-    expect(childText(find('enabled').render(pluginCron.enabled as never))).toContain('Enabled');
-    expect(childText(find('lastRun').render(pluginCron.lastRun as never))).toContain('success');
-    expect(childText(find('nextFireAt').render(pluginCron.nextFireAt as never))).not.toBe('-');
-    expect(find('action').render(undefined as never, pluginCron as never)).toMatchObject({ props: { children: 'Read only' } });
+    expect(childText(find('schedule').render(pluginCron.schedule as never, pluginCron as never))).toContain('Every day at 02:00');
+    expect(childText(find('schedule').render(pluginCron.schedule as never, pluginCron as never))).toContain('0 2 * * *');
+    expect(childText(find('id').render(pluginCron.id as never, pluginCron as never))).toContain('release:publish');
+    expect(childText(find('enabled').render(pluginCron.enabled as never, pluginCron as never))).toContain('Enabled');
+    expect(childText(find('enabled').render(pluginCron.enabled as never, pluginCron as never))).toContain('SUCCESS');
+    expect(childText(find('action').render(undefined as never, pluginCron as never))).toContain('Read only');
+    expect(childText(find('schedule').render('0 9 * * 1-5' as never, pluginCron as never))).toContain('Weekdays at 09:00');
+    expect(childText(find('schedule').render('0 9 * * 1' as never, pluginCron as never))).toContain('Mondays at 09:00');
+  });
+
+  it('uses the shared project context without rendering a page-local project selector', () => {
+    const root = WorkflowsCrons() as React.ReactElement<{ children: React.ReactNode }>;
+    const children = React.Children.toArray(root.props.children) as React.ReactElement[];
+    const header = children[0] as React.ReactElement<{ actions?: React.ReactNode }>;
+
+    expect(hooks.useProjectContext).toHaveBeenCalledOnce();
+    expect(header.props.actions).toMatchObject({ props: { 'aria-label': 'Refresh schedules' } });
+    expect(hooks.useData).toHaveBeenCalledWith(
+      '/v1/projects/project-a/workflow/crons',
+      { enabled: true },
+    );
   });
 
   it('sends the selected user cron toggle and refreshes the list', async () => {
@@ -79,7 +93,8 @@ describe('WorkflowsCrons', () => {
     const userCron: Cron = {
       id: 'nightly', source: 'user', schedule: '0 2 * * *', target: { workflow: 'release' }, enabled: true,
     };
-    const toggleElement = cronTable().columns.find(column => column.key === 'action')!.render(undefined as never, userCron as never) as React.ReactElement;
+    const action = cronTable().columns.find(column => column.key === 'action')!.render(undefined as never, userCron as never) as React.ReactElement<{ children: React.ReactNode }>;
+    const toggleElement = React.Children.toArray(action.props.children).find((child): child is React.ReactElement => React.isValidElement(child) && typeof child.type === 'function' && child.type.name === 'CronToggle')!;
     const toggle = toggleElement.type as (props: { projectId: string; cron: Cron; onSuccess: () => void }) => React.ReactElement;
     const button = toggle(toggleElement.props as { projectId: string; cron: Cron; onSuccess: () => void });
     await (button.props as { onClick: () => Promise<void> }).onClick();

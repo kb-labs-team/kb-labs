@@ -42,7 +42,7 @@ export { getLoggerMetadataFromHost } from "./logger-metadata.js";
 
 // Permissions
 export type { PermissionSpec } from "./permissions.js";
-export { DEFAULT_PERMISSIONS } from "./permissions.js";
+export { DEFAULT_PERMISSIONS, restrictActivityPermissions, restrictAnalyticsReadPermissions } from "./permissions.js";
 export { matchesPermissionPattern } from "./permission-pattern.js";
 
 // CLI manifest declarations
@@ -327,6 +327,11 @@ export type {
   StudioConfig,
   StudioPageEntry,
   StudioMenuEntry,
+  StudioPanelEntry,
+  StudioPanelDestination,
+  StudioPanelProps,
+  StudioAttention,
+  StudioAttentionModule,
   StudioPluginEntryV2,
   StudioRegistryV2,
 } from "./studio.js";

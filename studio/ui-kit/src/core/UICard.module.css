@@ -1,47 +1,111 @@
 .card {
-  --card-accent: var(--border-primary);
-  box-shadow: 0 1px 2px var(--shadow);
-  transition: box-shadow 200ms ease, transform 200ms ease, border-color 200ms ease;
-  position: relative;
+  --card-inset: 16px;
+  --card-heading-gap: 12px;
+  background: var(--bg-secondary, transparent);
+  border-color: var(--border-primary, currentColor);
+  border-radius: 8px;
+  box-shadow: none;
+  transition: border-color 120ms ease;
 }
 
-.sizeSm :global(.ant-card-head) {
-  min-height: 40px;
-  padding-inline: 16px;
+.card:global(.ant-card-borderless) {
+  background: transparent;
 }
 
-.sizeSm :global(.ant-card-body) {
-  padding: 16px;
+.card :global(.ant-card-head) {
+  min-height: 0;
+  padding: var(--card-inset) var(--card-inset) 0;
+  border-bottom: 0;
+  background: transparent;
 }
 
-.sizeLg :global(.ant-card-head) {
-  min-height: 64px;
-  padding-inline: 28px;
+.card :global(.ant-card-head-wrapper) {
+  align-items: flex-start;
+  gap: 12px;
 }
 
-.sizeLg :global(.ant-card-body) {
-  padding: 28px;
+.card :global(.ant-card-head-title) {
+  padding: 0;
+  white-space: normal;
+  overflow: visible;
 }
 
-.card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 16px;
-  right: 16px;
-  height: 2px;
-  border-radius: 0 0 2px 2px;
-  background: var(--card-accent);
-  opacity: 0;
-  transition: opacity 200ms ease;
+.card :global(.ant-card-extra) {
+  padding: 0;
 }
 
-.card.accented::before {
-  opacity: 1;
+.card :global(.ant-card-body) {
+  padding: var(--card-inset);
 }
 
-.card.hoverable:hover {
-  box-shadow: 0 8px 20px -4px var(--shadow-hover);
-  border-color: var(--border-secondary);
-  transform: translateY(-1px);
+.card :global(.ant-card-head + .ant-card-body) {
+  padding-top: var(--card-heading-gap);
+}
+
+.card :global(.ant-card-actions),
+.card :global(.ant-card-actions > li) {
+  background: transparent;
+  border-color: var(--border-primary, currentColor);
+}
+
+.titleGroup {
+  min-width: 0;
+}
+
+.title {
+  color: var(--text-primary, inherit);
+  font-family: var(--font-heading, inherit);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.subtitle {
+  margin-top: 2px;
+  color: var(--text-secondary, inherit);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+}
+
+.footer {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-primary, currentColor);
+}
+
+.sizeSm {
+  --card-inset: 12px;
+  --card-heading-gap: 8px;
+}
+
+.sizeLg {
+  --card-inset: 24px;
+  --card-heading-gap: 16px;
+}
+
+.success { --card-accent: var(--success); }
+.warning { --card-accent: var(--warning); }
+.error { --card-accent: var(--error); }
+.info { --card-accent: var(--info); }
+
+.card.success,
+.card.warning,
+.card.error,
+.card.info {
+  border-color: color-mix(in srgb, var(--card-accent) 32%, var(--border-primary));
+}
+
+.hoverable:hover {
+  border-color: var(--border-secondary, currentColor);
+}
+
+.hoverable:focus-visible,
+.hoverable:focus-within {
+  outline: 2px solid var(--link, currentColor);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card { transition: none; }
 }

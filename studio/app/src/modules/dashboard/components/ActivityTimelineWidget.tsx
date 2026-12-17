@@ -3,6 +3,7 @@ import { UICard, UISegmented, UISkeletonChart } from '@kb-labs/studio-ui-kit';
 import { UIAreaChart, useChartColors } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { useMetricsHistory } from '@kb-labs/studio-data-client';
+import { mergeMetricHistory } from './activity-timeline-data';
 
 type TimeRange = '1m' | '5m' | '10m' | '30m';
 
@@ -36,52 +37,23 @@ export function ActivityTimelineWidget() {
     interval: '5s',
   });
 
-  // Transform data for chart
+  // The collector stores cumulative counters. Keep timestamps that appear in
+  // either series, but leave a missing series value absent instead of inventing 0.
   const chartData = React.useMemo(() => {
     if (!requestsQuery.data || !errorsQuery.data) {return [];}
-
-    // Merge requests and errors by timestamp
-    const dataMap = new Map<number, { time: string; Requests: number; Errors: number }>();
-
-    for (const point of requestsQuery.data) {
-      const time = new Date(point.timestamp).toLocaleTimeString('en-US', {
-        hour12: false,
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      });
-      dataMap.set(point.timestamp, { time, Requests: point.value, Errors: 0 });
-    }
-
-    for (const point of errorsQuery.data) {
-      const existing = dataMap.get(point.timestamp);
-      if (existing) {
-        existing.Errors = point.value;
-      }
-    }
-
-    return Array.from(dataMap.values());
+    return mergeMetricHistory(requestsQuery.data, errorsQuery.data);
   }, [requestsQuery.data, errorsQuery.data]);
 
   // Current values for legend
-  const currentRequests = requestsQuery.data?.[requestsQuery.data.length - 1]?.value ?? 0;
-  const currentErrors = errorsQuery.data?.[errorsQuery.data.length - 1]?.value ?? 0;
+  const currentRequests = requestsQuery.data?.[requestsQuery.data.length - 1]?.value;
+  const currentErrors = errorsQuery.data?.[errorsQuery.data.length - 1]?.value;
 
   const config = {
     xField: 'time',
     yField: 'value',
     colorField: 'type',
     height: 250,
-    smooth: true,
-    style: {
-      fillOpacity: 0.3,
-    },
     axis: {
-      x: {
-        label: {
-          autoRotate: true,
-        },
-      },
       y: {
         label: {
           formatter: (v: string) => {
@@ -94,11 +66,11 @@ export function ActivityTimelineWidget() {
     },
     legend: false,
     tooltip: {
-      title: (d: any) => d.time,
+      title: (d: { time: string }) => d.time,
       items: [
-        (d: any) => ({
+        (d: { type: string; value?: number }) => ({
           name: d.type,
-          value: d.value?.toLocaleString() ?? 0,
+          value: d.value === undefined || !Number.isFinite(d.value) ? 'Unavailable' : d.value.toLocaleString(),
           color: colorMap[d.type],
         }),
       ],
@@ -107,8 +79,8 @@ export function ActivityTimelineWidget() {
 
   // Transform to multi-series format
   const multiSeriesData = chartData.flatMap(point => [
-    { time: point.time, type: 'Requests', value: point.Requests },
-    { time: point.time, type: 'Errors', value: point.Errors },
+    ...(point.Requests === undefined ? [] : [{ time: point.time, type: 'Requests', value: point.Requests }]),
+    ...(point.Errors === undefined ? [] : [{ time: point.time, type: 'Errors', value: point.Errors }]),
   ]);
 
   const isLoading = requestsQuery.isLoading || errorsQuery.isLoading;
@@ -118,7 +90,7 @@ export function ActivityTimelineWidget() {
     <UICard
       title={
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span>Requests & Errors</span>
+          <span>Project REST Request History</span>
           <UISegmented
             options={Object.entries(TIME_RANGE_CONFIG).map(([key, cfg]) => ({
               label: cfg.label,
@@ -130,7 +102,6 @@ export function ActivityTimelineWidget() {
           />
         </div>
       }
-      styles={{ body: { padding: '16px' } }}
     >
       {isLoading ? (
         <UISkeletonChart height={250} series={2} label="Loading request metrics" />
@@ -157,7 +128,7 @@ export function ActivityTimelineWidget() {
                 backgroundColor: requestsColor,
               }} />
               <span style={{ fontSize: 13, fontWeight: 500 }}>
-                Requests ({currentRequests.toLocaleString()})
+                Requests (cumulative {currentRequests?.toLocaleString() ?? 'unavailable'})
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -169,7 +140,7 @@ export function ActivityTimelineWidget() {
                 backgroundColor: errorsColor,
               }} />
               <span style={{ fontSize: 13, fontWeight: 500 }}>
-                Errors ({currentErrors.toLocaleString()})
+                Errors (cumulative {currentErrors?.toLocaleString() ?? 'unavailable'})
               </span>
             </div>
           </div>

@@ -211,6 +211,27 @@ if (( ! no_build )); then
   e2e/journey/prepare-candidate.sh
 fi
 
+if [[ -z "$compose_action" ]]; then
+  candidate_index="$ROOT/.journey/release/journey-candidate/release-index.json"
+  if [[ ! -s "$candidate_index" ]]; then
+    echo "Journey release candidate index is missing: $candidate_index" >&2
+    exit 1
+  fi
+  export KB_JOURNEY_EXPECTED_SOURCE_COMMIT="$KB_JOURNEY_GIT_REVISION"
+  source_tree="$(git -C "$ROOT" rev-parse "$KB_JOURNEY_EXPECTED_SOURCE_COMMIT^{tree}")"
+  candidate_identity="$(python3 "$ROOT/e2e/journey/candidate_provenance.py" verify \
+    --root "$ROOT" --expected-commit "$KB_JOURNEY_EXPECTED_SOURCE_COMMIT" --expected-tree "$source_tree")"
+  identity_fields="$(python3 -c '
+import json, sys
+identity = json.load(sys.stdin)
+print("\t".join(identity[key] for key in ("sourceTree", "releaseIndexSha256", "releaseDigest", "inventorySha256")))
+' <<< "$candidate_identity")"
+  IFS=$'\t' read -r KB_JOURNEY_EXPECTED_SOURCE_TREE KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256 \
+    KB_JOURNEY_EXPECTED_RELEASE_DIGEST KB_JOURNEY_EXPECTED_INVENTORY_SHA256 <<< "$identity_fields"
+  export KB_JOURNEY_EXPECTED_SOURCE_TREE KB_JOURNEY_EXPECTED_RELEASE_INDEX_SHA256 \
+    KB_JOURNEY_EXPECTED_RELEASE_DIGEST KB_JOURNEY_EXPECTED_INVENTORY_SHA256
+fi
+
 start_container_monitor() {
   python3 e2e/journey/container_outcomes.py --monitor "$1" --report-dir .journey/reports &
   ACTIVE_MONITORS+=("$!")

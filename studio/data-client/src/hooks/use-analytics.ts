@@ -15,7 +15,7 @@ import type { EventsQuery } from '../contracts/analytics';
  */
 export function useAnalyticsEvents(source: AnalyticsDataSource, query?: EventsQuery) {
   return useQuery({
-    queryKey: ['analytics', 'events', query],
+    queryKey: ['analytics', source.projectId, 'events', query],
     queryFn: () => source.getEvents(query),
     refetchInterval: 30000, // Auto-refresh every 30s
     staleTime: 25000, // Consider data stale after 25s
@@ -30,7 +30,7 @@ export function useAnalyticsEvents(source: AnalyticsDataSource, query?: EventsQu
  */
 export function useAnalyticsStats(source: AnalyticsDataSource) {
   return useQuery({
-    queryKey: ['analytics', 'stats'],
+    queryKey: ['analytics', source.projectId, 'stats'],
     queryFn: () => source.getStats(),
     refetchInterval: 30000, // Auto-refresh every 30s
     staleTime: 25000,
@@ -45,7 +45,7 @@ export function useAnalyticsStats(source: AnalyticsDataSource) {
  */
 export function useAnalyticsBufferStatus(source: AnalyticsDataSource) {
   return useQuery({
-    queryKey: ['analytics', 'buffer'],
+    queryKey: ['analytics', source.projectId, 'buffer'],
     queryFn: () => source.getBufferStatus(),
     refetchInterval: 10000, // Auto-refresh every 10s
     staleTime: 8000,
@@ -60,7 +60,7 @@ export function useAnalyticsBufferStatus(source: AnalyticsDataSource) {
  */
 export function useAnalyticsDlqStatus(source: AnalyticsDataSource) {
   return useQuery({
-    queryKey: ['analytics', 'dlq'],
+    queryKey: ['analytics', source.projectId, 'dlq'],
     queryFn: () => source.getDlqStatus(),
     refetchInterval: 15000, // Auto-refresh every 15s
     staleTime: 12000,

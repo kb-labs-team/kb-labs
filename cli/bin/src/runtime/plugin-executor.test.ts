@@ -52,6 +52,7 @@ describe('plugin executor adapter errors', () => {
 
     const exitCode = await executePlugin({
       context: { cwd: '/project', presenter: {} } as Parameters<typeof executePlugin>[0]['context'],
+      projectId: 'prj_bound1234567890',
       env: {},
       commandId: 'agent:run',
       argv: [],
@@ -63,6 +64,7 @@ describe('plugin executor adapter errors', () => {
     expect(exitCode).toBe(0);
     expect(executeCommandV3).toHaveBeenCalledWith(expect.objectContaining({
       flags: { task: 'inspect only', budget: 12_000 },
+      projectId: 'prj_bound1234567890',
     }));
     executeCommandV3.mockReset();
   });

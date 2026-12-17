@@ -91,6 +91,16 @@ func CatalogWithTarballURLs(source catalog.Catalog) catalog.Catalog {
 // and generates the remaining package archives through PackageTarball.
 func SealCatalogWithArchives(source catalog.Catalog, archives map[string][]byte) (catalog.Catalog, error) {
 	WithSyntheticServiceSelection(&source)
+	for i := range source.Platforms {
+		if source.Platforms[i].AdapterRefs != nil {
+			continue
+		}
+		for _, adapter := range source.Adapters {
+			source.Platforms[i].AdapterRefs = append(source.Platforms[i].AdapterRefs, catalog.AdapterRef{
+				ID: adapter.ID, Package: adapter.Package, Version: adapter.Version, SHA256: adapter.SHA256,
+			})
+		}
+	}
 	packages := make(map[string]artifacts.PackageManifestInput)
 	add := func(name, version string) {
 		if name == "" || version == "" {
@@ -215,6 +225,12 @@ func setPackageSHA256(source *catalog.Catalog, name, version, digest string) {
 		}
 		for memberIndex := range platform.Members {
 			set(&platform.Members[memberIndex])
+		}
+		for refIndex := range platform.AdapterRefs {
+			ref := &platform.AdapterRefs[refIndex]
+			if ref.Package == name && ref.Version == version {
+				ref.SHA256 = digest
+			}
 		}
 	}
 	for index := range source.SDKs {

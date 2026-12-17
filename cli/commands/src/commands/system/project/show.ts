@@ -4,13 +4,13 @@ import { defineSystemCommand, type CommandResult } from '@kb-labs/shared-command
 import { getContextCwd } from '@kb-labs/shared-cli-ui';
 import { generateExamples } from '../../../utils/generate-examples';
 import type { ProjectSummary } from '@kb-labs/core-contracts';
-import { requireProjectContext } from '@kb-labs/core-runtime';
+import { resolveProjectRoot } from '@kb-labs/core-workspace';
 import {
-  findProjectContainingPath,
+  createProjectRegistry,
   projectErrorEnvelope,
   showProject,
 } from '@kb-labs/core-project-registry';
-import { failWithEnvelope, openRegistry, projectRef } from './project-support';
+import { failWithEnvelope, projectRef } from './project-support';
 
 type ShowFlags = {
   json: { type: 'boolean'; description?: string };
@@ -41,15 +41,13 @@ export const projectShow = defineSystemCommand<ShowFlags, ProjectShowResult>({
   async handler(ctx, argv, flags) {
     const json = Boolean(flags.json);
     try {
-      const registry = openRegistry();
+      const env = { KB_HOME: ctx.runtime.env('KB_HOME') };
+      const registry = createProjectRegistry({ env });
       const cwd = getContextCwd(ctx);
       let ref = argv[0] === undefined ? undefined : projectRef(argv[0], cwd);
       if (ref === undefined) {
-        const match = await findProjectContainingPath(registry, cwd);
-        if (!match) {
-          requireProjectContext(undefined, cwd);
-        }
-        ref = match.project.id;
+        const owner = await resolveProjectRoot({ cwd, env });
+        ref = owner.projectId;
       }
       const project = await showProject(registry, ref);
       if (!json) {

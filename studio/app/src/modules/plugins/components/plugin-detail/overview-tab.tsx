@@ -18,7 +18,7 @@ export interface OverviewTabProps {
 export function OverviewTab({ plugin, readmeContent, readmeLoading, readmeError }: OverviewTabProps) {
   const { manifest } = plugin;
   const display = manifest.display;
-  const hasDetails = display?.author || plugin.discoveredAt || plugin.buildTimestamp;
+  const hasDetails = Boolean(manifest.id || display?.author || plugin.discoveredAt || plugin.buildTimestamp);
 
   return (
     <UISpace direction="vertical" size="large" style={{ width: '100%' }}>

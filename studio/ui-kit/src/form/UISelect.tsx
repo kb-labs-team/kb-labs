@@ -12,6 +12,7 @@ import type { SelectProps as AntSelectProps } from 'antd';
 import { UIFlex } from '../primitives/UIFlex';
 import { toAntSize } from '../core/UISize';
 import type { UICompatibleSize } from '../core/UISize';
+import styles from './UISelect.module.css';
 
 export interface UISelectOption {
   /** Option label */
@@ -29,6 +30,10 @@ export interface UISelectOption {
 export interface UISelectProps extends Omit<AntSelectProps, 'options' | 'onChange' | 'size'> {
   /** Select options */
   options: UISelectOption[];
+  /** Wrap long selected labels and options within the control and popup. */
+  wrapLabels?: boolean;
+  /** Fill the available width of the containing column. */
+  fullWidth?: boolean;
   /** Selected value */
   value?: string | number | (string | number)[];
   /** Default value */
@@ -74,6 +79,11 @@ export interface UISelectProps extends Omit<AntSelectProps, 'options' | 'onChang
  */
 export function UISelect({
   options = [],
+  fullWidth = false,
+  wrapLabels = false,
+  className,
+  classNames,
+  virtual,
   value,
   defaultValue,
   placeholder,
@@ -84,6 +94,7 @@ export function UISelect({
   mode,
   size,
   onChange,
+  style,
   ...rest
 }: UISelectProps) {
   // Transform options to support icon + description
@@ -105,6 +116,13 @@ export function UISelect({
 
   return (
     <AntSelect
+      className={[className, wrapLabels && styles.wrapLabels].filter(Boolean).join(' ')}
+      classNames={wrapLabels ? {
+        ...classNames,
+        popup: { ...classNames?.popup, root: [classNames?.popup?.root, styles.wrapPopup].filter(Boolean).join(' ') },
+      } : classNames}
+      virtual={wrapLabels ? false : virtual}
+      style={{ ...(fullWidth ? { width: '100%' } : {}), ...style }}
       options={transformedOptions}
       value={value}
       defaultValue={defaultValue}

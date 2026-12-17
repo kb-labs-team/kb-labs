@@ -61,12 +61,6 @@
   padding-top: 4px !important;
 }
 
-/* Menu items — pill shape */
-.ant-menu-item,
-.ant-menu-submenu-title {
-  border-radius: 8px !important;
-}
-
 /* Ant Empty's simple SVG computes colors from Ant tokens in JavaScript.
    Our tokens are CSS var() references, which FastColor cannot resolve and
    can turn into black fills in dark mode. Bind the illustration to theme vars. */
@@ -87,145 +81,32 @@
   background: var(--bg-sidebar) !important;
 }
 
-/* Active menu item styles */
+/* Keep the current destination distinct from transient hover and focus. */
 .menu-item-active,
 .ant-menu-item-selected {
-  background-color: var(--accent-subtle) !important;
-  color: var(--link) !important;
+  font-weight: 500;
 }
 
-.ant-menu-item-selected > .ant-menu-title-content {
-  color: var(--link) !important;
-}
-
-/* Submenu title should stay normal when child is selected */
 .ant-menu-submenu-selected > .ant-menu-submenu-title {
-  background-color: transparent !important;
-  color: var(--text-primary) !important;
+  color: var(--text-primary);
 }
 
-/* But allow hover on submenu title even when child is selected */
-.ant-menu-submenu-selected > .ant-menu-submenu-title:hover {
-  background-color: var(--bg-hover) !important;
-  color: var(--text-primary) !important;
+.ant-btn:focus-visible,
+.ant-menu-item:focus-visible,
+.ant-tabs-tab-btn:focus-visible,
+.ant-segmented-item:focus-within:has(:focus-visible) {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
 }
 
-/* Dark theme menu */
-.dark .menu-item-active,
-.dark .ant-menu-item-selected {
-  background-color: rgba(96, 165, 250, 0.25) !important;
-  color: var(--link) !important;
+.ant-table-cell,
+.ant-descriptions-item-content {
+  font-variant-numeric: tabular-nums;
 }
 
-.dark .ant-menu-item-selected > .ant-menu-title-content {
-  color: var(--link) !important;
-}
-
-.dark .ant-menu-submenu-selected > .ant-menu-submenu-title {
-  background-color: transparent !important;
-  color: var(--text-primary) !important;
-}
-
-.dark .ant-menu-submenu-selected > .ant-menu-submenu-title:hover {
-  background-color: var(--bg-hover) !important;
-  color: var(--text-primary) !important;
-}
-
-/* Fix radio button text color when checked */
-.ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) {
-  color: var(--text-inverse) !important;
-}
-
-.ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) span {
-  color: var(--text-inverse) !important;
-}
-
-/* Fix pagination active page number text color (same blue as its bg otherwise) */
-.ant-pagination-item-active a {
-  color: var(--text-inverse) !important;
-}
-
-/* Fix dropdown menu selected item */
 .ant-dropdown-menu-item-selected,
 .ant-dropdown-menu-submenu-title-selected {
-  background-color: var(--accent-subtle) !important;
-  color: var(--link) !important;
-}
-
-.ant-dropdown-menu-item-selected .ant-dropdown-menu-title-content,
-.ant-dropdown-menu-submenu-title-selected .ant-dropdown-menu-title-content {
-  color: var(--link) !important;
-}
-
-/* Dark theme dropdown */
-.dark .ant-dropdown-menu-item-selected,
-.dark .ant-dropdown-menu-submenu-title-selected {
-  background-color: rgba(96, 165, 250, 0.15) !important;
-  color: var(--link-hover) !important;
-}
-
-.dark .ant-dropdown-menu-item-selected .ant-dropdown-menu-title-content,
-.dark .ant-dropdown-menu-submenu-title-selected .ant-dropdown-menu-title-content {
-  color: var(--link-hover) !important;
-}
-
-/* Dark theme improvements */
-.dark {
-  /* Better card shadows with subtle white glow for elevation */
-  .ant-card {
-    box-shadow: 0 1px 3px var(--shadow), 0 0 0 1px var(--shadow-elevated);
-  }
-
-  .ant-card:hover {
-    box-shadow: 0 2px 8px var(--shadow-hover), 0 0 0 1px var(--shadow-elevated);
-  }
-
-  /* Better dropdown shadows */
-  .ant-dropdown,
-  .ant-popover,
-  .ant-select-dropdown {
-    box-shadow: 0 4px 16px var(--shadow), 0 0 0 1px var(--shadow-elevated) !important;
-  }
-
-  /* Better button hover states */
-  .ant-btn:not(.ant-btn-primary):not(.ant-btn-text):hover {
-    background-color: var(--bg-hover) !important;
-    border-color: var(--border-secondary) !important;
-  }
-
-  /* Fix table row hover being too dark (only body rows, not header) */
-  .ant-table-tbody > tr.ant-table-row:hover > td {
-    background-color: var(--bg-hover) !important;
-  }
-
-  /* Fix table header hover - should stay same color */
-  .ant-table-thead > tr > th:hover {
-    background-color: var(--bg-tertiary) !important;
-  }
-
-  /* Better link contrast */
-  a:not(.ant-btn) {
-    color: var(--link);
-  }
-
-  a:not(.ant-btn):hover {
-    color: var(--link-hover);
-  }
-
-  /* Fix link button visibility in dark theme */
-  .ant-btn-link {
-    color: var(--link) !important;
-  }
-
-  .ant-btn-link:hover {
-    color: var(--link-hover) !important;
-  }
-
-  .ant-btn-link:not(:disabled):not(.ant-btn-disabled) {
-    color: var(--link) !important;
-  }
-
-  .ant-btn-link:not(:disabled):not(.ant-btn-disabled):hover {
-    color: var(--link-hover) !important;
-  }
+  background-color: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-weight: 500;
 }

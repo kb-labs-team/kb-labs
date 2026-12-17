@@ -83,10 +83,11 @@ describe('enumeratePermissions', () => {
     expect(await pdp.enumeratePermissions(userIdentity)).toEqual([]);
   });
 
-  it('returns only project, plugin, workflow, and own-account permissions for tenant-member', async () => {
+  it('returns activity read, answer, and subscribe plus project, plugin, workflow, and own-account permissions for tenant-member', async () => {
     await memberships.addMembership({ userId, tenantId, groupId: 'tenant-member' });
     const pdp = createStubPDP({ memberships });
     expect(await pdp.enumeratePermissions(userIdentity)).toEqual([
+      PERMISSIONS.ACTIVITY_READ, PERMISSIONS.ACTIVITY_ANSWER, PERMISSIONS.ACTIVITY_SUBSCRIBE,
       PERMISSIONS.PROJECTS_READ, PERMISSIONS.PROJECTS_WRITE,
       PERMISSIONS.PLUGINS_READ, PERMISSIONS.PLUGINS_WRITE,
       PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE,

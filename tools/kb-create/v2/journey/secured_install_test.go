@@ -83,6 +83,17 @@ func primeOfflineCatalog(t *testing.T, root string, source *catalog.Catalog) {
 	for index := range source.Adapters {
 		write("package", source.Adapters[index].ID, &source.Adapters[index].SHA256)
 	}
+	for platformIndex := range source.Platforms {
+		for refIndex := range source.Platforms[platformIndex].AdapterRefs {
+			ref := &source.Platforms[platformIndex].AdapterRefs[refIndex]
+			for _, adapter := range source.Adapters {
+				if adapter.ID == ref.ID && adapter.Package == ref.Package && adapter.Version == ref.Version {
+					ref.SHA256 = adapter.SHA256
+					break
+				}
+			}
+		}
+	}
 	if source.Digest != "" {
 		sealed, err := catalog.Seal(*source)
 		if err != nil {

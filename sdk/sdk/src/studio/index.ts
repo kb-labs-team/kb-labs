@@ -25,6 +25,8 @@ export {
   useNavigation,
   useNotification,
   useTheme,
+  useProjectScope,
+  fetchStudioPluginData,
 } from '@kb-labs/studio-hooks';
 
 export type {
@@ -82,4 +84,13 @@ export type {
   StudioConfig,
   StudioPageEntry,
   StudioMenuEntry,
+  StudioPanelEntry,
 } from '@kb-labs/plugin-contracts';
+
+export type {
+  StudioPanelDestination, StudioPanelProps, StudioAttention, StudioAttentionModule,
+} from '@kb-labs/plugin-contracts';
+
+export interface StudioPanelModule {
+  default: (props: import('@kb-labs/plugin-contracts').StudioPanelProps) => unknown;
+}

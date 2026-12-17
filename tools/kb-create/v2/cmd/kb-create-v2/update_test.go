@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/kb-labs/clikit/diag"
+	"github.com/kb-labs/clikit/toolchain"
 	"github.com/kb-labs/create/v2/artifacts"
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
@@ -712,6 +713,12 @@ func snapshotStateTree(t *testing.T, root string) map[string]string {
 			return err
 		}
 		value := fmt.Sprintf("mode=%v;mod=%d;size=%d", info.Mode(), info.ModTime().UnixNano(), info.Size())
+		// Acquiring an operation lock may create and remove a temporary entry in
+		// the state root. Compare its contents and permissions, which remain
+		// observable below, without treating directory bookkeeping as state.
+		if relative == "." && info.IsDir() {
+			value = fmt.Sprintf("mode=%v", info.Mode())
+		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			target, err := os.Readlink(path)
 			if err != nil {
@@ -1756,11 +1763,11 @@ func TestFreshKbCreateInstallPinsAllowMarketplaceAdapterInstall(t *testing.T) {
 	}))
 	defer registry.Close()
 
-	nodePath, err := exec.LookPath("node")
+	_, pnpmScript, err := toolchain.PnpmExecutable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	corepackPath, err := exec.LookPath("corepack")
+	nodePath, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1769,11 +1776,12 @@ func TestFreshKbCreateInstallPinsAllowMarketplaceAdapterInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	pnpmShim := filepath.Join(binDir, "pnpm")
-	if err := os.WriteFile(pnpmShim, []byte("#!/bin/sh\nexec \"$COREPACK_PATH\" pnpm@11.4.0 \"$@\"\n"), 0o700); err != nil {
+	if err := os.WriteFile(pnpmShim, []byte("#!/bin/sh\nexec \"$FIXTURE_NODE_PATH\" \"$FIXTURE_PNPM_SCRIPT\" \"$@\"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("COREPACK_PATH", corepackPath)
+	t.Setenv("FIXTURE_NODE_PATH", nodePath)
+	t.Setenv("FIXTURE_PNPM_SCRIPT", pnpmScript)
 	t.Setenv("npm_config_store_dir", filepath.Join(home, "pnpm-store"))
 	workspaceRoot, err := filepath.Abs("../../../../../")
 	if err != nil {
@@ -1784,7 +1792,7 @@ func TestFreshKbCreateInstallPinsAllowMarketplaceAdapterInstall(t *testing.T) {
 const moduleURL = (await import('node:url')).pathToFileURL(process.argv[1]).href;
 const { NpmPackageSource } = await import(moduleURL);
 const [root, registry, packageId] = process.argv.slice(2);
-const source = new NpmPackageSource({ registryUrl: registry });
+const source = new NpmPackageSource({ registryUrl: registry, platformRoot: root });
 const resolved = await source.resolve(packageId);
 const installed = await source.install(resolved, root);
 await source.commitInstall(packageId, root);
@@ -1976,6 +1984,9 @@ func TestUpdatePlanRetainsInstalledMarketplaceAdapterFromActiveLock(t *testing.T
 	source.Adapters = append(source.Adapters, catalog.Adapter{Component: catalog.Component{
 		ID: adapterID, Version: "1.0.0", Package: adapterID, Tarball: "https://example.test/vibeproxy.tgz", SHA256: "vibeproxy",
 	}})
+	source.Platforms[0].AdapterRefs = append(source.Platforms[0].AdapterRefs, catalog.AdapterRef{
+		ID: adapterID, Version: "1.0.0", Package: adapterID, SHA256: "vibeproxy",
+	})
 	source = testfixtures.MustSealCatalog(source)
 	request := contracts.InstallRequest{Schema: contracts.RequestSchema,
 		Platform: contracts.VersionSelector{Version: "1.0.0"}, SDK: contracts.VersionSelector{Version: "1.0.0"},
@@ -2007,6 +2018,8 @@ func TestUpdatePlanRetainsInstalledMarketplaceAdapterFromActiveLock(t *testing.T
 
 	withoutAdapter := source
 	withoutAdapter.Adapters = nil
+	withoutAdapter.Platforms = append([]catalog.PlatformBundle(nil), source.Platforms...)
+	withoutAdapter.Platforms[0].AdapterRefs = []catalog.AdapterRef{}
 	withoutAdapter = testfixtures.MustSealCatalog(withoutAdapter)
 	_, failure = planUpdateWithMarketplaceLock(root, *initial.Plan, withoutAdapter,
 		"kb-create update --platform-root "+root)
@@ -2840,13 +2853,29 @@ func TestUpdateCommandNeedsAnInstallation(t *testing.T) {
 	if err := os.Remove(receipt.Path(platformRootForTest(t, inst.root))); err != nil {
 		t.Fatal(err)
 	}
+	indexPath := filepath.Join(t.TempDir(), "release-index.json")
+	index, err := sealTestCatalog(t, testReleaseCatalog(t, "2.0.0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexData, err := json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(indexPath, indexData, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	before, err := treeDigest(inst.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, code, raw := inst.update(t, updatePlan(t, inst.root, freeLoopbackPort(t)), &recordingInstaller{})
-	if code != 1 || errorCode(payload) != contracts.CodeReceiptUnavailable {
-		t.Fatalf("update: %d %s", code, raw)
+	_, failure := executeUpdate(context.Background(), updateCommandInput{
+		Index:        indexPath,
+		Direct:       directRequest{PlatformRoot: inst.root, PlatformVersion: "2.0.0", GatewayURL: "http://127.0.0.1:5500"},
+		RetryCommand: "kb-create update --platform-root " + inst.root,
+	}, commandDependencies{NodeCheck: func() error { return nil }})
+	if failure == nil || failure.Code != contracts.CodeReceiptUnavailable {
+		t.Fatalf("update failure = %#v; want %s", failure, contracts.CodeReceiptUnavailable)
 	}
 	after, err := treeDigest(inst.root)
 	if err != nil || before != after {

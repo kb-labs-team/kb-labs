@@ -1,63 +1,8 @@
 import * as React from 'react';
 import { Column } from '@ant-design/charts';
-import { theme } from 'antd';
 import type { ColumnConfig } from '@ant-design/charts';
 
-const { useToken } = theme;
-
-/**
- * Get chart theme from Ant Design tokens
- */
-function useChartTheme() {
-  const { token } = useToken();
-
-  return React.useMemo(
-    () => ({
-      defaultColor: token.colorPrimary,
-      colors10: [
-        token.colorInfo,
-        token.colorSuccess,
-        token.colorWarning,
-        token.colorError,
-        token.colorPrimary,
-        token.colorInfoBg,
-        token.colorSuccessBg,
-        token.colorWarningBg,
-        token.colorErrorBg,
-        token.colorPrimaryBg,
-      ],
-      colors20: [
-        token.colorInfo,
-        token.colorSuccess,
-        token.colorWarning,
-        token.colorError,
-        token.colorPrimary,
-        token.colorInfoBg,
-        token.colorSuccessBg,
-        token.colorWarningBg,
-        token.colorErrorBg,
-        token.colorPrimaryBg,
-        token.colorInfoBorder,
-        token.colorSuccessBorder,
-        token.colorWarningBorder,
-        token.colorErrorBorder,
-        token.colorPrimaryBorder,
-        token.colorInfoText,
-        token.colorSuccessText,
-        token.colorWarningText,
-        token.colorErrorText,
-        token.colorPrimaryText,
-      ],
-      styleSheet: {
-        backgroundColor: token.colorBgContainer,
-        fontFamily: token.fontFamily,
-        fontSize: token.fontSize,
-        color: token.colorText,
-      },
-    }),
-    [token],
-  );
-}
+import { useCartesianChartTheme, withChartTooltipTheme } from './useCartesianChartTheme';
 
 export interface UIColumnChartProps extends Omit<ColumnConfig, 'theme'> {
   /**
@@ -83,16 +28,11 @@ export interface UIColumnChartProps extends Omit<ColumnConfig, 'theme'> {
  * ```
  */
 export function UIColumnChart({ colors, ...props }: UIColumnChartProps) {
-  const chartTheme = useChartTheme();
+  const { theme: chartTheme, tooltipCss } = useCartesianChartTheme();
 
-  // Merge theme with custom colors if provided
   const mergedTheme = colors
-    ? {
-        ...chartTheme,
-        colors10: colors,
-        colors20: colors,
-      }
+    ? { ...chartTheme, category10: colors, category20: colors }
     : chartTheme;
 
-  return <Column {...props} theme={mergedTheme} />;
+  return <Column {...withChartTooltipTheme(props, tooltipCss)} theme={mergedTheme} />;
 }

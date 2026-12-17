@@ -11,7 +11,7 @@
  * not own (marketplace, state) fall through to the configured transport.
  */
 
-import type { HttpServiceTransport } from "@kb-labs/adapters-service-transport-http";
+import type { HttpServiceTransport } from "@kb-labs/shared-http/service-transport";
 import type {
   IServiceTransport,
   ServiceConnectionInfo,
@@ -29,6 +29,7 @@ export class RuntimeServiceTransport implements IServiceTransport {
   constructor(
     private readonly generated: HttpServiceTransport,
     private readonly configured?: IServiceTransport,
+    private readonly projectId?: string,
   ) {}
 
   publishListenAddress(serviceId: string, address: { host: string; port: number }): Promise<void> {
@@ -46,9 +47,15 @@ export class RuntimeServiceTransport implements IServiceTransport {
     return this.pick(serviceId).connectionInfo(serviceId);
   }
 
-  resolveProjectService(projectId: string, serviceId: string) {
-    return this.configured?.resolveProjectService(projectId, serviceId)
-      ?? Promise.resolve(undefined);
+  async resolveProjectService(projectId: string, serviceId: string) {
+    if (this.projectId) {
+      if (projectId !== this.projectId) { return undefined; }
+      const own = this.generated.connectionInfo(serviceId);
+      // The generated topology belongs to this project only. Never fall back
+      // to an unscoped configured service for a missing project module.
+      return own ? { baseUrl: own.baseUrl, socketPath: own.socketPath } : undefined;
+    }
+    return this.configured?.resolveProjectService(projectId, serviceId);
   }
 
   listenAddress(serviceId: string): ServiceListenAddress | undefined {

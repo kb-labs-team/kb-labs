@@ -205,6 +205,14 @@ export default defineCommand<unknown, CLIInput<QaCasesCoverageFlags>, unknown>({
         diagnostics: input.flags.evidence
           ? [
             ...(!evidencePlan ? [{ code: 'KB_QA_EVIDENCE_PLAN_INCOMPLETE', severity: 'error', path: '<evidence-plan>', message: 'Evidence-backed release evaluation requires a valid independent evidence plan for the selected mode.' }] : []),
+            ...coverage.cases
+              .filter(item => item.release && item.status !== 'active' && item.statusResult !== 'NOT REQUIRED')
+              .map(item => ({
+                code: 'KB_QA_CASE_COVERAGE_INCOMPLETE',
+                severity: 'error',
+                path: item.id,
+                message: item.reason ?? `${item.status} release case must be active after installed journey verification before release readiness can pass.`,
+              })),
             ...coverage.cases.flatMap(item => item.steps
               .filter(step => step.status !== 'PASS' || ('evidenceStatus' in step && step.evidenceStatus !== 'COMPLETE'))
               .map(step => {
@@ -218,19 +226,27 @@ export default defineCommand<unknown, CLIInput<QaCasesCoverageFlags>, unknown>({
                   message: `${step.stepId}: result=${step.status}${'evidenceStatus' in step ? `, evidence=${step.evidenceStatus}` : ''}${'expectedCandidateId' in step && step.expectedCandidateId ? `, expectedCandidate=${step.expectedCandidateId}` : ''}${observedCandidates ? `, observedCandidates=${observedCandidates}` : ''}${configRefs ? `, config=${configRefs}` : ''}${logRefs ? `, logs=${logRefs}` : ''}${step.reason ? `; ${step.reason}` : ''}`,
                 };
               })),
-            ...(coverage.cases.some(item => item.status === 'active' && item.release && item.statusResult !== 'NOT REQUIRED' && item.steps.length === 0)
-              || !coverage.cases.some(item => item.status === 'active' && item.release && item.statusResult !== 'NOT REQUIRED' && item.steps.length > 0)
-              ? [{ code: 'KB_QA_EVIDENCE_INCOMPLETE', severity: 'error', path: '<release-matrix>', message: `No applicable active release steps are present for ${mode}; the evidence matrix cannot pass.` }]
+            ...(coverage.cases.some(item => item.release && item.statusResult !== 'NOT REQUIRED' && item.steps.length === 0)
+              || !coverage.cases.some(item => item.release && item.statusResult !== 'NOT REQUIRED' && item.steps.length > 0)
+              ? [{ code: 'KB_QA_EVIDENCE_INCOMPLETE', severity: 'error', path: '<release-matrix>', message: `No applicable release steps are present for ${mode}; the evidence matrix cannot pass.` }]
               : []),
           ]
           : coverage.cases
-            .filter(item => item.statusResult !== 'PASS' && item.statusResult !== 'NOT REQUIRED')
+            .filter(item => item.statusResult !== 'PASS' && item.statusResult !== 'NOT REQUIRED'
+              || item.release && item.status !== 'active' && item.statusResult !== 'NOT REQUIRED')
             .map(item => ({
               code: 'KB_QA_CASE_COVERAGE_INCOMPLETE',
               severity: 'error',
               path: item.id,
-              message: `Case ${item.id} is ${item.statusResult}.`,
-            })),
+              message: item.release && item.status !== 'active'
+                ? `Case ${item.id} is ${item.status} with coverage result ${item.statusResult}; release cases must be active after installed journey verification before release readiness can pass.`
+                : `Case ${item.id} is ${item.statusResult}.`,
+            })).concat(
+              coverage.cases.some(item => item.release && item.statusResult !== 'NOT REQUIRED' && item.steps.length === 0)
+                || !coverage.cases.some(item => item.release && item.statusResult !== 'NOT REQUIRED' && item.steps.length > 0)
+                ? [{ code: 'KB_QA_CASE_COVERAGE_INCOMPLETE', severity: 'error', path: '<release-matrix>', message: `No applicable release steps are present for ${mode}; the coverage matrix cannot pass.` }]
+                : [],
+            ),
       },
     };
   } },

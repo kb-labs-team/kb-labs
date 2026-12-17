@@ -1,3 +1,4 @@
+import { resolvePublishRegistry } from './channel.js';
 /**
  * Release planner - detects changes and suggests version bumps
  */
@@ -202,7 +203,7 @@ export async function planRelease(options: PlannerOptions): Promise<ReleasePlan>
   }
 
   // Compute version bumps
-  const registry = config.registry ?? 'https://registry.npmjs.org';
+  const registry = resolvePublishRegistry(config, channel);
   let planPackages: PackageVersion[] = [];
   for (const pkg of modifiedPackages) {
     const bump = bumpOverride || config.bump || 'auto';
@@ -288,7 +289,7 @@ export async function planRelease(options: PlannerOptions): Promise<ReleasePlan>
   return {
     packages: planPackages,
     strategy: config.strategy || 'semver',
-    registry: config.registry || 'https://registry.npmjs.org',
+    registry,
     rollbackEnabled: config.rollback?.enabled ?? true,
     channel,
     flow: options.flow,

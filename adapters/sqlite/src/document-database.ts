@@ -321,7 +321,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
   private readonly db: Database.Database;
   private readonly handle: SharedHandle;
   private readonly meta = new Map<string, CollectionMeta>();
-  private readonly txMutex = new Mutex();
+  private readonly txMutex: Mutex;
   private sweepHandle: NodeJS.Timeout | null = null;
   private closed = false;
 
@@ -332,6 +332,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
       wal: config.wal,
     });
     this.db = this.handle.handle;
+    this.txMutex = documentTransactionMutex(this.db);
 
     this.db.exec(
       `CREATE TABLE IF NOT EXISTS ${META_TABLE} (
@@ -608,6 +609,17 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     update: DocumentUpdate<T>,
     options?: SignalOpts & { upsert?: boolean },
   ): Promise<T | null> {
+    // An independent conditional write must commit outside any open
+    // transaction, even if another adapter instance owns it.
+    return this.txMutex.runExclusive(() => this.applyUpdateOne(collection, filter, update, options));
+  }
+
+  private async applyUpdateOne<T extends BaseDocument>(
+    collection: string,
+    filter: DocumentFilter<T>,
+    update: DocumentUpdate<T>,
+    options?: SignalOpts & { upsert?: boolean },
+  ): Promise<T | null> {
     this.checkOpen();
     throwIfAborted(options?.signal);
     return this.runAtomic(() => {
@@ -746,6 +758,8 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
           /* nothing we can do */
         }
         throw err;
+      } finally {
+        this.inTransaction = false;
       }
     });
   }
@@ -756,10 +770,8 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     // methods but bypasses the mutex (we're already exclusive) and the
     // BEGIN/COMMIT scaffolding via `runAtomic` (`inTransaction` flag below).
     this.inTransaction = true;
-    const restore = (): void => { this.inTransaction = false; };
     const wrap = <A extends unknown[], R>(impl: (...args: A) => Promise<R>): ((...args: A) => Promise<R>) =>
-      (...args: A) => impl.apply(this, args).finally(() => {/* no-op, restore on tx end */});
-    void restore; // restored in transaction() finally below (set by error path / via flag in runAtomic)
+      (...args: A) => impl.apply(this, args);
 
     return {
       find: wrap(this.find as never),
@@ -767,7 +779,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
       count: wrap(this.count as never),
       insertOne: wrap(this.insertOne as never),
       insertMany: wrap(this.insertMany as never),
-      updateOne: wrap(this.updateOne as never),
+      updateOne: wrap(this.applyUpdateOne as never),
       updateMany: wrap(this.updateMany as never),
       updateById: wrap(this.updateById as never),
       deleteMany: wrap(this.deleteMany as never),
@@ -951,6 +963,17 @@ class Mutex {
       release();
     }
   }
+}
+
+const documentTransactionMutexes = new WeakMap<Database.Database, Mutex>();
+
+function documentTransactionMutex(db: Database.Database): Mutex {
+  let mutex = documentTransactionMutexes.get(db);
+  if (!mutex) {
+    mutex = new Mutex();
+    documentTransactionMutexes.set(db, mutex);
+  }
+  return mutex;
 }
 
 export const createSqliteDocumentDatabase = (config: SqliteDocumentConfig): SqliteDocumentDatabase =>

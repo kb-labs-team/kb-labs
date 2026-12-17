@@ -11,13 +11,14 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const scriptPath = resolve(root, '.kb/workflows/scripts/resolve-candidate-gate.mjs');
 const workflowPath = resolve(root, '.github/workflows/release-build-candidate.yml');
 
-test('candidate gate resolver follows the declared platform channel policy', () => {
-  for (const [channel, expected, targetName] of [['stable', 'true', 'npm'], ['canary', 'false', 'local']]) {
+// case: S-375.6
+test('candidate gate resolver keeps canary local and targets KB Labs for stable', () => {
+  for (const [channel, expected, targetName] of [['stable', 'true', 'kblabs'], ['canary', 'false', 'local']]) {
     const actual = execFileSync(process.execPath, [scriptPath, '--flow', 'platform', '--channel', channel], {
       cwd: root,
       encoding: 'utf8',
     }).trim();
-    assert.equal(actual, `required=${expected}\ntarget=${targetName}`);
+    assert.equal(actual, `required=${expected}\ntarget=${targetName}\nregistry=${platformFlowPolicies.platform.deliveryTargets[targetName].registry}`);
     assert.equal(platformFlowPolicies.platform.gatePolicy[channel].policy === 'release-cases', expected === 'true');
     assert.equal(platformFlowPolicies.platform.deliveryTargets[targetName].kind, channel === 'stable' ? 'public' : 'test');
   }
@@ -41,6 +42,12 @@ test('candidate workflow gates stable builds and lets canary builds proceed when
   assert.equal(targetResolution.id, 'delivery-target');
   assert.match(deliver.env.TARGET, /steps\.delivery-target\.outputs\.target/);
   assert.match(deliver.run, /--target "\$TARGET"/);
-  assert.equal(deliveryWorkflow.jobs.deliver.services.verdaccio.ports[0], '4873:4873');
-  assert.match(deliveryWorkflow.jobs.deliver.services.verdaccio.volumes[0], /\.kb\/verdaccio\/config\.yaml/);
+  const setupNode = deliveryWorkflow.jobs.deliver.steps.find(step => step.uses?.includes('actions/setup-node@'));
+  assert.equal(setupNode.with['registry-url'], 'https://npm.kblabs.ru');
+  assert.equal(deliveryWorkflow.jobs.deliver.steps.find(step => step.name?.startsWith('Deliver Marketplace adapters')).env.TARGET_REGISTRY,
+    '${{ steps.delivery-target.outputs.registry }}');
+  const canaryRegistry = deliveryWorkflow.jobs.deliver.steps.find(step => step.name === 'Start clean canary registry at the policy target');
+  assert.equal(canaryRegistry.if, "inputs.channel == 'canary'");
+  assert.match(canaryRegistry.run, /--publish 127\.0\.0\.1:4873:4873/);
+  assert.match(canaryRegistry.run, /\.kb\/verdaccio\/config\.yaml/);
 });

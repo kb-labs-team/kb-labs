@@ -121,20 +121,20 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 
 ## 📊 Component Stats
 
-- **Total Components:** 50
-- **With Tests:** 6/50 (12%)
+- **Total Components:** 54
+- **With Tests:** 20/54 (37%)
 
 **By Category:**
 
 - Primitives: 4
 - Core: 9
 - Layout: 1
-- Form: 11
+- Form: 13
 - Navigation: 7
 - Composite: 4
 - Feedback: 6
-- Overlay: 5
-- Content: 3
+- Overlay: 6
+- Content: 4
 
 ## 📚 Component Reference
 
@@ -144,7 +144,7 @@ Foundation components for layout and typography
 
 | Component | Description | Tests |
 |-----------|-------------|-------|
-| **UIBox** | Box component - Layout primitive with spacing tokens | ❌ |
+| **UIBox** | Box component - Layout primitive with spacing tokens | ✅ |
 | **UIFlex** | Flex component - Flexbox layout primitive | ❌ |
 | **UIText** | Text component - Typography primitive with design tokens | ✅ |
 | **UITypography** | UITypography components - Rich text display | ❌ |
@@ -156,12 +156,12 @@ Essential UI components
 | Component | Description | Tests |
 |-----------|-------------|-------|
 | **UIAvatar** | UIAvatar component - User avatar | ❌ |
-| **UIBadge** | Badge component - Status indicator with semantic colors | ❌ |
+| **UIBadge** | Badge component - Status indicator with semantic colors | ✅ |
 | **UIButton** | UIButton component - Action button with semantic variants | ✅ |
-| **UICard** | UICard component - Card container with header/footer | ❌ |
+| **UICard** | UICard | ✅ |
 | **UICopyButton** | UICopyButton — one-click copy with built-in visual feedback. | ❌ |
-| **UIIcon** | UIIcon component - Icon wrapper with proper theming | ❌ |
-| **UIShimmerText** | UIShimmerText - Animated gradient shimmer on text | ❌ |
+| **UIIcon** | UIIcon component - Icon wrapper with proper theming | ✅ |
+| **UIShimmerText** | UIShimmerText - Animated gradient shimmer on text | ✅ |
 | **UITag** | UITag component - Label/category tag with semantic colors | ✅ |
 | **UITitle** | UITitle component - Page/section titles with hierarchy | ❌ |
 
@@ -180,13 +180,15 @@ Form controls and inputs
 | Component | Description | Tests |
 |-----------|-------------|-------|
 | **UICheckbox** | UICheckbox component - Checkbox input | ❌ |
+| **UIChoiceGroup** | UIChoiceGroup | ✅ |
 | **UIDatePicker** | UIDatePicker component - Date/time picker | ❌ |
-| **UIForm** | UIForm component - Form wrapper with validation | ❌ |
+| **UIDropzone** | UIDropzone wraps content with file drop and an accessible file picker action. | ✅ |
+| **UIForm** | UIForm component - Form wrapper with validation | ✅ |
 | **UIFormBuilder** | UIFormBuilder - typed declarative forms for common Studio workflows. | ❌ |
 | **UIInput** | UIInput component - Text input with variants | ✅ |
 | **UIInputNumber** | UIInputNumber component - Numeric input | ❌ |
 | **UIRadio** | UIRadio component - Radio button | ❌ |
-| **UISelect** | UISelect component - Dropdown select with icon support | ❌ |
+| **UISelect** | UISelect component - Dropdown select with icon support | ✅ |
 | **UISlider** | UISlider component - Slider input | ❌ |
 | **UISwitch** | UISwitch component - Toggle switch | ❌ |
 | **UIUpload** | UIUpload component - File upload | ❌ |
@@ -203,7 +205,7 @@ Navigation and menu components
 | **UIMenu** | UIMenu component - Navigation menu | ❌ |
 | **UISegmented** | UISegmented component - Segmented control | ❌ |
 | **UISteps** | UISteps component - Step indicator | ❌ |
-| **UITabs** | UITabs component - Tabbed navigation | ❌ |
+| **UITabs** | UITabs component - Tabbed navigation | ✅ |
 
 ### Composite
 
@@ -212,7 +214,7 @@ Complex composed components
 | Component | Description | Tests |
 |-----------|-------------|-------|
 | **UIHeader** | UIHeader component - Page header with title, subtitle, and breadcrumbs | ✅ |
-| **UIPage** | UIPage component - Page container with padding and max-width | ❌ |
+| **UIPage** | UIPage component - Page container with padding and max-width | ✅ |
 | **UIPageHeader** | UIPageHeader component - Standard page header | ❌ |
 | **UIPageSection** | UIPageSection component - Section within a page | ❌ |
 
@@ -235,6 +237,7 @@ Modal and overlay components
 
 | Component | Description | Tests |
 |-----------|-------------|-------|
+| **UICommandPalette** | UICommandPalette | ✅ |
 | **UIDrawer** | UIDrawer component - Side panel overlay | ❌ |
 | **UIModal** | UIModal component - Modal dialog | ❌ |
 | **UIPopconfirm** | UIPopconfirm component - Confirmation popover | ❌ |
@@ -248,7 +251,8 @@ Content display components
 | Component | Description | Tests |
 |-----------|-------------|-------|
 | **UIDiffViewer** | UIDiffViewer | ❌ |
-| **UIJsonViewer** | UIJsonViewer component - JSON content viewer | ❌ |
+| **UIJsonViewer** | UIJsonViewer component - JSON content viewer | ✅ |
+| **UIMarkdownEditor** | UIMarkdownEditor | ✅ |
 | **UIMarkdownViewer** | @demoArgs {"content":"# Architecture note\n\nThe **gateway** validates access tokens before routing requests.\n\n- REST API\n- MCP API"} | ❌ |
 
 <!-- AUTO-GENERATED:END -->

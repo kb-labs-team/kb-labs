@@ -14,12 +14,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from installed_fixture import configure_hermetic_cli_fixture
 from invocations import catalogued_error_hint, catalogued_error_message
 from kb_invocation import kb_command
+import project_identity_steps
 from project_identity_steps import (run_project_identity_steps, run_project_registration_case_steps,
-                                    run_project_registry_corruption_case_step, run_project_registry_steps)
+                                    run_project_registry_corruption_case_step, run_project_registry_steps,
+                                    run_mcp_project_identity_step)
 from service_steps import Journey
+from project_reregistration_steps import run_project_reregistration_step
 
 
 class ProjectIdentityStepsTest(unittest.TestCase):
+    def test_project_remove_and_reregister_preserves_stable_id_and_state(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        journey = Journey("local", "project-reregistration")
+        run_project_reregistration_step(journey, repo_root)
+
+        result = journey.result()
+        self.assertEqual(result.status, "PASS", result.first_failure)
+        self.assertEqual(result.case_run["claims"], [])
+
+    # case: S-196.7
+    def test_mcp_config_resolves_registered_project_from_nested_and_worktree_cwd(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        journey = Journey("local", "mcp-project-owner")
+        run_mcp_project_identity_step(journey, repo_root)
+
+        result = journey.result()
+        self.assertEqual(result.status, "PASS", result.first_failure)
+        self.assertEqual({claim["claimId"] for claim in result.case_run["claims"]}, {"S-196.7"})
+
     # case: S-204.7
     def test_unregistered_cwd_reports_unknown_project_and_add_hint(self):
         repo_root = Path(__file__).resolve().parents[2]
@@ -30,6 +52,28 @@ class ProjectIdentityStepsTest(unittest.TestCase):
         claims = {claim["claimId"] for claim in result.case_run["claims"]}
         self.assertEqual(result.status, "PASS", result.first_failure)
         self.assertEqual(claims, {"S-204.7"})
+
+    # case: S-196.1
+    def test_s196_registration_identity_requires_the_expected_project_name(self):
+        with tempfile.TemporaryDirectory(prefix="s196-registration-name-") as directory:
+            project = Path(directory) / "project-a"
+            project.mkdir()
+            payload = {"project": {
+                "id": "prj_a", "path": str(project.resolve()), "name": "wrong-name",
+            }}
+            self.assertIn("name", project_identity_steps.project_add_identity_problem(payload, project))
+
+    # case: S-196.4
+    def test_s196_unknown_project_hint_requires_a_specific_recovery_command(self):
+        self.assertTrue(project_identity_steps.has_unknown_project_recovery_action(
+            'Run "kb project add /workspace/repo" and retry.'
+        ))
+        self.assertTrue(project_identity_steps.has_unknown_project_recovery_action(
+            "Run `cd` into a registered project and retry."
+        ))
+        self.assertFalse(project_identity_steps.has_unknown_project_recovery_action(
+            "No project context is available; update your command directory."
+        ))
 
     # case: S-043.1-.7, S-196.1-.4, S-199.1, S-199.6
     def test_project_registry_steps_reject_fake_registration_failure_then_claim_scope_checks(self):
@@ -54,6 +98,7 @@ class ProjectIdentityStepsTest(unittest.TestCase):
             calls = []
             qa_platform_roots = []
             registrations = {}
+            project_add_cwds = []
             locks = {}
             project_configs = {}
 
@@ -63,10 +108,13 @@ class ProjectIdentityStepsTest(unittest.TestCase):
                 calls.append((cwd, args))
                 if args[:2] == ["project", "add"]:
                     project = Path(args[2]).resolve()
+                    project_add_cwds.append(cwd)
                     identifier = f"prj_{len(registrations) + 1}"
                     registrations[project] = identifier
                     return subprocess.CompletedProcess(command, 0, json.dumps({
-                        "ok": True, "data": {"project": {"id": identifier, "path": str(project)}},
+                        "ok": True, "data": {"project": {
+                            "id": identifier, "path": str(project), "name": project.name,
+                        }},
                     }), "")
                 if args[:2] == ["project", "list"]:
                     rows = [{"id": identifier, "path": str(project)} for project, identifier in registrations.items()]
@@ -100,6 +148,11 @@ class ProjectIdentityStepsTest(unittest.TestCase):
                     return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {"project": row}}), "")
                 if args[:2] == ["config", "set"]:
                     root = next((path for path in registrations if cwd == path or path in cwd.parents), cwd)
+                    if "@kb-labs/commit" not in locks.get(root, {}):
+                        return subprocess.CompletedProcess(command, 1, json.dumps({"ok": False, "error": {
+                            "code": "KB_PLUGIN_SETTINGS_SCHEMA_INVALID",
+                            "message": "The settings schema for plugin commit could not be loaded.",
+                        }}), "")
                     project_configs[root] = json.loads(args[3])
                     return subprocess.CompletedProcess(command, 0, '{"ok":true}', "")
                 if args[:2] == ["config", "show"]:
@@ -111,7 +164,7 @@ class ProjectIdentityStepsTest(unittest.TestCase):
                         }}), "")
                     return subprocess.CompletedProcess(command, 0, json.dumps({
                         "ok": True, "data": {"project": {"id": registrations[root]},
-                            "rows": [{"field": "plugins.commit.scope.scopes", "source": "project",
+                            "fields": [{"field": "plugins.commit.scope.scopes", "source": "project",
                                       "value": project_configs[root]}]},
                     }), "")
                 if args[:3] == ["mcp", "config", "codex"]:
@@ -143,11 +196,16 @@ class ProjectIdentityStepsTest(unittest.TestCase):
                     registrations.clear()
                     locks.clear()
                     green = Journey("local", "project-registry-green")
+                    def node_version_or_real_command(command, **kwargs):
+                        if command == ["node", "--version"]:
+                            return subprocess.CompletedProcess(command, 0, "v24.1.0\n", "")
+                        return subprocess.run(command, **kwargs)
                     with patch("project_identity_steps.run_with_runner", side_effect=lambda _runner, command, **opts: fake_runner(command, **opts)), \
                             patch("project_identity_steps.active_platform_root", side_effect=lambda path: Path(path)), \
-                            patch("project_identity_steps.run_command", return_value=subprocess.CompletedProcess(
-                                ["node", "--version"], 0, "v24.1.0\n", "")):
+                            patch("project_identity_steps.run_command", side_effect=node_version_or_real_command):
                         run_project_registry_steps(green, "kb", env, "http://registry.test", runner=fake_runner)
+                        expected_cwd = next(iter(registrations)).parent
+                        self.assertEqual(project_add_cwds, [expected_cwd, expected_cwd])
 
         result = green.result()
         self.assertEqual(result.status, "PASS", result.first_failure)

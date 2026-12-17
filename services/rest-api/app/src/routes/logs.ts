@@ -83,6 +83,7 @@ function toFrontendLogRecord(record: LogRecord): FrontendLogRecord {
 
   // Remove 'level' and 'time' from fields to avoid overwriting our converted values
   const { level: _level, time: _time, ...restFields } = record.fields;
+  const pluginId = record.fields.pluginId ?? record.fields.plugin;
 
   return {
     id: record.id, // Include ID for navigation to detail page
@@ -90,6 +91,7 @@ function toFrontendLogRecord(record: LogRecord): FrontendLogRecord {
     level: levelStr,
     msg: messageStr,
     ...restFields,
+    ...(typeof pluginId === 'string' ? { plugin: pluginId } : {}),
   };
 }
 
@@ -367,7 +369,7 @@ export async function registerLogRoutes(
         // Build query from request params
         const query: LogQuery = {
           level: request.query.level as LogLevel,
-          source: request.query.plugin,
+          pluginId: request.query.plugin,
           runId: request.query.runId,
           executionId: request.query.executionId,
           from: request.query.from

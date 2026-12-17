@@ -103,7 +103,7 @@ export class HttpSystemSource implements SystemDataSource {
    * Get all registered API routes
    */
   async getRoutes(): Promise<RoutesResponse> {
-    return this.client.fetch<RoutesResponse>('/routes');
+    return this.client.fetchUx<RoutesResponse>('/admin/routes');
   }
 
   /**

@@ -8,15 +8,20 @@ vi.mock("@kb-labs/workflow-engine", () => ({
   DAEMON_LEASE_HEARTBEAT_INTERVAL_MS: 60_000,
   createDefaultSecretProvider: () => ({}),
   requireWorkflowProjectId: (id: string) => id,
+  WorkflowRuntimeLeaseLostError: class extends Error {},
   WorkflowEngine: class {
     constructor(options: Record<string, unknown>) {
       mocks.engineOptions = options;
     }
     getStateStore() { return {}; }
+    async recoverActivityApprovals() {}
+    async deliverActivityApprovals() {}
+    async dispose() {}
     async cleanupStaleRuns() {}
     async resumeInterruptedJobs() {}
     async reconcileChildInvocations() { return 0; }
     async renewDaemonLease() {}
+    async reconcileAbandonedRuns() {}
   },
   WorkflowService: class {
     async listAll() { return []; }
@@ -32,8 +37,11 @@ vi.mock("@kb-labs/shared-http", () => ({
   publishTcpListenAddress: async () => {},
 }));
 vi.mock("@kb-labs/shared-daemon", () => ({ runService: vi.fn() }));
+vi.mock("../project-workflow-admission.js", () => ({
+  createProjectWorkflowAdmission: async () => ({ registrationId: "fixture-registration" }),
+}));
 vi.mock("../worker.js", () => ({
-  createWorkflowWorker: async () => ({ start: async () => {}, stop: async () => {} }),
+  createWorkflowWorker: async () => ({ start: async () => {}, stop: async () => {}, waitForDrain: async () => {} }),
 }));
 vi.mock("../job-broker.js", () => ({ JobBroker: class {} }));
 vi.mock("../cron-scheduler.js", () => ({
@@ -79,9 +87,10 @@ describe("workflow analytics adapter wiring", () => {
       forOperation() { return this; },
       with() { return this; },
     };
+    const documentDatabase = {};
     const platform = {
       isConfigured: () => true,
-      cache: {}, storage: {}, eventBus: {}, analytics, snapshotManager: {},
+      cache: {}, storage: {}, documentDatabase, eventBus: {}, analytics, snapshotManager: {},
     };
     const stop = await setup({
       platform,
@@ -109,6 +118,7 @@ describe("workflow analytics adapter wiring", () => {
     } as never);
 
     expect(mocks.engineOptions?.analytics).toBe(analytics);
+    expect(mocks.engineOptions?.documentDatabase).toBe(documentDatabase);
     await stop();
   });
 });

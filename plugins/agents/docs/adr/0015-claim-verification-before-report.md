@@ -4,7 +4,7 @@ Date: 2026-04-04
 
 ## Status
 
-Accepted
+Superseded for ordinary reports on 2026-12-15. Report completion uses deterministic evidence requirements without a separate model judgment. See [product decisions](../../../../docs/product/decisions.md).
 
 ## Context
 

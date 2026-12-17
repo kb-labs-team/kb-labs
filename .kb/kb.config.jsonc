@@ -3,6 +3,7 @@
     "mode": "development",
     "deployment": { "topology": "local" },
     "adapters": {
+      "llm": "@kb-labs/adapters-vibeproxy",
       "storage": "@kb-labs/adapters-fs",
       "cache": "@kb-labs/adapters-state-broker",
       "eventBus": "@kb-labs/adapters-eventbus-cache",
@@ -15,6 +16,10 @@
       "serviceTransport": "@kb-labs/adapters-service-transport-http"
     },
     "adapterOptions": {
+      "llm": {
+        "baseURL": "http://127.0.0.1:8317",
+        "model": "gpt-6-luna"
+      },
       "storage": {
         "baseDir": "storage"
       },

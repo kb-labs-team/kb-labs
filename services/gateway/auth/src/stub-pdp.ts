@@ -22,6 +22,9 @@ import type { MembershipsStore, GroupId } from './memberships-store.js';
 const ALL_PERMISSIONS: ReadonlyArray<string> = Object.freeze(Object.values(PERMISSIONS));
 const MACHINE_PERMISSIONS: ReadonlyArray<string> = Object.freeze([PERMISSIONS.MACHINE_REGISTER]);
 const MEMBER_PERMISSIONS: ReadonlyArray<string> = Object.freeze([
+  PERMISSIONS.ACTIVITY_READ,
+  PERMISSIONS.ACTIVITY_ANSWER,
+  PERMISSIONS.ACTIVITY_SUBSCRIBE,
   PERMISSIONS.PROJECTS_READ,
   PERMISSIONS.PROJECTS_WRITE,
   PERMISSIONS.PLUGINS_READ,

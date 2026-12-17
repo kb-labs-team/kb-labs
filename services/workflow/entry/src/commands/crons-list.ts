@@ -8,7 +8,7 @@ export default defineCommand<unknown, { flags?: { json?: boolean } }, unknown>({
     async execute(ctx: PluginCommandContextV3, input): Promise<CommandResult> {
       const outputJson = input.flags?.json ?? false;
       try {
-        const result = await new WorkflowDaemonClient().getCronJobs();
+        const result = await new WorkflowDaemonClient({ projectId: ctx.projectId }).getCronJobs();
         if (outputJson) {
           return result;
         } else if (result.crons.length === 0) {

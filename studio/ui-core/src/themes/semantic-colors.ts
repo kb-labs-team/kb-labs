@@ -1,68 +1,68 @@
 export const lightSemanticColors = {
   // Backgrounds
-  'bg-primary': '#F9FAFB',    // Background (почти белый, но не режет глаза)
-  'bg-secondary': '#FFFFFF',  // Surface / Card (карточки, панели, таблицы)
-  'bg-tertiary': '#F3F4F6',   // Muted Surface (вторичные блоки, фильтры, сайдбар)
+  'bg-primary': '#F4F5F7',
+  'bg-secondary': '#FFFFFF',
+  'bg-tertiary': '#F3F4F6',
   
   // Text
-  'text-primary': '#111827',   // Text Primary (почти чёрный, но мягкий)
-  'text-secondary': '#6B7280', // Text Secondary (подписи, вторичный текст)
-  'text-tertiary': '#6B7280',  // Text Tertiary (вторичный текст)
-  'text-inverse': '#FFFFFF',   // Text Inverse (белый текст)
+  'text-primary': '#0F1115',
+  'text-secondary': '#5C616D',
+  'text-tertiary': '#5C616D',
+  'text-inverse': '#FFFFFF',
   
   // Borders
-  'border-primary': '#E5E7EB', // Border (границы карточек, таблиц)
-  'border-secondary': '#D4D4D4', // Border Secondary (более светлые границы)
+  'border-primary': '#D9DDE6',
+  'border-secondary': '#C4CAD8',
   
   // Interactive
-  'link': '#2563EB',          // Accent Primary (KB Blue — кнопки, ссылки, активные табы)
-  'link-hover': '#1E40AF',    // Accent Hover (hover на синих элементах)
-  'accent-subtle': '#DBEAFE', // Accent Subtle (фон и выделения для активных блоков)
+  'link': '#0c66ff',
+  'link-hover': '#0050cc',
+  'accent-subtle': '#dbeafe',
   
   // Status
-  'success': '#16A34A',       // Success (успешные статусы, зелёные метрики)
-  'warning': '#F59E0B',       // Warning (предупреждения)
-  'error': '#DC2626',         // Error (ошибки)
-  'info': '#0EA5E9',          // Info (информационные состояния)
+  'success': '#16A34A',
+  'warning': '#F59E0B',
+  'error': '#DC2626',
+  'info': '#0EA5E9',
   
   // States
-  'disabled': '#9CA3AF',      // Disabled (неактивные элементы)
+  'disabled': '#9CA3AF',
   
   // Effects
-  'shadow': 'rgba(0, 0, 0, 0.05)', // Shadow (тени для карточек и кнопок)
+  'shadow': 'rgba(0, 0, 0, 0.05)',
 } as const;
 
 export const darkSemanticColors = {
   // Backgrounds
-  'bg-primary': '#0D0D0F',    // Background (глубокий, чуть теплее чистого чёрного)
-  'bg-secondary': '#1A1A1C',  // Surface / Card (карточки и панели)
-  'bg-tertiary': '#27272A',   // Muted Surface (вторичные зоны, hover-эффекты)
+  'bg-primary': '#09090B',
+  'bg-secondary': '#0F1014',
+  'bg-tertiary': '#1A1B22',
   
   // Text
-  'text-primary': '#F5F5F7',  // Text Primary (основной текст)
-  'text-secondary': '#A1A1AA', // Text Secondary (вторичный текст)
-  'text-tertiary': '#A1A1AA',  // Text Tertiary (вторичный текст)
-  'text-inverse': '#1A1A1C',   // Text Inverse (тёмный текст)
+  'text-primary': '#E6EAF4',
+  'text-secondary': '#8090A6',
+  'text-tertiary': '#8090A6',
+  'text-inverse': '#0F1115',
   
   // Borders
-  'border-primary': '#3F3F46', // Border (границы элементов)
-  'border-secondary': '#52525B', // Border Secondary (более светлые границы)
+  'border-primary': '#1E2535',
+  'border-secondary': '#2C3650',
   
   // Interactive
-  'link': '#3B82F6',          // Accent Primary (KB Blue)
-  'link-hover': '#60A5FA',    // Accent Hover (hover для кнопок/ссылок)
-  'accent-subtle': '#1E3A8A', // Accent Subtle (тонкий фон подсветки)
+  'link': '#3A82F6',
+  'link-hover': '#60a5fa',
+  'accent-subtle': 'rgba(58, 130, 246, 0.15)',
   
   // Status
-  'success': '#22C55E',       // Success (успешные статусы)
-  'warning': '#EAB308',        // Warning (предупреждения)
-  'error': '#EF4444',         // Error (ошибки)
-  'info': '#38BDF8',          // Info (информационные элементы)
+  'success': '#22C55E',
+  'warning': '#EAB308',
+  'error': '#EF4444',
+  'info': '#38BDF8',
   
   // States
-  'disabled': '#52525B',      // Disabled (неактивные кнопки)
+  'disabled': '#52525B',
   
   // Effects
-  'shadow': 'rgba(0, 0, 0, 0.4)', // Shadow (глубокие тени для контраста)
+  'shadow': 'rgba(0, 0, 0, 0.6)',
 } as const;
 

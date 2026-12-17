@@ -8,6 +8,7 @@ import { defineHandler, rethrowForRest, useAnalytics, type RestInput, type Plugi
 import type { StopRequest, StopResponse } from '../../contracts/index.js';
 import { AGENT_ANALYTICS_EVENTS } from '../../contracts/index.js';
 import { RunManager } from '../run-manager.js';
+import { resolve } from 'node:path';
 
 export default defineHandler({
   async execute(
@@ -23,7 +24,7 @@ export default defineHandler({
 
       const run = RunManager.get(runId);
 
-      if (!run) {
+      if (!run || (run.projectRoot && resolve(run.projectRoot) !== resolve(ctx.cwd))) {
         return {
           stopped: false,
           runId,
@@ -39,15 +40,17 @@ export default defineHandler({
         };
       }
 
-      // Signal the agent to stop after its current tool call finishes
-      RunManager.requestStop(runId);
+      if (run.status === 'stopping') {
+        return { stopped: true, runId, finalStatus: 'stopping' };
+      }
 
-      // Update status optimistically — agent:end event will also update it async
-      await RunManager.updateStatus(runId, 'stopped', {
-        completedAt: new Date().toISOString(),
-        durationMs: Date.now() - new Date(run.startedAt).getTime(),
-        summary: reason ? `Stopped by user: ${reason}` : 'Stopped by user',
-      });
+      // Signal the agent to stop after its current tool call finishes
+      if (!RunManager.requestStop(runId)) {
+        return { stopped: false, runId, finalStatus: 'not_found' };
+      }
+
+      // The execution handler records the terminal status after in-flight work settles.
+      await RunManager.updateStatus(runId, 'stopping');
 
       // Track stop
       const analytics = useAnalytics();
@@ -62,7 +65,7 @@ export default defineHandler({
       return {
         stopped: true,
         runId,
-        finalStatus: 'stopped',
+        finalStatus: 'stopping',
       };
     } catch (err) {
       rethrowForRest(err);

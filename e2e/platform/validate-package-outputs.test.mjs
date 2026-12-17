@@ -5,9 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { buildCommand, failureMessage, inspectPackedFixture, validatePackageContents, validatePackedSource, validateTarball, validateTarballAgainstWorkspace, validateReleaseBuildOutputs, validateWorkspacePackageContents } from './validate-package-outputs.mjs';
+import { buildCommand, failureMessage, inspectPackedFixture, releaseArtifactPackageNames, validatePackageContents, validatePackedSource, validateTarball, validateTarballAgainstWorkspace, validateReleaseBuildOutputs, validateWorkspacePackageContents } from './validate-package-outputs.mjs';
 import registryManifest from './registry-manifest.json' with { type: 'json' };
-import { readPlatformReleaseConfig, releaseArtifactPackageNames } from 'kb-create/scripts/platform-release-config.mjs';
 
 test('rejects a packed manifest that diverges from the source package manifest', () => {
   const source = {
@@ -103,7 +102,7 @@ test('release preflight requires dist even when files is only an npm inclusion f
   writeFileSync(join(packageDirectory, 'package.json'), JSON.stringify(manifest));
   const failures = validateReleaseBuildOutputs(new Map([
     [manifest.name, { directory: packageDirectory, manifest }],
-  ]), { core: [{ name: manifest.name }] }, []);
+  ]));
   assert.deepEqual(failures, [{
     packageName: manifest.name,
     message: 'ERROR: @kb-labs/example is missing required release output dist before packing. ' +
@@ -239,9 +238,23 @@ test('preflight rejects missing declared workspace outputs before pnpm pack', ()
 });
 
 test('release package set excludes the source-only devkit tooling package', () => {
-  const platformMembers = readPlatformReleaseConfig(fileURLToPath(new URL('../../tools/kb-create/config/platform-release.jsonc', import.meta.url))).platformMembers;
-  assert.equal(releaseArtifactPackageNames(registryManifest, platformMembers).includes('@kb-labs/devkit'), false);
-  assert.equal(releaseArtifactPackageNames(registryManifest, platformMembers).includes('@kb-labs/core-workspace'), true);
+  const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
+  const workspace = JSON.parse(execFileSync('corepack', ['pnpm', '-r', 'list', '--depth', '-1', '--json'], {
+    cwd: workspaceRoot,
+    encoding: 'utf8',
+  }));
+  const packages = new Map(workspace.map(({ path }) => {
+    const manifest = JSON.parse(readFileSync(join(path, 'package.json'), 'utf8'));
+    return [manifest.name, { manifest }];
+  }));
+  const packageNames = new Set(releaseArtifactPackageNames(
+    packages,
+    join(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc'),
+  ));
+  assert.equal(packageNames.has('@kb-labs/devkit'), false);
+  assert.equal(packageNames.has('@kb-labs/core-workspace'), true);
+  assert.equal(packageNames.has('@kb-labs/adapters-service-transport-http'), true,
+    'Marketplace-owned adapter releases must be validated in their own flow');
 });
 
 
@@ -254,7 +267,7 @@ test('release build run preflight reports a missing dist output and exact packag
   writeFileSync(join(packageDirectory, 'package.json'), JSON.stringify(manifest));
   const failures = validateReleaseBuildOutputs(new Map([
     [manifest.name, { directory: packageDirectory, manifest }],
-  ]), { core: [{ name: manifest.name }] }, []);
+  ]));
   assert.deepEqual(failures, [
     {
       packageName: manifest.name,

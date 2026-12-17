@@ -4,7 +4,7 @@
 
 import type { ProjectEntry } from '@kb-labs/core-contracts';
 import { KBError, errorCodes } from '../errors/kb-error';
-import type { AddProjectParams, CreateProjectParams, ProjectsDataSource } from '../sources/projects-source';
+import type { AddProjectParams, CreateProjectParams, ProjectManagementAction, ProjectsDataSource } from '../sources/projects-source';
 
 function makeEntry(overrides: Partial<ProjectEntry>): ProjectEntry {
   const now = new Date().toISOString();
@@ -96,5 +96,31 @@ export class MockProjectsSource implements ProjectsDataSource {
     }
     this.projects = this.projects.filter((p) => p.id !== id);
     return { id };
+  }
+
+  async manageProject(id: string, action: ProjectManagementAction): Promise<ProjectEntry> {
+    const project = await this.getProject(id);
+    let updated: ProjectEntry;
+    if (action.type === 'rename') {
+      const name = action.name.trim();
+      if (!name) {
+        throw new KBError(errorCodes.VALIDATION_ERROR, 'Project name is required.', 400);
+      }
+      if (this.projects.some((entry) => entry.id !== id && entry.name === name)) {
+        throw new KBError(errorCodes.CONFLICT, `The project name "${name}" is already taken.`, 409);
+      }
+      updated = { ...project, name };
+    } else {
+      updated = {
+        ...project,
+        runtime: {
+          ...project.runtime,
+          state: 'ready',
+          restarts: project.runtime.restarts + (action.type === 'restart' ? 1 : 0),
+        },
+      };
+    }
+    this.projects = this.projects.map((entry) => entry.id === id ? updated : entry);
+    return updated;
   }
 }

@@ -35,7 +35,7 @@ import { parsePrometheusMetrics } from './prometheus-metrics-parser';
  * HTTP implementation of ObservabilityDataSource
  */
 export class HttpObservabilitySource implements ObservabilityDataSource {
-  constructor(private client: HttpClient, private readonly projectId?: string) {}
+  constructor(private client: HttpClient, readonly projectId?: string) {}
 
   private path(path: string): string {
     if (!this.projectId) {throw new Error('Select a project to view project observability.');}

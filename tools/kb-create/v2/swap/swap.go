@@ -78,8 +78,10 @@ func Run(ctx context.Context, host Host, op Operation) (Outcome, error) {
 	outcome.RecoveryPoint = recoveryPoint
 	if changeErr != nil {
 		cause := changeErr
+		previousRestored := true
 		if wasRunning {
 			if resumeErr := resumePrevious(recovery); resumeErr != nil {
+				previousRestored = false
 				cause = errors.Join(changeErr, fmt.Errorf("restart the previous host: %w", resumeErr))
 			}
 		}
@@ -87,6 +89,15 @@ func Run(ctx context.Context, host Host, op Operation) (Outcome, error) {
 			fmt.Sprintf("The %s could not be applied; the previous version %s was restored.", op.Name, op.PreviousVersion),
 			"Inspect the local log and the diagnostic dossier, fix the reported cause and run the command again.", cause)
 		failure.Meta = map[string]any{"version": op.PreviousVersion}
+		var marketplaceFailure *diag.Diag
+		if previousRestored && errors.As(changeErr, &marketplaceFailure) && marketplaceFailure.Code == contracts.CodeMarketplaceInstallFailed {
+			failure.Hint = marketplaceFailure.Hint
+			failure.Reason = marketplaceFailure.Code + ": " + marketplaceFailure.Message
+			if marketplaceFailure.Reason != "" {
+				failure.Reason += ": " + marketplaceFailure.Reason
+			}
+			failure.Cause = failure.Reason
+		}
 		return outcome, failure
 	}
 	if op.KeepStopped || op.KeepStoppedIf != nil && op.KeepStoppedIf() || !wasRunning {

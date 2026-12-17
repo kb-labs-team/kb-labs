@@ -1,9 +1,14 @@
 import * as React from 'react';
-import { Layout, Menu, Dropdown, Avatar, type MenuProps } from 'antd';
-import { PanelLeftClose, PanelLeftOpen, User, ChevronsUpDown, Search } from 'lucide-react';
-import { UIButton } from '@kb-labs/studio-ui-kit';
+import { Layout, type MenuProps } from 'antd';
+import { UIDropdown, UITooltip } from '@kb-labs/studio-ui-kit';
+import {
+  AudioLines, Blocks, CircleGauge, CircleHelp, LayoutGrid, PanelsTopLeft,
+  PanelLeftClose, PanelLeftOpen,
+  Search, Settings2, ShieldCheck, Workflow, type LucideIcon,
+} from 'lucide-react';
 import { KBNotificationBell, type KBNotificationBellProps } from './kb-notification-bell';
 import styles from './kb-sidebar.module.css';
+import { readNavigationHistory, writeNavigationHistory } from '../../utils/navigation-history';
 
 const { Sider: AntSider } = Layout;
 
@@ -14,6 +19,7 @@ export interface NavigationItem {
   path?: string;
   children?: NavigationItem[];
   type?: 'group' | 'divider';
+  attentionLabel?: string;
 }
 
 export interface KBSidebarProps {
@@ -23,18 +29,17 @@ export interface KBSidebarProps {
   width?: number;
   collapsedWidth?: number;
   currentPath?: string;
+  currentUrl?: string;
+  scope?: string;
   onNavigate?: (path: string) => void;
-
-  // Identity (was header)
   onLogout?: () => void;
   profileMenuItems?: MenuProps['items'];
   userAvatar?: string;
   userName?: string;
-
-  // Search
   onOpenSearch?: () => void;
-
-  // Notifications
+  projectSelector?: (collapsed: boolean) => React.ReactNode;
+  contextPanel?: React.ReactNode;
+  contextKey?: string;
   notifications?: KBNotificationBellProps['notifications'];
   unreadNotificationsCount?: number;
   onMarkNotificationAsRead?: KBNotificationBellProps['onMarkAsRead'];
@@ -44,253 +49,201 @@ export interface KBSidebarProps {
   onNotificationClick?: KBNotificationBellProps['onNotificationClick'];
 }
 
-export function KBSidebar({
-  items,
-  collapsed: controlledCollapsed,
-  onCollapse,
-  width = 220,
-  collapsedWidth = 64,
-  currentPath,
-  onNavigate,
-  onLogout,
-  profileMenuItems,
-  userAvatar,
-  userName = 'User',
-  onOpenSearch,
-  notifications = [],
-  unreadNotificationsCount = 0,
-  onMarkNotificationAsRead,
-  onMarkAllNotificationsAsRead,
-  onClearAllNotifications,
-  onClearNotification,
-  onNotificationClick,
-}: KBSidebarProps) {
-  const [internalCollapsed, setInternalCollapsed] = React.useState(false);
+const railIcons: Record<string, LucideIcon> = {
+  home: PanelsTopLeft, plugins: LayoutGrid, apps: Blocks, workflows: Workflow,
+  observability: AudioLines, admin: ShieldCheck, settings: Settings2,
+};
 
-  const collapsed = controlledCollapsed !== undefined ? controlledCollapsed : internalCollapsed;
-  const setCollapsed = React.useCallback(
-    (newCollapsed: boolean) => {
-      if (controlledCollapsed === undefined) {
-        setInternalCollapsed(newCollapsed);
+function RailIcon({ item }: { item: NavigationItem }) {
+  if (item.icon) return <>{item.icon}</>;
+  const Icon = railIcons[item.key] ?? CircleGauge;
+  return <Icon size={17} strokeWidth={1.6} aria-hidden="true" />;
+}
+
+function firstPath(item: NavigationItem): string | undefined {
+  if (item.path) return item.path;
+  for (const child of item.children ?? []) {
+    const path = firstPath(child);
+    if (path) return path;
+  }
+}
+
+function findItem(items: NavigationItem[], key?: string): NavigationItem | undefined {
+  for (const item of items) {
+    if (item.key === key) { return item; }
+    const child = findItem(item.children ?? [], key);
+    if (child) { return child; }
+  }
+}
+
+function containsItem(item: NavigationItem, key?: string): boolean {
+  return Boolean(findItem([item], key));
+}
+
+function findCurrent(items: NavigationItem[], path?: string): NavigationItem[] {
+  if (!path) { return []; }
+  let best: NavigationItem[] = [];
+  let length = -1;
+  const visit = (entries: NavigationItem[], parents: NavigationItem[]) => {
+    for (const item of entries) {
+      const match = item.path && (path === item.path || (item.path !== '/' && path.startsWith(item.path + '/')));
+      if (match && item.path!.length > length) {
+        best = [...parents, item];
+        length = item.path!.length;
       }
-      onCollapse?.(newCollapsed);
-    },
-    [controlledCollapsed, onCollapse]
-  );
-
-  const keyToPathMap = React.useMemo(() => {
-    const map = new Map<string, string>();
-    const buildMap = (navItems: NavigationItem[]) => {
-      for (const item of navItems) {
-        if (item.path && item.key) {
-          map.set(item.key, item.path);
-        }
-        if (item.children) {
-          buildMap(item.children);
-        }
-      }
-    };
-    buildMap(items);
-    return map;
-  }, [items]);
-
-  const menuItems: MenuProps['items'] = React.useMemo(() => {
-    const convertItems = (navItems: NavigationItem[]): MenuProps['items'] => {
-      return navItems.map((item) => {
-        const hasChildren = item.children && item.children.length > 0;
-
-        if (item.type === 'divider') {
-          return { type: 'divider' as const, key: item.key };
-        }
-
-        if (item.type === 'group' && hasChildren) {
-          return {
-            type: 'group' as const,
-            key: item.key,
-            label: item.label,
-            children: convertItems(item.children!),
-          };
-        }
-
-        const menuItem: any = {
-          key: item.key,
-          icon: item.icon,
-          label: item.label,
-        };
-
-        if (hasChildren && item.children) {
-          menuItem.children = convertItems(item.children);
-        }
-
-        return menuItem;
-      });
-    };
-
-    return convertItems(items);
-  }, [items]);
-
-  const selectedKeys = React.useMemo(() => {
-    if (!currentPath) { return []; }
-
-    const findKeys = (path: string, navItems: NavigationItem[]): string[] => {
-      for (const item of navItems) {
-        if (item.path === path) {
-          return [item.key || item.path || `item-${Math.random()}`];
-        }
-        if (item.children?.length) {
-          const childKeys = findKeys(path, item.children);
-          if (childKeys.length > 0) {return childKeys;}
-        }
-      }
-      for (const item of navItems) {
-        if (item.path && !item.children?.length && path.startsWith(item.path + '/')) {
-          return [item.key || item.path || `item-${Math.random()}`];
-        }
-      }
-      return [];
-    };
-
-    return findKeys(currentPath, items);
-  }, [currentPath, items]);
-
-  const openKeys = React.useMemo(() => {
-    if (!currentPath) { return []; }
-
-    const findOpenKeys = (path: string, navItems: NavigationItem[]): string[] => {
-      for (const item of navItems) {
-        if (item.path === path || (item.path && path.startsWith(item.path + '/'))) {
-          return [item.key];
-        }
-        if (item.children) {
-          const childKeys = findOpenKeys(path, item.children);
-          if (childKeys.length > 0) {
-            return [item.key, ...childKeys];
-          }
-        }
-      }
-      return [];
-    };
-
-    return findOpenKeys(currentPath, items);
-  }, [currentPath, items]);
-
-  const [expandedMenuKeys, setExpandedMenuKeys] = React.useState<string[]>(openKeys);
-
-  React.useEffect(() => {
-    setExpandedMenuKeys((currentKeys) => Array.from(new Set([...currentKeys, ...openKeys])));
-  }, [openKeys]);
-
-  const handleMenuClick = (e: { key: string }) => {
-    const path = keyToPathMap.get(e.key);
-    if (path && onNavigate) {
-      onNavigate(path);
+      if (item.children) { visit(item.children, [...parents, item]); }
     }
   };
+  visit(items, []);
+  return best;
+}
 
-  const mainItems = (menuItems ?? []).filter((item: any) => item?.key !== 'settings');
-  const settingsItems = (menuItems ?? []).filter((item: any) => item?.key === 'settings');
+export function KBSidebar({
+  items, collapsed: controlledCollapsed, onCollapse, width = 261, collapsedWidth = 50,
+  currentPath, currentUrl, scope, onNavigate, onLogout, profileMenuItems, userAvatar, userName = 'User',
+  onOpenSearch, projectSelector, contextPanel, contextKey, notifications = [],
+  unreadNotificationsCount = 0, onMarkNotificationAsRead, onMarkAllNotificationsAsRead,
+  onClearAllNotifications, onClearNotification, onNotificationClick,
+}: KBSidebarProps) {
+  const [internalCollapsed, setInternalCollapsed] = React.useState(false);
+  const [profileOpen, setProfileOpen] = React.useState(false);
+  const [sectionOverride, setSectionOverride] = React.useState<{ key: string; url?: string }>();
+  const collapsed = controlledCollapsed ?? internalCollapsed;
+  const setCollapsed = (value: boolean) => {
+    if (controlledCollapsed === undefined) { setInternalCollapsed(value); }
+    onCollapse?.(value);
+  };
+
+  const current = React.useMemo(() => findCurrent(items, currentPath), [items, currentPath]);
+  const railItems = items.filter(item => item.key !== 'admin' && item.key !== 'settings');
+  const settingsItems = items.filter(item => item.key === 'admin' || item.key === 'settings');
+  const currentLeaf = current[current.length - 1];
+  const selectedUrl = currentUrl ?? currentPath;
+  const override = sectionOverride?.url === selectedUrl ? sectionOverride?.key : undefined;
+  const section = findItem(items, override ?? contextKey) ?? current[0] ?? items[0];
+  const panelTitle = section?.label ?? '';
+  const activeRailKey = section?.key;
+
+  // Remember only previously matched destinations, never a hidden or revoked entry.
+  const history = React.useRef(new Map<string, { key: string; url: string }>());
+  React.useEffect(() => {
+    if (selectedUrl && currentLeaf && current[0]?.key === activeRailKey) {
+      const destination = { key: currentLeaf.key, url: selectedUrl };
+      history.current.set(JSON.stringify([scope, activeRailKey]), destination);
+      if (activeRailKey) { writeNavigationHistory(undefined, scope, activeRailKey, destination); }
+    }
+  }, [scope, activeRailKey, current, currentLeaf, selectedUrl]);
+
+  const selectRail = (item: NavigationItem) => {
+    if (item.key === 'apps') {
+      setSectionOverride({ key: item.key, url: selectedUrl });
+      if (collapsed) { setCollapsed(false); }
+      return;
+    }
+    setSectionOverride(undefined);
+    const previous = history.current.get(JSON.stringify([scope, item.key])) ?? readNavigationHistory(undefined, scope, item.key);
+    const match = previous && findCurrent([item], previous.url.split(/[?#]/)[0]);
+    const path = previous && match?.at(-1)?.key === previous.key ? previous.url : firstPath(item);
+    if (path && path !== selectedUrl) onNavigate?.(path);
+    if (collapsed) setCollapsed(false);
+  };
+
+  const railButton = (item: NavigationItem) => (
+    <UITooltip key={item.key} title={item.label} placement="right" trigger={['hover', 'focus']}>
+      <button type="button" role="menuitem" aria-label={item.label}
+        aria-current={containsItem(item, activeRailKey) ? 'page' : undefined}
+        aria-description={item.attentionLabel}
+        className={[styles.railButton, containsItem(item, activeRailKey) && styles.railButtonActive].filter(Boolean).join(' ')}
+        onClick={() => selectRail(item)}>
+        <RailIcon item={item} />
+        {item.attentionLabel && <span className={styles.attentionIndicator} aria-hidden="true" />}
+      </button>
+    </UITooltip>
+  );
+
+  const renderLinks = (entries: NavigationItem[], depth = 0): React.ReactNode => entries.map(item => {
+    if (item.type === 'divider') { return <div key={item.key} className={styles.panelDivider} />; }
+    if (item.type === 'group' || item.children?.length) {
+      return <div key={item.key} className={styles.linkGroup}>
+        {item.path
+          ? <button type="button" role="menuitem" aria-label={item.label} className={styles.panelLink}
+              aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
+              onClick={() => { setSectionOverride(undefined); onNavigate?.(item.path!); }}>{item.label}</button>
+          : <div className={styles.groupLabel}>{item.label}</div>}
+        <div className={depth > 0 ? styles.nestedLinks : undefined}>{renderLinks(item.children ?? [], depth + 1)}</div>
+      </div>;
+    }
+    return <button key={item.key} type="button" role="menuitem" aria-label={item.label} className={styles.panelLink}
+      aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
+      onClick={() => { setSectionOverride(undefined); if (item.path) { onNavigate?.(item.path); } }}>
+      {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
+      <span>{item.label}</span>
+    </button>;
+  });
 
   const profileItems: MenuProps['items'] = profileMenuItems || [
+    { key: 'settings', label: 'Settings', onClick: () => onNavigate?.('/settings') },
     ...(onLogout ? [{ key: 'logout', label: 'Logout', danger: true, onClick: onLogout }] : []),
   ];
+  const hasNotifications = onMarkNotificationAsRead && onMarkAllNotificationsAsRead &&
+    onClearAllNotifications && onClearNotification;
 
-  const hasNotifications =
-    onMarkNotificationAsRead && onMarkAllNotificationsAsRead && onClearAllNotifications && onClearNotification;
-
-  return (
-    <AntSider
-      collapsible
-      collapsed={collapsed}
-      width={width}
-      collapsedWidth={collapsedWidth}
-      trigger={null}
-      className={styles.sider}
-      theme="light"
-    >
-      <div className={[styles.profileRow, collapsed && styles.profileRowCollapsed].filter(Boolean).join(' ')}>
-        <Dropdown menu={{ items: profileItems }} placement="bottomLeft">
-          <button
-            type="button"
-            className={[styles.profileCard, collapsed && styles.profileCardCollapsed].filter(Boolean).join(' ')}
-          >
-            <Avatar size={30} icon={!userAvatar && <User size={14} />} src={userAvatar} />
-            {!collapsed && (
-              <>
-                <div className={styles.profileMeta}>
-                  <span className={styles.profileName}>{userName}</span>
-                  <span className={styles.profileStatus}>
-                    <span className={styles.profileStatusDot} />
-                    Online
-                  </span>
-                </div>
-                <ChevronsUpDown size={14} className={styles.profileChevron} />
-              </>
-            )}
+  return <AntSider collapsible collapsed={collapsed} width={width} collapsedWidth={collapsedWidth}
+    trigger={null} className={styles.sider} theme="light">
+    <div className={styles.sidebarBody}>
+      <div className={styles.rail}>
+        {projectSelector && <div className={styles.projectHeader}>{projectSelector(true)}</div>}
+        {collapsed && <UITooltip title="Expand sidebar" placement="right" trigger={['hover', 'focus']}>
+          <button type="button" className={styles.railButton} aria-label="Expand sidebar" onClick={() => setCollapsed(false)}>
+            <PanelLeftOpen size={16} strokeWidth={1.6} />
           </button>
-        </Dropdown>
-
-        {hasNotifications && !collapsed && (
-          <KBNotificationBell
-            notifications={notifications}
-            unreadCount={unreadNotificationsCount}
-            onMarkAsRead={onMarkNotificationAsRead!}
-            onMarkAllAsRead={onMarkAllNotificationsAsRead!}
-            onClearAll={onClearAllNotifications!}
-            onClearNotification={onClearNotification!}
-            onNotificationClick={onNotificationClick}
-          />
-        )}
-      </div>
-
-      {onOpenSearch && (
-        <button
-          type="button"
-          className={[styles.searchTrigger, collapsed && styles.searchTriggerCollapsed].filter(Boolean).join(' ')}
-          onClick={onOpenSearch}
-        >
-          <Search size={14} className={styles.searchIcon} />
-          {!collapsed && (
-            <>
-              <span className={styles.searchLabel}>Search</span>
-              <span className={styles.kbd}>⌘K</span>
-            </>
-          )}
-        </button>
-      )}
-
-      <div className={styles.scrollArea}>
-        <Menu
-          mode="inline"
-          selectedKeys={selectedKeys}
-          openKeys={collapsed ? [] : expandedMenuKeys}
-          onOpenChange={(keys) => setExpandedMenuKeys(keys.map(String))}
-          items={mainItems}
-          onClick={handleMenuClick}
-          className={styles.menu}
-        />
-      </div>
-
-      <div className={styles.bottomStack}>
-        <div className={[styles.settingsRow, collapsed && styles.settingsRowCollapsed].filter(Boolean).join(' ')}>
-          {settingsItems.length > 0 && (
-            <Menu
-              mode="inline"
-              selectedKeys={selectedKeys}
-              items={settingsItems}
-              onClick={handleMenuClick}
-              className={styles.menu}
-              style={collapsed ? undefined : { flex: 1 }}
-            />
-          )}
-
-          <UIButton
-            variant="text"
-            className={styles.collapseButton}
-            icon={collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-            onClick={() => setCollapsed(!collapsed)}
-          />
+        </UITooltip>}
+        {onOpenSearch && <UITooltip title="Search ⌘K" placement="right" trigger={['hover', 'focus']}>
+          <button type="button" aria-label="Search ⌘K" className={styles.railButton} onClick={onOpenSearch}>
+            <Search size={17} strokeWidth={1.6} aria-hidden="true" />
+          </button>
+        </UITooltip>}
+        <div className={styles.railDivider} />
+        <nav className={styles.railScroll} aria-label="Workspace navigation">
+          <div role="menu" aria-label="Workspace">{railItems.map(railButton)}</div>
+        </nav>
+        <div className={styles.railFooter}>
+          {hasNotifications && <div className={styles.bellWrap}>
+            <KBNotificationBell notifications={notifications} unreadCount={unreadNotificationsCount}
+              onMarkAsRead={onMarkNotificationAsRead!} onMarkAllAsRead={onMarkAllNotificationsAsRead!}
+              onClearAll={onClearAllNotifications!} onClearNotification={onClearNotification!}
+              onNotificationClick={onNotificationClick} />
+          </div>}
+          <div role="menu" aria-label="Administration and settings">{settingsItems.map(railButton)}</div>
+          <UIDropdown menu={{ items: profileItems }} placement="topLeft" trigger={['click']}
+            open={profileOpen} onOpenChange={setProfileOpen}>
+            <UITooltip title={userName} placement="right" trigger={['hover', 'focus']} open={profileOpen ? false : undefined}>
+              <button type="button" className={styles.avatarButton} aria-label={`Profile menu: ${userName}`}>
+                {userAvatar ? <img src={userAvatar} alt="" /> : <span>{userName.charAt(0).toUpperCase()}</span>}
+              </button>
+            </UITooltip>
+          </UIDropdown>
         </div>
       </div>
-    </AntSider>
-  );
+      { !collapsed && <section className={styles.panel} aria-label={panelTitle}>
+        <div className={styles.panelHeader}>
+          <span>{panelTitle}</span>
+          <button type="button" className={styles.panelToggle} aria-label="Collapse sidebar"
+            title="Collapse sidebar" onClick={() => setCollapsed(true)}>
+            <PanelLeftClose size={16} strokeWidth={1.6} />
+          </button>
+        </div>
+        <div className={styles.panelScroll} key={activeRailKey}>
+          {(activeRailKey === contextKey ? contextPanel : undefined) ?? (
+            <div role="menu" aria-label={panelTitle}>
+              {renderLinks(section?.children ?? (section?.path ? [section] : []))}
+            </div>
+          )}
+        </div>
+        <a className={styles.helpLink} href="https://github.com/kb-labs" target="_blank" rel="noreferrer">
+          <CircleHelp size={16} strokeWidth={1.6} /> Help
+        </a>
+      </section>}
+    </div>
+  </AntSider>;
 }

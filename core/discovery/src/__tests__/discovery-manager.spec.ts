@@ -119,6 +119,7 @@ describe('DiscoveryManager', () => {
       version: '1.0.0',
       integrity: 'sha256-abc',
       package: '@kb-labs/ghost',
+      artifactSha256: 'a'.repeat(64),
       source: 'marketplace',
       marketplaceSource: 'registry',
       signatureStatus: 'verified',

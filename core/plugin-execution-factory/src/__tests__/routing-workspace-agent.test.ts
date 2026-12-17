@@ -32,7 +32,9 @@ function makeRequest(overrides: Partial<ExecutionRequest> = {}): ExecutionReques
       pluginId: '@kb-labs/test-plugin',
       pluginVersion: '1.0.0',
       requestId: 'request-001',
-    } as unknown as ExecutionRequest['descriptor'],
+      permissions: {},
+      hostContext: { host: 'workflow', workflowId: 'workflow-1', runId: 'run-1', jobId: 'job-1', stepId: 'step-1', attempt: 0 },
+    },
     ...overrides,
   };
 }

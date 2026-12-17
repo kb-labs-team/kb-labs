@@ -102,6 +102,7 @@ export function manifestToStudioRegistryEntry(
     remoteEntryUrl: `${widgetsBasePath.replace(/\/$/, '')}/${manifest.id}/widgets/remoteEntry.js?v=${widgetVersion}`,
     pages: studio.pages ?? [],
     menus: studio.menus ?? [],
+    ...(studio.panel ? { panel: studio.panel } : {}),
   };
 }
 
@@ -245,6 +246,11 @@ const studioRegistrySchema = {
           remoteEntryUrl: { type: 'string' },
           pages: { type: 'array', items: { type: 'object', additionalProperties: true } },
           menus: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          panel: {
+            type: 'object',
+            properties: { entry: { type: 'string' }, attentionEntry: { type: 'string' } },
+            required: ['entry'], additionalProperties: false,
+          },
         },
         required: ['pluginId', 'pluginVersion', 'remoteName', 'remoteEntryUrl', 'pages', 'menus'],
         additionalProperties: false,
