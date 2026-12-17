@@ -9,6 +9,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const files = [
   '.kb/workflows/scripts/verify-rc-evidence.mjs',
   '.kb/workflows/scripts/verify-rc-oci.mjs',
+  '.kb/workflows/scripts/verify-rc-phase.mjs',
   '.kb/workflows/scripts/rc-evidence-test-fixture.mjs',
   '.kb/workflows/scripts/verify-rc-oci.test.mjs',
   '.kb/workflows/scripts/verify-rc-payloads.test.mjs',

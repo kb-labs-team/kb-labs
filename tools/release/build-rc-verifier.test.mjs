@@ -32,6 +32,9 @@ test('isolated verifier context runs the artifact tests without workspace import
   prepareContext(context, base, gh, ghDigest);
   assert.equal(existsSync(join(context, 'app/.kb/kb.config.json')), false);
   assert.equal(existsSync(join(context, 'app/.git')), false);
+  for (const module of ['verify-rc-phase.mjs', 'verify-rc-evidence.mjs']) {
+    assert.equal(existsSync(join(context, 'app/.kb/workflows/scripts', module)), true, module);
+  }
   execFileSync(process.execPath, ['--test', '.kb/workflows/scripts/verify-rc-payloads.test.mjs',
     '.kb/workflows/scripts/verify-rc-oci.test.mjs', 'tools/release/verify-oci-sidecar.test.mjs'],
     { cwd: join(context, 'app'), env: { PATH: process.env.PATH }, stdio: 'inherit' });
