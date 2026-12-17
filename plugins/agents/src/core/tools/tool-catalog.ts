@@ -1,10 +1,10 @@
-import type { ResolvedTool, ToolDefinition } from '../../contracts/index.js';
+import type { McpToolIdentity, ResolvedTool, ToolDefinition } from '../../contracts/index.js';
 
 export const TOOL_SEARCH_DEFINITION: ToolDefinition = {
   type: 'function',
   function: {
     name: 'tool_search',
-    description: 'Find available tools by name or group. Matching tools become available on the next request in this run.',
+    description: 'Find available tools by name or group. Matching tools become available on the next request. If a result has a via field, use that search tool to inspect its schema before calling through the corresponding MCP call tool.',
     parameters: {
       type: 'object',
       properties: { query: { type: 'string', description: 'Tool name or group, such as filesystem, memory, or delegation.' } },
@@ -15,7 +15,7 @@ export const TOOL_SEARCH_DEFINITION: ToolDefinition = {
 
 const BASE_NAMES = ['fs_read', 'fs_list', 'grep_search', 'shell_exec', 'ask_user', 'report'];
 export interface ToolCatalogSearchResult {
-  tools: Array<{ name: string; description: string }>;
+  tools: Array<{ name: string; description: string; via?: string; metadata?: Required<McpToolIdentity> }>;
   totalMatches: number;
 }
 
@@ -60,6 +60,15 @@ export class ToolCatalog {
   search(query: string): ToolCatalogSearchResult {
     const normalized = typeof query === 'string' ? query.trim().toLowerCase() : '';
     if (!normalized || normalized === 'tool_search') { return { tools: [], totalMatches: 0 }; }
+    const deferred = this.tools.flatMap(tool => (tool.deferredTools ?? []).map(item => ({
+      ...item, via: tool.qualifiedName,
+      ...(tool.mcpServerId ? { metadata: { mcpServerId: tool.mcpServerId, mcpOperation: 'direct' as const } } : {}),
+    })));
+    const exactDeferred = deferred.filter(item => item.name.toLowerCase() === normalized);
+    if (exactDeferred.length) {
+      return { tools: exactDeferred.slice(0, 12).map(item => ({ ...item, description: item.description.slice(0, 180) })),
+        totalMatches: exactDeferred.length };
+    }
     const exactName = this.tools.filter(tool =>
       tool.qualifiedName.toLowerCase() === normalized || tool.shortName.toLowerCase() === normalized);
     const group = this.tools.filter(tool => tool.capability?.toLowerCase() === normalized);
@@ -69,10 +78,43 @@ export class ToolCatalog {
         tool.definition.function.description].join(' ').toLowerCase();
       return terms.every(term => text.includes(term));
     });
+    if (!matches.length && deferred.length && normalized.includes('__')) { return { tools: [], totalMatches: 0 }; }
+    if (!matches.length && deferred.length) {
+      const words = (value: string) => value.toLowerCase().split(/[^\p{L}\p{N}]+/u)
+        .filter(term => term.length > 2).map(term => term.length > 3 ? term.replace(/s$/, '') : term);
+      const terms = [...new Set(words(normalized))];
+      const indexed = deferred.map(item => ({ item, name: words(item.name), description: words(item.description) }));
+      const weights = new Map(terms.map(term => {
+        const frequency = indexed.filter(entry => [...entry.name, ...entry.description].some(word => word.startsWith(term))).length;
+        return [term, 1 + Math.log((indexed.length + 1) / (frequency + 1))];
+      }));
+      const ranked = indexed.map(({ item, name, description }) => {
+        const relevance = terms.reduce((score, term) => score + (weights.get(term) ?? 0) *
+          (name.some(word => word.startsWith(term)) ? 2 : description.some(word => word.startsWith(term)) ? 1 : 0), 0);
+        const listing = /_list$/i.test(item.name) && !terms.includes('list');
+        return { item: { ...item, description: item.description.slice(0, 180) },
+          score: relevance ? relevance + (listing ? 8 : 0) : 0 };
+      }).filter(match => match.score > 0).sort((a, b) => b.score - a.score);
+      // Show different collections before filling the remaining slots with
+      // operations from the same collection.
+      const groups = new Set<string>();
+      const first = ranked.filter(({ item }) => {
+        const group = item.name.replace(/_[^_]+$/, '');
+        if (groups.has(group)) { return false; }
+        groups.add(group);
+        return true;
+      });
+      const selected = [...first, ...ranked.filter(match => !first.includes(match))].slice(0, 12);
+      return { tools: selected.map(match => match.item), totalMatches: ranked.length };
+    }
     const selected = matches.slice(0, 12);
     for (const tool of selected) { this.active.add(tool.qualifiedName); }
     return {
-      tools: selected.map(tool => ({ name: tool.qualifiedName, description: tool.definition.function.description.slice(0, 180) })),
+      tools: selected.map(tool => ({
+        name: tool.qualifiedName, description: tool.definition.function.description.slice(0, 180),
+        ...(tool.mcpServerId && tool.mcpOperation
+          ? { metadata: { mcpServerId: tool.mcpServerId, mcpOperation: tool.mcpOperation } } : {}),
+      })),
       totalMatches: matches.length,
     };
   }

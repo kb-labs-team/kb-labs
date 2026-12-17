@@ -140,7 +140,9 @@ export class UnixSocketTransport implements ITransport {
         if (!connected) { failConnect(error); }
         else if (this.socket === socket) { socket.destroy(); }
       });
-      socket.on('data', (data) => this.handleData(data));
+      this.buffer = '';
+      socket.setEncoding('utf8');
+      socket.on('data', (data: string) => this.handleData(data));
       socket.on('close', () => {
         if (!connected || this.socket !== socket) { return; }
         this.socket = null;
@@ -253,8 +255,8 @@ export class UnixSocketTransport implements ITransport {
    * Handle incoming data from Unix socket.
    * Messages are newline-delimited JSON.
    */
-  private handleData(data: Buffer): void {
-    this.buffer += data.toString('utf8');
+  private handleData(data: string): void {
+    this.buffer += data;
 
     // Process all complete messages (newline-delimited)
     let newlineIndex: number;

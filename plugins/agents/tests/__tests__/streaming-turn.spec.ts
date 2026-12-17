@@ -85,3 +85,33 @@ describe('streaming assistant turns', () => {
     expect(turn.steps.filter(step => step.type === 'text').map(step => step.content)).toEqual(['First.', 'Second.']);
   });
 });
+
+// case: S-364.32
+it('keeps harness progress separate from the final answer', () => {
+  const assembler = new TurnAssembler();
+  const base = { agentId: 'agent', sessionId: 'session', timestamp: '2026-12-15T10:00:00Z' };
+  assembler.processEvent({ ...base, type: 'agent:start', data: { task: 'hello', tier: 'default', maxIterations: 4, toolCount: 1 } } as AgentEvent);
+  for (let i = 0; i < 2; i++) {
+    assembler.processEvent({ ...base, type: 'public:progress', data: { message: 'Checked files.' } });
+  }
+  const turn = assembler.processEvent({ ...base, type: 'agent:end', data: { success: true, summary: 'Done' } } as AgentEvent)!;
+  expect(turn.steps.filter(step => step.type === 'text' && step.purpose === 'progress')).toHaveLength(1);
+  expect(turn.steps.filter(step => step.type === 'text' && step.content === 'Done')).toHaveLength(1);
+});
+
+// case: S-369.5
+it('syncs concurrent approval requests and removes only the answered one', () => {
+  const assembler = new TurnAssembler();
+  const base = { agentId: 'agent', sessionId: 'session', runId: 'run', timestamp: '2026-12-17T12:00:00Z' };
+  assembler.processEvent({ ...base, type: 'agent:start', data: { task: 'edit', tier: 'medium', maxIterations: 5, toolCount: 2 } });
+  const send = (id: string, pending: boolean) => assembler.processEvent({
+    ...base, type: 'tool:confirmation', data: { pending, interaction: { id, prompt: 'Allow edit?', version: 1 } },
+  });
+  const before = structuredClone(assembler.peekTurn('turn-agent')!);
+  const first = send('a', true)!;
+  expect(diffTurn(before, first, 2)).toMatchObject([{ kind: 'turn:metadata', patch: { toolConfirmations: [{ id: 'a' }] } }]);
+  send('b', true);
+  send('b', true);
+  expect(send('a', false)?.metadata.toolConfirmations?.map(item => item.id)).toEqual(['b']);
+  expect(send('b', false)?.metadata.toolConfirmations).toEqual([]);
+});

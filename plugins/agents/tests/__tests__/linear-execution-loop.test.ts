@@ -71,6 +71,7 @@ function makeCtx(runCtx: RunContext, llmResponses: LLMCallResult[]): LoopContext
 describe('LinearExecutionLoop', () => {
   const loop = new LinearExecutionLoop();
 
+
   describe('report tool', () => {
     it('stops on report tool call', async () => {
       const run = makeRunCtx();

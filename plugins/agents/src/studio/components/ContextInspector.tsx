@@ -44,7 +44,11 @@ const isProposal = (p: Proposal | undefined): p is Proposal => !!p && typeof p.p
   typeof p.summary === 'string' && Number.isFinite(p.beforeTokens) && Number.isFinite(p.afterTokens);
 const format = (n: number) => n.toLocaleString();
 
-export function ContextInspector({ sessionId, refreshKey }: { sessionId: string; onBranch: (id: string) => void; refreshKey?: unknown }) {
+export function ContextInspector({ sessionId, refreshKey, request: openRequest, compactionDisabled }: {
+  sessionId: string; onBranch: (id: string) => void; refreshKey?: unknown;
+  request?: { mode: 'context' | 'compact'; instructions?: string; id: number };
+  compactionDisabled?: boolean;
+}) {
   const { token } = useUITheme();
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [open, setOpen] = useState(false);
@@ -53,6 +57,13 @@ export function ContextInspector({ sessionId, refreshKey }: { sessionId: string;
   const [instructions, setInstructions] = useState('');
   const [thresholdText, setThresholdText] = useState('');
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  useEffect(() => {
+    if (openRequest) {
+      setSummaryOpen(false);
+      setInstructions(openRequest.mode === 'compact' ? openRequest.instructions ?? '' : '');
+      setOpen(true);
+    }
+  }, [openRequest]);
   const [messageApi, holder] = useUIMessage();
   const base = `/v1/plugins/agents/sessions/${sessionId}`;
   const context = useData<ContextReport>(base + '/context');
@@ -81,6 +92,17 @@ export function ContextInspector({ sessionId, refreshKey }: { sessionId: string;
   const usage = useData<{ categories: Record<'main' | 'child' | 'safety' | 'compaction', Usage>; totals: Usage }>(
     base + '/usage', { enabled: open && usageOpen });
   const propose = useMutateData<{ instructions?: string }, Proposal>(base + '/compaction', 'POST');
+  const proposeRef = useRef(propose.mutateAsync);
+  proposeRef.current = propose.mutateAsync;
+  const requestedCompaction = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (openRequest?.mode !== 'compact' || compactionDisabled || requestedCompaction.current === openRequest.id) { return; }
+    requestedCompaction.current = openRequest.id;
+    void proposeRef.current({ instructions: openRequest.instructions?.trim() || undefined }).then(result => {
+      if (!isProposal(result)) { throw new Error('Invalid compaction proposal'); }
+      setProposal(result);
+    }).catch(error => messageApi.error(error instanceof Error ? error.message : 'Could not propose compaction'));
+  }, [openRequest, compactionDisabled, messageApi]);
   const apply = useMutateData<{ id: string; apply: boolean }, { applied: boolean }>(
     input => base + '/compaction/' + input.id, { method: 'POST', mapBody: input => ({ apply: input.apply }) });
   const save = useMutateData<ContextSettings, { contextSettings: ContextSettings }>(base + '/context-settings', 'PATCH');
@@ -200,13 +222,13 @@ export function ContextInspector({ sessionId, refreshKey }: { sessionId: string;
           </label>
         </section>}
         <UIInput aria-label="Compaction instructions" placeholder="Compaction instructions" value={instructions} onChange={setInstructions} />
-        <UIButton disabled={propose.isLoading} onClick={() => void request()}>Propose compaction</UIButton>
+        <UIButton disabled={propose.isLoading || compactionDisabled} onClick={() => void request()}>Propose compaction</UIButton>
         {proposal && <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <UITypographyText style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{proposal.summary}</UITypographyText>
           <UITypographyText type="secondary">Estimated tokens · {format(proposal.beforeTokens)} → {format(proposal.afterTokens)}</UITypographyText>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <UIButton onClick={() => void decide(false)} disabled={apply.isLoading}>Decline compaction</UIButton>
-            <UIButton variant="primary" onClick={() => void decide(true)} disabled={apply.isLoading}>Apply compaction</UIButton>
+            <UIButton variant="primary" onClick={() => void decide(true)} disabled={apply.isLoading || compactionDisabled}>Apply compaction</UIButton>
           </div>
         </section>}
         <UIButton variant="text" aria-expanded={usageOpen} onClick={() => setUsageOpen(value => !value)}>Run usage</UIButton>

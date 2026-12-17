@@ -16,3 +16,14 @@ describe('Activity identity resolution', () => {
     expect(resolveActivityIdentity(headers, undefined, true, 'secret')).toBeUndefined();
   });
 });
+
+// case: S-369.10
+it('grants operator decisions only to authenticated sessions with answer permission', () => {
+  const user = { type: 'user' as const, userId: 'a', namespaceId: 'tenant', tier: 'pro' as const, permissions: ['activity:answer'] };
+  const resolve = (auth: Parameters<typeof forwardedIdentityHeaders>[0]) =>
+    resolveActivityIdentity(forwardedIdentityHeaders(auth, 'secret'), 'project', false, 'secret')?.canApprove;
+  expect(resolve(user)).toBeFalsy();
+  expect(resolve({ ...user, source: 'browser-session' })).toBe(true);
+  expect(resolve({ ...user, source: 'browser-session', permissions: [] })).toBeFalsy();
+  expect(resolveActivityIdentity({}, 'project', true, undefined)?.canApprove).toBeFalsy();
+});

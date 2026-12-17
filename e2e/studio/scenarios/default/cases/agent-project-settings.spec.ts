@@ -88,7 +88,7 @@ test('project settings preserves the draft and exposes skills autocomplete @S-37
   await page.getByRole('button', { name: 'Back to chat' }).click();
   await expect(composer).toHaveValue('Draft ');
   await composer.fill('Use $');
-  await page.getByRole('menuitem', { name: /review/ }).click();
+  await page.getByRole('option', { name: /review/ }).click();
   await expect(composer).toHaveValue('Use $review ');
 });
 
@@ -254,6 +254,6 @@ test('settings scroll at the edge of the workspace @S-374.7', async ({ page }) =
   expect(layout.mainScrollable).toBe(true);
   expect(layout.edgeDistance).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Agent settings' }).scrollIntoViewIfNeeded();
-  await page.locator('main').filter({ has: page.getByRole('heading', { name: 'Agent settings' }) }).evaluate(main => { main.scrollTop = main.scrollHeight; });
-  await expect.poll(() => page.locator('main').filter({ has: page.getByRole('heading', { name: 'Agent settings' }) }).evaluate(main => main.scrollTop)).toBeGreaterThan(0);
+  await page.getByRole('heading', { name: 'Agent settings' }).locator('xpath=ancestor::main[1]').evaluate(main => { main.scrollTop = main.scrollHeight; });
+  await expect.poll(() => page.getByRole('heading', { name: 'Agent settings' }).locator('xpath=ancestor::main[1]').evaluate(main => main.scrollTop)).toBeGreaterThan(0);
 });

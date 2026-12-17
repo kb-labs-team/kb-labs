@@ -291,7 +291,10 @@ test('file drops attach to the draft without navigation or sending @S-364.13', a
   expect(runs).toHaveLength(0);
   await page.getByRole('button', { name: 'Remove notes.txt' }).click();
   await expect(page.getByText('notes.txt', { exact: true })).toHaveCount(0);
-  const attach = page.getByRole('button', { name: 'Attach files' });
+  const add = page.getByRole('button', { name: 'Add to conversation' });
+  await add.focus();
+  await page.keyboard.press('Enter');
+  const attach = page.getByRole('menuitem', { name: 'Attach files' });
   await attach.focus();
   const chooserPromise = page.waitForEvent('filechooser');
   await page.keyboard.press('Enter');

@@ -40,6 +40,7 @@ export class ToolExecutor {
     // ── 0. Input normalization ─────────────────────────────────────────────────
     const ctx: ToolExecCtx = {
       run,
+      toolCallId: call.id,
       toolName: call.name,
       input,
       iteration: run.iteration,

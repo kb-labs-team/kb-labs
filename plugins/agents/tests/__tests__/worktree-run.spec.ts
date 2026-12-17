@@ -49,3 +49,14 @@ describe('isolated agent workspace', () => {
     await expect(materializeAgentWorkspace(workspace, root, 'run_123')).rejects.toThrow(/isolat/i);
   });
 });
+
+// case: S-367.4
+it('rejects file URLs before provisioning and requires an actual Git worktree provider', async () => {
+  const { root } = fixture();
+  const client = { materialize: vi.fn(async () => ({
+    workspaceId: 'other', provider: 'workspace-localfs', status: 'ready' as const, createdAt: '', updatedAt: '', rootPath: root,
+  })) };
+  await expect(materializeAgentWorkspace(client, root, 'run_1', 'file:///tmp/other')).rejects.toThrow(/source ref/i);
+  expect(client.materialize).not.toHaveBeenCalled();
+  await expect(materializeAgentWorkspace(client, root, 'run_1')).rejects.toThrow(/configure.*worktree/i);
+});

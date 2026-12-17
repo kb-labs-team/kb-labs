@@ -6,7 +6,7 @@ export function resolveActivityIdentity(
   projectId: string | undefined,
   localMode: boolean,
   secret: string | undefined,
-): { projectId: string; tenantId: string; permissions: readonly string[] } | undefined {
+): { projectId: string; tenantId: string; permissions: readonly string[]; canApprove?: boolean } | undefined {
   if (!projectId) { return undefined; }
   const forwarded = readForwardedIdentity(headers, secret);
   const identity = forwarded.kind === 'identity'
@@ -15,6 +15,9 @@ export function resolveActivityIdentity(
   if (!identity) { return undefined; }
   return {
     projectId, tenantId: identity.tenantId,
+    ...((identity.actorType === 'human' || identity.localOperator) &&
+      (identity.permissions.includes('*') || identity.permissions.includes('activity.answer'))
+      ? { canApprove: true } : {}),
     permissions: identity.permissions.map(permission => permission === '*' ? '*' : permission.replace('.', ':')),
   };
 }

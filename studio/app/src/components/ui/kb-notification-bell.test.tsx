@@ -13,7 +13,7 @@ describe('KBNotificationBell', () => {
     const user = userEvent.setup();
     render(<KBNotificationBell notifications={[]} unreadCount={unreadCount}
       onMarkAsRead={vi.fn()} onMarkAllAsRead={vi.fn()} onClearAll={vi.fn()} onClearNotification={vi.fn()} />);
-    const button = screen.getByRole('button', { name: `Notifications, ${unreadCount} unread` });
+    const button = screen.getByRole('button', { name: `Notifications, ${unreadCount} unread logs` });
     expect(button.querySelector('svg')).not.toBeNull();
     if (input === 'mouse') {
       await user.click(button);

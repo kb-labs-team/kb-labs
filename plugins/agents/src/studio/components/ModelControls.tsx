@@ -6,14 +6,18 @@ import { supportedEfforts } from '../model-efforts';
 import { ControlChoices, ControlMenu, ControlTrigger } from './WorkspaceControls';
 export type { ModelSettings } from '../../contracts/index.js';
 export type ModelTier = ModelSettings['tier'];
-export function ModelControls({ sessionId, value, onChange, disabled, children }: {
+export function ModelControls({ sessionId, value, onChange, disabled, children, open: controlledOpen, onOpenChange }: {
   sessionId: string | null;
   value: ModelSettings;
   onChange: (value: ModelSettings) => void;
   disabled: boolean;
   children?: ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = controlledOpen ?? localOpen;
+  const setOpen = (next: boolean) => { setLocalOpen(next); onOpenChange?.(next); };
   const [messageApi, holder] = useUIMessage();
   const capabilities = useData<ModelCapabilities>('/v1/plugins/agents/models/capabilities', { enabled: open });
   const settings = useData<{ modelSettings: ModelSettings }>(
@@ -57,7 +61,7 @@ export function ModelControls({ sessionId, value, onChange, disabled, children }
       </ControlMenu>
     }>
       <ControlTrigger label="Model settings" icon="ThunderboltOutlined" disabled={disabled}>
-        {value.tier[0]!.toUpperCase() + value.tier.slice(1)} · {value.effort}
+        {value.tier === 'auto' ? 'Model auto' : value.tier[0]!.toUpperCase() + value.tier.slice(1)} · {value.effort}
       </ControlTrigger>
     </UIPopover>
   </>;

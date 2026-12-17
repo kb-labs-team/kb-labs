@@ -11,6 +11,28 @@ function tool(name: string, extra: Partial<ResolvedTool> = {}): ResolvedTool {
 }
 
 describe('per-run tool catalog', () => {
+  // case: S-364.39
+  it('returns recorded MCP identity for search results', () => {
+    const catalog = new ToolCatalog([tool('mcp_kb_labs_cc1aeee3_search', {
+      source: 'mcp', mcpServerId: 'kb-labs', mcpOperation: 'search',
+    })]);
+    expect(catalog.search('mcp_kb_labs_cc1aeee3_search').tools[0]).toMatchObject({
+      name: 'mcp_kb_labs_cc1aeee3_search', metadata: { mcpServerId: 'kb-labs', mcpOperation: 'search' },
+    });
+  });
+  // case: S-374.8
+  it('diversifies broad MCP searches across workflow collections', () => {
+    const deferredTools = [
+      ...Array.from({ length: 20 }, (_, i) => ({ name: 'workflow__workflow_runs_action' + i, description: 'Workflow run action' })),
+      { name: 'workflow__workflow_runs_list', description: 'List workflow runs' },
+      { name: 'workflow__workflow_crons_list', description: 'List user and plugin workflow crons' },
+    ];
+    const catalog = new ToolCatalog([tool('mcp_example_search', { source: 'mcp', deferredTools })]);
+    const names = catalog.search('MCP platform workflow commands execute start run KB Labs workflows').tools.map(t => t.name);
+    expect(names).toContain('workflow__workflow_runs_list');
+    expect(names).toContain('workflow__workflow_crons_list');
+    expect(names.length).toBeLessThanOrEqual(12);
+  });
   // case: S-370.9
   it('loads named and grouped tools for subsequent requests in stable order', () => {
     const tools = ['fs_read', 'fs_list', 'grep_search', 'shell_exec', 'ask_user', 'report', 'fs_replace', 'fs_write', 'memory_get'].map(name => tool(name, { capability: name.startsWith('fs_') ? 'filesystem' : 'general' }));

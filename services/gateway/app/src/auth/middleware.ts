@@ -12,6 +12,7 @@ import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { authRejectionEnvelope, gatewayRequestUrl, resolveToken, extractBearerToken } from './tokens.js';
 import { createUserAuthMiddleware, type UserAuthMiddlewareDeps } from './user-auth-middleware.js';
 import { isGatewayPath } from '../routes/path-classification.js';
+import { isLocalOperatorRequest } from './health-route.js';
 
 export const LOCAL_ADMIN_CONTEXT: AuthContext = {
   type: 'machine', userId: 'local-admin', namespaceId: 'local', tier: 'enterprise',
@@ -100,6 +101,19 @@ declare module 'fastify' {
   interface FastifyRequest { authContext?: AuthContext; }
 }
 
+/** Browser provenance is only meaningful on an unproxied loopback connection. */
+function isLocalStudioRequest(request: FastifyRequest): boolean {
+  if (!isLocalOperatorRequest(request) || request.headers.authorization !== undefined ||
+      request.headers['sec-fetch-site'] !== 'same-origin') { return false; }
+  const origin = request.headers.origin;
+  if (origin === undefined) { return ['GET', 'HEAD'].includes(request.method); }
+  if (typeof origin !== 'string' || typeof request.headers.host !== 'string') { return false; }
+  try {
+    const expected = new URL(`${request.protocol}://${request.headers.host}`).origin;
+    return origin === expected;
+  } catch { return false; }
+}
+
 /** The single gateway authentication hook. It authenticates users first, then machine tokens. */
 export function createAuthMiddleware(
   cache: ICache,
@@ -119,7 +133,10 @@ export function createAuthMiddleware(
     if (!request.routeOptions.url) { return; }
     if (!request.url.startsWith('/internal/')) { stripForwardedIdentityHeaders(request.headers); }
     if (!authEnabled) {
-      request.authContext = LOCAL_ADMIN_CONTEXT;
+      // Local mode also replaces identity headers on internal paths.
+      stripForwardedIdentityHeaders(request.headers);
+      request.authContext = isLocalStudioRequest(request)
+        ? { ...LOCAL_ADMIN_CONTEXT, source: 'local-studio' } : LOCAL_ADMIN_CONTEXT;
       Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
       return;
     }

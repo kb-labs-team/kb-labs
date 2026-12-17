@@ -8,6 +8,12 @@
 
 import type { ToolDefinition, ToolResult } from './types.js';
 
+/** Provenance supplied by the registered MCP pack, never by tool input or output. */
+export interface McpToolIdentity {
+  readonly mcpServerId?: string;
+  readonly mcpOperation?: 'search' | 'call' | 'direct';
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 // ToolPack
 // ═══════════════════════════════════════════════════════════════════════
@@ -25,6 +31,7 @@ export interface ToolPack {
   readonly id: string;
   /** Marks tools supplied by an MCP server for context accounting. */
   readonly source?: 'mcp';
+  readonly mcpServerId?: string;
   /** Namespace prefix for tool resolution (e.g., 'core', 'kb', 'mcp.github') */
   readonly namespace: string;
   /** Semver version */
@@ -52,6 +59,9 @@ export interface ToolPack {
  * A single tool within a ToolPack.
  */
 export interface PackedTool {
+  readonly mcpOperation?: McpToolIdentity['mcpOperation'];
+  /** Names and descriptions discoverable through this tool without direct execution. */
+  readonly deferredTools?: ReadonlyArray<{ name: string; description: string }>;
   /** The OpenAI-compatible function definition */
   readonly definition: ToolDefinition;
   /** Whether this tool only reads state (no side effects) */
@@ -124,7 +134,8 @@ export interface ToolFilter {
  * A tool after namespace resolution, ready for execution.
  * Produced by ToolManager.register() and used by ToolManager.execute().
  */
-export interface ResolvedTool {
+export interface ResolvedTool extends McpToolIdentity {
+  readonly deferredTools?: ReadonlyArray<{ name: string; description: string }>;
   /** Fully qualified name (may include namespace prefix) */
   readonly qualifiedName: string;
   /** Original short name from definition */

@@ -29,7 +29,12 @@ export class HttpActivitySource implements ActivitySource {
   private call<T>(operation: string, input: unknown): Promise<T> {
     if (!this.projectId) { return Promise.reject(new Error('Select a project to view activity.')) }
     const path = projectServicePath(this.projectId, 'rest', 'activity/' + operation)
-    return this.client.fetch<T>(path, { baseURL: '', method: 'POST', data: input })
+    // Activity uses POST even to check permission to answer. Axios reads the
+    // current cookie on every request and only sends it to the same origin.
+    return this.client.fetch<T>(path, {
+      baseURL: '', method: 'POST', data: input,
+      xsrfCookieName: 'kb_csrf', xsrfHeaderName: 'X-CSRF-Token',
+    })
   }
 
   snapshot(input: Parameters<ActivitySource['snapshot']>[0]) { return this.call<ActivitySnapshot>('activity.snapshot', input) }

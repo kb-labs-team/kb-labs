@@ -6,6 +6,8 @@
  * Backend assembles Turns from raw AgentEvents, frontend simply renders.
  */
 
+import type { McpToolIdentity } from './tool-pack.js';
+
 /**
  * Lightweight summary of a file change for Turn.metadata.
  * Does not include before/after content to keep turn history compact.
@@ -70,6 +72,7 @@ export interface Turn {
 
   /** Metadata for debugging */
   metadata: {
+    toolConfirmations?: import('./events.js').ToolConfirmation[];
     model?: import('./types.js').TurnModelInfo;
     agentId: string;
     agentName?: string;
@@ -151,7 +154,7 @@ export interface ToolUseStep {
    * Optional rich metadata from tool event — propagated from ToolEventMetadata.
    * Includes diff, filePath, resultCount, confidence, exitCode, etc.
    */
-  metadata?: {
+  metadata?: McpToolIdentity & {
     /** File path being operated on */
     filePath?: string;
     /** File content (for fs:read) */

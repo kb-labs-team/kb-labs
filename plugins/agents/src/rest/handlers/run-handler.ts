@@ -4,8 +4,9 @@
  * Starts a new agent run via Orchestrator
  */
 
+import { projectToolApprovals } from '../../core/tools/project-tool-approvals.js';
 import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
-import { materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
+import { getAgentWorkspace, materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
 import { defineHandler, rethrowForRest, useActivity, useAnalytics, useCache, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
 import { SessionManager, createCoreToolPack, bootstrapAgentSDK, createSessionMemoryBridge } from '../../core/index.js';
 import { createDefaultResponseRequirementsSelector } from '../../runtime/index.js';
@@ -174,7 +175,7 @@ const runHandler = defineHandler({
     if (body.workspace && (body.workspace.mode !== 'worktree' || body.workingDir)) {
       throw new Error('Select a worktree or a working directory, and provide a supported workspace mode');
     }
-    const isolatedWorkspace = body.workspace
+    let isolatedWorkspace = !body.sessionId && body.workspace
       ? await materializeAgentWorkspace(ctx.api.workspace, ctx.cwd, runId, body.workspace.sourceRef)
       : undefined;
     const startTime = Date.now();
@@ -192,6 +193,7 @@ const runHandler = defineHandler({
         mode: body.mode ?? 'execute',
         task: body.task,
         agentId: body.agentId ?? 'orchestrator',
+        workspaceOwnerRunId: isolatedWorkspace?.ownerRunId,
       });
       sessionId = session.id;
       ctx.platform.logger.info(`[run-handler] Created new session ${sessionId}`);
@@ -201,11 +203,23 @@ const runHandler = defineHandler({
         throw agentSessionNotFound(sessionId);
       }
 
+      if (resolvedSession.workspaceOwnerRunId) {
+        isolatedWorkspace = await getAgentWorkspace(resolvedSession.workspaceOwnerRunId, ctx.cwd, sessionId);
+        if (!isolatedWorkspace) {
+          throw new Error('This chat’s isolated worktree is unavailable. Restore it or start a new chat.');
+        }
+        if (body.workingDir || (body.workspace && body.workspace.sourceRef !== isolatedWorkspace.baseCommit)) {
+          throw new Error('This chat already has an isolated worktree. Start a new chat to choose another workspace.');
+        }
+      } else if (body.workspace) {
+        throw new Error('Choose the workspace when starting a new chat.');
+      }
+
       // Session workingDir is primary source of truth for follow-up runs
       workingDir = body.workingDir || resolvedSession.workingDir || workingDir;
 
       // Smart follow-up anchoring: keep depth requests in the same repo/module as previous run
-      if (!body.workingDir && isLikelyFollowUpScopeTask(body.task)) {
+      if (!isolatedWorkspace && !body.workingDir && isLikelyFollowUpScopeTask(body.task)) {
         const inferred = await inferFollowUpWorkingDir(sessionManager, sessionId, resolvedSession.workingDir || ctx.cwd);
         if (inferred && inferred !== workingDir) {
           ctx.platform.logger.info(`[run-handler] Follow-up scope inferred: ${workingDir} -> ${inferred}`);
@@ -235,6 +249,11 @@ const runHandler = defineHandler({
     let modelInfo: TurnModelInfo = { ...initial, effort: settings.effort };
     ctx.platform.logger.info(`[run-handler] Starting run ${runId} for task: ${body.task}`);
 
+    if (isolatedWorkspace) {
+      workingDir = isolatedWorkspace.rootPath;
+      await rememberAgentWorkspace(isolatedWorkspace, sessionId, runId);
+    }
+
     // Create user turn with task/question
     const threadDelivery = (input as InternalRunInput)[THREAD_DELIVERY];
     const userTurn = await sessionManager.createUserTurn(sessionId, body.task, runId, body.clientId, threadDelivery?.senderId);
@@ -251,10 +270,6 @@ const runHandler = defineHandler({
     });
 
     // Create tool registry with standard tools
-    if (isolatedWorkspace) {
-      workingDir = isolatedWorkspace.rootPath;
-      await rememberAgentWorkspace(isolatedWorkspace);
-    }
     // Filesystem tools resolve target paths through symlinks. Use the same
     // canonical root for their containment checks.
     workingDir = await fs.promises.realpath(workingDir);
@@ -313,10 +328,11 @@ const runHandler = defineHandler({
       sdk.register({
         id: pack.id, namespace: pack.namespace, version: pack.version,
         priority: pack.priority, conflictPolicy: pack.conflictPolicy,
-        source: pack.source, permissions: pack.permissions,
+        source: pack.source, mcpServerId: pack.mcpServerId, permissions: pack.permissions,
         capabilities: pack.capabilities, tools: pack.tools,
       });
     }
+    const approvals = projectToolApprovals(ctx);
     const agent = sdk.createRunner({
         sessionId: finalSessionId,
         runId,
@@ -333,9 +349,13 @@ const runHandler = defineHandler({
         tokenBudget: agentsConfig?.tokenBudget,
         toolPolicy: {
           mode: body.toolPolicy?.mode ?? 'auto',
+          isApproved: approvals.allows,
           confirm: createToolConfirmation(activity, () => activityPublisher.getRootId(), {
-            projectId: ctx.projectId ?? ctx.cwd, runId,
-          }),
+            projectId: ctx.projectId ?? ctx.cwd, runId, approvals, projectRoot,
+          }, (interaction, pending) => eventPublisher.publish({
+            type: 'tool:confirmation', runId, sessionId: finalSessionId,
+            timestamp: new Date().toISOString(), data: { interaction, pending },
+          })),
         },
         onEvent: (event) => {
           if (!event.parentAgentId && event.metadata?.modelRouting) {
@@ -542,7 +562,7 @@ async function dispatchThreadMessage(
     const input = withThreadDelivery({
       params: {}, body: {
         sessionId: target, task: delivery.message, clientId: delivery.id,
-        workingDir: ctx.cwd, toolPolicy: { mode: policy },
+        toolPolicy: { mode: policy },
       },
     } as RestInput<RunRequest>, threadDelivery);
     try {
@@ -568,12 +588,12 @@ async function dispatchNext(ctx: PluginContextV3, sessionId: string, previous: R
       const policy = rank[previousMode] < rank[message.threadDelivery.policy] ? previousMode : message.threadDelivery.policy;
       await runHandler.execute(ctx, withThreadDelivery({
         params: {}, body: { sessionId, task: message.text, clientId: message.id,
-          workingDir: ctx.cwd, toolPolicy: { mode: policy } },
+          toolPolicy: { mode: policy } },
       } as RestInput<RunRequest>, { ...message.threadDelivery, policy }));
     } else {
       await runHandler.execute(ctx, {
         params: {},
-        body: { ...previous, attachments: undefined, sessionId, task: message.text, clientId: message.id },
+        body: { ...previous, workspace: undefined, attachments: undefined, sessionId, task: message.text, clientId: message.id },
       } as RestInput<RunRequest>);
     }
     await SessionControls.finishClaim(ctx.cwd, sessionId, message.id);

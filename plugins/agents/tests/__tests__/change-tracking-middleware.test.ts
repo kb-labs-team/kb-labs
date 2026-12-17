@@ -51,6 +51,7 @@ function makeRunCtx(overrides: Partial<RunContext> = {}): RunContext {
 
 function makeToolCtx(run: RunContext, toolName: string, input: Record<string, unknown> = {}): ToolExecCtx {
   return {
+    toolCallId: 'tc-1',
     run,
     toolName,
     input,

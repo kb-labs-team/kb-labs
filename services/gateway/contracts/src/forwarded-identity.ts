@@ -10,9 +10,10 @@ export const FORWARDED_IDENTITY_HEADER_NAMES = [
   'x-kb-auth-namespace-id',
   'x-kb-auth-tier',
   'x-kb-auth-permissions',
+  'x-kb-auth-source',
 ] as const;
 
-const [TYPE_HEADER, USER_ID_HEADER, TOKEN_ID_HEADER, NAMESPACE_ID_HEADER, TIER_HEADER, PERMISSIONS_HEADER] =
+const [TYPE_HEADER, USER_ID_HEADER, TOKEN_ID_HEADER, NAMESPACE_ID_HEADER, TIER_HEADER, PERMISSIONS_HEADER, SOURCE_HEADER] =
   FORWARDED_IDENTITY_HEADER_NAMES;
 
 export type ForwardedIdentityHeaders = Readonly<
@@ -45,6 +46,7 @@ export function forwardedIdentityHeaders(
   const headers: Record<string, string> = { [INTERNAL_SECRET_HEADER]: secret };
   if (!auth) { return headers; }
   headers[TYPE_HEADER] = auth.type;
+  if (auth.source) { headers[SOURCE_HEADER] = auth.source; }
   headers[USER_ID_HEADER] = auth.userId;
   if (auth.tokenId) { headers[TOKEN_ID_HEADER] = auth.tokenId; }
   headers[NAMESPACE_ID_HEADER] = auth.namespaceId;
@@ -83,6 +85,7 @@ export function readForwardedIdentity(
 
   const parsed = AuthContextSchema.safeParse({
     type: header(headers, TYPE_HEADER),
+    source: header(headers, SOURCE_HEADER),
     userId: header(headers, USER_ID_HEADER),
     tokenId: header(headers, TOKEN_ID_HEADER),
     namespaceId: header(headers, NAMESPACE_ID_HEADER),

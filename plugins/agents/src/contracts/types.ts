@@ -338,6 +338,7 @@ export interface AgentConfig {
   /** Tool authority is inherited by delegated agents. */
   toolPolicy?: {
     mode: import('../core/tools/tool-authority.js').ToolPolicyMode;
+    isApproved?: import('../core/tools/tool-authority.js').ToolAuthorityServices['isApproved'];
     confirm?: import('../core/tools/tool-authority.js').ToolAuthorityServices['confirm'];
   };
   /** Tool filter for sub-agents: only these tools will be registered in child's ToolContext. */

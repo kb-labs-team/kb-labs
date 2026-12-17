@@ -132,6 +132,17 @@ request. Artifact links refer to separately authorized resources and may become
 unavailable. Preserve the activity summary when a publisher or artifact is
 removed and explain unavailable actions.
 
+Studio resolves a request's links through its parent activity. For example,
+an agent request links to its session, where the operator can review the
+command. Opening the session leaves the approval pending.
+
+A plugin can link to a business report by declaring an `activityReferences`
+entry with an `href` such as `https://reports.example.com/reports/{id}`.
+The project service checks the declared permission and local resource before
+returning the link. It never fetches the external report. Studio shows the
+host and full URL before leaving its origin. Cancelling keeps the user in
+Studio. Each external visit requires a fresh decision.
+
 ## Alternatives
 
 - **Use traces as the activity store.** Traces describe execution segments and

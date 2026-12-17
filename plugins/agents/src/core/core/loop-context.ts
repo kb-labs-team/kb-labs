@@ -253,8 +253,12 @@ export class LoopContextImpl implements LoopContext {
     if (this.toolLoading && !this.advertisedTools.has(call.name)) {
       return { toolCallId: call.id, success: false, output: 'Tool is unavailable for this request. Use tool_search first.', error: 'Tool not advertised' };
     }
+    const registered = this.executor.getToolManager().getTool(call.name);
     const toolCtx: ToolExecCtx = {
+      mcpServerId: registered?.mcpServerId,
+      mcpOperation: registered?.mcpOperation,
       run: this.run,
+      toolCallId: call.id,
       toolName: call.name,
       input: call.input,
       iteration: this.run.iteration,
@@ -263,16 +267,18 @@ export class LoopContextImpl implements LoopContext {
     };
 
     // Check if middleware wants to skip this tool call
-    const decision = this.run.abortSignal.aborted ? 'skip' : await this.pipeline.beforeToolExec(toolCtx);
     if (this.run.abortSignal.aborted) {
       return { toolCallId: call.id, output: '[cancelled]', success: false };
     }
-    if (decision === 'skip') {
-      return {
+    const decision = await this.pipeline.beforeToolExec(toolCtx);
+    if (this.run.abortSignal.aborted || decision === 'skip') {
+      const output: ToolOutput = {
         toolCallId: call.id,
-        output: '[skipped by middleware]',
-        success: true,
+        output: this.run.abortSignal.aborted ? '[cancelled]' : '[skipped by middleware]',
+        success: false,
       };
+      await this.pipeline.afterToolExec(toolCtx, output);
+      return output;
     }
 
     // Execute through ToolExecutor (guards + processors)

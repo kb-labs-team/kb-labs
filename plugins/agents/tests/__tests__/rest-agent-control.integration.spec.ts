@@ -1,12 +1,16 @@
 import { sessionScope, sessionTransport } from '../../src/rest/session-transport.js';
-import { InMemoryEventBus } from '@kb-labs/core-platform/inmemory';
+import { ActivityHost, ActivityService, bindPluginActivity, issueActivityScope, type ActivityContext } from '@kb-labs/core-platform';
+import { InMemoryDocumentDatabase, InMemoryEventBus } from '@kb-labs/core-platform/inmemory';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, realpathSync, symlinkSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const provider = vi.hoisted(() => ({
   calls: [] as Array<{ messages: unknown; options: unknown; resolve: (value: unknown) => void }>,
+  activity: undefined as ReturnType<typeof bindPluginActivity> | undefined,
+  safety: vi.fn(),
   activityCreate: vi.fn(async () => { throw new Error('Activity unavailable'); }),
 }));
 vi.mock('@kb-labs/sdk', async importOriginal => {
@@ -15,12 +19,20 @@ vi.mock('@kb-labs/sdk', async importOriginal => {
     ...actual,
     useLLM: ({ tier }: { tier?: string }) => ({
       getProtocolCapabilities: () => ({ reasoningEfforts: ['low', 'medium', 'high'] }),
-      chatWithTools: tier === 'small' ? undefined : (messages: unknown, options: unknown) => new Promise(resolve => {
+      chatWithTools: tier === 'small' ? async (messages: unknown, options: { metadata?: { usageCategory?: string } }) => {
+        if (options.metadata?.usageCategory === 'safety') {
+          provider.safety(tier, JSON.stringify(messages), options);
+          return response('assess_tool_risk', { risk: 'low' });
+        }
+        return { content: '', toolCalls: [], usage: { promptTokens: 1, completionTokens: 1 } };
+      } : (messages: unknown, options: unknown) => new Promise(resolve => {
         provider.calls.push({ messages, options, resolve });
       }),
-      complete: async () => ({ content: '{"risk":"low","verdict":"allow","rationale":"Supported"}', usage: { promptTokens: 1, completionTokens: 1 } }),
+      complete: async () => {
+        return { content: '{"risk":"low","verdict":"allow","rationale":"Supported"}', usage: { promptTokens: 1, completionTokens: 1 } };
+      },
     }),
-    useActivity: () => ({ create: provider.activityCreate }),
+    useActivity: () => provider.activity ?? ({ create: provider.activityCreate }),
     useAnalytics: () => undefined,
     useCache: () => undefined,
     useConfig: async () => undefined,
@@ -34,7 +46,7 @@ import stop from '../../src/rest/handlers/stop-handler.js';
 import approve from '../../src/rest/handlers/approve-session-plan-handler.js';
 import getPlan from '../../src/rest/handlers/get-session-plan-handler.js';
 import { enqueueHandler } from '../../src/rest/handlers/session-queue-handler.js';
-import { RunManager, type SessionBroadcastPayload } from '../../src/rest/run-manager.js';
+import type { SessionBroadcastPayload } from '../../src/rest/run-manager.js';
 import { SessionManager } from '../../src/core/planning/session-manager.js';
 import { planRevision } from '../../src/rest/plan-revision.js';
 import cliRun from '../../src/cli/commands/run.js';
@@ -47,6 +59,7 @@ function root() {
 }
 afterEach(() => {
   provider.calls.length = 0;
+  provider.activity = undefined;
   vi.clearAllMocks();
   for (const dir of roots.splice(0)) { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -57,7 +70,105 @@ function context(cwd: string) {
   return { cwd, projectId: 'project', platform: { eventBus: new InMemoryEventBus(), logger: { debug() {}, info() {}, warn() {}, error() {} } } };
 }
 
+function activityFixture() {
+  const docs = new InMemoryDocumentDatabase();
+  const service = new ActivityService(docs);
+  const human: ActivityContext = { tenantId: 'tenant', projectId: 'project', actorId: 'user', actorType: 'human',
+    permissions: ['activity.read', 'activity.answer'] };
+  provider.activity = bindPluginActivity(new ActivityHost(docs), issueActivityScope({
+    tenantId: 'tenant', projectId: 'project', pluginId: 'agents', permissions: ['activity.read', 'activity.publish', 'activity.update'],
+  }));
+  return { service, human };
+}
+
 describe('real REST agent control and session stream', () => {
+  // case: S-369.5
+  it.each(['decline', 'approve'])('waits for a live Activity answer before running shell (%s)', async answer => {
+    const dir = root();
+    const ctx = context(dir);
+    writeFileSync(join(dir, 'marker.txt'), '');
+    const { service, human } = activityFixture();
+    const started = await run.execute(ctx as unknown as Parameters<typeof run.execute>[0],
+      { body: { task: 'Append a marker', toolPolicy: { mode: 'ask' } } } as Parameters<typeof run.execute>[1]);
+    const events: SessionBroadcastPayload[] = [];
+    const unsubscribe = sessionTransport(ctx.platform.eventBus).subscribe(
+      sessionScope(ctx as unknown as Parameters<typeof sessionScope>[0]), started.sessionId, 'test', event => { events.push(event); });
+    try {
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(1));
+      provider.calls[0]!.resolve(response('shell_exec', { command: 'printf done >> marker.txt' }));
+      await vi.waitFor(async () => expect((await service.execute(human, 'activity.snapshot', { view: 'inbox' })).records).toHaveLength(1));
+      const request = (await service.execute(human, 'activity.snapshot', { view: 'inbox' })).records[0]!;
+      expect(readFileSync(join(dir, 'marker.txt'), 'utf8')).toBe('');
+      await service.execute(human, 'activity.interaction.answer', {
+        id: request.id, expectedVersion: 1, answer, requestKey: 'answer',
+      });
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(2), { timeout: 3000 });
+      expect(readFileSync(join(dir, 'marker.txt'), 'utf8')).toBe(answer === 'approve' ? 'done' : '');
+      provider.calls[1]!.resolve(response('report', { answer: 'Reviewed' }));
+      await vi.waitFor(() => expect(events.some(event => event.kind === 'run:completed')).toBe(true));
+      expect(JSON.stringify(events)).toContain('toolConfirmations');
+      expect(JSON.stringify(events)).toContain(request.id);
+    } finally { unsubscribe(); }
+  });
+
+  // case: S-369.1
+  it('shows a CLI approval prompt and waits for an Activity answer under Ask', async () => {
+    const dir = root();
+    const info = vi.fn();
+    const { service, human } = activityFixture();
+    const pending = cliRun.execute({ ...context(dir), host: 'cli', ui: { info } } as unknown as Parameters<typeof cliRun.execute>[0],
+      { task: 'Check working directory', tier: 'medium', 'tool-policy': 'ask' });
+    await vi.waitFor(() => expect(provider.calls).toHaveLength(1));
+    provider.calls[0]!.resolve(response('shell_exec', { command: 'pwd' }));
+    await vi.waitFor(() => expect(info).toHaveBeenCalledWith(expect.stringMatching(/pwd.*Activity/)));
+    const request = (await service.execute(human, 'activity.snapshot', { view: 'inbox' })).records[0]!;
+    expect(provider.calls).toHaveLength(1);
+    await service.execute(human, 'activity.interaction.answer', {
+      id: request.id, expectedVersion: 1, answer: 'approve', requestKey: 'answer',
+    });
+    await vi.waitFor(() => expect(provider.calls).toHaveLength(2), { timeout: 3000 });
+    expect(JSON.stringify(provider.calls[1]!.messages)).toContain(dir);
+    provider.calls[1]!.resolve(response('report', { answer: 'Checked' }));
+    expect(await pending).not.toMatchObject({ ok: false });
+  });
+
+  // case: S-369.6
+  it('uses Auto rules for scoped edits and requires human approval for a risky command even after a low score', async () => {
+    const dir = root();
+    execFileSync('git', ['init', '--quiet', dir]);
+    writeFileSync(join(dir, 'package.json'), '{"value":0}');
+    const { service, human } = activityFixture();
+    const pending = cliRun.execute({ ...context(dir), host: 'cli' } as unknown as Parameters<typeof cliRun.execute>[0],
+      { task: 'Check package.json', tier: 'medium', 'tool-policy': 'auto', json: true });
+    const step = async (index: number, tool: string, input: Record<string, unknown>) => {
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(index + 1), { timeout: 3000 });
+      provider.calls[index]!.resolve(response(tool, input));
+    };
+    await step(0, 'tool_search', { query: 'fs_replace' });
+    await step(1, 'fs_read', { path: 'package.json' });
+    await step(2, 'fs_replace', { path: 'package.json', match: '"value":0', replacement: '"value":1' });
+    await vi.waitFor(() => expect(provider.calls).toHaveLength(4));
+    expect(readFileSync(join(dir, 'package.json'), 'utf8')).toContain('"value":1');
+    expect(provider.safety).not.toHaveBeenCalled();
+    const command = 'git status --short --branch && git branch --show-current && cat package.json';
+    await step(3, 'shell_exec', { command });
+    await step(4, 'shell_exec', { command: 'printf unexpected >> package.json' });
+    expect(provider.safety).toHaveBeenCalledWith('small', expect.stringContaining(command), expect.objectContaining({
+      toolChoice: { type: 'function', function: { name: 'assess_tool_risk' } },
+      tools: [expect.objectContaining({ name: 'assess_tool_risk' })],
+    }));
+    expect(JSON.stringify(provider.calls[4]!.messages)).toContain('?? package.json');
+    await vi.waitFor(async () => expect((await service.execute(human, 'activity.snapshot', { view: 'inbox' })).records).toHaveLength(1));
+    const request = (await service.execute(human, 'activity.snapshot', { view: 'inbox' })).records[0]!;
+    await service.execute(human, 'activity.interaction.answer', {
+      id: request.id, expectedVersion: 1, answer: 'decline', requestKey: 'answer',
+    });
+    await step(5, 'report', { answer: 'Checked' });
+    expect(await pending).not.toMatchObject({ ok: false });
+    expect(provider.safety).toHaveBeenCalledTimes(2);
+    expect(readFileSync(join(dir, 'package.json'), 'utf8')).not.toContain('unexpected');
+  });
+
   // case: S-364.23
   it('finishes an ordinary answer without a confidence value or another provider call', async () => {
     const dir = root();
@@ -182,3 +293,67 @@ describe('real REST agent control and session stream', () => {
       .rejects.toThrow(/Plan changed/);
   });
 });
+
+// case: S-367.7
+// case: S-367.8
+it('keeps the same owned worktree through queue, plan approval, execution and loss of the checkout', async () => {
+  const { WorktreeWorkspaceAdapter } = await import('@kb-labs/adapters-workspace-worktree');
+  const { getAgentWorkspace } = await import('../../src/workspace/agent-workspace.js');
+  const { SessionControls } = await import('../../src/rest/session-controls.js');
+  const { default: executePlan } = await import('../../src/rest/handlers/execute-session-plan-handler.js');
+  const dir = root();
+  const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();
+  git('init', '--quiet');
+  mkdirSync(join(dir, 'src'));
+  writeFileSync(join(dir, 'src/value.ts'), 'original');
+  git('add', 'src/value.ts');
+  git('-c', 'user.email=fixture@example.test', '-c', 'user.name=Fixture', 'commit', '--quiet', '-m', 'fixture');
+  const adapter = new WorktreeWorkspaceAdapter({ workspace: { projectRoot: dir }, toolDistPaths: [], initSubmodules: false, installDeps: false });
+  const provision = vi.spyOn(adapter, 'materialize');
+  const ctx = { ...context(dir), api: { workspace: adapter } } as unknown as Parameters<typeof run.execute>[0];
+  const start = (body: Record<string, unknown>) => run.execute(ctx, { body } as Parameters<typeof run.execute>[1]);
+  const reply = async (index: number, name: string, input: Record<string, unknown>) => {
+    await vi.waitFor(() => expect(provider.calls).toHaveLength(index + 1), { timeout: 3000 });
+    provider.calls[index]!.resolve(response(name, input));
+  };
+  const first = await start({ task: 'Update value', workspace: { mode: 'worktree' }, toolPolicy: { mode: 'full' } });
+  const { sessionId } = first;
+  const idle = (count: number) => vi.waitFor(async () => {
+    expect(provider.calls, 'Unexpected LLM round after call ' + count).toHaveLength(count);
+    expect((await SessionControls.read(dir, sessionId)).activeRunId, 'Run after call ' + count).toBeUndefined();
+  }, { timeout: 3000 });
+  const checkout = await getAgentWorkspace(first.runId, dir);
+  expect(checkout).toBeDefined();
+  await enqueueHandler.execute(ctx, { params: { sessionId }, body: { id: 'next', text: 'Read the updated value' } } as Parameters<typeof enqueueHandler.execute>[1]);
+  await reply(0, 'shell_exec', { command: 'printf isolated > src/value.ts' });
+  await reply(1, 'report', { answer: 'Updated the value' });
+  await reply(2, 'fs_read', { path: 'src/value.ts' });
+  await vi.waitFor(() => expect(provider.calls).toHaveLength(4));
+  const queuedId = (await SessionControls.read(dir, sessionId)).activeRunId!;
+  expect(await getAgentWorkspace(queuedId, dir)).toMatchObject({ rootPath: checkout!.rootPath, baseCommit: checkout!.baseCommit });
+  expect(JSON.stringify(provider.calls[3]!.messages)).toContain('isolated');
+  await reply(3, 'report', { answer: 'Value checked' });
+  await idle(4);
+  const plan = await start({ sessionId, task: 'Improve value handling', mode: 'plan' });
+  expect(await getAgentWorkspace(plan.runId, dir)).toMatchObject({ rootPath: checkout!.rootPath });
+  const markdown = '# Plan\n\n## Task\nImprove value handling.\nKeep existing behavior compatible.\n\n## Phase 1\n- Update src/value.ts to handle the new value.\n- Add coverage in tests/value.test.ts.\n\n## Verification\n- Run `pnpm test value`.\n- Check the test results.';
+  await reply(4, 'fs_read', { path: 'src/value.ts' });
+  await reply(5, 'plan_write', { content: markdown });
+  await reply(6, 'report', { answer: markdown, confidence: 0.9 });
+  await idle(7);
+  const review = await getPlan.execute(ctx, { params: { sessionId } } as Parameters<typeof getPlan.execute>[1]);
+  expect(review.plan?.executionOptions?.workspace?.sourceRef).toBe(checkout!.baseCommit);
+  const input = { params: { sessionId }, body: { revision: review.revision } };
+  await approve.execute(ctx, input as Parameters<typeof approve.execute>[1]);
+  const execution = await executePlan.execute(ctx, input as Parameters<typeof executePlan.execute>[1]);
+  expect(await getAgentWorkspace(execution.runId, dir)).toMatchObject({ rootPath: checkout!.rootPath });
+  await reply(7, 'report', { answer: 'Done' });
+  await idle(8);
+  expect(readFileSync(join(dir, 'src/value.ts'), 'utf8')).toBe('original');
+  expect(readFileSync(join(checkout!.rootPath, 'src/value.ts'), 'utf8')).toBe('isolated');
+  await expect(start({ sessionId, task: 'Switch', workingDir: dir })).rejects.toThrow(/worktree|workspace/i);
+  await expect(start({ sessionId, task: 'Switch', workspace: { mode: 'worktree', sourceRef: 'other' } })).rejects.toThrow(/worktree|workspace/i);
+  git('worktree', 'remove', '--force', checkout!.rootPath);
+  await expect(start({ sessionId, task: 'Read value' })).rejects.toThrow(/worktree|workspace/i);
+  expect(provision).toHaveBeenCalledTimes(1);
+}, 20000);

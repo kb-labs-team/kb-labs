@@ -9,9 +9,9 @@ export function activityIdentity(auth: AuthContext, projectId: string) {
     tenantId: auth.namespaceId,
     projectId,
     actorId: auth.userId,
-    // The forwarded contract does not distinguish a user API token from a
-    // verified human session. Human-only approvals therefore fail closed.
-    actorType: local || auth.type === 'machine' ? 'machine' as const : 'shared' as const,
+    ...(local && auth.source === 'local-studio' ? { localOperator: true as const } : {}),
+    actorType: local || auth.type === 'machine' ? 'machine' as const
+      : auth.type === 'user' && auth.source === 'browser-session' ? 'human' as const : 'shared' as const,
     permissions: local ? ['*'] : auth.permissions
       .filter(permission => /^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/.test(permission))
       .map(permission => permission.replace(':', '.')) ,

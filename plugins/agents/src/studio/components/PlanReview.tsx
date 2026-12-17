@@ -3,12 +3,12 @@ import {
   UIButton, UIIcon, UITooltip, UIModal, UISpin, UIMarkdownViewer, UITypographyText,
   UIList, UIListItem, UIStack, UIFlex, useData, useMutateData, useUIMessage,
 } from '@kb-labs/sdk/studio';
-import type { WorkspaceOptions, ToolAccess } from './WorkspaceControls';
+import type { ToolAccess } from './WorkspaceControls';
 import type { ModelSettings, TaskPlan } from '../../contracts/index.js';
 
-export function PlanReview({ sessionId, disabled, onStarted, workspace, access, model }: {
+export function PlanReview({ sessionId, disabled, onStarted, access, model }: {
   sessionId: string; disabled: boolean; onStarted: (runId: string) => void;
-  workspace: WorkspaceOptions; access: ToolAccess; model: ModelSettings;
+  access: ToolAccess; model: ModelSettings;
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -26,7 +26,7 @@ export function PlanReview({ sessionId, disabled, onStarted, workspace, access, 
   const approve = useMutateData<{ revision: string }, { plan: TaskPlan; revision?: string }>(base + '/approve', 'POST');
   const decline = useMutateData<{ revision: string }, unknown>(base + '/decline', 'POST');
   const execute = useMutateData<{
-    revision: string; workspace?: { mode: 'worktree'; sourceRef?: string };
+    revision: string;
     toolPolicy: { mode: ToolAccess }; tier: ModelSettings['tier']; effort: ModelSettings['effort'];
   }, { runId: string }>(base + '/execute', 'POST');
   const revision = plan.data?.revision;
@@ -46,7 +46,6 @@ export function PlanReview({ sessionId, disabled, onStarted, workspace, access, 
     try {
       const result = await execute.mutateAsync({
         revision, tier: model.tier, effort: model.effort, toolPolicy: { mode: access },
-        workspace: workspace.mode === 'worktree' ? { mode: 'worktree', sourceRef: workspace.sourceRef?.trim() || undefined } : undefined,
       });
       setOpen(false);
       setApprovedRevision(null);

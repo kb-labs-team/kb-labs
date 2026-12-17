@@ -4,6 +4,7 @@ import {
   UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISpin, UIPageHeader, UIModal, UIMarkdownViewer, UIMarkdownEditor, useData, useMutateData,
 } from '@kb-labs/sdk/studio';
 import type { ProjectSkill, InstructionFile, EffectiveInstructions } from '../../contracts/index.js';
+import { CommandPermissions } from './CommandPermissions';
 import { McpSettings } from './McpSettings';
 
 const base = '/v1/plugins/agents/settings';
@@ -18,15 +19,17 @@ export function useProjectSkills() {
   return useData<{ skills: ProjectSkill[] }>(base + '/skills', { staleTime: 15000, retry: false });
 }
 
-export function AgentProjectSettings({ onBack }: { onBack: () => void }) {
-  const [section, setSection] = useState('skills');
+export function AgentProjectSettings({ onBack, section, onSection }: {
+  onBack: () => void; section: string; onSection: (value: string) => void;
+}) {
   return <UIStack as="section" spacing={4} style={{ width: '100%', maxWidth: 860, margin: '0 auto', padding: 20, boxSizing: 'border-box' }}>
     <UIPageHeader title="Agent settings" description="Settings apply to the selected project."
       actions={<UIButton variant="text" size="small" onClick={onBack}>Back to chat</UIButton>} />
-    <UITabs activeKey={section} onChange={setSection} items={[
+    <UITabs activeKey={section} onChange={onSection} items={[
       { key: 'skills', label: 'Skills', children: <SkillsSettings /> },
       { key: 'mcp', label: 'MCP servers', children: <McpSettings /> },
       { key: 'instructions', label: 'Instructions', children: <InstructionsSettings /> },
+      { key: 'commands', label: 'Command permissions', children: <CommandPermissions /> },
     ]} />
   </UIStack>;
 }

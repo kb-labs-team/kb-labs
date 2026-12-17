@@ -1,7 +1,7 @@
 import { InMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import type { ActivityContext, IServiceTransport } from '@kb-labs/core-platform';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSurfaceActivityService, verifyActivityReferenceRequest } from './activity.js';
+import { createSurfaceActivityService, verifyActivityReferenceRequest, expandActivityReferenceHref } from './activity.js';
 
 const context: ActivityContext = {
   tenantId: 'tenant', projectId: 'project', actorId: 'publisher', actorType: 'machine',
@@ -71,6 +71,39 @@ describe('Activity reference resolution', () => {
     });
     await expect(service.execute({ ...context, projectId: 'other' }, 'activity.reference.resolve', input))
       .rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  // case: S-354.8
+  it('expands only safe static-origin HTTP(S) templates', () => {
+    expect(expandActivityReferenceHref('https://business.example/items/{id}?view=full#details', 'note-1'))
+      .toBe('https://business.example/items/note-1?view=full#details');
+    for (const template of [
+      'javascript:alert({id})', '//business.example/{id}', 'https://{id}.example/item',
+      'https://user:pass@business.example/{id}', 'https://business.example\\evil/{id}',
+    ]) { expect(expandActivityReferenceHref(template, 'note-1')).toBeUndefined(); }
+  });
+
+  // case: S-354.8
+  it('returns authorized external manifest links without fetching the destination', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', 'reference-test-secret');
+    const fetch = vi.fn(async (_url: URL) => new Response(JSON.stringify({
+      ok: true, data: { available: true, href: 'https://business.example/items/note-1?view=full#details' },
+    })));
+    vi.stubGlobal('fetch', fetch);
+    const transport: IServiceTransport = {
+      resolveProjectService: async () => ({ baseUrl: 'http://127.0.0.1:1234' }),
+      connectionInfo: () => undefined, call: vi.fn(), stream: vi.fn(),
+    };
+    const service = await createSurfaceActivityService({ docs: new InMemoryDocumentDatabase(), transport, manifests });
+    const input = { reference: { label: 'Note', entityRef: { kind: 'note', id: 'note-1' } } };
+    expect(await service.execute(context, 'activity.reference.resolve', input)).toMatchObject({
+      available: true, href: 'https://business.example/items/note-1?view=full#details',
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(String(fetch.mock.calls[0]?.[0])).toContain('127.0.0.1');
+    expect(await service.execute({ ...context, permissions: ['activity.read'] }, 'activity.reference.resolve', input))
+      .toMatchObject({ available: false });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('rejects unsafe service destinations and returned links', async () => {

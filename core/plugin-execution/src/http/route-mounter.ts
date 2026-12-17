@@ -63,7 +63,7 @@ export interface MountRoutesOptions {
 
   /** Resolve identity from the host authentication boundary. */
   resolveIdentity?: (request: FastifyRequest) => {
-    projectId: string; tenantId: string; permissions: readonly string[];
+    projectId: string; tenantId: string; permissions: readonly string[]; canApprove?: boolean;
   } | undefined;
 
   /** Plugin root directory */
@@ -153,6 +153,7 @@ export async function mountRoutes(
           // This is passed to runInProcess() AS-IS by the backend
           const hostContext: RestHostContext = {
             host: "rest",
+            ...(identity?.canApprove ? { canApprove: true } : {}),
             method: req.method,
             path: req.url,
             headers: normalizeHeaders(req.headers),

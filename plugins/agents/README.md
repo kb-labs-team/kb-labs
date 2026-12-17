@@ -40,6 +40,17 @@ tool sets. Existing tool permissions still apply.
 
 Small MCP catalogs remain directly available. Large catalogs use their
 server's search and call tools to inspect and invoke allowed operations.
+For large catalogs, `tool_search` identifies the server search tool in
+`via`. Search that server for the exact name to inspect the input schema.
+
+In Studio, expand an action group to see which MCP server handled each
+operation. Expand a search to inspect matches or a call to preview its
+result. Open **Technical details** for the exact tool name and output.
+
+If the local gateway port changes and the old connection is refused,
+the built-in `kb-labs` project endpoint can use the live local gateway.
+This requires a matching project path and no configured credentials.
+The saved address and list of allowed tools stay unchanged.
 The Studio context inspector separates base and dynamically loaded
 definitions and shows MCP definitions separately.
 
@@ -82,6 +93,48 @@ kb agent run --task="Heavy refactor" --timeout=300 --budget=500000
 kb agent run --task="..." --session-id=abc --verbose   # resume session
 ```
 
+### Starting a chat
+
+Choose **Current branch** below the new message box to work in the checkout
+or select **Isolated worktree** to keep changes separate. Isolation requires
+a Git worktree provider. The chat keeps its workspace when you approve a plan,
+queue a message or return later. Start another chat to switch workspaces.
+
+Use **+** for attachments and commands. Switch to planning with `/plan` and
+dismiss the Plan chip or use `/execute` to resume execution mode.
+
+### Chat commands and compaction
+
+In Studio, type `/` in the composer to discover commands. Use `/help` for
+the full list. In a completed chat, use `/compact preserve file paths` to
+propose a summary for review. Applying it changes future context while keeping
+the original conversation. Declining leaves context unchanged.
+
+The CLI can list commands and review compaction for an existing session.
+Replace `SESSION_ID` and `PROPOSAL_ID` with the session and the proposal ID
+returned by the preceding command.
+
+```bash
+kb agent slash --command /help
+kb agent slash --command "/compact preserve file paths" --session-id SESSION_ID
+kb agent slash --command /compact --session-id SESSION_ID --proposal-id PROPOSAL_ID --decision apply
+```
+
+Use `--decision decline` to discard a proposal. Compaction requires an idle
+session. Studio controls such as `/model` and `/worktree` are available
+in Studio.
+
+Project administrators can add aliases to the agents configuration using
+`slashCommands`. Each alias names a built-in target and its matching kind.
+
+```json
+{
+  "slashCommands": [
+    { "name": "review-context", "description": "Inspect context", "kind": "client", "target": "context" }
+  ]
+}
+```
+
 ### Trace debugging
 
 ```bash
@@ -111,6 +164,48 @@ kb agent rollback --change-id=change-abc123  # undo one change
 kb agent rollback --session-id=abc --dry-run # preview session rollback
 kb agent rollback --after="2026-05-01T00:00:00Z"
 ```
+
+### Tool access
+
+In Studio, open **Tool access** beside the composer. The lightning control
+selects the model independently. CLI runs accept `--tool-policy ask`,
+`--tool-policy auto` (default), or `--tool-policy full`.
+
+- **Ask** is the Studio default. Reads and session plans proceed. Approve or
+  deny other changes and shell commands in the chat or in **Activity** within
+  60 seconds. A CLI run shows the pending request and waits for Activity.
+- **Auto** applies rules before model scoring. Routine reads and scoped edits
+  skip scoring. Shell commands require a bounded low-risk decision or approval.
+- **Full access** skips discretionary prompts. Hard restrictions still apply.
+
+To review a pending request, open the Studio notification bell and follow
+the request to its chat. You can also open the request in **Activity** and
+select **Open agent session**. While the agent waits, review the command
+and its working directory above the message field. Choose **Deny** or
+**Allow once**. Opening the chat leaves the decision pending.
+The request disappears as soon as you choose. If Studio cannot deliver the
+decision, it restores the request while it is still valid so you can retry.
+
+To reuse a routine command, check **Remember for this project** before approving.
+Or open **Agent settings → Command permissions**, enter `git status --short`
+and `.` for the project root, then select **Add permission**. Other chats can
+run that exact command in the same directory. Choose **Revoke** to ask again
+in Ask mode. Only supported routine commands can be saved. Wildcards,
+arbitrary scripts and risky commands cannot be saved.
+
+Project permissions require the document database. For approvals in local
+mode, open Studio directly through the local Gateway. In secured mode, sign
+in with a browser session that has permission to answer Activity requests.
+
+### During a run
+
+Type a message without attachments to reveal **Correct**. Select it to steer
+the current run. To save the message for the next turn, press Enter or open
+the menu beside **Correct** and select **Queue message**. Shift+Enter adds a
+new line. **Stop** remains available even when the draft is empty.
+
+When a shell command fails, the chat shows the exit code and a diagnostic
+from the command when available. Expand the Bash row to inspect its output.
 
 **Full flag reference — `kb agent run`**
 

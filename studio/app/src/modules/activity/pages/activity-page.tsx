@@ -1,7 +1,9 @@
+import { requestReferences, resolveActivityHref } from '../request-reference'
+import { useActivityNavigation } from '../use-activity-navigation'
 import { controlReceiptState } from '../control-receipt'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Activity, Bell, BellOff, ChevronDown, ChevronRight, Clock3, FileText, Radio } from 'lucide-react'
+import { Activity, Bell, BellOff, ChevronDown, ChevronRight, Clock3, FileText } from 'lucide-react'
 import { UIBadge, UIButton, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs } from '@kb-labs/studio-ui-kit'
 import type { ActivityRecord, ActivityInteraction, ActivityActionDescriptor } from '@kb-labs/core-platform'
 import type { ActivityFilters, ActivityItem, ActivitySource, ActivityView, ActivityReference, ActivityNotification } from '@kb-labs/studio-data-client'
@@ -173,6 +175,18 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
   const [record, setRecord] = useState<ActivityItem>(item)
   const [actions, setActions] = useState<ActivityActionDescriptor[]>([])
   const [interactionAction, setInteractionAction] = useState<{ enabled: boolean; reason?: string }>()
+  const [parentReferences, setParentReferences] = useState<ActivityReference[]>([])
+  const parentId = item.recordType === 'interaction' ? item.activityId : undefined
+  const { openDestination, dialog } = useActivityNavigation(item.id)
+  useEffect(() => {
+    let current = true
+    if (parentId) {
+      void requestReferences(source, parentId).then(refs => {
+        if (current) { setParentReferences(refs) }
+      }).catch(() => { if (current) { setParentReferences([]) } })
+    }
+    return () => { current = false }
+  }, [parentId, source])
   const commandKeys = useRef(new Map<string, string>())
   const [subscribed, setSubscribed] = useState(false)
   const [notice, setNotice] = useState<string>()
@@ -197,7 +211,7 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
       }).catch(() => {})
     }
     return () => { valid = false }
-  }, [item.id, source, revision, onUnavailable])
+  }, [item.id, item.recordType, source, revision, onUnavailable])
   useEffect(() => {
     if (!pendingControl) { return }
     let valid = true
@@ -222,14 +236,13 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
   }
   const resolve = async (reference: ActivityReference) => {
     try {
-      const result = await source.resolve(reference)
-      if (!result.available || !result.href) { setNotice(result.reason ?? 'This reference is unavailable.'); return }
-      const url = new URL(result.href, window.location.origin)
-      if (url.origin !== window.location.origin || !['http:', 'https:'].includes(url.protocol)) { setNotice('This reference is unavailable.'); return }
-      window.location.assign(url.href)
+      const destination = await resolveActivityHref(source, reference, window.location.origin)
+      openDestination(destination)
     } catch (err) { setNotice(message(err)) }
   }
+  const references = record.recordType === 'interaction' ? parentReferences : record.references
   return <aside className={styles.inspector} aria-label="Activity details">
+    {dialog}
     <div className={styles.eyebrow}>Details</div>
     <h2>{label(record)}</h2>
     <Status item={record} />
@@ -286,11 +299,12 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
       {record.recordType !== 'interaction' && <><dt>Source</dt><dd>{record.source}</dd></>}
       {timestamp(record) && <><dt>Updated</dt><dd>{date(timestamp(record)!)}</dd></>}
       {record.recordType === 'activity' && record.parentId && <><dt>Parent</dt><dd><UIButton variant="link" size="small" onClick={() => navigate('/p/activity?record=' + encodeURIComponent(record.parentId!))}>Parent activity</UIButton></dd></>}
+      {record.recordType === 'interaction' && <><dt>Activity</dt><dd><Link to={'/p/activity?record=' + encodeURIComponent(record.activityId)}>Parent activity</Link></dd></>}
       {record.recordType === 'interaction' && record.expiresAt && <><dt>Expires</dt><dd>{date(record.expiresAt)}</dd></>}
     </dl>
-    {record.recordType !== 'interaction' && record.references.length > 0 && <div className={styles.detailBlock}>
+    {references.length > 0 && <div className={styles.detailBlock}>
       <h3>References</h3>
-      {record.references.map((reference, index) => <UIButton key={index} variant="text" icon={<FileText size={15} />}
+      {references.map((reference, index) => <UIButton key={index} variant="text" icon={<FileText size={15} />}
         onClick={() => { void resolve(reference) }}>{reference.label}</UIButton>)}
     </div>}
     {notice && <p role="status" className={styles.notice}>{notice}</p>}

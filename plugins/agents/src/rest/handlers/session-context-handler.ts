@@ -5,10 +5,9 @@ import { SessionManager } from '../../core/index.js';
 import { SnapshotStorage } from '../../history/index.js';
 import { ContextHistory, DEFAULT_CONTEXT_SETTINGS } from '../../core/planning/context-history.js';
 import { readContextReport } from '../../core/planning/context-snapshot.js';
-import { summarizeContext } from '../../core/planning/context-summary.js';
+import { proposeSessionCompaction, decideSessionCompaction } from '../session-compaction.js';
 import { validSessionId } from './session-organization-handler.js';
 import { eventUsage, summarizeUsage } from '../session-usage.js';
-import { RunManager } from '../run-manager.js';
 
 async function load(ctx: PluginContextV3, input: RestInput) {
   const params = input.params as Record<string, unknown> | undefined;
@@ -45,22 +44,20 @@ export const getContextSettingsHandler = defineHandler({
 });
 export const proposeCompactionHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
-    const { id, turns } = await load(ctx, input);
+    const id = validSessionId((input.params as Record<string, unknown> | undefined)?.sessionId);
     const instructions = (input.body as { instructions?: unknown } | undefined)?.instructions;
     if (instructions !== undefined && typeof instructions !== 'string') { throw new Error('Invalid instructions'); }
-    const proposal = await ContextHistory.propose(ctx.cwd, id, turns, instructions ?? '',
-      (items, prompt, previous) => summarizeContext(ctx.cwd, id, items, prompt, RunManager.getActiveRunId(id, ctx.cwd), previous?.text));
-    return { proposalId: proposal.proposalId, summary: proposal.text,
-      beforeTokens: proposal.beforeTokens, afterTokens: proposal.afterTokens };
+    return proposeSessionCompaction(ctx.cwd, id, instructions);
   },
 });
 export const decideCompactionHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
-    const { id, turns, params } = await load(ctx, input);
+    const params = input.params as Record<string, unknown> | undefined;
+    const id = validSessionId(params?.sessionId);
     const proposalId = validSessionId(params?.proposalId);
     const apply = (input.body as { apply?: unknown } | undefined)?.apply;
     if (typeof apply !== 'boolean') { throw new Error('Provide an apply decision'); }
-    return { applied: await ContextHistory.decide(ctx.cwd, id, proposalId, apply, turns) };
+    return decideSessionCompaction(ctx.cwd, id, proposalId, apply);
   },
 });
 export const usageHandler = defineHandler({

@@ -1,7 +1,7 @@
 import { sessionScope, sessionTransport } from '../../src/rest/session-transport.js';
 import { InMemoryEventBus } from '@kb-labs/core-platform/inmemory';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, realpathSync, rmSync, existsSync } from 'node:fs';
+import { promises as fs, mkdtempSync, realpathSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -132,4 +132,29 @@ describe('project thread delivery through REST', () => {
       expect((await SessionControls.read(root, target.id)).pendingMessages).toHaveLength(0);
     } finally { unsubscribe(); }
   }, 20000);
+});
+
+
+// case: S-373.3
+it('preserves the sender for readers during publication of the next turn snapshot', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'thread-snapshot-')));
+  roots.push(root);
+  const writer = new SessionManager(root);
+  const reader = new SessionManager(root);
+  const session = await writer.createSession({ mode: 'execute', task: 'Review', agentId: 'agent' });
+  const sent = await writer.createUserTurn(session.id, 'Please review', 'review', 'request-1', 'sender');
+  const responseTurn = { ...sent, id: 'answer', type: 'assistant' as const, sequence: 2, metadata: { agentId: 'agent' }, steps: [] };
+  const write = fs.writeFile.bind(fs);
+  let duringWrite: Awaited<ReturnType<typeof reader.getTurns>> | undefined;
+  // Split a real file write precisely between truncation and the data write.
+  const spy = vi.spyOn(fs, 'writeFile').mockImplementationOnce(async (path, data, options) => {
+    await write(path, '');
+    duringWrite = await reader.getTurns(session.id);
+    await write(path, data, options);
+  });
+  try {
+    await writer.storeTurnSnapshot(session.id, responseTurn);
+    expect(duringWrite).toEqual([sent]);
+    expect(await reader.getTurns(session.id)).toEqual([sent, responseTurn]);
+  } finally { spy.mockRestore(); }
 });

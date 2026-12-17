@@ -34,19 +34,27 @@ Studio and API use the same execution boundary.
 ### Tool authority
 
 Apply deterministic restrictions at the tool execution boundary, including
-inherited restrictions for child tasks. Ask permits reads and requires an
-explicit mode change for writes. Auto permits policy-approved operations and
-requests confirmation for potentially destructive ones. Full access removes discretionary prompts within the granted scope
-while retaining hard restrictions. A small model may assess uncertain risk
-within the allowed scope. Its result cannot override a denial or grant
-authority. Record the assessment and usage. Invalid or unavailable assessment
-fails closed or requires an authorized confirmation. Expired and missing
-confirmations cannot execute a tool.
+inherited restrictions for child tasks. Ask permits reads and session plans.
+Other permitted writes and shell commands wait for an operator decision.
+Auto handles routine reads and scoped edits directly. For uncertain operations,
+a small model supplies one structured assessment. A low rating permits automatic
+execution only when deterministic checks also allow it. High and uncertain
+ratings require confirmation. Invalid or unavailable classification blocks the
+operation. Record the assessment and usage. Full access removes discretionary
+prompts while retaining hard restrictions.
 
-Use the platform interaction contract for confirmations where applicable.
-Bind a decision to the operation and its arguments, project and run. Recheck
-authority before execution and prevent duplicate execution after retries.
-Keep secrets and raw tool inputs out of public Activity summaries.
+Use Activity for operator decisions. Bind one-time approval to the operation,
+arguments, project and run. Missing, expired and declined decisions cannot
+authorize execution. Keep raw tool inputs out of public Activity summaries.
+The local Studio operator can answer an operator request without acquiring
+verified human status. Secured mode requires a verified browser user with
+answer permission.
+
+Only explicitly saved routine shell commands can be reused across chats.
+Match the tenant, project, checkout, canonical directory and full command.
+Recheck eligibility before use. The project document database stores grants
+outside the workspace files. A missing grant or unavailable store leaves
+the selected policy in control.
 
 ### Context and usage
 

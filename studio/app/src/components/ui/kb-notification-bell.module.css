@@ -1,6 +1,6 @@
 .panel {
-  width: 400px;
-  max-height: 500px;
+  width: min(400px, calc(100vw - 24px));
+  max-height: min(500px, calc(100dvh - 32px));
   display: flex;
   flex-direction: column;
   background-color: var(--bg-secondary);
@@ -24,7 +24,7 @@
 }
 
 .emptyState {
-  padding: 48px 16px;
+  padding: 12px 16px;
 }
 
 .notifItem {

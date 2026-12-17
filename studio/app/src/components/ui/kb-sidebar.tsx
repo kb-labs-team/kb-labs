@@ -41,6 +41,7 @@ export interface KBSidebarProps {
   contextPanel?: React.ReactNode;
   contextKey?: string;
   notifications?: KBNotificationBellProps['notifications'];
+  pendingRequests?: KBNotificationBellProps['pendingRequests'];
   unreadNotificationsCount?: number;
   onMarkNotificationAsRead?: KBNotificationBellProps['onMarkAsRead'];
   onMarkAllNotificationsAsRead?: KBNotificationBellProps['onMarkAllAsRead'];
@@ -101,7 +102,7 @@ function findCurrent(items: NavigationItem[], path?: string): NavigationItem[] {
 export function KBSidebar({
   items, collapsed: controlledCollapsed, onCollapse, width = 261, collapsedWidth = 50,
   currentPath, currentUrl, scope, onNavigate, onLogout, profileMenuItems, userAvatar, userName = 'User',
-  onOpenSearch, projectSelector, contextPanel, contextKey, notifications = [],
+  onOpenSearch, projectSelector, contextPanel, contextKey, notifications = [], pendingRequests,
   unreadNotificationsCount = 0, onMarkNotificationAsRead, onMarkAllNotificationsAsRead,
   onClearAllNotifications, onClearNotification, onNotificationClick,
 }: KBSidebarProps) {
@@ -209,7 +210,7 @@ export function KBSidebar({
         </nav>
         <div className={styles.railFooter}>
           {hasNotifications && <div className={styles.bellWrap}>
-            <KBNotificationBell notifications={notifications} unreadCount={unreadNotificationsCount}
+            <KBNotificationBell pendingRequests={pendingRequests} notifications={notifications} unreadCount={unreadNotificationsCount}
               onMarkAsRead={onMarkNotificationAsRead!} onMarkAllAsRead={onMarkAllNotificationsAsRead!}
               onClearAll={onClearAllNotifications!} onClearNotification={onClearNotification!}
               onNotificationClick={onNotificationClick} />

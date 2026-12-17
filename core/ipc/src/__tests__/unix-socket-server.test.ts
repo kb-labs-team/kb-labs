@@ -597,6 +597,25 @@ describe('UnixSocketServer', () => {
       await transport.close();
     });
 
+    // case: S-364.38
+    it('preserves Unicode across socket reads in both directions', async () => {
+      server = new UnixSocketServer(mockPlatform, { socketPath: testSocketPath });
+      await server.start();
+      const transport = new UnixSocketTransport({ socketPath: testSocketPath, autoReconnect: false });
+      const answer = 'данные 🌙'.repeat(30000);
+      vi.mocked(mockPlatform.cache.get).mockResolvedValue(answer);
+      try {
+        const response = await transport.send({
+          type: 'adapter:call', requestId: 'unicode', version: IPC_PROTOCOL_VERSION,
+          adapter: 'cache', method: 'get', args: [serialize(answer)],
+        });
+        expect(vi.mocked(mockPlatform.cache.get).mock.calls[0]?.[0] === answer).toBe(true);
+        expect(response.result !== undefined && deserialize(response.result) === answer).toBe(true);
+      } finally {
+        await transport.close();
+      }
+    });
+
     it('completes the original request after an initial connection failure and recovery', async () => {
       const transport = new UnixSocketTransport({
         socketPath: testSocketPath,

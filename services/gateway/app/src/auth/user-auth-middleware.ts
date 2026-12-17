@@ -42,8 +42,8 @@
 import type { FastifyRequest, FastifyReply, FastifyError } from 'fastify';
 import type { UsersStore, SessionsStore, ApiTokensStore, JwtConfig, TenantResolver, IPolicyDecisionPoint } from '@kb-labs/gateway-auth';
 import type { AuthContext } from '@kb-labs/gateway-contracts';
-import { verifyUserAccessToken } from '@kb-labs/gateway-auth';
-import { COOKIE_ACCESS } from './user-cookies.js';
+import { verifyUserAccessToken, verifyCsrfToken } from '@kb-labs/gateway-auth';
+import { COOKIE_ACCESS, COOKIE_CSRF } from './user-cookies.js';
 import { authRejectionEnvelope, extractBearerToken, gatewayRequestUrl, type AuthRejectionReason } from './tokens.js';
 
 export interface UserAuthContext {
@@ -153,8 +153,15 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
       familyId: payload.familyId,
     };
     const permissions = await deps.pdp.enumeratePermissions({ userId: payload.userId, tenantId: payload.tenantId, type: 'user' });
+    // Unsafe browser requests need the same double-submit check as auth
+    // mutations before they can exercise human-only approvals.
+    const csrfHeader = request.headers['x-csrf-token'];
+    const browserVerified = Boolean(cookieToken) &&
+      (['GET', 'HEAD', 'OPTIONS'].includes(request.method) ||
+        verifyCsrfToken(cookies?.[COOKIE_CSRF], typeof csrfHeader === 'string' ? csrfHeader : undefined));
     const authContext: AuthContext = {
       type: 'user',
+      ...(browserVerified ? { source: 'browser-session' as const } : {}),
       userId: payload.userId,
       tokenId: payload.jti,
       namespaceId: payload.tenantId,

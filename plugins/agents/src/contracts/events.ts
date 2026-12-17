@@ -5,6 +5,8 @@
  * Client decides how to handle events (CLI, WebSocket, SSE, etc.)
  */
 
+import type { McpToolIdentity } from './tool-pack.js';
+
 /**
  * All possible agent event types
  */
@@ -21,11 +23,13 @@ export type AgentEventType =
   | 'llm:chunk' // For streaming responses
   | 'llm:stream' // Alias for streaming token
   | 'llm:end'
+  | 'public:progress'
   // Thinking (extended reasoning / Claude extended thinking)
   | 'thinking:start'
   | 'thinking:chunk'
   | 'thinking:end'
   // Tools
+  | 'tool:confirmation'
   | 'tool:start'
   | 'tool:end'
   | 'tool:error'
@@ -189,6 +193,11 @@ export interface LLMChunkEvent extends AgentEventBase {
   };
 }
 
+export interface PublicProgressEvent extends AgentEventBase {
+  type: 'public:progress';
+  data: { message: string };
+}
+
 export interface LLMStreamEvent extends AgentEventBase {
   type: 'llm:stream';
   data: {
@@ -247,6 +256,29 @@ export interface LLMEndEvent extends AgentEventBase {
  * - output: result string (for tool:end)
  * - metadata: optional extra data for UI (diff, fileContent, etc.)
  */
+export interface ProjectToolApproval {
+  id: string;
+  command: string;
+  cwd: string;
+}
+
+export interface ToolConfirmation {
+  toolName?: string;
+  command?: string;
+  cwd?: string;
+  risk?: string;
+  rememberable?: boolean;
+  id: string;
+  version: number;
+  prompt: string;
+  expiresAt?: string;
+}
+
+export interface ToolConfirmationEvent extends AgentEventBase {
+  type: 'tool:confirmation';
+  data: { interaction: ToolConfirmation; pending: boolean };
+}
+
 export interface ToolStartEvent extends AgentEventBase {
   type: 'tool:start';
   data: {
@@ -295,7 +327,7 @@ export interface ToolErrorEvent extends AgentEventBase {
  * This is intentionally flexible - each tool can add its own data.
  * UI clients can check for specific fields and render accordingly.
  */
-export interface ToolEventMetadata {
+export interface ToolEventMetadata extends McpToolIdentity {
   // ═══════════════════════════════════════════════════════════════════════
   // File operations (fs:read, fs:edit, fs:write)
   // ═══════════════════════════════════════════════════════════════════════
@@ -552,10 +584,12 @@ export type AgentEvent =
   | LLMStartEvent
   | LLMChunkEvent
   | LLMStreamEvent
+  | PublicProgressEvent
   | ThinkingStartEvent
   | ThinkingChunkEvent
   | ThinkingEndEvent
   | LLMEndEvent
+  | ToolConfirmationEvent
   | ToolStartEvent
   | ToolEndEvent
   | ToolErrorEvent

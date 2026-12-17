@@ -19,6 +19,7 @@ export interface LogNotification {
 
 export interface KBNotificationBellProps {
   notifications: LogNotification[];
+  pendingRequests?: (close: () => void) => React.ReactNode;
   unreadCount: number;
   onMarkAsRead: (id: string) => void;
   onMarkAllAsRead: () => void;
@@ -29,6 +30,7 @@ export interface KBNotificationBellProps {
 
 export function KBNotificationBell({
   notifications,
+  pendingRequests,
   unreadCount,
   onMarkAsRead,
   onMarkAllAsRead,
@@ -71,21 +73,21 @@ export function KBNotificationBell({
         <UISpace size="small">
           {notifications.length > 0 && (
             <>
-              <UITooltip title="Mark all as read">
+              <UITooltip title="Mark all logs as read">
                 <UIButton
                   variant="text"
                   size="small"
-                  aria-label="Mark all as read"
+                  aria-label="Mark all logs as read"
                   icon={<CheckCheck size={14} />}
                   onClick={(e) => { e.stopPropagation(); onMarkAllAsRead(); }}
                 />
               </UITooltip>
-              <UITooltip title="Clear all">
+              <UITooltip title="Clear all logs">
                 <UIButton
                   variant="text"
                   size="small"
                   danger
-                  aria-label="Clear all"
+                  aria-label="Clear all logs"
                   icon={<X size={14} />}
                   onClick={(e) => { e.stopPropagation(); onClearAll(); }}
                 />
@@ -96,9 +98,10 @@ export function KBNotificationBell({
       </div>
 
       <div className={styles.panelList}>
+        {open && pendingRequests?.(() => setOpen(false))}
         {notifications.length === 0 ? (
           <div className={styles.emptyState}>
-            <UIEmptyState description="No critical logs" />
+            <UIEmptyState description="No critical logs" style={{ padding: 0 }} />
           </div>
         ) : (
           <div>
@@ -181,7 +184,7 @@ export function KBNotificationBell({
     >
       <UIButton
         variant="text"
-        aria-label={`Notifications, ${unreadCount} unread`}
+        aria-label={`Notifications, ${unreadCount} unread logs`}
         title="Notifications"
         icon={
           <UIBadge count={unreadCount} variant="error" offset={[-2, 2]} size="small">

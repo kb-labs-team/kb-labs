@@ -1,9 +1,13 @@
+import { lstatSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+
 export type ToolPolicyMode = 'ask' | 'auto' | 'full';
 export interface ToolAuthorityRequest {
   name: string;
   readOnly: boolean;
   capability?: string;
   input: Record<string, unknown>;
+  workingDir?: string;
   hardDenied?: boolean;
   withinGrantedScope?: boolean;
   signal?: AbortSignal;
@@ -17,8 +21,9 @@ export interface RiskAssessment {
   costUsd?: number | null;
 }
 export interface ToolAuthorityServices {
+  isApproved?: (request: ToolAuthorityRequest) => Promise<boolean>;
   classify?: (request: ToolAuthorityRequest) => Promise<RiskAssessment | null>;
-  confirm?: (request: ToolAuthorityRequest, assessment: RiskAssessment) => Promise<boolean>;
+  confirm?: (request: ToolAuthorityRequest, assessment?: RiskAssessment) => Promise<boolean>;
 }
 export interface ToolAuthorityResult {
   allowed: boolean;
@@ -27,6 +32,56 @@ export interface ToolAuthorityResult {
 }
 
 const approvedWrites = new Set(['fs_write', 'fs_patch', 'fs_replace', 'mass_replace']);
+
+// A low score can only clear a simple, non-mutating command. Never infer
+// shell semantics from a prefix or let an assessment authorize arbitrary code.
+export function eligibleForAutomaticExecution(request: ToolAuthorityRequest): boolean {
+  const command = request.input.command;
+  if (request.name !== 'shell_exec' || request.capability !== 'shell' || typeof command !== 'string') { return false; }
+  const cwd = typeof request.input.cwd === 'string' ? request.input.cwd.trim() : '';
+  if (!request.workingDir && cwd) { return false; }
+  if (command.length > 500 || /[^ -~]/.test(command)) { return false; }
+  try {
+    const root = request.workingDir && realpathSync(request.workingDir);
+    const dir = request.workingDir && realpathSync(resolve(request.workingDir, cwd));
+    if (root && dir) {
+      const path = relative(root, dir);
+      if (isAbsolute(path) || path.startsWith('..')) { return false; }
+    }
+    return command.split('&&').every(part => {
+      const operation = part.trim();
+      if (operation === 'cat package.json') {
+        return Boolean(dir && lstatSync(join(dir, 'package.json')).isFile());
+      }
+      return /^(?:pwd|ls(?: +-[laht]+)*|git +branch +--show-current|(?:node|pnpm|npm|git) +--version|echo +[a-zA-Z0-9._ -]+)$/.test(operation)
+        || /^git +status(?: +(?:--short|--branch|--porcelain|-sb|-s))*$/.test(operation);
+    });
+  } catch { return false; }
+}
+
+export class ConfirmationError extends Error {
+  constructor(reason: 'expired' | 'delivery failed' | 'unavailable for this run' | 'requires an updated Activity host' | 'no longer valid') {
+    super('Confirmation ' + reason);
+  }
+}
+
+async function requireApproval(
+  request: ToolAuthorityRequest, services: ToolAuthorityServices, assessment?: RiskAssessment,
+): Promise<ToolAuthorityResult> {
+  const details = assessment ? { assessment } : {};
+  if (request.signal?.aborted) { return { allowed: false, reason: 'Execution stopped', ...details }; }
+  let approved = false;
+  let reason = 'Confirmation unavailable';
+  try {
+    const response = await services.confirm?.(request, assessment);
+    approved = response === true;
+    if (response === false) { reason = 'Confirmation declined'; }
+  } catch (error) {
+    if (error instanceof ConfirmationError) { reason = error.message; }
+  }
+  if (request.signal?.aborted) { return { allowed: false, reason: 'Execution stopped', ...details }; }
+  return { allowed: approved, reason: approved ? 'Confirmed' : reason, ...details };
+}
 
 /** Deterministic authority is evaluated before any model or user decision. */
 export async function authorizeTool(
@@ -45,8 +100,15 @@ export async function authorizeTool(
       ['plan_write', 'plan_validate'].includes(request.name)) {
     return { allowed: true, reason: 'Session-scoped planning permitted' };
   }
-  if (mode === 'ask') { return { allowed: false, reason: 'Change tool policy mode to permit writes' }; }
-  if (mode === 'full' && request.withinGrantedScope) {
+  if (mode !== 'full' && services.isApproved && eligibleForAutomaticExecution(request)) {
+    try {
+      if (await services.isApproved(request) && !request.signal?.aborted) {
+        return { allowed: true, reason: 'Approved project command' };
+      }
+    } catch { /* An unavailable grant never permits execution. Continue with the selected policy. */ }
+  }
+  if (mode === 'ask') { return requireApproval(request, services); }
+  if (mode === 'full') {
     return { allowed: true, reason: 'Operation permitted within granted scope' };
   }
   if ((request.capability === 'filesystem' && approvedWrites.has(request.name)) ||
@@ -54,17 +116,17 @@ export async function authorizeTool(
       (request.capability === 'planning' && ['plan_write', 'plan_validate'].includes(request.name))) {
     return { allowed: true, reason: 'Scoped write permitted' };
   }
-  // An opaque operation cannot acquire authority from a model assessment.
+
   let assessment: RiskAssessment | null = null;
   try { assessment = await services.classify?.(request) ?? null; } catch { /* Fail closed. */ }
   if (!assessment || !['low', 'high', 'uncertain'].includes(assessment.risk) ||
       !(assessment.tokens === null || (Number.isFinite(assessment.tokens) && assessment.tokens >= 0))) {
     return { allowed: false, reason: 'Risk assessment unavailable or invalid', ...(assessment ? { assessment } : {}) };
   }
-  let approved = false;
-  try { approved = await services.confirm?.(request, assessment) === true; } catch { /* Fail closed. */ }
-  if (request.signal?.aborted) { return { allowed: false, reason: 'Execution stopped', assessment }; }
-  return { allowed: approved, reason: approved ? 'Confirmed' : 'Confirmation declined or unavailable', assessment };
+  if (!request.signal?.aborted && assessment.risk === 'low' && eligibleForAutomaticExecution(request)) {
+    return { allowed: true, reason: 'Low-risk shell command', assessment };
+  }
+  return requireApproval(request, services, assessment);
 }
 
 /** Only tools with an independently enforced local scope can bypass prompts. */

@@ -166,3 +166,17 @@ describe('Studio plugin REST project scope', () => {
     }
   });
 });
+
+// case: S-369.5
+it('answers Activity requests in the selected project through the human gateway', async () => {
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true, data: {} })));
+  try {
+    document.cookie = 'kb_csrf=fixture-csrf; path=/';
+    const { result } = renderHook(() => useMutateData('/v1/activity/activity.interaction.answer'), { wrapper: createWrapper('project-a') });
+    await result.current.mutateAsync({ id: 'request', answer: 'decline' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/projects/project-a/rest/activity/activity.interaction.answer', expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ ['X-CSRF-Token']: 'fixture-csrf' }) }));
+  } finally {
+    document.cookie = 'kb_csrf=; Max-Age=0; path=/';
+    fetchMock.mockRestore();
+  }
+});

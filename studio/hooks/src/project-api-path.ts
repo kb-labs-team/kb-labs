@@ -5,7 +5,7 @@ import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-pa
  * Platform endpoints such as `/v1/projects` remain global.
  */
 export function resolvePluginApiPath(endpoint: string, projectId?: string | null): string {
-  if (!projectId || !endpoint.startsWith('/v1/plugins/')) {
+  if (!projectId || (!endpoint.startsWith('/v1/plugins/') && !endpoint.startsWith('/v1/activity/'))) {
     return endpoint;
   }
 

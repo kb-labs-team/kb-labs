@@ -60,3 +60,12 @@ describe('forwarded gateway identity codec', () => {
     expect(headers).toEqual({ authorization: 'Bearer user-token' });
   });
 });
+
+it('forwards and strips the verified browser session source', () => {
+  const browser = { ...auth, source: 'browser-session' as const };
+  const headers = forwardedIdentityHeaders(browser, secret);
+  expect(readForwardedIdentity(headers, secret)).toEqual({ kind: 'identity', auth: browser });
+  expect(readForwardedIdentity(headers, 'wrong')).toEqual({ kind: 'rejected' });
+  stripForwardedIdentityHeaders(headers);
+  expect(headers).toEqual({});
+});

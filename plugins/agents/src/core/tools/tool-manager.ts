@@ -150,11 +150,16 @@ export class ToolManager {
       shortName,
       packId: pack.id,
       source: pack.source,
+      ...(pack.source === 'mcp' && pack.mcpServerId ? {
+        mcpServerId: pack.mcpServerId,
+        mcpOperation: tool.mcpOperation,
+      } : {}),
       namespace: pack.namespace,
       definition,
       readOnly: tool.readOnly ?? false,
       concurrencySafe: tool.concurrencySafe ?? false,
       capability: tool.capability,
+      deferredTools: tool.deferredTools,
       execute: (input) => tool.execute(input),
     };
   }

@@ -96,6 +96,11 @@ export class LinearExecutionLoop implements ExecutionLoop {
   async run(ctx: LoopContext): Promise<LoopResult> {
     const { run } = ctx;
     const loopDetector = new LoopDetector();
+    let publicUpdates = 0;
+    let successfulReads = 0;
+    let successfulSearches = 0;
+    let reportedReads = 0;
+    let reportedSearches = 0;
     let totalTokens = 0;
 
     for (let i = 0; i < run.maxIterations; i++) {
@@ -161,6 +166,26 @@ export class LinearExecutionLoop implements ExecutionLoop {
       }
 
       const toolCalls = response.toolCalls ?? [];
+      // Report only meaningful, successful work since the previous update.
+      if (response.content?.trimStart().startsWith('<progress>')) {
+        publicUpdates++;
+      } else if (!response.content?.trim() && toolCalls.length &&
+          !toolCalls.some(call => call.name === 'report') && publicUpdates < 2 &&
+          (run.iteration === 4 || run.iteration === 8)) {
+        const reads = successfulReads - reportedReads;
+        const searches = successfulSearches - reportedSearches;
+        if (reads + searches >= 3) {
+          const russian = /[а-яё]/i.test(run.task);
+          const details = [
+            ...(reads ? [russian ? `Чтений файлов: ${reads}` : `File reads: ${reads}`] : []),
+            ...(searches ? [russian ? `Поисков: ${searches}` : `Searches: ${searches}`] : []),
+          ];
+          run.eventBus.emit('public:progress', { message: details.join('. ') + '.' });
+          reportedReads = successfulReads;
+          reportedSearches = successfulSearches;
+          publicUpdates++;
+        }
+      }
 
       // ── Report tool (priority 1 — always wins post-LLM) ─────────────────────
       const reportStop = extractReport(response);
@@ -242,7 +267,13 @@ export class LinearExecutionLoop implements ExecutionLoop {
       }));
 
       try {
-        await ctx.executeTools(inputs);
+        const outputs = await ctx.executeTools(inputs);
+        const successfulIds = new Set(outputs.filter(output => output.success).map(output => output.toolCallId));
+        for (const input of inputs) {
+          if (!successfulIds.has(input.id)) { continue; }
+          if (input.name === 'fs_read') { successfulReads++; }
+          if (input.name === 'grep_search') { successfulSearches++; }
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         await ctx.afterIteration();

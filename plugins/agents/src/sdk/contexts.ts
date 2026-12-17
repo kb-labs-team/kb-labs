@@ -8,7 +8,7 @@
  * The only way to append to history is via LoopContext.appendMessage().
  */
 
-import type { LLMTier } from '../contracts/index.js';
+import type { LLMTier, McpToolIdentity } from '../contracts/index.js';
 import type { LLMMessage, LLMTool } from '@kb-labs/sdk';
 import type { AgentEventBus } from './event-bus.js';
 
@@ -127,8 +127,10 @@ export interface ToolOutput {
 // ToolExecCtx — context for tool execution layer
 // ─────────────────────────────────────────────────────────────────────────────
 
-export interface ToolExecCtx {
+export interface ToolExecCtx extends McpToolIdentity {
   run: RunContext;
+  /** Unique identifier for this invocation */
+  toolCallId: string;
   /** Tool name being executed */
   toolName: string;
   /** Raw tool input from LLM */

@@ -7,7 +7,7 @@ import { noBodySchema, withUxErrorResponses } from './route-schema.js';
  */
 
 import type { FastifyInstance } from "fastify";
-import { verifyActivityReferenceRequest } from "@kb-labs/shared-daemon";
+import { expandActivityReferenceHref, verifyActivityReferenceRequest } from "@kb-labs/shared-daemon";
 import { isLocalActivityMode, resolveActivityIdentity } from "./activity-identity.js";
 import type { RestApiConfig } from "@kb-labs/rest-api-core";
 import type { IEntityRegistry, RegistrySnapshot } from '@kb-labs/plugin-contracts';
@@ -262,10 +262,11 @@ export async function registerPluginRoutes(
         const id = verified?.reference.entityRef?.id;
         if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) { return reply.code(403).send({ ok: false }); }
         const { manifest } = match.entry;
+        const href = expandActivityReferenceHref(match.ref.href, id);
         const route = match.ref.route;
         if (!/^\/[a-zA-Z0-9/_-]+\/:[a-zA-Z][a-zA-Z0-9]*$/.test(route) ||
             !manifest.rest?.routes?.some(item => item.method === 'GET' && item.path === route) ||
-            !/^\/p\/(?!\/)[a-zA-Z0-9/_-]+\?[^\\#]*\{id\}[^\\#]*$/.test(match.ref.href)) {
+            !href) {
           return reply.code(404).send({ ok: false });
         }
         const target = resolvePluginBasePath(manifest, 'rest', config.basePath) + route.replace(/:[a-zA-Z][a-zA-Z0-9]*$/, id);
@@ -282,7 +283,7 @@ export async function registerPluginRoutes(
             return reply.code(404).send({ ok: false });
           }
         } catch { return reply.code(404).send({ ok: false }); }
-        return reply.send({ ok: true, data: { available: true, href: match.ref.href.replace('{id}', encodeURIComponent(id)) } });
+        return reply.send({ ok: true, data: { available: true, href } });
       });
     }
 

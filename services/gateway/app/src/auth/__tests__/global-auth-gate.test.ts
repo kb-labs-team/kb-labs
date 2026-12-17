@@ -642,3 +642,34 @@ describe('Gateway global auth gate', () => {
 function isGateProbeMethod(method: string): method is 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' {
   return ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
 }
+
+// case: S-369.11
+it('marks only same-origin local Studio requests as local operator', async () => {
+  const server = Fastify();
+  server.addHook('onRequest', createAuthMiddleware(cache(), { secret: 'test-secret' }, {
+    authEnabled: false, internalSecret: 'gateway-internal-secret',
+  }));
+  server.get('/echo', async req => req.authContext);
+  server.post('/echo', async req => req.authContext);
+  server.get('/internal/echo', async req => ({ source: req.headers['x-kb-auth-source'] }));
+  const base = { host: 'localhost:4000', 'sec-fetch-site': 'same-origin' };
+  const request = (method: 'GET' | 'POST', headers: Record<string, string>, remoteAddress = '127.0.0.1') =>
+    server.inject({ method, url: '/echo', headers, remoteAddress });
+  try {
+    expect((await request('GET', base)).json().source).toBe('local-studio');
+    expect((await request('POST', { ...base, origin: 'http://localhost:4000' })).json().source).toBe('local-studio');
+    for (const headers of [
+      { host: 'localhost:4000' }, { ...base, authorization: 'Bearer token' },
+      { ...base, 'x-forwarded-for': '127.0.0.1' }, { ...base, host: 'example.org' },
+      { ...base, 'sec-fetch-site': 'cross-site' },
+    ]) {
+      expect((await request('GET', headers)).json().source).toBeUndefined();
+    }
+    const forged = await server.inject({ method: 'GET', url: '/internal/echo',
+      headers: { host: 'localhost:4000', 'x-kb-auth-source': 'local-studio' } });
+    expect(forged.json().source).toBeUndefined();
+    expect((await request('GET', base, '192.0.2.1')).json().source).toBeUndefined();
+    expect((await request('POST', base)).json().source).toBeUndefined();
+    expect((await request('POST', { ...base, origin: 'http://evil.example' })).json().source).toBeUndefined();
+  } finally { await server.close(); }
+});

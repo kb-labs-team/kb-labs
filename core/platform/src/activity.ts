@@ -9,6 +9,8 @@ export interface ActivityContext {
   projectId: string;
   actorId: string;
   actorType: 'human' | 'machine' | 'shared';
+  /** Trusted local Studio request. Never satisfies humanOnly. */
+  localOperator?: boolean;
   permissions?: readonly string[];
   authorizationVersion?: string;
 }
@@ -64,6 +66,8 @@ export interface ActivityInteraction {
   choices?: unknown[];
   expiresAt?: string;
   humanOnly?: boolean;
+  /** Requires a verified human session or the local Studio operator. */
+  operatorOnly?: boolean;
   status: 'open' | 'accepted' | 'expired';
   version: number;
 }
@@ -471,6 +475,7 @@ export class ActivityService {
           kind: input.kind as ActivityInteractionKind, prompt: text(input.prompt, 'prompt'), inputSchema: input.inputSchema,
           ...(Array.isArray(input.choices) ? { choices: input.choices } : {}),
           ...(typeof input.expiresAt === 'string' ? { expiresAt: iso(Date.parse(input.expiresAt)) } : {}),
+          ...(input.operatorOnly === true ? { operatorOnly: true } : {}),
           ...(input.humanOnly === true ? { humanOnly: true } : {}), status: 'open', version: 1,
         };
         await this.saveRecord(tx, scope, meta, request, 'interaction.opened');
@@ -480,6 +485,9 @@ export class ActivityService {
       case 'activity.interaction.answer': {
         const request = await interaction(input.id, 'activity.answer');
         if (request.humanOnly && ctx.actorType !== 'human') { return fail('FORBIDDEN', 'A verified human identity is required.', 'Sign in as an authorized human.'); }
+        if (request.operatorOnly && ctx.actorType !== 'human' && !ctx.localOperator) {
+          return fail('FORBIDDEN', 'An operator decision is required.', 'Answer in Studio.');
+        }
         if (request.status !== 'open') { return fail('CONFLICT', 'Request has already been resolved.', 'Read its current state.'); }
         checkVersion(request.version);
         if (request.expiresAt && Date.parse(request.expiresAt) <= this.now()) {
@@ -671,7 +679,7 @@ export class ActivityService {
     _interaction: (id: unknown, permission?: string) => Promise<ActivityInteraction>,
     owned: (record: { owner: string }) => void, checkVersion: (actual: number) => void,
   ): Promise<unknown> {
-    const binding = hash([scope, ctx.actorId, ctx.actorType, [...(ctx.permissions ?? [])].sort(), ctx.authorizationVersion]);
+    const binding = hash([scope, ctx.actorId, ctx.actorType, ctx.localOperator, [...(ctx.permissions ?? [])].sort(), ctx.authorizationVersion]);
     const size = () => this.pageSize(input.pageSize);
     const descriptors = (record: ActivityRecord): Promise<ActivityActionDescriptor[]> => (async () => {
       const result: ActivityActionDescriptor[] = [];
@@ -699,6 +707,7 @@ export class ActivityService {
           const available = !this.options.ownerAvailable || await this.options.ownerAvailable(record.owner, ctx);
           const reason = record.status !== 'open' ? 'Request has been resolved or expired.'
             : record.humanOnly && ctx.actorType !== 'human' ? 'A verified human identity is required.'
+            : record.operatorOnly && ctx.actorType !== 'human' && !ctx.localOperator ? 'An operator decision is required.'
             : !permitted ? 'Permission required.' : !available ? 'Owner is unavailable.' : undefined;
           return { record, actions: [], interactionAction: reason ? { enabled: false, reason } : { enabled: true } };
         }

@@ -22,13 +22,15 @@ export interface AgentEvents {
   'run:end':          { success: boolean; totalTokens: number; durationMs: number; stopReason: string };
   'iteration:start':  { iteration: number; maxIterations: number };
   'iteration:end':    { iteration: number };
+  'public:progress':  { message: string };
   'llm:start':        { iteration: number; messageCount: number; toolCount: number; systemPromptChars: number };
   'llm:stream':       { iteration: number; chunk: string };
   'llm:end':          { model?: string; cachedTokens?: number; costUsd?: number; iteration: number; promptTokens: number; completionTokens: number;
                         stopReason: string; hasToolCalls: boolean; toolCallCount: number;
                         durationMs: number; content?: string };
-  'tool:start':       { iteration: number; toolName: string; input: Record<string, unknown> };
-  'tool:end':         { iteration: number; toolName: string; success: boolean;
+  'tool:start':       { iteration: number; toolCallId: string; toolName: string; input: Record<string, unknown>;
+                        metadata?: import('../contracts/events.js').ToolEventMetadata };
+  'tool:end':         { iteration: number; toolCallId: string; toolName: string; success: boolean;
                         durationMs: number; outputLength: number;
                         output?: string; metadata?: Record<string, unknown> };
   /** Generic middleware decision event — emitted by any middleware into the bus */
